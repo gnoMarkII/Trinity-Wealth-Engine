@@ -1,11 +1,17 @@
 """FastAPI Application Dependencies & Composition Provider."""
+import contextvars
+import dataclasses
 from functools import lru_cache
+import json
 import os
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from fastapi import Request
+from fastapi import Depends, Request
 import yfinance as yf
+from core.logger import get_logger
+
+logger = get_logger(__name__)
 
 from tools.portfolio.bootstrap import (
     PortfolioDependencies,
@@ -128,13 +134,56 @@ def get_knowledge_query_service():
 _OHLCV_SERVICE = build_ohlcv_service()
 
 
+# Per-capture memo cache scoped cleanly to an active export snapshot via ContextVar.
+_EXPORT_READ_CACHE: contextvars.ContextVar[Optional[Dict[Any, Any]]] = contextvars.ContextVar(
+    "export_read_cache", default=None
+)
+
+
+class _ScopedReadCachingPortfolioProxy:
+    """Memoizes read-only PortfolioService calls within one active export capture."""
+
+    def __init__(self, inner: PortfolioService, cache: Dict[Any, Any]) -> None:
+        self._inner = inner
+        self._cache = cache
+
+    def get_structured_portfolio_state(
+        self, portfolio_id: str = "default", refresh_prices: bool = False
+    ) -> Any:
+        key = ("pf_state", portfolio_id, bool(refresh_prices))
+        if key not in self._cache:
+            self._cache[key] = self._inner.get_structured_portfolio_state(
+                portfolio_id=portfolio_id, refresh_prices=refresh_prices
+            )
+        return self._cache[key]
+
+    def get_structured_goals(self, portfolio_id: str = "default") -> Any:
+        key = ("pf_goals", portfolio_id)
+        if key not in self._cache:
+            self._cache[key] = self._inner.get_structured_goals(portfolio_id=portfolio_id)
+        return self._cache[key]
+
+    def get_structured_watchlist(self, portfolio_id: str = "default") -> Any:
+        key = ("pf_watchlist", portfolio_id)
+        if key not in self._cache:
+            self._cache[key] = self._inner.get_structured_watchlist(portfolio_id=portfolio_id)
+        return self._cache[key]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 def get_portfolio_service() -> PortfolioService:
     """Dependency provider for unified PortfolioService facade."""
     # Construct concrete adapters in the composition root and inject them into
     # the compatibility facade.  This keeps the production path explicit;
     # ``PortfolioService()`` remains available only for legacy callers.
     deps = build_default_portfolio_dependencies()
-    return build_legacy_portfolio_service(deps)
+    svc = build_legacy_portfolio_service(deps)
+    export_cache = _EXPORT_READ_CACHE.get()
+    if export_cache is not None:
+        return _ScopedReadCachingPortfolioProxy(svc, export_cache)  # type: ignore[return-value]
+    return svc
 
 
 def get_portfolio_application() -> PortfolioApplication:
@@ -217,10 +266,1555 @@ def get_macro_notebooklm_export_service(
     return build_macro_notebooklm_export_service(queue=queue)
 
 
+def _unwrap_digest_response(res: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(res, dict) and res.get("has_digest") and res.get("digest"):
+        return res["digest"]
+    if isinstance(res, dict) and res.get("digest"):
+        return res["digest"]
+    return res if isinstance(res, dict) and res else None
+
+
+def _read_daily_digest_snapshot() -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for the latest @Digest snapshot."""
+    try:
+        res = get_digest_service().get_daily_digest()
+        return _unwrap_digest_response(res)
+    except Exception:
+        return None
+
+
+def _read_weekly_digest_snapshot() -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for the latest weekly @Digest snapshot."""
+    try:
+        res = get_digest_service().get_weekly_digest()
+        return _unwrap_digest_response(res)
+    except Exception:
+        return None
+
+
+def _equity_ticker_candidates(ticker: str, market: str = "") -> List[str]:
+    """Return ordered unique symbol candidates (canonical, provider alias, bare, .BK)."""
+    clean = (ticker or "").strip().upper()
+    if not clean:
+        return []
+    bare = clean[:-3] if clean.endswith(".BK") else clean
+    clean_mkt, resolved = _resolve_candidate_symbols(clean, market=market or "")
+    out: List[str] = []
+    for cand in [*resolved, clean, bare, *([f"{bare}.BK"] if clean.endswith(".BK") or clean_mkt == "TH" else [])]:
+        norm = str(cand or "").strip().upper()
+        if norm and norm not in out:
+            out.append(norm)
+    return out
+
+
+def _read_equity_position_review(ticker: str, portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for structured single-stock PositionReviewReport."""
+    svc = get_position_review_service()
+    for cand in _equity_ticker_candidates(ticker):
+        try:
+            rev = svc.run_position_review(cand, portfolio_id=portfolio_id)
+            if rev is not None:
+                return dataclasses.asdict(rev)
+        except Exception as exc:
+            logger.debug("Position review lookup failed for %s: %s", cand, exc)
+    return None
+
+
+def _read_watchlist_items(portfolio_id: str = "default") -> List[Dict[str, Any]]:
+    """Shared read-only loader for structured portfolio watchlist entries."""
+    try:
+        wl_state = get_portfolio_service().get_structured_watchlist(portfolio_id=portfolio_id)
+        raw_items = getattr(wl_state, "items", None) or ()
+        out_wl: List[Dict[str, Any]] = []
+        for item in raw_items:
+            sym = str(getattr(item, "symbol", "") or "").strip()
+            if not sym:
+                continue
+            out_wl.append({
+                "symbol": sym,
+                "asset_type": getattr(item, "asset_type", None) or "Stock",
+                "target_price": getattr(item, "target_price", None),
+                "target_currency": getattr(item, "target_currency", None),
+                "target_price_basis": getattr(item, "target_price_basis", None),
+                "suggested_bucket_id": getattr(item, "suggested_bucket_id", None),
+                "applied_bucket_name": getattr(item, "applied_bucket_name", None),
+                "notes": getattr(item, "notes", None),
+            })
+        return out_wl
+    except Exception:
+        return []
+
+
+def _read_active_thesis_snapshot(ticker: str) -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for active structured thesis claim and falsifiers."""
+    svc = get_thesis_service()
+    for cand in _equity_ticker_candidates(ticker):
+        try:
+            t = svc.get_active_thesis(cand)
+            if t is not None:
+                return t.to_dict()
+        except Exception as exc:
+            logger.debug("Active thesis lookup failed for %s: %s", cand, exc)
+    return None
+
+
+def _read_thesis_pending_exceptions(ticker: str) -> Optional[List[Dict[str, Any]]]:
+    """Shared read-only loader for pending thesis watchdog breach rows."""
+    try:
+        from api.db.adapters import SqliteThesisExceptionRepositoryAdapter
+
+        adapter = SqliteThesisExceptionRepositoryAdapter()
+        out: List[Dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for cand in _equity_ticker_candidates(ticker):
+            rows = adapter.list_pending_exceptions(ticker=cand, limit=1000) or []
+            for r in rows:
+                item = dataclasses.asdict(r) if dataclasses.is_dataclass(r) else (dict(r) if isinstance(r, dict) else None)
+                if not isinstance(item, dict):
+                    continue
+                eid = str(item.get("exception_id") or "")
+                if eid and eid in seen_ids:
+                    continue
+                if eid:
+                    seen_ids.add(eid)
+                out.append(item)
+        return out
+    except Exception as exc:
+        logger.debug("Pending thesis exceptions lookup failed for %s: %s", ticker, exc)
+        return None
+
+
+def _read_promise_scores_snapshot(ticker: str) -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for rolling management Promise Check scores and full ledger."""
+    try:
+        svc = get_promise_service()
+        sync_fn = getattr(svc, "get_sync_response", None)
+        for cand in _equity_ticker_candidates(ticker):
+            if callable(sync_fn):
+                sync_dto = sync_fn(cand)
+                if sync_dto is not None:
+                    scores_dict = sync_dto.scores.model_dump()
+                    ledger_dict = sync_dto.ledger.model_dump()
+                    if (
+                        scores_dict.get("total_promises", 0) > 0
+                        or (ledger_dict.get("promises") or [])
+                    ):
+                        return {
+                            **scores_dict,
+                            "scores": scores_dict,
+                            "ledger": ledger_dict,
+                        }
+            dto = svc.get_ledger(cand)
+            if dto is not None:
+                scores_dict = dto.model_dump()
+                if scores_dict.get("total_promises", 0) > 0 or (scores_dict.get("promises") or []):
+                    return {
+                        **scores_dict,
+                        "scores": scores_dict,
+                    }
+        # Fall back to first non-None empty response so empty ledger status is still preserved
+        clean = ticker.strip().upper()
+        if callable(sync_fn):
+            sync_dto = sync_fn(clean)
+            if sync_dto is not None:
+                scores_dict = sync_dto.scores.model_dump()
+                return {**scores_dict, "scores": scores_dict, "ledger": sync_dto.ledger.model_dump()}
+        dto = svc.get_ledger(clean)
+        if dto is not None:
+            scores_dict = dto.model_dump()
+            return {**scores_dict, "scores": scores_dict}
+        return None
+    except Exception as exc:
+        logger.debug("Promise scores lookup failed for %s: %s", ticker, exc)
+        return None
+
+
+def _read_analyst_context_snapshot(ticker: str) -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for SQLite Wall Street analyst consensus & EPS surprise history."""
+    try:
+        from contextlib import closing
+        from api.db.connection import get_connection
+        from api.db.repositories import cache_repository as cache_repo_dao
+
+        cands = _equity_ticker_candidates(ticker)
+        data = None
+        with closing(get_connection()) as conn:
+            for cand in cands:
+                data = cache_repo_dao.get_analyst_context_cache(conn, cand)
+                if isinstance(data, dict):
+                    break
+        if not isinstance(data, dict):
+            return None
+        source_as_of = str(data.get("source_as_of") or "")
+        if "synthetic" in source_as_of.lower():
+            return None
+        raw_hist = data.get("earnings_history")
+        if isinstance(raw_hist, list):
+            data["earnings_history"] = [
+                item for item in raw_hist
+                if isinstance(item, dict) and "synthetic" not in json.dumps(item, ensure_ascii=False).lower()
+            ]
+        return data
+    except Exception as exc:
+        logger.debug("Analyst context lookup failed for %s: %s", ticker, exc)
+        return None
+
+
+def _read_insider_db_summary_snapshot(
+    ticker: str,
+    window_days: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for audited SQLite Form 4 / yfinance insider activity."""
+    try:
+        from contextlib import closing
+        from datetime import datetime, timedelta, timezone
+        from api.db.connection import get_connection
+
+        clean = ticker.strip().upper()
+        cands = _equity_ticker_candidates(ticker)
+        placeholders = ",".join("?" for _ in cands)
+        params: List[Any] = list(cands)
+        date_clause = ""
+        if window_days is not None and int(window_days) > 0:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=int(window_days))).strftime("%Y-%m-%d")
+            date_clause = " AND t.transaction_date >= ?"
+            params.append(cutoff)
+        with closing(get_connection()) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    t.transaction_id, t.accession_number, t.transaction_date,
+                    t.transaction_code, t.shares, t.price_per_share, t.acquired_or_disposed,
+                    t.shares_owned_following, t.ownership_nature, t.is_derivative, t.normalized_weight,
+                    f.reporting_owner_name, f.reporting_owner_cik, f.officer_title, f.filed_at,
+                    f.filing_url, f.is_director, f.is_officer, f.is_ten_percent_owner,
+                    f.is_amendment, f.amends_accession_number,
+                    (f.raw_xml_payload IS NOT NULL AND TRIM(f.raw_xml_payload) != '') AS has_raw_xml
+                FROM sec_insider_transactions t
+                JOIN sec_form4_raw_ledger f ON t.accession_number = f.accession_number
+                WHERE UPPER(t.ticker) IN ({placeholders}){date_clause}
+                ORDER BY t.transaction_date DESC, f.filed_at DESC
+                """,
+                params,
+            ).fetchall()
+        if not rows:
+            return None
+
+        normalized_rows: List[Dict[str, Any]] = []
+        group_codes: Dict[tuple[str, str], set[str]] = {}
+        has_form4_xml = False
+        has_yf_heuristic = False
+        reclassified_zero_buys = 0
+
+        for r in rows:
+            acc = str(r["accession_number"] or "")
+            raw_code = str(r["transaction_code"] or "").strip().upper()
+            px = float(r["price_per_share"] or 0.0)
+            sh = float(r["shares"] or 0.0)
+            has_xml = bool(r["has_raw_xml"])
+            is_yf = acc.startswith("yf_") and not has_xml
+            if is_yf:
+                has_yf_heuristic = True
+            else:
+                has_form4_xml = True
+
+            eff_code = raw_code
+            if is_yf and raw_code == "P" and px <= 0.0:
+                eff_code = "A"
+                reclassified_zero_buys += 1
+
+            owner = str(r["reporting_owner_name"] or "Unknown").strip()
+            tx_date = str(r["transaction_date"] or "")[:10]
+            group_codes.setdefault((owner, tx_date), set()).add(eff_code)
+            normalized_rows.append({
+                "transaction_id": r["transaction_id"],
+                "accession_number": acc,
+                "transaction_date": tx_date,
+                "filed_at": str(r["filed_at"] or ""),
+                "filing_url": str(r["filing_url"] or ""),
+                "owner": owner,
+                "reporting_owner_cik": str(r["reporting_owner_cik"] or ""),
+                "officer_title": str(r["officer_title"] or "").strip(),
+                "is_director": bool(r["is_director"]),
+                "is_officer": bool(r["is_officer"]),
+                "is_ten_percent_owner": bool(r["is_ten_percent_owner"]),
+                "is_amendment": bool(r["is_amendment"]),
+                "amends_accession_number": r["amends_accession_number"],
+                "raw_code": raw_code,
+                "effective_code": eff_code,
+                "acquired_or_disposed": str(r["acquired_or_disposed"] or "").strip().upper(),
+                "shares": sh,
+                "price_per_share": px,
+                "usd_value": round(sh * px, 2) if (sh > 0 and px > 0) else 0.0,
+                "shares_owned_following": r["shares_owned_following"],
+                "ownership_nature": r["ownership_nature"],
+                "is_derivative": bool(r["is_derivative"]),
+                "normalized_weight": r["normalized_weight"],
+                "has_raw_xml": has_xml,
+                "is_yf": is_yf,
+            })
+
+        buy_cnt = 0
+        buy_shares = 0.0
+        buy_usd = 0.0
+        open_sale_cnt = 0
+        paired_sale_cnt = 0
+        sale_shares = 0.0
+        sale_usd = 0.0
+        exercise_cnt = 0
+        award_cnt = 0
+        tax_cnt = 0
+        notable: List[Dict[str, Any]] = []
+        all_transactions: List[Dict[str, Any]] = []
+
+        for item in normalized_rows:
+            c = item["effective_code"]
+            sh = item["shares"]
+            usd = item["usd_value"]
+            codes_same_day = group_codes.get((item["owner"], item["transaction_date"]), set())
+            is_paired = bool(c == "S" and ("M" in codes_same_day or "A" in codes_same_day))
+            enriched = {**item, "paired_exercise": is_paired}
+            all_transactions.append(enriched)
+            if c == "P" and item["price_per_share"] > 0.0:
+                buy_cnt += 1
+                buy_shares += sh
+                buy_usd += usd
+                notable.append(enriched)
+            elif c == "S":
+                if is_paired:
+                    paired_sale_cnt += 1
+                else:
+                    open_sale_cnt += 1
+                sale_shares += sh
+                sale_usd += usd
+                notable.append(enriched)
+            elif c == "M":
+                exercise_cnt += 1
+            elif c == "A":
+                award_cnt += 1
+            elif c == "F":
+                tax_cnt += 1
+
+        if has_form4_xml and has_yf_heuristic:
+            provenance = "MIXED_FORM4_AND_YFINANCE"
+        elif has_form4_xml:
+            provenance = "SEC_FORM4_XML"
+        else:
+            provenance = "YFINANCE_HEURISTIC"
+
+        return {
+            "ticker": clean,
+            "window_days": int(window_days) if window_days is not None else "ALL",
+            "source_provenance": provenance,
+            "total_rows": len(normalized_rows),
+            "reclassified_zero_dollar_buys": reclassified_zero_buys,
+            "open_market_buy_count": buy_cnt,
+            "open_market_buy_shares": round(buy_shares, 2),
+            "open_market_buy_usd": round(buy_usd, 2),
+            "open_market_sale_count": open_sale_cnt,
+            "paired_exercise_sale_count": paired_sale_cnt,
+            "total_sale_count": open_sale_cnt + paired_sale_cnt,
+            "total_sale_shares": round(sale_shares, 2),
+            "total_sale_usd": round(sale_usd, 2),
+            "exercise_count": exercise_cnt,
+            "award_grant_count": award_cnt,
+            "tax_withhold_count": tax_cnt,
+            "recent_notable": notable,
+            "transactions": all_transactions,
+        }
+    except Exception:
+        return None
+
+
+def _read_offline_portfolio_advisory(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    """Shared offline reader for PortfolioAdvisoryService quant report (zero live HTTP calls)."""
+    export_cache = _EXPORT_READ_CACHE.get()
+    cache_key = ("offline_advisory", portfolio_id)
+    if export_cache is not None and cache_key in export_cache:
+        return export_cache[cache_key]
+    try:
+        from application.portfolio.advisory_service import PortfolioAdvisoryService
+        from tools.macro.adapters.sector_snapshot_adapter import SectorSnapshotStore
+        from tools.portfolio.adapters.advisory_vault_adapter import (
+            AdvisoryVaultAdapter,
+            EquitySidecarAdapter,
+            MacroContextAdapter,
+        )
+
+        vault_root = _get_vault_path()
+
+        class _DepsPortfolioReader:
+            def get_current_portfolio_state(
+                self, refresh_prices: bool = False, portfolio_id: str = "default"
+            ) -> Any:
+                return get_portfolio_service().get_structured_portfolio_state(
+                    portfolio_id=portfolio_id,
+                    refresh_prices=False,
+                )
+
+        class _OfflineMacroContextAdapter(MacroContextAdapter):
+            def get_latest_sector_rotation(self) -> Optional[Any]:
+                from tools.archivist.runtime_layout import runtime_root_for
+
+                candidate_roots = [
+                    runtime_root_for(self.vault_path, create=False) / "sector_rotation",
+                    None,
+                ]
+                for rt_dir in candidate_roots:
+                    try:
+                        store = SectorSnapshotStore(rt_dir) if rt_dir is not None else SectorSnapshotStore()
+                        res = store.latest()
+                        if res and res[0] is not None:
+                            return res[0]
+                    except Exception:
+                        continue
+                sr_latest = self.vault_path / "30_Knowledge_Base" / "Macroeconomics" / "Sector_Rotation" / "latest.json"
+                if sr_latest.exists():
+                    try:
+                        return json.loads(sr_latest.read_text(encoding="utf-8"))
+                    except Exception:
+                        pass
+                return None
+
+        adv_svc = PortfolioAdvisoryService(
+            portfolio_reader=_DepsPortfolioReader(),
+            macro_reader=_OfflineMacroContextAdapter(vault_path=vault_root),
+            sidecar_reader=EquitySidecarAdapter(vault_path=vault_root),
+            vault_port=AdvisoryVaultAdapter(vault_path=vault_root),
+            synthesizer_port=None,  # type: ignore[arg-type]
+            look_through_service=None,
+        )
+        rep = adv_svc.get_advisory_quant_report(refresh_prices=False, portfolio_id=portfolio_id)
+        rr = rep.risk_radar
+        cp = rep.cash_plan
+        result_payload = {
+            "evaluated_at": rep.evaluated_at,
+            "data_mode": rep.data_mode.value if hasattr(rep.data_mode, "value") else str(rep.data_mode),
+            "total_nav_thb": float(rep.total_nav_thb),
+            "risk_radar": {
+                "weighted_beta": float(rr.weighted_beta) if rr.weighted_beta is not None else None,
+                "total_portfolio_volatility_pct": float(rr.total_portfolio_volatility_pct) if getattr(rr, "total_portfolio_volatility_pct", None) is not None else None,
+                "hhi": float(rr.hhi) if rr.hhi is not None else None,
+                "effective_holdings_count": float(rr.effective_holdings_count) if rr.effective_holdings_count is not None else None,
+                "top_1_weight_pct": float(getattr(rr, "top_1_weight_pct", 0.0) or 0.0),
+                "top_3_weight_pct": float(getattr(rr, "top_3_weight_pct", 0.0) or 0.0),
+                "concentration_risk_level": getattr(rr, "concentration_risk_level", "LOW"),
+                "bucket_active_share_pct": float(rr.bucket_active_share_pct) if getattr(rr, "bucket_active_share_pct", None) is not None else None,
+                "drawdown_pct": float(rr.drawdown_pct) if getattr(rr, "drawdown_pct", None) is not None else None,
+                "drawdown_posture_tier": getattr(rr, "drawdown_posture_tier", "NORMAL"),
+                "unassigned_holdings_nav_pct": float(rr.unassigned_holdings_nav_pct),
+            },
+            "cash_plan": {
+                "cash_thb_available": float(cp.cash_thb_available),
+                "cash_usd_available": float(cp.cash_usd_available),
+                "usd_thb_fx_rate": float(cp.usd_thb_fx_rate),
+                "immediate_deploy_thb": float(cp.immediate_deploy_thb),
+                "immediate_deploy_usd": float(cp.immediate_deploy_usd),
+                "conditional_limit_order_thb": float(cp.conditional_limit_order_thb),
+                "conditional_limit_order_usd": float(cp.conditional_limit_order_usd),
+                "fx_conversion_needed_thb": float(cp.fx_conversion_needed_thb),
+            },
+            "holdings_advisory": [
+                {
+                    "symbol": h.symbol,
+                    "asset_name": getattr(h, "asset_name", None),
+                    "asset_type": getattr(h, "asset_type", None),
+                    "market": getattr(h, "market", None),
+                    "native_currency": getattr(h, "native_currency", None),
+                    "evaluation_track": h.evaluation_track.value if hasattr(h.evaluation_track, "value") else str(h.evaluation_track),
+                    "bucket_id": h.bucket_id,
+                    "bucket_name": h.bucket_name,
+                    "current_units": float(h.current_units) if getattr(h, "current_units", None) is not None else None,
+                    "current_price_native": float(h.current_price_native) if getattr(h, "current_price_native", None) is not None else None,
+                    "current_value_thb": float(h.current_value_thb) if getattr(h, "current_value_thb", None) is not None else None,
+                    "current_weight_pct": float(h.current_weight_pct),
+                    "target_weight_pct": float(h.target_weight_pct),
+                    "weight_drift_pct": float(h.weight_drift_pct),
+                    "action_code": h.action_code.value if hasattr(h.action_code, "value") else str(h.action_code),
+                    "action_rationale": getattr(h, "action_rationale", None),
+                    "rationale": getattr(h, "action_rationale", None),
+                    "lot_sizing": dataclasses.asdict(h.lot_sizing) if dataclasses.is_dataclass(getattr(h, "lot_sizing", None)) else getattr(h, "lot_sizing", None),
+                    "is_immediate_execution": bool(h.is_immediate_execution),
+                    "conditional_buy_zone_min": float(h.conditional_buy_zone_min) if getattr(h, "conditional_buy_zone_min", None) is not None else None,
+                    "conditional_buy_zone_max": float(h.conditional_buy_zone_max) if getattr(h, "conditional_buy_zone_max", None) is not None else None,
+                    "core_conviction_score": float(h.core_conviction_score) if getattr(h, "core_conviction_score", None) is not None else None,
+                    "business_conviction_score": float(h.business_conviction_score) if getattr(h, "business_conviction_score", None) is not None else None,
+                    "price_stage": getattr(h, "price_stage", None),
+                    "live_upside_12m_pct": float(h.live_upside_12m_pct) if h.live_upside_12m_pct is not None else None,
+                    "macro_alignment": h.macro_alignment,
+                    "sector_quadrant": h.sector_quadrant,
+                    "breached_falsifiers": list(getattr(h, "breached_falsifiers", []) or []),
+                    "data_warnings": list(getattr(h, "data_warnings", []) or []),
+                    "risk_contribution_pct": float(h.risk_contribution_pct) if getattr(h, "risk_contribution_pct", None) is not None else None,
+                    "estimated_friction_bps": float(h.estimated_friction_bps) if getattr(h, "estimated_friction_bps", None) is not None else None,
+                    "volatility_pct": float(h.volatility_pct) if getattr(h, "volatility_pct", None) is not None else None,
+                    "volatility_source": getattr(h, "volatility_source", None),
+                    "is_volatility_estimated": bool(getattr(h, "is_volatility_estimated", False)),
+                }
+                for h in rep.holdings_advisory
+            ],
+            "anomaly_warnings": [
+                {
+                    "guardrail_code": w.guardrail_code,
+                    "ticker": w.ticker,
+                    "message": w.message,
+                    "severity": w.severity,
+                }
+                for w in rep.anomaly_warnings
+            ],
+        }
+        if export_cache is not None:
+            export_cache[cache_key] = result_payload
+        return result_payload
+    except Exception:
+        return None
+
+
+def _match_ticker_symbol(candidate: str, target: str) -> bool:
+    c_clean = candidate.replace(".BK", "").strip().upper()
+    t_clean = target.replace(".BK", "").strip().upper()
+    return c_clean == t_clean or candidate.strip().upper() == target.strip().upper()
+
+
+def _read_watchlist_item_for_ticker(sym: str) -> Optional[Dict[str, Any]]:
+    for item in _read_watchlist_items(portfolio_id="default"):
+        if _match_ticker_symbol(str(item.get("symbol", "")), sym):
+            return item
+    return None
+
+
+def _read_holding_advisory_for_ticker(sym: str) -> Optional[Dict[str, Any]]:
+    adv = _read_offline_portfolio_advisory(portfolio_id="default")
+    if not isinstance(adv, dict):
+        return None
+    for h in (adv.get("holdings_advisory") or []):
+        if isinstance(h, dict) and _match_ticker_symbol(str(h.get("symbol", "")), sym):
+            return h
+    return None
+
+
+def _read_macro_dashboard_snapshot() -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for @Macro dashboard state."""
+    try:
+        return get_macro_service().dashboard()
+    except Exception:
+        return None
+
+
+def _read_live_macro_observables() -> Optional[Dict[str, Any]]:
+    """Fail-open parallel loader for live country-separated Macro observables.
+
+    Aggregates live US, Thailand, EU/Global BIS central-bank, and Cross-Border
+    market observables from Terminal V2, Thai Hard Data, and Sector Rotation
+    services so @Macro Roundtable briefings stay synchronized with Macro Cockpit.
+    Never raises and enforces a bounded wall-clock wait so slow upstreams cannot
+    stall debate assembly.
+    """
+    from concurrent.futures import ThreadPoolExecutor, wait as cf_wait
+    from tools.market.terminal_v2.domain.calculations import classify_fsi_regime
+
+    try:
+        v2 = get_terminal_data_service()
+    except Exception:
+        v2 = None
+    try:
+        v1 = get_terminal_service()
+    except Exception:
+        v1 = None
+
+    def _safe_us_yield_curve() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        yc = v2.get_treasury_yield_curve()
+        by_mat = {y.maturity: y.yield_percent for y in (yc.yields or ())}
+        return {
+            "observation_date": yc.observation_date,
+            "y3m": by_mat.get("3 Mo"),
+            "y2": by_mat.get("2 Yr"),
+            "y10": by_mat.get("10 Yr"),
+            "y30": by_mat.get("30 Yr"),
+            "spread_10y_2y_bps": yc.spread_10y_2y_bps,
+            "spread_10y_3m_bps": yc.spread_10y_3m_bps,
+            "source": yc.source,
+            "is_stale": bool(yc.is_stale),
+            "stale_reason": yc.stale_reason,
+        }
+
+    def _safe_us_financial_stress() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        snap = v2.get_financial_stress()
+        return {
+            "as_of_date": snap.as_of_date,
+            "fsi_value": snap.fsi_value,
+            "regime": classify_fsi_regime(snap.fsi_value),
+            "data_lag_days": snap.data_lag_days,
+            "source": snap.source,
+            "is_stale": bool(snap.is_stale),
+        }
+
+    def _safe_us_sector_rotation() -> Optional[Dict[str, Any]]:
+        res = get_sector_rotation_service().latest(timeframe="weekly", tail=1)
+        if not isinstance(res, dict):
+            return None
+        summary = res.get("summary")
+        snap = res.get("snapshot")
+        if not isinstance(summary, dict):
+            return None
+        ranked = summary.get("ranked_by_excess_3m") or []
+        breadth = summary.get("sector_breadth_3m") or {}
+        return {
+            "as_of_date": (
+                (snap.get("as_of_date") if isinstance(snap, dict) else None)
+                or summary.get("rotation_as_of")
+                or res.get("expected_session")
+            ),
+            "freshness": res.get("freshness"),
+            "quadrants": summary.get("quadrant_members") or {},
+            "top_3m": [
+                {"ticker": r.get("ticker"), "excess_return_pp": r.get("excess_return_pp")}
+                for r in ranked[:3]
+                if isinstance(r, dict)
+            ],
+            "bottom_3m": [
+                {"ticker": r.get("ticker"), "excess_return_pp": r.get("excess_return_pp")}
+                for r in ranked[-3:]
+                if isinstance(r, dict)
+            ],
+            "breadth_outperforming": breadth.get("outperforming"),
+            "breadth_valid": breadth.get("valid_sectors"),
+        }
+
+    def _safe_us_auction(sec_type: str, sec_term: str) -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        snap = v2.get_auction_demand_summary(security_type=sec_type, security_term=sec_term)
+        return {
+            "security_type": snap.security_type,
+            "security_term": snap.security_term,
+            "latest_auction_date": snap.latest_auction_date,
+            "bid_to_cover": snap.latest_bid_to_cover_ratio,
+            "prior_mean_btc": snap.prior_mean_bid_to_cover,
+            "demand_delta": snap.demand_delta,
+            "high_yield": snap.latest_high_yield,
+            "high_investment_rate": snap.latest_high_investment_rate,
+            "is_stale": bool(snap.is_stale),
+        }
+
+    def _safe_us_national_debt() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        rows = v2.get_treasury_debt(limit=1)
+        if not rows:
+            return None
+        latest = rows[0]
+        return {
+            "record_date": latest.record_date,
+            "total_public_debt_usd": latest.total_public_debt_usd,
+            "is_stale": bool(latest.is_stale),
+        }
+
+    def _safe_global_crypto_liquidity() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        snap = v2.get_crypto_macro_liquidity()
+        return {
+            "as_of_date": snap.as_of_date,
+            "btc_price_usd": snap.btc_price_usd,
+            "btc_change_7d_pct": snap.btc_change_7d_pct,
+            "btc_gold_ratio": snap.btc_gold_ratio,
+            "stablecoin_total_usd": snap.stablecoin_total_usd,
+            "stablecoin_change_30d_pct": snap.stablecoin_change_30d_pct,
+            "etf_daily_net_inflow_usd": snap.etf_daily_net_inflow_usd,
+            "etf_report_date": getattr(snap, "etf_report_date", "") or "",
+            "etf_source": getattr(snap, "etf_source", "") or "",
+            "etf_is_partial": bool(getattr(snap, "etf_is_partial", False)),
+            "etf_completeness_notes": getattr(snap, "etf_completeness_notes", "") or "",
+            "liquidity_regime": snap.liquidity_regime,
+            "is_stale": bool(snap.is_stale),
+        }
+
+    def _safe_global_gold_cot() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        snap = v2.get_metals_cot(commodity="gold")
+        return {
+            "as_of_date": snap.as_of_date,
+            "net_managed_money": snap.net_managed_money,
+            "percentile_52w": snap.percentile_52w,
+            "open_interest": snap.open_interest,
+            "is_stale": bool(snap.is_stale),
+        }
+
+    def _safe_global_commodity_vol() -> Optional[List[Dict[str, Any]]]:
+        if v2 is None:
+            return None
+        snaps = v2.get_all_commodity_volatilities()
+        if not snaps:
+            return None
+        return [
+            {
+                "symbol": s.index_symbol,
+                "underlying": s.underlying_instrument,
+                "close_date": s.close_date,
+                "iv": s.implied_volatility,
+                "percentile_52w": s.percentile_52w,
+                "regime": s.regime_label,
+                "is_stale": bool(s.is_stale),
+            }
+            for s in snaps
+        ]
+
+    def _safe_th_hard_data() -> Optional[Dict[str, Any]]:
+        snap = get_thai_hard_data_service().get_snapshot()
+        if not isinstance(snap, dict):
+            return None
+        records = []
+        for rec in (snap.get("records") or []):
+            if not isinstance(rec, dict) or rec.get("value") is None:
+                continue
+            records.append(
+                {
+                    "series_id": rec.get("series_id"),
+                    "value": rec.get("value"),
+                    "prev": rec.get("prev"),
+                    "unit": rec.get("unit"),
+                    "period": rec.get("period"),
+                    "observed_at": rec.get("observed_at"),
+                    "status": rec.get("status"),
+                    "is_verified": bool(rec.get("is_verified")),
+                    "source_authority": rec.get("source_authority"),
+                }
+            )
+        return {
+            "as_of_date": snap.get("as_of_date"),
+            "verified_count": snap.get("verified_count"),
+            "total_count": snap.get("total_count"),
+            "records": records,
+        }
+
+    def _safe_th_yield_curve() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        curve = v2.get_thai_yield_curve()
+        by_tenor = {y.tenor: y.yield_percent for y in (curve.yields or ())}
+        return {
+            "observation_date": curve.observation_date,
+            "y1": by_tenor.get("1Y"),
+            "y2": by_tenor.get("2Y"),
+            "y5": by_tenor.get("5Y"),
+            "y10": by_tenor.get("10Y"),
+            "y30": by_tenor.get("30Y"),
+            "spread_10y_2y_bps": curve.spread_10y_2y_bps,
+            "spread_10y_1y_bps": curve.spread_10y_1y_bps,
+            "source": curve.source,
+            "is_stale": bool(curve.is_stale),
+            "stale_reason": curve.stale_reason,
+        }
+
+    def _safe_th_public_debt() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        debt = v2.get_thai_public_debt()
+        return {
+            "reporting_month": debt.reporting_month,
+            "debt_to_gdp_pct": debt.debt_to_gdp_pct,
+            "total_debt_thb": debt.total_debt_thb,
+            "fx_rate_usd_thb": debt.fx_rate_usd_thb,
+            "source": debt.source,
+            "is_stale": bool(debt.is_stale),
+            "stale_reason": debt.stale_reason,
+        }
+
+    def _safe_th_retail_gold() -> Optional[Dict[str, Any]]:
+        if v1 is None:
+            return None
+        gold = v1.get_retail_gold()
+        return {
+            "announced_at": gold.announced_at,
+            "revision": gold.revision,
+            "bar_buy": gold.bar.buy,
+            "bar_sell": gold.bar.sell,
+            "ornament_buy": gold.ornament.buy,
+            "ornament_sell": gold.ornament.sell,
+            "source": gold.source,
+            "is_stale": bool(gold.is_stale),
+            "stale_reason": gold.stale_reason,
+        }
+
+    def _safe_th_set_flow() -> Optional[Dict[str, Any]]:
+        if v1 is None:
+            return None
+        flow = v1.get_investor_flow(market="SET")
+        return {
+            "as_of": flow.as_of,
+            "total_value": flow.total_value,
+            "investors": [
+                {
+                    "investor_type": row.investor_type,
+                    "name_en": row.name_en,
+                    "net_value": row.net_value,
+                }
+                for row in (flow.investors or ())
+            ],
+            "is_stale": bool(flow.is_stale),
+            "stale_reason": flow.stale_reason,
+        }
+
+    def _safe_th_set_breadth() -> Optional[Dict[str, Any]]:
+        if v1 is None:
+            return None
+        b = v1.get_market_breadth(market="SET")
+        return {
+            "as_of": b.as_of,
+            "gainers": b.gainers,
+            "losers": b.losers,
+            "unchanged": b.unchanged,
+            "is_stale": bool(b.is_stale),
+            "stale_reason": b.stale_reason,
+        }
+
+    def _safe_th_set_valuation() -> Optional[Dict[str, Any]]:
+        if v1 is None:
+            return None
+        val = v1.get_market_valuation(market="SET")
+        return {
+            "as_of": val.as_of,
+            "pe_ratio": val.pe_ratio,
+            "pbv_ratio": val.pbv_ratio,
+            "dividend_yield": val.dividend_yield,
+            "is_stale": bool(val.is_stale),
+            "stale_reason": val.stale_reason,
+        }
+
+    def _safe_central_banks() -> Optional[Dict[str, Any]]:
+        if v2 is None:
+            return None
+        snap = v2.get_global_policy_rates()
+        return {
+            "as_of_date": snap.as_of_date,
+            "is_stale": bool(snap.is_stale),
+            "spreads_vs_bot_repo": dict(snap.spreads_vs_bot_repo or {}),
+            "rates": [
+                {
+                    "country": r.country,
+                    "central_bank": r.central_bank,
+                    "currency": r.currency,
+                    "rate_value": r.rate_value,
+                    "previous_rate": r.previous_rate,
+                    "effective_date": r.effective_date,
+                    "last_change_date": r.last_change_date,
+                }
+                for r in (snap.rates or ())
+            ],
+        }
+
+    tasks = {
+        "us_yield_curve": _safe_us_yield_curve,
+        "us_financial_stress": _safe_us_financial_stress,
+        "us_sector_rotation": _safe_us_sector_rotation,
+        "us_auction_10y": lambda: _safe_us_auction("Note", "10-Year"),
+        "us_auction_13w": lambda: _safe_us_auction("Bill", "13-Week"),
+        "us_national_debt": _safe_us_national_debt,
+        "global_crypto_liquidity": _safe_global_crypto_liquidity,
+        "global_gold_cot": _safe_global_gold_cot,
+        "global_commodity_vol": _safe_global_commodity_vol,
+        "th_hard_data": _safe_th_hard_data,
+        "th_yield_curve": _safe_th_yield_curve,
+        "th_public_debt": _safe_th_public_debt,
+        "th_retail_gold": _safe_th_retail_gold,
+        "th_set_flow": _safe_th_set_flow,
+        "th_set_breadth": _safe_th_set_breadth,
+        "th_set_valuation": _safe_th_set_valuation,
+        "central_banks": _safe_central_banks,
+    }
+
+    results: Dict[str, Any] = {}
+    pool = ThreadPoolExecutor(max_workers=14, thread_name_prefix="roundtable-macro-live")
+    try:
+        future_map = {pool.submit(fn): key for key, fn in tasks.items()}
+        done, _ = cf_wait(future_map.keys(), timeout=10.0)
+        for fut in done:
+            key = future_map[fut]
+            try:
+                val = fut.result(timeout=0)
+                if val is not None:
+                    results[key] = val
+            except Exception:
+                continue
+    except Exception:
+        return None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    if not results:
+        return None
+
+    us_block = {
+        k: results[src]
+        for k, src in (
+            ("yield_curve", "us_yield_curve"),
+            ("financial_stress", "us_financial_stress"),
+            ("sector_rotation", "us_sector_rotation"),
+            ("auction_10y_note", "us_auction_10y"),
+            ("auction_13w_bill", "us_auction_13w"),
+            ("national_debt", "us_national_debt"),
+        )
+        if src in results
+    }
+    th_block = {
+        k: results[src]
+        for k, src in (
+            ("hard_data", "th_hard_data"),
+            ("yield_curve", "th_yield_curve"),
+            ("public_debt", "th_public_debt"),
+            ("retail_gold", "th_retail_gold"),
+            ("set_flow", "th_set_flow"),
+            ("set_breadth", "th_set_breadth"),
+            ("set_valuation", "th_set_valuation"),
+        )
+        if src in results
+    }
+    global_block = {
+        k: results[src]
+        for k, src in (
+            ("crypto_liquidity", "global_crypto_liquidity"),
+            ("gold_cot", "global_gold_cot"),
+            ("commodity_vol", "global_commodity_vol"),
+        )
+        if src in results
+    }
+    payload: Dict[str, Any] = {}
+    if us_block:
+        payload["us"] = us_block
+    if th_block:
+        payload["th"] = th_block
+    if global_block:
+        payload["global"] = global_block
+    if "central_banks" in results:
+        payload["central_banks"] = results["central_banks"]
+    return payload or None
+
+
+def _compute_offline_look_through_summary(state: Any, portfolio_id: str, total_val: float) -> Optional[Dict[str, Any]]:
+    """Read-only offline look-through from cached fund constituents + static master catalog (zero HTTP calls)."""
+    if total_val <= 0:
+        return None
+    try:
+        from decimal import Decimal
+        from core.portfolio.look_through_calculator import LookThroughCalculator
+        from core.portfolio.look_through_models import (
+            FundConstituentHolding,
+            FundConstituentsDomain,
+            FundConstituentSector,
+        )
+        from tools.portfolio.adapters.thai_fund.master_fund_catalog import find_master_fund
+        from tools.portfolio.adapters.thai_fund.pvd_symbol_mapper import resolve_pvd_symbol
+
+        cache_dir_env = os.environ.get("FINNOMENA_CACHE_DIR")
+        cache_file = (Path(cache_dir_env) if cache_dir_env else Path("data/cache")) / "finnomena_constituents_cache.json"
+        raw_cache: Dict[str, Any] = {}
+        if cache_file.exists():
+            try:
+                loaded = json.loads(cache_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    raw_cache = loaded
+            except Exception:
+                raw_cache = {}
+        normalized_cache = {" ".join(str(k).strip().upper().split()): v for k, v in raw_cache.items()}
+
+        fund_map: Dict[str, Any] = {}
+        holdings_list = getattr(state, "holdings", ()) or ()
+        for h in holdings_list:
+            sym = str(getattr(h, "symbol", "") or "").strip().upper()
+            asset_type = str(getattr(h, "asset_type", "") or "").strip().upper()
+            is_fund = any(k in asset_type for k in ("FUND", "MUTUAL_FUND", "PVD", "RMF", "SSF", "THAIESG", "ETF")) or sym.startswith("PVD_")
+            if not is_fund or not sym or sym in fund_map:
+                continue
+
+            norm_sym = " ".join(sym.split())
+            cached_entry = normalized_cache.get(norm_sym)
+            if isinstance(cached_entry, dict) and isinstance(cached_entry.get("data"), dict):
+                cd = cached_entry["data"]
+                fund_map[sym] = FundConstituentsDomain(
+                    fund_id=str(cd.get("fund_id") or sym),
+                    symbol=sym,
+                    as_of_date=str(cd.get("as_of_date") or ""),
+                    master_fund_name=cd.get("master_fund_name"),
+                    master_fund_ticker=cd.get("master_fund_ticker"),
+                    top_holdings=[
+                        FundConstituentHolding(
+                            name=str(item.get("name") or ""),
+                            percent=Decimal(str(item.get("percent") or 0)),
+                            ticker=item.get("ticker"),
+                            asset_type=str(item.get("asset_type") or "EQUITY"),
+                        )
+                        for item in (cd.get("top_holdings") or [])
+                        if isinstance(item, dict)
+                    ],
+                    sector_breakdown=[
+                        FundConstituentSector(
+                            sector_name_th=str(sec.get("sector_name_th") or ""),
+                            sector_name_en=str(sec.get("sector_name_en") or sec.get("sector") or ""),
+                            percent=Decimal(str(sec.get("percent") or 0)),
+                        )
+                        for sec in (cd.get("sector_breakdown") or [])
+                        if isinstance(sec, dict)
+                    ],
+                    asset_allocation={
+                        str(ak): Decimal(str(av))
+                        for ak, av in (cd.get("asset_allocation") or {}).items()
+                    },
+                    is_curated=bool(cd.get("is_curated", False)),
+                    source_date=cd.get("as_of_date"),
+                )
+                continue
+
+            resolved_sym, _ = resolve_pvd_symbol(sym)
+            master = find_master_fund(resolved_sym) or find_master_fund(sym)
+            if master is not None:
+                fund_map[sym] = FundConstituentsDomain(
+                    fund_id=sym,
+                    symbol=sym,
+                    as_of_date="",
+                    master_fund_name=getattr(master, "master_name", None),
+                    master_fund_ticker=getattr(master, "master_ticker", None),
+                    top_holdings=[
+                        FundConstituentHolding(
+                            name=str(cn),
+                            percent=Decimal(str(wt)),
+                            ticker=str(tk),
+                            asset_type="EQUITY",
+                        )
+                        for tk, cn, wt in (getattr(master, "top_holdings", ()) or ())
+                    ],
+                    sector_breakdown=[
+                        FundConstituentSector(
+                            sector_name_th=str(sn),
+                            sector_name_en=str(sn),
+                            percent=Decimal(str(wt)),
+                        )
+                        for sn, wt in (getattr(master, "sector_weights", {}) or {}).items()
+                    ],
+                    asset_allocation={"Equities": Decimal("100")},
+                    is_curated=True,
+                )
+
+        if not fund_map:
+            return None
+        lt = LookThroughCalculator.calculate(
+            holdings=list(holdings_list),
+            fund_constituents_map=fund_map,
+            total_nav_thb=Decimal(str(total_val)),
+            portfolio_id=portfolio_id,
+        )
+        return {
+            "top_overlapped_stocks": [
+                {
+                    "ticker": getattr(s, "ticker", ""),
+                    "company_name": getattr(s, "company_name", ""),
+                    "direct_weight_pct": float(getattr(s, "direct_weight_pct", 0) or 0),
+                    "indirect_weight_pct": float(getattr(s, "indirect_weight_pct", 0) or 0),
+                    "total_weight_pct": float(getattr(s, "total_weight_pct", 0) or 0),
+                    "is_cap_breached": bool(getattr(s, "is_cap_breached", False)),
+                    "is_hidden_concentration": bool(getattr(s, "is_hidden_concentration", False)),
+                }
+                for s in (getattr(lt, "top_overlapped_stocks", None) or [])
+            ],
+            "hidden_concentration_warnings": list(getattr(lt, "hidden_concentration_warnings", None) or []),
+            "crowded_sectors": [
+                {
+                    "sector_name": getattr(sec, "sector_name", ""),
+                    "weight_pct": float(getattr(sec, "weight_pct", 0) or 0),
+                }
+                for sec in (getattr(lt, "sector_exposure", None) or [])
+                if getattr(sec, "is_crowded", False)
+            ],
+        }
+    except Exception:
+        return None
+
+
+def _goals_reader(portfolio_id: str = "default") -> List[Dict[str, Any]]:
+    """Shared read-only loader for structured financial goals progress."""
+    try:
+        raw_goals = get_portfolio_service().get_structured_goals(portfolio_id=portfolio_id) or ()
+        out_goals: List[Dict[str, Any]] = []
+        for g in raw_goals:
+            if not isinstance(g, dict):
+                continue
+            out_goals.append({
+                "name": g.get("name"),
+                "goal_type": g.get("goal_type"),
+                "target_amount_thb": g.get("target_amount_thb"),
+                "current_amount_thb": g.get("current_amount_thb"),
+                "progress_pct": g.get("progress_pct"),
+                "deadline": g.get("deadline"),
+                "deadline_days_left": g.get("deadline_days_left"),
+                "priority_tier": g.get("priority_tier") or "wants",
+                "flexibility": g.get("flexibility") or "none",
+                "monthly_savings_thb": g.get("monthly_savings_thb"),
+                "required_return_pct": g.get("required_return_pct"),
+                "tension_level": g.get("tension_level"),
+                "adjustment_levers": g.get("adjustment_levers"),
+            })
+        return out_goals
+    except Exception:
+        return []
+
+
+def _portfolio_state_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    """Shared read-only loader for structured portfolio state, cash, targets, goals, look-through."""
+    try:
+        state = get_portfolio_service().get_structured_portfolio_state(
+            portfolio_id=portfolio_id, refresh_prices=False
+        )
+        if not state:
+            return None
+        summary = getattr(state, "summary", None)
+        total_val = float(getattr(summary, "total_value_thb", 0.0) or 0.0) if summary else 0.0
+        total_cost = float(getattr(summary, "total_cost_basis_thb", 0.0) or 0.0) if summary else 0.0
+        total_unrealized = float(getattr(summary, "total_unrealized_profit", 0.0) or 0.0) if summary else 0.0
+        fx_rates = getattr(state, "fx_rates", {}) or {}
+        fx_usd_thb = float(fx_rates.get("USDTHB") or 0.0)
+
+        cash_thb = float(getattr(summary, "cash_thb", 0.0) or 0.0) if summary else 0.0
+        cash_thb_only = 0.0
+        cash_usd_val_thb = 0.0
+        computed_cash_from_holdings = 0.0
+        raw_holdings = getattr(state, "holdings", ()) or ()
+        holdings = []
+        for h in raw_holdings:
+            sym = str(getattr(h, "symbol", "") or "").strip()
+            asset_type = str(getattr(h, "asset_type", "") or "").strip()
+            h_val = float(getattr(h, "market_value_thb", 0.0) or 0.0)
+            is_cash_holding = asset_type.lower() == "cash" or sym.upper() in {"CASH_THB", "CASH_USD", "CASH"}
+            if is_cash_holding:
+                computed_cash_from_holdings += h_val
+                if sym.upper() == "CASH_USD":
+                    cash_usd_val_thb += h_val
+                else:
+                    cash_thb_only += h_val
+            weight_pct = round((h_val / total_val * 100.0), 2) if total_val > 0 else None
+            if sym.upper() == "CASH_USD":
+                currency = "USD"
+            elif sym.upper() == "CASH_THB":
+                currency = "THB"
+            elif getattr(h, "avg_cost_usd", None) is not None:
+                currency = "USD"
+            elif getattr(h, "avg_cost_thb", None) is not None:
+                currency = "THB"
+            elif getattr(h, "current_price_usd", None) is not None:
+                currency = "USD"
+            else:
+                currency = "THB"
+            holdings.append({
+                "symbol": sym,
+                "company_name": getattr(h, "company_name", None),
+                "asset_type": asset_type or None,
+                "currency": currency,
+                "units": getattr(h, "units", 0),
+                "avg_cost": getattr(h, "avg_cost_usd", None) or getattr(h, "avg_cost_thb", None) or getattr(h, "avg_cost", None),
+                "current_price_thb": getattr(h, "current_price_thb", None),
+                "current_price_usd": getattr(h, "current_price_usd", None),
+                "fx_rate": getattr(h, "fx_rate", None),
+                "market_value_thb": h_val,
+                "current_weight_pct": weight_pct,
+                "unrealized_pnl_percent": getattr(h, "unrealized_pnl_percent", None),
+                "accumulated_dividend_thb": getattr(h, "accumulated_dividend_thb", None),
+                "accumulated_dividend_native": getattr(h, "accumulated_dividend_native", None),
+                "upcoming_dividend_thb": getattr(h, "upcoming_dividend_thb", None),
+                "upcoming_dividend_native": getattr(h, "upcoming_dividend_native", None),
+                "dividend_rounds": [
+                    r.model_dump() if hasattr(r, "model_dump") else r
+                    for r in (getattr(h, "dividend_rounds", None) or [])
+                ],
+                "dividend_source": getattr(h, "dividend_source", None),
+                "pe_ratio": getattr(h, "pe_ratio", None),
+                "eps": getattr(h, "eps", None),
+                "payout_ratio": getattr(h, "payout_ratio", None),
+                "market_cap_value": getattr(h, "market_cap_value", None),
+                "dividend_per_share": getattr(h, "dividend_per_share", None),
+                "dividend_yield": getattr(h, "dividend_yield", None),
+                "bucket_id": getattr(h, "bucket_id", None),
+            })
+
+        if cash_thb <= 0.0 and computed_cash_from_holdings > 0.0:
+            cash_thb = computed_cash_from_holdings
+        holdings.sort(key=lambda item: float(item.get("market_value_thb") or 0.0), reverse=True)
+        cash_pct = round((cash_thb / total_val * 100.0), 2) if total_val > 0 else None
+
+        alloc_targets = [
+            {
+                "bucket_id": getattr(t, "bucket_id", ""),
+                "name": getattr(t, "name", ""),
+                "target_percent": float(getattr(t, "target_percent", 0.0) or 0.0),
+            }
+            for t in (getattr(state, "allocation_targets", ()) or ())
+        ]
+        lt_summary = _compute_offline_look_through_summary(state, portfolio_id, total_val)
+
+        out: Dict[str, Any] = {
+            "total_value_thb": total_val,
+            "total_cost_basis_thb": total_cost,
+            "total_unrealized_profit_thb": total_unrealized,
+            "cash_thb": round(cash_thb, 2),
+            "cash_thb_only": round(cash_thb_only, 2),
+            "cash_usd_val_thb": round(cash_usd_val_thb, 2),
+            "cash_pct": cash_pct,
+            "fx_usd_thb": fx_usd_thb if fx_usd_thb > 0 else None,
+            "holdings": holdings,
+            "allocation_targets": alloc_targets,
+            "watchlist_items": _read_watchlist_items(portfolio_id),
+            "goals_progress": _goals_reader(portfolio_id),
+        }
+        if lt_summary:
+            out["look_through_summary"] = lt_summary
+        return out
+    except Exception:
+        return None
+
+
+def _confirmed_axis_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    try:
+        from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
+
+        return ConfirmedPolicyAdapter(uow_factory=SqliteInvestorRuntimeUowFactory()).get_confirmed_investment_axis(
+            portfolio_id
+        )
+    except Exception:
+        return None
+
+
+def _financial_context_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    try:
+        fc = get_financial_context_service().get_financial_context(portfolio_id)
+        return dataclasses.asdict(fc) if fc is not None else None
+    except Exception:
+        return None
+
+
+def _bucket_policy_reader(portfolio_id: str = "default") -> Optional[List[Dict[str, Any]]]:
+    try:
+        from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
+
+        uow_factory = SqliteInvestorRuntimeUowFactory()
+        scope = f"portfolio:{portfolio_id}"
+        with uow_factory.open() as uow:
+            snap = uow.planning.get_confirmed_snapshot(scope, "bucket_policy")
+            if snap:
+                b = snap.get("buckets") or snap.get("purpose_buckets")
+                if b:
+                    return b
+    except Exception:
+        pass
+    try:
+        p_state = get_portfolio_service().get_structured_portfolio_state(
+            portfolio_id=portfolio_id, refresh_prices=False
+        )
+        if p_state:
+            snap = getattr(p_state, "accepted_policy_snapshot", None)
+            if isinstance(snap, dict):
+                b = snap.get("purpose_buckets") or snap.get("buckets")
+                if b:
+                    return b
+            pol = getattr(p_state, "allocation_policy", None)
+            if isinstance(pol, dict):
+                b = pol.get("purpose_buckets") or pol.get("buckets")
+                if b:
+                    return b
+            targets = getattr(p_state, "allocation_targets", None)
+            if targets:
+                return [
+                    {
+                        "id": getattr(t, "bucket_id", ""),
+                        "name": getattr(t, "name", ""),
+                        "target_pct": float(getattr(t, "target_percent", 0.0) or 0.0),
+                    }
+                    for t in targets
+                ]
+    except Exception:
+        pass
+    return None
+
+
+def _investor_essence_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    try:
+        from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
+
+        uow_factory = SqliteInvestorRuntimeUowFactory()
+        with uow_factory.open() as uow:
+            snap = uow.planning.get_confirmed_snapshot("workspace", "investor_essence")
+        if not isinstance(snap, dict):
+            return None
+        claims = []
+        for c in (snap.get("accepted_claims") or []):
+            if isinstance(c, dict):
+                txt = str(c.get("effective_text") or c.get("final_text") or c.get("text") or "").strip()
+                if txt:
+                    claims.append({
+                        "text": txt,
+                        "source_kind": c.get("source_kind"),
+                        "fit_rating": c.get("fit_rating"),
+                    })
+        return {
+            "statement": snap.get("statement") or "",
+            "accepted_claims": claims,
+            "unresolved_topics": list(snap.get("unresolved_topics") or []),
+            "confirmed_at_iso": snap.get("confirmed_at_iso"),
+            "content_hash": snap.get("content_hash") or "",
+        }
+    except Exception:
+        return None
+
+
+def _resolve_candidate_symbols(ticker: str, market: str = "US") -> tuple[str, List[str]]:
+    """Resolve canonical ticker + provider symbol aliases (.BK for TH) offline."""
+    clean_ticker = ticker.strip().upper()
+    clean_mkt = (market or "US").strip().upper()
+    symbols_to_try: List[str] = [clean_ticker]
+    try:
+        resolved = get_asset_resolver().resolve(clean_ticker)
+        if resolved and getattr(resolved, "provider_symbol", None):
+            psym = str(resolved.provider_symbol).strip().upper()
+            if psym and psym not in symbols_to_try:
+                symbols_to_try.insert(0, psym)
+        if resolved and getattr(resolved, "market", None) and not market:
+            clean_mkt = str(resolved.market).strip().upper()
+    except Exception:
+        pass
+    if clean_mkt == "TH" and not clean_ticker.endswith(".BK"):
+        bk = f"{clean_ticker}.BK"
+        if bk not in symbols_to_try:
+            symbols_to_try.append(bk)
+    return clean_mkt, symbols_to_try
+
+
+def _read_offline_cached_financials(ticker: str, market: str = "US") -> Optional[Dict[str, Any]]:
+    """Shared offline reader for SQLite FinancialStatementsDTO v6 cache (zero HTTP calls)."""
+    try:
+        from api.config import get_state_db_path
+        from tools.market.financials.adapters.sqlite_cache_adapter import SQLiteCacheAdapter
+        from tools.market.terminal_v2.application.cache import serialize_cache_object
+
+        clean_mkt, symbols_to_try = _resolve_candidate_symbols(ticker, market)
+
+        env_db = os.getenv("WEBUI_STATE_DB_PATH")
+        raw_dbs = [Path(env_db)] if env_db else [Path(get_state_db_path()), Path("data/webui_state.db")]
+
+        read_errors: List[str] = []
+        seen_dbs: set[str] = set()
+        for db_path in raw_dbs:
+            key = str(db_path.resolve()) if db_path.exists() else str(db_path)
+            if key in seen_dbs or not db_path.is_file():
+                continue
+            seen_dbs.add(key)
+            adapter = SQLiteCacheAdapter(db_path=str(db_path))
+            for sym in symbols_to_try:
+                try:
+                    entry = adapter.get_read_only(clean_mkt, sym)
+                    if entry is not None and getattr(entry, "statements", None) is not None:
+                        return serialize_cache_object(entry.statements)
+                except Exception as exc:
+                    read_errors.append(f"{db_path.name}: {exc}")
+        if read_errors:
+            raise ValueError("Failed to read retained financials: " + "; ".join(read_errors))
+    except Exception as exc:
+        raise RuntimeError(f"Failed to read retained financials for {ticker}: {exc}") from exc
+    return None
+
+
+def _read_cached_ohlcv_snapshot(ticker: str, market: str = "US") -> Optional[Dict[str, Any]]:
+    """Shared offline reader for cached OHLCVResponseDTO telemetry (zero HTTP calls)."""
+    try:
+        from datetime import datetime, timezone
+
+        cache_lock = getattr(_OHLCV_SERVICE, "_cache_lock", None)
+        cache_store = getattr(_OHLCV_SERVICE, "_cache", None)
+        if cache_lock is None or not isinstance(cache_store, dict):
+            return None
+
+        _, symbols_to_try = _resolve_candidate_symbols(ticker, market)
+        best_entry = None
+        best_ts = -1.0
+        with cache_lock:
+            for sym in symbols_to_try:
+                prefix = f"{sym}:"
+                for k, val in cache_store.items():
+                    if not isinstance(k, str) or not k.upper().startswith(prefix):
+                        continue
+                    if isinstance(val, tuple) and len(val) == 2:
+                        cached_at, dto = val
+                        if isinstance(cached_at, (int, float)) and cached_at >= best_ts and dto is not None:
+                            best_ts = float(cached_at)
+                            best_entry = dto
+
+        if best_entry is None:
+            return None
+
+        candles = getattr(best_entry, "candles", None) or []
+        latest_candle = candles[-1] if candles else None
+        latest_date = None
+        if latest_candle is not None and getattr(latest_candle, "timestamp", None) is not None:
+            latest_date = datetime.fromtimestamp(
+                int(latest_candle.timestamp) / 1000, tz=timezone.utc
+            ).strftime("%Y-%m-%d")
+        price_as_of = getattr(best_entry, "price_as_of", None) or latest_date
+        cur_price = getattr(best_entry, "current_price", None)
+        if cur_price is None and latest_candle is not None:
+            cur_price = getattr(latest_candle, "close", None)
+        pivots = getattr(best_entry, "pivot_levels", None)
+        if pivots is not None and hasattr(pivots, "model_dump"):
+            pivots = pivots.model_dump()
+        latest_candle_dict = (
+            latest_candle.model_dump()
+            if latest_candle is not None and hasattr(latest_candle, "model_dump")
+            else None
+        )
+        return {
+            "analysis_price": cur_price,
+            "current_price": cur_price,
+            "analysis_price_as_of": price_as_of,
+            "price_source": f"ohlcv_cache:{getattr(best_entry, 'provider_name', 'yfinance')}",
+            "latest_ohlcv_date": latest_date or price_as_of,
+            "price_change": getattr(best_entry, "price_change", None),
+            "price_change_pct": getattr(best_entry, "price_change_pct", None),
+            "week52_high": getattr(best_entry, "week52_high", None),
+            "week52_low": getattr(best_entry, "week52_low", None),
+            "week52_coverage_calendar_days": getattr(best_entry, "week52_coverage_calendar_days", 0),
+            "currency": getattr(best_entry, "currency", None),
+            "requested_range": getattr(best_entry, "requested_range", None),
+            "interval": getattr(best_entry, "interval", None),
+            "bar_count": len(candles),
+            "pivot_levels": pivots,
+            "pivot_period": getattr(best_entry, "pivot_period", None),
+            "pivot_as_of": getattr(best_entry, "pivot_as_of", None),
+            "latest_candle": latest_candle_dict,
+            "price_sync_status": "cached_offline",
+        }
+    except Exception:
+        return None
+
+
+def _read_portfolio_overview_for_export(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    """Combine offline portfolio state and risk/cash advisory summary for export parity."""
+    state = _portfolio_state_reader(portfolio_id=portfolio_id)
+    adv = _read_offline_portfolio_advisory(portfolio_id=portfolio_id)
+    if state is None and adv is None:
+        return None
+    out: Dict[str, Any] = dict(state or {})
+    if isinstance(adv, dict):
+        out["advisory_summary"] = {
+            "evaluated_at": adv.get("evaluated_at"),
+            "data_mode": adv.get("data_mode"),
+            "total_nav_thb": adv.get("total_nav_thb"),
+            "risk_radar": adv.get("risk_radar"),
+            "cash_plan": adv.get("cash_plan"),
+            "anomaly_warnings": adv.get("anomaly_warnings") or [],
+        }
+    return out
+
+
+def _read_investor_essence_bundle(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+    """Combine confirmed @Essence statement, 8-section axis, financial context, and bucket policy."""
+    essence = _investor_essence_reader(portfolio_id)
+    confirmed_axis = _confirmed_axis_reader(portfolio_id)
+    financial_context = _financial_context_reader(portfolio_id)
+    bucket_policy = _bucket_policy_reader(portfolio_id)
+    if not any((essence, confirmed_axis, financial_context, bucket_policy)):
+        return None
+    return {
+        "investor_essence": essence,
+        "confirmed_axis": confirmed_axis,
+        "financial_context": financial_context,
+        "bucket_policy": bucket_policy,
+    }
+
+
+def _warm_macro_observables_cache(*, force: bool = False) -> None:
+    """Populate Terminal V2/V1 shared market cache with live macro feeds before NotebookLM export.
+
+    Runs all independent keyless institutional feeds concurrently with a bounded wall-clock
+    budget so NotebookLM bundles contain live US, Thailand, EU/Global BIS, Commodity, and
+    Crypto Liquidity observables instead of empty `status: missing` placeholders.
+    Skips automatically under pytest unless `force=True` so offline unit tests never hit the network.
+    """
+    if not force and os.getenv("PYTEST_CURRENT_TEST"):
+        return
+
+    from concurrent.futures import ThreadPoolExecutor, wait as cf_wait
+    from tools.market.terminal_v2.bootstrap import get_shared_market_cache
+
+    try:
+        v2 = get_terminal_data_service()
+    except Exception:
+        v2 = None
+    try:
+        v1 = get_terminal_service()
+    except Exception:
+        v1 = None
+    cache = get_shared_market_cache()
+
+    def _warm_crypto_liquidity() -> None:
+        if v2 is None:
+            return
+        snap = v2.get_crypto_macro_liquidity()
+        if snap is not None:
+            cache.set("macro:crypto_liquidity", snap, ttl_seconds=900.0)
+
+    tasks: List[Callable[[], Any]] = []
+    if v2 is not None:
+        tasks.extend([
+            v2.get_treasury_yield_curve,
+            v2.get_financial_stress,
+            lambda: v2.get_metals_cot(commodity="gold"),
+            lambda: v2.get_metals_cot(commodity="silver"),
+            v2.get_reference_rates,
+            v2.get_global_policy_rates,
+            v2.get_all_commodity_volatilities,
+            lambda: v2.get_auction_demand_summary(security_type="Note", security_term="10-Year"),
+            lambda: v2.get_auction_demand_summary(security_type="Bill", security_term="13-Week"),
+            lambda: v2.get_treasury_auctions(limit=10),
+            lambda: v2.get_treasury_debt(limit=5),
+            v2.get_thai_yield_curve,
+            v2.get_thai_public_debt,
+            v2.get_thai_fund_asset_allocation,
+            v2.get_thai_bond_market_stats,
+            v2.get_thai_corporate_bond_issuance,
+            _warm_crypto_liquidity,
+            lambda: v2.get_spot_etf_flows(asset="ETH"),
+            lambda: v2.get_prediction_markets(limit=30),
+        ])
+    if v1 is not None:
+        tasks.extend([
+            v1.get_retail_gold,
+            lambda: v1.get_investor_flow(market="SET"),
+            lambda: v1.get_market_valuation(market="SET"),
+            lambda: v1.get_market_breadth(market="SET"),
+        ])
+    if not tasks:
+        return
+
+    pool = ThreadPoolExecutor(max_workers=14, thread_name_prefix="nlm-macro-warm")
+    try:
+        futures = [pool.submit(fn) for fn in tasks]
+        done, _ = cf_wait(futures, timeout=12.0)
+        for fut in done:
+            try:
+                fut.result(timeout=0)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def build_macro_notebooklm_export_service(
     queue: Any = None,
 ) -> "MacroNotebookLMExportService":
     from application.macro.notebooklm_export_service import MacroNotebookLMExportService
+    from tools.archivist.runtime_layout import runtime_root_for
     from tools.macro.adapters.macro_corpus_adapter import MacroCorpusAdapter
     from tools.macro.notebooklm_bundle_builder import MacroExportBundleBuilder
     from api.db.adapters import SqliteMacroExportRepositoryAdapter
@@ -228,8 +1822,31 @@ def build_macro_notebooklm_export_service(
         NotebookLMResearchExportPipelineAdapter,
     )
 
+    vault_root = _get_vault_path()
+    sector_dir_arg: Optional[Path] = None
+    env_sr_dir = os.getenv("SECTOR_ROTATION_RUNTIME_DIR")
+    if env_sr_dir:
+        sector_dir_arg = Path(env_sr_dir)
+    else:
+        vault_rt_sector = runtime_root_for(vault_root, create=False) / "sector_rotation"
+        if (vault_rt_sector / "state.json").is_file() or (vault_rt_sector / "snapshots").is_dir():
+            sector_dir_arg = vault_rt_sector
+
+    def _read_evaluated_thailand_hard_data() -> Optional[Dict[str, Any]]:
+        try:
+            return get_thai_hard_data_service().get_snapshot()
+        except Exception:
+            return None
+
     return MacroNotebookLMExportService(
-        corpus_reader=MacroCorpusAdapter(),
+        corpus_reader=MacroCorpusAdapter(
+            vault_path=vault_root,
+            sector_dir=sector_dir_arg,
+            digest_provider=_read_daily_digest_snapshot,
+            weekly_digest_provider=_read_weekly_digest_snapshot,
+            cache_warmer=_warm_macro_observables_cache,
+            hard_data_provider=_read_evaluated_thailand_hard_data,
+        ),
         bundle_builder=MacroExportBundleBuilder(),
         repo=SqliteMacroExportRepositoryAdapter(),
         dispatcher=_JobQueueDispatchAdapter(queue),
@@ -263,11 +1880,9 @@ def build_equity_notebooklm_export_service(
             if not state or not getattr(state, "holdings", None):
                 return None
 
-            clean_sym = sym.replace(".BK", "").strip().upper()
             target_holding = None
             for h in state.holdings:
-                h_sym = getattr(h, "symbol", "").replace(".BK", "").strip().upper()
-                if h_sym == clean_sym or getattr(h, "symbol", "").strip().upper() == sym.strip().upper():
+                if _match_ticker_symbol(str(getattr(h, "symbol", "")), sym):
                     target_holding = h
                     break
 
@@ -276,9 +1891,14 @@ def build_equity_notebooklm_export_service(
                     "is_held": False,
                     "units": 0.0,
                     "avg_cost": None,
+                    "current_price_thb": getattr(target_holding, "current_price_thb", None) if target_holding else None,
+                    "current_price_usd": getattr(target_holding, "current_price_usd", None) if target_holding else None,
                     "unrealized_pnl_pct": None,
                     "current_weight_pct": 0.0,
-                    "bucket_id": None,
+                    "bucket_id": getattr(target_holding, "bucket_id", None) if target_holding else None,
+                    "company_name": getattr(target_holding, "company_name", None) if target_holding else None,
+                    "market_value_thb": 0.0,
+                    "position_action_hint": getattr(target_holding, "position_action_hint", None) if target_holding else None,
                 }
 
             total_val = getattr(state.summary, "total_value_thb", 0.0) if state.summary else 0.0
@@ -291,15 +1911,286 @@ def build_equity_notebooklm_export_service(
                 "is_held": True,
                 "units": float(getattr(target_holding, "units", 0.0)),
                 "avg_cost": float(avg_cost) if avg_cost is not None else None,
+                "current_price_thb": getattr(target_holding, "current_price_thb", None),
+                "current_price_usd": getattr(target_holding, "current_price_usd", None),
+                "fx_rate": getattr(target_holding, "fx_rate", None),
                 "unrealized_pnl_pct": float(pnl_pct) if pnl_pct is not None else None,
                 "current_weight_pct": float(weight_pct),
                 "bucket_id": getattr(target_holding, "bucket_id", None),
+                "company_name": getattr(target_holding, "company_name", None),
+                "market_value_thb": float(market_val or 0.0),
+                "accumulated_dividend_thb": getattr(target_holding, "accumulated_dividend_thb", None),
+                "accumulated_dividend_native": getattr(target_holding, "accumulated_dividend_native", None),
+                "upcoming_dividend_thb": getattr(target_holding, "upcoming_dividend_thb", None),
+                "upcoming_dividend_native": getattr(target_holding, "upcoming_dividend_native", None),
+                "dividend_rounds": [
+                    r.model_dump() if hasattr(r, "model_dump") else r
+                    for r in (getattr(target_holding, "dividend_rounds", None) or [])
+                ],
+                "dividend_source": getattr(target_holding, "dividend_source", None),
+                "pe_ratio": getattr(target_holding, "pe_ratio", None),
+                "eps": getattr(target_holding, "eps", None),
+                "payout_ratio": getattr(target_holding, "payout_ratio", None),
+                "market_cap_value": getattr(target_holding, "market_cap_value", None),
+                "dividend_per_share": getattr(target_holding, "dividend_per_share", None),
+                "dividend_yield": getattr(target_holding, "dividend_yield", None),
+                "position_action_hint": getattr(target_holding, "position_action_hint", None),
             }
-        except Exception:
+        except Exception as exc:
+            logger.debug("Portfolio holding lookup failed for %s: %s", sym, exc)
             return None
 
+    def _to_export_dict(val: Any) -> Any:
+        from enum import Enum
+        if isinstance(val, Enum):
+            return val.value
+        if dataclasses.is_dataclass(val):
+            return {k: _to_export_dict(v) for k, v in dataclasses.asdict(val).items()}
+        if isinstance(val, dict):
+            return {str(k): _to_export_dict(v) for k, v in val.items()}
+        if isinstance(val, (list, tuple)):
+            return [_to_export_dict(v) for v in val]
+        return val
+
+    def _parse_json_field(raw: Any) -> Any:
+        if isinstance(raw, (dict, list)):
+            return raw
+        if isinstance(raw, str) and raw.strip():
+            try:
+                return json.loads(raw)
+            except Exception:
+                return raw
+        return raw
+
+    def _extract_payload(item: Dict[str, Any]) -> Any:
+        if item.get("payload") is not None:
+            return item["payload"]
+        if "payload_json" in item:
+            return _parse_json_field(item.get("payload_json"))
+        return item.get("payload")
+
+    def _read_thesis_history_snapshot(sym: str) -> List[Dict[str, Any]]:
+        try:
+            from tools.thesis.thesis_file_store import ThesisFileStore
+            store = ThesisFileStore()
+            out: List[Dict[str, Any]] = []
+            seen_keys: set[tuple[str, Any]] = set()
+            for cand in _equity_ticker_candidates(sym):
+                if not store._get_ticker_json_path(cand).is_file():
+                    continue
+                claims = store.load_claims(cand) or []
+                for c in claims:
+                    d = _to_export_dict(c)
+                    k = (str(d.get("claim_id") or ""), d.get("version"))
+                    if k in seen_keys:
+                        continue
+                    seen_keys.add(k)
+                    out.append(d)
+            return out
+        except Exception as exc:
+            logger.debug("Thesis history lookup failed for %s: %s", sym, exc)
+            return []
+
+    def _read_pit_ledger_snapshot(sym: str) -> Any:
+        try:
+            from tools.market.pit_fundamentals_ledger import get_default_pit_dir
+            pit_dir = get_default_pit_dir()
+            for cand in _equity_ticker_candidates(sym):
+                p = pit_dir / f"{cand}.json"
+                if p.is_file():
+                    return json.loads(p.read_text(encoding="utf-8"))
+            return None
+        except Exception as exc:
+            logger.debug("PIT ledger lookup failed for %s: %s", sym, exc)
+            return None
+
+    def _read_dcf_evaluations_snapshot(sym: str) -> List[Dict[str, Any]]:
+        try:
+            from contextlib import closing
+            from api.db.connection import get_connection
+            from api.db.repositories.dcf_repository import list_dcf_evaluations_by_ticker
+            cands = _equity_ticker_candidates(sym)
+            out: List[Dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            with closing(get_connection()) as conn:
+                for cand in cands:
+                    rows = list_dcf_evaluations_by_ticker(conn, cand, limit=None)
+                    for r in rows:
+                        d = dict(r)
+                        eid = str(d.get("evaluation_id") or "")
+                        if eid and eid in seen_ids:
+                            continue
+                        if eid:
+                            seen_ids.add(eid)
+                        d["scenarios"] = _parse_json_field(d.get("scenarios_json"))
+                        d["corporate_action_evidence"] = _parse_json_field(d.get("corporate_action_evidence_json"))
+                        d["input_snapshot"] = _parse_json_field(d.get("input_snapshot_json"))
+                        out.append(d)
+            out.sort(key=lambda x: (str(x.get("evaluated_at") or ""), float(x.get("created_at") or 0.0)), reverse=True)
+            return out
+        except Exception as exc:
+            logger.debug("DCF evaluations lookup failed for %s: %s", sym, exc)
+            return []
+
+    def _read_estimate_records_snapshot(sym: str) -> List[Dict[str, Any]]:
+        try:
+            from contextlib import closing
+            from api.db.connection import get_connection
+            from api.db.repositories.institutional_ledger_repository import list_estimate_records
+            with closing(get_connection()) as conn:
+                rows = list_estimate_records(conn)
+            out: List[Dict[str, Any]] = []
+            for r in rows:
+                row_tick = str(r.get("ticker") or "").strip().upper()
+                if not row_tick or not _match_ticker_symbol(row_tick, sym):
+                    continue
+                item = dict(r)
+                item["payload"] = _extract_payload(item)
+                out.append(item)
+            return out
+        except Exception as exc:
+            logger.debug("Estimate records lookup failed for %s: %s", sym, exc)
+            return []
+
+    def _read_catalyst_ledger_snapshot(sym: str) -> Optional[Dict[str, Any]]:
+        try:
+            from contextlib import closing
+            from api.db.connection import get_connection
+            from api.db.repositories.institutional_ledger_repository import (
+                list_catalyst_revisions,
+                list_catalyst_assessments,
+            )
+            cands = _equity_ticker_candidates(sym)
+            with closing(get_connection()) as conn:
+                catalysts = list_catalyst_revisions(conn)
+                assessments = list_catalyst_assessments(conn)
+            matched_ids: set[str] = set()
+            for c in catalysts:
+                eid = str(c.get("entity_id") or "").strip().upper()
+                ctick = str(c.get("ticker") or "").strip().upper()
+                lclaim = str(c.get("linked_claim_id") or "").strip().upper()
+                if (
+                    (eid and _match_ticker_symbol(eid, sym))
+                    or (ctick and _match_ticker_symbol(ctick, sym))
+                    or any(f"-{cand}-" in lclaim for cand in cands)
+                ):
+                    if c.get("catalyst_id"):
+                        matched_ids.add(str(c["catalyst_id"]))
+            # A catalyst remains one event even if ticker/link metadata changes
+            # in later revisions. Retain its entire history once any version matches.
+            matched_catalysts: List[Dict[str, Any]] = []
+            for catalyst in catalysts:
+                if str(catalyst.get("catalyst_id") or "") in matched_ids:
+                    item = dict(catalyst)
+                    item["payload"] = _extract_payload(item)
+                    matched_catalysts.append(item)
+            matched_assessments: List[Dict[str, Any]] = []
+            for a in assessments:
+                if str(a.get("catalyst_id") or "") in matched_ids:
+                    item = dict(a)
+                    item["payload"] = _extract_payload(item)
+                    matched_assessments.append(item)
+            if not matched_catalysts and not matched_assessments:
+                return None
+            return {
+                "catalysts": matched_catalysts,
+                "assessments": matched_assessments,
+            }
+        except Exception as exc:
+            raise RuntimeError(f"Failed to read retained catalyst ledger for {sym}: {exc}") from exc
+
+    def _read_roundtable_sessions_snapshot(sym: str) -> List[Dict[str, Any]]:
+        try:
+            from contextlib import closing
+            from api.db.connection import get_connection
+            from api.db.repositories.roundtable_repository import (
+                list_roundtable_sessions_by_ticker,
+                get_roundtable_turns,
+            )
+            clean = sym.strip().upper()
+            out: List[Dict[str, Any]] = []
+            with closing(get_connection()) as conn:
+                sessions = list_roundtable_sessions_by_ticker(conn, clean, limit=None)
+                for s in sessions:
+                    s_dict = _to_export_dict(s)
+                    s_dict["decision_playbook"] = _parse_json_field(s_dict.get("decision_playbook_json"))
+                    s_dict["frozen_packet"] = _parse_json_field(s_dict.get("frozen_packet_json"))
+                    s_dict.pop("frozen_packet_json", None)
+                    turns = get_roundtable_turns(conn, s.session_id)
+                    s_dict["turns"] = [_to_export_dict(t) for t in turns]
+                    out.append(s_dict)
+            return out
+        except Exception as exc:
+            logger.debug("Roundtable sessions lookup failed for %s: %s", sym, exc)
+            return []
+
+    def _read_earnings_call_runs_snapshot(sym: str) -> List[Dict[str, Any]]:
+        try:
+            from contextlib import closing
+            from api.db.connection import get_connection
+            from api.db.repositories.earnings_call_repository import list_runs_by_ticker
+            cands = _equity_ticker_candidates(sym)
+            out: List[Dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            with closing(get_connection()) as conn:
+                for cand in cands:
+                    runs = list_runs_by_ticker(conn, cand, limit=None)
+                    for r in runs:
+                        d = _to_export_dict(r)
+                        rid = str(d.get("run_id") or "")
+                        if rid and rid in seen_ids:
+                            continue
+                        if rid:
+                            seen_ids.add(rid)
+                        out.append(d)
+            out.sort(key=lambda x: float(x.get("created_at") or 0.0), reverse=True)
+            return out
+        except Exception as exc:
+            logger.debug("Earnings call runs lookup failed for %s: %s", sym, exc)
+            return []
+
+    class _ScopedExportCorpusReader:
+        """Scope a per-capture memo cache around capture_snapshot without cross-request staleness."""
+
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def capture_snapshot(self, ticker: str, market: str = "US") -> Any:
+            token = _EXPORT_READ_CACHE.set({})
+            try:
+                return self._inner.capture_snapshot(ticker, market=market)
+            finally:
+                _EXPORT_READ_CACHE.reset(token)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
     return EquityNotebookLMExportService(
-        corpus_reader=EquityCorpusAdapter(portfolio_provider=_get_portfolio_holding),
+        corpus_reader=_ScopedExportCorpusReader(EquityCorpusAdapter(
+            portfolio_provider=_get_portfolio_holding,
+            holding_advisory_provider=_read_holding_advisory_for_ticker,
+            watchlist_provider=_read_watchlist_item_for_ticker,
+            active_thesis_provider=_read_active_thesis_snapshot,
+            thesis_exceptions_provider=lambda sym: _read_thesis_pending_exceptions(sym) or [],
+            position_review_provider=_read_equity_position_review,
+            promise_scores_provider=_read_promise_scores_snapshot,
+            analyst_context_provider=_read_analyst_context_snapshot,
+            insider_db_provider=_read_insider_db_summary_snapshot,
+            financials_provider=_read_offline_cached_financials,
+            portfolio_overview_provider=_read_portfolio_overview_for_export,
+            essence_provider=_read_investor_essence_bundle,
+            macro_context_provider=_read_macro_dashboard_snapshot,
+            digest_provider=_read_daily_digest_snapshot,
+            weekly_digest_provider=_read_weekly_digest_snapshot,
+            ohlcv_provider=_read_cached_ohlcv_snapshot,
+            thesis_history_provider=_read_thesis_history_snapshot,
+            pit_ledger_provider=_read_pit_ledger_snapshot,
+            dcf_evaluations_provider=_read_dcf_evaluations_snapshot,
+            estimate_records_provider=_read_estimate_records_snapshot,
+            catalyst_ledger_provider=_read_catalyst_ledger_snapshot,
+            roundtable_sessions_provider=_read_roundtable_sessions_snapshot,
+            earnings_call_runs_provider=_read_earnings_call_runs_snapshot,
+        )),
         bundle_builder=EquityExportBundleBuilder(),
         repo=SqliteEquityExportRepositoryAdapter(),
         dispatcher=_JobQueueDispatchAdapter(queue),
@@ -471,6 +2362,7 @@ def get_confirmation_service():
     """Dependency provider for ConfirmationService."""
     from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
     from application.investor_essence import ConfirmationService
+    from tools.investor_essence.adapters.knowledge_publication_adapter import KnowledgePublicationAdapter
     from tools.investor_essence.adapters.system_adapter import SystemClockAdapter, UuidGeneratorAdapter
 
     knowledge_write_port = None
@@ -484,6 +2376,7 @@ def get_confirmation_service():
         clock=SystemClockAdapter(),
         id_gen=UuidGeneratorAdapter(),
         knowledge_write=knowledge_write_port,
+        knowledge_publisher=KnowledgePublicationAdapter(knowledge_write_port) if knowledge_write_port is not None else None,
     )
 
 
@@ -506,6 +2399,7 @@ def get_investment_axis_service():
     """Dependency provider for InvestmentAxisService."""
     from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
     from application.investor_essence import InvestmentAxisService
+    from tools.investor_essence.adapters.knowledge_publication_adapter import KnowledgePublicationAdapter
     from tools.investor_essence.adapters.llm_adapter import LlmInvestorEssenceAdapter
     from tools.investor_essence.adapters.portfolio_planning_adapter import PortfolioPlanningAdapter
     from tools.investor_essence.adapters.system_adapter import SystemClockAdapter, UuidGeneratorAdapter
@@ -523,6 +2417,7 @@ def get_investment_axis_service():
         id_gen=UuidGeneratorAdapter(),
         knowledge_write=knowledge_write_port,
         portfolio_planning=PortfolioPlanningAdapter(),
+        knowledge_publisher=KnowledgePublicationAdapter(knowledge_write_port) if knowledge_write_port is not None else None,
     )
 
 
@@ -575,6 +2470,8 @@ def get_portfolio_advisory_service():
         PortfolioStateAdapter,
     )
 
+    from tools.portfolio.adapters.portfolio_action_adapter import DefaultPortfolioActionEngineAdapter
+
     vault_path = _get_vault_path()
     return PortfolioAdvisoryService(
         portfolio_reader=PortfolioStateAdapter(),
@@ -583,6 +2480,7 @@ def get_portfolio_advisory_service():
         vault_port=AdvisoryVaultAdapter(vault_path=vault_path),
         synthesizer_port=AdvisorySynthesizerAdapter(),
         look_through_service=get_fund_look_through_service(),
+        action_engine=DefaultPortfolioActionEngineAdapter(),
     )
 
 
@@ -774,6 +2672,13 @@ def get_macro_vintage_service():
     return MacroVintageApplicationService()
 
 
+def get_thai_hard_data_service():
+    """Dependency provider for keyless Thai Hard Data sync & official release updates."""
+    from application.macro.thai_hard_data_service import ThaiHardDataApplicationService
+    from tools.macro.adapters.thai_hard_data_adapter import ThaiHardDataStoreAdapter
+    return ThaiHardDataApplicationService(store=ThaiHardDataStoreAdapter())
+
+
 def get_pm_review_service():
     """Dependency provider for PMReviewApplicationService (Chapters 6, 8, 9, 10)."""
     from application.manager.pm_review_service import PMReviewApplicationService
@@ -874,12 +2779,20 @@ def get_position_review_service():
     from application.equity.position_review_service import PositionReviewApplicationService
     from tools.market.adapters.position_review_adapter import YFinancePositionReviewAdapter
     from tools.portfolio.core import get_structured_portfolio_state
+
+    def _portfolio_reader(portfolio_id: str = "default", refresh_prices: bool = False):
+        if _EXPORT_READ_CACHE.get() is not None and not refresh_prices:
+            return get_portfolio_service().get_structured_portfolio_state(
+                portfolio_id=portfolio_id, refresh_prices=False
+            )
+        return get_structured_portfolio_state(
+            portfolio_id=portfolio_id, refresh_prices=refresh_prices
+        )
+
     return PositionReviewApplicationService(
         ohlcv_service=_OHLCV_SERVICE,
         fundamentals_provider=YFinancePositionReviewAdapter(),
-        portfolio_reader=lambda portfolio_id="default", refresh_prices=False: get_structured_portfolio_state(
-            portfolio_id=portfolio_id, refresh_prices=refresh_prices
-        ),
+        portfolio_reader=_portfolio_reader,
         thesis_provider=get_thesis_service(),
     )
 
@@ -917,13 +2830,23 @@ def _dispatch_roundtable_research(ticker: str) -> Optional[str]:
     return RoundtableResearchDispatchService(active_queue).dispatch_prerequisite_research(clean)
 
 
+@lru_cache(maxsize=1)
+def _get_shared_sandbox_adapter():
+    """Singleton SandboxAdapter preserving session-persistent Python kernels across requests."""
+    from tools.hermes_bridge.sandbox_adapter import SandboxAdapter
+    adapter = SandboxAdapter()
+    return adapter
+
+
 def get_manager_chat_service(request: Request = None):
     """Dependency provider for ManagerChatService with all 8-domain real data providers wired."""
     import json
     from api.db.adapters import SqliteAdvisorSessionRepositoryAdapter
     from application.manager.manager_chat_service import ManagerChatService
-    from tools.hermes_bridge.gemini_stream_engine import GeminiStreamEngine
-    from tools.hermes_bridge.sandbox_adapter import SandboxAdapter
+    from tools.hermes_bridge.gemini_stream_engine import (
+        GeminiStreamEngine,
+        run_readonly_subagents_sync,
+    )
     from tools.hermes_bridge.trinity_mcp_server import (
         set_advisory_provider,
         set_calendar_provider,
@@ -931,16 +2854,20 @@ def get_manager_chat_service(request: Request = None):
         set_equity_promises_provider,
         set_equity_report_provider,
         set_essence_buckets_provider,
+        set_kanban_routine_provider,
         set_look_through_provider,
         set_macro_provider,
         set_opportunity_provider,
         set_portfolio_provider,
         set_research_job_dispatcher,
+        set_sandbox_adapter,
         set_save_vault_provider,
         set_screener_provider,
         set_search_vault_provider,
+        set_session_search_provider,
         set_morning_pm_review_provider,
         set_stock_theses_provider,
+        set_subagent_runner_provider,
         set_thesis_synthesizer_provider,
         set_batch_thesis_synthesizer_provider,
     )
@@ -1401,14 +3328,69 @@ def get_manager_chat_service(request: Request = None):
         except Exception as exc:
             return f"ไม่สามารถรัน Batch สังเคราะห์ Theses ได้: {exc}"
 
+    repo = SqliteAdvisorSessionRepositoryAdapter()
+    sandbox = _get_shared_sandbox_adapter()
+    set_sandbox_adapter(sandbox)
+
+    def _search_advisor_sessions_data(
+        query: str, limit: int = 6, exclude_session_id: Optional[str] = None
+    ) -> str:
+        try:
+            hits = repo.search_messages(
+                query=query, limit=limit, exclude_session_id=exclude_session_id
+            )
+            if not hits:
+                return f"ไม่พบบทสนทนาในอดีตที่เกี่ยวข้องกับ '{query}'"
+            return json.dumps(hits, ensure_ascii=False, indent=2, default=str)
+        except Exception as exc:
+            return f"ไม่สามารถค้นหาประวัติการสนทนาได้: {exc}"
+
+    def _get_kanban_routine_data(filter_mode: str = "all") -> str:
+        mode = (filter_mode or "all").strip().lower()
+        payload: dict[str, Any] = {}
+        try:
+            if mode in ("all", "kanban"):
+                cards = get_kanban_service().list_cards()
+                payload["kanban_cards"] = [
+                    {
+                        "id": c.id,
+                        "title": c.title,
+                        "column": getattr(c, "column_name", getattr(c, "column", "")),
+                        "ticker": getattr(c, "ticker", ""),
+                        "job_type": getattr(c, "job_type", ""),
+                        "updated_at": str(getattr(c, "updated_at", "")),
+                    }
+                    for c in cards[:30]
+                ]
+            if mode in ("all", "routines"):
+                routines = get_routine_monitor_service().list_all_routine_records()
+                payload["routines"] = [
+                    r.to_dict() if hasattr(r, "to_dict") else vars(r)
+                    for r in routines[:25]
+                ]
+            if mode in ("all", "catalysts"):
+                exceptions = get_catalyst_service().scan_exceptions()
+                payload["catalyst_exceptions"] = [
+                    e.to_dict() if hasattr(e, "to_dict") else vars(e)
+                    for e in exceptions[:20]
+                ]
+            return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        except Exception as exc:
+            return f"ไม่สามารถดึงข้อมูล Kanban/Routines ได้: {exc}"
+
+    def _run_subagents_data(tasks: list[dict[str, str]], read_only_tools: list[Any]) -> str:
+        aux_model = sandbox.get_config().default_model
+        return run_readonly_subagents_sync(tasks, read_only_tools, model_name=aux_model)
+
     set_morning_pm_review_provider(_get_morning_delta_data)
     set_stock_theses_provider(_get_stock_theses_data)
     set_thesis_synthesizer_provider(_synthesize_thesis_data)
     set_batch_thesis_synthesizer_provider(_batch_synthesize_theses_data)
+    set_session_search_provider(_search_advisor_sessions_data)
+    set_kanban_routine_provider(_get_kanban_routine_data)
+    set_subagent_runner_provider(_run_subagents_data)
 
-    repo = SqliteAdvisorSessionRepositoryAdapter()
-    sandbox = SandboxAdapter()
-    stream_engine = GeminiStreamEngine()
+    stream_engine = GeminiStreamEngine(sandbox_adapter=sandbox)
     return ManagerChatService(
         session_repo=repo,
         sandbox_adapter=sandbox,
@@ -1420,7 +3402,9 @@ def get_manager_chat_service(request: Request = None):
 def get_hermes_sync_service():
     """Dependency provider for HermesSyncService (cached singleton)."""
     from application.manager.hermes_sync_service import HermesSyncService
-    return HermesSyncService()
+    from tools.hermes_bridge.git_sync_adapter import SubprocessGitSyncAdapter
+
+    return HermesSyncService(sync_port=SubprocessGitSyncAdapter())
 
 @lru_cache(maxsize=1)
 def get_catalyst_service():
@@ -1442,7 +3426,11 @@ def get_estimate_ledger_service():
 def get_task_routing_service():
     """Dependency provider for TaskRoutingGovernanceService (Chapter 1)."""
     from application.governance.routing_service import TaskRoutingGovernanceService
-    return TaskRoutingGovernanceService()
+    from tools.storage.json_state_store_adapter import JsonDirectoryStateStoreAdapter
+
+    audit_root = os.environ.get("AUDIT_STATE_DIR")
+    routing_dir = (Path(audit_root) / "routing") if audit_root else Path("data/audit_state/routing")
+    return TaskRoutingGovernanceService(audit_store=JsonDirectoryStateStoreAdapter(routing_dir))
 
 
 @lru_cache(maxsize=1)
@@ -1456,7 +3444,12 @@ def get_routine_monitor_service():
 def get_readiness_audit_service(repo_root: Optional[Path] = None):
     """Dependency provider for InstitutionalReadinessAuditService (Appendix J)."""
     from application.resilience.readiness_audit_service import InstitutionalReadinessAuditService
-    return InstitutionalReadinessAuditService(repo_root=repo_root)
+    from tools.storage.json_state_store_adapter import LocalReadinessFilesystemAdapter
+
+    return InstitutionalReadinessAuditService(
+        repo_root=repo_root,
+        filesystem=LocalReadinessFilesystemAdapter(),
+    )
 
 
 _ROUNDTABLE_CACHE_KEY: Optional[tuple[str, str]] = None
@@ -1503,13 +3496,6 @@ def _create_roundtable_service(current_key: tuple[str, str]):
         except Exception:
             return None
 
-    def _equity_review_reader(ticker: str, portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
-        try:
-            rev = get_position_review_service().run_position_review(ticker, portfolio_id=portfolio_id)
-            return dataclasses.asdict(rev) if rev is not None else None
-        except Exception:
-            return None
-
     def _equity_news_reader(ticker: str) -> Optional[Dict[str, Any]]:
         try:
             return get_equity_query_service().get_news(ticker)
@@ -1528,701 +3514,29 @@ def _create_roundtable_service(current_key: tuple[str, str]):
         except Exception:
             return None
 
-    def _macro_reader() -> Optional[Dict[str, Any]]:
-        try:
-            return get_macro_service().dashboard()
-        except Exception:
-            return None
-
-    def _digest_reader() -> Optional[Dict[str, Any]]:
-        try:
-            res = get_digest_service().get_daily_digest()
-            if isinstance(res, dict) and res.get("has_digest") and res.get("digest"):
-                return res["digest"]
-            return res
-        except Exception:
-            return None
-
-    def _compute_offline_look_through_summary(state: Any, portfolio_id: str, total_val: float) -> Optional[Dict[str, Any]]:
-        """Read-only offline look-through from cached fund constituents + static master catalog (zero HTTP calls)."""
-        if total_val <= 0:
-            return None
-        try:
-            from decimal import Decimal
-            from pathlib import Path
-            from core.portfolio.look_through_calculator import LookThroughCalculator
-            from core.portfolio.look_through_models import (
-                FundConstituentHolding,
-                FundConstituentsDomain,
-                FundConstituentSector,
-            )
-            from tools.portfolio.adapters.thai_fund.master_fund_catalog import find_master_fund
-            from tools.portfolio.adapters.thai_fund.pvd_symbol_mapper import resolve_pvd_symbol
-
-            cache_dir_env = os.environ.get("FINNOMENA_CACHE_DIR")
-            cache_file = (Path(cache_dir_env) if cache_dir_env else Path("data/cache")) / "finnomena_constituents_cache.json"
-            raw_cache: Dict[str, Any] = {}
-            if cache_file.exists():
-                try:
-                    loaded = json.loads(cache_file.read_text(encoding="utf-8"))
-                    if isinstance(loaded, dict):
-                        raw_cache = loaded
-                except Exception:
-                    raw_cache = {}
-            normalized_cache = {" ".join(str(k).strip().upper().split()): v for k, v in raw_cache.items()}
-
-            fund_map: Dict[str, Any] = {}
-            holdings_list = getattr(state, "holdings", ()) or ()
-            for h in holdings_list:
-                sym = str(getattr(h, "symbol", "") or "").strip().upper()
-                asset_type = str(getattr(h, "asset_type", "") or "").strip().upper()
-                is_fund = any(k in asset_type for k in ("FUND", "MUTUAL_FUND", "PVD", "RMF", "SSF", "THAIESG", "ETF")) or sym.startswith("PVD_")
-                if not is_fund or not sym or sym in fund_map:
-                    continue
-
-                norm_sym = " ".join(sym.split())
-                cached_entry = normalized_cache.get(norm_sym)
-                if isinstance(cached_entry, dict) and isinstance(cached_entry.get("data"), dict):
-                    cd = cached_entry["data"]
-                    fund_map[sym] = FundConstituentsDomain(
-                        fund_id=str(cd.get("fund_id") or sym),
-                        symbol=sym,
-                        as_of_date=str(cd.get("as_of_date") or ""),
-                        master_fund_name=cd.get("master_fund_name"),
-                        master_fund_ticker=cd.get("master_fund_ticker"),
-                        top_holdings=[
-                            FundConstituentHolding(
-                                name=str(item.get("name") or ""),
-                                percent=Decimal(str(item.get("percent") or 0)),
-                                ticker=item.get("ticker"),
-                                asset_type=str(item.get("asset_type") or "EQUITY"),
-                            )
-                            for item in (cd.get("top_holdings") or [])
-                            if isinstance(item, dict)
-                        ],
-                        sector_breakdown=[
-                            FundConstituentSector(
-                                sector_name_th=str(sec.get("sector_name_th") or ""),
-                                sector_name_en=str(sec.get("sector_name_en") or sec.get("sector") or ""),
-                                percent=Decimal(str(sec.get("percent") or 0)),
-                            )
-                            for sec in (cd.get("sector_breakdown") or [])
-                            if isinstance(sec, dict)
-                        ],
-                        asset_allocation={
-                            str(ak): Decimal(str(av))
-                            for ak, av in (cd.get("asset_allocation") or {}).items()
-                        },
-                        is_curated=bool(cd.get("is_curated", False)),
-                        source_date=cd.get("as_of_date"),
-                    )
-                    continue
-
-                resolved_sym, _ = resolve_pvd_symbol(sym)
-                master = find_master_fund(resolved_sym) or find_master_fund(sym)
-                if master is not None:
-                    fund_map[sym] = FundConstituentsDomain(
-                        fund_id=sym,
-                        symbol=sym,
-                        as_of_date="",
-                        master_fund_name=getattr(master, "master_name", None),
-                        master_fund_ticker=getattr(master, "master_ticker", None),
-                        top_holdings=[
-                            FundConstituentHolding(
-                                name=str(cn),
-                                percent=Decimal(str(wt)),
-                                ticker=str(tk),
-                                asset_type="EQUITY",
-                            )
-                            for tk, cn, wt in (getattr(master, "top_holdings", ()) or ())
-                        ],
-                        sector_breakdown=[
-                            FundConstituentSector(
-                                sector_name_th=str(sn),
-                                sector_name_en=str(sn),
-                                percent=Decimal(str(wt)),
-                            )
-                            for sn, wt in (getattr(master, "sector_weights", {}) or {}).items()
-                        ],
-                        asset_allocation={"Equities": Decimal("100")},
-                        is_curated=True,
-                    )
-
-            if not fund_map:
-                return None
-            lt = LookThroughCalculator.calculate(
-                holdings=list(holdings_list),
-                fund_constituents_map=fund_map,
-                total_nav_thb=Decimal(str(total_val)),
-                portfolio_id=portfolio_id,
-            )
-            return {
-                "top_overlapped_stocks": [
-                    {
-                        "ticker": getattr(s, "ticker", ""),
-                        "company_name": getattr(s, "company_name", ""),
-                        "direct_weight_pct": float(getattr(s, "direct_weight_pct", 0) or 0),
-                        "indirect_weight_pct": float(getattr(s, "indirect_weight_pct", 0) or 0),
-                        "total_weight_pct": float(getattr(s, "total_weight_pct", 0) or 0),
-                        "is_cap_breached": bool(getattr(s, "is_cap_breached", False)),
-                        "is_hidden_concentration": bool(getattr(s, "is_hidden_concentration", False)),
-                    }
-                    for s in (getattr(lt, "top_overlapped_stocks", None) or [])[:8]
-                ],
-                "hidden_concentration_warnings": list(getattr(lt, "hidden_concentration_warnings", None) or []),
-                "crowded_sectors": [
-                    {
-                        "sector_name": getattr(sec, "sector_name", ""),
-                        "weight_pct": float(getattr(sec, "weight_pct", 0) or 0),
-                    }
-                    for sec in (getattr(lt, "sector_exposure", None) or [])
-                    if getattr(sec, "is_crowded", False)
-                ],
-            }
-        except Exception:
-            return None
-
-    def _watchlist_reader(portfolio_id: str = "default") -> List[Dict[str, Any]]:
-        try:
-            wl_state = get_portfolio_service().get_structured_watchlist(portfolio_id=portfolio_id)
-            raw_items = getattr(wl_state, "items", None) or ()
-            out_wl: List[Dict[str, Any]] = []
-            for item in raw_items:
-                sym = str(getattr(item, "symbol", "") or "").strip()
-                if not sym:
-                    continue
-                out_wl.append({
-                    "symbol": sym,
-                    "asset_type": getattr(item, "asset_type", None) or "Stock",
-                    "target_price": getattr(item, "target_price", None),
-                    "target_currency": getattr(item, "target_currency", None),
-                    "target_price_basis": getattr(item, "target_price_basis", None),
-                    "suggested_bucket_id": getattr(item, "suggested_bucket_id", None),
-                    "applied_bucket_name": getattr(item, "applied_bucket_name", None),
-                    "notes": getattr(item, "notes", None),
-                })
-            return out_wl
-        except Exception:
-            return []
-
-    def _goals_reader(portfolio_id: str = "default") -> List[Dict[str, Any]]:
-        try:
-            raw_goals = get_portfolio_service().get_structured_goals(portfolio_id=portfolio_id) or ()
-            out_goals: List[Dict[str, Any]] = []
-            for g in raw_goals:
-                if not isinstance(g, dict):
-                    continue
-                out_goals.append({
-                    "name": g.get("name"),
-                    "goal_type": g.get("goal_type"),
-                    "target_amount_thb": g.get("target_amount_thb"),
-                    "current_amount_thb": g.get("current_amount_thb"),
-                    "progress_pct": g.get("progress_pct"),
-                    "deadline": g.get("deadline"),
-                    "deadline_days_left": g.get("deadline_days_left"),
-                    "priority_tier": g.get("priority_tier") or "wants",
-                    "flexibility": g.get("flexibility") or "none",
-                    "monthly_savings_thb": g.get("monthly_savings_thb"),
-                    "required_return_pct": g.get("required_return_pct"),
-                    "tension_level": g.get("tension_level"),
-                    "adjustment_levers": g.get("adjustment_levers"),
-                })
-            return out_goals
-        except Exception:
-            return []
-
-    def _portfolio_state_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
-        try:
-            state = get_portfolio_service().get_structured_portfolio_state(
-                portfolio_id=portfolio_id, refresh_prices=False
-            )
-            if not state:
-                return None
-            summary = getattr(state, "summary", None)
-            total_val = float(getattr(summary, "total_value_thb", 0.0) or 0.0) if summary else 0.0
-            total_cost = float(getattr(summary, "total_cost_basis_thb", 0.0) or 0.0) if summary else 0.0
-            total_unrealized = float(getattr(summary, "total_unrealized_profit", 0.0) or 0.0) if summary else 0.0
-            fx_rates = getattr(state, "fx_rates", {}) or {}
-            fx_usd_thb = float(fx_rates.get("USDTHB") or 0.0)
-
-            cash_thb = float(getattr(summary, "cash_thb", 0.0) or 0.0) if summary else 0.0
-            cash_thb_only = 0.0
-            cash_usd_val_thb = 0.0
-            computed_cash_from_holdings = 0.0
-            raw_holdings = getattr(state, "holdings", ()) or ()
-            holdings = []
-            for h in raw_holdings:
-                sym = str(getattr(h, "symbol", "") or "").strip()
-                asset_type = str(getattr(h, "asset_type", "") or "").strip()
-                h_val = float(getattr(h, "market_value_thb", 0.0) or 0.0)
-                is_cash_holding = asset_type.lower() == "cash" or sym.upper() in {"CASH_THB", "CASH_USD", "CASH"}
-                if is_cash_holding:
-                    computed_cash_from_holdings += h_val
-                    if sym.upper() == "CASH_USD":
-                        cash_usd_val_thb += h_val
-                    else:
-                        cash_thb_only += h_val
-                weight_pct = round((h_val / total_val * 100.0), 2) if total_val > 0 else None
-                if sym.upper() == "CASH_USD":
-                    currency = "USD"
-                elif sym.upper() == "CASH_THB":
-                    currency = "THB"
-                elif getattr(h, "avg_cost_usd", None) is not None:
-                    currency = "USD"
-                elif getattr(h, "avg_cost_thb", None) is not None:
-                    currency = "THB"
-                elif getattr(h, "current_price_usd", None) is not None:
-                    currency = "USD"
-                else:
-                    currency = "THB"
-                holdings.append({
-                    "symbol": sym,
-                    "company_name": getattr(h, "company_name", None),
-                    "asset_type": asset_type or None,
-                    "currency": currency,
-                    "units": getattr(h, "units", 0),
-                    "avg_cost": getattr(h, "avg_cost_usd", None) or getattr(h, "avg_cost_thb", None) or getattr(h, "avg_cost", None),
-                    "market_value_thb": h_val,
-                    "current_weight_pct": weight_pct,
-                    "unrealized_pnl_percent": getattr(h, "unrealized_pnl_percent", None),
-                    "bucket_id": getattr(h, "bucket_id", None),
-                })
-
-            if cash_thb <= 0.0 and computed_cash_from_holdings > 0.0:
-                cash_thb = computed_cash_from_holdings
-            holdings.sort(key=lambda item: float(item.get("market_value_thb") or 0.0), reverse=True)
-            cash_pct = round((cash_thb / total_val * 100.0), 2) if total_val > 0 else None
-
-            alloc_targets = [
-                {
-                    "bucket_id": getattr(t, "bucket_id", ""),
-                    "name": getattr(t, "name", ""),
-                    "target_percent": float(getattr(t, "target_percent", 0.0) or 0.0),
-                }
-                for t in (getattr(state, "allocation_targets", ()) or ())
-            ]
-            lt_summary = _compute_offline_look_through_summary(state, portfolio_id, total_val)
-
-            out: Dict[str, Any] = {
-                "total_value_thb": total_val,
-                "total_cost_basis_thb": total_cost,
-                "total_unrealized_profit_thb": total_unrealized,
-                "cash_thb": round(cash_thb, 2),
-                "cash_thb_only": round(cash_thb_only, 2),
-                "cash_usd_val_thb": round(cash_usd_val_thb, 2),
-                "cash_pct": cash_pct,
-                "fx_usd_thb": fx_usd_thb if fx_usd_thb > 0 else None,
-                "holdings": holdings,
-                "allocation_targets": alloc_targets,
-                "watchlist_items": _watchlist_reader(portfolio_id),
-                "goals_progress": _goals_reader(portfolio_id),
-            }
-            if lt_summary:
-                out["look_through_summary"] = lt_summary
-            return out
-        except Exception:
-            return None
-
-    def _confirmed_axis_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
-        try:
-            return ConfirmedPolicyAdapter(uow_factory=SqliteInvestorRuntimeUowFactory()).get_confirmed_investment_axis(
-                portfolio_id
-            )
-        except Exception:
-            return None
-
-    def _financial_context_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
-        try:
-            fc = get_financial_context_service().get_financial_context(portfolio_id)
-            return dataclasses.asdict(fc) if fc is not None else None
-        except Exception:
-            return None
-
-    def _bucket_policy_reader(portfolio_id: str = "default") -> Optional[List[Dict[str, Any]]]:
-        try:
-            uow_factory = SqliteInvestorRuntimeUowFactory()
-            scope = f"portfolio:{portfolio_id}"
-            with uow_factory.open() as uow:
-                snap = uow.planning.get_confirmed_snapshot(scope, "bucket_policy")
-                if snap:
-                    b = snap.get("buckets") or snap.get("purpose_buckets")
-                    if b:
-                        return b
-        except Exception:
-            pass
-        try:
-            p_state = get_portfolio_service().get_structured_portfolio_state(
-                portfolio_id=portfolio_id, refresh_prices=False
-            )
-            if p_state:
-                snap = getattr(p_state, "accepted_policy_snapshot", None)
-                if isinstance(snap, dict):
-                    b = snap.get("purpose_buckets") or snap.get("buckets")
-                    if b:
-                        return b
-                pol = getattr(p_state, "allocation_policy", None)
-                if isinstance(pol, dict):
-                    b = pol.get("purpose_buckets") or pol.get("buckets")
-                    if b:
-                        return b
-                targets = getattr(p_state, "allocation_targets", None)
-                if targets:
-                    return [
-                        {
-                            "id": getattr(t, "bucket_id", ""),
-                            "name": getattr(t, "name", ""),
-                            "target_pct": float(getattr(t, "target_percent", 0.0) or 0.0),
-                        }
-                        for t in targets
-                    ]
-        except Exception:
-            pass
-        return None
-
-    def _active_thesis_reader(ticker: str) -> Optional[Dict[str, Any]]:
-        try:
-            t = get_thesis_service().get_active_thesis(ticker)
-            return t.to_dict() if t is not None else None
-        except Exception:
-            return None
-
-    def _thesis_exceptions_reader(ticker: str) -> Optional[List[Dict[str, Any]]]:
-        try:
-            from api.db.adapters import SqliteThesisExceptionRepositoryAdapter
-
-            clean = ticker.strip().upper()
-            rows = SqliteThesisExceptionRepositoryAdapter().list_pending_exceptions(ticker=clean, limit=25) or []
-            out: List[Dict[str, Any]] = []
-            for r in rows:
-                if dataclasses.is_dataclass(r):
-                    out.append(dataclasses.asdict(r))
-                elif isinstance(r, dict):
-                    out.append(dict(r))
-            return out
-        except Exception:
-            return None
-
-    def _promise_scores_reader(ticker: str) -> Optional[Dict[str, Any]]:
-        try:
-            clean = ticker.strip().upper()
-            dto = get_promise_service().get_ledger(clean)
-            return dto.model_dump() if dto is not None else None
-        except Exception:
-            return None
-
-    def _analyst_context_reader(ticker: str) -> Optional[Dict[str, Any]]:
-        try:
-            from contextlib import closing
-            from api.db.connection import get_connection
-            from api.db.repositories import cache_repository as cache_repo_dao
-
-            clean = ticker.strip().upper()
-            with closing(get_connection()) as conn:
-                data = cache_repo_dao.get_analyst_context_cache(conn, clean)
-            if not isinstance(data, dict):
-                return None
-            source_as_of = str(data.get("source_as_of") or "")
-            if "synthetic" in source_as_of.lower():
-                return None
-            raw_hist = data.get("earnings_history")
-            if isinstance(raw_hist, list):
-                clean_hist = [
-                    item for item in raw_hist
-                    if isinstance(item, dict) and "synthetic" not in json.dumps(item, ensure_ascii=False).lower()
-                ]
-                data["earnings_history"] = clean_hist
-            return data
-        except Exception:
-            return None
-
-    def _insider_db_summary_reader(ticker: str) -> Optional[Dict[str, Any]]:
-        try:
-            from contextlib import closing
-            from datetime import datetime, timedelta, timezone
-            from api.db.connection import get_connection
-
-            clean = ticker.strip().upper()
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%d")
-            with closing(get_connection()) as conn:
-                rows = conn.execute(
-                    """
-                    SELECT
-                        t.transaction_id, t.accession_number, t.transaction_date,
-                        t.transaction_code, t.shares, t.price_per_share, t.acquired_or_disposed,
-                        f.reporting_owner_name, f.officer_title, f.filed_at,
-                        (f.raw_xml_payload IS NOT NULL AND TRIM(f.raw_xml_payload) != '') AS has_raw_xml
-                    FROM sec_insider_transactions t
-                    JOIN sec_form4_raw_ledger f ON t.accession_number = f.accession_number
-                    WHERE t.ticker = ? AND t.transaction_date >= ?
-                    ORDER BY t.transaction_date DESC, f.filed_at DESC
-                    """,
-                    (clean, cutoff),
-                ).fetchall()
-            if not rows:
-                return None
-
-            normalized_rows: List[Dict[str, Any]] = []
-            group_codes: Dict[tuple[str, str], set[str]] = {}
-            has_form4_xml = False
-            has_yf_heuristic = False
-            reclassified_zero_buys = 0
-
-            for r in rows:
-                acc = str(r["accession_number"] or "")
-                raw_code = str(r["transaction_code"] or "").strip().upper()
-                px = float(r["price_per_share"] or 0.0)
-                sh = float(r["shares"] or 0.0)
-                has_xml = bool(r["has_raw_xml"])
-                is_yf = acc.startswith("yf_") and not has_xml
-                if is_yf:
-                    has_yf_heuristic = True
-                else:
-                    has_form4_xml = True
-
-                eff_code = raw_code
-                if is_yf and raw_code == "P" and px <= 0.0:
-                    eff_code = "A"
-                    reclassified_zero_buys += 1
-
-                owner = str(r["reporting_owner_name"] or "Unknown").strip()
-                tx_date = str(r["transaction_date"] or "")[:10]
-                group_codes.setdefault((owner, tx_date), set()).add(eff_code)
-                normalized_rows.append({
-                    "transaction_date": tx_date,
-                    "owner": owner,
-                    "officer_title": str(r["officer_title"] or "").strip(),
-                    "effective_code": eff_code,
-                    "shares": sh,
-                    "price_per_share": px,
-                    "usd_value": round(sh * px, 2) if (sh > 0 and px > 0) else 0.0,
-                    "is_yf": is_yf,
-                })
-
-            buy_cnt = 0
-            buy_shares = 0.0
-            buy_usd = 0.0
-            open_sale_cnt = 0
-            paired_sale_cnt = 0
-            sale_shares = 0.0
-            sale_usd = 0.0
-            exercise_cnt = 0
-            award_cnt = 0
-            tax_cnt = 0
-            notable: List[Dict[str, Any]] = []
-
-            for item in normalized_rows:
-                c = item["effective_code"]
-                sh = item["shares"]
-                usd = item["usd_value"]
-                codes_same_day = group_codes.get((item["owner"], item["transaction_date"]), set())
-                if c == "P" and item["price_per_share"] > 0.0:
-                    buy_cnt += 1
-                    buy_shares += sh
-                    buy_usd += usd
-                    if len(notable) < 6:
-                        notable.append({**item, "paired_exercise": False})
-                elif c == "S":
-                    is_paired = bool("M" in codes_same_day or "A" in codes_same_day)
-                    if is_paired:
-                        paired_sale_cnt += 1
-                    else:
-                        open_sale_cnt += 1
-                    sale_shares += sh
-                    sale_usd += usd
-                    if len(notable) < 6:
-                        notable.append({**item, "paired_exercise": is_paired})
-                elif c == "M":
-                    exercise_cnt += 1
-                elif c == "A":
-                    award_cnt += 1
-                elif c == "F":
-                    tax_cnt += 1
-
-            if has_form4_xml and has_yf_heuristic:
-                provenance = "MIXED_FORM4_AND_YFINANCE"
-            elif has_form4_xml:
-                provenance = "SEC_FORM4_XML"
-            else:
-                provenance = "YFINANCE_HEURISTIC"
-
-            return {
-                "ticker": clean,
-                "window_days": 180,
-                "source_provenance": provenance,
-                "total_rows": len(normalized_rows),
-                "reclassified_zero_dollar_buys": reclassified_zero_buys,
-                "open_market_buy_count": buy_cnt,
-                "open_market_buy_shares": round(buy_shares, 2),
-                "open_market_buy_usd": round(buy_usd, 2),
-                "open_market_sale_count": open_sale_cnt,
-                "paired_exercise_sale_count": paired_sale_cnt,
-                "total_sale_count": open_sale_cnt + paired_sale_cnt,
-                "total_sale_shares": round(sale_shares, 2),
-                "total_sale_usd": round(sale_usd, 2),
-                "exercise_count": exercise_cnt,
-                "award_grant_count": award_cnt,
-                "tax_withhold_count": tax_cnt,
-                "recent_notable": notable,
-            }
-        except Exception:
-            return None
-
-    def _portfolio_advisory_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
-        try:
-            from application.portfolio.advisory_service import PortfolioAdvisoryService
-            from tools.macro.adapters.sector_snapshot_adapter import SectorSnapshotStore
-            from tools.portfolio.adapters.advisory_vault_adapter import (
-                AdvisoryVaultAdapter,
-                EquitySidecarAdapter,
-                MacroContextAdapter,
-            )
-
-            vault_root = _get_vault_path()
-
-            class _DepsPortfolioReader:
-                def get_current_portfolio_state(
-                    self, refresh_prices: bool = False, portfolio_id: str = "default"
-                ) -> Any:
-                    return get_portfolio_service().get_structured_portfolio_state(
-                        portfolio_id=portfolio_id,
-                        refresh_prices=False,
-                    )
-
-            class _OfflineMacroContextAdapter(MacroContextAdapter):
-                def get_latest_sector_rotation(self) -> Optional[Any]:
-                    try:
-                        res = SectorSnapshotStore().latest()
-                        if res and res[0] is not None:
-                            return res[0]
-                    except Exception:
-                        pass
-                    sr_latest = self.vault_path / "30_Knowledge_Base" / "Macroeconomics" / "Sector_Rotation" / "latest.json"
-                    if sr_latest.exists():
-                        try:
-                            return json.loads(sr_latest.read_text(encoding="utf-8"))
-                        except Exception:
-                            pass
-                    return None
-
-            adv_svc = PortfolioAdvisoryService(
-                portfolio_reader=_DepsPortfolioReader(),
-                macro_reader=_OfflineMacroContextAdapter(vault_path=vault_root),
-                sidecar_reader=EquitySidecarAdapter(vault_path=vault_root),
-                vault_port=AdvisoryVaultAdapter(vault_path=vault_root),
-                synthesizer_port=None,  # type: ignore[arg-type]
-                look_through_service=None,
-            )
-            rep = adv_svc.get_advisory_quant_report(refresh_prices=False, portfolio_id=portfolio_id)
-            rr = rep.risk_radar
-            cp = rep.cash_plan
-            return {
-                "evaluated_at": rep.evaluated_at,
-                "data_mode": rep.data_mode.value if hasattr(rep.data_mode, "value") else str(rep.data_mode),
-                "total_nav_thb": float(rep.total_nav_thb),
-                "risk_radar": {
-                    "weighted_beta": float(rr.weighted_beta) if rr.weighted_beta is not None else None,
-                    "total_portfolio_volatility_pct": float(rr.total_portfolio_volatility_pct) if getattr(rr, "total_portfolio_volatility_pct", None) is not None else None,
-                    "hhi": float(rr.hhi) if rr.hhi is not None else None,
-                    "effective_holdings_count": float(rr.effective_holdings_count) if rr.effective_holdings_count is not None else None,
-                    "top_1_weight_pct": float(getattr(rr, "top_1_weight_pct", 0.0) or 0.0),
-                    "top_3_weight_pct": float(getattr(rr, "top_3_weight_pct", 0.0) or 0.0),
-                    "concentration_risk_level": getattr(rr, "concentration_risk_level", "LOW"),
-                    "bucket_active_share_pct": float(rr.bucket_active_share_pct) if getattr(rr, "bucket_active_share_pct", None) is not None else None,
-                    "drawdown_pct": float(rr.drawdown_pct) if getattr(rr, "drawdown_pct", None) is not None else None,
-                    "drawdown_posture_tier": getattr(rr, "drawdown_posture_tier", "NORMAL"),
-                    "unassigned_holdings_nav_pct": float(rr.unassigned_holdings_nav_pct),
-                },
-                "cash_plan": {
-                    "cash_thb_available": float(cp.cash_thb_available),
-                    "cash_usd_available": float(cp.cash_usd_available),
-                    "usd_thb_fx_rate": float(cp.usd_thb_fx_rate),
-                    "immediate_deploy_thb": float(cp.immediate_deploy_thb),
-                    "immediate_deploy_usd": float(cp.immediate_deploy_usd),
-                    "conditional_limit_order_thb": float(cp.conditional_limit_order_thb),
-                    "conditional_limit_order_usd": float(cp.conditional_limit_order_usd),
-                    "fx_conversion_needed_thb": float(cp.fx_conversion_needed_thb),
-                },
-                "holdings_advisory": [
-                    {
-                        "symbol": h.symbol,
-                        "evaluation_track": h.evaluation_track.value if hasattr(h.evaluation_track, "value") else str(h.evaluation_track),
-                        "bucket_id": h.bucket_id,
-                        "bucket_name": h.bucket_name,
-                        "current_weight_pct": float(h.current_weight_pct),
-                        "target_weight_pct": float(h.target_weight_pct),
-                        "weight_drift_pct": float(h.weight_drift_pct),
-                        "action_code": h.action_code.value if hasattr(h.action_code, "value") else str(h.action_code),
-                        "is_immediate_execution": bool(h.is_immediate_execution),
-                        "live_upside_12m_pct": float(h.live_upside_12m_pct) if h.live_upside_12m_pct is not None else None,
-                        "macro_alignment": h.macro_alignment,
-                        "sector_quadrant": h.sector_quadrant,
-                        "risk_contribution_pct": float(h.risk_contribution_pct) if getattr(h, "risk_contribution_pct", None) is not None else None,
-                    }
-                    for h in rep.holdings_advisory
-                ],
-                "anomaly_warnings": [
-                    {
-                        "guardrail_code": w.guardrail_code,
-                        "ticker": w.ticker,
-                        "message": w.message,
-                        "severity": w.severity,
-                    }
-                    for w in rep.anomaly_warnings[:10]
-                ],
-            }
-        except Exception:
-            return None
-
-    def _investor_essence_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
-        try:
-            uow_factory = SqliteInvestorRuntimeUowFactory()
-            with uow_factory.open() as uow:
-                snap = uow.planning.get_confirmed_snapshot("workspace", "investor_essence")
-            if not isinstance(snap, dict):
-                return None
-            claims = []
-            for c in (snap.get("accepted_claims") or []):
-                if isinstance(c, dict):
-                    txt = str(c.get("effective_text") or c.get("final_text") or c.get("text") or "").strip()
-                    if txt:
-                        claims.append({
-                            "text": txt,
-                            "source_kind": c.get("source_kind"),
-                            "fit_rating": c.get("fit_rating"),
-                        })
-            return {
-                "statement": snap.get("statement") or "",
-                "accepted_claims": claims,
-                "unresolved_topics": list(snap.get("unresolved_topics") or []),
-                "confirmed_at_iso": snap.get("confirmed_at_iso"),
-                "content_hash": snap.get("content_hash") or "",
-            }
-        except Exception:
-            return None
-
-
     repo = SqliteRoundtableRepositoryAdapter()
     providers = CallableContextDataProvidersAdapter(
         instrument_resolver=_resolve_instrument,
         equity_detail_reader=_equity_detail_reader,
-        equity_review_reader=_equity_review_reader,
-        macro_dashboard_reader=_macro_reader,
-        daily_digest_reader=_digest_reader,
+        equity_review_reader=_read_equity_position_review,
+        macro_dashboard_reader=_read_macro_dashboard_snapshot,
+        live_macro_reader=_read_live_macro_observables,
+        daily_digest_reader=_read_daily_digest_snapshot,
         portfolio_state_reader=_portfolio_state_reader,
         confirmed_axis_reader=_confirmed_axis_reader,
-        active_thesis_reader=_active_thesis_reader,
+        active_thesis_reader=_read_active_thesis_snapshot,
         research_dispatcher=_dispatch_roundtable_research,
         equity_news_reader=_equity_news_reader,
         equity_notes_lister=_equity_notes_lister,
         equity_note_reader=_equity_note_reader,
         financial_context_reader=_financial_context_reader,
         bucket_policy_reader=_bucket_policy_reader,
-        watchlist_reader=_watchlist_reader,
-        thesis_exceptions_reader=_thesis_exceptions_reader,
-        promise_scores_reader=_promise_scores_reader,
-        analyst_context_reader=_analyst_context_reader,
-        insider_db_summary_reader=_insider_db_summary_reader,
-        portfolio_advisory_reader=_portfolio_advisory_reader,
+        watchlist_reader=_read_watchlist_items,
+        thesis_exceptions_reader=_read_thesis_pending_exceptions,
+        promise_scores_reader=_read_promise_scores_snapshot,
+        analyst_context_reader=_read_analyst_context_snapshot,
+        insider_db_summary_reader=_read_insider_db_summary_snapshot,
+        portfolio_advisory_reader=_read_offline_portfolio_advisory,
         investor_essence_reader=_investor_essence_reader,
     )
     settlement_prices = OhlcvSettlementPriceAdapter(
@@ -2262,3 +3576,90 @@ def get_roundtable_service(request: Request = None):
         if _ROUNDTABLE_SERVICE is not None and _ROUNDTABLE_CACHE_KEY == current_key:
             return _ROUNDTABLE_SERVICE
         return _create_roundtable_service(current_key)
+
+
+def get_system_health_service():
+    """Composition root provider for SystemHealthService (database, LLM, telemetry ports)."""
+    from api.db.adapters import SqliteDatabaseHealthAdapter
+    from application.resilience.health_service import SystemHealthService
+    from core.llm_factory import check_llm_preflight
+    from tools.telemetry.failure_ledger import aggregate_probe_statistics
+
+    return SystemHealthService(
+        db_health=SqliteDatabaseHealthAdapter(),
+        llm_health=check_llm_preflight,
+        telemetry_stats=aggregate_probe_statistics,
+    )
+
+
+class _ProvenanceTokenVerifierAdapter:
+    """Adapter bridging tools.content.provenance_enrichment into HitlApprovalService."""
+
+    def verify(
+        self,
+        token: str,
+        *,
+        expected_job_id: str,
+        expected_thread_id: str,
+        expected_pitch_id: str,
+        expected_revision: int,
+        expected_issue_codes: list[str],
+    ) -> Any:
+        from tools.content.provenance_enrichment import verify_eligibility_token
+
+        return verify_eligibility_token(
+            token,
+            expected_job_id=expected_job_id,
+            expected_thread_id=expected_thread_id,
+            expected_pitch_id=expected_pitch_id,
+            expected_revision=expected_revision,
+            expected_issue_codes=expected_issue_codes,
+        )
+
+
+def get_hitl_approval_service():
+    """Dependency provider for HitlApprovalService."""
+    from application.agents.hitl_service import HitlApprovalService
+
+    return HitlApprovalService(token_verifier=_ProvenanceTokenVerifierAdapter())
+
+
+def get_arr_gold_sync_service(
+    service: PortfolioService = Depends(get_portfolio_service),
+):
+    """Dependency provider exposing the ARR Gold sync service without router-level private access."""
+    return getattr(service, "_arr_gold_sync_service", None)
+
+
+def get_dime_sync_service(
+    service: PortfolioService = Depends(get_portfolio_service),
+):
+    """Dependency provider exposing the Dime sync service without router-level private access."""
+    return getattr(service, "_dime_sync_service", None)
+
+
+def get_scbam_sync_service(
+    service: PortfolioService = Depends(get_portfolio_service),
+):
+    """Dependency provider exposing the SCBAM sync service without router-level private access."""
+    return getattr(service, "_scbam_sync_service", None)
+
+
+def get_wealthx_sync_service(
+    service: PortfolioService = Depends(get_portfolio_service),
+):
+    """Dependency provider exposing the WealthX sync service without router-level private access."""
+    return getattr(service, "_wealthx_sync_service", None)
+
+
+def get_bucket_recommendation_fn():
+    """Dependency provider for AI holding bucket recommender."""
+    from tools.portfolio.services.bucket_ai_service import recommend_holding_buckets
+
+    return recommend_holding_buckets
+
+
+from tools.market.terminal_v2.bootstrap import (  # noqa: E402
+    get_terminal_data_service,
+    get_terminal_service,
+)

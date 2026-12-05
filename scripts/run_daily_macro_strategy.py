@@ -45,8 +45,10 @@ def main():
         "metadata": {"run_type": "daily_pipeline", "job_id": turn_id}
     }
     
+    from core.security import redact_for_egress
+
     if len(sys.argv) > 1:
-        prompt = sys.argv[1]
+        prompt, _ = redact_for_egress(sys.argv[1])
     else:
         prompt = (
             f"กรุณาดึงข้อมูลเศรษฐกิจมหภาคและวิเคราะห์สภาวะเศรษฐกิจปัจจุบันของสหรัฐอเมริกา ยุโรป จีน ญี่ปุ่น และไทย "

@@ -65,3 +65,21 @@ class AssetResolverPort(Protocol):
 class MarketCalendarPort(Protocol):
     def fetch(self, provider_symbol: str) -> Dict[str, Any]:
         ...
+
+
+class ThaiHardDataPort(Protocol):
+    """Persistence and keyless sync port for official Thailand macroeconomic records."""
+
+    def load_snapshot_raw(self) -> Dict[str, Any]:
+        ...
+
+    def sync_keyless(self) -> Dict[str, Any]:
+        ...
+
+    def save_record(self, series_id: str, record: Dict[str, Any]) -> Dict[str, Any]:
+        ...
+
+    def import_csv(
+        self, series_id: str, csv_text: str, default_authority: str
+    ) -> Dict[str, Any]:
+        ...

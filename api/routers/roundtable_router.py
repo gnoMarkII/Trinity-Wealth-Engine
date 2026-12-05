@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import json
 from typing import Any, AsyncIterator, Dict, List
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.responses import Response, StreamingResponse
 
 from api.auth import require_session
 from api.dependencies import get_roundtable_service
 from application.roundtable.service import RoundtableApplicationService
+from core.logger import get_logger
 from core.security import validate_ticker
+
+logger = get_logger(__name__)
 from schemas.roundtable_schemas import (
     CreateRoundtableSessionRequest,
     InterjectRequest,
@@ -51,7 +54,7 @@ def update_roundtable_guru_profiles(
         return service.update_guru_profiles(req)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
 
@@ -75,7 +78,7 @@ async def preview_roundtable_voice(
         return await service.preview_voice(req)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
 
@@ -103,7 +106,7 @@ async def create_roundtable_session(
         return await service.create_session(req)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
 
@@ -124,6 +127,7 @@ def get_roundtable_session(
 @router.post("/sessions/{session_id}/stream")
 async def stream_roundtable_debate(
     session_id: str,
+    request: Request,
     req: RoundtableStreamRequest = Body(default_factory=RoundtableStreamRequest),
     service: RoundtableApplicationService = Depends(get_roundtable_service),
 ) -> StreamingResponse:
@@ -139,10 +143,13 @@ async def stream_roundtable_debate(
                 voice_enabled=req.voice_enabled,
                 refresh_context_on_drift=req.refresh_context_on_drift,
             ):
+                if await request.is_disconnected():
+                    break
                 serialized = json.dumps(payload, ensure_ascii=False)
                 yield f"event: {event_name}\ndata: {serialized}\n\n"
         except Exception as exc:
-            err = json.dumps({"error": str(exc)}, ensure_ascii=False)
+            logger.exception("Roundtable SSE stream failed for session=%s: %s", session_id, exc)
+            err = json.dumps({"error": "Debate stream failed due to an internal error."}, ensure_ascii=False)
             yield f"event: error\ndata: {err}\n\n"
 
     return StreamingResponse(
@@ -227,13 +234,13 @@ def update_thesis_from_roundtable(
     try:
         res = service.update_thesis(session_id, req)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     if res is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Roundtable session not found")
     return res
 
 
-@router.post("/prerequisites/{ticker}/dispatch")
+@router.post("/prerequisites/{ticker}/dispatch", status_code=status.HTTP_202_ACCEPTED)
 def dispatch_roundtable_prerequisite(
     ticker: str,
     service: RoundtableApplicationService = Depends(get_roundtable_service),
@@ -243,7 +250,7 @@ def dispatch_roundtable_prerequisite(
         clean = validate_ticker(ticker)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     return service.dispatch_missing_ticker(clean)

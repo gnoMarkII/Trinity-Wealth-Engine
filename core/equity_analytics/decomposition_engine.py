@@ -4,8 +4,19 @@ Architecture Rule (Layer 1 - Core):
 Pure Python standard library only — strictly zero external dependencies (no FastAPI, Pydantic,
 SQLite, or yfinance) per Hexagonal Architecture AST Domain Layer Isolation rules.
 """
-from typing import Optional
+from decimal import Decimal, ROUND_HALF_UP
 from core.equity_analytics.models import PriceMoveDecomposition
+
+_Q2 = Decimal("0.01")
+_HUNDRED = Decimal("100")
+
+
+def _to_dec(val: float | int | Decimal) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
+
+def _q2(val: Decimal) -> float:
+    return float(val.quantize(_Q2, rounding=ROUND_HALF_UP))
 
 
 class PriceMoveDecompositionEngine:
@@ -16,27 +27,32 @@ class PriceMoveDecompositionEngine:
         horizon_label: str,
         start_date: str,
         end_date: str,
-        start_price: float,
-        end_price: float,
-        start_eps: float,
-        end_eps: float,
+        start_price: float | Decimal,
+        end_price: float | Decimal,
+        start_eps: float | Decimal,
+        end_eps: float | Decimal,
     ) -> PriceMoveDecomposition:
-        """Decomposes price return into EPS growth and P/E multiple expansion components.
+        """Decomposes price return into EPS growth and P/E multiple expansion components using Decimal.
 
         Mathematical identity:
             (1 + TotalReturn) = (1 + EPSGrowth) * (1 + MultipleExpansion)
         """
+        s_price = _to_dec(start_price)
+        e_price = _to_dec(end_price)
+        s_eps = _to_dec(start_eps)
+        e_eps = _to_dec(end_eps)
+
         # Guard against non-positive price values
-        if start_price <= 0 or end_price <= 0:
+        if s_price <= Decimal("0") or e_price <= Decimal("0"):
             return PriceMoveDecomposition(
                 horizon_label=horizon_label,
                 start_date=start_date,
                 end_date=end_date,
-                start_price=round(float(start_price), 2),
-                end_price=round(float(end_price), 2),
+                start_price=_q2(s_price),
+                end_price=_q2(e_price),
                 total_return_pct=0.0,
-                start_eps=round(start_eps, 2),
-                end_eps=round(end_eps, 2),
+                start_eps=_q2(s_eps),
+                end_eps=_q2(e_eps),
                 eps_growth_pct=0.0,
                 start_pe=0.0,
                 end_pe=0.0,
@@ -46,44 +62,51 @@ class PriceMoveDecompositionEngine:
                 diagnosis_summary="Invalid price data (zero or non-positive price).",
             )
 
-        s_price = float(start_price)
-        e_price = float(end_price)
-        total_return_pct = round(((e_price - s_price) / s_price) * 100.0, 2)
+        total_return_dec = ((e_price - s_price) / s_price) * _HUNDRED
+        total_return_pct = _q2(total_return_dec)
 
         # Non-positive EPS boundary condition (loss-making company or turnaround)
-        if start_eps <= 0 or end_eps <= 0:
-            eps_growth_pct = round(((end_eps - start_eps) / max(abs(start_eps), 0.0001)) * 100.0, 2)
-            tier = "SPECULATIVE_EXPANSION" if total_return_pct >= 0 else "TWIN_DETERIORATION"
+        if s_eps <= Decimal("0") or e_eps <= Decimal("0"):
+            eps_denom = max(abs(s_eps), Decimal("0.0001"))
+            eps_growth_dec = ((e_eps - s_eps) / eps_denom) * _HUNDRED
+            eps_growth_pct = _q2(eps_growth_dec)
+            tier = "SPECULATIVE_EXPANSION" if total_return_dec >= Decimal("0") else "TWIN_DETERIORATION"
             summary = (
-                f"Negative/Zero EPS in period (start: {start_eps:.2f}, end: {end_eps:.2f}). "
+                f"Negative/Zero EPS in period (start: {_q2(s_eps):.2f}, end: {_q2(e_eps):.2f}). "
                 "Multiple decomposition not meaningful; driven by turn-around speculation or cash burn."
             )
             return PriceMoveDecomposition(
                 horizon_label=horizon_label,
                 start_date=start_date,
                 end_date=end_date,
-                start_price=round(s_price, 2),
-                end_price=round(e_price, 2),
+                start_price=_q2(s_price),
+                end_price=_q2(e_price),
                 total_return_pct=total_return_pct,
-                start_eps=round(start_eps, 2),
-                end_eps=round(end_eps, 2),
+                start_eps=_q2(s_eps),
+                end_eps=_q2(e_eps),
                 eps_growth_pct=eps_growth_pct,
                 start_pe=0.0,
                 end_pe=0.0,
                 pe_expansion_pct=0.0,
-                primary_driver="earnings_growth" if abs(eps_growth_pct) > 0 else "multiple_expansion",
+                primary_driver="earnings_growth" if abs(eps_growth_dec) > Decimal("0") else "multiple_expansion",
                 diagnosis_tier=tier,
                 diagnosis_summary=summary,
             )
 
-        start_pe = round(s_price / start_eps, 2)
-        end_pe = round(e_price / end_eps, 2)
-        eps_growth_pct = round(((end_eps - start_eps) / start_eps) * 100.0, 2)
-        pe_expansion_pct = (
-            round(((end_pe - start_pe) / start_pe) * 100.0, 2)
-            if start_pe > 0
-            else 0.0
+        # Compute unrounded Decimal multiples first to preserve geometric identity without intermediate rounding drift
+        start_pe_dec = s_price / s_eps
+        end_pe_dec = e_price / e_eps
+        eps_growth_dec = ((e_eps - s_eps) / s_eps) * _HUNDRED
+        pe_expansion_dec = (
+            ((end_pe_dec - start_pe_dec) / start_pe_dec) * _HUNDRED
+            if start_pe_dec > Decimal("0")
+            else Decimal("0")
         )
+
+        start_pe = _q2(start_pe_dec)
+        end_pe = _q2(end_pe_dec)
+        eps_growth_pct = _q2(eps_growth_dec)
+        pe_expansion_pct = _q2(pe_expansion_dec)
 
         # Classification & diagnosis
         if total_return_pct >= 0:
@@ -135,11 +158,11 @@ class PriceMoveDecompositionEngine:
             horizon_label=horizon_label,
             start_date=start_date,
             end_date=end_date,
-            start_price=round(s_price, 2),
-            end_price=round(e_price, 2),
+            start_price=_q2(s_price),
+            end_price=_q2(e_price),
             total_return_pct=total_return_pct,
-            start_eps=round(start_eps, 2),
-            end_eps=round(end_eps, 2),
+            start_eps=_q2(s_eps),
+            end_eps=_q2(e_eps),
             eps_growth_pct=eps_growth_pct,
             start_pe=start_pe,
             end_pe=end_pe,

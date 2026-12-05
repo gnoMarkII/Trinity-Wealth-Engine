@@ -1,12 +1,3 @@
-import api.db.repositories.advisor_chat_repository as advisor_chat_repo_dao
-from application.manager.ports import AdvisorSessionRepoPort, PMReviewSignoffRepoPort
-from application.roundtable.ports import RoundtableSessionRepoPort
-from application.thesis.ports import ThesisExceptionStorePort
-from core.roundtable.models import RoundtableSession, RoundtableTurn
-from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
-import api.db.repositories.roundtable_repository as roundtable_repo_dao
-import tools.thesis.thesis_sqlite_dao as thesis_sqlite_dao
-import uuid
 """SQLite driven adapters for application repository ports.
 
 The adapters deliberately support two lifecycles:
@@ -24,8 +15,29 @@ from contextlib import closing, contextmanager
 import hashlib
 import json
 import sqlite3
+import uuid
 from pathlib import Path
 from typing import Any, Iterator, List, Optional, Dict, Sequence
+
+from application.equity.notebooklm_export_ports import (
+    EquityExportRecord,
+    EquityExportRepositoryPort,
+)
+from application.macro.notebooklm_export_ports import (
+    MacroExportRecord,
+    MacroExportRepositoryPort,
+)
+from application.manager.ports import AdvisorSessionRepoPort, PMReviewSignoffRepoPort
+from application.resilience.health_service import DatabaseHealthPort
+from application.roundtable.ports import RoundtableSessionRepoPort
+from application.thesis.ports import ThesisExceptionStorePort
+from core.roundtable.models import RoundtableSession, RoundtableTurn
+from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
+import api.db.repositories.advisor_chat_repository as advisor_chat_repo_dao
+import api.db.repositories.equity_export_repository as equity_export_repo_dao
+import api.db.repositories.macro_export_repository as macro_export_repo_dao
+import api.db.repositories.roundtable_repository as roundtable_repo_dao
+import tools.thesis.thesis_sqlite_dao as thesis_sqlite_dao
 
 from application.jobs.ports import JobRepositoryPort
 from application.kanban.ports import KanbanRepositoryPort
@@ -41,7 +53,7 @@ from application.equity.ports import (
     ValuationLedgerPort,
     InsiderSyncPort,
 )
-from api.db.connection import get_connection
+import api.db.connection as _db_connection
 from api.config import get_state_db_path
 from tools._atomic_io import _atomic_write_to
 import api.db.repositories.institutional_ledger_repository as institutional_ledger_dao
@@ -91,7 +103,7 @@ class _SqliteAdapterBase:
             yield self._conn
             return
 
-        with closing(get_connection(self._db_path)) as conn:
+        with closing(_db_connection.get_connection(self._db_path)) as conn:
             try:
                 if write and not conn.in_transaction:
                     conn.execute("BEGIN IMMEDIATE")
@@ -264,6 +276,7 @@ class SqliteKanbanRepositoryAdapter(_SqliteAdapterBase, KanbanRepositoryPort):
                 source_key=source_key,
                 scope=scope,
                 is_verified=is_verified,
+                discord_notify=discord_notify,
             )
 
     def update_kanban_card(
@@ -283,6 +296,7 @@ class SqliteKanbanRepositoryAdapter(_SqliteAdapterBase, KanbanRepositoryPort):
                 flow=flow,
                 prompt=prompt,
                 scope=scope,
+                discord_notify=discord_notify,
             )
 
     def delete_kanban_card(self, card_id: str) -> bool:
@@ -656,13 +670,6 @@ class SqliteEarningsCallWorkflowAdapter(_SqliteAdapterBase, EarningsCallWorkflow
             return run_dto, event_dto, lease_dto
 
 
-from application.macro.notebooklm_export_ports import (
-    MacroExportRecord,
-    MacroExportRepositoryPort,
-)
-import api.db.repositories.macro_export_repository as macro_export_repo_dao
-
-
 def _row_to_macro_export_record(row: sqlite3.Row) -> MacroExportRecord:
     return MacroExportRecord(
         export_id=row["export_id"],
@@ -685,24 +692,11 @@ def _row_to_macro_export_record(row: sqlite3.Row) -> MacroExportRecord:
     )
 
 
-class SqliteMacroExportRepositoryAdapter(MacroExportRepositoryPort):
+class SqliteMacroExportRepositoryAdapter(_SqliteAdapterBase, MacroExportRepositoryPort):
     """Adapter implementing MacroExportRepositoryPort backed by SQLite."""
 
     def __init__(self, conn: Optional[sqlite3.Connection] = None, db_path: Optional[str] = None) -> None:
-        self._conn = conn
-        self._db_path = db_path
-
-    @contextmanager
-    def _connection(self, write: bool = False):
-        if self._conn is not None:
-            yield self._conn
-        else:
-            with get_connection(self._db_path) as conn:
-                if write:
-                    with conn:
-                        yield conn
-                else:
-                    yield conn
+        super().__init__(db_path=db_path, conn=conn)
 
     def create(self, record: MacroExportRecord) -> MacroExportRecord:
         with self._connection(write=True) as conn:
@@ -742,6 +736,15 @@ class SqliteMacroExportRepositoryAdapter(MacroExportRepositoryPort):
             row = macro_export_repo_dao.get_latest_export(conn=conn)
             return _row_to_macro_export_record(row) if row else None
 
+    def claim_for_execution(
+        self, export_id: str, job_id: str
+    ) -> Optional[MacroExportRecord]:
+        with self._connection(write=True) as conn:
+            row = macro_export_repo_dao.claim_export_for_execution(
+                conn=conn, export_id=export_id, job_id=job_id
+            )
+            return _row_to_macro_export_record(row) if row else None
+
     def update_state(
         self,
         export_id: str,
@@ -756,6 +759,7 @@ class SqliteMacroExportRepositoryAdapter(MacroExportRepositoryPort):
         warnings: Optional[List[str]] = None,
         error_code: Optional[str] = None,
         error_message: Optional[str] = None,
+        expected_states: Optional[tuple[str, ...]] = None,
     ) -> Optional[MacroExportRecord]:
         with self._connection(write=True) as conn:
             row = macro_export_repo_dao.update_export_state(
@@ -771,15 +775,9 @@ class SqliteMacroExportRepositoryAdapter(MacroExportRepositoryPort):
                 warnings=warnings,
                 error_code=error_code,
                 error_message=error_message,
+                expected_states=expected_states,
             )
             return _row_to_macro_export_record(row) if row else None
-
-
-from application.equity.notebooklm_export_ports import (
-    EquityExportRecord,
-    EquityExportRepositoryPort,
-)
-import api.db.repositories.equity_export_repository as equity_export_repo_dao
 
 
 def _row_to_equity_export_record(row: sqlite3.Row) -> EquityExportRecord:
@@ -805,24 +803,11 @@ def _row_to_equity_export_record(row: sqlite3.Row) -> EquityExportRecord:
     )
 
 
-class SqliteEquityExportRepositoryAdapter(EquityExportRepositoryPort):
+class SqliteEquityExportRepositoryAdapter(_SqliteAdapterBase, EquityExportRepositoryPort):
     """Adapter implementing EquityExportRepositoryPort backed by SQLite."""
 
     def __init__(self, conn: Optional[sqlite3.Connection] = None, db_path: Optional[str] = None) -> None:
-        self._conn = conn
-        self._db_path = db_path
-
-    @contextmanager
-    def _connection(self, write: bool = False):
-        if self._conn is not None:
-            yield self._conn
-        else:
-            with get_connection(self._db_path) as conn:
-                if write:
-                    with conn:
-                        yield conn
-                else:
-                    yield conn
+        super().__init__(db_path=db_path, conn=conn)
 
     def create(self, record: EquityExportRecord) -> EquityExportRecord:
         with self._connection(write=True) as conn:
@@ -867,6 +852,15 @@ class SqliteEquityExportRepositoryAdapter(EquityExportRepositoryPort):
             row = equity_export_repo_dao.get_latest_export(conn=conn, ticker=ticker, market=market)
             return _row_to_equity_export_record(row) if row else None
 
+    def claim_for_execution(
+        self, export_id: str, job_id: str
+    ) -> Optional[EquityExportRecord]:
+        with self._connection(write=True) as conn:
+            row = equity_export_repo_dao.claim_export_for_execution(
+                conn=conn, export_id=export_id, job_id=job_id
+            )
+            return _row_to_equity_export_record(row) if row else None
+
     def update_state(
         self,
         export_id: str,
@@ -881,6 +875,7 @@ class SqliteEquityExportRepositoryAdapter(EquityExportRepositoryPort):
         warnings: Optional[List[str]] = None,
         error_code: Optional[str] = None,
         error_message: Optional[str] = None,
+        expected_states: Optional[tuple[str, ...]] = None,
     ) -> Optional[EquityExportRecord]:
         with self._connection(write=True) as conn:
             row = equity_export_repo_dao.update_export_state(
@@ -896,6 +891,7 @@ class SqliteEquityExportRepositoryAdapter(EquityExportRepositoryPort):
                 warnings=warnings,
                 error_code=error_code,
                 error_message=error_message,
+                expected_states=expected_states,
             )
             return _row_to_equity_export_record(row) if row else None
 
@@ -939,6 +935,21 @@ class SqliteAdvisorSessionRepositoryAdapter(_SqliteAdapterBase, AdvisorSessionRe
             return advisor_chat_repo_dao.append_message(
                 conn, msg_id, session_id, role, content, citations_json
             )
+
+    def search_messages(
+        self,
+        query: str,
+        limit: int = 8,
+        exclude_session_id: Optional[str] = None,
+    ) -> list[dict[str, str]]:
+        with self._connection() as conn:
+            return advisor_chat_repo_dao.search_messages(
+                conn, query=query, limit=limit, exclude_session_id=exclude_session_id
+            )
+
+    def delete_last_turn(self, session_id: str) -> int:
+        with self._connection(write=True) as conn:
+            return advisor_chat_repo_dao.delete_last_turn(conn, session_id=session_id)
 
 
 class SqlitePMReviewSignoffRepositoryAdapter(_SqliteAdapterBase, PMReviewSignoffRepoPort):
@@ -1391,4 +1402,124 @@ class SqliteRoundtableRepositoryAdapter(_SqliteAdapterBase, RoundtableSessionRep
     def reset_guru_profiles(self, speaker_id: Optional[str] = None) -> None:
         with self._connection(write=True) as conn:
             roundtable_repo_dao.reset_roundtable_guru_profiles(conn, speaker_id=speaker_id)
+
+
+class SqliteDatabaseHealthAdapter(_SqliteAdapterBase, DatabaseHealthPort):
+    """Concrete SQLite adapter implementing DatabaseHealthPort with guaranteed connection closing."""
+
+    def ping(self) -> bool:
+        with self._connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+            return True
+
+
+class SqliteNotebookLMWorkerStateAdapter(_SqliteAdapterBase):
+    """Connection-bound worker state adapter backed by DbUnitOfWork/SQLite DAOs (zero api.state_db)."""
+
+    def append_log(self, job_id: str, node: str, message: str) -> None:
+        with self._connection(write=True) as conn:
+            job_repo_dao.append_job_log(conn, job_id, node, message, role="reply", label=node)
+
+    def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._connection() as conn:
+            row = job_repo_dao.get_job(conn, job_id)
+            return dict(row) if row is not None else None
+
+    def get_card(self, card_id: str) -> Optional[Dict[str, Any]]:
+        with self._connection() as conn:
+            row = kanban_repo_dao.get_kanban_card(conn, card_id)
+            return dict(row) if row is not None else None
+
+    def mark_discord_events_sent(self, card_id: str, event_ids: List[str]) -> None:
+        with self._connection(write=True) as conn:
+            kanban_repo_dao.mark_discord_events_sent(conn, card_id, event_ids)
+
+
+class SqliteNotificationOutboxAdapter(_SqliteAdapterBase):
+    """Connection-bound transactional outbox adapter with BEGIN IMMEDIATE and CAS delivery fencing."""
+
+    def enqueue(self, **kwargs: Any) -> Dict[str, Any]:
+        from api.db.repositories import outbox_repository
+        with self._connection(write=True) as conn:
+            row = outbox_repository.enqueue_event(conn, **kwargs)
+            return dict(row)
+
+    def get(self, idempotency_key: str) -> Optional[Dict[str, Any]]:
+        from api.db.repositories import outbox_repository
+        with self._connection() as conn:
+            row = outbox_repository.get_event(conn, idempotency_key)
+            return dict(row) if row is not None else None
+
+    def list_pending(self, limit: int = 100, max_attempts: int = 5) -> List[Dict[str, Any]]:
+        from api.db.repositories import outbox_repository
+        with self._connection() as conn:
+            return [dict(row) for row in outbox_repository.list_pending(conn, limit=limit, max_attempts=max_attempts)]
+
+    def claim_for_delivery(self, idempotency_key: str, max_attempts: int = 5) -> bool:
+        from api.db.repositories import outbox_repository
+        with self._connection(write=True) as conn:
+            return outbox_repository.claim_for_delivery(conn, idempotency_key, max_attempts=max_attempts)
+
+    def mark_sent(self, idempotency_key: str) -> None:
+        from api.db.repositories import outbox_repository
+        with self._connection(write=True) as conn:
+            outbox_repository.mark_sent(conn, idempotency_key)
+
+    def mark_skipped(self, idempotency_key: str, reason: str) -> None:
+        from api.db.repositories import outbox_repository
+        with self._connection(write=True) as conn:
+            outbox_repository.mark_skipped(conn, idempotency_key, reason)
+
+    def mark_failed(self, idempotency_key: str, error: str) -> None:
+        from api.db.repositories import outbox_repository
+        with self._connection(write=True) as conn:
+            outbox_repository.mark_failed(conn, idempotency_key, error)
+
+
+class SqliteNewsFunnelCardAdapter(_SqliteAdapterBase):
+    """Connection-bound Kanban adapter for News Funnel approval cards (zero api.state_db)."""
+
+    def upsert_open_card(self, card: Dict[str, Any]) -> Dict[str, Any]:
+        with self._connection(write=True) as conn:
+            row = kanban_repo_dao.upsert_open_card(conn, card)
+            return dict(row)
+
+    def list_cards(self) -> List[Dict[str, Any]]:
+        with self._connection() as conn:
+            return [dict(row) for row in kanban_repo_dao.list_kanban_cards(conn)]
+
+    def find_open_card(self, flow: str) -> Optional[Dict[str, Any]]:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM kanban_cards WHERE flow = ? AND column_name IN ('backlog', 'approval') "
+                "ORDER BY created_at ASC LIMIT 1",
+                (flow,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def create_card(self, card: Dict[str, Any]) -> None:
+        with self._connection(write=True) as conn:
+            kanban_repo_dao.create_kanban_card(
+                conn=conn,
+                card_id=str(card.get("card_id") or ""),
+                title=str(card.get("title") or ""),
+                column_name=str(card.get("column_name") or "backlog"),
+                flow=str(card.get("flow") or "news_funnel"),
+                prompt=str(card.get("prompt")) if card.get("prompt") is not None else None,
+                source_key=str(card.get("source_key")) if card.get("source_key") is not None else None,
+                scope=str(card.get("scope") or "both"),
+                is_verified=bool(card.get("is_verified", True)),
+            )
+
+    def update_card(self, card_id: str, card: Dict[str, Any]) -> None:
+        with self._connection(write=True) as conn:
+            existing = kanban_repo_dao.get_kanban_card(conn, card_id)
+            kanban_repo_dao.update_kanban_card(
+                conn=conn,
+                card_id=card_id,
+                title=str(card.get("title") or (existing["title"] if existing else "")),
+                prompt=str(card.get("prompt")) if card.get("prompt") is not None else (existing["prompt"] if existing else None),
+                flow=str(card.get("flow") or (existing["flow"] if existing else "news_funnel")),
+                scope=str(card.get("scope") or (existing["scope"] if existing else "both")),
+            )
 

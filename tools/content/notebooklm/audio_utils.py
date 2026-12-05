@@ -98,9 +98,7 @@ def compress_audio_for_discord(
         subprocess.run(cmd, check=True, capture_output=True)
 
         if dst_tmp.exists() and dst_tmp.stat().st_size > 0:
-            if dst.exists():
-                dst.unlink()
-            dst_tmp.rename(dst)
+            os.replace(dst_tmp, dst)
             new_size_mb = dst.stat().st_size / (1024 * 1024)
             reduction = (1 - (new_size_mb / orig_size_mb)) * 100 if orig_size_mb > 0 else 0
             logger.info("Audio compression complete: %.2f MB -> %.2f MB (-%.1f%%) saved to %s", orig_size_mb, new_size_mb, reduction, dst.name)
@@ -116,3 +114,11 @@ def compress_audio_for_discord(
             except Exception:
                 pass
         return src
+
+
+try:
+    from core.discord_notifier import register_audio_compressor as _register_audio_compressor
+
+    _register_audio_compressor(compress_audio_for_discord)
+except Exception:
+    pass

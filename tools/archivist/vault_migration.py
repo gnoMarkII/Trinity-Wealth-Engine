@@ -187,7 +187,9 @@ def create_migration_plan(
             "contract_version": plan.contract_version,
             "actions": [asdict(a) for a in plan.actions],
         }
-        out_p.write_text(json.dumps(plan_dict, indent=2, ensure_ascii=False), encoding="utf-8")
+        from tools._atomic_io import _atomic_write_to
+
+        _atomic_write_to(out_p, json.dumps(plan_dict, indent=2, ensure_ascii=False))
 
     return plan
 
@@ -280,6 +282,7 @@ def apply_migration_plan(
             }
             jf.write(json.dumps(record) + "\n")
             jf.flush()
+            os.fsync(jf.fileno())
 
             # Execute move
             shutil.move(str(src), str(dst))
@@ -299,6 +302,7 @@ def apply_migration_plan(
                 }
                 jf.write(json.dumps(sc_record) + "\n")
                 jf.flush()
+                os.fsync(jf.fileno())
                 shutil.move(str(sc_src), str(sc_dst))
                 applied_moves.append(sc_record)
 
@@ -317,6 +321,7 @@ def apply_migration_plan(
     with journal_p.open("a", encoding="utf-8") as jf:
         jf.write(json.dumps(config_record, ensure_ascii=False) + "\n")
         jf.flush()
+        os.fsync(jf.fileno())
     config_path.parent.mkdir(parents=True, exist_ok=True)
     updated_config = {
         **(config_before if isinstance(config_before, dict) else {}),
@@ -367,15 +372,16 @@ def rollback_migration(
         if rec.get("type") == "config_update":
             config_path = _safe_plan_path(v_root, ".system/vault_config.json")
             try:
+                from tools._atomic_io import _atomic_write_bytes, _atomic_write_to
+
                 before_hex = rec.get("before_bytes_hex") or ""
                 if rec.get("before_exists") and before_hex:
                     config_path.parent.mkdir(parents=True, exist_ok=True)
-                    config_path.write_bytes(bytes.fromhex(before_hex))
+                    _atomic_write_bytes(config_path, bytes.fromhex(before_hex))
                 else:
                     # Legacy V1 had no physical config file; retain an
                     # explicit V1 marker for compatibility with existing tools.
-                    config_path.parent.mkdir(parents=True, exist_ok=True)
-                    config_path.write_text(json.dumps({"layout_version": 1}, indent=2), encoding="utf-8")
+                    _atomic_write_to(config_path, json.dumps({"layout_version": 1}, indent=2))
                 config_restored = True
             except Exception as exc:
                 conflicts.append({"target_rel": ".system/vault_config.json", "reason": str(exc)})
@@ -407,7 +413,9 @@ def rollback_migration(
     if not conflicts:
         config_path = _safe_plan_path(v_root, ".system/vault_config.json")
         if not config_restored and config_path.exists():
-            config_path.write_text(json.dumps({"layout_version": 1}, indent=2), encoding="utf-8")
+            from tools._atomic_io import _atomic_write_to
+
+            _atomic_write_to(config_path, json.dumps({"layout_version": 1}, indent=2))
         j_path.unlink()
 
     return {

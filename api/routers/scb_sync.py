@@ -3,12 +3,14 @@ import asyncio
 from contextlib import contextmanager
 import json
 import threading
-from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from typing import Any, Optional
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse, HTMLResponse
 
 from api.auth import require_session, get_session_id
-from api.dependencies import get_portfolio_service
+from api.dependencies import get_scbam_sync_service
+from core.logger import get_logger
+from core.security import sanitize_untrusted_html, validate_email_identifier
 from api.schemas.scb_sync import (
     SCBAMBatchScanRequestDTO,
     SCBAMSingleScanEmailRequestDTO,
@@ -30,8 +32,8 @@ from tools.portfolio.domain.errors import (
     TradeReconciliationError,
 )
 from tools.portfolio.domain.models import TradeImportItem
-from tools.portfolio.service import PortfolioService
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/api/portfolio/scb", tags=["SCBAM Sync"], dependencies=[Depends(require_session)])
 
 
@@ -48,15 +50,19 @@ def _map_scb_exceptions():
     except TradeDuplicateError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except TradeReconciliationError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except TimeoutError as e:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"เกิดข้อผิดพลาดในการประมวลผล SCBAM: {e}") from e
+        logger.exception("SCBAM sync processing failed: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="เกิดข้อผิดพลาดภายในระบบระหว่างประมวลผล SCBAM",
+        ) from e
 
 
 def _item_to_dto(it: TradeImportItem) -> SCBAMStagedItemDTO:
@@ -95,12 +101,12 @@ def _item_to_dto(it: TradeImportItem) -> SCBAMStagedItemDTO:
 def search_scbam_emails_endpoint(
     query: str = "",
     limit: int = 500,
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_scbam_sync_service),
 ) -> SCBAMEmailListResponseDTO:
-    if not getattr(service, "_scbam_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="SCBAM Sync Service is not available")
     with _map_scb_exceptions():
-        items = service._scbam_sync_service.email_source.search_scbam_emails(query=query, limit=limit)
+        items = sync_service.email_source.search_scbam_emails(query=query, limit=limit)
         return SCBAMEmailListResponseDTO(
             emails=[
                 SCBAMEmailMetadataDTO(
@@ -121,14 +127,16 @@ def search_scbam_emails_endpoint(
 def scan_email_endpoint(
     payload: SCBAMSingleScanEmailRequestDTO,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_scbam_sync_service),
 ) -> SCBAMScanResponseDTO:
-    if not getattr(service, "_scbam_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="SCBAM Sync Service is not available")
     with _map_scb_exceptions():
-        scan_id, items = service._scbam_sync_service.scan_scbam_email(
-            message_id=payload.message_id,
+        safe_msg_id = validate_email_identifier(payload.message_id, "message_id")
+        scan_id, items = sync_service.scan_scbam_email(
+            message_id=safe_msg_id,
             portfolio_id=payload.portfolio_id,
+            session_id=session_id,
         )
         dto_items = [_item_to_dto(it) for it in items]
         return SCBAMScanResponseDTO(
@@ -141,40 +149,54 @@ def scan_email_endpoint(
 @router.post("/scan/batch-stream")
 async def scan_batch_stream_endpoint(
     payload: SCBAMBatchScanRequestDTO,
+    request: Request,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_scbam_sync_service),
 ) -> StreamingResponse:
-    if not getattr(service, "_scbam_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="SCBAM Sync Service is not available")
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        cancel_event = threading.Event()
 
         def sync_worker():
             try:
-                for raw_line in service._scbam_sync_service.stream_scbam_sync(
+                for raw_line in sync_service.stream_scbam_sync(
                     portfolio_id=payload.portfolio_id,
                     since_date=payload.since_date,
                     limit=payload.limit,
+                    session_id=session_id,
                 ):
+                    if cancel_event.is_set():
+                        break
                     loop.call_soon_threadsafe(queue.put_nowait, raw_line)
-                loop.call_soon_threadsafe(queue.put_nowait, None)
+                if not cancel_event.is_set():
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
             except Exception as e:
-                err_event = f"event: error\ndata: {json.dumps({'message': str(e)})}\n\n"
-                loop.call_soon_threadsafe(queue.put_nowait, err_event)
-                loop.call_soon_threadsafe(queue.put_nowait, None)
+                logger.exception("SCBAM batch sync worker failed: %s", e)
+                if not cancel_event.is_set():
+                    err_event = f"event: error\ndata: {json.dumps({'message': 'เกิดข้อผิดพลาดภายในระบบระหว่างซิงก์ SCBAM'}, ensure_ascii=False)}\n\n"
+                    loop.call_soon_threadsafe(queue.put_nowait, err_event)
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=sync_worker, daemon=True).start()
 
-        while True:
-            try:
-                raw_chunk = await asyncio.wait_for(queue.get(), timeout=3.0)
-                if raw_chunk is None:
+        try:
+            while True:
+                if await request.is_disconnected():
+                    cancel_event.set()
                     break
-                yield raw_chunk
-            except asyncio.TimeoutError:
-                yield ": ping\n\n"
+                try:
+                    raw_chunk = await asyncio.wait_for(queue.get(), timeout=3.0)
+                    if raw_chunk is None:
+                        break
+                    yield raw_chunk
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            cancel_event.set()
 
     return StreamingResponse(
         event_generator(),
@@ -191,12 +213,12 @@ async def scan_batch_stream_endpoint(
 def get_staged_endpoint(
     scan_id: str,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_scbam_sync_service),
 ) -> SCBAMScanResponseDTO:
-    if not getattr(service, "_scbam_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="SCBAM Sync Service is not available")
     with _map_scb_exceptions():
-        items = service._scbam_sync_service.staging.get_staged_items(scan_id)
+        items = sync_service.get_staged(scan_id, session_id=session_id)
         dto_items = [_item_to_dto(it) for it in items]
         return SCBAMScanResponseDTO(
             scan_id=scan_id,
@@ -210,15 +232,16 @@ def commit_staged_endpoint(
     scan_id: str,
     payload: SCBAMCommitRequestDTO,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_scbam_sync_service),
 ) -> SCBAMCommitResponseDTO:
-    if not getattr(service, "_scbam_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="SCBAM Sync Service is not available")
     with _map_scb_exceptions():
-        state, imported_count = service._scbam_sync_service.commit_scbam_sync(
+        state, imported_count = sync_service.commit_scbam_sync(
             portfolio_id=payload.portfolio_id,
             scan_session_id=scan_id,
             selected_item_ids=payload.selected_item_ids,
+            session_id=session_id,
         )
         return SCBAMCommitResponseDTO(
             ok=True,
@@ -230,10 +253,22 @@ def commit_staged_endpoint(
 @router.get("/emails/{email_id}/html", response_class=HTMLResponse)
 def get_email_html_endpoint(
     email_id: str,
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_scbam_sync_service),
 ) -> HTMLResponse:
-    if not getattr(service, "_scbam_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="SCBAM Sync Service is not available")
     with _map_scb_exceptions():
-        html = service._scbam_sync_service.get_email_html(email_id)
-        return HTMLResponse(content=html)
+        safe_email_id = validate_email_identifier(email_id, "email_id")
+        raw_html = sync_service.get_email_html(safe_email_id)
+        safe_html = sanitize_untrusted_html(raw_html)
+        return HTMLResponse(
+            content=safe_html,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "SAMEORIGIN",
+                "Content-Security-Policy": (
+                    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; "
+                    "frame-ancestors 'self' http://localhost:5173 http://localhost:8000 http://127.0.0.1:5173 http://127.0.0.1:8000"
+                ),
+            },
+        )

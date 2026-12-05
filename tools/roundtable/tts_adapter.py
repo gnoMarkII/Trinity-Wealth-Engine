@@ -509,13 +509,15 @@ class GeminiTTSAdapter(RoundtableTTSPort):
                 log.debug("Failed to prune stale audio cache %s: %s", stale, exc)
 
     def _default_tts_fetch(self, model_name: str, voice_name: str, cleaned_text: str) -> bytes:
+        from core.security import redact_for_egress
         api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
         if not api_key:
             raise RuntimeError("Missing GOOGLE_API_KEY / GEMINI_API_KEY for Gemini TTS")
+        safe_tts_text, _ = redact_for_egress(cleaned_text)
         client = genai.Client(api_key=api_key)
         response = client.models.generate_content(
             model=model_name,
-            contents=cleaned_text,
+            contents=safe_tts_text,
             config=types.GenerateContentConfig(
                 response_modalities=["AUDIO"],
                 speech_config=types.SpeechConfig(

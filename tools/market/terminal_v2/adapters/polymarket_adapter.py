@@ -21,7 +21,7 @@ from tools.market.terminal_v2.ports.driven_ports import PredictionMarketPort
 logger = logging.getLogger(__name__)
 
 GAMMA_MARKETS_URL = (
-    "https://gamma-api.polymarket.com/markets?closed=false&limit={limit}&order=volume&ascending=false"
+    "https://gamma-api.polymarket.com/markets?closed=false&active=true&limit={limit}&order=volume24hr&ascending=false"
 )
 POLYMARKET_TTL_SECONDS = 240.0        # 4 minutes
 POLYMARKET_MAX_STALE_SECONDS = 600.0  # 10 minutes ceiling

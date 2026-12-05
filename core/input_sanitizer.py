@@ -13,10 +13,10 @@ redefine project behavior."
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 import re
-from typing import Any, Dict, List, Optional, Pattern, Sequence, Tuple
+from typing import Any, Dict, List, Pattern, Tuple
 
 
 class HostileInstructionSeverity(str, Enum):

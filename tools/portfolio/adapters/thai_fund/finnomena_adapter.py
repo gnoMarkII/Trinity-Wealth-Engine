@@ -67,10 +67,12 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         cache_dir_env = os.environ.get("FINNOMENA_CACHE_DIR")
         self._cache_dir = Path(cache_dir) if cache_dir else (Path(cache_dir_env) if cache_dir_env else Path("data/cache"))
         self._cache_file = self._cache_dir / "finnomena_funds_catalog.json"
+        self._names_cache_file = self._cache_dir / "finnomena_funds_names.json"
         self._constituents_cache_file = self._cache_dir / "finnomena_constituents_cache.json"
         
         self._lock = threading.RLock()
         self._catalog: Dict[str, str] = {}  # normalized_code -> fund_id
+        self._fund_names: Dict[str, str] = {}  # normalized_code -> full fund name (Thai/English)
         self._catalog_loaded_at: float = 0.0
         self._nav_history_cache: Dict[str, Dict[str, float]] = {}  # fund_id -> {date_iso: nav_value}
         self._constituents_cache: Dict[str, dict] = {}  # symbol -> cached dict
@@ -96,6 +98,18 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                     if isinstance(data, dict) and data:
                         self._catalog = data
                         self._catalog_loaded_at = mtime
+                        if self._names_cache_file.exists():
+                            try:
+                                with open(self._names_cache_file, "r", encoding="utf-8") as nf:
+                                    names_data = json.load(nf)
+                                    if isinstance(names_data, dict):
+                                        self._fund_names = {
+                                            str(k): str(v).strip()
+                                            for k, v in names_data.items()
+                                            if isinstance(v, str) and v.strip()
+                                        }
+                            except Exception as ne:
+                                log.warning("Failed to load fund names from cache: %s", ne)
                         log.info("Loaded %d Thai funds from disk cache: %s", len(self._catalog), self._cache_file)
                         return True
             except Exception as e:
@@ -109,6 +123,8 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             assert_write_allowed(self._cache_dir)
             self._cache_dir.mkdir(parents=True, exist_ok=True)
             _atomic_write_to(self._cache_file, json.dumps(self._catalog, ensure_ascii=False, indent=2))
+            if self._fund_names:
+                _atomic_write_to(self._names_cache_file, json.dumps(self._fund_names, ensure_ascii=False, indent=2))
             log.info("Saved %d Thai funds to disk cache: %s", len(self._catalog), self._cache_file)
         except Exception as e:
             log.warning("Failed to save fund catalog to cache: %s", e)
@@ -131,19 +147,27 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
 
                 funds_list = raw_list if isinstance(raw_list, list) else raw_list.get("data", [])
                 new_catalog: Dict[str, str] = {}
+                new_names: Dict[str, str] = {}
                 for item in funds_list:
                     short_code = item.get("short_code")
                     fund_id = item.get("id")
+                    display_name = str(item.get("name_th") or item.get("name_en") or "").strip()
                     if short_code and fund_id:
                         norm = self._normalize_code(short_code)
                         new_catalog[norm] = str(fund_id).strip()
+                        if display_name:
+                            new_names[norm] = display_name
                         # Also index hyphen-separated or space-separated variations if they differ
                         hyphenated = norm.replace(" ", "-")
                         if hyphenated not in new_catalog:
                             new_catalog[hyphenated] = str(fund_id).strip()
+                        if display_name and hyphenated not in new_names:
+                            new_names[hyphenated] = display_name
 
                 if new_catalog:
                     self._catalog = new_catalog
+                    if new_names:
+                        self._fund_names = new_names
                     self._catalog_loaded_at = now
                     self._save_catalog_to_cache()
                     log.info("Successfully loaded %d Thai mutual funds into catalog.", len(self._catalog))
@@ -180,6 +204,20 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             self.refresh_catalog(force=True)
             fid = self._catalog.get(norm) or self._catalog.get(norm.replace(" ", "-"))
         return fid
+
+    def _lookup_fund_name_cached(self, symbol: str) -> Optional[str]:
+        norm = self._normalize_code(symbol)
+        return self._fund_names.get(norm) or self._fund_names.get(norm.replace(" ", "-"))
+
+    def get_fund_name(self, symbol: str) -> Optional[str]:
+        """Look up full display/Thai name for a Thai mutual fund symbol."""
+        self._ensure_catalog()
+        name = self._lookup_fund_name_cached(symbol)
+        if not name and not self._fund_names:
+            # Old catalog cache may predate finnomena_funds_names.json; refresh once to hydrate names
+            self.refresh_catalog(force=True)
+            name = self._lookup_fund_name_cached(symbol)
+        return name
 
     def fetch_nav(self, symbol: str) -> Optional[FundNavData]:
         """Fetch latest daily NAV for a Thai mutual fund."""
@@ -227,6 +265,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                 nav_date=nav_date,
                 percent_change=pct_val,
                 currency="THB",
+                name_th=self._lookup_fund_name_cached(clean_sym),
             )
         except Exception as e:
             log.warning("Failed to fetch NAV for %s (id=%s): %s", clean_sym, fund_id, e)

@@ -5,7 +5,7 @@ export interface FalsifierItem {
   falsifier_id: string
   metric_name: string
   condition: string
-  threshold_value: number | string | null
+  threshold_value?: number | string | null
   source_ref?: string | null
   narrative_explanation: string
 }

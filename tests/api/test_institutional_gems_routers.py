@@ -28,9 +28,13 @@ def auth_client(tmp_path):
         db_path=db_path,
         artifact_root=tmp_path / "source-artifacts",
     )
+    from tools.storage.json_state_store_adapter import JsonDirectoryStateStoreAdapter
+
     catalyst_svc = CatalystApplicationService(ledger_repository=repo)
     estimate_svc = EstimateLedgerApplicationService(ledger_repository=repo)
-    routing_svc = TaskRoutingGovernanceService(routing_audit_dir=tmp_path / "routing")
+    routing_svc = TaskRoutingGovernanceService(
+        audit_store=JsonDirectoryStateStoreAdapter(tmp_path / "routing")
+    )
     routine_svc = RoutineMonitorApplicationService(ledger_repository=repo)
 
     app.dependency_overrides[require_session] = lambda: {"user": "test_pm", "role": "PORTFOLIO_MANAGER_HERMES"}

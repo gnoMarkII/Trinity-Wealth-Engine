@@ -5,10 +5,11 @@ import { api } from '../../../api/client'
 
 vi.mock('../../../api/client', () => ({
   api: {
-    getDimePdfUrl: vi.fn((msgId, attId, _pass, decrypt) => `/api/portfolio/dime/pdf?msg=${msgId}&att=${attId}&decrypt=${decrypt}`),
+    fetchDimePdfBlob: vi.fn().mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' })),
     getDimePdfText: vi.fn(),
-    getWealthXPdfUrl: vi.fn((msgId, attId, _pass, decrypt) => `/api/portfolio/wealthx/pdf?msg=${msgId}&att=${attId}&decrypt=${decrypt}`),
+    fetchWealthXPdfBlob: vi.fn().mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' })),
     getWealthXPdfText: vi.fn(),
+    getScbEmailHtmlUrl: vi.fn((msgId) => `/api/portfolio/scb/emails/${msgId}/html`),
   },
 }))
 
@@ -26,6 +27,10 @@ describe('DimePdfViewerModal', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(api.fetchDimePdfBlob).mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))
+    vi.mocked(api.fetchWealthXPdfBlob).mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))
+    URL.createObjectURL = vi.fn(() => 'blob:http://localhost/pdf-test')
+    URL.revokeObjectURL = vi.fn()
     Object.assign(navigator, {
       clipboard: {
         writeText: vi.fn().mockResolvedValue(undefined),
@@ -33,27 +38,32 @@ describe('DimePdfViewerModal', () => {
     })
   })
 
-  it('renders filename, status badge, and exact quarantine reason', () => {
+  it('renders filename, status badge, and exact quarantine reason', async () => {
     render(<DimePdfViewerModal warning={sampleWarning} password="password123" onClose={onClose} />)
 
     expect(screen.getByText('confirmation_note_2026.pdf')).toBeInTheDocument()
     expect(screen.getByText('พักรายการ (Quarantined)')).toBeInTheDocument()
     expect(screen.getByText(/สาเหตุที่ระบบไม่นำเข้าอัตโนมัติ/)).toBeInTheDocument()
     expect(screen.getByText(sampleWarning.reason)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(api.fetchDimePdfBlob).toHaveBeenCalledWith('msg_999', 'att_888', 'password123', true)
+    })
   })
 
-  it('renders PDF viewer iframe and action links', () => {
+  it('renders PDF viewer iframe and action links via POST Blob without password in URL', async () => {
     render(<DimePdfViewerModal warning={sampleWarning} password="password123" onClose={onClose} />)
 
-    const iframe = screen.getByTitle(/Dime PDF - confirmation_note_2026.pdf/) as HTMLIFrameElement
-    expect(iframe).toBeInTheDocument()
-    expect(iframe.src).toContain('/api/portfolio/dime/pdf?msg=msg_999&att=att_888&decrypt=true')
+    await waitFor(() => {
+      const iframe = screen.getByTitle(/Dime PDF - confirmation_note_2026.pdf/) as HTMLIFrameElement
+      expect(iframe).toBeInTheDocument()
+      expect(iframe.src).toBe('blob:http://localhost/pdf-test')
+    })
 
     const openInNewTab = screen.getByText('↗️ เปิดในแท็บใหม่') as HTMLAnchorElement
-    expect(openInNewTab.href).toContain('/api/portfolio/dime/pdf?msg=msg_999&att=att_888&decrypt=true')
+    expect(openInNewTab.href).toBe('blob:http://localhost/pdf-test')
 
-    const downloadLink = screen.getByText('📥 ดาวน์โหลด') as HTMLAnchorElement
-    expect(downloadLink.href).toContain('/api/portfolio/dime/pdf?msg=msg_999&att=att_888&decrypt=false')
+    const downloadBtn = screen.getByText('📥 ดาวน์โหลด')
+    expect(downloadBtn).toBeInTheDocument()
   })
 
   it('switches to text tab and loads raw extracted pages', async () => {

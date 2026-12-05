@@ -1,6 +1,8 @@
 """SQLite Persistence Adapter for Financial Statements Cache."""
 import os
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 from datetime import datetime, timezone
 import json
 import logging
@@ -41,15 +43,20 @@ class SQLiteCacheAdapter(FinancialCachePort):
 
     def get(self, market: str, provider_symbol: str) -> Optional[CacheEntry]:
         conn = self._get_conn()
-        cur = conn.execute(
-            """
-            SELECT data_json, synced_at, provider
-            FROM financial_statements_cache
-            WHERE market = ? AND provider_symbol = ?
-            """,
-            (market.upper(), provider_symbol.upper()),
-        )
-        row = cur.fetchone()
+        owns_conn = self._conn_factory is None
+        try:
+            cur = conn.execute(
+                """
+                SELECT data_json, synced_at, provider
+                FROM financial_statements_cache
+                WHERE market = ? AND provider_symbol = ?
+                """,
+                (market.upper(), provider_symbol.upper()),
+            )
+            row = cur.fetchone()
+        finally:
+            if owns_conn:
+                conn.close()
         if not row:
             return None
 
@@ -74,29 +81,77 @@ class SQLiteCacheAdapter(FinancialCachePort):
             self.delete(market, provider_symbol)
             return None
 
+    def get_read_only(self, market: str, provider_symbol: str) -> Optional[CacheEntry]:
+        """Read retained statements without creating, repairing, or deleting data.
+
+        Export uses a separate SQLite connection in mode=ro. Invalid retained
+        payloads raise an error for export coverage warnings; normal cache get()
+        keeps its existing refresh/invalidation behavior for interactive queries.
+        """
+        if self._conn_factory is not None:
+            raise ValueError("Read-only cache reads require a file-backed db_path")
+        path = Path(self._db_path or os.getenv("WEBUI_STATE_DB_PATH", "./data/webui_state.db")).resolve()
+        if not path.is_file():
+            return None
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+            conn.row_factory = sqlite3.Row
+            try:
+                row = conn.execute(
+                    "SELECT data_json, synced_at, provider FROM financial_statements_cache "
+                    "WHERE market = ? AND provider_symbol = ?",
+                    (market.upper(), provider_symbol.upper()),
+                ).fetchone()
+            except sqlite3.OperationalError as exc:
+                if "no such table: financial_statements_cache" in str(exc):
+                    return None
+                raise
+        if row is None:
+            return None
+        try:
+            parsed = json.loads(row["data_json"])
+            if not isinstance(parsed, dict) or parsed.get("schema_version") != 6:
+                raise ValueError("Expected retained financial cache schema version 6")
+            dto = FinancialStatementsDTO.model_validate(parsed)
+            synced_at = float(row["synced_at"])
+            if not dto.synced_at and synced_at > 0:
+                dto.synced_at = datetime.fromtimestamp(synced_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return CacheEntry(statements=dto, provider=str(row["provider"]), synced_at=synced_at)
+        except Exception as exc:
+            raise ValueError(f"Cannot decode retained financial cache for {market.upper()}:{provider_symbol.upper()}") from exc
+
     def save(self, market: str, provider_symbol: str, entry: CacheEntry) -> None:
         conn = self._get_conn()
+        owns_conn = self._conn_factory is None
         data_json = entry.statements.model_dump_json()
-        with conn:
-            conn.execute(
-                """
-                INSERT INTO financial_statements_cache (market, provider_symbol, provider, data_json, synced_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(market, provider_symbol) DO UPDATE SET
-                    provider = excluded.provider,
-                    data_json = excluded.data_json,
-                    synced_at = excluded.synced_at
-                """,
-                (market.upper(), provider_symbol.upper(), entry.provider, data_json, entry.synced_at),
-            )
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO financial_statements_cache (market, provider_symbol, provider, data_json, synced_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(market, provider_symbol) DO UPDATE SET
+                        provider = excluded.provider,
+                        data_json = excluded.data_json,
+                        synced_at = excluded.synced_at
+                    """,
+                    (market.upper(), provider_symbol.upper(), entry.provider, data_json, entry.synced_at),
+                )
+        finally:
+            if owns_conn:
+                conn.close()
 
     def delete(self, market: str, provider_symbol: str) -> None:
         conn = self._get_conn()
-        with conn:
-            conn.execute(
-                """
-                DELETE FROM financial_statements_cache
-                WHERE market = ? AND provider_symbol = ?
-                """,
-                (market.upper(), provider_symbol.upper()),
-            )
+        owns_conn = self._conn_factory is None
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    DELETE FROM financial_statements_cache
+                    WHERE market = ? AND provider_symbol = ?
+                    """,
+                    (market.upper(), provider_symbol.upper()),
+                )
+        finally:
+            if owns_conn:
+                conn.close()

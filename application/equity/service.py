@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -372,25 +373,47 @@ class EquityValuationApplicationService:
                 )
 
         scenario_specs = (("base", "DCF Base", "emerald"), ("bull", "DCF Bull", "green"), ("bear", "DCF Bear", "rose"))
+        q2 = Decimal("0.01")
+
+        def _dec_or_zero(val: Any) -> Decimal:
+            if val is None or isinstance(val, bool) or val == "":
+                return Decimal("0")
+            try:
+                d = val if isinstance(val, Decimal) else Decimal(str(val))
+                return d if d.is_finite() else Decimal("0")
+            except (InvalidOperation, ValueError, TypeError):
+                return Decimal("0")
+
         scenarios: List[Dict[str, Any]] = []
         for name, label, color in scenario_specs:
             data = scenarios_dict.get(name)
             if data:
+                tp_d = _dec_or_zero(data.get("target_price", 0.0)).quantize(q2, rounding=ROUND_HALF_UP)
+                up_d = (
+                    _dec_or_zero(data["upside_pct"]).quantize(q2, rounding=ROUND_HALF_UP)
+                    if data.get("upside_pct") is not None
+                    else None
+                )
+                mos_d = (
+                    _dec_or_zero(data["margin_of_safety_pct"]).quantize(q2, rounding=ROUND_HALF_UP)
+                    if data.get("margin_of_safety_pct") is not None
+                    else None
+                )
                 scenarios.append({
                     "scenario_name": name,
                     "label": label,
-                    "target_price": round(float(data.get("target_price", 0.0)), 2),
-                    "upside_pct": round(float(data["upside_pct"]), 2) if data.get("upside_pct") is not None else None,
-                    "margin_of_safety_pct": round(float(data["margin_of_safety_pct"]), 2) if data.get("margin_of_safety_pct") is not None else None,
+                    "target_price": float(tp_d),
+                    "upside_pct": float(up_d) if up_d is not None else None,
+                    "margin_of_safety_pct": float(mos_d) if mos_d is not None else None,
                     "color": color,
                 })
 
         order_valid = True
         verdict = row["valuation_verdict"] or "unknown"
         if all(scenarios_dict.get(name) for name in ("bear", "base", "bull")):
-            bear = float(scenarios_dict["bear"].get("target_price", 0.0))
-            base = float(scenarios_dict["base"].get("target_price", 0.0))
-            bull = float(scenarios_dict["bull"].get("target_price", 0.0))
+            bear = _dec_or_zero(scenarios_dict["bear"].get("target_price", 0.0))
+            base = _dec_or_zero(scenarios_dict["base"].get("target_price", 0.0))
+            bull = _dec_or_zero(scenarios_dict["bull"].get("target_price", 0.0))
             if not bear <= base <= bull:
                 order_valid = False
                 verdict = "unknown"
@@ -438,17 +461,19 @@ class EquityInsiderApplicationService:
             self._sync.sync(clean_ticker)
             records = self._ledger.list_records(clean_ticker, since_date)
 
+        q2 = Decimal("0.01")
         cutoffs = {days: (now - timedelta(days=days)).strftime("%Y-%m-%d") for days in (30, 90, 180)}
-        net = {30: 0.0, 90: 0.0, 180: 0.0}
+        net: Dict[int, Decimal] = {30: Decimal("0"), 90: Decimal("0"), 180: Decimal("0")}
         buyers: set[str] = set()
         filings: Dict[str, Dict[str, Any]] = {}
         for row in records:
             acc = row["accession_number"]
-            shares = float(row["shares"])
-            delta = shares if row["acquired_or_disposed"] == "A" else -shares
+            shares_d = Decimal(str(row["shares"])) if row.get("shares") is not None else Decimal("0")
+            shares = float(shares_d)
+            delta_d = shares_d if row["acquired_or_disposed"] == "A" else -shares_d
             for days in (30, 90, 180):
                 if row["transaction_date"] >= cutoffs[days]:
-                    net[days] += delta
+                    net[days] += delta_d
                     if days == 30 and row["acquired_or_disposed"] == "A" and row.get("reporting_owner_name"):
                         buyers.add(row["reporting_owner_name"])
             if acc not in filings:
@@ -500,9 +525,9 @@ class EquityInsiderApplicationService:
             "market": market,
             "requested_range": requested_range,
             "interval": interval,
-            "net_shares_30d": round(net[30], 2),
-            "net_shares_90d": round(net[90], 2),
-            "net_shares_180d": round(net[180], 2),
+            "net_shares_30d": float(net[30].quantize(q2, rounding=ROUND_HALF_UP)),
+            "net_shares_90d": float(net[90].quantize(q2, rounding=ROUND_HALF_UP)),
+            "net_shares_180d": float(net[180].quantize(q2, rounding=ROUND_HALF_UP)),
             "cluster_buy_count": sum(1 for item in filing_list if item["is_cluster_buy"]),
             "total_filings_count": len(filing_list),
             "filings": filing_list,

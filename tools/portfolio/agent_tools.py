@@ -28,7 +28,10 @@ def get_portfolio_state(refresh_prices: bool = True, portfolio_id: str = 'defaul
     Returns:
         str: JSON string ของ PortfolioState พร้อมสถานะการอัปเดตราคา (_price_refresh)
     """
-    return _get_service().get_portfolio_state(refresh_prices=refresh_prices, portfolio_id=portfolio_id)
+    try:
+        return _get_service().get_portfolio_state(refresh_prices=refresh_prices, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def compute_allocation_breakdown(group_by: Literal['asset_type', 'currency'] = 'asset_type', portfolio_id: str = 'default') -> str:
@@ -41,9 +44,12 @@ def compute_allocation_breakdown(group_by: Literal['asset_type', 'currency'] = '
     Returns:
         JSON string: {group_by, total_nav_thb, breakdown: [{group, value_thb, pct, count}], generated_at}
     """
-    if group_by not in ("asset_type", "currency"):
-        return validation_error("group_by ต้องเป็น 'asset_type' หรือ 'currency'")
-    return _get_service().compute_allocation_breakdown(group_by=group_by, portfolio_id=portfolio_id)
+    try:
+        if group_by not in ("asset_type", "currency"):
+            return validation_error("group_by ต้องเป็น 'asset_type' หรือ 'currency'")
+        return _get_service().compute_allocation_breakdown(group_by=group_by, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def tool_list_portfolios() -> str:
@@ -76,6 +82,9 @@ def tool_create_portfolio(name: str, portfolio_id: str | None = None) -> str:
     Args:
         name (str): ชื่อพอร์ตที่จะแสดงผล (ภาษาไทยได้)
         portfolio_id (str | None): รหัสพอร์ตที่ต้องการกำหนดเอง (ตัวอักษร/ตัวเลข/ขีดล่างเท่านั้น หากเป็น None จะสร้างอัตโนมัติ)
+
+    Returns:
+        str: ข้อความยืนยันการสร้างพอร์ตพร้อม id หรือข้อความ Error.
     """
     try:
         meta = _get_service().create_portfolio(name=name, portfolio_id=portfolio_id)
@@ -97,6 +106,9 @@ def tool_delete_portfolio(portfolio_id: str) -> str:
 
     Args:
         portfolio_id (str): รหัสพอร์ตที่ต้องการลบ (ดูได้จาก tool_list_portfolios)
+
+    Returns:
+        str: ข้อความยืนยันการลบพอร์ตหรือข้อความ Error.
     """
     try:
         _get_service().delete_portfolio(portfolio_id=portfolio_id)
@@ -116,6 +128,9 @@ def tool_rename_portfolio(portfolio_id: str, new_name: str) -> str:
     Args:
         portfolio_id (str): รหัสพอร์ตที่ต้องการเปลี่ยนชื่อ (เช่น 'default' หรือ 'port_xxx')
         new_name (str): ชื่อใหม่ของพอร์ต
+
+    Returns:
+        str: ข้อความยืนยันการเปลี่ยนชื่อพอร์ตหรือข้อความ Error.
     """
     try:
         meta = _get_service().update_portfolio_name(portfolio_id=portfolio_id, name=new_name)
@@ -148,16 +163,22 @@ def execute_trade(symbol: str, asset_type: str, action: Literal['buy', 'sell'], 
         currency (Literal["THB", "USD"]): สกุลเงินที่ใช้เทรด (มีผลกับบัญชี Cash ที่หัก/รับ)
         notes (str): บันทึกเพิ่มเติมสำหรับรายการเทรดนี้
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการเทรด (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความสรุปผลการบันทึกคำสั่งซื้อ/ขายและยอดเงินคงเหลือ หรือข้อความ Error.
     """
-    if symbol.strip().upper() in _CASH_SYMBOLS:
-        return CASH_VIA_MANAGE.format(symbols="/".join(_CASH_SYMBOLS))
-    if units <= 0:
-        return validation_error("units ต้องมากกว่า 0")
-    if price <= 0:
-        return validation_error("price ต้องมากกว่า 0")
-    if action not in ("buy", "sell"):
-        return validation_error("action ต้องเป็น 'buy' หรือ 'sell'")
-    return _get_service().execute_trade(symbol=symbol, asset_type=asset_type, action=action, units=units, price=price, currency=currency, notes=notes, portfolio_id=portfolio_id)
+    try:
+        if symbol.strip().upper() in _CASH_SYMBOLS:
+            return CASH_VIA_MANAGE.format(symbols="/".join(_CASH_SYMBOLS))
+        if units <= 0:
+            return validation_error("units ต้องมากกว่า 0")
+        if price <= 0:
+            return validation_error("price ต้องมากกว่า 0")
+        if action not in ("buy", "sell"):
+            return validation_error("action ต้องเป็น 'buy' หรือ 'sell'")
+        return _get_service().execute_trade(symbol=symbol, asset_type=asset_type, action=action, units=units, price=price, currency=currency, notes=notes, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def record_income(income_type: Literal['Dividend', 'Interest', 'Rental', 'Other'], amount_thb: float, source_symbol: str | None = None, portfolio_id: str = 'default') -> str:
@@ -173,10 +194,16 @@ def record_income(income_type: Literal['Dividend', 'Interest', 'Rental', 'Other'
         amount_thb (float): จำนวนเงิน (บาท)
         source_symbol (str | None): Ticker ต้นทางที่จ่ายปันผล (ถ้ามี)
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการบันทึกรายรับ (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความยืนยันการบันทึกรายรับ Passive Income หรือข้อความ Error.
     """
-    if amount_thb <= 0:
-        return validation_error("amount_thb ต้องมากกว่า 0")
-    return _get_service().record_income(income_type=income_type, amount_thb=amount_thb, source_symbol=source_symbol, portfolio_id=portfolio_id)
+    try:
+        if amount_thb <= 0:
+            return validation_error("amount_thb ต้องมากกว่า 0")
+        return _get_service().record_income(income_type=income_type, amount_thb=amount_thb, source_symbol=source_symbol, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def batch_import_holdings(assets_list: list[dict], mode: Literal['overwrite', 'merge'] = 'merge', reset_cash_usd: bool = False, portfolio_id: str = 'default') -> str:
@@ -195,8 +222,14 @@ def batch_import_holdings(assets_list: list[dict], mode: Literal['overwrite', 'm
         mode (Literal["overwrite", "merge"]): โหมดนำเข้า ค่าเริ่มต้นคือ 'merge'
         reset_cash_usd (bool): หาก True จะตั้งค่าเงินสด USD เป็น 0 ด้วย
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการนำเข้า (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความสรุปจำนวนสินทรัพย์ที่นำเข้าสำเร็จ หรือข้อความ Error.
     """
-    return _get_service().batch_import_holdings(assets_list=assets_list, mode=mode, reset_cash_usd=reset_cash_usd, portfolio_id=portfolio_id)
+    try:
+        return _get_service().batch_import_holdings(assets_list=assets_list, mode=mode, reset_cash_usd=reset_cash_usd, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def manage_cash_flow(amount: float, action: Literal['deposit', 'withdraw'], currency: Literal['THB', 'USD'] = 'THB', portfolio_id: str = 'default') -> str:
@@ -214,14 +247,20 @@ def manage_cash_flow(amount: float, action: Literal['deposit', 'withdraw'], curr
         action (Literal["deposit", "withdraw"]): ฝากหรือถอน
         currency (Literal["THB", "USD"]): สกุลเงิน
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการฝาก/ถอน (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความยืนยันการฝาก/ถอนเงินสดและยอดเงินคงเหลือ หรือข้อความ Error.
     """
-    if amount <= 0:
-        return validation_error("amount ต้องมากกว่า 0")
-    if action not in ("deposit", "withdraw"):
-        return validation_error("action ต้องเป็น 'deposit' หรือ 'withdraw'")
-    if currency not in ("THB", "USD"):
-        return validation_error("currency ต้องเป็น 'THB' หรือ 'USD'")
-    return _get_service().manage_cash_flow(amount=amount, action=action, currency=currency, portfolio_id=portfolio_id)
+    try:
+        if amount <= 0:
+            return validation_error("amount ต้องมากกว่า 0")
+        if action not in ("deposit", "withdraw"):
+            return validation_error("action ต้องเป็น 'deposit' หรือ 'withdraw'")
+        if currency not in ("THB", "USD"):
+            return validation_error("currency ต้องเป็น 'THB' หรือ 'USD'")
+        return _get_service().manage_cash_flow(amount=amount, action=action, currency=currency, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def update_fx_rate(rate: float | None = None, portfolio_id: str = 'default') -> str:
@@ -235,10 +274,16 @@ def update_fx_rate(rate: float | None = None, portfolio_id: str = 'default') -> 
     Args:
         rate (float | None): อัตราแลกเปลี่ยนใหม่ที่กำหนดเอง (หากเป็น None จะดึงอัตโนมัติ)
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการอัปเดต FX (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความยืนยันการอัปเดตอัตราแลกเปลี่ยน USD/THB หรือข้อความ Error.
     """
-    if rate is not None and rate <= 0:
-        return validation_error("rate ต้องมากกว่า 0")
-    return _get_service().update_fx_rate(rate=rate, portfolio_id=portfolio_id)
+    try:
+        if rate is not None and rate <= 0:
+            return validation_error("rate ต้องมากกว่า 0")
+        return _get_service().update_fx_rate(rate=rate, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def edit_holding(symbol: str, units: float | None = None, avg_cost: float | None = None, accumulated_dividend_thb: float | None = None, asset_type: str | None = None, reason: str = '', portfolio_id: str = 'default') -> str:
@@ -259,25 +304,41 @@ def edit_holding(symbol: str, units: float | None = None, avg_cost: float | None
         asset_type (str | None): ประเภทสินทรัพย์ใหม่
         reason (str): เหตุผลที่แก้ไข (เพื่อบันทึกลง Log)
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการแก้ไข (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความยืนยันการแก้ไข Holding และสถานะพอร์ตล่าสุด หรือข้อความ Error.
     """
-    clean_sym = symbol.strip().upper()
-    if clean_sym in _CASH_SYMBOLS:
-        return validation_error("ห้ามแก้ไข CASH holding โดยตรง — ใช้ manage_cash_flow")
-    if units is None and avg_cost is None and accumulated_dividend_thb is None and asset_type is None:
-        return validation_error("ต้องระบุข้อมูลที่ต้องการแก้ไขอย่างน้อย 1 field")
-    if units is not None and units <= 0:
-        return validation_error("units ต้องมากกว่า 0")
-    if avg_cost is not None and avg_cost <= 0:
-        return validation_error("avg_cost ต้องมากกว่า 0")
-    if accumulated_dividend_thb is not None and accumulated_dividend_thb < 0:
-        return validation_error("accumulated_dividend_thb ต้องไม่ติดลบ (>= 0)")
-    return _get_service().edit_holding(symbol=symbol, units=units, avg_cost=avg_cost, accumulated_dividend_thb=accumulated_dividend_thb, asset_type=asset_type, reason=reason, portfolio_id=portfolio_id)
+    try:
+        clean_sym = symbol.strip().upper()
+        if clean_sym in _CASH_SYMBOLS:
+            return validation_error("ห้ามแก้ไข CASH holding โดยตรง — ใช้ manage_cash_flow")
+        if units is None and avg_cost is None and accumulated_dividend_thb is None and asset_type is None:
+            return validation_error("ต้องระบุข้อมูลที่ต้องการแก้ไขอย่างน้อย 1 field")
+        if units is not None and units <= 0:
+            return validation_error("units ต้องมากกว่า 0")
+        if avg_cost is not None and avg_cost <= 0:
+            return validation_error("avg_cost ต้องมากกว่า 0")
+        if accumulated_dividend_thb is not None and accumulated_dividend_thb < 0:
+            return validation_error("accumulated_dividend_thb ต้องไม่ติดลบ (>= 0)")
+        return _get_service().edit_holding(symbol=symbol, units=units, avg_cost=avg_cost, accumulated_dividend_thb=accumulated_dividend_thb, asset_type=asset_type, reason=reason, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 @tool
 def sync_market_prices(portfolio_id: str = "default") -> str:
-    """ดึงราคาตลาดล่าสุดของทุกสินทรัพย์ในพอร์ตโฟลิโอ"""
-    return _get_service().sync_market_prices(portfolio_id=portfolio_id)
+    """ดึงราคาตลาดล่าสุดของทุกสินทรัพย์ในพอร์ตโฟลิโอ.
+
+    Args:
+        portfolio_id (str): รหัสพอร์ตการลงทุนที่ต้องการอัปเดตราคา (ค่าเริ่มต้น 'default').
+
+    Returns:
+        str: สรุปผลการอัปเดตราคาตลาดล่าสุด หรือข้อความ 'Error: ...'.
+    """
+    try:
+        return _get_service().sync_market_prices(portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 @tool
@@ -294,11 +355,17 @@ def append_trading_journal(entry: str, portfolio_id: str = 'default') -> str:
     Args:
         entry (str): เนื้อหาที่จะบันทึก (ระบบจะลง Timestamp ให้อัตโนมัติ)
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการบันทึก (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความยืนยันการบันทึกลง Trading Journal พร้อม timestamp หรือข้อความ Error.
     """
-    content = (entry or "").strip()
-    if not content:
-        return validation_error("entry ต้องไม่ว่าง")
-    return _get_service().append_trading_journal(entry=entry, portfolio_id=portfolio_id)
+    try:
+        content = (entry or "").strip()
+        if not content:
+            return validation_error("entry ต้องไม่ว่าง")
+        return _get_service().append_trading_journal(entry=entry, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def read_trading_journal(days: int = 30, keyword: str | None = None, limit: int = 20, portfolio_id: str = 'default') -> str:
@@ -317,7 +384,10 @@ def read_trading_journal(days: int = 30, keyword: str | None = None, limit: int 
         str: JSON string: {n_total_in_window, n_returned, filters_used, entries:[{timestamp, content}]}
         entries เรียงจากใหม่สุดไปเก่าสุด
     """
-    return _get_service().read_trading_journal(days=days, keyword=keyword, limit=limit, portfolio_id=portfolio_id)
+    try:
+        return _get_service().read_trading_journal(days=days, keyword=keyword, limit=limit, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def add_to_watchlist(symbol: str, asset_type: str, target_price: float | None = None, notes: str | None = None, portfolio_id: str = 'default') -> str:
@@ -333,13 +403,19 @@ def add_to_watchlist(symbol: str, asset_type: str, target_price: float | None = 
         target_price (float | None): ราคาที่ต้องการแจ้งเตือนเมื่อถึงเป้า
         notes (str | None): บันทึกเตือนความจำเพิ่มเติม
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการเพิ่ม (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความยืนยันการเพิ่มหรืออัปเดตสินทรัพย์ใน Watchlist หรือข้อความ Error.
     """
-    clean_sym = symbol.strip().upper()
-    if not clean_sym:
-        return validation_error("symbol ต้องไม่ว่าง")
-    if target_price is not None and target_price <= 0:
-        return validation_error("target_price ต้องมากกว่า 0")
-    return _get_service().add_to_watchlist(symbol=symbol, asset_type=asset_type, target_price=target_price, notes=notes, portfolio_id=portfolio_id)
+    try:
+        clean_sym = symbol.strip().upper()
+        if not clean_sym:
+            return validation_error("symbol ต้องไม่ว่าง")
+        if target_price is not None and target_price <= 0:
+            return validation_error("target_price ต้องมากกว่า 0")
+        return _get_service().add_to_watchlist(symbol=symbol, asset_type=asset_type, target_price=target_price, notes=notes, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def remove_from_watchlist(symbol: str, portfolio_id: str = 'default') -> str:
@@ -351,11 +427,17 @@ def remove_from_watchlist(symbol: str, portfolio_id: str = 'default') -> str:
     Args:
         symbol (str): Ticker ที่ต้องการลบ
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการลบ (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความยืนยันการลบสินทรัพย์ออกจาก Watchlist หรือข้อความ Error.
     """
-    clean_sym = symbol.strip().upper()
-    if not clean_sym:
-        return validation_error("symbol ต้องไม่ว่าง")
-    return _get_service().remove_from_watchlist(symbol=symbol, portfolio_id=portfolio_id)
+    try:
+        clean_sym = symbol.strip().upper()
+        if not clean_sym:
+            return validation_error("symbol ต้องไม่ว่าง")
+        return _get_service().remove_from_watchlist(symbol=symbol, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def read_watchlist(portfolio_id: str = 'default') -> str:
@@ -370,7 +452,10 @@ def read_watchlist(portfolio_id: str = 'default') -> str:
     Returns:
         str: ข้อมูล Watchlist ในรูปแบบ JSON String
     """
-    return _get_service().read_watchlist(portfolio_id=portfolio_id)
+    try:
+        return _get_service().read_watchlist(portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def set_goal(name: str, goal_type: Literal['nav_target', 'cash_target', 'passive_income_ytd', 'bucket_target'], target_amount_thb: float, deadline: str | None = None, years_from_now: int | None = None, notes: str | None = None, portfolio_id: str = 'default', bucket_id: str | None = None) -> str:
@@ -397,14 +482,17 @@ def set_goal(name: str, goal_type: Literal['nav_target', 'cash_target', 'passive
     Raises:
         ValueError: name ว่าง, target_amount_thb <= 0, deadline format ผิด
     """
-    clean_name = (name or "").strip()
-    if not clean_name:
-        return validation_error("name ต้องไม่ว่าง")
-    if target_amount_thb <= 0:
-        return validation_error("target_amount_thb ต้องมากกว่า 0")
-    if goal_type not in ("nav_target", "cash_target", "passive_income_ytd", "bucket_target"):
-        return validation_error("goal_type ไม่ถูกต้อง")
-    return _get_service().set_goal(name=name, goal_type=goal_type, target_amount_thb=target_amount_thb, deadline=deadline, years_from_now=years_from_now, notes=notes, portfolio_id=portfolio_id, bucket_id=bucket_id)
+    try:
+        clean_name = (name or "").strip()
+        if not clean_name:
+            return validation_error("name ต้องไม่ว่าง")
+        if target_amount_thb <= 0:
+            return validation_error("target_amount_thb ต้องมากกว่า 0")
+        if goal_type not in ("nav_target", "cash_target", "passive_income_ytd", "bucket_target"):
+            return validation_error("goal_type ไม่ถูกต้อง")
+        return _get_service().set_goal(name=name, goal_type=goal_type, target_amount_thb=target_amount_thb, deadline=deadline, years_from_now=years_from_now, notes=notes, portfolio_id=portfolio_id, bucket_id=bucket_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def remove_goal(name: str) -> str:
@@ -415,11 +503,17 @@ def remove_goal(name: str) -> str:
 
     Args:
         name (str): ชื่อเป้าหมายที่ต้องการลบ
+
+    Returns:
+        str: ข้อความยืนยันการลบเป้าหมายทางการเงินหรือข้อความ Error.
     """
-    clean_name = (name or "").strip()
-    if not clean_name:
-        return validation_error("name ต้องไม่ว่าง")
-    return _get_service().remove_goal(name=name)
+    try:
+        clean_name = (name or "").strip()
+        if not clean_name:
+            return validation_error("name ต้องไม่ว่าง")
+        return _get_service().remove_goal(name=name)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def get_goals_progress(portfolio_id: str | None = None) -> str:
@@ -434,7 +528,10 @@ def get_goals_progress(portfolio_id: str | None = None) -> str:
     Returns:
         str: JSON string ประกอบด้วยสถานะของแต่ละเป้าหมาย
     """
-    return _get_service().get_goals_progress(portfolio_id=portfolio_id)
+    try:
+        return _get_service().get_goals_progress(portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str = 'default') -> str:
@@ -448,8 +545,14 @@ def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str =
     Args:
         refresh_prices (bool): True (อัปเดตราคาล่าสุดก่อนบันทึก, default)
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการบันทึก snapshot (ค่าเริ่มต้น 'default')
+
+    Returns:
+        str: ข้อความสรุปผลการบันทึก Performance Snapshot หรือข้อความ Error.
     """
-    return _get_service().record_performance_snapshot(refresh_prices=refresh_prices, portfolio_id=portfolio_id)
+    try:
+        return _get_service().record_performance_snapshot(refresh_prices=refresh_prices, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 @tool
 def read_performance_history(days: int = 30, portfolio_id: str = 'default') -> str:
@@ -466,4 +569,7 @@ def read_performance_history(days: int = 30, portfolio_id: str = 'default') -> s
     Returns:
         str: สรุปผลตอบแทนและ Metrics ในรูปแบบ Markdown
     """
-    return _get_service().read_performance_history(days=days, portfolio_id=portfolio_id)
+    try:
+        return _get_service().read_performance_history(days=days, portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"

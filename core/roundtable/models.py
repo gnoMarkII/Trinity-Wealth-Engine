@@ -42,6 +42,14 @@ class DebateIntensity(str, Enum):
     CROSSFIRE = "crossfire"
 
 
+@dataclass(frozen=True)
+class RoundtableVerificationResult:
+    """Verification outcome for a Roundtable turn or decision playbook."""
+    is_valid: bool
+    issues: Tuple[str, ...] = ()
+    retry_feedback: str = ""
+
+
 class DebateDepth(str, Enum):
     CONCISE = "concise"
     DEEP_YOUTUBE = "deep_youtube"

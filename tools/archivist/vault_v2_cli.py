@@ -250,10 +250,14 @@ def _handle_query_notes(args: argparse.Namespace) -> int:
 
 def _handle_readiness_audit(args: argparse.Namespace) -> int:
     from application.resilience.readiness_audit_service import InstitutionalReadinessAuditService
+    from tools.storage.json_state_store_adapter import LocalReadinessFilesystemAdapter
 
     repo_root = Path(args.repo_root).resolve()
     output_path = Path(args.output).resolve() if args.output else None
-    svc = InstitutionalReadinessAuditService(repo_root=repo_root)
+    svc = InstitutionalReadinessAuditService(
+        repo_root=repo_root,
+        filesystem=LocalReadinessFilesystemAdapter(),
+    )
     report = svc.run_readiness_audit(
         write_artifact=not args.no_write,
         artifact_path=output_path,

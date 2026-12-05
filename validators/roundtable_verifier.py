@@ -10,11 +10,11 @@ from decimal import Decimal, InvalidOperation
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from application.roundtable.ports import RoundtableVerificationResult
 from core.roundtable.models import (
     ContextAttachmentState,
     FrozenContextPacket,
     RoundtableStance,
+    RoundtableVerificationResult,
     SpeakerId,
     normalize_5tier_stance,
     resolve_personas_from_packet,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { getErrorMessage } from '../utils/errorUtils'
 import { MotionConfig } from 'motion/react'
 import { useSearchParams } from 'react-router-dom'
 import { api, streamRoundtableDebate } from '../api/client'
@@ -349,7 +350,7 @@ export default function RoundtableStudio() {
             setSessionsError(null)
           }
           return
-        } catch (err: any) {
+        } catch (err: unknown) {
           if (controller.signal.aborted || !mountedRef.current) return
           if (attempt < 2 && isTransientBootError(err)) {
             await new Promise((resolve) => window.setTimeout(resolve, (attempt + 1) * 900))
@@ -357,7 +358,7 @@ export default function RoundtableStudio() {
           }
           const message = isAbortError(err)
             ? 'เซิร์ฟเวอร์ตอบสนองช้ากว่าปกติ กรุณากดลองโหลดใหม่'
-            : err?.message || 'ไม่สามารถโหลดประวัติการประชุมได้'
+            : getErrorMessage(err, 'ไม่สามารถโหลดประวัติการประชุมได้')
           setSessionsError(message)
           showNotice(message, 'error')
           return
@@ -545,11 +546,11 @@ export default function RoundtableStudio() {
       setIsNewMode(false)
       setRevealTurnIds(new Set())
       setMobileHistoryOpen(false)
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (controller.signal.aborted || seq !== selectSeqRef.current || !mountedRef.current) return
       const message = isAbortError(err)
         ? 'โหลดรายละเอียดห้องประชุมไม่ทันเวลา กรุณาลองอีกครั้ง'
-        : err?.message || 'ไม่สามารถโหลดรายละเอียดห้องประชุมได้'
+        : getErrorMessage(err, 'ไม่สามารถโหลดรายละเอียดห้องประชุมได้')
       showNotice(message, 'error')
     } finally {
       if (mountedRef.current && seq === selectSeqRef.current) {
@@ -595,8 +596,8 @@ export default function RoundtableStudio() {
       } else {
         void startDebateStream(detail.session.session_id, false, detail.debate_depth)
       }
-    } catch (err: any) {
-      showNotice(err?.message || 'ไม่สามารถเปิดห้องประชุมสภากูรูได้', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'ไม่สามารถเปิดห้องประชุมสภากูรูได้'), 'error')
     } finally {
       setIsCreating(false)
     }
@@ -640,8 +641,8 @@ export default function RoundtableStudio() {
       }
       setInterjectText('')
       voicePlayer.enqueueTurn(res.reply_turn, false)
-    } catch (err: any) {
-      showNotice(err?.message || 'ไม่สามารถส่งคำถามแทรกได้', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'ไม่สามารถส่งคำถามแทรกได้'), 'error')
     } finally {
       setIsInterjecting(false)
       setThinkingSpeakerId(null)
@@ -652,8 +653,8 @@ export default function RoundtableStudio() {
     try {
       const res = await api.dispatchRoundtablePrerequisite(ticker)
       showNotice(res.message || `ส่งงานวิเคราะห์หุ้น ${ticker} เรียบร้อย`, res.ok ? 'success' : 'error')
-    } catch (err: any) {
-      showNotice(err?.message || `ไม่สามารถส่งงานวิเคราะห์ ${ticker} ได้`, 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, `ไม่สามารถส่งงานวิเคราะห์ ${ticker} ได้`), 'error')
     }
   }
 
@@ -666,8 +667,8 @@ export default function RoundtableStudio() {
         res.vault_path ? `${res.message} (${res.vault_path})` : res.message,
         res.ok ? 'success' : 'error',
       )
-    } catch (err: any) {
-      showNotice(err?.message || 'บันทึกลง Obsidian Vault ไม่สำเร็จ', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'บันทึกลง Obsidian Vault ไม่สำเร็จ'), 'error')
     } finally {
       setIsSavingVault(false)
     }
@@ -682,8 +683,8 @@ export default function RoundtableStudio() {
         `อัปเดต Active Stock Thesis ของ $${activeDetail.session.primary_ticker || ''} เรียบร้อยแล้ว`,
         'success',
       )
-    } catch (err: any) {
-      showNotice(err?.message || 'ไม่สามารถอัปเดต Active Thesis ได้', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'ไม่สามารถอัปเดต Active Thesis ได้'), 'error')
     } finally {
       setIsUpdatingThesis(false)
     }
@@ -705,8 +706,8 @@ export default function RoundtableStudio() {
       document.body.removeChild(anchor)
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
       showNotice(`ดาวน์โหลดชุดทำคลิป YouTube (${filename}) เรียบร้อยแล้ว`, 'success')
-    } catch (err: any) {
-      showNotice(err?.message || 'ไม่สามารถส่งออกชุดทำคลิป YouTube ได้', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'ไม่สามารถส่งออกชุดทำคลิป YouTube ได้'), 'error')
     } finally {
       setIsExportingYoutube(false)
     }
@@ -770,8 +771,8 @@ export default function RoundtableStudio() {
       setDraftPersonasOverride(null)
       setIsCustomizeOpen(false)
       showNotice('บันทึกการตั้งค่ากูรูและเสียงพากย์เป็นค่าเริ่มต้นเรียบร้อยแล้ว', 'success')
-    } catch (err: any) {
-      showNotice(err?.message || 'ไม่สามารถบันทึกการตั้งค่ากูรูได้', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'ไม่สามารถบันทึกการตั้งค่ากูรูได้'), 'error')
     } finally {
       setIsSavingProfiles(false)
     }
@@ -814,8 +815,8 @@ export default function RoundtableStudio() {
           : 'รีเซ็ตโปรไฟล์กูรูทั้งหมดกลับเป็นค่าเริ่มต้นแล้ว',
         'success',
       )
-    } catch (err: any) {
-      showNotice(err?.message || 'ไม่สามารถรีเซ็ตการตั้งค่าได้', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'ไม่สามารถรีเซ็ตการตั้งค่าได้'), 'error')
     } finally {
       setIsResettingProfiles(false)
     }
@@ -827,8 +828,8 @@ export default function RoundtableStudio() {
       if (res.audio_status === 'fallback_web_speech' && res.error_message) {
         showNotice(`เล่นเสียงตัวอย่างผ่านเบราว์เซอร์ (${res.voice_name})`, 'info')
       }
-    } catch (err: any) {
-      showNotice(err?.message || 'ไม่สามารถสังเคราะห์เสียงตัวอย่างได้', 'error')
+    } catch (err: unknown) {
+      showNotice(getErrorMessage(err, 'ไม่สามารถสังเคราะห์เสียงตัวอย่างได้'), 'error')
     }
   }
 

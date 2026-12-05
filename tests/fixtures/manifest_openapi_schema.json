@@ -22,7 +22,7 @@
         "parameters": [],
         "has_request_body": true,
         "responses": [
-          "200",
+          "202",
           "422"
         ]
       }
@@ -91,7 +91,7 @@
         ],
         "has_request_body": true,
         "responses": [
-          "200",
+          "202",
           "422"
         ]
       }
@@ -2225,6 +2225,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 96,
+              "pattern": "^[A-Za-z0-9_.\\-]+$",
               "title": "Snapshot Id"
             }
           },
@@ -2378,6 +2379,43 @@
         ]
       }
     },
+    "/api/macro/thailand/hard-data": {
+      "get": {
+        "operationId": "get_thai_hard_data_api_macro_thailand_hard_data_get",
+        "tags": [],
+        "summary": "Get Thailand macroeconomic hard data status & verified values",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
+    "/api/macro/thailand/hard-data/record": {
+      "post": {
+        "operationId": "record_thai_hard_data_release_api_macro_thailand_hard_data_record_post",
+        "tags": [],
+        "summary": "Record a verified official Thailand release (NESDC GDP / MOC Core CPI / CSV)",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/macro/thailand/hard-data/sync": {
+      "post": {
+        "operationId": "sync_thai_hard_data_keyless_api_macro_thailand_hard_data_sync_post",
+        "tags": [],
+        "summary": "Sync keyless official Thailand hard data (BIS CPI, Policy Rate, MOF Debt, ThaiBMA)",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
     "/api/macro/vintage-walk": {
       "get": {
         "operationId": "get_macro_vintage_walk_endpoint_api_macro_vintage_walk_get",
@@ -2522,6 +2560,31 @@
         ]
       }
     },
+    "/api/manager/sandbox/skills/{skill_name}/pin": {
+      "post": {
+        "operationId": "pin_skill_api_manager_sandbox_skills__skill_name__pin_post",
+        "tags": [
+          "Manager Chat"
+        ],
+        "summary": "Pin Skill",
+        "parameters": [
+          {
+            "name": "skill_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Skill Name"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/manager/sandbox/skills/{skill_name}/promote": {
       "post": {
         "operationId": "promote_skill_api_manager_sandbox_skills__skill_name__promote_post",
@@ -2529,6 +2592,31 @@
           "Manager Chat"
         ],
         "summary": "Promote Skill",
+        "parameters": [
+          {
+            "name": "skill_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Skill Name"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/manager/sandbox/skills/{skill_name}/restore": {
+      "post": {
+        "operationId": "restore_skill_api_manager_sandbox_skills__skill_name__restore_post",
+        "tags": [
+          "Manager Chat"
+        ],
+        "summary": "Restore Skill",
         "parameters": [
           {
             "name": "skill_name",
@@ -2670,7 +2758,7 @@
         "parameters": [],
         "has_request_body": true,
         "responses": [
-          "200",
+          "202",
           "422"
         ]
       }
@@ -3963,59 +4051,14 @@
       }
     },
     "/api/portfolio/dime/pdf": {
-      "get": {
-        "operationId": "get_dime_pdf_endpoint_api_portfolio_dime_pdf_get",
+      "post": {
+        "operationId": "get_dime_pdf_endpoint_api_portfolio_dime_pdf_post",
         "tags": [
           "Dime Sync"
         ],
         "summary": "Get Dime Pdf Endpoint",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
-            }
-          },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          },
-          {
-            "name": "decrypt",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": true,
-              "title": "Decrypt"
-            }
-          }
-        ],
-        "has_request_body": false,
+        "parameters": [],
+        "has_request_body": true,
         "responses": [
           "200",
           "422"
@@ -4023,49 +4066,14 @@
       }
     },
     "/api/portfolio/dime/pdf-text": {
-      "get": {
-        "operationId": "get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_get",
+      "post": {
+        "operationId": "get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_post",
         "tags": [
           "Dime Sync"
         ],
         "summary": "Get Dime Pdf Text Endpoint",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
-            }
-          },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          }
-        ],
-        "has_request_body": false,
+        "parameters": [],
+        "has_request_body": true,
         "responses": [
           "200",
           "422"
@@ -4524,59 +4532,14 @@
       }
     },
     "/api/portfolio/wealthx/pdf": {
-      "get": {
-        "operationId": "get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_get",
+      "post": {
+        "operationId": "get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_post",
         "tags": [
           "WealthX Sync"
         ],
         "summary": "Get Wealthx Pdf Endpoint",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
-            }
-          },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          },
-          {
-            "name": "decrypt",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": true,
-              "title": "Decrypt"
-            }
-          }
-        ],
-        "has_request_body": false,
+        "parameters": [],
+        "has_request_body": true,
         "responses": [
           "200",
           "422"
@@ -4584,49 +4547,14 @@
       }
     },
     "/api/portfolio/wealthx/pdf-text": {
-      "get": {
-        "operationId": "get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_get",
+      "post": {
+        "operationId": "get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_post",
         "tags": [
           "WealthX Sync"
         ],
         "summary": "Get Wealthx Pdf Text Endpoint",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
-            }
-          },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          }
-        ],
-        "has_request_body": false,
+        "parameters": [],
+        "has_request_body": true,
         "responses": [
           "200",
           "422"
@@ -4923,7 +4851,7 @@
         ],
         "has_request_body": false,
         "responses": [
-          "200",
+          "202",
           "422"
         ]
       }

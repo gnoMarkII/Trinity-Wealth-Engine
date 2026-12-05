@@ -14,17 +14,12 @@ Rules:
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from decimal import Decimal
 from typing import Any, Dict, List
 
 from core.investor_essence.models import (
     HUNDRED_PERCENT,
     PERCENT_TOLERANCE,
-    AllocationBasis,
-    AllocationPlanRow,
-    ArtifactRef,
     ConfirmedInvestmentAxis,
     InvestmentAxisDraft,
 )

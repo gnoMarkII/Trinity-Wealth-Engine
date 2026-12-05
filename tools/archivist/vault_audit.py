@@ -455,10 +455,14 @@ def write_audit_report(result: VaultAuditResult, output_dir: Path | str) -> tupl
     out_path = Path(output_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
 
+    from tools._atomic_io import _atomic_write_to
+
     # 1. inventory.json
     inv_file = out_path / "inventory.json"
-    with inv_file.open("w", encoding="utf-8") as f:
-        json.dump(result.to_dict(), f, indent=2, ensure_ascii=False, default=_json_serial)
+    _atomic_write_to(
+        inv_file,
+        json.dumps(result.to_dict(), indent=2, ensure_ascii=False, default=_json_serial),
+    )
 
     # 2. audit.md
     audit_file = out_path / "audit.md"
@@ -531,7 +535,6 @@ def write_audit_report(result: VaultAuditResult, output_dir: Path | str) -> tupl
             "See `inventory.json` for the full machine-readable inventory.",
         ])
 
-    with audit_file.open("w", encoding="utf-8") as f:
-        f.write("\n".join(md_lines) + "\n")
+    _atomic_write_to(audit_file, "\n".join(md_lines) + "\n")
 
     return inv_file, audit_file

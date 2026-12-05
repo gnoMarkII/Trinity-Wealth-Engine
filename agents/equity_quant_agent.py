@@ -21,8 +21,6 @@ from core.tool_harness import (
 
 _ENABLE_TERMINAL_V2_TOOLS = os.getenv("ENABLE_TERMINAL_V2_TOOLS", "true").strip().lower() in ("true", "1", "yes")
 
-_base_equity_quant_tools = [compute_equity_quant_signals]
-
 EQUITY_QUANT_TOOL_REGISTRY = ProgressiveToolRegistry(
     agent_name="equity_quant",
     core_tools=[compute_equity_quant_signals],

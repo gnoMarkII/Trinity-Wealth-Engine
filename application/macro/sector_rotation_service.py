@@ -8,15 +8,12 @@ import threading
 import calendar as calendar_module
 import math
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-from filelock import FileLock, Timeout
-
 from application.macro.sector_rotation_ports import SectorEvidencePort, SectorHistoryPort, SectorRunBindingPort, SectorSnapshotStorePort
-from schemas.sector_rotation_schemas import SectorRotationSnapshot
-from tools.market.market_calendar import get_last_completed_regular_session, is_us_trading_day
-from tools.macro.sector_rotation.domain.calculations import (
+from application.macro.sector_rotation_domain import (
     CALENDAR_VERSION,
     FORMULA_VERSION,
     FORMULA_CONFIG,
@@ -25,6 +22,8 @@ from tools.macro.sector_rotation.domain.calculations import (
     is_current_snapshot,
     normalize_price_inputs,
 )
+from core.market_calendar import get_last_completed_regular_session, is_us_trading_day
+from schemas.sector_rotation_schemas import SectorRotationSnapshot
 
 
 class SectorRotationApplicationService:
@@ -270,10 +269,10 @@ class SectorRotationApplicationService:
                 return None, {"status": "unavailable", "reason": "ai_capability_disabled"}
             raise RuntimeError("sector_run_binding_store_unavailable")
 
-        with FileLock(
-            str(self._run_bindings.lock_path(stable_run_id)),
-            timeout=_timeout_from_env("SECTOR_ROTATION_RUN_BINDING_LOCK_TIMEOUT_SECONDS", 120.0),
-        ):
+        lock_timeout = _timeout_from_env("SECTOR_ROTATION_RUN_BINDING_LOCK_TIMEOUT_SECONDS", 120.0)
+        run_lock_fn = getattr(self._run_bindings, "run_lock", None)
+        lock_ctx = run_lock_fn(stable_run_id, timeout=lock_timeout) if callable(run_lock_fn) else nullcontext()
+        with lock_ctx:
             existing = self._run_bindings.load(stable_run_id)
             if existing:
                 if not self.ai_enabled or not self.data_enabled:
@@ -486,10 +485,10 @@ class SectorRotationApplicationService:
         allow_stale_provider_data: bool = False,
         max_stale_sessions: int = 1,
     ) -> SectorRotationSnapshot:
-        with FileLock(
-            str(self._store.refresh_lock_path),
-            timeout=_timeout_from_env("SECTOR_ROTATION_REFRESH_LOCK_TIMEOUT_SECONDS", 60.0),
-        ):
+        refresh_timeout = _timeout_from_env("SECTOR_ROTATION_REFRESH_LOCK_TIMEOUT_SECONDS", 60.0)
+        refresh_lock_fn = getattr(self._store, "refresh_lock", None)
+        lock_ctx = refresh_lock_fn(timeout=refresh_timeout) if callable(refresh_lock_fn) else nullcontext()
+        with lock_ctx:
             expected = self._calendar()
             cached = self._load_latest()
             state = self._store.read_state()

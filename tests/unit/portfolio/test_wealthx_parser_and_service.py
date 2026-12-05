@@ -26,11 +26,7 @@ from tools.portfolio.adapters.wealthx.wealthx_parser_adapter import (
 from tools.portfolio.adapters.dime.inmemory_staging_adapter import InMemoryStagingAdapter
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
 from tools.portfolio.services.batch_trade_import_service import BatchTradeImportService
-from tools.portfolio.services.wealthx_sync_service import (
-    WealthXSyncService,
-    _load_sync_history,
-    _save_sync_history,
-)
+from tools.portfolio.services.wealthx_sync_service import WealthXSyncService
 
 SAMPLE_WEALTHX_TEXT = """
 บริษัทหลักทรัพย์ เวลธ์ เอกซ์ จำกัด (สำนักงานใหญ่)

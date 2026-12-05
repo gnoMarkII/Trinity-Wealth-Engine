@@ -93,9 +93,9 @@ def backfill_file(file_path: Path, dry_run: bool = False) -> bool:
         logger.info("[DRY-RUN] Would update %s -> status=%s, title=%s, pub=%s", file_path.name, yt_meta.verification_status, updated_meta["original_title"], updated_meta["published_at"])
         return True
 
-    # Backup original file
+    # Backup original file atomically
     backup_path = file_path.with_suffix(".md.bak")
-    backup_path.write_text(content, encoding="utf-8")
+    _atomic_write_to(backup_path, content)
 
     try:
         _atomic_write_to(file_path, new_content)

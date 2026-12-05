@@ -1,10 +1,14 @@
-import React, { lazy, Suspense, useState, useEffect } from 'react'
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router-dom'
 import { api } from '../../api/client'
 import type {
   EquityDetailDTO,
   EarningsCallNoteItem,
   VariantPerceptionSnapshotDTO,
+  NasdaqConsensusResponseDTO,
+  OptionsChainResponseDTO,
+  OptionsMaxPainResponseDTO,
+  QuantSignalsDTO,
 } from '../../api/types'
 import ScoreRing from './ScoreRing'
 import { sentimentClass } from '../../lib/sentiment'
@@ -103,16 +107,19 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
   const [latestEarningsCall, setLatestEarningsCall] = useState<EarningsCallNoteItem | null>(null)
   const [isDerivativesExpanded, setIsDerivativesExpanded] = useState(false)
   const [isProvenanceDrawerOpen, setIsProvenanceDrawerOpen] = useState(false)
-  const [nasdaqConsensus, setNasdaqConsensus] = useState<any | null>(null)
-  const [optionsChain, setOptionsChain] = useState<any | null>(null)
-  const [maxPain, setMaxPain] = useState<any | null>(null)
+  const [nasdaqConsensus, setNasdaqConsensus] = useState<NasdaqConsensusResponseDTO | null>(null)
+  const [optionsChain, setOptionsChain] = useState<OptionsChainResponseDTO | null>(null)
+  const [maxPain, setMaxPain] = useState<OptionsMaxPainResponseDTO | null>(null)
   const [variantPerception, setVariantPerception] = useState<VariantPerceptionSnapshotDTO | null>(null)
   const [isPositionReviewModalOpen, setIsPositionReviewModalOpen] = useState(false)
   const [isGlossaryOpen, setIsGlossaryOpen] = useState(false)
 
+  const activeTabRef = useRef(activeTab)
+  activeTabRef.current = activeTab
+
   useEffect(() => {
     if (data?.ticker) {
-      setVisitedTabs(new Set([activeTab]))
+      setVisitedTabs(new Set([activeTabRef.current]))
       setVariantPerception(null)
       setIsPositionReviewModalOpen(false)
     }
@@ -187,7 +194,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
   const strikeLadderData = React.useMemo(() => {
     if (!optionsChain?.contracts || !Array.isArray(optionsChain.contracts)) return []
     const map = new Map<number, { strike: number; callOi: number; putOi: number }>()
-    optionsChain.contracts.forEach((c: any) => {
+    optionsChain.contracts.forEach((c) => {
       const s = Number(c.strike)
       if (isNaN(s)) return
       if (!map.has(s)) map.set(s, { strike: s, callOi: 0, putOi: 0 })
@@ -275,12 +282,12 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
     )
   }
 
-  const quant = data.quant_signals || ({} as any)
+  const quant: Partial<QuantSignalsDTO> = data.quant_signals || {}
   const resolvedCurrentPrice =
     quant.atomic_market_snapshot?.analysis_price ??
-    (quant as any)?.raw_analysis_price ??
+    quant.raw_analysis_price ??
     quant.tactical_setup?.current_price ??
-    (quant as any)?.current_price ??
+    quant.current_price ??
     null
   const currencySymbol = data.market === 'TH' ? '฿' : '$'
   const scorecard = quant.deterministic_scorecard
@@ -288,7 +295,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
   const tactical = quant.tactical_setup
   const insider = quant.insider_conviction
   const falsifiers = quant.thesis_falsifiers || []
-  const evidenceSnapshot = (quant as any)?.evidence_snapshot || (data as any)?.evidence_snapshot
+  const evidenceSnapshot = (quant.evidence_snapshot ?? (data as EquityDetailDTO & { evidence_snapshot?: Record<string, unknown> | null }).evidence_snapshot) as Parameters<typeof EvidenceProvenanceDrawer>[0]['snapshot'] | undefined
 
   return (
     <div className="animate-page-in space-y-8">
@@ -533,13 +540,13 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
 
             {/* 4-Pillars Investment Committee Scorecard */}
             <InstitutionalThesisCard
-              scorecard={scorecard as any}
-              piotroski={quant.piotroski_breakdown as any}
-              reverseDcf={reverseDcf as any}
-              tactical={tactical as any}
-              insider={insider as any}
-              falsifiers={falsifiers as any}
-              evidenceSnapshot={evidenceSnapshot as any}
+              scorecard={scorecard as React.ComponentProps<typeof InstitutionalThesisCard>['scorecard']}
+              piotroski={quant.piotroski_breakdown as React.ComponentProps<typeof InstitutionalThesisCard>['piotroski']}
+              reverseDcf={reverseDcf as React.ComponentProps<typeof InstitutionalThesisCard>['reverseDcf']}
+              tactical={tactical as React.ComponentProps<typeof InstitutionalThesisCard>['tactical']}
+              insider={insider}
+              falsifiers={falsifiers}
+              evidenceSnapshot={evidenceSnapshot}
             />
           </div>
 
@@ -721,18 +728,18 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                             strikes={strikeLadderData}
                             currentPrice={resolvedCurrentPrice ?? undefined}
                             maxPainStrike={maxPain?.max_pain_strike ?? undefined}
-                            expirationDate={optionsChain?.expiration_date ?? undefined}
-                            putCallRatio={optionsChain?.put_call_ratio ?? undefined}
+                            expirationDate={maxPain?.expiry ?? optionsChain?.contracts?.[0]?.expiry ?? undefined}
+                            putCallRatio={maxPain?.put_call_oi_ratio ?? undefined}
                           />
                         )}
                       </div>
                       {optionsChain?.contracts && optionsChain.contracts.length > 0 && (
                         <OptionsVolSmile
                           symbol={data.ticker}
-                          expiry={optionsChain.expiration_date || 'Current Expiry'}
+                          expiry={maxPain?.expiry || optionsChain.contracts[0]?.expiry || 'Current Expiry'}
                           currentPrice={resolvedCurrentPrice ?? undefined}
                           contracts={optionsChain.contracts}
-                          asOfDate={optionsChain.as_of}
+                          asOfDate={optionsChain.as_of_date}
                         />
                       )}
                     </div>

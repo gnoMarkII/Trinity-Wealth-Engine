@@ -128,7 +128,12 @@ def macro_export_record_to_dto(record: MacroExportRecord) -> MacroNotebookLMExpo
         market_observables_total=counts.get("market_observables_total", 13),
         thailand_hard_data_present=bool(counts.get("thailand_hard_data_present")),
         sector_rotation_present=bool(counts.get("sector_rotation_present")),
-        news_events_count=counts.get("news_pending", 0) + counts.get("news_filtered", 0),
+        news_events_count=(
+            counts.get("news_pending", 0)
+            + counts.get("news_filtered", 0)
+            + counts.get("news_synthesized", 0)
+            + counts.get("news_raw_candidates", 0)
+        ),
     )
 
     can_retry = record.state in ("failed", "partial", "blocked")

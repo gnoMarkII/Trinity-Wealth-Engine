@@ -2,79 +2,73 @@ import os
 import math
 import logging
 import threading
-from typing import List, Dict, Any, Tuple
+from typing import Callable, List, Dict, Any, Optional, Tuple
 import datetime
-from schemas.macro_schemas import ThemeCategory
 
 log = logging.getLogger(__name__)
 
-# NLP Lazy Loading Setup
-_embedding_model = None
+# Optional similarity callback injected by outer ML adapter (keeps core/ free of sentence_transformers)
+_embedding_similarity_provider: Optional[Callable[[List[str]], List[List[float]]]] = None
 _embedding_model_lock = threading.Lock()
 _ENABLE_NEWS_EMBEDDINGS = os.getenv("ENABLE_NEWS_EMBEDDINGS", "false").lower() == "true"
 
+
+def register_embedding_similarity_provider(
+    provider: Optional[Callable[[List[str]], List[List[float]]]]
+) -> None:
+    """Register an optional similarity matrix provider from outer adapter layers."""
+    global _embedding_similarity_provider
+    with _embedding_model_lock:
+        _embedding_similarity_provider = provider
+
+
 def _get_embedding_model():
-    global _embedding_model
     if not _ENABLE_NEWS_EMBEDDINGS:
         return None
-
-    if _embedding_model is None:
-        with _embedding_model_lock:
-            # Double-checked locking
-            if _embedding_model is None:
-                start_time = datetime.datetime.now()
-                log.info("Loading SentenceTransformer model...")
-                try:
-                    from sentence_transformers import SentenceTransformer
-                    _embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
-                    elapsed = (datetime.datetime.now() - start_time).total_seconds()
-                    log.info(f"Loaded SentenceTransformer in {elapsed:.2f}s")
-                except Exception as e:
-                    log.error(f"Failed to load SentenceTransformer: {e}")
-                    _embedding_model = "FAILED"
-                    
-    if _embedding_model == "FAILED":
-        return None
-    return _embedding_model
+    with _embedding_model_lock:
+        return _embedding_similarity_provider
 
 
-def calculate_freshness(age_hours: int, category: ThemeCategory) -> Tuple[float, str]:
+def calculate_freshness(age_hours: int, category: Any) -> Tuple[float, str]:
     """
     Calculate freshness score and reason based on category-aware decay curves.
     """
     if age_hours < 0:
         age_hours = 0
-        
-    if category in [ThemeCategory.RISK_SENTIMENT, ThemeCategory.EARNINGS]:
+
+    cat_val = str(getattr(category, "value", category))
+    cat_key = cat_val.strip().lower()
+
+    if cat_key in {"risk_sentiment", "earnings", "risk sentiment"}:
         # Fast Exponential Decay (Half-life ~ 24h, fully stale at 48h)
         if age_hours <= 12:
-            return 1.0, f"Fresh {category.value} (<=12h)"
+            return 1.0, f"Fresh {cat_val} (<=12h)"
         elif age_hours <= 24:
-            return 0.75, f"Recent {category.value} (12-24h)"
+            return 0.75, f"Recent {cat_val} (12-24h)"
         elif age_hours <= 48:
-            return 0.25, f"Fading {category.value} (24-48h)"
+            return 0.25, f"Fading {cat_val} (24-48h)"
         else:
-            return 0.05, f"Stale {category.value} (>48h)"
-            
-    elif category in [ThemeCategory.POLICY, ThemeCategory.LIQUIDITY, ThemeCategory.GEOPOLITICS]:
+            return 0.05, f"Stale {cat_val} (>48h)"
+
+    elif cat_key in {"policy", "liquidity", "geopolitics"}:
         # Slow Linear Decay (Half-life ~ 15-30 days)
         if age_hours <= 168: # 7 days
-            return 1.0, f"Current {category.value} (<=7d)"
+            return 1.0, f"Current {cat_val} (<=7d)"
         elif age_hours <= 720: # 30 days
             decay = max(0.2, 1.0 - ((age_hours - 168) / (720 - 168)) * 0.8)
-            return round(decay, 2), f"Maturing {category.value} (7-30d)"
+            return round(decay, 2), f"Maturing {cat_val} (7-30d)"
         else:
-            return 0.1, f"Old {category.value} (>30d)"
-            
+            return 0.1, f"Old {cat_val} (>30d)"
+
     else:
         # Default medium decay (Growth, Inflation)
         if age_hours <= 72: # 3 days
-            return 1.0, f"Recent {category.value} (<=3d)"
+            return 1.0, f"Recent {cat_val} (<=3d)"
         elif age_hours <= 336: # 14 days
             decay = max(0.3, 1.0 - ((age_hours - 72) / (336 - 72)) * 0.7)
-            return round(decay, 2), f"Maturing {category.value} (3-14d)"
+            return round(decay, 2), f"Maturing {cat_val} (3-14d)"
         else:
-            return 0.1, f"Old {category.value} (>14d)"
+            return 0.1, f"Old {cat_val} (>14d)"
 
 
 def calculate_event_confidence(sources_count: int) -> float:
@@ -138,45 +132,42 @@ def group_similar_news(news_items: List[Dict[str, Any]], threshold: float = 0.75
     if not news_items:
         return []
 
-    model = _get_embedding_model()
-    embeddings = None
-    
-    if model is not None:
+    sim_provider = _get_embedding_model()
+    sim_matrix: Optional[List[List[float]]] = None
+
+    if sim_provider is not None:
         try:
-            from sentence_transformers import util
             titles = [item.get('title', '') for item in news_items]
-            embeddings = model.encode(titles, convert_to_tensor=True)
+            sim_matrix = sim_provider(titles)
         except Exception as e:
-            log.error(f"Error during embedding generation: {e}")
-            embeddings = None
+            log.error(f"Error during embedding similarity generation: {e}")
+            sim_matrix = None
 
     clusters = []
     used_indices = set()
-    
+
     for i in range(len(news_items)):
         if i in used_indices:
             continue
-            
+
         current_cluster = [news_items[i]]
         used_indices.add(i)
-        
+
         for j in range(i + 1, len(news_items)):
             if j in used_indices:
                 continue
-                
-            sim_score = 0.0
-            if embeddings is not None:
-                # Use cosine similarity
+
+            if sim_matrix is not None:
                 try:
-                    sim_score = util.cos_sim(embeddings[i], embeddings[j]).item()
+                    sim_score = float(sim_matrix[i][j])
                 except Exception:
                     sim_score = _jaccard_similarity(news_items[i].get('title', ''), news_items[j].get('title', ''))
             else:
                 # Fallback to Jaccard
                 # Lower threshold for Jaccard since it's stricter
                 sim_score = _jaccard_similarity(news_items[i].get('title', ''), news_items[j].get('title', ''))
-                
-            eff_threshold = threshold if embeddings is not None else max(0.4, threshold - 0.3)
+
+            eff_threshold = threshold if sim_matrix is not None else max(0.4, threshold - 0.3)
             
             if sim_score >= eff_threshold:
                 current_cluster.append(news_items[j])

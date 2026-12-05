@@ -10,11 +10,10 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
-import os
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from application.institutional.ports import InstitutionalLedgerPort
+from application.storage.ports import JsonStateStorePort
 from core.thesis.catalyst_queue import (
     CatalystClassification,
     CatalystException,
@@ -27,32 +26,19 @@ from core.thesis.catalyst_queue import (
 log = logging.getLogger(__name__)
 
 
-def _atomic_save_json(path: Path, data: Any) -> None:
-    """Atomically persists JSON data using temp file swap to avoid corrupted writes."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(f".tmp_{os.getpid()}")
-    try:
-        content = json.dumps(data, indent=2, ensure_ascii=False)
-        tmp_path.write_text(content, encoding="utf-8")
-        tmp_path.replace(path)
-    except Exception as exc:
-        tmp_path.unlink(missing_ok=True)
-        log.warning("Failed to atomically save state to %s: %s", path, exc)
-
-
 class CatalystApplicationService:
     """Manages active catalyst records, captured filings, and the factual exception queue."""
 
     def __init__(
         self,
         initial_catalysts: Optional[Sequence[CatalystRecord]] = None,
-        storage_path: Optional[Path] = None,
+        state_store: Optional[JsonStateStorePort] = None,
         ledger_repository: Optional[InstitutionalLedgerPort] = None,
     ) -> None:
         self._catalysts: Dict[str, CatalystRecord] = {}
         self._captures: List[SourceCaptureRecord] = []
         self._reviewed_exceptions: Dict[str, CatalystException] = {}
-        self._storage_path = Path(storage_path) if storage_path else None
+        self._state_store = state_store
         self._ledger_repository = ledger_repository
 
         if initial_catalysts:
@@ -66,7 +52,7 @@ class CatalystApplicationService:
             if not self._ledger_repository.list_latest_catalysts():
                 for catalyst in self._catalysts.values():
                     self._ledger_repository.save_catalyst_revision(catalyst.to_dict())
-        elif self._storage_path and self._storage_path.exists():
+        elif self._state_store is not None and self._state_store.exists():
             self._load_from_storage()
 
     @staticmethod
@@ -125,11 +111,11 @@ class CatalystApplicationService:
                 self._reviewed_exceptions[record.exception_id] = record
 
     def _load_from_storage(self) -> None:
-        """Loads catalysts, captures, and acknowledged exceptions from storage."""
-        if not self._storage_path or not self._storage_path.exists():
+        """Loads catalysts, captures, and acknowledged exceptions via JsonStateStorePort."""
+        if self._state_store is None or not self._state_store.exists():
             return
         try:
-            raw = json.loads(self._storage_path.read_text(encoding="utf-8"))
+            raw = self._state_store.load()
             if isinstance(raw, dict):
                 for c_dict in raw.get("catalysts", []):
                     if isinstance(c_dict, dict) and "catalyst_id" in c_dict:
@@ -180,18 +166,18 @@ class CatalystApplicationService:
                         )
                         self._reviewed_exceptions[ex.exception_id] = ex
         except Exception as exc:
-            log.warning("Could not load catalyst state from %s: %s", self._storage_path, exc)
+            log.warning("Could not load catalyst state from state store: %s", exc)
 
     def _persist_to_storage(self) -> None:
-        """Flushes catalyst state to durable storage."""
-        if self._ledger_repository is not None or not self._storage_path:
+        """Flushes catalyst state to durable storage via JsonStateStorePort."""
+        if self._ledger_repository is not None or self._state_store is None:
             return
         data = {
             "catalysts": [c.to_dict() for c in self._catalysts.values()],
             "captures": [c.to_dict() for c in self._captures],
             "reviewed_exceptions": [e.to_dict() for e in self._reviewed_exceptions.values()],
         }
-        _atomic_save_json(self._storage_path, data)
+        self._state_store.save(data)
 
     def _seed_default_catalysts(self) -> None:
         """Seed representative catalysts per Chapter 7 & Appendix H."""

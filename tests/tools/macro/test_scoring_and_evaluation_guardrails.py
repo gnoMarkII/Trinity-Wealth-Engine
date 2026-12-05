@@ -479,3 +479,58 @@ def test_r04_allocator_prompt_contract_aligns_with_economic_state_and_scoring():
     assert "ห้ามสั่งตัดหรือละเว้นตัวชี้วัด `CPI`" in system_prompt or "ห้ามละเว้นข้อมูลจริง" in human_prompt
 
 
+def test_fx_spread_not_corrupted_before_revalidate_with_registry():
+    """Two-step structured-output parse -> revalidate_with_registry must preserve verified +287.5 bps."""
+    fx_asset = AssetAllocationView(
+        asset_class="USD vs THB",
+        asset_bucket="fx",
+        region="Thailand",
+        stance="Overweight",
+        allocation_delta="+2% vs benchmark",
+        confidence="medium",
+        rationale="ส่วนต่างอัตราดอกเบี้ยนโยบายสหรัฐฯ-ไทยที่กว้างถึง +287.5 bps ยังคงเป็นปัจจัยหลักที่สนับสนุนการแข็งค่าของดอลลาร์",
+        supporting_data=["US-Thailand Policy Rate Differential = +287.5 bps", "USD/THB = 33.93"],
+        source_refs=["Country_Macro_Snapshot_2026-12-04.md", "Terminal_V2_BIS"],
+        observable_refs=["obs_diff_us_th_policy_rate_bis"],
+    )
+
+    # Step 1: Simulate LangChain structured.invoke() where excluded observable_registry is omitted
+    parsed = MacroStrategyDirection(
+        evaluated_at="2026-12-04T12:00:00",
+        overall_regime=EconomicState.REFLATION,
+        asset_allocation=[fx_asset],
+        focus_themes=["Carry Trade"],
+        conviction_level="medium",
+        conviction_rationale="US-TH policy rate divergence.",
+        quant_narrative_alignment="aligned",
+    )
+    assert "+287.5 bps" in parsed.asset_allocation[0].rationale
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in parsed.asset_allocation[0].rationale
+    assert not any("FX_SPREAD_DATA_UNAVAILABLE" in w for w in parsed.validation_warnings)
+
+    # Step 2a: Revalidate with verified BIS spread -> stays completely intact
+    verified_registry = {
+        "obs_diff_us_th_policy_rate_bis": MarketObservable(
+            observable_id="obs_diff_us_th_policy_rate_bis",
+            asset_bucket="cash",
+            region="Global",
+            indicator="US-Thailand Policy Rate Differential (BIS)",
+            value="287.5",
+            unit="bps",
+            observed_at="2026-12-04",
+            source_file="Terminal_V2_BIS",
+            is_valid=True,
+        )
+    }
+    validated_ok = parsed.revalidate_with_registry(verified_registry)
+    assert "+287.5 bps" in validated_ok.asset_allocation[0].rationale
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in validated_ok.asset_allocation[0].rationale
+    assert not any("FX_SPREAD_DATA_UNAVAILABLE" in w for w in validated_ok.validation_warnings)
+
+    # Step 2b: Revalidate with explicitly empty registry -> AG-215 fail-closed still fires
+    validated_empty = parsed.revalidate_with_registry({})
+    assert "+287.5 bps" not in validated_empty.asset_allocation[0].rationale
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" in validated_empty.asset_allocation[0].rationale
+    assert any("FX_SPREAD_DATA_UNAVAILABLE" in w for w in validated_empty.validation_warnings)
+
+

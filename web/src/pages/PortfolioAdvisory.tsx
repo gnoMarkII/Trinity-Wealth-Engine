@@ -56,7 +56,7 @@ export default function PortfolioAdvisory() {
         .then((list) => {
           if (Array.isArray(list)) setPortfolios(list)
         })
-        .catch(() => {})
+        .catch(() => { })
     }
   }, [])
 
@@ -149,10 +149,10 @@ export default function PortfolioAdvisory() {
     filterAction === 'ALL'
       ? data.holdings_advisory
       : filterAction === 'IMMEDIATE'
-      ? immediateHoldings
-      : filterAction === 'CONDITIONAL'
-      ? conditionalHoldings
-      : data.holdings_advisory.filter((h) => h.action_code === filterAction)
+        ? immediateHoldings
+        : filterAction === 'CONDITIONAL'
+          ? conditionalHoldings
+          : data.holdings_advisory.filter((h) => h.action_code === filterAction)
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in">
@@ -167,19 +167,18 @@ export default function PortfolioAdvisory() {
               <span>Portfolio Advisory Desk</span>
             </h1>
             <span
-              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wider ${
-                data.data_mode === 'FULL_CROSS_SCALE'
+              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wider ${data.data_mode === 'FULL_CROSS_SCALE'
                   ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                   : data.data_mode === 'PORTFOLIO_PLUS_MICRO'
-                  ? 'bg-sky-100 text-sky-800 border border-sky-200'
-                  : 'bg-amber-100 text-amber-800 border border-amber-200'
-              }`}
+                    ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                    : 'bg-amber-100 text-amber-800 border border-amber-200'
+                }`}
             >
               {data.data_mode === 'FULL_CROSS_SCALE'
                 ? 'Full Cross-Scale Mode'
                 : data.data_mode === 'PORTFOLIO_PLUS_MICRO'
-                ? 'Portfolio + Micro Signals'
-                : 'Bucket Only Baseline'}
+                  ? 'Portfolio + Micro Signals'
+                  : 'Bucket Only Baseline'}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
@@ -279,16 +278,14 @@ export default function PortfolioAdvisory() {
           {data.anomaly_warnings.map((w, idx) => (
             <div
               key={idx}
-              className={`p-4 rounded-xl border flex items-start gap-3 text-sm ${
-                w.severity === 'critical'
+              className={`p-4 rounded-xl border flex items-start gap-3 text-sm ${w.severity === 'critical'
                   ? 'bg-rose-50 border-rose-200 text-rose-900'
                   : 'bg-amber-50 border-amber-200 text-amber-900'
-              }`}
+                }`}
             >
               <AlertTriangleIcon
-                className={`h-5 w-5 shrink-0 mt-0.5 ${
-                  w.severity === 'critical' ? 'text-rose-600' : 'text-amber-600'
-                }`}
+                className={`h-5 w-5 shrink-0 mt-0.5 ${w.severity === 'critical' ? 'text-rose-600' : 'text-amber-600'
+                  }`}
               />
               <div className="space-y-0.5 flex-1">
                 <div className="flex items-center gap-2">
@@ -374,19 +371,18 @@ export default function PortfolioAdvisory() {
             </span>
             {data.risk_radar.concentration_risk_level && (
               <span
-                className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
-                  data.risk_radar.concentration_risk_level === 'HIGH'
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${data.risk_radar.concentration_risk_level === 'HIGH'
                     ? 'bg-rose-100 text-rose-800 border-rose-300'
                     : data.risk_radar.concentration_risk_level === 'MODERATE'
-                    ? 'bg-amber-100 text-amber-800 border-amber-300'
-                    : 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                }`}
+                      ? 'bg-amber-100 text-amber-800 border-amber-300'
+                      : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                  }`}
               >
                 {data.risk_radar.concentration_risk_level === 'HIGH'
                   ? 'กระจุกตัวสูง (High Risk)'
                   : data.risk_radar.concentration_risk_level === 'MODERATE'
-                  ? 'กระจุกตัวปานกลาง'
-                  : 'กระจายตัวสมดุล (Balanced)'}
+                    ? 'กระจุกตัวปานกลาง'
+                    : 'กระจายตัวสมดุล (Balanced)'}
               </span>
             )}
           </div>
@@ -424,17 +420,17 @@ export default function PortfolioAdvisory() {
 
           {(data.risk_radar.bucket_active_share_pct !== undefined &&
             data.risk_radar.bucket_active_share_pct !== null) ||
-          data.risk_radar.total_portfolio_volatility_pct !== undefined ? (
+            data.risk_radar.total_portfolio_volatility_pct !== undefined ? (
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-500">Active Share / Vol:</span>
               <span className="font-semibold text-slate-700 font-mono">
                 {data.risk_radar.bucket_active_share_pct !== undefined &&
-                data.risk_radar.bucket_active_share_pct !== null
+                  data.risk_radar.bucket_active_share_pct !== null
                   ? `${data.risk_radar.bucket_active_share_pct.toFixed(1)}%`
                   : 'N/A'}{' '}
                 /{' '}
                 {data.risk_radar.total_portfolio_volatility_pct !== undefined &&
-                data.risk_radar.total_portfolio_volatility_pct !== null
+                  data.risk_radar.total_portfolio_volatility_pct !== null
                   ? `${data.risk_radar.total_portfolio_volatility_pct.toFixed(1)}%`
                   : 'N/A'}
               </span>
@@ -530,9 +526,8 @@ export default function PortfolioAdvisory() {
                       return (
                         <tr
                           key={stk.ticker}
-                          className={`hover:bg-slate-50/50 transition-colors ${
-                            isBreached ? 'bg-amber-50/40' : ''
-                          }`}
+                          className={`hover:bg-slate-50/50 transition-colors ${isBreached ? 'bg-amber-50/40' : ''
+                            }`}
                         >
                           <td className="py-2.5 px-2">
                             <div className="flex items-center gap-1.5">
@@ -686,158 +681,158 @@ export default function PortfolioAdvisory() {
 
       {/* 4. Tier 2 AI Strategic Playbook Hero Card */}
       <div id="advisory-playbook" className="scroll-mt-16">
-      {synthesizing ? (
-        <AiPlaybookSynthesisLoader />
-      ) : data.cached_narrative ? (
-        <div className="flow-panel rounded-2xl border border-sky-200/80 bg-gradient-to-br from-sky-50/45 via-white to-amber-50/30 p-6 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-sky-100">
-            <div className="flex items-center gap-2.5">
-              <CpuIcon className="h-5 w-5 text-section-accent shrink-0" />
-              <h2 className="text-base font-bold text-slate-900">
-                AI Strategic Playbook
-              </h2>
-              {data.cached_narrative.consistency_verified && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  <CheckSmallIcon className="h-3.5 w-3.5 text-emerald-700" />
-                  <span>ตัวเลขสอดคล้อง 100%</span>
-                </span>
-              )}
+        {synthesizing ? (
+          <AiPlaybookSynthesisLoader />
+        ) : data.cached_narrative ? (
+          <div className="flow-panel rounded-2xl border border-sky-200/80 bg-gradient-to-br from-sky-50/45 via-white to-amber-50/30 p-6 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-sky-100">
+              <div className="flex items-center gap-2.5">
+                <CpuIcon className="h-5 w-5 text-section-accent shrink-0" />
+                <h2 className="text-base font-bold text-slate-900">
+                  AI Strategic Playbook
+                </h2>
+                {data.cached_narrative.consistency_verified && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <CheckSmallIcon className="h-3.5 w-3.5 text-emerald-700" />
+                    <span>ตัวเลขสอดคล้อง 100%</span>
+                  </span>
+                )}
+              </div>
+              <span className="text-xs text-slate-500 font-mono">
+                สร้างเมื่อ: {new Date(data.cached_narrative.synthesized_at).toLocaleTimeString('th-TH')}
+              </span>
             </div>
-            <span className="text-xs text-slate-500 font-mono">
-              สร้างเมื่อ: {new Date(data.cached_narrative.synthesized_at).toLocaleTimeString('th-TH')}
-            </span>
-          </div>
 
-          <div className="text-sm text-slate-800 leading-relaxed bg-white/85 p-4 rounded-xl border border-sky-100/70 shadow-sm">
-            <p className="font-medium text-sky-950 mb-1">ภาพรวมกลยุทธ์มหภาค (Executive Macro Summary):</p>
-            <p className="text-slate-700">{data.cached_narrative.macro_executive_summary}</p>
-          </div>
+            <div className="text-sm text-slate-800 leading-relaxed bg-white/85 p-4 rounded-xl border border-sky-100/70 shadow-sm">
+              <p className="font-medium text-sky-950 mb-1">ภาพรวมกลยุทธ์มหภาค (Executive Macro Summary):</p>
+              <p className="text-slate-700">{data.cached_narrative.macro_executive_summary}</p>
+            </div>
 
-          {/* Strategic RM Lens: What's Working vs What Concerns Me */}
-          {((data.cached_narrative.whats_working && data.cached_narrative.whats_working.length > 0) ||
-            (data.cached_narrative.what_concerns_me && data.cached_narrative.what_concerns_me.length > 0)) && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {data.cached_narrative.whats_working && data.cached_narrative.whats_working.length > 0 && (
-                <div className="bg-emerald-50/50 p-4 rounded-xl border border-emerald-200/70 space-y-2">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
-                    <ChartTrendIcon className="h-3.5 w-3.5 text-emerald-700" />
-                    <span>สิ่งที่กำลังได้เปรียบในภาวะตลาด (What's Working)</span>
-                  </h4>
-                  <ul className="text-xs text-slate-700 space-y-1.5">
-                    {data.cached_narrative.whats_working.map((item, idx) => (
-                      <li key={idx} className="flex items-start gap-1.5">
-                        <CheckSmallIcon className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
+            {/* Strategic RM Lens: What's Working vs What Concerns Me */}
+            {((data.cached_narrative.whats_working && data.cached_narrative.whats_working.length > 0) ||
+              (data.cached_narrative.what_concerns_me && data.cached_narrative.what_concerns_me.length > 0)) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {data.cached_narrative.whats_working && data.cached_narrative.whats_working.length > 0 && (
+                    <div className="bg-emerald-50/50 p-4 rounded-xl border border-emerald-200/70 space-y-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                        <ChartTrendIcon className="h-3.5 w-3.5 text-emerald-700" />
+                        <span>สิ่งที่กำลังได้เปรียบในภาวะตลาด (What's Working)</span>
+                      </h4>
+                      <ul className="text-xs text-slate-700 space-y-1.5">
+                        {data.cached_narrative.whats_working.map((item, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <CheckSmallIcon className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {data.cached_narrative.what_concerns_me && data.cached_narrative.what_concerns_me.length > 0 && (
+                    <div className="bg-rose-50/50 p-4 rounded-xl border border-rose-200/70 space-y-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-rose-900 flex items-center gap-1.5">
+                        <AlertTriangleIcon className="h-3.5 w-3.5 text-rose-600" />
+                        <span>สิ่งที่น่ากังวล &amp; ความเสี่ยงแฝง (What Concerns Me)</span>
+                      </h4>
+                      <ul className="text-xs text-slate-700 space-y-1.5">
+                        {data.cached_narrative.what_concerns_me.map((item, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <span className="text-rose-600 shrink-0 font-bold">•</span>
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {data.cached_narrative.what_concerns_me && data.cached_narrative.what_concerns_me.length > 0 && (
-                <div className="bg-rose-50/50 p-4 rounded-xl border border-rose-200/70 space-y-2">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-rose-900 flex items-center gap-1.5">
-                    <AlertTriangleIcon className="h-3.5 w-3.5 text-rose-600" />
-                    <span>สิ่งที่น่ากังวล &amp; ความเสี่ยงแฝง (What Concerns Me)</span>
-                  </h4>
-                  <ul className="text-xs text-slate-700 space-y-1.5">
-                    {data.cached_narrative.what_concerns_me.map((item, idx) => (
-                      <li key={idx} className="flex items-start gap-1.5">
-                        <span className="text-rose-600 shrink-0 font-bold">•</span>
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-1">
-            {/* Playbook Column 1: Immediate */}
-            <div className="surface-inset p-4 rounded-xl space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-sky-800 flex items-center gap-1.5">
-                <BoltStrategyIcon className="h-3.5 w-3.5 text-section-accent" />
-                <span>คำสั่งปฏิบัติการวันนี้ (Immediate)</span>
-              </h4>
-              <ul className="text-xs text-slate-700 space-y-2">
-                {data.cached_narrative.immediate_action_playbook.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5">
-                    <span className="text-sky-500 shrink-0 font-bold">•</span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Playbook Column 2: Dip Plan */}
-            <div className="surface-inset p-4 rounded-xl space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
-                <TargetIcon className="h-3.5 w-3.5 text-emerald-600" />
-                <span>แผนตั้งรับ Buy on Dip</span>
-              </h4>
-              <ul className="text-xs text-slate-700 space-y-2">
-                {data.cached_narrative.conditional_dip_plan.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5">
-                    <span className="text-emerald-500 shrink-0 font-bold">•</span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Playbook Column 3: Risk & Hedging */}
-            <div className="surface-inset p-4 rounded-xl space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
-                <ShieldCheckIcon className="h-3.5 w-3.5 text-amber-600" />
-                <span>การบริหารความเสี่ยง &amp; พักเงิน</span>
-              </h4>
-              <ul className="text-xs text-slate-700 space-y-2">
-                {data.cached_narrative.risk_mitigation_and_hedging.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5">
-                    <span className="text-amber-600 shrink-0 font-bold">•</span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          {/* Strategic Discussion Points */}
-          {data.cached_narrative.strategic_discussion_points &&
-            data.cached_narrative.strategic_discussion_points.length > 0 && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-1">
+              {/* Playbook Column 1: Immediate */}
               <div className="surface-inset p-4 rounded-xl space-y-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                  <BulbIcon className="h-3.5 w-3.5 text-amber-500" />
-                  <span>ประเด็นชวนคุยเชิงกลยุทธ์ (Strategic Discussion Points)</span>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-sky-800 flex items-center gap-1.5">
+                  <BoltStrategyIcon className="h-3.5 w-3.5 text-section-accent" />
+                  <span>คำสั่งปฏิบัติการวันนี้ (Immediate)</span>
                 </h4>
-                <ol className="text-xs text-slate-700 space-y-1.5 pl-4 list-decimal">
-                  {data.cached_narrative.strategic_discussion_points.map((item, idx) => (
-                    <li key={idx} className="pl-1">
+                <ul className="text-xs text-slate-700 space-y-2">
+                  {data.cached_narrative.immediate_action_playbook.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-1.5">
+                      <span className="text-sky-500 shrink-0 font-bold">•</span>
                       <span>{item}</span>
                     </li>
                   ))}
-                </ol>
+                </ul>
               </div>
-            )}
-        </div>
-      ) : (
-        <div className="p-6 rounded-2xl border border-dashed border-sky-200 bg-sky-50/25 text-center space-y-3">
-          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100/80 text-section-accent">
-            <SparklesIcon className="h-5 w-5" />
+
+              {/* Playbook Column 2: Dip Plan */}
+              <div className="surface-inset p-4 rounded-xl space-y-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+                  <TargetIcon className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>แผนตั้งรับ Buy on Dip</span>
+                </h4>
+                <ul className="text-xs text-slate-700 space-y-2">
+                  {data.cached_narrative.conditional_dip_plan.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-1.5">
+                      <span className="text-emerald-500 shrink-0 font-bold">•</span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Playbook Column 3: Risk & Hedging */}
+              <div className="surface-inset p-4 rounded-xl space-y-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                  <ShieldCheckIcon className="h-3.5 w-3.5 text-amber-600" />
+                  <span>การบริหารความเสี่ยง &amp; พักเงิน</span>
+                </h4>
+                <ul className="text-xs text-slate-700 space-y-2">
+                  {data.cached_narrative.risk_mitigation_and_hedging.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-1.5">
+                      <span className="text-amber-600 shrink-0 font-bold">•</span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* Strategic Discussion Points */}
+            {data.cached_narrative.strategic_discussion_points &&
+              data.cached_narrative.strategic_discussion_points.length > 0 && (
+                <div className="surface-inset p-4 rounded-xl space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                    <BulbIcon className="h-3.5 w-3.5 text-amber-500" />
+                    <span>ประเด็นชวนคุยเชิงกลยุทธ์ (Strategic Discussion Points)</span>
+                  </h4>
+                  <ol className="text-xs text-slate-700 space-y-1.5 pl-4 list-decimal">
+                    {data.cached_narrative.strategic_discussion_points.map((item, idx) => (
+                      <li key={idx} className="pl-1">
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
           </div>
-          <h3 className="text-sm font-semibold text-slate-800">ยังไม่มีบทวิเคราะห์ AI Strategic Playbook สำหรับพอร์ตโฟลิโอสถานะปัจจุบัน</h3>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            กดปุ่มประมวลผลเพื่อสังเคราะห์แผนกลยุทธ์เชิงลึก เชื่อมโยง Macro Regime และปัจจัยทางเทคนิค โดยตรวจสอบความสอดคล้องกับตัวเลขจริง
-          </p>
-          <button
-            onClick={handleSynthesize}
-            className="px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-sky-600 to-cyan-600 text-white hover:from-sky-700 hover:to-cyan-700 shadow-sm transition"
-          >
-            ประมวลผล AI Playbook เดี๋ยวนี้
-          </button>
-        </div>
-      )}
+        ) : (
+          <div className="p-6 rounded-2xl border border-dashed border-sky-200 bg-sky-50/25 text-center space-y-3">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100/80 text-section-accent">
+              <SparklesIcon className="h-5 w-5" />
+            </div>
+            <h3 className="text-sm font-semibold text-slate-800">ยังไม่มีบทวิเคราะห์ AI Strategic Playbook สำหรับพอร์ตโฟลิโอสถานะปัจจุบัน</h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              กดปุ่มประมวลผลเพื่อสังเคราะห์แผนกลยุทธ์เชิงลึก เชื่อมโยง Macro Regime และปัจจัยทางเทคนิค โดยตรวจสอบความสอดคล้องกับตัวเลขจริง
+            </p>
+            <button
+              onClick={handleSynthesize}
+              className="px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-sky-600 to-cyan-600 text-white hover:from-sky-700 hover:to-cyan-700 shadow-sm transition"
+            >
+              ประมวลผล AI Playbook เดี๋ยวนี้
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 5. Holdings Advisory Table with Action Badges & Lot Sizing */}
@@ -861,11 +856,10 @@ export default function PortfolioAdvisory() {
               <button
                 key={tab.id}
                 onClick={() => setFilterAction(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs sm:text-[13px] font-semibold whitespace-nowrap transition ${
-                  filterAction === tab.id
+                className={`px-3 py-1.5 rounded-lg text-xs sm:text-[13px] font-semibold whitespace-nowrap transition ${filterAction === tab.id
                     ? 'bg-sky-600 text-white shadow-sm'
                     : 'text-slate-600 hover:bg-slate-100'
-                }`}
+                  }`}
               >
                 {tab.label}
               </button>
@@ -994,117 +988,115 @@ function HoldingRow({ holding: h }: { holding: HoldingAdvisoryDTO }) {
   return (
     <tr className="hover:bg-slate-50/60 transition">
       {/* Symbol & Market */}
-      <td className="py-3 px-4">
-        <div className="flex items-center gap-2">
-          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 shrink-0">
-            {h.market === 'TH' ? 'TH' : 'US'}
-          </span>
-          <div>
-            <div className="font-bold text-slate-900 flex items-center gap-1.5">
-              <span>{h.symbol}</span>
-              {h.is_immediate_execution && (
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
-              )}
+        <td className="py-3 px-4" aria-label={`${h.symbol} (${h.market}) ${h.asset_name}`}>
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 shrink-0">
+              {h.market === 'TH' ? 'TH' : 'US'}
+            </span>
+            <div>
+              <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                <span>{h.symbol}</span>
+                {h.is_immediate_execution && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
+                )}
+              </div>
+              <div className="text-[11px] text-slate-500 truncate max-w-[150px]">{h.asset_name}</div>
             </div>
-            <div className="text-[11px] text-slate-500 truncate max-w-[150px]">{h.asset_name}</div>
           </div>
-        </div>
-      </td>
+        </td>
 
-      {/* Weights */}
-      <td className="py-3 px-3">
-        <div className="space-y-0.5">
-          <div className="font-semibold text-slate-800">
-            {h.current_weight_pct.toFixed(1)}%{' '}
-            <span className="text-slate-500 font-normal">/ เป้า {h.target_weight_pct.toFixed(1)}%</span>
-          </div>
-          <div
-            className={`text-[11px] font-mono ${
-              h.weight_drift_pct > 2.5
-                ? 'text-amber-600 font-semibold'
-                : h.weight_drift_pct < -2.5
-                ? 'text-sky-600 font-semibold'
-                : 'text-slate-500'
-            }`}
-          >
-            Drift: {h.weight_drift_pct > 0 ? `+${h.weight_drift_pct.toFixed(1)}` : h.weight_drift_pct.toFixed(1)}%
-          </div>
-          {h.risk_contribution_pct !== undefined && h.risk_contribution_pct !== null && (
-            <div className="text-[11px] text-slate-500 font-mono">
-              Risk: {h.risk_contribution_pct.toFixed(1)}%
-              {h.is_volatility_estimated && (
-                <span className="ml-1 text-amber-600" title="Estimated 20% default volatility">
-                  (est. vol)
-                </span>
-              )}
+        {/* Weights */}
+        <td className="py-3 px-3">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-slate-800">
+              {h.current_weight_pct.toFixed(1)}%{' '}
+              <span className="text-slate-500 font-normal">/ เป้า {h.target_weight_pct.toFixed(1)}%</span>
             </div>
-          )}
-        </div>
-      </td>
-
-      {/* Action Code Badge */}
-      <td className="py-3 px-3">
-        <span
-          className={`inline-block px-2.5 py-1 rounded-lg text-xs border tracking-tight ${getActionBadgeClass(
-            h.action_code
-          )}`}
-        >
-          {h.action_code}
-        </span>
-      </td>
-
-      {/* Lot Sizing */}
-      <td className="py-3 px-3">
-        {formatLotSizing(h.lot_sizing)}
-        {h.estimated_friction_bps !== undefined && h.estimated_friction_bps !== null && (
-          <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-            Est. friction: {h.estimated_friction_bps.toFixed(1)} bps
-          </div>
-        )}
-      </td>
-
-      {/* Conviction & Stage */}
-      <td className="py-3 px-3">
-        <div className="space-y-0.5 text-[11px]">
-          {h.core_conviction_score !== null && h.core_conviction_score !== undefined ? (
-            <div className="font-medium text-slate-700">
-              Conviction:{' '}
-              <span className="font-bold font-mono tabular-nums text-sky-700">{h.core_conviction_score.toFixed(1)}/10</span>
-            </div>
-          ) : (
-            <div className="text-slate-500">-</div>
-          )}
-          {h.price_stage && (
-            <div className="font-mono text-slate-500 text-[11px] truncate max-w-[130px]">{h.price_stage}</div>
-          )}
-          {h.macro_alignment !== 'unavailable' && (
             <div
-              className={`font-semibold text-[11px] ${
-                h.macro_alignment === 'tailwind'
-                  ? 'text-emerald-600'
-                  : h.macro_alignment === 'headwind'
-                  ? 'text-rose-600'
-                  : 'text-slate-500'
-              }`}
+              className={`text-[11px] font-mono ${h.weight_drift_pct > 2.5
+                  ? 'text-amber-600 font-semibold'
+                  : h.weight_drift_pct < -2.5
+                    ? 'text-sky-600 font-semibold'
+                    : 'text-slate-500'
+                }`}
             >
-              Macro: {h.macro_alignment}
+              Drift: {h.weight_drift_pct > 0 ? `+${h.weight_drift_pct.toFixed(1)}` : h.weight_drift_pct.toFixed(1)}%
             </div>
-          )}
-        </div>
-      </td>
+            {h.risk_contribution_pct !== undefined && h.risk_contribution_pct !== null && (
+              <div className="text-[11px] text-slate-500 font-mono">
+                Risk: {h.risk_contribution_pct.toFixed(1)}%
+                {h.is_volatility_estimated && (
+                  <span className="ml-1 text-amber-600" title="Estimated 20% default volatility">
+                    (est. vol)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </td>
 
-      {/* Rationale */}
-      <td className="py-3 px-4">
-        <div className="text-xs text-slate-700 max-w-[260px] leading-snug">
-          {h.action_rationale}
-          {h.conditional_buy_zone_max && (
-            <div className="text-[11px] text-teal-700 font-mono mt-0.5">
-              โซนสะสม: {h.conditional_buy_zone_min?.toFixed(2)} - {h.conditional_buy_zone_max.toFixed(2)}{' '}
-              {h.native_currency}
+        {/* Action Code Badge */}
+        <td className="py-3 px-3">
+          <span
+            className={`inline-block px-2.5 py-1 rounded-lg text-xs border tracking-tight ${getActionBadgeClass(
+              h.action_code
+            )}`}
+          >
+            {h.action_code}
+          </span>
+        </td>
+
+        {/* Lot Sizing */}
+        <td className="py-3 px-3">
+          {formatLotSizing(h.lot_sizing)}
+          {h.estimated_friction_bps !== undefined && h.estimated_friction_bps !== null && (
+            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+              Est. friction: {h.estimated_friction_bps.toFixed(1)} bps
             </div>
           )}
-        </div>
-      </td>
+        </td>
+
+        {/* Conviction & Stage */}
+        <td className="py-3 px-3">
+          <div className="space-y-0.5 text-[11px]">
+            {h.core_conviction_score !== null && h.core_conviction_score !== undefined ? (
+              <div className="font-medium text-slate-700">
+                Conviction:{' '}
+                <span className="font-bold font-mono tabular-nums text-sky-700">{h.core_conviction_score.toFixed(1)}/10</span>
+              </div>
+            ) : (
+              <div className="text-slate-500">-</div>
+            )}
+            {h.price_stage && (
+              <div className="font-mono text-slate-500 text-[11px] truncate max-w-[130px]">{h.price_stage}</div>
+            )}
+            {h.macro_alignment !== 'unavailable' && (
+              <div
+                className={`font-semibold text-[11px] ${h.macro_alignment === 'tailwind'
+                    ? 'text-emerald-600'
+                    : h.macro_alignment === 'headwind'
+                      ? 'text-rose-600'
+                      : 'text-slate-500'
+                  }`}
+              >
+                Macro: {h.macro_alignment}
+              </div>
+            )}
+          </div>
+        </td>
+
+        {/* Rationale */}
+        <td className="py-3 px-4">
+          <div className="text-xs text-slate-700 max-w-[260px] leading-snug">
+            {h.action_rationale}
+            {h.conditional_buy_zone_max && (
+              <div className="text-[11px] text-teal-700 font-mono mt-0.5">
+                โซนสะสม: {h.conditional_buy_zone_min?.toFixed(2)} - {h.conditional_buy_zone_max.toFixed(2)}{' '}
+                {h.native_currency}
+              </div>
+            )}
+          </div>
+        </td>
     </tr>
   )
 }

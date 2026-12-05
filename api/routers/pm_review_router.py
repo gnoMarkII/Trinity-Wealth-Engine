@@ -1,68 +1,26 @@
 """REST Router for Institutional Morning PM Review & Daily Delta Briefings."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
 
 from api.auth import require_session
-from core.security import AuthenticatedPrincipal
 from api.dependencies import get_pm_review_service
+from api.schemas.pm_review import (
+    MorningReviewPacketDTO,
+    PMSignoffRequestDTO,
+    PMSignoffResponseDTO,
+)
+from core.logger import get_logger
+from core.security import AuthenticatedPrincipal
 from application.manager.pm_review_service import (
     PMReviewApplicationService,
     SignoffPersistenceUnavailable,
 )
 
+logger = get_logger(__name__)
+
 router = APIRouter(prefix="/api/manager/pm-review", tags=["pm-review"], dependencies=[Depends(require_session)])
-
-
-class PMSignoffRequestDTO(BaseModel):
-    review_date: str = Field(..., description="Review date YYYY-MM-DD")
-    portfolio_id: str = Field(default="default", description="Portfolio identifier being signed off")
-    signed_off_by: str = Field(default="HUMAN_PM", description="Identifier of the Portfolio Manager")
-    notes: Optional[str] = Field(default=None, description="Optional rationale or review notes")
-    packet_sha256: str = Field(..., min_length=1, description="Checksum of the packet being approved (mandatory)")
-    verified_sample_ids: List[str] = Field(
-        default_factory=list,
-        description="List of sample IDs explicitly inspected and verified by the PM",
-    )
-    acknowledged_exception_ids: List[str] = Field(
-        default_factory=list,
-        description="List of pending exception IDs explicitly reviewed and acknowledged by the PM",
-    )
-
-
-class PMSignoffResponseDTO(BaseModel):
-    signoff_id: str
-    portfolio_id: str = Field(default="default")
-    review_date: str
-    status: str
-    signed_off_by: str
-    signed_off_at_utc: str
-    acknowledged_exceptions_count: int
-    notes: Optional[str] = None
-    packet_sha256: str
-    verified_sample_ids: Optional[List[str]] = None
-    acknowledged_exception_ids: Optional[List[str]] = None
-
-
-class MorningReviewPacketDTO(BaseModel):
-    review_date: str
-    status: str                          # "REVIEW_REQUIRED" or "SIGNED_OFF"
-    portfolio_delta: Dict[str, Any]
-    macro_delta: Dict[str, Any]
-    thesis_exceptions: List[Dict[str, Any]]
-    pending_decisions: List[Dict[str, Any]]
-    packet_sha256: str
-    signoff_info: Optional[Dict[str, Any]] = None
-    thesis_coverage: Optional[Dict[str, Any]] = None
-    quarantined_holdings: List[Dict[str, Any]] = Field(default_factory=list)
-    review_sample: List[Dict[str, Any]] = Field(
-        default_factory=list,
-        description="3-5 risk-based sample items for PM inspection",
-    )
-    run_quality: str = Field(default="ON_TIME")
-    drift_minutes: int = Field(default=0)
 
 
 @router.get("/today", response_model=MorningReviewPacketDTO)
@@ -75,9 +33,10 @@ def get_today_morning_packet(
         packet = service.build_morning_packet(portfolio_id=portfolio_id)
         return MorningReviewPacketDTO(**packet.to_dict())
     except Exception as exc:
+        logger.exception("Failed to assemble morning review packet for portfolio=%s: %s", portfolio_id, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to assemble morning review packet: {exc}",
+            detail="Failed to assemble morning review packet due to an internal error.",
         )
 
 
@@ -107,7 +66,7 @@ def sign_off_morning_review(
         return PMSignoffResponseDTO(**result)
     except ValueError as val_err:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(val_err),
         )
     except SignoffPersistenceUnavailable as persistence_err:
@@ -116,9 +75,10 @@ def sign_off_morning_review(
             detail=str(persistence_err),
         )
     except Exception as exc:
+        logger.exception("Failed to record PM review sign-off: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to record PM review sign-off: {exc}",
+            detail="Failed to record PM review sign-off due to an internal error.",
         )
 
 

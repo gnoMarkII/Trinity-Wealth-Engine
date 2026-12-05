@@ -2,67 +2,46 @@
 from __future__ import annotations
 
 import json
-from typing import Any, AsyncIterator, List, Optional
+from typing import Any, AsyncIterator, List
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
 
 from api.auth import require_session
+from api.dependencies import get_hermes_sync_service, get_manager_chat_service
+from api.schemas.manager_chat import (
+    AdvisorChatMessageDTO,
+    AdvisorChatPromptRequest,
+    AdvisorSessionDTO,
+    AuditLogEntryDTO,
+    CreateSessionRequest,
+    HermesSyncStatusDTO,
+    MemoryFilePreviewDTO,
+    PinSkillRequest,
+    SandboxStateSnapshotDTO,
+    SkillManifestDTO,
+)
 from application.manager.hermes_sync_service import HermesSyncService
 from application.manager.manager_chat_service import ManagerChatService
-from api.dependencies import get_hermes_sync_service, get_manager_chat_service
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
 
-class CreateSessionRequest(BaseModel):
-    title: Optional[str] = Field(default="บทสนทนาใหม่", description="Session title")
-
-
-class AdvisorSessionDTO(BaseModel):
-    id: str
-    title: str
-    created_at: str
-    updated_at: str
-    message_count: int
-
-
-class AdvisorChatMessageDTO(BaseModel):
-    id: str
-    session_id: str
-    role: str
-    content: str
-    citations: List[str]
-    created_at: str
-
-
-class AdvisorChatPromptRequest(BaseModel):
-    message: str = Field(..., min_length=1, description="User prompt message")
-    context_refs: List[str] = Field(default_factory=list, description="Referenced context items (@Portfolio, $Ticker, etc.)")
-
-
-class SkillManifestDTO(BaseModel):
-    name: str
-    description: str
-    is_quarantined: bool
-    path: str
-    created_at: str = ""
-
-
-class SandboxStateSnapshotDTO(BaseModel):
-    memory_files: List[str]
-    active_skills: List[SkillManifestDTO]
-    quarantined_skills: List[SkillManifestDTO]
-    scratch_files_count: int
-    last_audit_entry: Optional[str] = None
-
-
-class HermesSyncStatusDTO(BaseModel):
-    is_installed: bool
-    current_commit: str
-    upstream_commit: str
-    has_updates: bool
-    last_synced_at: Optional[str] = None
+def _to_skill_dto(s: Any) -> SkillManifestDTO:
+    return SkillManifestDTO(
+        name=s.name,
+        description=s.description,
+        is_quarantined=s.is_quarantined,
+        path=s.path,
+        created_at=s.created_at,
+        use_count=getattr(s, "use_count", 0),
+        view_count=getattr(s, "view_count", 0),
+        patch_count=getattr(s, "patch_count", 0),
+        last_activity_at=getattr(s, "last_activity_at", ""),
+        state=getattr(s, "state", "quarantined" if s.is_quarantined else "active"),
+        pinned=getattr(s, "pinned", False),
+        scripts=list(getattr(s, "scripts", ())),
+        content_preview=getattr(s, "content_preview", ""),
+    )
 
 
 @router.get("/sessions", response_model=List[AdvisorSessionDTO])
@@ -141,6 +120,17 @@ async def stream_chat(
                 data = json.dumps({"delta": token_chunk}, ensure_ascii=False)
                 yield f"event: text_delta\ndata: {data}\n\n"
 
+            # Emit tool activity & self-evolution telemetry events from current turn if any
+            if hasattr(chat_service, "pop_tool_activities"):
+                for act in chat_service.pop_tool_activities(session_id):
+                    act_data = json.dumps(act, ensure_ascii=False)
+                    yield f"event: tool_activity\ndata: {act_data}\n\n"
+
+            if hasattr(chat_service, "pop_evolution_events"):
+                for evo in chat_service.pop_evolution_events(session_id):
+                    evo_data = json.dumps(evo, ensure_ascii=False)
+                    yield f"event: evolution_notice\ndata: {evo_data}\n\n"
+
             # If any research jobs were dispatched during the turn, emit job_dispatched events
             for job in chat_service.pop_dispatched_jobs(session_id):
                 job_data = json.dumps(job, ensure_ascii=False)
@@ -177,28 +167,30 @@ def get_sandbox_state(
     snapshot = chat_service.get_sandbox_state()
     return SandboxStateSnapshotDTO(
         memory_files=list(snapshot.memory_files),
-        active_skills=[
-            SkillManifestDTO(
-                name=s.name,
-                description=s.description,
-                is_quarantined=s.is_quarantined,
-                path=s.path,
-                created_at=s.created_at,
-            )
-            for s in snapshot.active_skills
-        ],
-        quarantined_skills=[
-            SkillManifestDTO(
-                name=s.name,
-                description=s.description,
-                is_quarantined=s.is_quarantined,
-                path=s.path,
-                created_at=s.created_at,
-            )
-            for s in snapshot.quarantined_skills
-        ],
+        active_skills=[_to_skill_dto(s) for s in snapshot.active_skills],
+        quarantined_skills=[_to_skill_dto(s) for s in snapshot.quarantined_skills],
         scratch_files_count=snapshot.scratch_files_count,
         last_audit_entry=snapshot.last_audit_entry,
+        memory_previews=[
+            MemoryFilePreviewDTO(
+                filename=mp.filename,
+                char_count=mp.char_count,
+                char_limit=mp.char_limit,
+                updated_at=mp.updated_at,
+                preview=mp.preview,
+            )
+            for mp in getattr(snapshot, "memory_previews", ())
+        ],
+        archived_skills=[_to_skill_dto(s) for s in getattr(snapshot, "archived_skills", ())],
+        recent_audit_entries=[
+            AuditLogEntryDTO(
+                ts=ae.ts,
+                event=ae.event,
+                summary=ae.summary,
+                target=ae.target,
+            )
+            for ae in getattr(snapshot, "recent_audit_entries", ())
+        ],
     )
 
 
@@ -239,4 +231,36 @@ def promote_skill(
             detail=f"Cannot promote skill '{skill_name}': not found in quarantine or failed safety check",
         )
     return {"success": True, "message": f"Skill '{skill_name}' successfully promoted to active"}
+
+
+@router.post("/sandbox/skills/{skill_name}/pin")
+def pin_skill(
+    skill_name: str,
+    payload: PinSkillRequest = PinSkillRequest(),
+    chat_service: ManagerChatService = Depends(get_manager_chat_service),
+) -> dict[str, Any]:
+    """Pin or unpin an active sandbox skill so it is exempt from staleness archival."""
+    success = chat_service.pin_skill(skill_name, pinned=payload.pinned)
+    if not success:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Cannot update pin state for skill '{skill_name}': skill not found",
+        )
+    action = "pinned" if payload.pinned else "unpinned"
+    return {"success": True, "pinned": payload.pinned, "message": f"Skill '{skill_name}' {action}"}
+
+
+@router.post("/sandbox/skills/{skill_name}/restore")
+def restore_skill(
+    skill_name: str,
+    chat_service: ManagerChatService = Depends(get_manager_chat_service),
+) -> dict[str, Any]:
+    """Restore an archived sandbox skill back to active status."""
+    success = chat_service.restore_skill(skill_name)
+    if not success:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Cannot restore skill '{skill_name}': not found in archive",
+        )
+    return {"success": True, "message": f"Skill '{skill_name}' restored to active"}
 

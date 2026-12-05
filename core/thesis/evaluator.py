@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 import hashlib
-import uuid
 
 from core.thesis.models import (
     CatalystEvent,

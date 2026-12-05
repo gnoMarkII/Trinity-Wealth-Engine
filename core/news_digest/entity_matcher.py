@@ -4,7 +4,7 @@ Deterministic, zero-AI-cost contextual entity matcher for Thai and global assets
 Replaces fragile blind word-boundary regexes with alias mapping and ambiguity suppression.
 """
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set
 
 # Acronyms and short English words that collide with tickers unless qualified with $ or aliases
 COMMON_STOPWORDS_AND_ACRONYMS: Set[str] = {

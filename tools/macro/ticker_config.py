@@ -5,12 +5,13 @@ log = get_logger(__name__)
 
 _FETCH_TIMEOUT = 10  # seconds per symbol
 
-# --- Macro Strategy Threshold Constants ---
-VALUATION_RICH_ERP_THRESHOLD: float = 0.015  # 1.5% ERP threshold for equity richness
-CREDIT_SPREAD_DANGER_THRESHOLD: float = 5.00  # 5.0% HY Spread danger threshold
-CREDIT_SPREAD_WIDENING_3M_BPS: float = 100.0  # 100 bps widening over 3 months
-STOCK_BOND_CORRELATION_WARNING_THRESHOLD: float = 0.30  # Correlation > 0.30 triggers warning
-MIN_CORRELATION_OBSERVATIONS: int = 45  # Must have >= 45 overlapping trading days
+from core.macro.constants import (
+    CREDIT_SPREAD_DANGER_THRESHOLD,
+    CREDIT_SPREAD_WIDENING_3M_BPS,
+    MIN_CORRELATION_OBSERVATIONS,
+    STOCK_BOND_CORRELATION_WARNING_THRESHOLD,
+    VALUATION_RICH_ERP_THRESHOLD,
+)
 
 _PRICE_FORMAT: dict[str, tuple[str, str]] = {
     "^IRX": (".4f", "%"), "^FVX": (".4f", "%"), "^TNX": (".4f", "%"), "^TYX": (".4f", "%"),
@@ -228,8 +229,8 @@ FRED_SERIES_SPECS: dict[str, FredSeriesSpec] = {
 
     # --- US Labor Market ---
     "UNRATE": FredSeriesSpec("UNRATE", "Unemployment Rate", "อัตราการว่างงานสหรัฐฯ (%) — ชี้วัดตลาดแรงงาน ส่วนหนึ่งของ Fed Dual Mandate", "%", "monthly", "none", "%", "inverse", 2, "growth"),
-    "ICSA": FredSeriesSpec("ICSA", "Initial Jobless Claims (K/week)", "ยื่นขอสวัสดิการว่างงานครั้งแรกต่อสัปดาห์ (พันคน) — Leading Indicator ตลาดแรงงาน", "K", "weekly", "none", "K", "inverse", 2, "growth"),
-    "CCSA": FredSeriesSpec("CCSA", "Continued Jobless Claims (K/week)", "ผู้รับสวัสดิการว่างงานต่อเนื่อง (พันคน) — ชี้วัดความยากในการหางานใหม่ของตลาดแรงงาน", "K", "weekly", "none", "K", "inverse", 2, "growth"),
+    "ICSA": FredSeriesSpec("ICSA", "Initial Jobless Claims (persons/week)", "ยื่นขอสวัสดิการว่างงานครั้งแรกต่อสัปดาห์ (จำนวนคน, ไม่ใช่หลักพัน) — Leading Indicator ตลาดแรงงาน (ลดลง = ตลาดแรงงานตึงตัว/แข็งแกร่ง, เพิ่มขึ้น = ตลาดแรงงานชะลอตัว)", "Number", "weekly", "none", "persons", "inverse", 2, "growth"),
+    "CCSA": FredSeriesSpec("CCSA", "Continued Jobless Claims (persons/week)", "ผู้รับสวัสดิการว่างงานต่อเนื่อง (จำนวนคน, ไม่ใช่หลักพัน) — ชี้วัดความยากในการหางานใหม่ของตลาดแรงงาน (ลดลง = หางานใหม่ได้เร็ว, เพิ่มขึ้น = ตลาดแรงงานชะลอตัว)", "Number", "weekly", "none", "persons", "inverse", 2, "growth"),
     "NFCI": FredSeriesSpec("NFCI", "Chicago Fed National Financial Conditions Index", "ดัชนีสภาวะทางการเงินโลก (Chicago Fed) — ค่าติดลบ = สภาพคล่องผ่อนคลาย เป็น Leading Indicator", "Index", "weekly", "none", "Index", "inverse", 2, "credit"),
 
     # --- US Growth & Consumption ---

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from core.investor_essence.models import HUNDRED_PERCENT, PERCENT_TOLERANCE, AllocationMappingCell
 

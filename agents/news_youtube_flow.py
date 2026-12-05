@@ -84,11 +84,11 @@ def gate_node(state: NewsYoutubeState) -> Command[Literal["ingest"]]:
 
 
 def _save_ingested_content(content: str) -> str:
+    from core.tool_harness import wrap_tools_with_harness
     from tools.archivist.core import _sanitize_filename
     from tools.archivist.parser import extract_yaml_frontmatter_value
     from tools.archivist.writer import write_raw_markdown
     import re
-    from datetime import datetime
 
     entity_type = extract_yaml_frontmatter_value(content, "entity_type") or ""
     title = extract_yaml_frontmatter_value(content, "title") or datetime.now().strftime("news_youtube_%Y%m%d_%H%M%S")
@@ -108,7 +108,8 @@ def _save_ingested_content(content: str) -> str:
         "youtube_insight": "30_Knowledge_Base/YouTube_Summaries",
     }
     folder_path = folder_map.get(entity_type, "30_Knowledge_Base/News")
-    save_result = write_raw_markdown.invoke({"content": content, "folder_path": folder_path, "filename": filename})
+    (wrapped_write_raw,) = wrap_tools_with_harness([write_raw_markdown], exempt_tool_names={"write_raw_markdown"})
+    save_result = wrapped_write_raw.invoke({"content": content, "folder_path": folder_path, "filename": filename})
 
     if entity_type == "article_note":
         try:
@@ -128,6 +129,7 @@ def _save_ingested_content(content: str) -> str:
 
 
 def ingest_node(state: NewsYoutubeState) -> dict:
+    from core.tool_harness import runaway_guard_scope, wrap_tools_with_harness
     from tools.knowledge.article import ingest_article_url
     from tools.knowledge.youtube import ingest_youtube_transcript
 
@@ -137,28 +139,33 @@ def ingest_node(state: NewsYoutubeState) -> dict:
     # ใน list ไม่ใช่แค่ตัวสุดท้าย — prefix ✓/✗ ให้ scan เจอง่ายว่าอันไหนสำเร็จ/ล้มเหลว
     messages: list[AIMessage] = []
     summary_lines: list[str] = []
+    wrapped_article, wrapped_youtube = wrap_tools_with_harness(
+        [ingest_article_url, ingest_youtube_transcript],
+        exempt_tool_names={"ingest_article_url", "ingest_youtube_transcript"},
+    )
 
     def _ingest_one(kind: str, link: str, ingest_fn) -> None:
-        try:
-            content = ingest_fn.invoke({"url": link})
-            if content.startswith("ERROR:"):
-                # tool เองจับ error ไว้แล้วคืนเป็นข้อความ (ไม่ raise) — ต้องเช็คก่อนเซฟ
-                # ไม่งั้นข้อความ error จะถูกบันทึกเป็นไฟล์ขยะลง Vault (เจอจริงจาก live test:
-                # LLM RESOURCE_EXHAUSTED ทำให้ tool คืน "ERROR: ..." string มาแทน exception)
-                line = f"✗ [{kind}] {link} → ล้มเหลว: {content}"
-            else:
-                save_result = _save_ingested_content(content)
-                line = f"✓ [{kind}] {link} → บันทึกแล้ว: {save_result}"
-        except Exception as e:
-            line = f"✗ [{kind}] {link} → ล้มเหลว: {e}"
+        with runaway_guard_scope():
+            try:
+                content = ingest_fn.invoke({"url": link})
+                if content.startswith("ERROR:") or content.startswith("Error:"):
+                    # tool เองจับ error ไว้แล้วคืนเป็นข้อความ (ไม่ raise) — ต้องเช็คก่อนเซฟ
+                    # ไม่งั้นข้อความ error จะถูกบันทึกเป็นไฟล์ขยะลง Vault (เจอจริงจาก live test:
+                    # LLM RESOURCE_EXHAUSTED ทำให้ tool คืน "ERROR: ..." string มาแทน exception)
+                    line = f"✗ [{kind}] {link} → ล้มเหลว: {content}"
+                else:
+                    save_result = _save_ingested_content(content)
+                    line = f"✓ [{kind}] {link} → บันทึกแล้ว: {save_result}"
+            except Exception as e:
+                line = f"✗ [{kind}] {link} → ล้มเหลว: {e}"
         summary_lines.append(line)
         messages.append(AIMessage(content=line, name="ingest"))
 
     for link in state.get("approved_news_links", []):
-        _ingest_one("ข่าว", link, ingest_article_url)
+        _ingest_one("ข่าว", link, wrapped_article)
 
     for link in state.get("approved_youtube_links", []):
-        _ingest_one("YouTube", link, ingest_youtube_transcript)
+        _ingest_one("YouTube", link, wrapped_youtube)
 
     if not messages:
         line = "ไม่มีรายการที่ถูกเลือก อนุมัติ 0 รายการ"

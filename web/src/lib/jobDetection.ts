@@ -7,7 +7,7 @@ export function extractPrimaryJobId(content: string): string | null {
 
   // 1. Explicit "Job ID" label followed by optional markdown formatting (*, `, space, :) and UUID or known prefix
   const explicitMatch = content.match(
-    /Job ID[^\w\n]*[`*]*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:job_mgr|sim_job|sim)_[a-zA-Z0-9_\-]+)[`*]*/i
+    / Job ID[^\w\n]* [`*]*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:job_mgr|sim_job|sim)_[a-zA-Z0-9_-]+)[` *] */i
   )
   if (explicitMatch && explicitMatch[1]) {
     return explicitMatch[1]
@@ -22,7 +22,7 @@ export function extractPrimaryJobId(content: string): string | null {
   }
 
   // 3. Known agent job prefixes: job_mgr_... or sim_job_... or sim_...
-  const prefixMatch = content.match(/\b((?:job_mgr|sim_job|sim)_[a-zA-Z0-9_\-]+)\b/i)
+  const prefixMatch = content.match(/\b((?:job_mgr|sim_job|sim)_[a-zA-Z0-9_-]+)\b/i)
   if (prefixMatch && prefixMatch[1]) {
     return prefixMatch[1]
   }
@@ -36,7 +36,7 @@ export function extractAllJobIds(content: string): string[] {
 
   // 1. Explicit matches first
   const explicitMatches = content.matchAll(
-    /Job ID[^\w\n]*[`*]*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:job_mgr|sim_job|sim)_[a-zA-Z0-9_\-]+)[`*]*/gi
+    / Job ID[^\w\n]* [`*]*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:job_mgr|sim_job|sim)_[a-zA-Z0-9_-]+)[` *] */gi
   )
   for (const m of explicitMatches) {
     if (m[1]) ids.add(m[1])
@@ -51,7 +51,7 @@ export function extractAllJobIds(content: string): string[] {
   }
 
   // 3. Prefixes
-  const prefixMatches = content.matchAll(/\b((?:job_mgr|sim_job|sim)_[a-zA-Z0-9_\-]+)\b/gi)
+  const prefixMatches = content.matchAll(/\b((?:job_mgr|sim_job|sim)_[a-zA-Z0-9_-]+)\b/gi)
   for (const m of prefixMatches) {
     if (m[1]) ids.add(m[1])
   }

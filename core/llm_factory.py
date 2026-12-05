@@ -11,11 +11,12 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 
 from core.logger import get_logger
+from core.model_registry import REGISTRY, get_model_name
 
 log = get_logger(__name__)
 
 # Cross-provider fallback — รุ่นที่ถูกเรียกเมื่อ primary fail ใน get_llm(use_fallback=True)
-FALLBACK_MODEL = "openai/gpt-oss-120b:free"
+FALLBACK_MODEL = get_model_name("fallback")
 
 
 def detect_provider(model_name: str) -> str:
@@ -88,12 +89,16 @@ def get_llm(
 
 def get_chat_model(
     env_var_or_model: str,
-    default: str = "gemini-3.1-flash-lite-preview",
+    default: Optional[str] = None,
     temperature: float = 0.0,
     max_output_tokens: Optional[int] = None,
 ) -> BaseChatModel:
     """Helper สำหรับสร้าง BaseChatModel จากชื่อ env var หรือ model name ตรงๆ"""
-    model_name = os.getenv(env_var_or_model, env_var_or_model if ("/" in env_var_or_model or "gemini" in env_var_or_model or "claude" in env_var_or_model) else default)
+    resolved_default = default or REGISTRY["extractor"].default
+    model_name = os.getenv(
+        env_var_or_model,
+        env_var_or_model if ("/" in env_var_or_model or "gemini" in env_var_or_model or "claude" in env_var_or_model) else resolved_default,
+    )
     provider = detect_provider(model_name)
     return get_llm(provider=provider, model_name=model_name, temperature=temperature, max_output_tokens=max_output_tokens)
 
@@ -104,8 +109,8 @@ def invoke_structured_llm(
     prompt_lines: list[str],
     purpose: Optional[str] = None,
     max_output_tokens: Optional[int] = None,
-    default_model: str = "gemini-3.1-flash-lite-preview",
-    provider: str = "google",
+    default_model: Optional[str] = None,
+    provider: Optional[str] = None,
     **kwargs: Any,
 ) -> Any:
     """Helper สำหรับสร้างและเรียกใช้ structured LLM ด้วย schema ที่กำหนด
@@ -117,19 +122,24 @@ def invoke_structured_llm(
         purpose: คำอธิบายจุดประสงค์ของ call เพื่อใช้ใน log
         max_output_tokens: จำนวน token สูงสุดในการตอบกลับ
         default_model: ค่าเริ่มต้นของ model หากไม่ได้ตั้งใน env var
-        provider: "google", "anthropic" หรือ "openrouter"
+        provider: "google", "anthropic", "openrouter" หรือ None เพื่อ auto-detect จากชื่อ model
     """
-    model_name = os.getenv(model_env, default_model)
+    resolved_default = default_model or REGISTRY["extractor"].default
+    model_name = os.getenv(model_env, resolved_default)
+    resolved_provider = provider or detect_provider(model_name)
     call_purpose = purpose or getattr(schema, "__name__", str(schema))
-    log.info("LLM Call | purpose=%s | model=%s | max_tokens=%s", call_purpose, model_name, max_output_tokens)
-    llm = get_llm(provider=provider, model_name=model_name, max_output_tokens=max_output_tokens)
+    log.info("LLM Call | purpose=%s | provider=%s | model=%s | max_tokens=%s", call_purpose, resolved_provider, model_name, max_output_tokens)
+    llm = get_llm(provider=resolved_provider, model_name=model_name, max_output_tokens=max_output_tokens)
     structured_llm = llm.with_structured_output(schema)
-    return structured_llm.invoke("\n".join(prompt_lines))
+    from core.security import redact_for_egress
+    safe_prompt, _ = redact_for_egress("\n".join(prompt_lines))
+    return structured_llm.invoke(safe_prompt)
 
 
 def _fetch_google_models() -> list[str]:
     try:
-        client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
+        api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+        client = genai.Client(api_key=api_key)
         return [
             m.name
             for m in client.models.list()
@@ -186,8 +196,11 @@ def list_available_models(provider: str | None = None) -> list[str] | dict[str, 
     raise ValueError(f"Unknown provider '{provider}'. Choose 'google', 'anthropic', 'openrouter', or None.")
 
 
+import threading
+
 # Cache for preflight probe (model -> (timestamp, is_ready, message))
 _PREFLIGHT_CACHE: dict[str, tuple[float, bool, str]] = {}
+_PREFLIGHT_LOCK = threading.Lock()
 _PREFLIGHT_CACHE_TTL = 45.0  # 45 seconds cache
 
 
@@ -235,15 +248,16 @@ def check_llm_preflight(model_name: Optional[str] = None) -> tuple[bool, str]:
     Log endpoint alias และ connection class โดยไม่เปิดเผย Secret API Key
     """
     now = time.time()
-    target_model = model_name or os.getenv("EQUITY_SYNTHESIZER_MODEL", "gemini-3.1-flash-lite-preview")
+    target_model = model_name or get_model_name("equity_synthesizer")
 
-    if target_model in _PREFLIGHT_CACHE:
-        ts, cached_ready, cached_msg = _PREFLIGHT_CACHE[target_model]
-        if now - ts < _PREFLIGHT_CACHE_TTL:
-            return cached_ready, cached_msg
+    with _PREFLIGHT_LOCK:
+        if target_model in _PREFLIGHT_CACHE:
+            ts, cached_ready, cached_msg = _PREFLIGHT_CACHE[target_model]
+            if now - ts < _PREFLIGHT_CACHE_TTL:
+                return cached_ready, cached_msg
 
     provider = detect_provider(target_model)
-    
+
     if provider == "google":
         key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
         if not key:
@@ -252,10 +266,7 @@ def check_llm_preflight(model_name: Optional[str] = None) -> tuple[bool, str]:
         else:
             log.info("LLM Preflight Ready | provider=%s model=%s endpoint_class=GoogleGenerativeAI", provider, target_model)
             res = (True, f"Google Gemini endpoint ready (model: {target_model})")
-        _PREFLIGHT_CACHE[target_model] = (now, res[0], res[1])
-        return res
-        
-    if provider == "anthropic":
+    elif provider == "anthropic":
         key = os.getenv("ANTHROPIC_API_KEY")
         if not key:
             log.warning("LLM Preflight Failed | provider=%s model=%s reason=missing_api_key", provider, target_model)
@@ -263,10 +274,7 @@ def check_llm_preflight(model_name: Optional[str] = None) -> tuple[bool, str]:
         else:
             log.info("LLM Preflight Ready | provider=%s model=%s endpoint_class=AnthropicMessages", provider, target_model)
             res = (True, f"Anthropic endpoint ready (model: {target_model})")
-        _PREFLIGHT_CACHE[target_model] = (now, res[0], res[1])
-        return res
-        
-    if provider == "openrouter":
+    elif provider == "openrouter":
         key = os.getenv("OPENROUTER_API_KEY")
         if not key:
             log.warning("LLM Preflight Failed | provider=%s model=%s reason=missing_api_key", provider, target_model)
@@ -274,10 +282,10 @@ def check_llm_preflight(model_name: Optional[str] = None) -> tuple[bool, str]:
         else:
             log.info("LLM Preflight Ready | provider=%s model=%s endpoint_class=OpenRouterOpenAICompat", provider, target_model)
             res = (True, f"OpenRouter endpoint ready (model: {target_model})")
+    else:
+        res = (True, f"Provider {provider} ready")
+
+    with _PREFLIGHT_LOCK:
         _PREFLIGHT_CACHE[target_model] = (now, res[0], res[1])
-        return res
-        
-    res = (True, f"Provider {provider} ready")
-    _PREFLIGHT_CACHE[target_model] = (now, res[0], res[1])
     return res
 

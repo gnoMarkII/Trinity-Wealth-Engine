@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import type { MacroDashboardDTO } from '../../../api/types'
+import type { MacroDashboardDTO, TreasuryYieldCurveDTO } from '../../../api/types'
 import { getReportAgeInfo } from '../../../lib/reportAge'
 import { ContextTooltip } from '../explainer/ContextTooltip'
 import { SafetyShieldBanner } from '../explainer/SafetyShieldBanner'
@@ -16,11 +16,13 @@ import {
 
 interface AiBriefingCardProps {
   aiData: MacroDashboardDTO | null
+  yieldCurve?: TreasuryYieldCurveDTO | null
   aiLoading?: boolean
   aiError?: string | null
   onUpdateMacro?: () => void
   updating?: boolean
   onNavigateToAiTab?: () => void
+  compact?: boolean
 }
 
 interface RegimeWeatherInfo {
@@ -38,7 +40,8 @@ function getRegimeWeather(regimeStr: string): RegimeWeatherInfo {
     return {
       weatherKind: 'goldilocks',
       weatherName: 'แดดออกแจ่มใส (Goldilocks)',
-      ruleOfThumb: 'ยุคทองของหุ้น: เศรษฐกิจโต เงินเฟ้อต่ำ เป็นมิตรต่อตลาดหุ้น ทยอยสะสมหุ้นเติบโตและสินทรัพย์เสี่ยงได้เต็มที่',
+      ruleOfThumb:
+        'ยุคทองของหุ้น: เศรษฐกิจโต เงินเฟ้อต่ำ เป็นมิตรต่อตลาดหุ้น ทยอยสะสมหุ้นเติบโตและสินทรัพย์เสี่ยงได้เต็มที่',
       bgClass: 'bg-emerald-50/70',
       borderClass: 'border-emerald-200/80',
       textClass: 'text-emerald-950',
@@ -48,7 +51,8 @@ function getRegimeWeather(regimeStr: string): RegimeWeatherInfo {
     return {
       weatherKind: 'reflation',
       weatherName: 'แดดออกมีลมหนาว (Reflation)',
-      ruleOfThumb: 'เศรษฐกิจฟื้นแต่ของเริ่มแพง: หุ้นยังไปได้แต่ห้ามไล่ราคาของแพง ทยอยเก็บหุ้นถูก (เช่น หุ้นไทย) ถือเงินสดสำรอง 20% รับมือความผันผวน',
+      ruleOfThumb:
+        'เศรษฐกิจฟื้นแต่ของเริ่มแพง: หุ้นยังไปได้แต่ห้ามไล่ราคาของแพง ทยอยเก็บหุ้นถูก (เช่น หุ้นไทย) ถือเงินสดสำรอง 20% รับมือความผันผวน',
       bgClass: 'bg-amber-50/70',
       borderClass: 'border-amber-200/80',
       textClass: 'text-amber-950',
@@ -58,7 +62,8 @@ function getRegimeWeather(regimeStr: string): RegimeWeatherInfo {
     return {
       weatherKind: 'stagflation',
       weatherName: 'พายุเศรษฐกิจ (Stagflation)',
-      ruleOfThumb: 'ของแพงแต่เศรษฐกิจแย่: ห้ามทุ่มหุ้นเด็ดขาด โยกเงินไปพักที่ทองคำ พันธบัตรระยะสั้น และถือเงินสดเป็นเกราะกำบัง',
+      ruleOfThumb:
+        'ของแพงแต่เศรษฐกิจแย่: ห้ามทุ่มหุ้นเด็ดขาด โยกเงินไปพักที่ทองคำ พันธบัตรระยะสั้น และถือเงินสดเป็นเกราะกำบัง',
       bgClass: 'bg-rose-50/70',
       borderClass: 'border-rose-200/80',
       textClass: 'text-rose-950',
@@ -68,7 +73,8 @@ function getRegimeWeather(regimeStr: string): RegimeWeatherInfo {
     return {
       weatherKind: 'recession',
       weatherName: 'ฝนตกหนัก (Recession)',
-      ruleOfThumb: 'เศรษฐกิจหดตัว: ดอกเบี้ยกำลังจะลง ตลาดหุ้นเสี่ยงสูง พันธบัตรรัฐบาลระยะยาวและเงินสดคือที่หลบภัยที่ดีที่สุด',
+      ruleOfThumb:
+        'เศรษฐกิจหดตัว: ดอกเบี้ยกำลังจะลง ตลาดหุ้นเสี่ยงสูง พันธบัตรรัฐบาลระยะยาวและเงินสดคือที่หลบภัยที่ดีที่สุด',
       bgClass: 'bg-blue-50/70',
       borderClass: 'border-blue-200/80',
       textClass: 'text-blue-950',
@@ -124,15 +130,84 @@ function getConvictionExplanation(level: string): { label: string; dotClass: str
   }
 }
 
+function extractNumericIndicator(aiData: MacroDashboardDTO | null, patterns: string[]): number | null {
+  const inds = aiData?.dashboard_indicators ?? []
+  for (const ind of inds) {
+    const hay = `${ind.indicator_id} ${ind.label} ${ind.series_key || ''}`.toLowerCase()
+    if (patterns.some((p) => hay.includes(p))) {
+      const m = String(ind.display_value || '').replace(/,/g, '').match(/-?\d+(\.\d+)?/)
+      if (m) {
+        const val = Number(m[0])
+        if (Number.isFinite(val)) return val
+      }
+    }
+  }
+  return null
+}
+
+function buildDynamicInvalidationInfo(
+  aiData: MacroDashboardDTO,
+  yieldCurve?: TreasuryYieldCurveDTO | null
+): {
+  message: string
+  statusBadge: string
+  isAlert: boolean
+} {
+  const primaryScenario = (aiData.risk_scenarios ?? []).find(
+    (s) => s && typeof s.trigger_to_activate === 'string' && s.trigger_to_activate.trim().length > 0
+  )
+
+  const live10y = yieldCurve?.yields?.find((y) => y.maturity === '10 Yr')?.yield_percent ?? null
+  const snap10y = extractNumericIndicator(aiData, ['^tnx', '10-year treasury', 'us_10y'])
+  const current10y = live10y ?? snap10y
+  const currentVix = extractNumericIndicator(aiData, ['^vix', 'vix fear', 'vix'])
+
+  const isYieldBreached = current10y !== null && current10y >= 5.25
+  const isVixBreached = currentVix !== null && currentVix >= 25.0
+  const isAlert = isYieldBreached || isVixBreached
+
+  const readings: string[] = []
+  if (current10y !== null) readings.push(`10Y = ${current10y.toFixed(2)}%`)
+  if (currentVix !== null) readings.push(`VIX = ${currentVix.toFixed(1)}`)
+  const readingSuffix = readings.length > 0 ? ` (${readings.join(' | ')})` : ''
+
+  const statusBadge = isAlert
+    ? `เข้าเกณฑ์ระวัง${readingSuffix}`
+    : readings.length > 0
+      ? `ยังอยู่ในกรอบปลอดภัย${readingSuffix}`
+      : 'เฝ้าติดตามเงื่อนไขรอบนี้'
+
+  if (primaryScenario) {
+    const mitigation = primaryScenario.mitigation_strategy
+      ? ` → แผนรับมือ: ${primaryScenario.mitigation_strategy}`
+      : ''
+    return {
+      message: `${primaryScenario.tail_risk ? `${primaryScenario.tail_risk}: ` : ''}${primaryScenario.trigger_to_activate}${mitigation}`,
+      statusBadge,
+      isAlert,
+    }
+  }
+
+  return {
+    message:
+      'หาก US 10Y Yield พุ่งทะลุ 5.25% หรือ VIX Index พุ่งเกิน 25.0 จุด แปลว่าตลาดหลุดกรอบและเข้าสู่ภาวะตื่นตระหนก ให้ระงับการซื้อสินทรัพย์เสี่ยงทันทีและเพิ่มเงินสดสำรองเป็น 40%',
+    statusBadge,
+    isAlert,
+  }
+}
+
 export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
   aiData,
+  yieldCurve = null,
   aiLoading = false,
   aiError = null,
   onUpdateMacro,
   updating = false,
   onNavigateToAiTab,
+  compact = false,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false)
+  const [localExpandedFromCompact, setLocalExpandedFromCompact] = useState(false)
 
   // 1. Loading State
   if (aiLoading) {
@@ -177,7 +252,11 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
               disabled={updating}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-section-accent px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-900 disabled:opacity-50 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
             >
-              {updating ? <RefreshIcon className="h-3.5 w-3.5 animate-spin" /> : <BoltStrategyIcon className="h-3.5 w-3.5" />}
+              {updating ? (
+                <RefreshIcon className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <BoltStrategyIcon className="h-3.5 w-3.5" />
+              )}
               <span>{updating ? 'กำลังสั่งงาน...' : 'เริ่มวิเคราะห์ภาวะเศรษฐกิจ (AI Run)'}</span>
             </button>
           )}
@@ -186,23 +265,79 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
     )
   }
 
-  // 3. Normal State with AI Data (Pure Executive Summary)
   const ageInfo = getReportAgeInfo(aiData.evaluated_at)
   const themes = aiData.focus_themes ?? []
   const weather = getRegimeWeather(aiData.overall_regime)
   const conviction = getConvictionExplanation(aiData.conviction_level || 'MEDIUM')
+  const invalidation = buildDynamicInvalidationInfo(aiData, yieldCurve)
 
+  // 2.5 Auto-Compact 1-row Context Summary Bar on Tabs 2-4 (unless locally expanded)
+  if (compact && !localExpandedFromCompact) {
+    return (
+      <div
+        aria-label="แถบสรุปภาวะเศรษฐกิจแบบย่อ"
+        className="flow-panel rounded-2xl border border-edge bg-surface-1 backdrop-blur-md px-4 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-2.5"
+      >
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white border border-sky-200/80 shadow-sm shrink-0">
+            {renderRegimeWeatherIcon(weather.weatherKind)}
+          </span>
+          <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+            <span className="font-bold text-slate-900">สภาพอากาศ: {weather.weatherName}</span>
+            <span className="hidden sm:inline text-slate-300">•</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+              <span className={`h-1.5 w-1.5 rounded-full ${conviction.dotClass}`} />
+              <span>ความมั่นใจ: {conviction.label}</span>
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                invalidation.isAlert
+                  ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              <span>{invalidation.isAlert ? '🚨' : '🛡️'}</span>
+              <span>{invalidation.statusBadge}</span>
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setLocalExpandedFromCompact(true)}
+            className="rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-xs font-semibold text-section-accent hover:bg-sky-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
+          >
+            ขยายดูสรุปเต็ม ▼
+          </button>
+          {onUpdateMacro && (
+            <button
+              type="button"
+              onClick={onUpdateMacro}
+              disabled={updating}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-sky-50 disabled:opacity-50 transition-colors"
+              title="สั่ง AI เริ่มวิเคราะห์ภาพรวมเศรษฐกิจรอบใหม่"
+            >
+              <RefreshIcon className={updating ? 'h-3 w-3 animate-spin' : 'h-3 w-3'} />
+              <span className="hidden md:inline">{updating ? 'กำลังสั่ง...' : 'อัปเดตบทวิเคราะห์'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // 3. Full Executive Briefing Card
   return (
     <div className="flow-panel rounded-2xl border border-edge bg-surface-1 backdrop-blur-md p-5 sm:p-6 shadow-sm space-y-4">
       {/* Top Header Row: Title, Scope, Age & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3.5 border-b border-edge/70">
-        {/* Left: Card Title & Subtitle */}
-        <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-edge/70">
+        <div className="flex items-center gap-2.5 basis-64 flex-1 min-w-0">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-section-accent border border-blue-200/80 shadow-sm shrink-0">
             <CpuIcon className="h-5 w-5" />
           </span>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-bold text-slate-900 tracking-tight">
                 AI Executive Briefing
               </h2>
@@ -211,13 +346,22 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-slate-500">
-              วิเคราะห์ทิศทางนโยบาย วัฏจักรการเงิน และกรอบการจัดสรรสินทรัพย์
+              อ่านสรุปนี้เพื่อเข้าใจภาพรวมเศรษฐกิจและกรอบจัดเงินก้อนใหม่ใน 1 นาที
             </p>
           </div>
         </div>
 
-        {/* Right: Freshness Status & Update Button */}
-        <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
+          {compact && localExpandedFromCompact && (
+            <button
+              type="button"
+              onClick={() => setLocalExpandedFromCompact(false)}
+              className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+            >
+              ย่อกลับเป็นแถบ 1 บรรทัด ▲
+            </button>
+          )}
+
           <div
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-sm ${ageInfo.badgeClass}`}
             title={ageInfo.detail}
@@ -243,18 +387,16 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
 
       {/* Key Diagnostic Badges: Regime, Conviction & Horizon */}
       <div className="flex flex-wrap items-center gap-2.5">
-        {/* Regime Badge with ContextTooltip */}
         <div className="inline-flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50/80 px-3 py-1.5 text-xs font-semibold text-sky-950 shadow-sm">
           <span>สภาวะเศรษฐกิจหลัก: {aiData.overall_regime}</span>
           <ContextTooltip
             title="สภาวะเศรษฐกิจมหภาค (Macro Regime)"
             whatIsIt="สภาวะการเติบโตของเศรษฐกิจและเงินเฟ้อในปัจจุบัน แบ่งเป็น 4 แบบหลัก: Goldilocks, Reflation, Stagflation, Recession"
-            howToRead="ดูว่าเศรษฐกิจกำลังเติบโต (ลูกศรขึ้น) หรือเงินเฟ้อกำลังเร่งตัว เพื่อเลือกประเภทสินทรัพย์ที่ได้เปรียบในวัฏจักรนี้"
-            impactOnMoney="บอกว่าเราควรเน้นถือหุ้นเติบโต, หุ้นถูก, ทองคำ, ตราสารหนี้ หรือควรเก็บเงินสดรอจังหวะ"
+            howToRead="ดูว่าเศรษฐกิจกำลังเติบโตหรือชะลอ และเงินเฟ้อกำลังลดหรือเร่ง เพื่อเลือกประเภทสินทรัพย์ที่ได้เปรียบในวัฏจักรนี้"
+            impactOnMoney="บอกว่าเราควรเน้นถือหุ้นเติบโต, หุ้นถูก, ทองคำ, พันธบัตร หรือควรเก็บเงินสดรอจังหวะ"
           />
         </div>
 
-        {/* Conviction Level with ContextTooltip */}
         {aiData.conviction_level && (
           <div className="inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-xs font-semibold text-amber-950 shadow-sm">
             <span>Conviction: {aiData.conviction_level}</span>
@@ -267,7 +409,6 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
           </div>
         )}
 
-        {/* Horizon */}
         {aiData.time_horizon && (
           <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm">
             <CompassIcon className="h-3.5 w-3.5 text-slate-500" />
@@ -276,36 +417,34 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
         )}
       </div>
 
-      {/* Beginner Navigator 2: Regime Weather Metaphor + Actionable Rule of Thumb */}
+      {/* Regime Weather Metaphor + Actionable Rule of Thumb */}
       <div
-        className={`rounded-xl border p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${weather.bgClass} ${weather.borderClass} ${weather.textClass}`}
+        className={`rounded-xl border p-3.5 space-y-2 ${weather.bgClass} ${weather.borderClass} ${weather.textClass}`}
       >
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/85 border border-white shadow-sm shrink-0">
-            {renderRegimeWeatherIcon(weather.weatherKind)}
-          </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-xs uppercase tracking-wider">
-                สภาพอากาศเศรษฐกิจ: {weather.weatherName}
-              </span>
-            </div>
-            <p className="text-xs font-medium mt-0.5 opacity-95 flex items-start gap-1.5">
-              <BulbIcon className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-              <span>
-                <span className="font-bold">สูตรจำสำหรับเงินของคุณ:</span> "{weather.ruleOfThumb}"
-              </span>
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-3 basis-56 flex-1 min-w-0">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/85 border border-white shadow-sm shrink-0">
+              {renderRegimeWeatherIcon(weather.weatherKind)}
+            </span>
+            <span className="font-bold text-xs uppercase tracking-wider min-w-0">
+              สภาพอากาศเศรษฐกิจ: {weather.weatherName}
+            </span>
+          </div>
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-[11px] font-semibold bg-white/85 border border-slate-200/80 rounded-lg px-2.5 py-1 text-slate-700">
+            <span>ความมั่นใจ:</span>
+            <span className={`h-2 w-2 rounded-full ${conviction.dotClass}`} />
+            <span className="text-amber-800 font-bold">{conviction.label}</span>
           </div>
         </div>
-        <div className="shrink-0 inline-flex items-center gap-1.5 text-[11px] font-semibold bg-white/85 border border-slate-200/80 rounded-lg px-2.5 py-1 text-slate-700">
-          <span>ความมั่นใจ:</span>
-          <span className={`h-2 w-2 rounded-full ${conviction.dotClass}`} />
-          <span className="text-amber-800 font-bold">{conviction.label}</span>
-        </div>
+        <p className="text-xs font-medium opacity-95 flex items-start gap-1.5 leading-relaxed">
+          <BulbIcon className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+          <span className="min-w-0 flex-1">
+            <span className="font-bold">สูตรจำสำหรับเงินของคุณ:</span> &ldquo;{weather.ruleOfThumb}&rdquo;
+          </span>
+        </p>
       </div>
 
-      {/* Pure Executive Summary: Core Thesis (Full Width, No Stance/Warning Duplication) */}
+      {/* Pure Executive Summary: Core Thesis */}
       <div className="surface-inset rounded-xl p-4 space-y-3">
         {aiData.conviction_rationale && (
           <div>
@@ -314,13 +453,13 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
                 <TargetIcon className="h-3.5 w-3.5 text-section-accent shrink-0" />
                 <span>สรุปข้อวินิจฉัยและเหตุผลหลัก (Core Thesis):</span>
               </span>
-              {onNavigateToAiTab && (
+              {onNavigateToAiTab && compact && (
                 <button
                   type="button"
                   onClick={onNavigateToAiTab}
                   className="text-[11px] font-semibold text-section-accent hover:text-blue-900 hover:underline flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 rounded"
                 >
-                  <span>ดูสัดส่วนพอร์ตและหลักฐาน 5 มิติในแท็บด้านล่าง</span>
+                  <span>กลับไปดูแผนจัดเงิน 100 บาทในแท็บสรุป</span>
                   <span>↓</span>
                 </button>
               )}
@@ -345,7 +484,6 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-          {/* Focus Themes */}
           {themes.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-semibold text-slate-500 mr-1">ธีมหลัก (Themes):</span>
@@ -360,7 +498,6 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
             </div>
           )}
 
-          {/* Alignment */}
           {aiData.quant_narrative_alignment && (
             <p className="text-[11px] text-slate-500">
               ความสอดคล้องเชิงปริมาณและมุมมอง:{' '}
@@ -370,11 +507,24 @@ export const AiBriefingCard: React.FC<AiBriefingCardProps> = ({
         </div>
       </div>
 
-      {/* Safety Shield 3: Invalidation Trigger Bar (Circuit Breaker) */}
-      <SafetyShieldBanner
-        type="invalidation"
-        customMessage="หาก US 10Y Yield พุ่งทะลุ 5.25% หรือ VIX Index พุ่งเกิน 25.0 จุด แปลว่าสภาวะตลาดหลุดกรอบและเข้าสู่ภาวะตื่นตระหนก ให้ระงับการซื้อสินทรัพย์เสี่ยงทันทีและเพิ่มเงินสดสำรองเป็น 40%"
-      />
+      {/* Dynamic Invalidation Trigger Bar (Bound to risk_scenarios & live 10Y/VIX) */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-mono font-semibold ${
+              invalidation.isAlert
+                ? 'border-rose-200 bg-rose-50 text-rose-800'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${invalidation.isAlert ? 'bg-rose-500' : 'bg-emerald-500'}`}
+            />
+            <span>สถานะตอนนี้: {invalidation.statusBadge}</span>
+          </span>
+        </div>
+        <SafetyShieldBanner type="invalidation" customMessage={invalidation.message} />
+      </div>
     </div>
   )
 }

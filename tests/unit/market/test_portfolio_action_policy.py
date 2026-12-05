@@ -265,12 +265,15 @@ def test_advisory_service_evaluate_holding_action_policy():
         def get_watchlist_sidecars(self):
             return {}
 
+    from tools.portfolio.adapters.portfolio_action_adapter import DefaultPortfolioActionEngineAdapter
+
     adv = PortfolioAdvisoryService(
         portfolio_reader=_FakePortfolioReader(),
         macro_reader=_Dummy(),
         sidecar_reader=_SidecarReader(),
         vault_port=_Dummy(),
         synthesizer_port=_Dummy(),
+        action_engine=DefaultPortfolioActionEngineAdapter(),
     )
     policy = PortfolioPolicy(
         policy_id="pol_adv",

@@ -2,11 +2,13 @@
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
 from core.news_digest.models import (
-    OneShotDailyLLMOutput,
-    OneShotWeeklyLLMOutput,
     PortfolioHoldingContext,
     PreLLMNewsCandidate,
     PreLLMYouTubeCandidate,
+)
+from schemas.news_digest_schemas import (
+    OneShotDailyLLMOutput,
+    OneShotWeeklyLLMOutput,
 )
 
 

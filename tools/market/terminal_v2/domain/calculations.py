@@ -11,8 +11,9 @@ Strict Hexagonal Architecture & Domain Rules:
    - Financial Ratios: Free Cash Flow, FCF Margin, Debt-to-OCF with guard for non-positive denominators.
    - Insider Buying: Filters strictly non-derivative P/S open market transactions within 90 days.
 """
-from datetime import datetime, timedelta
-from typing import Dict, Optional, Sequence, Tuple
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 from tools.market.terminal_v2.domain.models import (
     InsiderTransaction,
@@ -21,6 +22,20 @@ from tools.market.terminal_v2.domain.models import (
     OptionsPutCallRatios,
     PolicyRateItem,
 )
+
+_ZERO = Decimal("0")
+_HUNDRED = Decimal("100")
+_Q1 = Decimal("0.1")
+_Q2 = Decimal("0.01")
+_Q4 = Decimal("0.0001")
+
+
+def _d(val: Any) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
+
+def _q(val: Decimal, quantum: Decimal) -> float:
+    return float(val.quantize(quantum, rounding=ROUND_HALF_UP))
 
 
 # ============================================================================
@@ -68,43 +83,47 @@ def calculate_max_pain(
         raise ValueError(f"No valid standard option contracts found for {underlying} on {expiry}")
 
     candidate_strikes = sorted({c.strike for c in valid_contracts})
-    min_payout: Optional[float] = None
-    best_strike: Optional[float] = None
+    min_payout_d: Optional[Decimal] = None
+    best_strike_d: Optional[Decimal] = None
+    spot_d: Optional[Decimal] = _d(spot_price) if spot_price is not None else None
 
     for s in candidate_strikes:
-        total_payout = 0.0
+        s_d = _d(s)
+        total_payout_d = _ZERO
         for c in valid_contracts:
             if c.open_interest <= 0:
                 continue
+            c_strike_d = _d(c.strike)
             if c.side == "call":
-                intrinsic = max(s - c.strike, 0.0)
+                intrinsic_d = max(s_d - c_strike_d, _ZERO)
             else:
-                intrinsic = max(c.strike - s, 0.0)
-            total_payout += intrinsic * c.open_interest * c.multiplier
+                intrinsic_d = max(c_strike_d - s_d, _ZERO)
+            total_payout_d += intrinsic_d * Decimal(c.open_interest) * Decimal(c.multiplier)
 
-        if min_payout is None or total_payout < min_payout:
-            min_payout = total_payout
-            best_strike = s
-        elif total_payout == min_payout:
+        if min_payout_d is None or total_payout_d < min_payout_d:
+            min_payout_d = total_payout_d
+            best_strike_d = s_d
+        elif total_payout_d == min_payout_d:
             # Tie breaker: prefer strike closest to spot_price if available
-            if spot_price is not None and best_strike is not None:
-                if abs(s - spot_price) < abs(best_strike - spot_price):
-                    best_strike = s
+            if spot_d is not None and best_strike_d is not None:
+                if abs(s_d - spot_d) < abs(best_strike_d - spot_d):
+                    best_strike_d = s_d
 
-    assert best_strike is not None
-    assert min_payout is not None
+    assert best_strike_d is not None
+    assert min_payout_d is not None
 
     distance_from_spot = None
     distance_pct = None
-    if spot_price is not None and spot_price > 0:
-        distance_from_spot = spot_price - best_strike
-        distance_pct = (distance_from_spot / spot_price) * 100.0
+    if spot_d is not None and spot_d > _ZERO:
+        dist_d = spot_d - best_strike_d
+        distance_from_spot = float(dist_d)
+        distance_pct = float((dist_d / spot_d) * _HUNDRED)
 
     return OptionsMaxPainResult(
         underlying=underlying.upper(),
         expiry=expiry,
-        strike=best_strike,
-        minimum_theoretical_payout=min_payout,
+        strike=float(best_strike_d),
+        minimum_theoretical_payout=float(min_payout_d),
         candidate_count=len(candidate_strikes),
         excluded_contract_count=excluded_count,
         spot_price=spot_price,
@@ -136,8 +155,8 @@ def calculate_put_call_ratios(
             call_vol += max(c.volume, 0)
             call_oi += max(c.open_interest, 0)
 
-    vol_ratio = (put_vol / call_vol) if call_vol > 0 else None
-    oi_ratio = (put_oi / call_oi) if call_oi > 0 else None
+    vol_ratio = float(Decimal(put_vol) / Decimal(call_vol)) if call_vol > 0 else None
+    oi_ratio = float(Decimal(put_oi) / Decimal(call_oi)) if call_oi > 0 else None
 
     return OptionsPutCallRatios(
         underlying=underlying.upper(),
@@ -157,7 +176,7 @@ def calculate_put_call_ratios(
 
 def calculate_rate_spread_bps(rate_a_pct: float, rate_b_pct: float) -> float:
     """Calculate rate spread in basis points: (Rate A% - Rate B%) * 100."""
-    return round((rate_a_pct - rate_b_pct) * 100.0, 4)
+    return _q((_d(rate_a_pct) - _d(rate_b_pct)) * _HUNDRED, _Q4)
 
 
 def calculate_cot_percentile(current_net: int, history_net: Sequence[int]) -> float:
@@ -174,8 +193,9 @@ def calculate_cot_percentile(current_net: int, history_net: Sequence[int]) -> fl
     if max_val == min_val:
         return 50.0
 
-    pct = ((current_net - min_val) / (max_val - min_val)) * 100.0
-    return round(max(0.0, min(100.0, pct)), 2)
+    pct_d = ((Decimal(current_net - min_val)) / Decimal(max_val - min_val)) * _HUNDRED
+    clamped = max(_ZERO, min(_HUNDRED, pct_d))
+    return _q(clamped, _Q2)
 
 
 def calculate_policy_rate_spreads(
@@ -190,11 +210,11 @@ def calculate_policy_rate_spreads(
     if not benchmark:
         return {}
 
-    bench_val = benchmark.rate_value
+    bench_val_d = _d(benchmark.rate_value)
     spreads: Dict[str, float] = {}
 
     for item in rates:
-        diff_bps = round((item.rate_value - bench_val) * 100.0, 1)
+        diff_bps = _q((_d(item.rate_value) - bench_val_d) * _HUNDRED, _Q1)
         spreads[item.country] = diff_bps
 
     return spreads
@@ -227,15 +247,16 @@ def calculate_commodity_vol_percentile(
     Uses up to `max_lookback` recent closes (representing ~52 trading weeks).
     Returns (None, sample_count) if sample_count < min_samples.
     """
-    valid = [float(v) for v in history_closes if v is not None and v > 0]
+    valid = [_d(v) for v in history_closes if v is not None and not isinstance(v, bool) and _d(v) > _ZERO]
     recent = valid[-max_lookback:] if len(valid) > max_lookback else valid
     sample_count = len(recent)
 
     if sample_count < min_samples:
         return None, sample_count
 
-    lte_count = sum(1 for v in recent if v <= current_val)
-    percentile = round((lte_count / sample_count) * 100.0, 2)
+    cur_d = _d(current_val)
+    lte_count = sum(1 for v in recent if v <= cur_d)
+    percentile = _q((Decimal(lte_count) / Decimal(sample_count)) * _HUNDRED, _Q2)
     return percentile, sample_count
 
 
@@ -273,15 +294,15 @@ def calculate_auction_demand_summary(
     - Returns (prior_mean, demand_delta, sample_count).
     - If prior samples < min_samples or latest_btc is None: returns (None, None, sample_count).
     """
-    valid_prior = [float(b) for b in prior_btcs if b is not None and b > 0][:max_prior]
+    valid_prior = [_d(b) for b in prior_btcs if b is not None and not isinstance(b, bool) and _d(b) > _ZERO][:max_prior]
     sample_count = len(valid_prior)
 
-    if latest_btc is None or latest_btc <= 0 or sample_count < min_samples:
+    if latest_btc is None or isinstance(latest_btc, bool) or _d(latest_btc) <= _ZERO or sample_count < min_samples:
         return None, None, sample_count
 
-    prior_mean = sum(valid_prior) / sample_count
-    demand_delta = latest_btc - prior_mean
-    return round(prior_mean, 4), round(demand_delta, 4), sample_count
+    prior_mean_d = sum(valid_prior, _ZERO) / Decimal(sample_count)
+    demand_delta_d = _d(latest_btc) - prior_mean_d
+    return _q(prior_mean_d, _Q4), _q(demand_delta_d, _Q4), sample_count
 
 
 # ============================================================================
@@ -302,18 +323,19 @@ def calculate_financial_ratios(
     - Debt to OCF = long_term_debt / operating_cash_flow (if debt >= 0 and OCF > 0).
     - Returns (fcf, fcf_margin, debt_to_ocf). Missing/invalid values are None.
     """
-    fcf: Optional[float] = None
+    fcf_d: Optional[Decimal] = None
     if operating_cash_flow is not None and capex is not None:
-        fcf = round(operating_cash_flow - capex, 2)
+        fcf_d = _d(operating_cash_flow) - _d(capex)
 
     fcf_margin: Optional[float] = None
-    if fcf is not None and revenue is not None and revenue > 0:
-        fcf_margin = round(fcf / revenue, 4)
+    if fcf_d is not None and revenue is not None and _d(revenue) > _ZERO:
+        fcf_margin = _q(fcf_d / _d(revenue), _Q4)
 
     debt_to_ocf: Optional[float] = None
-    if long_term_debt is not None and operating_cash_flow is not None and operating_cash_flow > 0:
-        debt_to_ocf = round(long_term_debt / operating_cash_flow, 4)
+    if long_term_debt is not None and operating_cash_flow is not None and _d(operating_cash_flow) > _ZERO:
+        debt_to_ocf = _q(_d(long_term_debt) / _d(operating_cash_flow), _Q4)
 
+    fcf = _q(fcf_d, _Q2) if fcf_d is not None else None
     return fcf, fcf_margin, debt_to_ocf
 
 
@@ -334,12 +356,12 @@ def calculate_insider_net_buying_90d(
     try:
         as_of_dt = datetime.strptime(as_of_date_str[:10], "%Y-%m-%d")
     except (ValueError, TypeError):
-        as_of_dt = datetime.utcnow()
+        as_of_dt = datetime.now(timezone.utc).replace(tzinfo=None)
 
     cutoff_dt = as_of_dt - timedelta(days=90)
 
-    p_notional_sum = 0.0
-    s_notional_sum = 0.0
+    p_notional_sum = _ZERO
+    s_notional_sum = _ZERO
     eligible_count = 0
 
     for tx in transactions:
@@ -358,17 +380,17 @@ def calculate_insider_net_buying_90d(
         if tx.shares is None or tx.shares <= 0 or tx.price_per_share is None or tx.price_per_share <= 0:
             continue
 
-        notional = tx.shares * tx.price_per_share
+        notional_d = _d(tx.shares) * _d(tx.price_per_share)
         if tx.transaction_code == "P":
-            p_notional_sum += notional
+            p_notional_sum += notional_d
             eligible_count += 1
         elif tx.transaction_code == "S":
-            s_notional_sum += notional
+            s_notional_sum += notional_d
             eligible_count += 1
 
     total_notional = p_notional_sum + s_notional_sum
-    if total_notional <= 0:
+    if total_notional <= _ZERO:
         return None, 0.0, 0.0, 0
 
-    net_buy_ratio = round((p_notional_sum - s_notional_sum) / total_notional, 4)
-    return net_buy_ratio, round(p_notional_sum, 2), round(s_notional_sum, 2), eligible_count
+    net_buy_ratio = _q((p_notional_sum - s_notional_sum) / total_notional, _Q4)
+    return net_buy_ratio, _q(p_notional_sum, _Q2), _q(s_notional_sum, _Q2), eligible_count

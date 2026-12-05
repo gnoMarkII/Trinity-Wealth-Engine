@@ -85,7 +85,7 @@ def test_move_card_invalid_column_rejected(authed_client):
         "/api/kanban/move",
         json={"card_id": card["card_id"], "column_name": "not-a-real-column"},
     )
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
 def test_move_nonexistent_card_returns_404(authed_client):
@@ -115,7 +115,7 @@ def test_delete_nonexistent_card_returns_404(authed_client):
 
 def test_dispatch_returns_job_status(authed_client):
     r = authed_client.post("/api/agents/dispatch", json={"instruction": "วิเคราะห์ตลาดวันนี้"})
-    assert r.status_code == 200
+    assert r.status_code == 202
     body = r.json()
     assert body["job_id"]
     assert body["status"] in ("queued", "running", "done", "error")
@@ -123,7 +123,7 @@ def test_dispatch_returns_job_status(authed_client):
 
 def test_dispatch_empty_instruction_rejected(authed_client):
     r = authed_client.post("/api/agents/dispatch", json={"instruction": "   "})
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
 def test_dispatch_requires_auth(client):
@@ -142,7 +142,7 @@ def test_dispatch_with_card_id_moves_card_to_executing_atomically(authed_client)
         "/api/agents/dispatch",
         json={"instruction": "วิเคราะห์ตลาดวันนี้", "card_id": card_id},
     )
-    assert r.status_code == 200
+    assert r.status_code == 202
     job = r.json()
 
     cards = authed_client.get("/api/kanban/cards").json()
@@ -153,7 +153,7 @@ def test_dispatch_with_card_id_moves_card_to_executing_atomically(authed_client)
 
 def test_dispatch_without_card_id_does_not_touch_kanban(authed_client):
     r = authed_client.post("/api/agents/dispatch", json={"instruction": "งานไม่มีการ์ด"})
-    assert r.status_code == 200
+    assert r.status_code == 202
     # ไม่ raise, ไม่มีการ์ดให้ move — แค่ยืนยันว่าไม่พังตอนไม่มี card_id
 
 
@@ -191,7 +191,7 @@ def test_dispatch_with_require_approval_waits_in_approval_and_supports_approve_a
             "require_approval": True,
         },
     )
-    assert d1.status_code == 200
+    assert d1.status_code == 202
     job1 = d1.json()
     assert job1["status"] == "awaiting_approval"
     assert job1["interrupt_payload"]["type"] == "pre_run_approval"
@@ -206,7 +206,7 @@ def test_dispatch_with_require_approval_waits_in_approval_and_supports_approve_a
         f"/api/agents/jobs/{job1['job_id']}/resume",
         json={"action": "approve"},
     )
-    assert res1.status_code == 200
+    assert res1.status_code == 202
     assert res1.json()["status"] in ("queued", "running", "done")
 
     cards_after_approve = authed_client.get("/api/kanban/cards").json()
@@ -225,7 +225,7 @@ def test_dispatch_with_require_approval_waits_in_approval_and_supports_approve_a
             "require_approval": True,
         },
     )
-    assert d2.status_code == 200
+    assert d2.status_code == 202
     job2 = d2.json()
     assert job2["status"] == "awaiting_approval"
 
@@ -233,7 +233,7 @@ def test_dispatch_with_require_approval_waits_in_approval_and_supports_approve_a
         f"/api/agents/jobs/{job2['job_id']}/resume",
         json={"action": "reject"},
     )
-    assert res2.status_code == 200
+    assert res2.status_code == 202
     assert res2.json()["status"] == "error"
     assert "ยกเลิก" in (res2.json().get("error_message") or "")
 

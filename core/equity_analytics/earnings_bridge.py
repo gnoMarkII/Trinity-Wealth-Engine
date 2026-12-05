@@ -11,11 +11,11 @@ Claude Code for Hedge Funds, Chapter 5 (pp. 36-42) & Appendix C:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 from enum import Enum
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 
 class DriverCategory(str, Enum):

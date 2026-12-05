@@ -49,14 +49,23 @@ def _safe_relative(path: Path, root: Path) -> str:
         raise RecoveryBundleError(f"path escapes recovery root: {path}") from exc
 
 
+class _ClosingConnection(sqlite3.Connection):
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 def sqlite_online_backup(source: Path, destination: Path) -> dict[str, Any]:
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         source_conn = sqlite3.connect(f"file:{source.resolve().as_posix()}?mode=ro", uri=True, timeout=30.0)
     except sqlite3.Error as exc:
         raise RecoveryBundleError(f"cannot open SQLite source for backup: {source}: {exc}") from exc
-    target_conn = sqlite3.connect(str(destination), timeout=30.0)
+    target_conn: sqlite3.Connection | None = None
     try:
+        target_conn = sqlite3.connect(str(destination), timeout=30.0)
         source_conn.backup(target_conn, pages=1000, sleep=0.05)
         target_conn.commit()
         integrity = str(target_conn.execute("PRAGMA integrity_check").fetchone()[0])
@@ -71,7 +80,8 @@ def sqlite_online_backup(source: Path, destination: Path) -> dict[str, Any]:
         raise RecoveryBundleError(f"SQLite online backup failed for {source}: {exc}") from exc
     finally:
         source_conn.close()
-        target_conn.close()
+        if target_conn is not None:
+            target_conn.close()
     return {"source": str(source), "destination": str(destination), "sha256": sha256_file(destination), "table_counts": table_counts}
 
 
@@ -101,6 +111,7 @@ def _read_only_connection(path: Path) -> sqlite3.Connection:
         f"file:{path.resolve().as_posix()}?mode=ro",
         uri=True,
         timeout=30.0,
+        factory=_ClosingConnection,
     )
 
 
@@ -375,9 +386,11 @@ def create_recovery_bundle(
             "vector": "rebuild from restored Vault and eligible-set policy digest",
         },
     }
+    from tools._atomic_io import _atomic_write_to
+
     manifest_path = bundle_root / "bundle-manifest.json"
     manifest["files"] = _bundle_files(bundle_root, excluded=(manifest_path,))
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _atomic_write_to(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     return {"status": "PASS", "bundle_root": str(bundle_root), "manifest": str(manifest_path), "manifest_sha256": sha256_file(manifest_path), "vault_snapshot_sha256": snapshot_sha}
 
 
@@ -451,5 +464,7 @@ def restore_recovery_bundle(*, bundle_root: str | Path, restore_root: str | Path
         "registry_digest": str((manifest.get("contract") or {}).get("registry_digest") or ""),
         "policy_digest": str((manifest.get("contract") or {}).get("policy_digest") or ""),
     }
-    (destination / "restore-report.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    from tools._atomic_io import _atomic_write_to
+
+    _atomic_write_to(destination / "restore-report.json", json.dumps(result, indent=2, ensure_ascii=False) + "\n")
     return result

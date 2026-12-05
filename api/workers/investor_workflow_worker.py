@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import uuid
 from typing import Any, Dict, Optional
 
@@ -60,13 +61,13 @@ class InvestorWorkflowWorker:
                 pass
         log.info("InvestorWorkflowWorker stopped")
 
-    def process_one_batch(self, limit: int = 10) -> int:
-        """Synchronously processes up to `limit` pending leased operations."""
+    def process_one_batch(self, limit: int = 10, lease_seconds: int = 60) -> int:
+        """Synchronously processes up to `limit` pending leased operations with lease heartbeat renewal."""
         processed_count = 0
 
         for _ in range(limit):
             with self._uow_factory.open() as uow:
-                claim = uow.operations.claim_lease(worker_id=self._worker_id, lease_seconds=30)
+                claim = uow.operations.claim_lease(worker_id=self._worker_id, lease_seconds=lease_seconds)
                 if not claim:
                     break
 
@@ -76,24 +77,49 @@ class InvestorWorkflowWorker:
             payload = claim.get("payload", {})
             fence = claim["fencing_token"]
 
+            stop_heartbeat = threading.Event()
+
+            def _heartbeat_loop() -> None:
+                interval = max(5.0, lease_seconds / 2.0)
+                while not stop_heartbeat.wait(interval):
+                    try:
+                        with self._uow_factory.open() as hb_uow:
+                            renew_fn = getattr(hb_uow.operations, "renew_lease", None)
+                            if callable(renew_fn):
+                                renewed = renew_fn(op_id, fence, lease_seconds)
+                                if not renewed:
+                                    break
+                    except Exception as hb_exc:
+                        log.debug("Lease heartbeat skipped for op %s: %s", op_id, hb_exc)
+
+            hb_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+            hb_thread.start()
             try:
                 result = self._dispatch(task_type, resource_id, payload)
                 with self._uow_factory.open() as uow:
-                    uow.operations.complete_with_fence(op_id, fence, result)
-                processed_count += 1
-                log.info("Investor operation %s (%s) completed successfully", op_id, task_type)
+                    committed = uow.operations.complete_with_fence(op_id, fence, result)
+                if committed:
+                    processed_count += 1
+                    log.info("Investor operation %s (%s) completed successfully", op_id, task_type)
+                else:
+                    log.warning("Investor operation %s (%s) lost lease fence (%s); completion discarded", op_id, task_type, fence)
             except Exception as exc:
                 is_retryable = not isinstance(exc, InvestorEssenceError)
                 err_msg = str(exc)
                 log.warning("Investor operation %s (%s) failed: %s", op_id, task_type, err_msg)
                 with self._uow_factory.open() as uow:
-                    uow.operations.fail_with_fence(
+                    recorded = uow.operations.fail_with_fence(
                         operation_id=op_id,
                         fence=fence,
                         error_code=exc.__class__.__name__,
                         error_message=err_msg,
                         retryable=is_retryable,
                     )
+                if not recorded:
+                    log.warning("Investor operation %s (%s) lost lease fence (%s) while recording failure", op_id, task_type, fence)
+            finally:
+                stop_heartbeat.set()
+                hb_thread.join(timeout=1.0)
 
         return processed_count
 

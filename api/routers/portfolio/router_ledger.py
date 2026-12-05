@@ -27,26 +27,8 @@ def get_actual_transactions(
     with handle_portfolio_exceptions("Transactions lock timeout"):
         rows = service.get_structured_trades_log(portfolio_id=portfolio_id, symbol=symbol)
         tx_items = [TransactionItemDTO.model_validate(r) for r in rows]
-
-        total_buy_count = sum(1 for t in tx_items if t.action == "BUY")
-        total_sell_count = sum(1 for t in tx_items if t.action == "SELL")
-        total_buy_thb = sum(t.cost_thb for t in tx_items if t.action == "BUY")
-        total_sell_thb = sum(
-            (t.cost_thb + (t.realized_pnl_thb or 0.0))
-            for t in tx_items
-            if t.action == "SELL"
-        )
-        total_realized_pnl_thb = sum(
-            t.realized_pnl_thb for t in tx_items if t.realized_pnl_thb is not None
-        )
-
-        summary = TransactionSummaryDTO(
-            total_buy_count=total_buy_count,
-            total_sell_count=total_sell_count,
-            total_buy_thb=total_buy_thb,
-            total_sell_thb=total_sell_thb,
-            total_realized_pnl_thb=total_realized_pnl_thb,
-        )
+        summary_data = service.compute_transactions_summary(rows)
+        summary = TransactionSummaryDTO.model_validate(summary_data)
         return TransactionListResponseDTO(
             portfolio_id=portfolio_id,
             transactions=tx_items,

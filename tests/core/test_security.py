@@ -68,3 +68,62 @@ class TestAnonymize:
         out_phone, found_phone = anonymize_pii(text_phone)
         assert "[REDACTED_PHONE]" in out_phone
         assert found_phone is True
+
+
+class TestEgressSecurityHardening:
+    def test_redacts_discord_webhook_url(self):
+        from core.security import redact_for_egress
+
+        raw = "Failed POST https://discord.com/api/webhooks/123456789/AbCdEfGhIjKlMnOpQrStUvWxYz"
+        cleaned, found = redact_for_egress(raw)
+        assert found is True
+        assert "123456789" not in cleaned
+        assert "[REDACTED_DISCORD_WEBHOOK]" in cleaned
+
+    def test_redacts_structured_dict_and_list_values(self):
+        from core.security import redact_structured_for_egress
+
+        payload = {
+            "email": "user@example.com",
+            "nested": [{"token": "Bearer supersecrettoken123456", "count": 42}],
+        }
+        cleaned = redact_structured_for_egress(payload)
+        assert cleaned["email"] == "[REDACTED_EMAIL]"
+        assert cleaned["nested"][0]["token"] == "Bearer [REDACTED_TOKEN]"
+        assert cleaned["nested"][0]["count"] == 42
+
+    def test_sanitizes_untrusted_email_html(self):
+        from core.security import sanitize_untrusted_html
+
+        raw = '<div onclick="alert(1)"><script>steal()</script><a href="javascript:alert(2)">Click</a><p>OK</p></div>'
+        cleaned = sanitize_untrusted_html(raw)
+        assert "<script>" not in cleaned.lower()
+        assert "onclick" not in cleaned.lower()
+        assert "javascript:" not in cleaned.lower()
+        assert "<p>OK</p>" in cleaned
+
+    def test_validates_email_identifier(self):
+        import pytest
+        from core.security import validate_email_identifier
+
+        assert validate_email_identifier("12345_att-1", "message_id") == "12345_att-1"
+        for bad in ["123\r\nNOOP", "../etc/passwd", "id with space", 'bad"quote']:
+            with pytest.raises(ValueError):
+                validate_email_identifier(bad, "message_id")
+
+    def test_logger_redaction_filter_scrubs_secrets(self):
+        import logging
+        from core.logger import _EgressRedactionFilter
+
+        rec = logging.LogRecord(
+            name="test",
+            level=logging.WARNING,
+            pathname=__file__,
+            lineno=1,
+            msg="Key leaked: %s",
+            args=("AIzaSyDummySecretKey1234567890ABCDEF",),
+            exc_info=None,
+        )
+        assert _EgressRedactionFilter().filter(rec) is True
+        assert "AIzaSy" not in rec.getMessage()
+        assert "[REDACTED_API_KEY]" in rec.getMessage()

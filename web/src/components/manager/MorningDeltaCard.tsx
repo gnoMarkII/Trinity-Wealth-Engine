@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { MorningReviewPacketDTO } from '../../api/types'
+import { getErrorMessage } from '../../utils/errorUtils'
 import { CloseIcon } from '../ui/AppIcons'
 import { InPlaceDialog } from '../ui/Modal'
 
@@ -62,10 +63,10 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
         setLoadedPacket(data)
         setPacketPortfolioId(targetPortfolio)
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (requestGenerationRef.current === generation && currentPortfolioRef.current === targetPortfolio) {
         console.error('Failed to load morning delta briefing:', err)
-        setError(err?.message || 'Failed to load morning delta briefing')
+        setError(getErrorMessage(err, 'Failed to load morning delta briefing'))
       }
     } finally {
       if (requestGenerationRef.current === generation && currentPortfolioRef.current === targetPortfolio) {
@@ -161,9 +162,9 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
       if (currentPortfolioRef.current === targetPortfolio && requestGenerationRef.current === refreshGeneration) {
         onSignOffSuccess?.()
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (currentPortfolioRef.current === targetPortfolio && signoffActionGenerationRef.current === actionGeneration) {
-        alert('Sign-off failed: ' + (err?.message || 'Unknown error'))
+        alert('Sign-off failed: ' + getErrorMessage(err, 'Unknown error'))
       }
     } finally {
       if (currentPortfolioRef.current === targetPortfolio && signoffActionGenerationRef.current === actionGeneration) {
@@ -193,9 +194,9 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
       setIsSavingAssessment(false)
       const refresh = loadPacket(targetPortfolio)
       await refresh
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (currentPortfolioRef.current === targetPortfolio && assessmentActionGenerationRef.current === actionGeneration) {
-        alert('Failed to save assessment: ' + (err?.message || 'Unknown error'))
+        alert('Failed to save assessment: ' + getErrorMessage(err, 'Unknown error'))
       }
     } finally {
       if (currentPortfolioRef.current === targetPortfolio && assessmentActionGenerationRef.current === actionGeneration) {
@@ -688,16 +689,16 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
               return (
                 <div className="space-y-1.5">
                   {criticalExceptions.map((exc) => {
-                    const isCatalyst = Boolean(exc.catalyst_id || (exc as any).classification)
+                    const isCatalyst = Boolean(exc.catalyst_id || exc.classification)
                     if (isCatalyst) {
-                      const classification = (exc as any).classification || exc.exception_type
-                      const entityId = (exc as any).entity_id || exc.ticker
+                      const classification = exc.classification || exc.exception_type
+                      const entityId = exc.entity_id || exc.ticker
                       const observedFact =
-                        (exc as any).observed_fact || exc.metric_name || 'Catalyst change detected'
-                      const priorDate = (exc as any).prior_date
-                      const newDate = (exc as any).new_date
-                      const humanAssessment = (exc as any).human_assessment
-                      const status = (exc as any).status || 'REVIEW_REQUIRED'
+                        exc.observed_fact || exc.metric_name || 'Catalyst change detected'
+                      const priorDate = exc.prior_date
+                      const newDate = exc.new_date
+                      const humanAssessment = exc.human_assessment
+                      const status = exc.status || 'REVIEW_REQUIRED'
 
                       return (
                         <div
@@ -867,7 +868,7 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
                     e.exception_type !== 'FALSIFIER_BREACHED' &&
                     e.exception_type !== 'NOT_EVALUABLE'
                 )
-                .map((e) => String(e.ticker ?? (e as any).entity_id ?? '').toUpperCase())
+                .map((e) => String(e.ticker ?? e.entity_id ?? '').toUpperCase())
             )
             const visibleTheses = showAllMonitoredTheses
               ? monitoredTheses
@@ -1145,6 +1146,7 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
                     return (
                       <label
                         key={sample.sample_id}
+                        aria-label={`Verify sample ${sample.symbol}: ${sample.headline}`}
                         data-testid={`sample-item-${sample.sample_id}`}
                         className={`flex items-start gap-2 rounded-lg border p-2 text-xs cursor-pointer transition-colors ${
                           isChecked
@@ -1194,8 +1196,9 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
             )}
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Optional Notes / Rationale</label>
+              <label htmlFor="pm-signoff-notes" className="text-xs font-bold text-slate-700">Optional Notes / Rationale</label>
               <textarea
+                id="pm-signoff-notes"
                 value={signOffNotes}
                 onChange={(e) => setSignOffNotes(e.target.value)}
                 placeholder="e.g. Acknowledged NVDA margin drift; maintain overweight stance."

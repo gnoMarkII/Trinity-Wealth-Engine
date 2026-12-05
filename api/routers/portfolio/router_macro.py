@@ -4,6 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from datetime import datetime, timezone
 
 from api.auth import require_session
+from core.logger import get_logger
+
+logger = get_logger(__name__)
 
 from api.dependencies import (
     get_digest_service,
@@ -12,6 +15,7 @@ from api.dependencies import (
     get_portfolio_calendar_service,
     get_sector_rotation_service,
     get_macro_vintage_service,
+    get_thai_hard_data_service,
 )
 from api.error_mapping import handle_domain_exceptions as handle_portfolio_exceptions
 from api.schemas import (
@@ -35,11 +39,14 @@ from api.schemas import (
     NewsFunnelPendingItemDTO,
     PortfolioCalendarDTO,
     PortfolioDTO,
+    ThaiHardDataRecordRequestDTO,
+    ThaiHardDataSnapshotDTO,
     macro_dashboard_dto_from_raw,
     portfolio_dto_from_raw,
 )
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
 from application.macro.sector_rotation_service import SectorRotationApplicationService
+from application.macro.thai_hard_data_service import ThaiHardDataApplicationService
 from application.macro.vintage_service import MacroVintageApplicationService
 from api.schemas.sector_rotation import (
     SectorRotationHistoryDTO,
@@ -83,11 +90,13 @@ def refresh_sector_rotation(
 
 @router.get("/api/macro/sector-rotation/history", response_model=SectorRotationHistoryDTO)
 def get_sector_rotation_history(
-    snapshot_id: str = Query(..., min_length=1, max_length=96),
+    snapshot_id: str = Query(..., min_length=1, max_length=96, pattern=r"^[A-Za-z0-9_.\-]+$"),
     timeframe: str = Query("weekly", pattern="^(daily|weekly)$"),
     range_name: str = Query("1y", alias="range", pattern="^(3m|6m|1y|2y)$"),
     service: SectorRotationApplicationService = Depends(get_sector_rotation_service),
 ) -> SectorRotationHistoryDTO:
+    if ".." in snapshot_id or snapshot_id.startswith("."):
+        raise HTTPException(status_code=422, detail="Invalid snapshot_id")
     try:
         payload = service.history(snapshot_id, timeframe=timeframe, range_name=range_name)
     except ValueError as exc:
@@ -106,6 +115,8 @@ def get_sector_rotation_snapshot(
     tail: int = Query(12, ge=1, le=60),
     service: SectorRotationApplicationService = Depends(get_sector_rotation_service),
 ) -> SectorRotationResponseDTO:
+    if not snapshot_id or ".." in snapshot_id or "/" in snapshot_id or "\\" in snapshot_id or snapshot_id.startswith("."):
+        raise HTTPException(status_code=422, detail="Invalid snapshot_id")
     try:
         snapshot = service.get_snapshot(snapshot_id)
     except RuntimeError as exc:
@@ -222,7 +233,8 @@ def export_macro_to_notebooklm(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to prepare macro export: {exc}") from exc
+        logger.exception("Failed to prepare macro NotebookLM export: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to prepare macro export due to an internal error.") from exc
     return MacroNotebookLMExportResponseDTO(
         export_id=record.export_id,
         job_id=record.job_id,
@@ -279,7 +291,8 @@ def retry_macro_notebooklm_export(
             detail={"code": "macro_export_not_found", "message": str(exc)},
         ) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to retry macro export: {exc}") from exc
+        logger.exception("Failed to retry macro NotebookLM export %s: %s", export_id, exc)
+        raise HTTPException(status_code=500, detail="Failed to retry macro export due to an internal error.") from exc
     return MacroNotebookLMExportResponseDTO(
         export_id=record.export_id,
         job_id=record.job_id,
@@ -308,7 +321,8 @@ def get_digest_candidates(
         data = service.get_candidates(days=days, force_refresh=force_refresh, max_news_age_hours=max_news_age_hours)
         return DigestCandidatesResponseDTO.model_validate(data)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch candidates: {exc}") from exc
+        logger.exception("Failed to fetch digest candidates: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to fetch candidates due to an internal error.") from exc
 
 
 @router.get(
@@ -324,7 +338,8 @@ def get_daily_digest(
         data = service.get_daily_digest(target_date=date)
         return DailyDigestResponseDTO.model_validate(data)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to load daily digest: {exc}") from exc
+        logger.exception("Failed to load daily digest for date=%s: %s", date, exc)
+        raise HTTPException(status_code=500, detail="Failed to load daily digest due to an internal error.") from exc
 
 
 @router.post(
@@ -345,7 +360,8 @@ def synthesize_daily_digest(
         )
         return DailyDigestResponseDTO.model_validate(data)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to synthesize daily digest: {exc}") from exc
+        logger.exception("Failed to synthesize daily digest: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to synthesize daily digest due to an internal error.") from exc
 
 
 @router.get(
@@ -361,7 +377,8 @@ def get_weekly_digest(
         data = service.get_weekly_digest(target_date=date)
         return WeeklyDigestResponseDTO.model_validate(data)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to load weekly digest: {exc}") from exc
+        logger.exception("Failed to load weekly digest for date=%s: %s", date, exc)
+        raise HTTPException(status_code=500, detail="Failed to load weekly digest due to an internal error.") from exc
 
 
 @router.post(
@@ -383,7 +400,8 @@ def synthesize_weekly_digest(
         )
         return WeeklyDigestResponseDTO.model_validate(data)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to synthesize weekly digest: {exc}") from exc
+        logger.exception("Failed to synthesize weekly digest: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to synthesize weekly digest due to an internal error.") from exc
 
 
 @router.post(
@@ -402,7 +420,8 @@ def update_digest_read_state(
         )
         return DigestReadStateResponseDTO.model_validate(data)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to update read state: {exc}") from exc
+        logger.exception("Failed to update digest read state: %s", exc)
+        raise HTTPException(status_code=500, detail="Failed to update read state due to an internal error.") from exc
 
 
 @router.get(
@@ -440,3 +459,67 @@ def get_macro_vintage_walk_endpoint(
         total_series_count=len(rows),
         status="REVIEW_REQUIRED",
     )
+
+
+# ---------------------------------------------------------------------------
+# Keyless Thailand Hard Data Sync & Official Release Updater
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/api/macro/thailand/hard-data",
+    response_model=ThaiHardDataSnapshotDTO,
+    summary="Get Thailand macroeconomic hard data status & verified values",
+)
+def get_thai_hard_data(
+    service: ThaiHardDataApplicationService = Depends(get_thai_hard_data_service),
+) -> ThaiHardDataSnapshotDTO:
+    return ThaiHardDataSnapshotDTO.model_validate(service.get_snapshot())
+
+
+@router.post(
+    "/api/macro/thailand/hard-data/sync",
+    response_model=ThaiHardDataSnapshotDTO,
+    summary="Sync keyless official Thailand hard data (BIS CPI, Policy Rate, MOF Debt, ThaiBMA)",
+)
+def sync_thai_hard_data_keyless(
+    service: ThaiHardDataApplicationService = Depends(get_thai_hard_data_service),
+) -> ThaiHardDataSnapshotDTO:
+    try:
+        return ThaiHardDataSnapshotDTO.model_validate(service.sync_keyless())
+    except Exception as exc:
+        logger.exception("Failed to sync keyless Thailand hard data: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to synchronize Thailand hard data due to an internal error.",
+        ) from exc
+
+
+@router.post(
+    "/api/macro/thailand/hard-data/record",
+    response_model=ThaiHardDataSnapshotDTO,
+    summary="Record a verified official Thailand release (NESDC GDP / MOC Core CPI / CSV)",
+)
+def record_thai_hard_data_release(
+    payload: ThaiHardDataRecordRequestDTO,
+    service: ThaiHardDataApplicationService = Depends(get_thai_hard_data_service),
+) -> ThaiHardDataSnapshotDTO:
+    try:
+        data = service.record_official_release(
+            series_id=payload.series_id,
+            value=payload.value,
+            prev=payload.prev,
+            period=payload.period,
+            observed_at=payload.observed_at,
+            published_at=payload.published_at,
+            source_authority=payload.source_authority,
+            csv_text=payload.csv_text,
+        )
+        return ThaiHardDataSnapshotDTO.model_validate(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to record Thailand hard data release: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save Thailand official release due to an internal error.",
+        ) from exc

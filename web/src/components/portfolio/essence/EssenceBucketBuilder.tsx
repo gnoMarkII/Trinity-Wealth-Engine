@@ -61,7 +61,7 @@ export default function EssenceBucketBuilder({
 
   const is100Percent = Math.abs(totalPercent - 100) < 0.05
 
-  const navThb = parseFloat(draft.portfolio_checkpoint?.nav_thb || '0')
+  const navThb = parseFloat(String(draft.portfolio_checkpoint?.nav_thb ?? '0'))
 
   const handleUpdateBucket = (
     index: number,

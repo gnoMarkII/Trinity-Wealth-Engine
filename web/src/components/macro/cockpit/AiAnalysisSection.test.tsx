@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { AiAnalysisSection } from './AiAnalysisSection'
 import type { MacroDashboardDTO } from '../../../api/types'
 
@@ -100,7 +100,10 @@ describe('AiAnalysisSection', () => {
     ],
     key_assumptions: ['Fed เริ่มลดดอกเบี้ยแบบค่อยเป็นค่อยไป'],
     warnings: [],
-    dashboard_indicators: [],
+    dashboard_indicators: [
+      { indicator_id: 'cpi', label: 'US CPI (YoY)', display_value: '2.60%', observed_at: '2026-09-30', series_key: 'CPIAUCSL' },
+      { indicator_id: 'vix', label: 'VIX Fear Index', display_value: '17.2', observed_at: '2026-10-02', series_key: '^VIX' },
+    ],
     report_references: [
       {
         reference_id: 'ref-1',
@@ -119,83 +122,102 @@ describe('AiAnalysisSection', () => {
     source_files: [],
   } as unknown as MacroDashboardDTO
 
-  it('renders in-depth AI regime, 5D evidence, and all asset allocations including Thai', () => {
-    render(<AiAnalysisSection aiData={mockAiData} />)
+  it('renders Easy Mode cleanly with MacroVitalsStrip, unified Asset Stance, stance-synced explainers, and Local Expand accordions', async () => {
+    const onCompare = vi.fn()
+    render(<AiAnalysisSection aiData={mockAiData} viewMode="easy" onComparePortfolio={onCompare} />)
 
-    // Header
-    expect(screen.getByText(/บทวิเคราะห์สภาวะเศรษฐกิจและการจัดสรรสินทรัพย์เชิงลึก/)).toBeInTheDocument()
+    // Macro Vitals Strip + Unified Asset Stance Header
+    expect(screen.getByText(/ตัวเลขหัวใจเศรษฐกิจ \(Macro Vitals\)/)).toBeInTheDocument()
+    expect(screen.getByText(/คำแนะนำจัดสรรสัดส่วนสินทรัพย์/)).toBeInTheDocument()
 
-    // 5D Evidence
-    expect(screen.getByText('Growth')).toBeInTheDocument()
+    // Action Bridge CTA
+    await userEvent.click(screen.getByRole('button', { name: /เทียบสัดส่วนนี้กับพอร์ตของฉัน/i }))
+    expect(onCompare).toHaveBeenCalledTimes(1)
+
+    // Unified Asset Allocations (rendered ONCE — no duplicate Thai/FX cards)
+    expect(screen.getAllByText('US Equities (S&P 500)')).toHaveLength(1)
+    expect(screen.getAllByText('Thai Equities (SET)')).toHaveLength(1)
+    expect(screen.getAllByText('USD/THB (FX)')).toHaveLength(1)
+
+    // Dynamic Stance-Synced Explainer: US Equities is Overweight -> positive subtitle, NEVER contradictory warning!
+    expect(screen.getByText(/สภาพแวดล้อมเอื้อต่อหุ้นสหรัฐฯ/)).toBeInTheDocument()
+    expect(screen.queryByText(/ระมัดระวัง\/ลดน้ำหนักหุ้นสหรัฐฯ/)).not.toBeInTheDocument()
+
+    // Deep Evidence & Pro Strategy are collapsed by default in Easy Mode
+    expect(screen.queryByText('Expanding Moderately')).not.toBeInTheDocument()
+    expect(screen.queryByText('Geopolitical Supply Shock')).not.toBeInTheDocument()
+
+    // Clicking Local Expand opens ONLY that section
+    await userEvent.click(screen.getByRole('button', { name: /เหตุผลประกอบเชิงลึก/i }))
     expect(screen.getByText('Expanding Moderately')).toBeInTheDocument()
-    expect(screen.getByText(/GDPNow คาดการณ์โต 2.8%/)).toBeInTheDocument()
+    expect(screen.getByText(/GDPNow คาดการณ์โต 2\.8%/)).toBeInTheDocument()
+    expect(screen.queryByText('Geopolitical Supply Shock')).not.toBeInTheDocument()
 
-    // Asset Allocations (both US and Thai included)
-    expect(screen.getByText('US Equities (S&P 500)')).toBeInTheDocument()
-    expect(screen.getByText('Long-Term Treasuries (TLT)')).toBeInTheDocument()
-    expect(screen.getAllByText('Thai Equities (SET)')[0]).toBeInTheDocument()
-    expect(screen.getAllByText('USD/THB (FX)')[0]).toBeInTheDocument()
-
-    // Pair Trades
-    expect(screen.getByText(/Energy \(XLE\)/)).toBeInTheDocument()
-    expect(screen.getByText(/Utilities \(XLU\)/)).toBeInTheDocument()
-
-    // Tail Risks
+    await userEvent.click(screen.getByRole('button', { name: /กลยุทธ์ขั้นสูง & ความเสี่ยงหางแถว/i }))
+    expect(screen.getAllByText(/Energy \(XLE\)/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Geopolitical Supply Shock')).toBeInTheDocument()
-    expect(screen.getByText(/Trigger:/)).toBeInTheDocument()
     expect(screen.getByText(/WTI > \$95/)).toBeInTheDocument()
   })
 
-  it('renders unified AI Sector Rotation, Thailand Market Stance, and Policy Divergence Note', () => {
-    render(<AiAnalysisSection aiData={mockAiData} />)
+  it('auto-opens 5D Evidence, AI Sector Rotation, Pair Trades, and Divergence Note in Pro Mode', () => {
+    render(<AiAnalysisSection aiData={mockAiData} viewMode="pro" />)
 
-    // AI Sector Rotation Panel
-    expect(screen.getByText(/มุมมองรายกลุ่มอุตสาหกรรม \(AI Sector Rotation Analysis\)/)).toBeInTheDocument()
+    // 5D Evidence & Sector AI Panel visible immediately in Pro Mode (with plain-Thai labels)
+    expect(screen.getByText(/การเติบโตเศรษฐกิจ/)).toBeInTheDocument()
+    expect(screen.getByText(/\(Growth\)/)).toBeInTheDocument()
     expect(screen.getByText(/กลุ่มพลังงาน \(XLE\) และการเงิน \(XLF\) นำตลาดในโหมด Reflation/)).toBeInTheDocument()
     expect(screen.getByText(/XLE: Leading/)).toBeInTheDocument()
 
-    // Thailand AI Market Stance & Strategy
-    expect(screen.getByText(/AI วิเคราะห์สภาวะตลาดทุนและค่าเงินบาท \(AI Thailand Market Stance\)/)).toBeInTheDocument()
-    expect(screen.getByText(/ตลาดหุ้นไทยอยู่ในโซนสะสมเชิงคุณค่า ขณะที่เงินบาทมีแรงกดดันจากส่วนต่างดอกเบี้ย/)).toBeInTheDocument()
-    expect(screen.getByText(/ธปท. เตรียมมาตรการช่วยลูกหนี้น้ำท่วม/)).toBeInTheDocument()
+    // Concise Thailand Summary + References
+    expect(screen.getByText(/บทสรุปมุมมองตลาดทุนไทย \(AI Thailand Summary\)/)).toBeInTheDocument()
+    expect(screen.getByText(/ตลาดหุ้นไทยอยู่ในโซนสะสมเชิงคุณค่า/)).toBeInTheDocument()
+    expect(screen.getByText(/ธปท\. เตรียมมาตรการช่วยลูกหนี้น้ำท่วม/)).toBeInTheDocument()
     expect(screen.getByText('ประชาชาติธุรกิจ')).toBeInTheDocument()
 
-    // Cross-Border Policy Divergence Note
-    expect(screen.getByText(/ความเชื่อมโยงข้ามพรมแดน \(Policy Divergence & Transmission\)/)).toBeInTheDocument()
-    expect(screen.getByText(/Fed มีแนวโน้มคงดอกเบี้ยระดับสูงนานกว่า ขณะที่ BoT เผชิญแรงกดดันเงินเฟ้อต่ำ/)).toBeInTheDocument()
+    // Divergence Note (renamed accurately to Quant vs Narrative Note)
+    expect(screen.getByText(/ความสอดคล้องของตัวเลขกับข่าวสาร \(Quant vs Narrative Note\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Fed มีแนวโน้มคงดอกเบี้ยระดับสูงนานกว่า/)).toBeInTheDocument()
+    // Plain-Thai helper for non-short investors on Pair Trades
+    expect(screen.getByText(/สำหรับคนไม่เล่น Short:/)).toBeInTheDocument()
   })
 
-  it('filters asset allocations when stance buttons are clicked', async () => {
-    render(<AiAnalysisSection aiData={mockAiData} />)
-
-    const overweightBtn = screen.getByRole('button', { name: 'Overweight' })
-    await userEvent.click(overweightBtn)
-
-    expect(screen.getByText('US Equities (S&P 500)')).toBeInTheDocument()
-    expect(screen.queryByText('Long-Term Treasuries (TLT)')).not.toBeInTheDocument()
-    // Thai Equities (SET) was Neutral, so it shouldn't be in the filtered list
-    // (though it may be in the Thailand AI card, in the asset allocation grid it was filtered)
-  })
-
-  it('renders policy and quant alignment synthesis gracefully when divergence_note is empty', () => {
-    const dataWithoutDivergenceNote: MacroDashboardDTO = {
+  it('adds plain-Thai Put Option explanation on Tail Risk scenarios', () => {
+    const dataWithPutOption = {
       ...mockAiData,
-      divergence_note: '',
-      quant_narrative_alignment: 'aligned',
-    }
+      risk_scenarios: [
+        {
+          tail_risk: 'เงินเฟ้อเร่งตัวเกินคาด',
+          mitigation_strategy: 'Put Option Protection',
+          trigger_to_activate: 'VIX Index > 25.0',
+        },
+      ],
+    } as unknown as MacroDashboardDTO
 
-    render(<AiAnalysisSection aiData={dataWithoutDivergenceNote} />)
-
-    expect(screen.getByText(/ความสอดคล้องของข้อมูลและนโยบาย \(Policy & Quant Alignment\):/)).toBeInTheDocument()
-    expect(screen.getByText(/ข้อมูลเชิงปริมาณและปัจจัยเชิงคุณภาพสอดคล้องไปในทิศทางเดียวกัน \(Aligned\)/)).toBeInTheDocument()
-    expect(screen.getAllByText(/\+275 bps/).length).toBeGreaterThanOrEqual(1)
+    render(<AiAnalysisSection aiData={dataWithPutOption} viewMode="pro" />)
+    expect(screen.getByText(/การซื้อ Put Option คือการซื้อ "ประกันขาลง" ให้พอร์ต/)).toBeInTheDocument()
+    expect(screen.getByText(/จุดเตือนเริ่มใช้แผน \(Trigger\):/)).toBeInTheDocument()
   })
 
-  it('synthesizes Thai market stance narrative dynamically when rationale is null', () => {
+  it('filters asset allocations by both Region and Stance', async () => {
+    render(<AiAnalysisSection aiData={mockAiData} viewMode="easy" />)
+
+    // Filter to Thailand & FX only
+    await userEvent.click(screen.getByRole('button', { name: 'ไทย & ค่าเงิน' }))
+    expect(screen.getByText('Thai Equities (SET)')).toBeInTheDocument()
+    expect(screen.getByText('USD/THB (FX)')).toBeInTheDocument()
+    expect(screen.queryByText('US Equities (S&P 500)')).not.toBeInTheDocument()
+
+    // Also filter to Overweight -> only USD/THB remains
+    await userEvent.click(screen.getByRole('button', { name: 'Overweight' }))
+    expect(screen.getByText('USD/THB (FX)')).toBeInTheDocument()
+    expect(screen.queryByText('Thai Equities (SET)')).not.toBeInTheDocument()
+  })
+
+  it('synthesizes Thai market stance narrative dynamically with dual bps/% when rationale is null', () => {
     const dataWithoutRationale: MacroDashboardDTO = {
       ...mockAiData,
       thailand_market_stance: {
-        investor_flow: { foreign_net_mb: -850.49, institution_net_mb: 1543.07 },
+        investor_flow: { foreign_net_mb: -850.5 },
         market_breadth: { advance_decline_ratio: 1.68, sentiment: 'bullish' },
         valuation: { pe_ratio: 15.64, dividend_yield: 4.05 },
         policy_spread_bps: 262.5,
@@ -203,14 +225,11 @@ describe('AiAnalysisSection', () => {
       },
     }
 
-    render(<AiAnalysisSection aiData={dataWithoutRationale} />)
+    render(<AiAnalysisSection aiData={dataWithoutRationale} viewMode="easy" />)
 
-    expect(screen.queryByText(/ยังไม่มีบทสรุป AI สำหรับตลาดทุนไทยในรอบนี้/)).not.toBeInTheDocument()
-    expect(screen.getByText(/💡 ทัศนะรวมสภาวะตลาดทุนไทย \(Macro Stance Narrative\):/)).toBeInTheDocument()
-    expect(screen.getByText(/SET Index ซื้อขายที่ระดับ P\/E 15.64 เท่า/)).toBeInTheDocument()
-    expect(screen.getByText(/Dividend Yield 4.05%/)).toBeInTheDocument()
-    expect(screen.getByText(/ต่างชาติขายสุทธิ -850.49 ล้านบาท/)).toBeInTheDocument()
-    expect(screen.getByText(/สถาบันในประเทศ ซื้อสุทธิ \+1,543.07 ล้านบาท/)).toBeInTheDocument()
-    expect(screen.getAllByText(/\+262.5 bps/).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/SET Index ซื้อขายที่ระดับ P\/E 15\.64 เท่า/)).toBeInTheDocument()
+    expect(screen.getByText(/ปันผล 4\.05%/)).toBeInTheDocument()
+    expect(screen.getByText(/ต่างชาติขายสุทธิ -850\.5 ลบ\./)).toBeInTheDocument()
+    expect(screen.getByText(/\+2\.625% \(\+262\.5 bps\)/)).toBeInTheDocument()
   })
 })

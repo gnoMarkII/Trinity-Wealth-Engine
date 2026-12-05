@@ -84,7 +84,7 @@ def _handle_error(exc: Exception) -> None:
     ):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.message)
     if isinstance(exc, (ValidationFailedError, AxisIncompleteError)):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=exc.message)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.message)
     if isinstance(exc, (WorkerUnavailableError, ProviderUnavailableError, KnowledgeUnavailableError)):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=exc.message)
     if isinstance(exc, InvestorEssenceError):
@@ -176,7 +176,7 @@ def record_answer(
         answer_kind = AnswerKind(request.answer_kind)
     except ValueError:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Invalid answer_kind: {request.answer_kind}",
         )
 
@@ -299,7 +299,7 @@ def review_claim(
                 fit = FitRating(request.fit_rating)
             except ValueError:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Invalid fit_rating: {request.fit_rating}",
                 )
             view = service.rate_claim(
@@ -310,7 +310,7 @@ def review_claim(
             )
         else:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Must provide one of 'fit_rating', 'edited_text', or 'is_excluded'",
             )
         return SummaryResponse.model_validate(view, from_attributes=True)

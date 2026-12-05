@@ -173,30 +173,32 @@ def generate_state_db_exports_manifest() -> Dict[str, Any]:
 
 
 def main():
+    from tools._atomic_io import _atomic_write_to
+
     print("Generating Phase 0 Golden Baseline Manifests...")
 
     # 1. PortfolioService Manifest
     ps_manifest = generate_portfolio_service_manifest()
     ps_file = FIXTURES_DIR / "manifest_portfolio_service.json"
-    ps_file.write_text(json.dumps(ps_manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    _atomic_write_to(ps_file, json.dumps(ps_manifest, indent=2, ensure_ascii=False))
     print(f"  [OK] PortfolioService Manifest: {len(ps_manifest['methods'])} methods -> {ps_file}")
 
     # 2. OpenAPI Schema Manifest
     openapi_manifest = generate_openapi_schema_manifest()
     openapi_file = FIXTURES_DIR / "manifest_openapi_schema.json"
-    openapi_file.write_text(json.dumps(openapi_manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    _atomic_write_to(openapi_file, json.dumps(openapi_manifest, indent=2, ensure_ascii=False))
     print(f"  [OK] OpenAPI Schema Manifest: {len(openapi_manifest['paths'])} paths -> {openapi_file}")
 
     # 3. LangChain Tools Manifest
     tools_manifest = generate_langchain_tools_manifest()
     tools_file = FIXTURES_DIR / "manifest_langchain_tools.json"
-    tools_file.write_text(json.dumps(tools_manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    _atomic_write_to(tools_file, json.dumps(tools_manifest, indent=2, ensure_ascii=False))
     print(f"  [OK] LangChain Tools Manifest: {len(tools_manifest['tools'])} tools -> {tools_file}")
 
     # 4. State DB Exports Manifest
     state_db_manifest = generate_state_db_exports_manifest()
     state_db_file = FIXTURES_DIR / "manifest_state_db_exports.json"
-    state_db_file.write_text(json.dumps(state_db_manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    _atomic_write_to(state_db_file, json.dumps(state_db_manifest, indent=2, ensure_ascii=False))
     print(f"  [OK] State DB Exports Manifest: {len(state_db_manifest['functions'])} functions -> {state_db_file}")
 
     print("\nAll baseline manifests successfully generated!")

@@ -1,4 +1,22 @@
 // Type ตรงตาม api/schemas.py — DTO layer เดียวที่ frontend ผูกด้วย ไม่ใช่ schemas/macro_schemas.py ภายใน
+import type { components } from './types.generated'
+
+export type FinancialStressResponseDTO = components['schemas']['FinancialStressResponse']
+export type MetalsCotResponseDTO = components['schemas']['MetalsCotResponse']
+export type GlobalPolicyRatesResponseDTO = components['schemas']['GlobalPolicyRatesResponse']
+export type NasdaqConsensusResponseDTO = components['schemas']['NasdaqConsensusResponse']
+export type ThaiYieldCurveResponseDTO = components['schemas']['ThaiYieldCurveResponse']
+export type ThaiPublicDebtResponseDTO = components['schemas']['ThaiPublicDebtResponse']
+export type ThaiHardDataRecordDTO = components['schemas']['ThaiHardDataRecordDTO']
+export type ThaiHardDataSnapshotDTO = components['schemas']['ThaiHardDataSnapshotDTO']
+export type ThaiHardDataRecordRequestDTO = components['schemas']['ThaiHardDataRecordRequestDTO']
+
+export interface HarnessTelemetryDTO {
+  total_events: number
+  resolved_rate: number
+  issue_counts: Record<string, number>
+  top_recurring_issues: [string, number][]
+}
 
 export interface WarningDTO {
   code: string | null
@@ -333,9 +351,25 @@ export interface MacroDashboardDTO {
     confidence?: number
     coverage?: number
     data_gaps?: string[]
-    market_stance?: any
+    market_stance?: Record<string, unknown> | null
   }>
-  observable_registry?: Record<string, any>
+  observable_registry?: Record<
+    string,
+    {
+      observable_id?: string
+      canonical_name?: string
+      region?: string
+      provider?: string
+      source_type?: string
+      status?: string
+      value?: string | number | null
+      unit?: string
+      observed_at?: string
+      stale_reason?: string | null
+      family?: string
+      [key: string]: unknown
+    }
+  >
   evaluated_sources?: string[]
 }
 
@@ -944,7 +978,7 @@ export interface EquitySentimentContextDTO {
   key_themes: string[]
   tail_risks: string[]
   sources_summary: string
-  report_references: any[]
+  report_references: Array<Record<string, unknown> | string>
 }
 
 export interface DCFScenarioDTO {
@@ -1049,7 +1083,7 @@ export interface DCFResultDTO {
   actionability_reason?: string | null
   invalidation_reasons?: string[]
   valuation_sanity_audit?: ValuationSanityAuditDTO | null
-  sensitivity_matrix?: SensitivityMatrixDTO | any[] | null
+  sensitivity_matrix?: SensitivityMatrixDTO | Array<Record<string, unknown>> | null
   sensitivity_summary?: SensitivitySummaryDTO | null
   discounting_convention?: 'mid_year' | 'end_year'
   synthetic_credit_rating?: string | null
@@ -1167,7 +1201,7 @@ export interface ReverseDCFResultDTO {
   market_implied_growth_pct?: number | null
   market_implied_margin_pct?: number | null
   solver_status?: 'converged' | 'bounded_extreme' | 'no_solution' | 'not_applicable'
-  fixed_parameters?: Record<string, any>
+  fixed_parameters?: Record<string, unknown>
   valuation_horizon_months?: number
   status?: string
   is_eligible?: boolean
@@ -1197,7 +1231,7 @@ export interface ReverseDCFResultDTO {
   alternative_upside_12m_pct?: number | null
   market_implied_roe_pct?: number | null
   valuation_sanity_audit?: ValuationSanityAuditDTO | null
-  sensitivity_matrix?: SensitivityMatrixDTO | any[] | null
+  sensitivity_matrix?: SensitivityMatrixDTO | Array<Record<string, unknown>> | null
   sensitivity_matrices?: SensitivityMatrixSetDTO | null
   sensitivity_summary?: SensitivitySummaryDTO | null
   discounting_convention?: 'mid_year' | 'end_year'
@@ -1347,26 +1381,73 @@ export interface QuantSignalsDTO {
   smart_money_flags?: SmartMoneyFlagsDTO | null
   evaluated_at: string
   data_quality_flags: string[]
-  piotroski_breakdown?: any
+  piotroski_breakdown?: {
+    f_score?: number | null
+    profitability_points?: number
+    leverage_liquidity_points?: number
+    operating_efficiency_points?: number
+    is_eligible?: boolean
+    exclusion_reason?: string | null
+    status?: string
+    [key: string]: unknown
+  } | null
   reverse_dcf_result?: ReverseDCFResultDTO | null
   tactical_setup?: TacticalSetupDTO | null
-  insider_conviction?: any
+  insider_conviction?: {
+    status: string
+    data_status: string
+    open_market_p_count_90d?: number
+    open_market_p_value_usd?: number
+    c_suite_p_count?: number
+    open_market_s_count_90d?: number
+    open_market_s_value_usd?: number
+    insider_buy_range_min?: number | null
+    insider_buy_range_max?: number | null
+    [key: string]: unknown
+  } | null
   deterministic_scorecard?: DeterministicScorecardDTO | null
-  thesis_falsifiers?: any
+  thesis_falsifiers?: Array<{
+    falsifier_id: string
+    metric_name: string
+    condition: string
+    threshold_value?: number | null
+    source_basis?: string
+    source_ref?: string | null
+    source_quote?: string | null
+    narrative_explanation: string
+    [key: string]: unknown
+  }> | null
   dcf_discrepancy_warning?: string | null
   atomic_market_snapshot?: AtomicMarketSnapshotDTO | null
+  current_price?: number | null
+  evidence_snapshot?: Record<string, unknown> | null
   metric_basis?: Record<string, string>
   gaap_operating_margin?: MarginMetricItemDTO | null
   non_gaap_operating_margin?: MarginMetricItemDTO | null
   historical_gaap_operating_margin?: MarginMetricItemDTO | null
   provider_ebit_margin?: MarginMetricItemDTO | null
   valuation_margin_source_used?: string
-  sector_kpis?: any | null
+  sector_kpis?: {
+    sector?: string
+    sector_name?: string
+    sector_health_score?: number | null
+    status?: string
+    kpis?: Array<{
+      name: string
+      value: number | null
+      unit?: string
+      benchmark?: string
+      benchmark_status?: string
+      definition?: string
+      period_basis?: string
+    }>
+    [key: string]: unknown
+  } | null
   net_buyback_yield_pct?: number | null
   net_shareholder_yield_pct?: number | null
-  dupont_breakdown?: Record<string, any> | null
-  sloan_accrual?: Record<string, any> | null
-  composite_score_waterfall?: Record<string, any> | null
+  dupont_breakdown?: Record<string, unknown> | null
+  sloan_accrual?: Record<string, unknown> | null
+  composite_score_waterfall?: Record<string, unknown> | null
 }
 
 export interface EquityDetailDTO extends EquitySummaryDTO {
@@ -2836,7 +2917,7 @@ export interface MacroNotebookLMExportStatusDTO {
   bundle_hash: string
   strategy_report_id?: string | null
   notebooks: MacroNotebookLMNotebookDTO[]
-  counts: Record<string, any>
+  counts: Record<string, unknown>
   source_results: MacroNotebookLMSourceResultDTO[]
   coverage: MacroNotebookLMCoverageDTO
   warnings: string[]
@@ -2914,7 +2995,7 @@ export interface EquityNotebookLMExportStatusDTO {
   snapshot_at: string
   bundle_hash: string
   notebooks: EquityNotebookLMNotebookDTO[]
-  counts: Record<string, any>
+  counts: Record<string, unknown>
   source_results: EquityNotebookLMSourceResultDTO[]
   coverage: EquityNotebookLMCoverageDTO
   warnings: string[]
@@ -3091,7 +3172,7 @@ export interface ValidationIssueDTO {
   severity: 'blocking' | 'warning' | 'info' | string
   field_path: string
   message: string
-  details?: Record<string, any>
+  details?: Record<string, unknown>
   // Backward compatibility aliases
   field?: string
   issue?: string
@@ -3117,7 +3198,7 @@ export interface FinancialContextDTO {
   monthly_investable_contribution?: string | null
   essential_monthly_expense?: string | null
   reserves_outside_portfolio?: string | null
-  facts?: Record<string, any>
+  facts?: Record<string, unknown>
   unknown_fields: string[]
   as_of: string
   source: string
@@ -3157,13 +3238,13 @@ export interface AllocationRowDTO {
 export interface AxisDraftDTO {
   draft_id: string
   portfolio_id: string
-  essence_ref: Record<string, any>
+  essence_ref: Record<string, unknown>
   context_ref: string
   basic_policy: string
   risk_limits: {
     mdd_percent?: string
     max_loss_per_trade_percent?: string
-    [key: string]: any
+    [key: string]: unknown
   }
   invest_targets: string[]
   exclude_targets: string[]
@@ -3184,7 +3265,7 @@ export interface AxisDraftDTO {
 
 export interface UpdateAxisDraftRequestDTO {
   basic_policy?: string
-  risk_limits?: Record<string, any>
+  risk_limits?: Record<string, unknown>
   invest_targets?: string[]
   exclude_targets?: string[]
   primary_methods?: string[]
@@ -3205,9 +3286,9 @@ export interface ConfirmAxisRequestDTO {
 export interface ConfirmedAxisDTO {
   artifact_id: string
   portfolio_id: string
-  essence_ref: Record<string, any>
+  essence_ref: Record<string, unknown>
   basic_policy: string
-  risk_limits: Record<string, any>
+  risk_limits: Record<string, unknown>
   invest_targets: string[]
   exclude_targets: string[]
   primary_methods: string[]
@@ -3258,10 +3339,13 @@ export interface BucketRemappingDTO {
 export interface BucketPlanDraftDTO {
   draft_id: string
   portfolio_id: string
-  essence_ref: Record<string, any>
-  axis_ref: Record<string, any>
+  essence_ref: Record<string, unknown>
+  axis_ref: Record<string, unknown>
   context_ref: string
-  portfolio_checkpoint: Record<string, any>
+  portfolio_checkpoint: {
+    nav_thb?: string | number | null
+    [key: string]: unknown
+  }
   purpose_buckets: PurposeBucketDTO[]
   allocation_basis: string
   mapping_weights: MappingWeightDTO[]
@@ -3295,14 +3379,14 @@ export interface AllocationPreviewDTO {
     old_bucket_id: string
     new_bucket_id: string
   }>
-  before_allocation: Record<string, any>
-  after_allocation: Record<string, any>
+  before_allocation: Record<string, unknown>
+  after_allocation: Record<string, unknown>
   issues: string[]
   payload_hash: string
   preview_id?: string
   draft_id?: string
   draft_revision?: number
-  source_refs?: Record<string, any>
+  source_refs?: Record<string, unknown>
 }
 
 export interface ApplyBucketPlanRequestDTO {
@@ -3539,7 +3623,14 @@ export interface PortfolioAdvisoryResponseDTO {
   holdings_advisory: HoldingAdvisoryDTO[]
   quarantined_holdings: QuarantinedHoldingDTO[]
   anomaly_warnings: DataAnomalyWarningDTO[]
-  macro_regime_summary?: Record<string, any> | null
+  macro_regime_summary?: {
+    sector_analysis?: {
+      leading_sectors?: string[]
+      lagging_sectors?: string[]
+      [key: string]: unknown
+    }
+    [key: string]: unknown
+  } | null
   cached_narrative?: PortfolioAdvisoryNarrativeDTO | null
   look_through_summary?: PortfolioLookThroughReportDTO | null
 }
@@ -3611,7 +3702,7 @@ export interface PortfolioOpportunitiesResponseDTO {
   candidates: CandidateEvaluationResultDTO[]
   warnings: string[]
   missing_requirements: string[]
-  snapshot_meta: Record<string, any>
+  snapshot_meta: Record<string, unknown>
 }
 
 // ---------------------------------------------------------------------------
@@ -3951,6 +4042,29 @@ export interface SkillManifestDTO {
   is_quarantined: boolean
   path: string
   created_at: string
+  use_count?: number
+  view_count?: number
+  patch_count?: number
+  last_activity_at?: string
+  state?: string
+  pinned?: boolean
+  scripts?: string[]
+  content_preview?: string
+}
+
+export interface MemoryFilePreviewDTO {
+  filename: string
+  char_count: number
+  char_limit: number
+  updated_at?: string
+  preview?: string
+}
+
+export interface AuditLogEntryDTO {
+  ts: string
+  event: string
+  summary: string
+  target?: string
 }
 
 export interface SandboxStateSnapshotDTO {
@@ -3959,6 +4073,9 @@ export interface SandboxStateSnapshotDTO {
   quarantined_skills: SkillManifestDTO[]
   scratch_files_count: number
   last_audit_entry?: string | null
+  memory_previews?: MemoryFilePreviewDTO[]
+  archived_skills?: SkillManifestDTO[]
+  recent_audit_entries?: AuditLogEntryDTO[]
 }
 
 export interface HermesSyncStatusDTO {
@@ -4089,6 +4206,13 @@ export interface MorningReviewPacketDTO {
     source_citation?: string
     human_action?: string
     status?: string
+    catalyst_id?: string
+    classification?: string
+    entity_id?: string
+    observed_fact?: string
+    prior_date?: string | null
+    new_date?: string | null
+    human_assessment?: string | null
     [key: string]: unknown
   }>
   pending_decisions: Array<{

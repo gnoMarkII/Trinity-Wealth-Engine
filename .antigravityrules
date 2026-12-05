@@ -76,12 +76,12 @@
 ```
 
 ### 3.1 กฎการแยก Layer (Layer Isolation Rules)
-1. **Domain Layer (`core/`, `domain/`):** เป็นศูนย์กลางของ Business Rules ห้าม Import ชั้นนอก (Infrastructure, Application, API, หรือ Adapters) เด็ดขาด
-2. **Application Layer (`application/`):** จัดการ Use Case Workflows, Ports (Interfaces), DTOs และ Saga Orchestrators **ห้าม Import Database Direct Query, SQLite Connection หรือ HTTP Frameworks ตรงๆ**
-3. **Driven Adapters (`tools/`, `infrastructure/`):** ทำหน้าที่ Implement Ports ที่ Application กำหนด (เช่น `ObsidianEarningsCallAdapter`, `SqliteEarningsCallWorkflowAdapter`)
-4. **Inbound Adapters (`api/routers/`):** ทำหน้าที่รับ HTTP Request, Validate ข้อมูล และส่งต่อให้ Application Service **ห้ามทำ Filesystem I/O ใน Router เด็ดขาด**
-5. **DAO Pattern (`api/db/repositories/`):** ห้าม DAO เรียก `.commit()` หรือ `.rollback()` เองภายในฟังก์ชัน การเปิด-ปิด Transaction ต้องถูกควบคุมในระดับ Service หรือ Unit of Work
-6. **Background Workers (`api/workers/`):** ต้องทำงานผ่าน Application Services และ Outbox Repositories เท่านั้น ห้ามเรียก State DB โดยตรง
+1. **Domain Layer (`core/`, `tools/**/domain/`):** เป็นศูนย์กลางของ Business Rules ห้าม Import ชั้นนอก (Infrastructure, Application, API, HTTP Clients, LLM Frameworks, หรือ Adapters) เด็ดขาด
+2. **Application Layer (`application/`, `tools/**/application/`):** จัดการ Use Case Workflows, Ports (Interfaces), DTOs และ Saga Orchestrators **ห้าม Import Database Direct Query, SQLite Connection, HTTP Frameworks หรือ Concrete Adapters (`*.adapters.*`) ตรงๆ**
+3. **Driven Adapters (`tools/`, `api/db/`):** ทำหน้าที่ Implement Ports ที่ Application กำหนด (เช่น `ObsidianEarningsCallAdapter`, `SqliteEarningsCallWorkflowAdapter`, `SubprocessGitSyncAdapter`)
+4. **Inbound Adapters (`api/routers/`):** ทำหน้าที่รับ HTTP Request, Validate ข้อมูลด้วย DTOs จาก `api/schemas/`, และส่งต่อให้ Application Service **ห้ามทำ Filesystem I/O หรือ DB Query ใน Router เด็ดขาด**
+5. **DAO Pattern (`api/db/repositories/`):** ห้าม DAO เรียก `.commit()` หรือ `.rollback()` เองภายในฟังก์ชัน การเปิด-ปิด Transaction ต้องถูกควบคุมในระดับ Service หรือ Unit of Work (`DbUnitOfWork`)
+6. **Background Workers (`api/workers/`, `api/jobs.py`, `api/notebooklm_worker.py`):** ต้องทำงานผ่าน Application Services และ Outbox/Repository Ports เท่านั้น ห้ามเรียก State DB โดยตรง
 
 ---
 
@@ -126,32 +126,35 @@
   3. **Allocation Layer:** Re-calculate สัดส่วน Asset Allocation % ใหม่ทั้งหมด
   4. **Commit:** จึงบันทึกผลลง Storage แบบ Atomic
 
-### 5.3 No In-Context Financial Math (ห้าม LLM คำนวณเลขในใจ)
-* **ห้ามให้ LLM คำนวณตัวเลขทางการเงินใน Prompt หรือ Context เด็ดขาด** (เช่น บวก ลบ กำไรขาดทุน คำนวณดอกเบี้ย สัดส่วนพอร์ต)
-* ตัวเลขทุกตัวต้องถูกคำนวณผ่าน **Deterministic Python Tools** เท่านั้น LLM มีหน้าที่เลือกว่าจะเรียก Tool ใดด้วย Argument อะไร
+### 5.3 No In-Context Financial Math & Strict Decimal Precision (ห้าม LLM คำนวณเลขในใจ)
+* **ห้ามให้ LLM คำนวณตัวเลขทางการเงินใน Prompt หรือ Context เด็ดขาด** (เช่น บวก ลบ กำไรขาดทุน คำนวณดอกเบี้ย สัดส่วนพอร์ต ส่วนต่าง P/E หรือ $R_{req}$)
+* ตัวเลขทางการเงินทั้งหมดในชั้น Domain / Application / Tools / Validators ต้องคำนวณแบบ Deterministic ด้วย `decimal.Decimal` (แปลงเป็น `float` เฉพาะขอบเขต JSON Wire DTO เท่านั้น)
 
-### 5.4 Single Source of Truth & Clean Cache
-* แหล่งความจริงเดียวของข้อมูลพอร์ตคือไฟล์ใน Obsidian Vault (`memories/`)
-* SQLite ทำหน้าที่เป็น Index และ Cache เสริมความเร็ว โดยต้องมีกลไก Invalidation หรือ Rebuild จาก Vault เสมอ
+### 5.4 Single Source of Truth & Storage Contract
+* **Transactional Portfolio State:** ดูแลแบบ Deterministic ผ่าน `PortfolioService` & `PortfolioAdvisoryService` บน SQLite Runtime (`data/vault_runtime/`) พร้อม Projection/Export สู่ Obsidian Vault ตาม `memories/.system/storage_contract.json`
+* **Institutional Knowledge Archive (`memories/`):** เก็บเฉพาะโน้ตความรู้ที่เผยแพร่แล้ว (`published`), รายงานวิเคราะห์, และ Derived Artifacts ที่ขึ้นทะเบียนใน `schemas/vault/registry.json` — ห้ามเขียนไฟล์ Operational Logs หรือฐานข้อมูล SQLite ลงใน `memories/` (Operational Agent Logs เก็บนอก Vault ที่ `logs/agent_logs/`)
 
 ### 5.5 PII Gateway & Secret Safety
-* ข้อมูล PII ต้องถูกแปลง/ปกปิดผ่าน `core/security.py` ก่อนส่งไปยัง External LLM เสมอ ห้าม Bypass
+* ข้อมูล PII และ Secrets (เช่น API Keys, เลขบัตรประชาชน, เลขบัญชีธนาคารไทย, อีเมล, เบอร์โทร) ต้องถูก Redact ผ่าน `core/security.py` (`redact_for_egress` / `sanitize_messages_for_llm`) ก่อนส่งไปยัง External LLM หรือเขียนลง Log เสมอ ห้าม Bypass
 * ห้าม Hardcode API Keys ลงในโค้ด ต้องโหลดผ่าน `.env` และ `os.getenv()` เสมอ
 
 ---
 
 ## 6. 🤖 มาตรฐาน Multi-Agent, Tools & Observability
 
-### 6.1 Agent Roles & Boundaries
-* **Supervisor / Manager:** ควบคุม Routing และ State Transition ตามผลลัพธ์ของ Tools ไม่คำนวณตัวเลขเอง
-* **Bookkeeper:** เอนทิตีเดียวที่ดูแล Structured State (พอร์ตการลงทุน, Ledger, Holdings)
-* **Archivist:** ดูแล Unstructured Content (สรุปบทวิเคราะห์, ข่าว, Earnings Calls, YouTube Transcripts)
-* **Macro Quant & Strategic Allocator:** คำนวณ Macro Metrics, Guardrails, และ Portfolio Asset Stance
+### 6.1 Single-Brain Manager & Specialist Roles
+* **Hermes AI Advisor (`manager_chat_service.py`):** Manager เพียงหนึ่งเดียวสำหรับโต้ตอบและให้คำปรึกษา (Single-Brain Architecture) พร้อม Sandbox คำนวณ `Decimal`
+* **Deterministic Research Swarm Dispatcher (`research_swarm_flow.py`):** ใช้ตัวคัดแยกงานแบบ Deterministic Python (`classify_research_tasks`) โดยไม่มี LLM Router ซ้ำซ้อน
+* **Deterministic Portfolio Accounting (`PortfolioService` & `PortfolioAdvisoryService`):** Legacy Bookkeeper Agent ถูกปลดระวางถาวรแล้ว การบัญชีและคำแนะนำพอร์ตทำงานแบบ Deterministic 100%
+* **Archivist:** ดูแล Unstructured Content (สรุปบทวิเคราะห์, ข่าว, Earnings Calls, YouTube Transcripts) ผ่าน `KnowledgeWriteBroker`
+* **Macro Quant, Economist, Equity Quant, Narrative & Synthesizers:** แยกชั้นคำนวณตัวเลข Deterministic (`Quant`) ออกจากชั้นสังเคราะห์คำบรรยาย (`Narrative` / `Synthesizer`)
 
-### 6.2 Tool Interface & Self-Correction Loop
-* **Native Tool Calling:** กำหนดคำอธิบาย วิธีใช้งาน และ Argument Constraints ใน **Google Style Docstrings** ของ `@tool` เพื่อให้โมเดลผูก Schema อัตโนมัติ (ห้ามยัดลง System Prompt)
-* **Tool Error Handling:** ฟังก์ชัน `@tool` (Interface Layer) **ห้ามปล่อย Exception ทะลุกลับหา LLM** ให้ Catch และ Return เป็น Error String (เช่น `"Error: ..."` หรือ `validation_error(...)`) เพื่อให้ LLM เกิด Self-Correction Loop ในการแก้ไข Argument
-* **Centralized Model Registry:** ห้าม Hardcode ชื่อโมเดล ให้ดึงผ่าน `core.model_registry` (เช่น `get_model_name("extractor")`)
+### 6.2 PromptHarness, Tool Harness & Self-Correction Loop
+* **PromptHarness:** โหลด System/Human Prompts ผ่าน `core.prompt_harness.get_harness()` จาก `prompts/skills/` และ `prompts/tools/` เสมอ (Thread-safe, Hot-reload, Mustache `{{var}}`) ห้าม Hardcode Prompt ยาวในไฟล์ Python
+* **Progressive Tool Disclosure & Runtime Harness:** ReAct Agents ต้องลงทะเบียนเครื่องมือผ่าน `ProgressiveToolRegistry`, ห่อเครื่องมือด้วย `wrap_tools_with_harness()`, และรันภายใต้ `runaway_guard_scope()`
+* **Native Tool Calling:** กำหนดคำอธิบาย วิธีใช้งาน `Args:` และ `Returns:` ใน **Google Style Docstrings** ของ `@tool` เพื่อให้โมเดลผูก Schema อัตโนมัติ
+* **Tool Error Handling:** ฟังก์ชัน `@tool` (Interface Layer) **ห้ามปล่อย Exception ทะลุกลับหา LLM** ให้ Catch และ Return เป็น Error String (เช่น `"Error: ..."` หรือ `validation_error(...)`) เพื่อให้ LLM เกิด Self-Correction Loop
+* **Centralized Model Registry:** ห้าม Hardcode ชื่อโมเดล ให้ดึงผ่าน `core.model_registry` (`get_model_name(...)` / `REGISTRY[...]`) เสมอ
 
 ### 6.3 Communication & Logging Standards
 * **Prefix Token Structure:** ข้อความ Log และ Agent Communication ต้องกวาดสายตาเข้าใจง่าย (Scannable) และ Parse สะดวก คั่นด้วย ` | `:
@@ -167,9 +170,10 @@
 1. **ห้ามสร้างไฟล์ขยะบน Root Directory:** ไฟล์เทสต์ ชั่วคราว หรือ Artifacts ต้องเก็บใน `tests/` หรือ `scratch/` เท่านั้น
 2. **Whitespace & Formatting Integrity:** ตรวจสอบให้ `git diff --check` ผ่านเสมอ ห้ามมี Trailing Whitespace หรือข้อผิดพลาดเรื่อง Line Ending
 3. **Green Test Gate:** ก่อนส่งมอบงานทุกครั้ง โค้ดต้องผ่านการทดสอบครบถ้วน:
-   - Architecture AST Rules: `pytest tests/architecture/test_dependency_rules.py`
-   - OpenAPI Contract: `pytest tests/api/test_openapi_contract.py`
-   - Frontend Typecheck & Tests: `npm --prefix web run typecheck` และ `npm --prefix web test`
+   - Architecture AST Rules: `.venv\Scripts\pytest tests/architecture/ -v`
+   - OpenAPI Contract: `.venv\Scripts\pytest tests/api/test_openapi_contract.py -v`
+   - Frontend OpenAPI Type Sync: `npm --prefix web run check:types`
+   - Frontend Lint, Typecheck & Tests: `npm --prefix web run lint`, `npm --prefix web run typecheck`, และ `npm --prefix web test -- --run`
 
 ---
 

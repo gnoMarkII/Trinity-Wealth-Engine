@@ -6,15 +6,27 @@ Failure-tolerant โดยตั้งใจ — ความล้มเหล�
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
 from core.logger import get_logger
+from core.security import redact_for_egress, redact_structured_for_egress
 
 logger = get_logger(__name__)
+
+_audio_compressor: Optional[Callable[..., Path]] = None
+_audio_compressor_lock = threading.Lock()
+
+
+def register_audio_compressor(compressor: Optional[Callable[..., Path]]) -> None:
+    """Register an audio compression adapter from outer tools/ layer (avoids core -> tools import)."""
+    global _audio_compressor
+    with _audio_compressor_lock:
+        _audio_compressor = compressor
 
 _MAX_EMBEDS_PER_MESSAGE = 10
 _REQUEST_TIMEOUT = 10
@@ -173,16 +185,56 @@ def _extract_section(markdown_content: str, header_text: str) -> str:
     return markdown_content[start:end].strip()
 
 
+def _sanitize_discord_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Apply PII & secret redaction to all outbound Discord payloads and text attachments."""
+    sanitized = dict(kwargs)
+    if "json" in sanitized and sanitized["json"] is not None:
+        sanitized["json"] = redact_structured_for_egress(sanitized["json"])
+    if isinstance(sanitized.get("data"), dict):
+        new_data = dict(sanitized["data"])
+        if isinstance(new_data.get("payload_json"), str):
+            try:
+                parsed = json.loads(new_data["payload_json"])
+                new_data["payload_json"] = json.dumps(
+                    redact_structured_for_egress(parsed), ensure_ascii=False
+                )
+            except Exception:
+                cleaned_str, _ = redact_for_egress(new_data["payload_json"])
+                new_data["payload_json"] = cleaned_str
+        sanitized["data"] = new_data
+    if isinstance(sanitized.get("files"), dict):
+        new_files = {}
+        for field_name, file_spec in sanitized["files"].items():
+            if (
+                isinstance(file_spec, tuple)
+                and len(file_spec) >= 3
+                and isinstance(file_spec[2], str)
+                and file_spec[2].lower().startswith("text/")
+            ):
+                fname, fbytes, mime = file_spec[0], file_spec[1], file_spec[2]
+                if isinstance(fbytes, (bytes, bytearray)):
+                    cleaned_text, _ = redact_for_egress(fbytes.decode("utf-8", errors="replace"))
+                    fbytes = cleaned_text.encode("utf-8")
+                elif isinstance(fbytes, str):
+                    fbytes, _ = redact_for_egress(fbytes)
+                new_files[field_name] = (fname, fbytes, mime) + file_spec[3:]
+            else:
+                new_files[field_name] = file_spec
+        sanitized["files"] = new_files
+    return sanitized
+
+
 def _post_with_retry(webhook_url: str, **kwargs: Any) -> bool:
     """ยิง requests.post ไป webhook_url — retry 1 ครั้งเมื่อเจอ 429/5xx หรือ network error
     ใช้ร่วมกันทั้งการส่งแบบ JSON body (embeds ล้วน) และ multipart/form-data (แนบไฟล์)
     คืน True เมื่อสำเร็จ (HTTP 2xx), False เมื่อล้มเหลว
     """
-    kwargs.setdefault("timeout", _REQUEST_TIMEOUT)
+    safe_kwargs = _sanitize_discord_kwargs(kwargs)
+    safe_kwargs.setdefault("timeout", _REQUEST_TIMEOUT)
     last_error: str | None = None
     for attempt in range(2):
         try:
-            resp = requests.post(webhook_url, **kwargs)
+            resp = requests.post(webhook_url, **safe_kwargs)
             if resp.status_code < 300:
                 return True
             if resp.status_code in _RETRY_HTTP_CODES and attempt == 0:
@@ -202,7 +254,8 @@ def _post_with_retry(webhook_url: str, **kwargs: Any) -> bool:
                 continue
             break
 
-    logger.warning("Discord webhook ส่งไม่สำเร็จ: %s", last_error)
+    safe_error, _ = redact_for_egress(last_error or "unknown error")
+    logger.warning("Discord webhook ส่งไม่สำเร็จ: %s", safe_error)
     return False
 
 
@@ -376,6 +429,7 @@ def send_notebooklm_audio_discord(
     title: str,
     summary: str = "",
     source_ref: str | None = None,
+    audio_compressor: Optional[Callable[..., Path]] = None,
 ) -> DiscordAudioDeliveryResult:
     """ส่งไฟล์เสียง NotebookLM Podcast ไปยัง Discord Webhook ในรูปแบบ Forum Post / Thread
 
@@ -396,12 +450,15 @@ def send_notebooklm_audio_discord(
 
     max_bytes = get_max_discord_audio_bytes()
 
-    # Ensure compressed if larger than target max bytes
-    try:
-        from tools.content.notebooklm.audio_utils import compress_audio_for_discord
-        p = compress_audio_for_discord(p, max_size_bytes=max_bytes)
-    except Exception as e:
-        logger.warning("Auto-compress before Discord upload skipped: %s", e)
+    # Ensure compressed if larger than target max bytes via injected/registered adapter
+    with _audio_compressor_lock:
+        registered_compressor = _audio_compressor
+    compressor = audio_compressor or registered_compressor
+    if compressor is not None:
+        try:
+            p = compressor(p, max_size_bytes=max_bytes)
+        except Exception as e:
+            logger.warning("Auto-compress before Discord upload skipped: %s", e)
 
     try:
         file_bytes = p.read_bytes()

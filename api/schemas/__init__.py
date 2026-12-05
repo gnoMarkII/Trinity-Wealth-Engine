@@ -9,3 +9,7 @@ from api.schemas.macro_notebooklm import *
 from api.schemas.equity_notebooklm import *
 from api.schemas.event_study import *
 from api.schemas.digest import *
+from api.schemas.agents import *
+from api.schemas.manager_chat import *
+from api.schemas.pm_review import *
+from api.schemas.thesis import *

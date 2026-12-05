@@ -11,7 +11,7 @@ export interface EquityGlossaryTerm {
   howToUse: string
 }
 
-export const EQUITY_GLOSSARY_TERMS: EquityGlossaryTerm[] = [
+const EQUITY_GLOSSARY_TERMS: EquityGlossaryTerm[] = [
   // 1. Valuation & Price
   {
     term: 'P/E Ratio (Price-to-Earnings)',

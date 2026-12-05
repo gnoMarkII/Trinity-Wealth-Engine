@@ -428,5 +428,90 @@ describe('Portfolio Page', () => {
     expect(screen.getByText('Trading Performance & Daily NAV Heatmap')).toBeInTheDocument()
     expect(screen.getByText('ตารางบันทึกประวัติ Snapshot (Table Data)')).toBeInTheDocument()
   })
+
+  it('waits for market price refresh to finish before refetching goals so goal NAV never zeroes or goes stale', async () => {
+    const initialState = {
+      last_updated: '2026-12-05T11:00:00',
+      base_currency: 'THB',
+      summary: {
+        total_value_thb: 600000,
+        total_cost_basis_thb: 600000,
+        total_unrealized_profit: 0,
+        total_realized_profit_ytd: 0,
+        passive_income_ytd: 0,
+      },
+      fx_rates: { USDTHB: 33.8 },
+      holdings: [],
+      allocation_targets: [],
+    }
+    const refreshedState = {
+      ...initialState,
+      last_updated: '2026-12-05T11:21:13',
+      summary: { ...initialState.summary, total_value_thb: 628245.67 },
+    }
+
+    let resolveRefresh!: (val: typeof refreshedState) => void
+    const refreshDeferred = new Promise<typeof refreshedState>((resolve) => {
+      resolveRefresh = resolve
+    })
+
+    vi.mocked(api.getActualPortfolioState).mockImplementation((refreshPrices) =>
+      refreshPrices ? (refreshDeferred as any) : Promise.resolve(initialState as any)
+    )
+    vi.mocked(api.getActualGoals)
+      .mockResolvedValueOnce({
+        n_goals: 1,
+        goals: [
+          {
+            name: 'พอร์ตลงทุนเอง',
+            target_amount_thb: 10000000,
+            goal_type: 'nav_target',
+            current_amount_thb: 600000,
+            progress_pct: 6.0,
+            deadline: '2036-12-31',
+            deadline_days_left: 3678,
+            notes: '',
+          },
+        ],
+        generated_at: '2026-12-05T11:00:00Z',
+      })
+      .mockResolvedValueOnce({
+        n_goals: 1,
+        goals: [
+          {
+            name: 'พอร์ตลงทุนเอง',
+            target_amount_thb: 10000000,
+            goal_type: 'nav_target',
+            current_amount_thb: 628245.67,
+            progress_pct: 6.28,
+            deadline: '2036-12-31',
+            deadline_days_left: 3678,
+            notes: '',
+          },
+        ],
+        generated_at: '2026-12-05T11:21:14Z',
+      })
+
+    render(
+      <MemoryRouter>
+        <Portfolio />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => expect(screen.getAllByText('฿600,000.00').length).toBeGreaterThanOrEqual(2))
+    expect(api.getActualGoals).toHaveBeenCalledTimes(1)
+
+    const refreshBtn = screen.getByRole('button', { name: /อัปเดตราคาตลาด & Snapshot วันนี้/i })
+    fireEvent.click(refreshBtn)
+
+    await waitFor(() => expect(api.getActualPortfolioState).toHaveBeenCalledWith(true, true, 'default'))
+    // Goals MUST NOT fire while refresh_prices=true is still running
+    expect(api.getActualGoals).toHaveBeenCalledTimes(1)
+
+    resolveRefresh(refreshedState)
+
+    await waitFor(() => expect(api.getActualGoals).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getAllByText('฿628,245.67').length).toBeGreaterThanOrEqual(2))
+  })
 })
 

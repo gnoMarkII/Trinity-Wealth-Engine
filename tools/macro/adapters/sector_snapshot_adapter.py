@@ -3,13 +3,31 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from filelock import FileLock
 from schemas.sector_rotation_schemas import SectorRotationSnapshot
+
+_SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,96}$")
+
+
+def _validate_snapshot_id(snapshot_id: str) -> str:
+    clean = str(snapshot_id or "").strip()
+    if (
+        not clean
+        or clean.startswith(".")
+        or ".." in clean
+        or "/" in clean
+        or "\\" in clean
+        or not _SNAPSHOT_ID_RE.match(clean)
+    ):
+        raise ValueError(f"Invalid snapshot_id: {snapshot_id!r}")
+    return clean
 
 
 def utc_now() -> str:
@@ -28,6 +46,11 @@ class SectorSnapshotStore:
     @property
     def refresh_lock_path(self) -> Path:
         return self._refresh_lock
+
+    @contextmanager
+    def refresh_lock(self, timeout: float = 60.0) -> Iterator[None]:
+        with FileLock(str(self._refresh_lock), timeout=timeout):
+            yield
 
     def read_state(self) -> dict[str, Any]:
         with FileLock(str(self._state_lock), timeout=10):
@@ -50,12 +73,23 @@ class SectorSnapshotStore:
             return state
 
     def save(self, snapshot: SectorRotationSnapshot, evidence_ref: dict[str, Any]) -> None:
-        path = self.root / "snapshots" / f"{snapshot.snapshot_id}.json"
+        safe_id = _validate_snapshot_id(snapshot.snapshot_id)
+        snapshots_dir = (self.root / "snapshots").resolve()
+        path = (snapshots_dir / f"{safe_id}.json").resolve()
+        if not path.is_relative_to(snapshots_dir):
+            raise ValueError(f"Path traversal blocked for snapshot_id: {snapshot.snapshot_id!r}")
         self._atomic_json(path, {"snapshot": snapshot.model_dump(mode="json"), "evidence_ref": evidence_ref})
-        self.update_state(latest_snapshot_id=snapshot.snapshot_id, latest_as_of=snapshot.as_of_date)
+        self.update_state(latest_snapshot_id=safe_id, latest_as_of=snapshot.as_of_date)
 
     def load(self, snapshot_id: str) -> Optional[tuple[SectorRotationSnapshot, dict[str, Any]]]:
-        path = self.root / "snapshots" / f"{snapshot_id}.json"
+        try:
+            safe_id = _validate_snapshot_id(snapshot_id)
+        except ValueError:
+            return None
+        snapshots_dir = (self.root / "snapshots").resolve()
+        path = (snapshots_dir / f"{safe_id}.json").resolve()
+        if not path.is_relative_to(snapshots_dir):
+            return None
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
             return SectorRotationSnapshot.model_validate(value["snapshot"]), value.get("evidence_ref", {})

@@ -7,7 +7,6 @@ from core.news_digest.models import (
     FreshnessTier,
     PortfolioHoldingContext,
     PreLLMNewsCandidate,
-    PreLLMYouTubeCandidate,
 )
 
 
@@ -121,7 +120,9 @@ def build_one_shot_daily_prompt(
     youtube_docs: List[dict],
     portfolio_summary: str,
 ) -> str:
-    """Compose concise prompt for One-Shot Daily Market Intelligence."""
+    """Compose concise prompt for One-Shot Daily Market Intelligence via PromptHarness."""
+    from core.prompt_harness import PromptHarness
+
     news_lines: List[str] = []
     for idx, c in enumerate(candidates, 1):
         clean_sum = (c.summary or "").strip().replace("\n", " ")[:400]
@@ -146,30 +147,14 @@ def build_one_shot_daily_prompt(
     news_block = "\n".join(news_lines) if news_lines else "(ไม่มีข่าวสดใหม่ในรอบนี้)"
     yt_block = "\n".join(yt_lines) if yt_lines else "(ผู้ใช้ไม่ได้เลือกคลิป YouTube ในรอบนี้)"
 
-    prompt = f"""คุณคือ Chief Investment Officer และ Head of Market Intelligence ประจำ Family Office
-หน้าที่ของคุณคือวิเคราะห์ข่าวรายวันและคลิป YouTube ที่ผู้ใช้คัดเลือกมา โดยเชื่อมโยงเข้ากับพอร์ตการลงทุนของผู้ใช้อย่างกระชับ ชัดเจน และมีประโยชน์ในการตัดสินใจสูงสุด
-
-=== 1. ข้อมูลพอร์ตและ WATCHLIST ของผู้ใช้ ===
-{portfolio_summary}
-
-=== 2. รายการข่าวประจำวัน (กรองความสดใหม่แล้ว) ===
-{news_block}
-
-=== 3. คลิป YOUTUBE ที่ผู้ใช้เลือกให้นำมาร่วมวิเคราะห์ ===
-{yt_block}
-
-=== กฎการวิเคราะห์ ===
-1. market_mood และ transmission_chain ต้องสรุปภาพใหญ่ใน 1-2 ประโยค ชี้ให้เห็นสายพานเหตุและผล เช่น 'US CPI ต่ำคาด ➔ Bond Yield ย่อตัว ➔ หนุนหุ้นเทค'
-2. items แต่ละข้อต้องระบุ source_candidate_id ให้ตรงกับ ID ของข่าวต้นทาง, เขียน thai_headline สละสลวย 1 บรรทัด, what_happened และ why_it_matters กระชับคมชัด
-3. กำหนด thesis_signal ให้แม่นยำ:
-   - 'thesis_breaker': ข่าวทำลายเหตุผลการลงทุน/ความเสี่ยงเชิงโครงสร้าง
-   - 'buy_on_dip': ข่าวลบระยะสั้นหรือราคาลงมาใกล้จุดสะสมของหุ้น Watchlist
-   - 'thesis_reinforcer': ข่าวยืนยันว่าธุรกิจเดินหน้าตามแผน แนะนำถือต่อ
-   - 'noise': ข่าวเก็งกำไรระยะสั้นหรือความผันผวนรายวัน
-4. ชี้เป้าทั้งผลกระทบทางตรง (direct_holding, fund_lookthrough, watchlist) และผลกระทบทางอ้อม (second_order เช่น ค่าเงิน ดอกเบี้ย หรือห่วงโซ่อุปทาน)
-5. youtube_highlights สรุปแก่นคลิปและระบุว่าความเห็นในคลิปสอดคล้อง (confirmed) หรือเห็นต่าง (contrarian) จากข่าวจริงอย่างไร
-"""
-    return prompt.strip()
+    harness = PromptHarness("news_digest")
+    template = harness._load_file_with_cache("DAILY.md", required=True)
+    return harness.format_mustache(
+        template,
+        portfolio_summary=portfolio_summary,
+        news_block=news_block,
+        yt_block=yt_block,
+    ).strip()
 
 
 def build_one_shot_weekly_prompt(
@@ -179,7 +164,9 @@ def build_one_shot_weekly_prompt(
     calendar_events: List[dict],
     portfolio_summary: str,
 ) -> str:
-    """Compose concise prompt for One-Shot Weekly Market & YouTube Intelligence."""
+    """Compose concise prompt for One-Shot Weekly Market & YouTube Intelligence via PromptHarness."""
+    from core.prompt_harness import PromptHarness
+
     daily_summaries = []
     for d in daily_digests:
         date_str = d.get("date", "Unknown")
@@ -212,27 +199,13 @@ def build_one_shot_weekly_prompt(
         ev_date = ev.get("date") or ev.get("date_str") or ""
         cal_lines.append(f"- {ev_date}: {sym} - {ev_title}")
 
-    return f"""คุณคือ Chief Investment Officer ประจำ Family Office
-หน้าที่ของคุณคือจัดทำบทสรุปยุทธศาสตร์ประจำสัปดาห์ (Weekly Intelligence Digest) จากข่าวรอบ 7 วันและบทวิเคราะห์จากคลิป YouTube
-
-=== ข้อมูลพอร์ตโฟลิโอของผู้ใช้ ===
-{portfolio_summary}
-
-=== บทสรุปข่าวรายวันตลอดสัปดาห์ ===
-{chr(10).join(daily_summaries) if daily_summaries else "(ไม่มีบันทึกรายวัน)"}
-
-=== ข่าวและเหตุการณ์สำคัญรอบสัปดาห์ (7 วัน) ===
-{chr(10).join(news_lines) if news_lines else "(ไม่มีข่าวเพิ่มเติมในรอบนี้)"}
-
-=== คลิป YOUTUBE ที่คัดเลือกในรอบสัปดาห์ ===
-{chr(10).join(yt_lines) if yt_lines else "(ไม่มีคลิป YouTube ในรอบนี้)"}
-
-=== ปฏิทินและตัวเลขสำคัญสัปดาห์หน้า ===
-{chr(10).join(cal_lines) if cal_lines else "(ไม่มีปฏิทินเร่งด่วน)"}
-
-=== คำสั่งวิเคราะห์ ===
-1. สกัด 3-5 ธีมหลัก (executive_themes) ที่ขับเคลื่อนตลาดในรอบสัปดาห์
-2. สร้าง portfolio_matrix สำหรับหุ้นในพอร์ต/Watchlist ที่มีความเคลื่อนไหว ระบุสถานะ thesis_status
-3. สังเคราะห์เปรียบเทียบ consensus_narratives (เรื่องที่ข่าวจริงและกูรู YouTube เห็นตรงกัน) และ contrarian_and_pitches (หุ้นเด่นหรือมุมมองสวนตลาด)
-4. สรุป week_ahead_checklist สำหรับการเตรียมตัวลงทุนสัปดาห์หน้า
-""".strip()
+    harness = PromptHarness("news_digest")
+    template = harness._load_file_with_cache("WEEKLY.md", required=True)
+    return harness.format_mustache(
+        template,
+        portfolio_summary=portfolio_summary,
+        daily_summaries_block="\n".join(daily_summaries) if daily_summaries else "(ไม่มีบันทึกรายวัน)",
+        news_block="\n".join(news_lines) if news_lines else "(ไม่มีข่าวเพิ่มเติมในรอบนี้)",
+        yt_block="\n".join(yt_lines) if yt_lines else "(ไม่มีคลิป YouTube ในรอบนี้)",
+        cal_block="\n".join(cal_lines) if cal_lines else "(ไม่มีปฏิทินเร่งด่วน)",
+    ).strip()

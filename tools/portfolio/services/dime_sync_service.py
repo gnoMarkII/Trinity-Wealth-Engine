@@ -1,81 +1,33 @@
 from contextlib import contextmanager
-import csv
 from datetime import datetime
 from decimal import Decimal
 import io
 import json
 import logging
 import os
-from pathlib import Path
-import re
 from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
 import pypdf
 
-from tools.portfolio.adapters.markdown.paths import get_vault_path, get_trades_log_filepath
 from tools.portfolio.domain.calculations import extract_active_ledger_identities
 from tools.portfolio.domain.models import PortfolioState, TradeImportItem
 from tools.portfolio.ports.trade_ingestion_port import (
-    TradeEmailSourcePort,
-    TradeDocumentParserPort,
-    TradeStagingPort,
+    InMemorySyncHistoryStore,
+    SyncHistoryStorePort,
     TradeDocumentMetadata,
+    TradeDocumentParserPort,
+    TradeEmailSourcePort,
+    TradeStagingPort,
 )
 from .batch_trade_import_service import BatchTradeImportService
 
 log = logging.getLogger(__name__)
 
 
-def _sanitize_email_for_filename(email: str) -> str:
-    cleaned = (email or "default").strip().lower()
-    return re.sub(r"[^a-zA-Z0-9_.-]", "_", cleaned)
-
-
-def _get_sync_history_file(portfolio_id: str, account_email: str) -> Path:
-    sync_dir = get_vault_path() / ".sync_history"
-    from tools.archivist.maintenance_guard import assert_write_allowed
-    assert_write_allowed(sync_dir)
-    sync_dir.mkdir(parents=True, exist_ok=True)
-    sanitized = _sanitize_email_for_filename(account_email)
-    return sync_dir / f"dime_{sanitized}_{portfolio_id}.json"
-
-
-
-def _load_sync_history(portfolio_id: str, account_email: str) -> Dict[str, Any]:
-    history_file = _get_sync_history_file(portfolio_id, account_email)
-    if not history_file.exists():
-        return {
-            "account_email": account_email,
-            "portfolio_id": portfolio_id,
-            "synced_emails": {},
-        }
-    try:
-        with history_file.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-            if not isinstance(data, dict):
-                return {"account_email": account_email, "portfolio_id": portfolio_id, "synced_emails": {}}
-            data.setdefault("synced_emails", {})
-            return data
-    except Exception as e:
-        log.warning("Could not read sync history file %s: %s", history_file, e)
-        return {"account_email": account_email, "portfolio_id": portfolio_id, "synced_emails": {}}
-
-
-def _save_sync_history(portfolio_id: str, account_email: str, history: Dict[str, Any]) -> None:
-    history_file = _get_sync_history_file(portfolio_id, account_email)
-    temp_file = history_file.with_suffix(".tmp")
-    try:
-        with temp_file.open("w", encoding="utf-8") as f:
-            json.dump(history, f, ensure_ascii=False, indent=2)
-        temp_file.replace(history_file)
-    except Exception as e:
-        log.error("Failed to write sync history to %s: %s", history_file, e)
-        if temp_file.exists():
-            temp_file.unlink(missing_ok=True)
-
-
 def _load_existing_ledger_identities(
-    portfolio_id: str, repo: Optional[Any] = None
+    portfolio_id: str,
+    repo: Optional[Any] = None,
+    history_store: Optional[SyncHistoryStorePort] = None,
 ) -> Dict[Tuple[str, str], Dict[str, str]]:
     """Load active, non-voided transactions keyed by (Confirmation_No, Order_ID)."""
     if repo is not None:
@@ -86,15 +38,12 @@ def _load_existing_ledger_identities(
         except Exception as e:
             log.warning("Could not load identities from repository unit of work for %s: %s", portfolio_id, e)
 
-    fpath = get_trades_log_filepath(portfolio_id)
-    if not fpath.exists():
-        return {}
-    try:
-        with fpath.open("r", encoding="utf-8", newline="") as f:
-            rows = list(csv.DictReader(f))
+    if history_store is not None:
+        try:
+            rows = history_store.read_trade_log_rows(portfolio_id)
             return extract_active_ledger_identities(rows)
-    except Exception as e:
-        log.warning("Could not load existing trade log identities for %s: %s", portfolio_id, e)
+        except Exception as e:
+            log.warning("Could not load existing trade log identities for %s: %s", portfolio_id, e)
     return {}
 
 
@@ -184,11 +133,13 @@ class DimeSyncService:
         parser: TradeDocumentParserPort,
         staging: TradeStagingPort,
         batch_import_service: BatchTradeImportService,
+        history_store: Optional[SyncHistoryStorePort] = None,
     ):
         self.email_source = email_source
         self.parser = parser
         self.staging = staging
         self.batch_import_service = batch_import_service
+        self.history_store = history_store or InMemorySyncHistoryStore()
         self._scan_provenance: Dict[str, Dict[str, Any]] = {}
 
     def scan_emails(self, query: str = "", limit: int = 500) -> List[TradeDocumentMetadata]:
@@ -338,10 +289,12 @@ class DimeSyncService:
             account_email = emails[0].account_email
 
         # 2. Check sync history with smart active ledger reconciliation
-        history = _load_sync_history(portfolio_id=portfolio_id, account_email=account_email)
+        history = self.history_store.load_history("dime", portfolio_id, account_email)
         synced_map = history.get("synced_emails", {})
         repo = getattr(self.batch_import_service, "repo", None)
-        existing_identity_map = _load_existing_ledger_identities(portfolio_id=portfolio_id, repo=repo)
+        existing_identity_map = _load_existing_ledger_identities(
+            portfolio_id=portfolio_id, repo=repo, history_store=self.history_store
+        )
 
         emails_to_process: List[TradeDocumentMetadata] = []
         skipped_count = 0
@@ -576,7 +529,7 @@ class DimeSyncService:
                     "confirmation_no": em_info.get("confirmation_no", ""),
                     "order_ids": em_info.get("order_ids", []),
                 }
-            _save_sync_history(portfolio_id=portfolio_id, account_email=account_email, history=history)
+            self.history_store.save_history("dime", portfolio_id, account_email, history)
 
         dto_items = [_item_to_preview_dict(it) for it in all_valid_items]
 
@@ -623,7 +576,7 @@ class DimeSyncService:
 
         if provenance:
             account_email = provenance.get("account_email", "")
-            history = _load_sync_history(portfolio_id=portfolio_id, account_email=account_email)
+            history = self.history_store.load_history("dime", portfolio_id, account_email)
             synced_emails = history.setdefault("synced_emails", {})
             now_iso = datetime.now().isoformat()
 
@@ -648,6 +601,6 @@ class DimeSyncService:
                         "order_ids": email_info.get("order_ids", []),
                     }
 
-            _save_sync_history(portfolio_id=portfolio_id, account_email=account_email, history=history)
+            self.history_store.save_history("dime", portfolio_id, account_email, history)
 
         return state

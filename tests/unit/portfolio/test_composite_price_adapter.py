@@ -170,3 +170,39 @@ def test_price_yfinance_adapter_skips_gold_fundamentals():
     assert "GOLD-99.99" not in results
 
 
+def test_composite_populates_fund_company_name_on_price_and_fundamentals(mock_equity_provider):
+    fund_provider = MagicMock(spec=ThaiFundPricePort)
+    fund_provider.has_fund.return_value = True
+    fund_provider.fetch_nav.return_value = FundNavData(
+        symbol="SCBGVALUE(E)",
+        nav=19.1317,
+        nav_date="2026-12-03",
+        name_th="กองทุนเปิดไทยพาณิชย์ Global Value Equity (ชนิดช่องทางอิเล็กทรอนิกส์)",
+    )
+    fund_provider.get_fund_name.return_value = "กองทุนเปิดไทยพาณิชย์ Global Value Equity (ชนิดช่องทางอิเล็กทรอนิกส์)"
+
+    adapter = CompositeMarketPriceAdapter(
+        equity_provider=mock_equity_provider,
+        fund_provider=fund_provider,
+    )
+
+    state = PortfolioState(
+        last_updated="2026-12-05T00:00:00Z",
+        holdings=[
+            Holding(symbol="SCBGVALUE(E)", asset_type="Fund", units=4098.446771, avg_cost_thb=18.2996),
+        ],
+    )
+    adapter.refresh_portfolio_prices(state)
+    assert state.holdings[0].company_name == "กองทุนเปิดไทยพาณิชย์ Global Value Equity (ชนิดช่องทางอิเล็กทรอนิกส์)"
+
+    state2 = PortfolioState(
+        last_updated="2026-12-05T00:00:00Z",
+        holdings=[
+            Holding(symbol="SCBGVALUE(E)", asset_type="Fund", units=4098.446771, avg_cost_thb=18.2996),
+        ],
+    )
+    res = adapter.fetch_fundamentals(state2)
+    assert res["SCBGVALUE(E)"] == "Fund (no stock ratios)"
+    assert state2.holdings[0].company_name == "กองทุนเปิดไทยพาณิชย์ Global Value Equity (ชนิดช่องทางอิเล็กทรอนิกส์)"
+
+

@@ -11,7 +11,8 @@ synthesize เสร็จ (ดู tools/macro/news_funnel.py + core/discord_not
 from typing import Any, Dict, List
 
 from application.macro.card_service import NewsFunnelCardApplicationService
-from api.db.legacy_adapter import LegacyNewsFunnelCardAdapter, NewsFunnelPromptAdapter
+from api.db.adapters import SqliteNewsFunnelCardAdapter
+from api.db.legacy_adapter import NewsFunnelPromptAdapter
 from core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,7 +25,7 @@ def upsert_news_funnel_card(period: str, pending_events: List[Dict[str, Any]]) -
     """
     try:
         NewsFunnelCardApplicationService(
-            storage=LegacyNewsFunnelCardAdapter(),
+            storage=SqliteNewsFunnelCardAdapter(),
             prompt=NewsFunnelPromptAdapter(),
         ).upsert(period, pending_events)
         logger.info("Created/updated News Funnel Kanban card for %d pending items.", len(pending_events))

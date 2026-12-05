@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import json
 import logging
@@ -30,7 +30,6 @@ from core.portfolio_advisory.guardrails import check_late_run_guard, check_missi
 from core.portfolio_advisory.review_sampling import ReviewSampleItem, select_review_sample
 from core.portfolio_advisory.state_integrity import (
     StateIntegrityReport,
-    verify_state_integrity,
     StateManifest,
 )
 from core.resilience.failure_atlas import (
@@ -214,23 +213,38 @@ class PMReviewApplicationService:
             try:
                 p_state = self._portfolio_reader(portfolio_id=portfolio_id, refresh_prices=False)
                 if p_state:
-                    total_nav = 0.0
+                    total_nav_d = Decimal("0")
                     if getattr(p_state, "summary", None):
                         summ = p_state.summary
-                        total_nav = float(getattr(summ, "total_value_thb", None) or getattr(summ, "total_value", 0.0))
-                        if total_nav > 0:
-                            portfolio_delta["total_nav"] = total_nav
+                        raw_nav = getattr(summ, "total_value_thb", None)
+                        if raw_nav is None:
+                            raw_nav = getattr(summ, "total_value", 0)
+                        try:
+                            total_nav_d = Decimal(str(raw_nav)) if raw_nav is not None and not isinstance(raw_nav, bool) else Decimal("0")
+                        except (InvalidOperation, ValueError, TypeError):
+                            total_nav_d = Decimal("0")
+                        if total_nav_d > Decimal("0"):
+                            portfolio_delta["total_nav"] = float(total_nav_d)
 
                     holdings = getattr(p_state, "holdings", []) or []
                     raw_holdings = holdings
-                    if holdings and total_nav > 0:
-                        cash_thb = sum(
-                            float(getattr(h, "market_value_thb", 0.0) or 0.0)
-                            for h in holdings
-                            if "CASH" in str(getattr(h, "symbol", "")).upper()
-                            or str(getattr(h, "asset_type", "")).lower() == "cash"
+                    if holdings and total_nav_d > Decimal("0"):
+                        cash_thb_d = Decimal("0")
+                        for h in holdings:
+                            if (
+                                "CASH" in str(getattr(h, "symbol", "")).upper()
+                                or str(getattr(h, "asset_type", "")).lower() == "cash"
+                            ):
+                                raw_mv = getattr(h, "market_value_thb", 0) or 0
+                                try:
+                                    if not isinstance(raw_mv, bool):
+                                        cash_thb_d += Decimal(str(raw_mv))
+                                except (InvalidOperation, ValueError, TypeError):
+                                    pass
+                        cash_weight_d = ((cash_thb_d / total_nav_d) * Decimal("100")).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
                         )
-                        portfolio_delta["cash_weight_pct"] = round((cash_thb / total_nav) * 100.0, 2)
+                        portfolio_delta["cash_weight_pct"] = float(cash_weight_d)
 
                         valid_movers = [
                             h for h in holdings

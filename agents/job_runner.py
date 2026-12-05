@@ -11,6 +11,9 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from application.jobs.ports import JobRepositoryPort
+from core.logger import get_logger
+
+log = get_logger(__name__)
 
 
 def _log_manager_messages(job_repo: JobRepositoryPort, job_id: str, event: dict) -> None:
@@ -98,8 +101,8 @@ def _resolve_stream_input(
             and len(state_values) > 0
         ):
             return None
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("resolve_graph_inputs: failed to inspect checkpoint state; using fresh inputs: %s", exc)
 
     return fresh_inputs
 
@@ -117,32 +120,39 @@ def run_job_workflow(
     """Run one graph and persist logs/status through the injected port."""
     from langgraph.checkpoint.sqlite import SqliteSaver
     from core.retry import with_retry
+    from core.security import redact_for_egress
+    from core.tool_harness import runaway_guard_scope
 
+    safe_instruction, _ = redact_for_egress(instruction)
     checkpoint_path = os.getenv("CHECKPOINT_DB_PATH", "data/checkpoints.sqlite")
     with SqliteSaver.from_conn_string(checkpoint_path) as checkpointer:
         terminal_status: Optional[str] = None
         terminal_error: Optional[str] = None
 
         if flow == "equity_refresh":
+            from agents.pipelines.equity_refresh_adapter import build_default_equity_refresh_ports
             from application.equity.refresh_workflow import EquityRefreshPayload, execute_equity_refresh_workflow
-            try:
-                if instruction.strip().startswith("{"):
-                    payload_dict = json.loads(instruction)
-                    refresh_payload = EquityRefreshPayload.model_validate(payload_dict)
-                else:
-                    ticker = instruction.strip().upper()
-                    market = "TH" if ticker.endswith(".BK") else "US"
-                    refresh_payload = EquityRefreshPayload(ticker=ticker, market=market)
-            except Exception:
-                ticker = instruction.strip().upper()
+            from core.security import validate_ticker
+
+            raw_trimmed = safe_instruction.strip()
+            if raw_trimmed.startswith("{"):
+                payload_dict = json.loads(raw_trimmed)
+                refresh_payload = EquityRefreshPayload.model_validate(payload_dict)
+                refresh_payload = refresh_payload.model_copy(
+                    update={"ticker": validate_ticker(refresh_payload.ticker)}
+                )
+            else:
+                ticker = validate_ticker(raw_trimmed)
                 market = "TH" if ticker.endswith(".BK") else "US"
                 refresh_payload = EquityRefreshPayload(ticker=ticker, market=market)
 
-            terminal_status, terminal_error = execute_equity_refresh_workflow(
-                payload=refresh_payload,
-                job_repo=state,
-                job_id=job_id,
-            )
+            with runaway_guard_scope():
+                terminal_status, terminal_error = execute_equity_refresh_workflow(
+                    payload=refresh_payload,
+                    job_repo=state,
+                    job_id=job_id,
+                    ports=build_default_equity_refresh_ports(),
+                )
             if terminal_status:
                 state.update_job_status(job_id, terminal_status, error_message=terminal_error)
             return
@@ -158,12 +168,12 @@ def run_job_workflow(
         elif flow == "youtube_pitch":
             from agents.youtube_pitch_flow import build_youtube_pitch_graph
             graph = build_youtube_pitch_graph(checkpointer=checkpointer)
-            fresh_inputs = {"instruction": instruction}
+            fresh_inputs = {"instruction": safe_instruction}
         else:
             from agents.research_swarm_flow import build_graph
             graph = build_graph(checkpointer=checkpointer)
             fresh_inputs = {
-                "messages": [("user", instruction)],
+                "messages": [("user", safe_instruction)],
                 "macro_run_id": job_id,
                 "macro_run_started_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                 "macro_task_run_id": None,
@@ -190,34 +200,35 @@ def run_job_workflow(
         def _stream_and_log() -> None:
             nonlocal terminal_status, terminal_error
             active_input = _resolve_stream_input(graph, config, fresh_inputs, resume_value)
-            for event in graph.stream(active_input, config=config, stream_mode="updates"):
-                if "__interrupt__" in event:
-                    payload = event["__interrupt__"][0].value
-                    state.set_job_awaiting_approval(job_id, json.dumps(payload, ensure_ascii=False))
-                    return
-                _log_manager_messages(state, job_id, event)
-                if flow == "manager":
-                    synth_event = event.get("equity_synthesizer")
-                    if isinstance(synth_event, dict):
-                        synth_out = synth_event.get("equity_output") or {}
-                        if "LLM_UNAVAILABLE" in synth_out.get("narrative_analysis", "") or synth_out.get("narrative_status") == "unavailable":
-                            terminal_status = "done_with_warnings"
-                            terminal_error = "Numbers refreshed; narrative unavailable"
-                if flow == "youtube_pitch":
-                    for node_name in ("synthesize_notebooklm", "persist_parking_lot"):
-                        node_update = event.get(node_name)
-                        if not isinstance(node_update, dict):
-                            continue
-                        status = node_update.get("synthesis_status")
-                        if status == "done_with_errors":
-                            failures = node_update.get("synthesis_failures") or []
-                            terminal_status = "done_with_errors"
-                            terminal_error = "\n".join(str(item) for item in failures) or "Some approved pitches failed"
-                        elif status == "done_with_warnings" and terminal_status != "done_with_errors":
-                            warnings = node_update.get("synthesis_warnings") or []
-                            terminal_status = "done_with_warnings"
-                            terminal_error = "\n".join(str(item) for item in warnings) or "Completed with warnings (Unverified Drafts or Parking Lot partial notices)"
-            _append_manager_summary(state, job_id, instruction, flow)
+            with runaway_guard_scope():
+                for event in graph.stream(active_input, config=config, stream_mode="updates"):
+                    if "__interrupt__" in event:
+                        payload = event["__interrupt__"][0].value
+                        state.set_job_awaiting_approval(job_id, json.dumps(payload, ensure_ascii=False))
+                        return
+                    _log_manager_messages(state, job_id, event)
+                    if flow == "manager":
+                        synth_event = event.get("equity_synthesizer")
+                        if isinstance(synth_event, dict):
+                            synth_out = synth_event.get("equity_output") or {}
+                            if "LLM_UNAVAILABLE" in synth_out.get("narrative_analysis", "") or synth_out.get("narrative_status") == "unavailable":
+                                terminal_status = "done_with_warnings"
+                                terminal_error = "Numbers refreshed; narrative unavailable"
+                    if flow == "youtube_pitch":
+                        for node_name in ("synthesize_notebooklm", "persist_parking_lot"):
+                            node_update = event.get(node_name)
+                            if not isinstance(node_update, dict):
+                                continue
+                            status = node_update.get("synthesis_status")
+                            if status == "done_with_errors":
+                                failures = node_update.get("synthesis_failures") or []
+                                terminal_status = "done_with_errors"
+                                terminal_error = "\n".join(str(item) for item in failures) or "Some approved pitches failed"
+                            elif status == "done_with_warnings" and terminal_status != "done_with_errors":
+                                warnings = node_update.get("synthesis_warnings") or []
+                                terminal_status = "done_with_warnings"
+                                terminal_error = "\n".join(str(item) for item in warnings) or "Completed with warnings (Unverified Drafts or Parking Lot partial notices)"
+            _append_manager_summary(state, job_id, safe_instruction, flow)
 
         with_retry(_stream_and_log)
         if terminal_status:

@@ -15,12 +15,17 @@ DEFAULT_DIGEST_STORE_PATH = os.path.join("data", "digest_store.json")
 
 
 def resolve_digest_store_path(store_path: Optional[str] = None) -> str:
-    """Resolve digest store path with fallback to data/digest_store.json."""
+    """Resolve digest store path, preferring active vault root when present over data/digest_store.json."""
     if store_path:
         return store_path
     env_path = os.getenv("DIGEST_STORE_PATH")
     if env_path:
         return env_path
+    vault_env = os.getenv("OBSIDIAN_VAULT_PATH")
+    vault_root = Path(vault_env).resolve() if vault_env else Path("memories").resolve()
+    vault_candidate = vault_root / "digest_store.json"
+    if vault_candidate.is_file():
+        return str(vault_candidate)
     return os.path.abspath(DEFAULT_DIGEST_STORE_PATH)
 
 

@@ -62,7 +62,7 @@ def test_router_error_mapping_portfolio_not_found():
 
 
 def test_router_error_mapping_insufficient_cash():
-    """Test that InsufficientCashError maps to 400 Bad Request."""
+    """Test that InsufficientCashError maps to 422 Unprocessable Content."""
     mock_service = MagicMock(spec=PortfolioService)
     mock_service.structured_execute_trade.side_effect = InsufficientCashError("เงินสดไม่เพียงพอสำหรับซื้อหุ้น")
 
@@ -80,7 +80,7 @@ def test_router_error_mapping_insufficient_cash():
 
     try:
         response = client.post("/api/portfolio/actual/trade", json=payload)
-        assert response.status_code == 400
+        assert response.status_code == 422
         assert "เงินสดไม่เพียงพอ" in response.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_portfolio_service, None)

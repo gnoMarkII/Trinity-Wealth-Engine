@@ -9,6 +9,7 @@ import { DivergingFlowBar } from './DivergingFlowBar'
 import { BreadthStackedBar } from './BreadthStackedBar'
 import { FedBotRatePair } from './FedBotRatePair'
 import { ThailandMacroSection } from './ThailandMacroSection'
+import type { ThaiHardDataSnapshotDTO } from '../../../api/types'
 
 describe('Macro Cockpit Components', () => {
   it('renders SourceProvenanceBadge for all 4 origins', () => {
@@ -30,11 +31,11 @@ describe('Macro Cockpit Components', () => {
     expect(screen.getByText('กราฟภายนอก')).toBeInTheDocument()
   })
 
-  it('handles MacroRegionTabs tab switching', async () => {
+  it('handles MacroRegionTabs tab switching with plain-Thai labels', async () => {
     const onChange = vi.fn()
     render(<MacroRegionTabs activeTab="us" onChange={onChange} />)
 
-    const aiBtn = screen.getByRole('button', { name: /บทวิเคราะห์ AI/i })
+    const aiBtn = screen.getByRole('button', { name: /สรุปแผนลงทุนวันนี้ \(AI\)/i })
     await userEvent.click(aiBtn)
     expect(onChange).toHaveBeenCalledWith('ai')
 
@@ -47,7 +48,7 @@ describe('Macro Cockpit Components', () => {
     expect(onChange).toHaveBeenCalledWith('cross-border')
   })
 
-  it('renders YieldCurveChart with normal and inverted warnings', () => {
+  it('renders YieldCurveChart with dual % + bps spread for normal and inverted curves', () => {
     const normalData = {
       observation_date: '2026-09-26',
       yields: [
@@ -64,7 +65,7 @@ describe('Macro Cockpit Components', () => {
     const { rerender } = render(<YieldCurveChart data={normalData} />)
     expect(screen.getByText('US Treasury Yield Curve (Cross-Section)')).toBeInTheDocument()
     expect(screen.getByText('NORMAL (ชันปกติ)')).toBeInTheDocument()
-    expect(screen.getByText('+20 bps')).toBeInTheDocument()
+    expect(screen.getByText('+0.20% (+20 bps)')).toBeInTheDocument()
 
     const invertedData = {
       ...normalData,
@@ -72,10 +73,10 @@ describe('Macro Cockpit Components', () => {
     }
     rerender(<YieldCurveChart data={invertedData} />)
     expect(screen.getByText('INVERTED (กลับหัว)')).toBeInTheDocument()
-    expect(screen.getByText('-45 bps')).toBeInTheDocument()
+    expect(screen.getByText('−0.45% (−45 bps)')).toBeInTheDocument()
   })
 
-  it('renders OfrStressBar with 5 categories around zero baseline', () => {
+  it('renders OfrStressBar with plain-Thai sigma translation and zero dev jargon', () => {
     render(
       <OfrStressBar
         fsiValue={-1.5}
@@ -92,9 +93,10 @@ describe('Macro Cockpit Components', () => {
     expect(screen.getByText('Credit')).toBeInTheDocument()
     expect(screen.getByText('Funding')).toBeInTheDocument()
     expect(screen.getByText('+0.30 σ')).toBeInTheDocument()
+    expect(screen.getByText(/ผ่อนคลายกว่าค่าเฉลี่ย/)).toBeInTheDocument()
   })
 
-  it('renders DivergingFlowBar without 100% share distortion', () => {
+  it('renders DivergingFlowBar with plain-Thai foreign flow verdict and zero dev jargon', () => {
     const flowData = {
       market: 'SET',
       as_of: '2026-09-26',
@@ -108,13 +110,14 @@ describe('Macro Cockpit Components', () => {
     }
 
     render(<DivergingFlowBar flow={flowData} />)
-    expect(screen.getByText('SET 4-Investor Flow (Diverging Net Flow)')).toBeInTheDocument()
+    expect(screen.getByText('SET 4-Investor Flow (กระแสเงิน 4 กลุ่ม)')).toBeInTheDocument()
     expect(screen.getByText('Foreign Investors')).toBeInTheDocument()
     expect(screen.getByText('-3,000.0 ล้านบาท')).toBeInTheDocument()
     expect(screen.getByText('+2,000.0 ล้านบาท')).toBeInTheDocument()
+    expect(screen.getByText(/ต่างชาติขายสุทธิ -3,000\.0 ล้านบาท/)).toBeInTheDocument()
   })
 
-  it('renders BreadthStackedBar with 100% distribution', () => {
+  it('renders BreadthStackedBar with plain-Thai breadth explanation', () => {
     const breadthData = {
       market: 'SET',
       as_of: '2026-09-26',
@@ -126,14 +129,15 @@ describe('Macro Cockpit Components', () => {
     }
 
     render(<BreadthStackedBar breadth={breadthData} />)
-    expect(screen.getByText('SET Market Breadth (100% Stacked Distribution)')).toBeInTheDocument()
+    expect(screen.getByText('SET Market Breadth (ความกว้างตลาด)')).toBeInTheDocument()
     expect(screen.getByText('2.00x')).toBeInTheDocument()
     expect(screen.getByText('Bullish Breadth')).toBeInTheDocument()
+    expect(screen.getByText(/หุ้นขึ้นมากกว่าหุ้นลง/)).toBeInTheDocument()
     expect(screen.getByText('300')).toBeInTheDocument()
     expect(screen.getByText('150')).toBeInTheDocument()
   })
 
-  it('renders FedBotRatePair without recalculating spread in UI', () => {
+  it('renders FedBotRatePair with dual % + bps spread and no PYTHON MATH jargon', () => {
     const ratesData = {
       as_of_date: '2026-09-26',
       rates: [
@@ -147,119 +151,75 @@ describe('Macro Cockpit Components', () => {
     expect(screen.getByText('Fed Funds vs BoT 1D Repo (Policy Rate Spread)')).toBeInTheDocument()
     expect(screen.getByText('5.25%')).toBeInTheDocument()
     expect(screen.getByText('2.25%')).toBeInTheDocument()
-    expect(screen.getByText('+300 bps')).toBeInTheDocument()
+    expect(screen.getByText('+3.00% (+300 bps)')).toBeInTheDocument()
+    expect(screen.queryByText('PYTHON MATH')).not.toBeInTheDocument()
   })
 
-  it('renders ThailandMacroSection with Thai Market Observables and Microstructure metrics', () => {
+  it('renders ThailandMacroSection with Keyless Hard Data cards, sync CTA, Fiscal Health, and ThaiBMA dual spread', async () => {
+    const onSync = vi.fn()
+    const mockHardData: ThaiHardDataSnapshotDTO = {
+      as_of_date: '2026-10-05',
+      verified_count: 2,
+      total_count: 2,
+      is_hard_data_complete: true,
+      data_gaps: [],
+      records: [
+        {
+          series_id: 'TH_REAL_GDP',
+          indicator_name: 'Thailand Real GDP YoY',
+          thai_label: 'Real GDP ไทย (% YoY)',
+          value: 2.4,
+          prev: 2.3,
+          unit: '% YoY',
+          frequency: 'Quarterly',
+          period: '2026-Q3',
+          observed_at: '2026-09-30',
+          source_authority: 'สศช. (NESDC)',
+          sync_mode: 'official_manual',
+          status: 'verified',
+          is_verified: true,
+          cutoff_days: 150,
+          gap_reason: '',
+          editable: true,
+        },
+        {
+          series_id: 'TH_CPI_YOY',
+          indicator_name: 'Thailand Headline CPI YoY',
+          thai_label: 'เงินเฟ้อทั่วไปไทย (Headline CPI YoY)',
+          value: 2.51,
+          prev: 2.82,
+          unit: '% YoY',
+          frequency: 'Monthly',
+          period: '2026-10',
+          observed_at: '2026-10-31',
+          source_authority: 'BIS SDMX (WS_LONG_CPI)',
+          sync_mode: 'keyless_auto',
+          status: 'verified',
+          is_verified: true,
+          cutoff_days: 75,
+          gap_reason: '',
+          editable: true,
+        },
+      ],
+    }
+
     const mockAiData: any = {
-      evaluated_at: '2026-09-27T15:30:00Z',
-      overall_regime: 'Reflation',
-      time_horizon: '3-6 Months',
-      thailand_market_stance: {
-        investor_flow: { foreign_net_mb: -3386.63 },
-        market_breadth: { advance_decline_ratio: 1.08, sentiment: 'neutral' },
-        valuation: { pe_ratio: 16.0 },
-        physical_gold: { bar_sell_thb: 67850 },
-        policy_spread_bps: 275.0,
-      },
-      asset_allocation: [],
-      warnings: [],
-    }
-
-    render(
-      <ThailandMacroSection
-        flow={null}
-        gold={null}
-        valuation={null}
-        breadth={null}
-        aiData={mockAiData}
-      />
-    )
-
-    // Verify Pure Market Observables Header
-    expect(screen.getByText(/สภาวะตลาดทุนและสภาพคล่องไทย \(Thai Market Microstructure\)/)).toBeInTheDocument()
-    // Verify Microstructure metric labels and values
-    expect(screen.getByText('Foreign Net Flow')).toBeInTheDocument()
-    expect(screen.getByText('-3,386.63 ลบ.')).toBeInTheDocument()
-    expect(screen.getByText('ต่างชาติขายสุทธิ')).toBeInTheDocument()
-    expect(screen.getByText('1.08x')).toBeInTheDocument()
-    expect(screen.getByText('16.00x')).toBeInTheDocument()
-    expect(screen.getByText('67,850 ฿')).toBeInTheDocument()
-    // Verify spread formatted properly
-    expect(screen.getByText('+275 bps')).toBeInTheDocument()
-    // Verify that AI narrative is NOT in ThailandMacroSection
-    expect(screen.queryByText(/AI วิเคราะห์สภาวะตลาดทุนและค่าเงินบาท/)).not.toBeInTheDocument()
-  })
-
-  it('renders ThailandMacroSection without policy spread displaying fallback text and never +275 bps', () => {
-    const mockAiDataWithoutSpread: any = {
-      evaluated_at: '2026-09-27T15:30:00Z',
-      overall_regime: 'Reflation',
-      thailand_market_stance: {
-        investor_flow: { foreign_net_mb: -100.0 },
-        policy_spread_bps: null, // missing/null rate spread
-      },
-      asset_allocation: [],
-      warnings: [],
-    }
-
-    render(
-      <ThailandMacroSection
-        flow={null}
-        gold={null}
-        valuation={null}
-        breadth={null}
-        aiData={mockAiDataWithoutSpread}
-      />
-    )
-
-    expect(screen.getByText('ไม่มีข้อมูลส่วนต่างดอกเบี้ย')).toBeInTheDocument()
-    expect(screen.queryByText('+275 bps')).not.toBeInTheDocument()
-  })
-
-  it('renders ThailandMacroSection with negative policy spread formatted with minus sign', () => {
-    const mockAiDataNegSpread: any = {
-      evaluated_at: '2026-09-27T15:30:00Z',
-      overall_regime: 'Reflation',
-      thailand_market_stance: {
-        policy_spread_bps: -50.0,
-      },
-      asset_allocation: [],
-      warnings: [],
-    }
-
-    render(
-      <ThailandMacroSection
-        flow={null}
-        gold={null}
-        valuation={null}
-        breadth={null}
-        aiData={mockAiDataNegSpread}
-      />
-    )
-
-    expect(screen.getByText('−50 bps')).toBeInTheDocument()
-    expect(screen.queryByText('+275 bps')).not.toBeInTheDocument()
-  })
-
-  it('renders ThailandMacroSection with Thai Sovereign Fiscal Health metrics from MOF', () => {
-    const mockAiDataFiscal: any = {
       evaluated_at: '2026-10-03T10:00:00Z',
-      overall_regime: 'Unknown',
+      overall_regime: 'Reflation',
       regional_assessments: {
         Thailand: {
-          state: 'Unknown',
-          confidence: 0.0,
-          data_gaps: [
-            'Thailand Growth (สศช. Real GDP)',
-            'Thailand Inflation (สนค. Headline CPI)',
-            'Thailand Monetary: อัตราดอกเบี้ยนโยบายพร้อมใช้งาน (2.50%) แต่ขาด Headline CPI เพื่อคำนวณอัตราดอกเบี้ยจริง (Real Policy Rate)',
-          ],
+          state: 'Reflation',
+          confidence: 0.85,
           fiscal_health: {
             debt_to_gdp_pct: 63.85,
             public_debt_million_thb: 11850000,
             statutory_limit_pct: 70.0,
             status: 'within_ceiling',
+          },
+          thai_yield_curve: {
+            yield_2y: 2.15,
+            yield_10y: 2.55,
+            spread_10y_2y_bps: 40,
           },
         },
       },
@@ -271,21 +231,28 @@ describe('Macro Cockpit Components', () => {
         gold={null}
         valuation={null}
         breadth={null}
-        aiData={mockAiDataFiscal}
+        thaiHardData={mockHardData}
+        onSyncHardData={onSync}
+        aiData={mockAiData}
       />
     )
 
-    // Fiscal Health panel & metrics
-    expect(screen.getByText(/ความยั่งยืนทางการคลังและหนี้สาธารณะ \(Thai Sovereign Fiscal Health\)/)).toBeInTheDocument()
-    expect(screen.getByText('63.85%')).toBeInTheDocument()
-    expect(screen.getByText('11.85 ล้านล้านบาท')).toBeInTheDocument()
-    expect(screen.getByText(/ปกติ \(ต่ำกว่าเพดาน 70%\)/)).toBeInTheDocument()
+    // Keyless Hard Data cards
+    expect(screen.getByText(/ตัวชี้วัดเศรษฐกิจจริงของไทย \(Thailand Hard Data\)/)).toBeInTheDocument()
+    expect(screen.getByText(/ข้อมูลหลักครบ \(GDP \+ CPI สด\)/)).toBeInTheDocument()
+    expect(screen.getByText('2.40%')).toBeInTheDocument()
+    expect(screen.getByText('2.51%')).toBeInTheDocument()
 
-    // Dynamic structured gap reasons
-    expect(screen.getByText('สศช. (NESDC)')).toBeInTheDocument()
-    expect(screen.getByText('สนค. พาณิชย์ (TPSO/MOC)')).toBeInTheDocument()
-    expect(screen.getByText('ธนาคารแห่งประเทศไทย (BOT)')).toBeInTheDocument()
-    expect(screen.getByText('ดอกเบี้ยนโยบายพร้อม แต่ขาด Headline CPI เพื่อคำนวณ Real Rate')).toBeInTheDocument()
+    // Trigger Keyless Auto-Sync
+    await userEvent.click(screen.getByRole('button', { name: /ซิงก์อัตโนมัติ \(Keyless\)/i }))
+    expect(onSync).toHaveBeenCalledTimes(1)
+
+    // Fiscal Health & ThaiBMA Yield Curve (dual spread, no dev jargon)
+    expect(screen.getByText(/ความยั่งยืนทางการคลังและหนี้สาธารณะ \(MOF\)/)).toBeInTheDocument()
+    expect(screen.getByText('63.85%')).toBeInTheDocument()
+    expect(screen.getByText('11.85 ลล.')).toBeInTheDocument()
+    expect(screen.getByText('+0.40% (+40 bps)')).toBeInTheDocument()
+    expect(screen.queryByText(/ไม่ใช้ Badge เกณฑ์สมมติ/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/AI วิเคราะห์สภาวะตลาดทุนและค่าเงินบาท/)).not.toBeInTheDocument()
   })
 })
-

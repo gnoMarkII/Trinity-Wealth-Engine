@@ -1,6 +1,8 @@
 """Contradiction guardrail rules for Macro Strategy Direction."""
 from dataclasses import dataclass
+import logging
 from typing import Any
+from schemas.contradiction_hook import register_contradiction_validator
 from schemas.warning_registry import (
     WarningMessage,
     GOLD_CONTRADICTION,
@@ -9,6 +11,8 @@ from schemas.warning_registry import (
     REGIME_CONTRADICTION,
     CONVICTION_CONTRADICTION,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -167,7 +171,11 @@ def validate_all_contradictions(direction: Any) -> list[ContradictionFinding]:
         from validators.valuation_guardrails import check_valuation_contradiction, check_credit_spread_warning
         findings.extend(check_valuation_contradiction(direction))
         findings.extend(check_credit_spread_warning(direction))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.error("Valuation/credit spread contradiction guardrails failed: %s", exc, exc_info=True)
+        raise
     apply_contradiction_findings(findings, direction)
     return findings
+
+
+register_contradiction_validator(validate_all_contradictions)

@@ -175,6 +175,8 @@ class AdvisorySynthesizerAdapter:
         quant_report: PortfolioAdvisoryQuantReport,
     ) -> PortfolioAdvisoryNarrativeDTO:
         from agents.portfolio_synthesizer import invoke_portfolio_synthesizer
+        from core.model_registry import REGISTRY
 
-        model = get_chat_model("PORTFOLIO_SYNTHESIZER_MODEL", default="gemini-3.1-flash-lite-preview")
+        slot = REGISTRY["portfolio_synthesizer"]
+        model = get_chat_model(slot.env_var, default=slot.default)
         return invoke_portfolio_synthesizer(model, payload_json, quant_report)

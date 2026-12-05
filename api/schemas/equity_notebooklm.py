@@ -124,9 +124,9 @@ def equity_export_record_to_dto(record: EquityExportRecord) -> EquityNotebookLME
         )
 
     coverage = EquityNotebookLMCoverageDTO(
-        has_latest_analysis=bool(inv.get("has_latest_analysis", True)),
+        has_latest_analysis=bool(inv.get("has_latest_analysis", False)),
         historical_analyses_count=counts.get("historical_analyses", 0),
-        has_financials=bool(inv.get("has_financials", True)),
+        has_financials=bool(inv.get("has_financials", False)),
         has_sec_filings=bool(inv.get("has_sec_filings", inv.get("has_sec_data", False))),
         has_insider_trades=bool(inv.get("has_insider_trades", inv.get("has_sec_data", False))),
         earnings_calls_count=counts.get("earnings_calls", 0),

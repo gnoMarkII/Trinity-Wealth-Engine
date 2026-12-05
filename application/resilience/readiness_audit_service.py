@@ -11,11 +11,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from application.storage.ports import ReadinessFilesystemPort
 from core.resilience.readiness_audit import (
     AuditVerdict,
     CANONICAL_QUESTIONS,
@@ -25,8 +27,9 @@ from core.resilience.readiness_audit import (
 )
 from core.equity_analytics.earnings_bridge import EarningsBridgeEngine
 from core.portfolio_advisory.state_integrity import (
-    compute_bytes_sha256,
     StateManifest,
+    compute_bytes_sha256,
+    verify_state_integrity_from_hashes,
 )
 from core.resilience.failure_atlas import (
     FailureClass,
@@ -51,8 +54,9 @@ class InstitutionalReadinessAuditService:
         db_path: Optional[Path] = None,
         db_integrity_checker: Optional[Callable[[], Tuple[bool, str, Optional[str]]]] = None,
         packet_rebuild_checker: Optional[Callable[[], Tuple[bool, str]]] = None,
+        filesystem: Optional[ReadinessFilesystemPort] = None,
     ) -> None:
-        self._repo_root = repo_root or Path.cwd()
+        self._repo_root = repo_root or Path(".")
         env_db = os.environ.get("WEBUI_STATE_DB_PATH")
         if db_path is not None:
             self._db_path = db_path
@@ -62,6 +66,7 @@ class InstitutionalReadinessAuditService:
             self._db_path = self._repo_root / "data" / "webui_state.sqlite"
         self._db_integrity_checker = db_integrity_checker
         self._packet_rebuild_checker = packet_rebuild_checker
+        self._filesystem = filesystem
 
     def run_readiness_audit(
         self,
@@ -133,7 +138,13 @@ class InstitutionalReadinessAuditService:
         )
 
         if write_artifact:
-            target = artifact_path or (self._repo_root / "review" / "signoffs" / "readiness-decision.md")
+            audit_root = os.environ.get("AUDIT_STATE_DIR")
+            default_target = (
+                (Path(audit_root) / "signoffs" / "readiness-decision.md")
+                if audit_root
+                else (self._repo_root / "data" / "audit_state" / "signoffs" / "readiness-decision.md")
+            )
+            target = artifact_path or default_target
             self._write_decision_record(target, report.render_markdown())
 
         return report
@@ -153,7 +164,8 @@ class InstitutionalReadinessAuditService:
                 smallest_repair = "Repair or configure the read-only state DB health adapter."
 
         verdict = AuditVerdict.PASS if is_queryable else AuditVerdict.FAIL
-        if self._db_path.exists():
+        db_exists = self._filesystem.exists(self._db_path) if self._filesystem is not None else False
+        if db_exists:
             try:
                 artifact_label = str(self._db_path.relative_to(self._repo_root))
             except ValueError:
@@ -176,9 +188,10 @@ class InstitutionalReadinessAuditService:
         q = CANONICAL_QUESTIONS[1]
         gitignore = self._repo_root / ".gitignore"
         has_env_ignored = False
-        if gitignore.exists():
-            txt = gitignore.read_text(encoding="utf-8", errors="ignore")
-            has_env_ignored = ".env" in txt
+        if self._filesystem is not None:
+            txt = self._filesystem.read_text(gitignore)
+            if txt is not None:
+                has_env_ignored = ".env" in txt
 
         return QuestionEvaluation(
             question_number=2,
@@ -245,26 +258,32 @@ class InstitutionalReadinessAuditService:
         )
 
     def _eval_q5_state_hash_integrity(self) -> QuestionEvaluation:
-        # Check SHA-256 state manifest integrity against real files on disk
+        # Check SHA-256 state manifest integrity via ReadinessFilesystemPort
         q = CANONICAL_QUESTIONS[4]
-        from core.portfolio_advisory.state_integrity import compute_file_sha256
         verdict = AuditVerdict.FAIL
         smallest_repair = "Ensure state files match their SHA-256 manifest."
+
+        if self._filesystem is None:
+            return QuestionEvaluation(
+                question_number=5,
+                question_text=q.question_text,
+                controlling_layer=q.controlling_layer,
+                verdict=AuditVerdict.FAIL,
+                evidence_artifact="core/portfolio_advisory/state_integrity.py",
+                notes="No filesystem adapter configured for state manifest verification.",
+                smallest_repair="Inject ReadinessFilesystemPort adapter.",
+            )
 
         manifest_candidates = [
             self._repo_root / "review" / "state_manifest.json",
             self._repo_root / "tests" / "fixtures" / "manifest_portfolio.json",
         ]
-        manifest_path = next((p for p in manifest_candidates if p.exists()), None)
+        manifest_path = next((p for p in manifest_candidates if self._filesystem.exists(p)), None)
 
         if manifest_path is not None:
             try:
-                import json
-                from core.portfolio_advisory.state_integrity import (
-                    StateManifest,
-                    verify_state_integrity,
-                )
-                data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                raw_text = self._filesystem.read_text(manifest_path) or ""
+                data = json.loads(raw_text)
                 if isinstance(data, dict) and "immutable_files" in data and "checksums" in data:
                     if not data.get("immutable_files"):
                         verdict = AuditVerdict.FAIL
@@ -272,7 +291,13 @@ class InstitutionalReadinessAuditService:
                         smallest_repair = "Populate state manifest with frozen file baseline."
                     else:
                         manifest = StateManifest.from_dict(data)
-                        rep = verify_state_integrity(manifest, self._repo_root)
+                        observed_hashes: Dict[str, Optional[str]] = {}
+                        for file_rel in manifest.immutable_files:
+                            raw_bytes = self._filesystem.read_bytes(self._repo_root / file_rel)
+                            observed_hashes[file_rel] = (
+                                compute_bytes_sha256(raw_bytes) if raw_bytes is not None else None
+                            )
+                        rep = verify_state_integrity_from_hashes(manifest, observed_hashes)
                         if rep.is_valid:
                             verdict = AuditVerdict.PASS
                             notes = rep.message
@@ -421,9 +446,7 @@ class InstitutionalReadinessAuditService:
         )
 
     def _write_decision_record(self, target_path: Path, content: str) -> None:
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        # Write atomically using temp file swap
-        tmp_path = target_path.with_suffix(".tmp")
-        tmp_path.write_text(content, encoding="utf-8")
-        tmp_path.replace(target_path)
+        if self._filesystem is None:
+            raise RuntimeError("ReadinessFilesystemPort is required to persist decision records.")
+        self._filesystem.save_text(target_path, content)
         log.info("Wrote Institutional Readiness Decision Record to %s", target_path)

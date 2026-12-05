@@ -169,6 +169,7 @@ class BucketGeneratorPort(Protocol):
         prompt_version: str,
         portfolio_goals: Optional[List[Dict[str, Any]]] = None,
         portfolio_snapshot: Optional[Dict[str, Any]] = None,
+        accepted_claims: Optional[List[Dict[str, Any]]] = None,
     ) -> BucketPlanProposal: ...
 
 
@@ -182,6 +183,24 @@ class KnowledgeWritePort(Protocol):
     """Port to existing Knowledge Write Broker for publishing confirmed notes."""
     def submit(self, command: Dict[str, Any]) -> Dict[str, Any]: ...
     def get_receipt(self, command_id: str) -> Optional[Dict[str, Any]]: ...
+
+
+class KnowledgePublicationPort(Protocol):
+    """Port for publishing confirmed Investor Essence and Investment Axis artifacts."""
+    def publish_essence(
+        self,
+        confirmation_id: str,
+        snapshot_dict: Dict[str, Any],
+        idempotency_key: str = "",
+    ) -> Optional[Dict[str, Any]]: ...
+
+    def publish_axis(
+        self,
+        confirmation_id: str,
+        portfolio_id: str,
+        snapshot_dict: Dict[str, Any],
+        idempotency_key: str = "",
+    ) -> Optional[Dict[str, Any]]: ...
 
 
 class PortfolioPlanningPort(Protocol):

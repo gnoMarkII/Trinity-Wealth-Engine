@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import logging
+import threading
 
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -152,77 +153,53 @@ class ThesisApplicationService:
 
 
 
+    _ticker_locks_guard = threading.Lock()
+    _ticker_locks: Dict[str, threading.Lock] = {}
+
+    @classmethod
+    def _get_ticker_lock(cls, ticker: str) -> threading.Lock:
+        with cls._ticker_locks_guard:
+            lock = cls._ticker_locks.get(ticker)
+            if lock is None:
+                lock = threading.Lock()
+                cls._ticker_locks[ticker] = lock
+            return lock
+
     def revise_thesis(
-
         self,
-
         ticker: str,
-
         claim_statement: str,
-
         falsifiers: Sequence[FalsifierRule] = (),
-
         catalysts: Sequence[CatalystEvent] = (),
-
         evidence_tier: EvidenceTier = EvidenceTier.DOCUMENTED,
-
         author_role: str = "HUMAN_PM",
-
         prior_claim_id: Optional[str] = None,
-
         as_of_utc: Optional[str] = None,
-
     ) -> ThesisClaimRecord:
-
         """Creates a new version (vN) in the append-only ledger linked to prior_claim_id."""
-
         clean_ticker = validate_ticker(ticker)
-
-        history = self._store.load_claims(clean_ticker)
-
-        new_version = (max([c.version for c in history], default=0) + 1)
-
-        parent_id = prior_claim_id or (history[-1].claim_id if history else None)
-
-        claim_id = f"TH-{clean_ticker}-v{new_version}"
-
-        now_utc = normalize_utc_iso(as_of_utc) if as_of_utc else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-
-        # Archive active prior claim if present
-
-        claim = ThesisClaimRecord.create(
-
-            claim_id=claim_id,
-
-            ticker=clean_ticker,
-
-            version=new_version,
-
-            as_of_utc=now_utc,
-
-            claim_statement=claim_statement,
-
-            falsifiers=falsifiers,
-
-            linked_catalysts=catalysts,
-
-            status="ACTIVE",
-
-            evidence_tier=evidence_tier,
-
-            author_role=author_role,
-
-            prior_claim_id=parent_id,
-
-        )
-
-        self._store.save_claim(claim)
-
-        log.info("Appended revised thesis claim %s (parent: %s) for %s", claim_id, parent_id, clean_ticker)
-
-        return claim
+        with self._get_ticker_lock(clean_ticker):
+            history = self._store.load_claims(clean_ticker)
+            new_version = (max([c.version for c in history], default=0) + 1)
+            parent_id = prior_claim_id or (history[-1].claim_id if history else None)
+            claim_id = f"TH-{clean_ticker}-v{new_version}"
+            now_utc = normalize_utc_iso(as_of_utc) if as_of_utc else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            claim = ThesisClaimRecord.create(
+                claim_id=claim_id,
+                ticker=clean_ticker,
+                version=new_version,
+                as_of_utc=now_utc,
+                claim_statement=claim_statement,
+                falsifiers=falsifiers,
+                linked_catalysts=catalysts,
+                status="ACTIVE",
+                evidence_tier=evidence_tier,
+                author_role=author_role,
+                prior_claim_id=parent_id,
+            )
+            self._store.save_claim(claim)
+            log.info("Appended revised thesis claim %s (parent: %s) for %s", claim_id, parent_id, clean_ticker)
+            return claim
 
 
 

@@ -67,7 +67,7 @@ def _invoke_structured(
     prompt_lines: List[str],
     purpose: Optional[str] = None,
     max_output_tokens: Optional[int] = None,
-    default_model: str = "gemini-3.1-flash-lite-preview",
+    default_model: Optional[str] = None,
     **kwargs: Any,
 ) -> Any:
     """Helper สำหรับสร้างและเรียกใช้ structured LLM ด้วย provider='google'
@@ -78,13 +78,16 @@ def _invoke_structured(
     default_model ผ่าน **kwargs จะชนกันเป็น TypeError: got multiple values for keyword argument
     """
     from core.llm_factory import invoke_structured_llm
+    from core.model_registry import REGISTRY
+
+    resolved_default = default_model or REGISTRY["news_funnel"].default
     return invoke_structured_llm(
         schema=schema,
         model_env=model_env,
         prompt_lines=prompt_lines,
         purpose=purpose,
         max_output_tokens=max_output_tokens,
-        default_model=default_model,
+        default_model=resolved_default,
         provider="google",
         **kwargs,
     )

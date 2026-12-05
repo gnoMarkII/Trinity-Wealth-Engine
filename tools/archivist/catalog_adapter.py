@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Union
+
+from filelock import FileLock
 
 from application.knowledge.ports import NoteCatalogEntry, NoteCatalogPort
 from core.logger import get_logger
@@ -875,8 +878,12 @@ class SqliteNoteCatalogAdapter(NoteCatalogPort):
             "error": error_detail,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        with open(outbox_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        lock_path = outbox_file.with_suffix(outbox_file.suffix + ".lock")
+        with FileLock(str(lock_path), timeout=15):
+            with open(outbox_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
 
     def process_outbox(self) -> int:
         """Processes and retries pending outbox operations."""
@@ -922,7 +929,9 @@ class SqliteNoteCatalogAdapter(NoteCatalogPort):
                 unresolved.append(line)
 
         if unresolved:
-            outbox_file.write_text("\n".join(unresolved) + "\n", encoding="utf-8")
+            from tools._atomic_io import _atomic_write_to
+
+            _atomic_write_to(outbox_file, "\n".join(unresolved) + "\n")
         else:
             outbox_file.unlink(missing_ok=True)
 

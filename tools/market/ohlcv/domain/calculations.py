@@ -1,6 +1,7 @@
 """Domain Calculations for OHLCV Market Data, Warmup, Pivots, 52W and Corporate Action Mapping."""
 import logging
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Literal
 from zoneinfo import ZoneInfo
 from dateutil.relativedelta import relativedelta
@@ -193,21 +194,27 @@ def calculate_pivot_levels(
         else:
             target_row = last_row
 
-        h = float(target_row["High"])
-        l = float(target_row["Low"])
-        c = float(target_row["Close"])
+        h_raw = float(target_row["High"])
+        l_raw = float(target_row["Low"])
+        c_raw = float(target_row["Close"])
 
-        if pd.isna(h) or pd.isna(l) or pd.isna(c) or (h == 0 and l == 0):
+        if pd.isna(h_raw) or pd.isna(l_raw) or pd.isna(c_raw) or (h_raw == 0 and l_raw == 0):
             return None, None, None
 
-        pivot = (h + l + c) / 3.0
-        r1 = 2.0 * pivot - l
-        r2 = pivot + (h - l)
-        r3 = h + 2.0 * (pivot - l)
-        s1 = 2.0 * pivot - h
-        s2 = pivot - (h - l)
-        s3 = l - 2.0 * (h - pivot)
-        s4 = s3 - (h - l)
+        q4 = Decimal("0.0001")
+        h_d = Decimal(str(h_raw))
+        l_d = Decimal(str(l_raw))
+        c_d = Decimal(str(c_raw))
+        two = Decimal("2")
+
+        pivot_d = (h_d + l_d + c_d) / Decimal("3")
+        r1_d = two * pivot_d - l_d
+        r2_d = pivot_d + (h_d - l_d)
+        r3_d = h_d + two * (pivot_d - l_d)
+        s1_d = two * pivot_d - h_d
+        s2_d = pivot_d - (h_d - l_d)
+        s3_d = l_d - two * (h_d - pivot_d)
+        s4_d = s3_d - (h_d - l_d)
 
         target_ts = target_row.name
         if hasattr(target_ts, "strftime"):
@@ -216,14 +223,14 @@ def calculate_pivot_levels(
             pivot_as_of = str(target_ts)[:7]
 
         levels = PivotLevelsDTO(
-            pivot=round(pivot, 4),
-            r1=round(r1, 4),
-            r2=round(r2, 4),
-            r3=round(r3, 4),
-            s1=round(s1, 4),
-            s2=round(s2, 4),
-            s3=round(s3, 4),
-            s4=round(s4, 4),
+            pivot=float(pivot_d.quantize(q4, rounding=ROUND_HALF_UP)),
+            r1=float(r1_d.quantize(q4, rounding=ROUND_HALF_UP)),
+            r2=float(r2_d.quantize(q4, rounding=ROUND_HALF_UP)),
+            r3=float(r3_d.quantize(q4, rounding=ROUND_HALF_UP)),
+            s1=float(s1_d.quantize(q4, rounding=ROUND_HALF_UP)),
+            s2=float(s2_d.quantize(q4, rounding=ROUND_HALF_UP)),
+            s3=float(s3_d.quantize(q4, rounding=ROUND_HALF_UP)),
+            s4=float(s4_d.quantize(q4, rounding=ROUND_HALF_UP)),
         )
         return levels, "monthly", pivot_as_of
     except Exception as e:
@@ -247,14 +254,19 @@ def calculate_52w(
         if not bars_1y:
             bars_1y = daily_candles
 
-        w_high = max(c.high for c in bars_1y)
-        w_low = min(c.low for c in bars_1y)
+        q4 = Decimal("0.0001")
+        w_high = max(Decimal(str(c.high)) for c in bars_1y)
+        w_low = min(Decimal(str(c.low)) for c in bars_1y)
 
         earliest_ts = daily_candles[0].timestamp / 1000.0
         earliest_dt = datetime.fromtimestamp(earliest_ts, tz=ZoneInfo(tz_name))
         coverage_days = (latest_dt.date() - earliest_dt.date()).days
 
-        return round(w_high, 4), round(w_low, 4), max(0, coverage_days)
+        return (
+            float(w_high.quantize(q4, rounding=ROUND_HALF_UP)),
+            float(w_low.quantize(q4, rounding=ROUND_HALF_UP)),
+            max(0, coverage_days),
+        )
     except Exception as e:
         log.warning("52W calculation error: %s", e)
         return None, None, 0

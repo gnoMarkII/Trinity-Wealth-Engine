@@ -6,6 +6,7 @@ Enforces Hard Rule: Prohibitions cannot be compensated by positive scores in oth
 """
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.opportunity_finder.models import OpportunityCandidate, PolicyFitStatus
@@ -86,11 +87,24 @@ def evaluate_policy_admissibility(
 
     # 3. Check quality / threshold rules if defined in confirmed axis
     min_score = confirmed_axis.get("min_composite_score")
-    if min_score is not None and sidecar_data:
+    if min_score is not None and not isinstance(min_score, bool) and sidecar_data:
         comp_score = sidecar_data.get("composite_score")
-        if comp_score is not None and float(comp_score) < float(min_score):
-            reasons.append(f"Composite score ({comp_score:.1f}) is below Axis minimum threshold ({min_score}).")
-            return "fail", reasons, None, None
+        if comp_score is not None and not isinstance(comp_score, bool):
+            try:
+                comp_dec = comp_score if isinstance(comp_score, Decimal) else Decimal(str(comp_score))
+                min_dec = min_score if isinstance(min_score, Decimal) else Decimal(str(min_score))
+            except (InvalidOperation, ValueError, TypeError):
+                comp_dec = None
+                min_dec = None
+            if (
+                comp_dec is not None
+                and min_dec is not None
+                and comp_dec.is_finite()
+                and min_dec.is_finite()
+                and comp_dec < min_dec
+            ):
+                reasons.append(f"Composite score ({float(comp_dec):.1f}) is below Axis minimum threshold ({min_score}).")
+                return "fail", reasons, None, None
 
     # 4. Suggest bucket from applied bucket policies (D10: Must match real applied policy)
     suggested_bucket_id, bucket_name = _match_bucket(candidate, applied_buckets)

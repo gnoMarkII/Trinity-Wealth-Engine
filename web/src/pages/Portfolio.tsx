@@ -253,6 +253,36 @@ export default function Portfolio() {
       }
       setError(null)
 
+      if (refreshPrices) {
+        try {
+          const pState = await api.getActualPortfolioState(true, true, selectedPortfolioId)
+          if (fetchIdRef.current !== myFetchId) return
+          setPortfolioState(pState)
+        } catch (err: any) {
+          if (fetchIdRef.current === myFetchId) {
+            setError(err?.message || 'ไม่สามารถโหลดข้อมูล Actual Portfolio ได้')
+          }
+          return
+        }
+
+        // Refresh derived panels (goals, allocations, watchlist, performance) AFTER price
+        // sync commits so Goals and Allocations reflect the newly updated NAV without lock contention.
+        const [portRes, allocRes, watchlistRes, goalsRes, perfRes] = await Promise.allSettled([
+          api.listPortfolios(),
+          api.getActualBucketAllocations(selectedPortfolioId),
+          Promise.resolve(api.getActualWatchlist(selectedPortfolioId)),
+          Promise.resolve(api.getActualGoals()),
+          api.getActualPerformance(daysRange, selectedPortfolioId),
+        ])
+        if (fetchIdRef.current !== myFetchId) return
+        if (portRes.status === 'fulfilled') setPortfolios(portRes.value)
+        if (allocRes.status === 'fulfilled') setAllocationsResponse(allocRes.value)
+        if (watchlistRes.status === 'fulfilled') setWatchlistState(watchlistRes.value)
+        if (goalsRes.status === 'fulfilled') setGoalsResponse(goalsRes.value)
+        if (perfRes.status === 'fulfilled') setPerformanceRows(perfRes.value)
+        return
+      }
+
       const portPromise = api.listPortfolios()
         .then((ports) => {
           if (fetchIdRef.current === myFetchId) setPortfolios(ports)
@@ -261,13 +291,11 @@ export default function Portfolio() {
           console.warn('Failed to load portfolio list:', err)
         })
 
-      const statePromise = api.getActualPortfolioState(refreshPrices, refreshPrices, selectedPortfolioId)
+      const statePromise = api.getActualPortfolioState(false, false, selectedPortfolioId)
         .then((pState) => {
           if (fetchIdRef.current === myFetchId) {
             setPortfolioState(pState)
-            if (!refreshPrices) {
-              setLoading(false)
-            }
+            setLoading(false)
           }
         })
         .catch((err) => {
@@ -299,15 +327,6 @@ export default function Portfolio() {
         .catch(() => {})
 
       await Promise.allSettled([portPromise, statePromise, allocPromise, watchlistPromise, goalsPromise])
-
-      if (refreshPrices) {
-        try {
-          const perf = await api.getActualPerformance(daysRange, selectedPortfolioId)
-          if (fetchIdRef.current === myFetchId) setPerformanceRows(perf)
-        } catch {
-          // ignore
-        }
-      }
     } catch (err: any) {
       if (fetchIdRef.current !== myFetchId) return
       setError(err?.message || 'ไม่สามารถโหลดข้อมูล Actual Portfolio ได้')

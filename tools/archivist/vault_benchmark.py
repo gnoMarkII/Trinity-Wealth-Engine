@@ -371,10 +371,11 @@ def run_scale_benchmarks(
             "indexing": idx_meta,
         }
 
+    from tools._atomic_io import _atomic_write_to
+
     # Write summary reports
     json_path = out_root / "scale-report.json"
-    with json_path.open("w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
+    _atomic_write_to(json_path, json.dumps(results, indent=2))
 
     md_path = out_root / "scale-report.md"
     lines = [
@@ -395,8 +396,7 @@ def run_scale_benchmarks(
             f"{idx['throughput_notes_per_sec']} | {idx.get('peak_rss_overhead_mib', idx['peak_memory_overhead_mib'])} MiB |"
         )
 
-    with md_path.open("w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    _atomic_write_to(md_path, "\n".join(lines) + "\n")
 
     return results
 

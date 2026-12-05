@@ -139,12 +139,19 @@ class TestAtomicWriteException:
     def test_atomic_write_exception(self, isolated_portfolio, monkeypatch):
         pt = isolated_portfolio
         import os
+        import tools.portfolio.watchlist as wl
         def mock_replace(*args, **kwargs):
             raise OSError("Mock disk error")
         monkeypatch.setattr(os, "replace", mock_replace)
-        
+
+        # @tool contract: never raise unhandled exceptions into ReAct loop
+        res = pt.add_to_watchlist.func(symbol="PTT", asset_type="Stock")
+        assert res.startswith("Error:")
+        assert "Mock disk error" in res
+
+        # Underlying structured service still propagates OSError
         with pytest.raises(OSError, match="Mock disk error"):
-            pt.add_to_watchlist.func(symbol="PTT", asset_type="Stock")
+            wl.structured_upsert_watchlist_item(symbol="PTT", asset_type="Stock")
 
 class TestSyncWatchlistSidecars:
     def test_sidecar_deleted_on_remove(self, isolated_portfolio):

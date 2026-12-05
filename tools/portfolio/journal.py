@@ -78,21 +78,32 @@ def _write_journal_entry(content: str, date_str: str | None = None, portfolio_id
 
 @tool
 def append_trading_journal(entry: str, portfolio_id: str = "default") -> str:
-    """บันทึกการเทรดและข้อคิดเห็น (Trading Journal)"""
-    content = (entry or "").strip()
-    if not content:
-        return validation_error("entry ต้องไม่ว่าง")
+    """บันทึกการเทรดและข้อคิดเห็น (Trading Journal).
 
-    lock = _get_portfolio_lock(portfolio_id)
+    Args:
+        entry (str): เนื้อหาบันทึกการเทรดหรือบทเรียนที่ต้องการจด.
+        portfolio_id (str): รหัสพอร์ตการลงทุน (ค่าเริ่มต้น 'default').
+
+    Returns:
+        str: สถานะการบันทึกพร้อม timestamp หรือข้อความ 'Error: ...'.
+    """
     try:
-        with lock:
-            timestamp = _write_journal_entry(content, portfolio_id=portfolio_id)
-    except Timeout:
-        return LOCK_TIMEOUT.format(detail=f"journal lock {_LOCK_TIMEOUT}s")
-    except ValueError as e:
-        return f"Error: {e}"
+        content = (entry or "").strip()
+        if not content:
+            return validation_error("entry ต้องไม่ว่าง")
 
-    return f"[JOURNAL] บันทึกสำเร็จ | [{timestamp}] | {len(content)} chars"
+        lock = _get_portfolio_lock(portfolio_id)
+        try:
+            with lock:
+                timestamp = _write_journal_entry(content, portfolio_id=portfolio_id)
+        except Timeout:
+            return LOCK_TIMEOUT.format(detail=f"journal lock {_LOCK_TIMEOUT}s")
+        except ValueError as e:
+            return f"Error: {e}"
+
+        return f"[JOURNAL] บันทึกสำเร็จ | [{timestamp}] | {len(content)} chars"
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 def get_structured_journal(days: int | None = 365, keyword: str | None = None, limit: int = 100, portfolio_id: str = "default") -> list[dict]:
@@ -130,32 +141,45 @@ def read_trading_journal(
     limit: int = 20,
     portfolio_id: str = "default",
 ) -> str:
-    """อ่านบันทึกการเทรด (Trading Journal) ย้อนหลัง"""
-    if days <= 0:
-        return validation_error("days ต้องมากกว่า 0")
-    if limit <= 0:
-        return validation_error("limit ต้องมากกว่า 0")
+    """อ่านบันทึกการเทรด (Trading Journal) ย้อนหลัง.
 
-    jpath = _get_journal_filepath(portfolio_id)
-    if not jpath.exists():
+    Args:
+        days (int): จำนวนวันย้อนหลังที่ต้องการอ่าน (> 0).
+        keyword (str | None): คำค้นหาสำหรับกรองรายการบันทึก.
+        limit (int): จำนวนรายการสูงสุดที่ส่งคืน (> 0).
+        portfolio_id (str): รหัสพอร์ตการลงทุน (ค่าเริ่มต้น 'default').
+
+    Returns:
+        str: JSON รายการบันทึกการเทรดที่ตรงเงื่อนไข หรือข้อความ 'Error: ...'.
+    """
+    try:
+        if days <= 0:
+            return validation_error("days ต้องมากกว่า 0")
+        if limit <= 0:
+            return validation_error("limit ต้องมากกว่า 0")
+
+        jpath = _get_journal_filepath(portfolio_id)
+        if not jpath.exists():
+            return json.dumps(
+                {"error": "ยังไม่มี Trading_Journal.md — ใช้ append_trading_journal บันทึกก่อน"},
+                ensure_ascii=False,
+            )
+
+        returned = get_structured_journal(days=days, keyword=keyword, limit=limit, portfolio_id=portfolio_id)
+        all_in_window = get_structured_journal(days=days, keyword=keyword, limit=1000000, portfolio_id=portfolio_id)
+
         return json.dumps(
-            {"error": "ยังไม่มี Trading_Journal.md — ใช้ append_trading_journal บันทึกก่อน"},
+            {
+                "n_total_in_window": len(all_in_window),
+                "n_returned": len(returned),
+                "filters_used": {"days": days, "keyword": keyword, "limit": limit},
+                "entries": returned,
+            },
             ensure_ascii=False,
+            indent=2,
         )
-
-    returned = get_structured_journal(days=days, keyword=keyword, limit=limit, portfolio_id=portfolio_id)
-    all_in_window = get_structured_journal(days=days, keyword=keyword, limit=1000000, portfolio_id=portfolio_id)
-
-    return json.dumps(
-        {
-            "n_total_in_window": len(all_in_window),
-            "n_returned": len(returned),
-            "filters_used": {"days": days, "keyword": keyword, "limit": limit},
-            "entries": returned,
-        },
-        ensure_ascii=False,
-        indent=2,
-    )
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 def structured_append_journal(entry: str, portfolio_id: str = "default") -> list[dict]:

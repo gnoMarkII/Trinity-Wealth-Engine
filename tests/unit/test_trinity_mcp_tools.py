@@ -41,9 +41,9 @@ from api.dependencies import get_manager_chat_service, get_hermes_sync_service
 
 
 def test_wrapped_trinity_tools_count_and_names():
-    """Verify that exactly 21 tools are registered and wrapped."""
+    """Verify that all 29 tools across 8 domains are registered and wrapped."""
     tools = get_wrapped_trinity_tools()
-    assert len(tools) == 21
+    assert len(tools) == 29
     tool_names = {t.name for t in tools}
     expected_names = {
         "get_latest_macro_summary",
@@ -63,10 +63,18 @@ def test_wrapped_trinity_tools_count_and_names():
         "query_terminal_v2_screener",
         "search_knowledge_vault",
         "save_insight_to_vault",
+        "search_past_advisor_sessions",
         "trigger_deep_research_job",
+        "get_kanban_and_routine_status",
         "run_sandbox_calculation",
+        "read_sandbox_skill",
         "save_sandbox_skill",
+        "patch_sandbox_skill",
+        "read_advisor_memory",
         "update_advisor_memory",
+        "manage_advisor_todos",
+        "delegate_subagent_tasks",
+        "search_trinity_tools",
     }
     assert tool_names == expected_names
 
@@ -203,14 +211,14 @@ def test_get_manager_chat_service_wiring():
 
 
 def test_create_mcp_server_fastmcp():
-    """Verify FastMCP server instance creates and registers all 21 tools."""
+    """Verify FastMCP server instance creates and registers all 29 tools."""
     import asyncio
     from tools.hermes_bridge.trinity_mcp_server import create_mcp_server
 
     server = create_mcp_server()
     assert server is not None
     tools = asyncio.run(server.list_tools())
-    assert len(tools) == 21
+    assert len(tools) == 29
 
 
 def test_hermes_sync_service_singleton():

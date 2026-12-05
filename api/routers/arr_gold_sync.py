@@ -4,11 +4,12 @@ from contextlib import contextmanager
 import json
 import threading
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from api.auth import require_session, get_session_id
-from api.dependencies import get_portfolio_service
+from api.dependencies import get_arr_gold_sync_service
+from core.logger import get_logger
 from api.schemas.arr_gold_sync import (
     ArrGoldBatchScanRequestDTO,
     ArrGoldEmailListResponseDTO,
@@ -29,9 +30,8 @@ from tools.portfolio.domain.errors import (
     TradeReconciliationError,
 )
 from tools.portfolio.domain.models import TradeImportItem
-from tools.portfolio.service import PortfolioService
 
-
+logger = get_logger(__name__)
 router = APIRouter(prefix="/api/portfolio/arr-gold", tags=["ARR Gold Sync"], dependencies=[Depends(require_session)])
 
 
@@ -48,15 +48,19 @@ def _map_arr_gold_exceptions():
     except TradeDuplicateError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except TradeReconciliationError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except TimeoutError as e:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"เกิดข้อผิดพลาดในการประมวลผล ARR Gold: {e}") from e
+        logger.exception("ARR Gold sync processing failed: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="เกิดข้อผิดพลาดภายในระบบระหว่างประมวลผล ARR Gold",
+        ) from e
 
 
 def _item_or_dict_to_dto(it: Any) -> ArrGoldStagedItemDTO:
@@ -126,12 +130,12 @@ def _item_or_dict_to_dto(it: Any) -> ArrGoldStagedItemDTO:
 def search_arr_gold_emails_endpoint(
     query: str = "",
     limit: int = 50,
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_arr_gold_sync_service),
 ) -> ArrGoldEmailListResponseDTO:
-    if not getattr(service, "_arr_gold_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="ARR Gold Sync Service is not available")
     with _map_arr_gold_exceptions():
-        items = service._arr_gold_sync_service.scan_emails(query=query, limit=limit)
+        items = sync_service.scan_emails(query=query, limit=limit)
         return ArrGoldEmailListResponseDTO(
             emails=[
                 ArrGoldEmailMetadataDTO(
@@ -152,12 +156,12 @@ def search_arr_gold_emails_endpoint(
 def scan_email_endpoint(
     payload: ArrGoldScanEmailRequestDTO,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_arr_gold_sync_service),
 ) -> ArrGoldScanResponseDTO:
-    if not getattr(service, "_arr_gold_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="ARR Gold Sync Service is not available")
     with _map_arr_gold_exceptions():
-        scan_id, previews, warnings = service._arr_gold_sync_service.scan_and_stage_email(
+        scan_id, previews, warnings = sync_service.scan_and_stage_email(
             message_id=payload.message_id,
             attachment_id=payload.attachment_id or "",
             subject=payload.subject or "",
@@ -176,12 +180,12 @@ def scan_email_endpoint(
 def get_staged_endpoint(
     scan_id: str,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_arr_gold_sync_service),
 ) -> ArrGoldScanResponseDTO:
-    if not getattr(service, "_arr_gold_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="ARR Gold Sync Service is not available")
     with _map_arr_gold_exceptions():
-        items = service._arr_gold_sync_service.get_staged(scan_id=scan_id, session_id=session_id)
+        items = sync_service.get_staged(scan_id=scan_id, session_id=session_id)
         dto_items = [_item_or_dict_to_dto(it) for it in items]
         return ArrGoldScanResponseDTO(
             scan_id=scan_id,
@@ -195,12 +199,12 @@ def commit_staged_endpoint(
     scan_id: str,
     payload: ArrGoldCommitRequestDTO,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_arr_gold_sync_service),
 ) -> ArrGoldCommitResponseDTO:
-    if not getattr(service, "_arr_gold_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="ARR Gold Sync Service is not available")
     with _map_arr_gold_exceptions():
-        res = service._arr_gold_sync_service.commit_staged(
+        res = sync_service.commit_staged(
             scan_id=scan_id,
             portfolio_id=payload.portfolio_id,
             selected_item_ids=payload.selected_item_ids,
@@ -217,40 +221,56 @@ def commit_staged_endpoint(
 @router.post("/scan/batch-stream")
 async def scan_batch_stream_endpoint(
     payload: ArrGoldBatchScanRequestDTO,
+    request: Request,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_arr_gold_sync_service),
 ) -> StreamingResponse:
-    if not getattr(service, "_arr_gold_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="ARR Gold Sync Service is not available")
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        cancel_event = threading.Event()
 
         def sync_worker():
             try:
-                for sse_chunk in service._arr_gold_sync_service.stream_batch_sync(
+                for sse_chunk in sync_service.stream_batch_sync(
                     portfolio_id=payload.portfolio_id,
                     session_id=session_id,
                     force_rescan=payload.force_rescan,
                 ):
+                    if cancel_event.is_set():
+                        break
                     loop.call_soon_threadsafe(queue.put_nowait, sse_chunk)
-                loop.call_soon_threadsafe(queue.put_nowait, None)
+                if not cancel_event.is_set():
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
             except Exception as e:
-                err_msg = json.dumps({"message": f"Sync worker failed: {str(e)}"}, ensure_ascii=False)
-                loop.call_soon_threadsafe(queue.put_nowait, f"event: error\ndata: {err_msg}\n\n")
-                loop.call_soon_threadsafe(queue.put_nowait, None)
+                logger.exception("ARR Gold batch sync worker failed: %s", e)
+                if not cancel_event.is_set():
+                    err_msg = json.dumps(
+                        {"message": "เกิดข้อผิดพลาดภายในระบบระหว่างซิงก์ ARR Gold"},
+                        ensure_ascii=False,
+                    )
+                    loop.call_soon_threadsafe(queue.put_nowait, f"event: error\ndata: {err_msg}\n\n")
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=sync_worker, daemon=True).start()
 
-        while True:
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=5.0)
-                if item is None:
+        try:
+            while True:
+                if await request.is_disconnected():
+                    cancel_event.set()
                     break
-                yield item
-            except asyncio.TimeoutError:
-                yield ": ping\n\n"
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=5.0)
+                    if item is None:
+                        break
+                    yield item
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            cancel_event.set()
 
     return StreamingResponse(
         event_generator(),

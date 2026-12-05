@@ -70,6 +70,7 @@ export default function GoalFundingTensionSimulator({
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
         aria-expanded={isExpanded}
+        aria-label={isCritical ? 'เป้าหมายมีความตึงเครียดสูง' : 'เป้าหมายต้องพึ่งพาผลตอบแทนเชิงรุก'}
         className={`w-full text-left p-3 sm:p-3.5 transition-colors flex items-center justify-between gap-2.5 cursor-pointer ${
           isExpanded ? 'border-b border-edge/60 bg-black/[0.015]' : 'hover:bg-black/[0.02]'
         }`}

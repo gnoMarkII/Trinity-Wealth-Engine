@@ -96,6 +96,7 @@ def update_export_state(
     warnings: Optional[List[str]] = None,
     error_code: Optional[str] = None,
     error_message: Optional[str] = None,
+    expected_states: Optional[tuple[str, ...]] = None,
 ) -> Optional[sqlite3.Row]:
     now = time.time()
     fields = ["state = ?", "stage = ?", "updated_at = ?"]
@@ -127,6 +128,30 @@ def update_export_state(
         params.append(error_message)
 
     params.append(export_id)
-    query = f"UPDATE macro_notebooklm_exports SET {', '.join(fields)} WHERE export_id = ?"
+    where_clause = "export_id = ?"
+    if expected_states:
+        placeholders = ", ".join("?" for _ in expected_states)
+        where_clause += f" AND state IN ({placeholders})"
+        params.extend(expected_states)
+    query = f"UPDATE macro_notebooklm_exports SET {', '.join(fields)} WHERE {where_clause}"
     conn.execute(query, tuple(params))
+    return get_export_by_id(conn, export_id)
+
+
+def claim_export_for_execution(
+    conn: sqlite3.Connection,
+    export_id: str,
+    job_id: str,
+) -> Optional[sqlite3.Row]:
+    """Optimistic CAS execution fence transitioning queued/retrying export to uploading."""
+    now = time.time()
+    cursor = conn.execute(
+        """UPDATE macro_notebooklm_exports
+           SET state = 'uploading', stage = 'uploading_sources', job_id = ?, updated_at = ?
+           WHERE export_id = ?
+             AND (state IN ('queued', 'preparing', 'retrying') OR (state = 'uploading' AND job_id = ?))""",
+        (job_id, now, export_id, job_id),
+    )
+    if cursor.rowcount == 0:
+        return None
     return get_export_by_id(conn, export_id)

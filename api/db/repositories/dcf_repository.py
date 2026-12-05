@@ -65,3 +65,25 @@ def get_dcf_evaluation_by_id(conn: sqlite3.Connection, evaluation_id: str) -> sq
         (evaluation_id,),
     )
     return cur.fetchone()
+
+
+def list_dcf_evaluations_by_ticker(
+    conn: sqlite3.Connection,
+    ticker: str,
+    limit: Optional[int] = 20,
+) -> List[sqlite3.Row]:
+    """List persisted DCF evaluations for a ticker ordered newest-first."""
+    clean = (ticker or "").strip().upper()
+    if not clean:
+        return []
+    if limit is None:
+        cur = conn.execute(
+            "SELECT * FROM dcf_evaluations_ledger WHERE UPPER(ticker) = ? ORDER BY evaluated_at DESC, created_at DESC",
+            (clean,),
+        )
+    else:
+        cur = conn.execute(
+            "SELECT * FROM dcf_evaluations_ledger WHERE UPPER(ticker) = ? ORDER BY evaluated_at DESC, created_at DESC LIMIT ?",
+            (clean, max(1, int(limit))),
+        )
+    return cur.fetchall()

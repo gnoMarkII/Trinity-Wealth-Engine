@@ -23,13 +23,24 @@ TERMINAL_ROOT = PROJECT_ROOT / "tools" / "market" / "terminal_v2"
 def _get_ast_imports(file_path: Path) -> list[tuple[int, str]]:
     with open(file_path, "r", encoding="utf-8-sig") as f:
         tree = ast.parse(f.read(), filename=str(file_path))
-    imports = []
+    rel_no_ext = file_path.resolve().relative_to(PROJECT_ROOT).with_suffix("")
+    pkg_parts = list(rel_no_ext.parts[:-1])
+    imports: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imports.append((node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
-            if node.module:
+            if node.level and node.level > 0:
+                trim = max(0, len(pkg_parts) - (node.level - 1))
+                base = pkg_parts[:trim]
+                if node.module:
+                    imports.append((node.lineno, ".".join(base + node.module.split("."))))
+                else:
+                    for alias in node.names:
+                        if alias.name != "*":
+                            imports.append((node.lineno, ".".join(base + [alias.name])))
+            elif node.module:
                 imports.append((node.lineno, node.module))
     return imports
 
@@ -55,13 +66,15 @@ def test_domain_pure_standard_library():
 
 
 def test_application_service_layer_isolation():
-    """Application service must only depend on domain and ports, never concrete adapters or frameworks."""
-    app_service = TERMINAL_ROOT / "application" / "terminal_data_service.py"
-    assert app_service.is_file(), f"Missing terminal_data_service: {app_service}"
+    """All files under terminal_v2/application must only depend on domain/ports, never adapters or HTTP frameworks."""
+    app_dir = TERMINAL_ROOT / "application"
+    app_files = sorted(app_dir.rglob("*.py"))
+    assert app_files, f"Missing terminal_v2 application files in: {app_dir}"
 
     forbidden_patterns = [
         "adapters",
         "requests",
+        "httpx",
         "fastapi",
         "pydantic",
         "langchain",
@@ -69,12 +82,13 @@ def test_application_service_layer_isolation():
         "yfinance",
     ]
 
-    for lineno, mod in _get_ast_imports(app_service):
-        for pat in forbidden_patterns:
-            assert pat not in mod, (
-                f"terminal_data_service.py:{lineno} imports '{mod}' which violates hexagonal architecture "
-                f"(forbidden pattern: '{pat}')."
-            )
+    for fpath in app_files:
+        for lineno, mod in _get_ast_imports(fpath):
+            for pat in forbidden_patterns:
+                assert pat not in mod, (
+                    f"{fpath.name}:{lineno} imports '{mod}' which violates hexagonal architecture "
+                    f"(forbidden pattern: '{pat}')."
+                )
 
 
 def test_ports_isolation():

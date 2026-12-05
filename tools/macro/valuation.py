@@ -269,6 +269,28 @@ def build_valuation_observables(
     return results
 
 
+def _is_exact_hy_spread_id(obs_id: str) -> bool:
+    oid = (obs_id or "").lower()
+    return oid == "obs_hy_spread" or "bamlh0a0hym2" in oid or "hy_oas" in oid
+
+
+def _is_hy_credit_spread_observable(obs: MarketObservable) -> bool:
+    """Return True only for actual HY Credit Spread/OAS series, never bond ETF prices (e.g. HYG)."""
+    if not getattr(obs, "is_valid", False):
+        return False
+    oid = (getattr(obs, "observable_id", "") or "").lower()
+    indicator = (getattr(obs, "indicator", "") or "").lower()
+    unit = (getattr(obs, "unit", "") or "").strip().lower()
+
+    if _is_exact_hy_spread_id(oid):
+        return True
+    if unit in ("usd", "$", "ratio", "shares"):
+        return False
+    if any(tok in oid or tok in indicator for tok in ("etf", "(hyg)", "_hyg_", "hyg/", "/hyg", "ratio")):
+        return False
+    return "high yield" in indicator and ("spread" in indicator or "oas" in indicator)
+
+
 def build_credit_spread_observable(
     existing_observables: Optional[list[MarketObservable]] = None,
     fred_getter: Optional[Callable[[str], Optional[float]]] = None,
@@ -281,18 +303,19 @@ def build_credit_spread_observable(
         existing_observables = []
     today_str = datetime.now().strftime("%Y-%m-%d")
 
-    # Check if BAMLH0A0HYM2 is already in existing observables
-    for obs in existing_observables:
-        if obs.is_valid and ("bamlh0a0hym2" in obs.observable_id.lower() or "high yield" in obs.indicator.lower()):
-            val_num = _parse_val_to_float(obs.value)
-            if val_num is not None:
-                obs.observable_type = "valuation"
-                obs.metadata.update({
-                    "hy_spread_pct": val_num,
-                    "danger_threshold": CREDIT_SPREAD_DANGER_THRESHOLD,
-                    "widening_3m_bps_threshold": CREDIT_SPREAD_WIDENING_3M_BPS,
-                })
-                return obs
+    # Prefer exact BAMLH0A0HYM2 / obs_hy_spread IDs first, then non-ETF High Yield Spread/OAS
+    candidates = [o for o in existing_observables if _is_hy_credit_spread_observable(o)]
+    candidates.sort(key=lambda o: 0 if _is_exact_hy_spread_id(getattr(o, "observable_id", "")) else 1)
+    for obs in candidates:
+        val_num = _parse_val_to_float(obs.value)
+        if val_num is not None:
+            obs.observable_type = "valuation"
+            obs.metadata.update({
+                "hy_spread_pct": val_num,
+                "danger_threshold": CREDIT_SPREAD_DANGER_THRESHOLD,
+                "widening_3m_bps_threshold": CREDIT_SPREAD_WIDENING_3M_BPS,
+            })
+            return obs
 
     # If not present, try fetching or using getter
     val: Optional[float] = None

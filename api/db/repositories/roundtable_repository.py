@@ -8,6 +8,7 @@ Follows AST DAO isolation rules:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from typing import Any, Dict, List, Optional, Sequence
@@ -126,20 +127,54 @@ def list_roundtable_sessions(conn: sqlite3.Connection, limit: int = 30) -> List[
     return [_row_to_session(r) for r in rows]
 
 
+def _session_matches_ticker(row: sqlite3.Row, ticker: str) -> bool:
+    clean = (ticker or "").strip().upper()
+    if not clean:
+        return False
+    bare = clean[:-3] if clean.endswith(".BK") else clean
+    variants = tuple(dict.fromkeys([clean, bare, f"{bare}.BK"]))
+    variant_set = set(variants)
+
+    primary = str(row["primary_ticker"] or "").strip().upper()
+    if primary in variant_set:
+        return True
+
+    try:
+        refs = json.loads(row["context_refs_json"] or "[]")
+        if isinstance(refs, list):
+            for ref in refs:
+                norm_ref = str(ref or "").strip().lstrip("$@").upper()
+                if norm_ref in variant_set:
+                    return True
+    except Exception:
+        pass
+
+    if not primary:
+        escaped = "|".join(re.escape(v) for v in variants)
+        dollar_pat = re.compile(rf"(?<![A-Za-z0-9_])\$(?:{escaped})(?![A-Za-z0-9_])", re.IGNORECASE)
+        haystack = f"{row['title'] or ''}\n{row['agenda_prompt'] or ''}"
+        if dollar_pat.search(haystack):
+            return True
+        if len(bare) >= 3:
+            word_pat = re.compile(rf"(?<![A-Za-z0-9_])(?:{escaped})(?![A-Za-z0-9_])", re.IGNORECASE)
+            if word_pat.search(haystack):
+                return True
+    return False
+
+
 def list_roundtable_sessions_by_ticker(
-    conn: sqlite3.Connection, ticker: str, limit: int = 10
+    conn: sqlite3.Connection, ticker: str, limit: Optional[int] = 10
 ) -> List[RoundtableSession]:
     clean = ticker.strip().upper()
+    if not clean:
+        return []
     rows = conn.execute(
-        """
-        SELECT * FROM roundtable_sessions
-        WHERE UPPER(COALESCE(primary_ticker, '')) = ?
-        ORDER BY created_at DESC
-        LIMIT ?
-        """,
-        (clean, int(limit)),
+        "SELECT * FROM roundtable_sessions ORDER BY created_at DESC"
     ).fetchall()
-    return [_row_to_session(r) for r in rows]
+    matched = [_row_to_session(r) for r in rows if _session_matches_ticker(r, clean)]
+    if limit is not None:
+        return matched[: max(1, int(limit))]
+    return matched
 
 
 def update_roundtable_session_playbook(

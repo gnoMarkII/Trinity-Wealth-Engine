@@ -1,4 +1,5 @@
 """Financial Domain Calculations: Margins, Ratios, YoY Growth, and Summary Chart Points."""
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import math
 from typing import Any, Optional
 from tools.market.financials.domain.models import (
@@ -8,10 +9,28 @@ from tools.market.financials.domain.models import (
     FinancialSummaryChartPointDTO,
 )
 
+_ZERO = Decimal("0")
+_HUNDRED = Decimal("100")
+_Q2 = Decimal("0.01")
+
+
+def _to_dec(val: Any) -> Optional[Decimal]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        d = val if isinstance(val, Decimal) else Decimal(str(val))
+        return d if d.is_finite() else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _q2(val: Decimal) -> float:
+    return float(val.quantize(_Q2, rounding=ROUND_HALF_UP))
+
 
 def finite_or_none(val: Any) -> Optional[float]:
     """แปลงค่าตัวเลขเป็น float หรือ None หากเป็น NaN / Inf"""
-    if val is None:
+    if val is None or isinstance(val, bool):
         return None
     try:
         f = float(val)
@@ -24,16 +43,18 @@ def finite_or_none(val: Any) -> Optional[float]:
 
 def calc_yoy_growth(current_val: Optional[float], base_val: Optional[float]) -> Optional[float]:
     """คำนวณ YoY Growth % (คืน None เมื่อ base <= 0 หรือค่าติดลบที่ทำให้สับสน)"""
-    if current_val is None or base_val is None:
+    curr_d = _to_dec(current_val)
+    base_d = _to_dec(base_val)
+    if curr_d is None or base_d is None:
         return None
-    if base_val <= 0 or current_val < 0:
+    if base_d <= _ZERO or curr_d < _ZERO:
         return None
     try:
-        pct = ((current_val - base_val) / base_val) * 100.0
-        if math.isnan(pct) or math.isinf(pct):
+        pct = ((curr_d - base_d) / base_d) * _HUNDRED
+        if not pct.is_finite():
             return None
-        return round(pct, 2)
-    except Exception:
+        return _q2(pct)
+    except (InvalidOperation, ZeroDivisionError):
         return None
 
 
@@ -81,15 +102,25 @@ def compute_ratios_and_charts(
         tot_eq = p_bs.items.get("total_equity", FinancialCellDTO()).value
         equity = tot_eq if (tot_eq is not None and tot_eq > 0) else p_bs.items.get("stockholders_equity", FinancialCellDTO()).value
 
-        # Margins
-        gm_pct = round((gp / rev) * 100.0, 2) if rev and gp is not None and rev > 0 else None
-        om_pct = round((op_inc / rev) * 100.0, 2) if rev and op_inc is not None and rev > 0 else None
-        nm_pct = round((net_inc / rev) * 100.0, 2) if rev and net_inc is not None and rev > 0 else None
-        fcf_m_pct = round((calc_fcf / rev) * 100.0, 2) if rev and calc_fcf is not None and rev > 0 else None
+        rev_d = _to_dec(rev)
+        gp_d = _to_dec(gp)
+        op_inc_d = _to_dec(op_inc)
+        net_inc_d = _to_dec(net_inc)
+        calc_fcf_d = _to_dec(calc_fcf)
+        curr_a_d = _to_dec(curr_a)
+        curr_l_d = _to_dec(curr_l)
+        tot_debt_d = _to_dec(tot_debt)
+        equity_d = _to_dec(equity)
 
-        # Balance Sheet Ratios
-        curr_ratio = round(curr_a / curr_l, 2) if curr_a is not None and curr_l and curr_l > 0 else None
-        de_ratio = round(tot_debt / equity, 2) if tot_debt is not None and equity and equity > 0 else None
+        # Margins (Decimal ROUND_HALF_UP)
+        gm_pct = _q2((gp_d / rev_d) * _HUNDRED) if rev_d and gp_d is not None and rev_d > _ZERO else None
+        om_pct = _q2((op_inc_d / rev_d) * _HUNDRED) if rev_d and op_inc_d is not None and rev_d > _ZERO else None
+        nm_pct = _q2((net_inc_d / rev_d) * _HUNDRED) if rev_d and net_inc_d is not None and rev_d > _ZERO else None
+        fcf_m_pct = _q2((calc_fcf_d / rev_d) * _HUNDRED) if rev_d and calc_fcf_d is not None and rev_d > _ZERO else None
+
+        # Balance Sheet Ratios (Decimal ROUND_HALF_UP)
+        curr_ratio = _q2(curr_a_d / curr_l_d) if curr_a_d is not None and curr_l_d and curr_l_d > _ZERO else None
+        de_ratio = _q2(tot_debt_d / equity_d) if tot_debt_d is not None and equity_d and equity_d > _ZERO else None
 
         ratios_list.append(
             FinancialRatioPointDTO(

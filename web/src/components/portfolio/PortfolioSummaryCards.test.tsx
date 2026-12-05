@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import PortfolioSummaryCards, { isPriceRefreshSuccess } from './PortfolioSummaryCards'
+import PortfolioSummaryCards from './PortfolioSummaryCards'
+import { isPriceRefreshSuccess } from './portfolioSummaryHelpers'
 import type { PvdValuationContext } from '../../lib/pvdPresentation'
 
 describe('PortfolioSummaryCards', () => {

@@ -1,8 +1,10 @@
 import React, { useMemo } from 'react'
 import type { TreasuryYieldCurveDTO } from '../../../api/types'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
+import { StaleDataBanner } from './StaleDataBanner'
 import { ContextTooltip } from '../explainer/ContextTooltip'
 import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
+import { formatSpreadDual } from '../explainer/macroFormatters'
 
 interface YieldCurveChartProps {
   data: TreasuryYieldCurveDTO | null
@@ -118,11 +120,11 @@ export const YieldCurveChart: React.FC<YieldCurveChartProps> = ({
   }
 
   return (
-    <div className={`rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
+    <div className={`min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
       {/* Header & Provenance */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-sky-100/70 pb-3">
-        <div>
-          <div className="flex items-center gap-2">
+      <div className="space-y-2 border-b border-sky-100/70 pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 basis-56 flex-1 min-w-0">
             <h3 className="font-bold text-slate-900 text-sm tracking-tight">
               US Treasury Yield Curve (Cross-Section)
             </h3>
@@ -142,53 +144,61 @@ export const YieldCurveChart: React.FC<YieldCurveChartProps> = ({
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            อัตราผลตอบแทนพันธบัตรรัฐบาลสหรัฐฯ ณ สิ้นวันทำการข้าม Tenor (1M ถึง 30Y)
-          </p>
-          <div className="mt-2">
-            {isInverted ? (
-              <TrafficLightSubtitle
-                status="danger"
-                text="🚨 สัญญาณเตือนภัยเศรษฐกิจถดถอย: ดอกเบี้ยระยะสั้นสูงกว่าระยะยาว ตลาดกังวลว่าเศรษฐกิจอาจชะลอตัวในอีก 1-2 ปีข้างหน้า"
-              />
-            ) : (
-              <TrafficLightSubtitle
-                status="positive"
-                text="✅ เส้นปกติ: ดอกเบี้ยระยะยาวสูงกว่าระยะสั้น ตลาดยังไม่เห็นสัญญาณวิกฤตเศรษฐกิจระยะสั้น"
-              />
-            )}
-          </div>
+
+          <SourceProvenanceBadge
+            origin="provider"
+            sourceName={data.is_stale ? 'US Treasury (ข้อมูลสำรอง)' : 'US Treasury'}
+            observedAt={data.observation_date}
+            fetchedAt={data.fetched_at ? new Date(data.fetched_at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : undefined}
+            compact
+          />
         </div>
 
-        <SourceProvenanceBadge
-          origin="provider"
-          sourceName="US Treasury"
-          observedAt={data.observation_date}
-          fetchedAt={data.fetched_at ? new Date(data.fetched_at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : undefined}
-          compact
-        />
+        <p className="text-xs text-slate-500">
+          อัตราผลตอบแทนพันธบัตรรัฐบาลสหรัฐฯ ณ สิ้นวันทำการข้าม Tenor (1M ถึง 30Y)
+        </p>
+
+        {isInverted ? (
+          <TrafficLightSubtitle
+            status="danger"
+            text="สัญญาณเตือนภัยเศรษฐกิจถดถอย: ดอกเบี้ยระยะสั้นสูงกว่าระยะยาว ตลาดกังวลว่าเศรษฐกิจอาจชะลอตัวในอีก 1-2 ปีข้างหน้า"
+          />
+        ) : (
+          <TrafficLightSubtitle
+            status="positive"
+            text="เส้นปกติ: ดอกเบี้ยระยะยาวสูงกว่าระยะสั้น ตลาดยังไม่เห็นสัญญาณวิกฤตเศรษฐกิจระยะสั้น"
+          />
+        )}
       </div>
+
+      <StaleDataBanner
+        isStale={data.is_stale}
+        reason={data.stale_reason}
+        observedAt={data.observation_date}
+        sourceLabel="US Treasury"
+        className="mt-3"
+      />
 
       {/* Yield Spreads Key Metrics */}
       <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
         <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
-          <span className="text-[11px] text-slate-500 block">Spread 10Y – 2Y</span>
-          <span className={`font-mono text-base font-extrabold ${
+          <span className="text-[11px] text-slate-500 block">ส่วนต่าง 10 ปี – 2 ปี</span>
+          <span className={`font-mono text-sm font-extrabold ${
             (spread10y2y ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'
           }`}>
-            {spread10y2y !== null && spread10y2y !== undefined ? `${spread10y2y > 0 ? '+' : ''}${spread10y2y} bps` : '—'}
+            {formatSpreadDual(spread10y2y)}
           </span>
-          <span className="text-[11px] text-slate-500 block mt-0.5">สัญญาณเศรษฐกิจถดถอย</span>
+          <span className="text-[11px] text-slate-500 block mt-0.5">สัญญาณเตือนถดถอย (ลบ = เตือน)</span>
         </div>
 
         <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
-          <span className="text-[11px] text-slate-500 block">Spread 10Y – 3M</span>
-          <span className={`font-mono text-base font-extrabold ${
+          <span className="text-[11px] text-slate-500 block">ส่วนต่าง 10 ปี – 3 เดือน</span>
+          <span className={`font-mono text-sm font-extrabold ${
             (spread10y3m ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'
           }`}>
-            {spread10y3m !== null && spread10y3m !== undefined ? `${spread10y3m > 0 ? '+' : ''}${spread10y3m} bps` : '—'}
+            {formatSpreadDual(spread10y3m)}
           </span>
-          <span className="text-[11px] text-slate-500 block mt-0.5">โมเดล Fed NY ติดตาม</span>
+          <span className="text-[11px] text-slate-500 block mt-0.5">โมเดล Fed นิวยอร์กติดตาม</span>
         </div>
 
         <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">

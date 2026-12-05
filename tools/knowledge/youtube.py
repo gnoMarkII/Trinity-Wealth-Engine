@@ -284,16 +284,18 @@ def _extract_via_gemini_url_direct(url: str, video_id: str) -> str:
     if not api_key:
         raise ValueError("ไม่พบ GOOGLE_API_KEY หรือ GEMINI_API_KEY สำหรับใช้งาน Gemini Multimodal")
 
+    from core.model_registry import REGISTRY
     extractor_model = get_model_name("extractor")
-    model_name = extractor_model if "gemini" in extractor_model.lower() else "gemini-3.1-flash-lite-preview"
+    model_name = extractor_model if "gemini" in extractor_model.lower() else REGISTRY["extractor"].default
 
     client = genai.Client(api_key=api_key)
+    canonical_yt_url = f"https://www.youtube.com/watch?v={video_id}" if video_id else url.split("&")[0]
     prompt = f"Source: YouTube: {video_id}\n\nกรุณาดู/ฟังวิดีโอ YouTube นี้ และสกัดข้อมูลการลงทุนตามคำสั่งใน System Prompt"
 
     response = client.models.generate_content(
         model=model_name,
         contents=[
-            Part.from_uri(file_uri=url, mime_type="video/mp4"),
+            Part.from_uri(file_uri=canonical_yt_url, mime_type="video/mp4"),
             prompt,
         ],
         config={
@@ -322,117 +324,120 @@ def ingest_youtube_transcript(url: str) -> str:
     Returns:
         str: เนื้อหา Transcript ในรูปแบบ Markdown พร้อม YAML Frontmatter
     """
-    today = datetime.now().strftime("%Y-%m-%d")
-    now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    # 1. สกัด Video ID
-    video_id = _extract_video_id(url)
-    if not video_id:
-        return f"ERROR: ไม่สามารถสกัด Video ID จาก '{url}' — ตรวจสอบว่า URL ถูกต้อง"
-
-    # 2. ตรวจ Duplicate — หยุดทันทีถ้าเคย ingest แล้ว
-    existing = _find_existing_insight(video_id)
-    if existing:
-        return f"[DUPLICATE] | video_id={video_id} | ไฟล์ {existing.name} มีอยู่แล้วใน Vault — ข้ามการประมวลผล"
-
-    # 3. ดึงเนื้อหาและสกัดข้อมูล (3-Tier Zero-Download Pipeline)
-    extracted = ""
-    extraction_method = ""
-
-    # Tier 1: youtube-transcript-api
     try:
-        raw = _get_raw_transcript(video_id)
-        if raw and raw.strip():
-            if len(raw) > _TRANSCRIPT_CHAR_LIMIT:
-                raw = raw[:_TRANSCRIPT_CHAR_LIMIT] + "\n...[ตัดทอน — Transcript เกิน 20,000 ตัวอักษร]"
-            extracted = _call_extractor_llm(raw, f"YouTube: {video_id}")
-            extraction_method = "Tier 1: YouTube Transcript API"
-    except VideoUnavailable as e:
-        if "live event" in str(e).lower() or "premieres" in str(e).lower():
-            log.warning("YouTube video is upcoming live | video_id=%s", video_id)
-            return f"ข้าม: วิดีโอนี้ยังไม่ถึงเวลา Live หรือกำลังรอ Premiere (ID: {video_id})"
-        log.warning("YouTube video unavailable | video_id=%s", video_id)
-        return f"ERROR: ไม่พบวิดีโอ (ID: {video_id}) — อาจถูกลบ, เป็น Private, หรือ Region-locked"
-    except (NoTranscriptFound, TranscriptsDisabled, TranscriptUnavailable):
-        log.info("Tier 1 transcript not found/disabled, trying Tier 2 yt-dlp subtitle scraper")
-    except Exception as e:
-        msg = str(e)
-        if "live event" in msg.lower() or "premieres" in msg.lower():
-            log.warning("YouTube video is upcoming live | video_id=%s", video_id)
-            return f"ข้าม: วิดีโอนี้ยังไม่ถึงเวลา Live หรือกำลังรอ Premiere (ID: {video_id})"
-        log.warning("Tier 1 transcript fetch failed (%s), trying Tier 2 yt-dlp subtitle scraper", e)
+        today = datetime.now().strftime("%Y-%m-%d")
+        now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    # Tier 2: yt-dlp Subtitle Scraper
-    if not extracted:
+        # 1. สกัด Video ID
+        video_id = _extract_video_id(url)
+        if not video_id:
+            return f"ERROR: ไม่สามารถสกัด Video ID จาก '{url}' — ตรวจสอบว่า URL ถูกต้อง"
+
+        # 2. ตรวจ Duplicate — หยุดทันทีถ้าเคย ingest แล้ว
+        existing = _find_existing_insight(video_id)
+        if existing:
+            return f"[DUPLICATE] | video_id={video_id} | ไฟล์ {existing.name} มีอยู่แล้วใน Vault — ข้ามการประมวลผล"
+
+        # 3. ดึงเนื้อหาและสกัดข้อมูล (3-Tier Zero-Download Pipeline)
+        extracted = ""
+        extraction_method = ""
+
+        # Tier 1: youtube-transcript-api
         try:
-            ytdlp_text = _get_ytdlp_subtitles(video_id)
-            if ytdlp_text and ytdlp_text.strip():
-                if len(ytdlp_text) > _TRANSCRIPT_CHAR_LIMIT:
-                    ytdlp_text = ytdlp_text[:_TRANSCRIPT_CHAR_LIMIT] + "\n...[ตัดทอน — Transcript เกิน 20,000 ตัวอักษร]"
-                extracted = _call_extractor_llm(ytdlp_text, f"YouTube: {video_id}")
-                extraction_method = "Tier 2: yt-dlp Subtitle Scraper"
+            raw = _get_raw_transcript(video_id)
+            if raw and raw.strip():
+                if len(raw) > _TRANSCRIPT_CHAR_LIMIT:
+                    raw = raw[:_TRANSCRIPT_CHAR_LIMIT] + "\n...[ตัดทอน — Transcript เกิน 20,000 ตัวอักษร]"
+                extracted = _call_extractor_llm(raw, f"YouTube: {video_id}")
+                extraction_method = "Tier 1: YouTube Transcript API"
+        except VideoUnavailable as e:
+            if "live event" in str(e).lower() or "premieres" in str(e).lower():
+                log.warning("YouTube video is upcoming live | video_id=%s", video_id)
+                return f"ข้าม: วิดีโอนี้ยังไม่ถึงเวลา Live หรือกำลังรอ Premiere (ID: {video_id})"
+            log.warning("YouTube video unavailable | video_id=%s", video_id)
+            return f"ERROR: ไม่พบวิดีโอ (ID: {video_id}) — อาจถูกลบ, เป็น Private, หรือ Region-locked"
+        except (NoTranscriptFound, TranscriptsDisabled, TranscriptUnavailable):
+            log.info("Tier 1 transcript not found/disabled, trying Tier 2 yt-dlp subtitle scraper")
         except Exception as e:
-            log.warning("Tier 2 yt-dlp subtitle fetch failed (%s), trying Tier 3 Gemini Multimodal", e)
+            msg = str(e)
+            if "live event" in msg.lower() or "premieres" in msg.lower():
+                log.warning("YouTube video is upcoming live | video_id=%s", video_id)
+                return f"ข้าม: วิดีโอนี้ยังไม่ถึงเวลา Live หรือกำลังรอ Premiere (ID: {video_id})"
+            log.warning("Tier 1 transcript fetch failed (%s), trying Tier 2 yt-dlp subtitle scraper", e)
 
-    # Tier 3: Zero-Download Gemini Direct YouTube URL Understanding
-    if not extracted:
-        try:
-            extracted = _extract_via_gemini_url_direct(url, video_id)
-            extraction_method = "Tier 3: Gemini Direct YouTube Multimodal (Zero-Download)"
-        except Exception as e:
-            log.warning("YouTube 3-Tier extraction all failed | video_id=%s: %s", video_id, e)
-            return f"ERROR: ดึงข้อมูลและสรุปเนื้อหาจาก YouTube ล้มเหลวทั้ง 3 ขั้นตอน (ID: {video_id}): {e}"
+        # Tier 2: yt-dlp Subtitle Scraper
+        if not extracted:
+            try:
+                ytdlp_text = _get_ytdlp_subtitles(video_id)
+                if ytdlp_text and ytdlp_text.strip():
+                    if len(ytdlp_text) > _TRANSCRIPT_CHAR_LIMIT:
+                        ytdlp_text = ytdlp_text[:_TRANSCRIPT_CHAR_LIMIT] + "\n...[ตัดทอน — Transcript เกิน 20,000 ตัวอักษร]"
+                    extracted = _call_extractor_llm(ytdlp_text, f"YouTube: {video_id}")
+                    extraction_method = "Tier 2: yt-dlp Subtitle Scraper"
+            except Exception as e:
+                log.warning("Tier 2 yt-dlp subtitle fetch failed (%s), trying Tier 3 Gemini Multimodal", e)
 
-    if not extracted or not extracted.strip():
-        return f"ERROR: ไม่สามารถสกัดข้อมูลจากวิดีโอนี้ได้ (ID: {video_id})"
+        # Tier 3: Zero-Download Gemini Direct YouTube URL Understanding
+        if not extracted:
+            try:
+                extracted = _extract_via_gemini_url_direct(url, video_id)
+                extraction_method = "Tier 3: Gemini Direct YouTube Multimodal (Zero-Download)"
+            except Exception as e:
+                log.warning("YouTube 3-Tier extraction all failed | video_id=%s: %s", video_id, e)
+                return f"ERROR: ดึงข้อมูลและสรุปเนื้อหาจาก YouTube ล้มเหลวทั้ง 3 ขั้นตอน (ID: {video_id}): {e}"
 
-    meta = _fetch_youtube_metadata(video_id)
-    channel_name = meta.channel or "Unknown_Channel"
-    title_display = meta.original_title or f"YouTube Insight {video_id}"
-    extracted_tickers = sorted(set(re.findall(r"\[\[([A-Z0-9.\-:^]+)\]\]", extracted)))
+        if not extracted or not extracted.strip():
+            return f"ERROR: ไม่สามารถสกัดข้อมูลจากวิดีโอนี้ได้ (ID: {video_id})"
 
-    # 6. Build Markdown output พร้อม YAML frontmatter ผ่าน yaml.safe_dump
-    thumbnail = f"https://img.youtube.com/vi/{video_id}/maxresdefault.jpg"
-    fm_dict = {
-        "title": title_display,
-        "original_title": meta.original_title,
-        "channel": channel_name,
-        "video_id": video_id,
-        "source_url": url,
-        "image": thumbnail,
-        "published_at": meta.published_at,
-        "ingested_at": today,
-        # `date` remains an ingestion date for legacy consumers.  Publication
-        # provenance is represented only by `published_at` and must never be
-        # inferred from this compatibility field.
-        "date": today,
-        "entity_type": "youtube_insight",
-        "metadata_source": meta.metadata_source,
-        "verification_status": meta.verification_status,
-        "extracted_tickers": extracted_tickers,
-        "extracted_themes": [],
-        "key_metrics": "",
-        "financial_contradictions": "",
-        "tags": ["youtube", "transcript", "investment_insight"],
-    }
-    fm_str = yaml.safe_dump(fm_dict, allow_unicode=True, sort_keys=False).strip()
+        meta = _fetch_youtube_metadata(video_id)
+        channel_name = meta.channel or "Unknown_Channel"
+        title_display = meta.original_title or f"YouTube Insight {video_id}"
+        extracted_tickers = sorted(set(re.findall(r"\[\[([A-Z0-9.\-:^]+)\]\]", extracted)))
 
-    content = "\n".join([
-        "---",
-        fm_str,
-        "---",
-        "",
-        f"# {title_display}",
-        f"> แหล่งที่มา: {url} | ช่อง: {channel_name} | วิธีสกัดข้อมูล: {extraction_method} | สถานะการยืนยัน: {meta.verification_status}",
-        "",
-        f'<iframe width="560" height="315" src="https://www.youtube.com/embed/{video_id}" frameborder="0" allowfullscreen></iframe>',
-        "",
-        extracted,
-        "",
-        "## หมายเหตุ",
-        "",
-        "> สกัดข้อมูลจาก YouTube Transcript ผ่าน LLM — ตรวจสอบความถูกต้องก่อนนำไปใช้ตัดสินใจลงทุน",
-        "",
-    ])
+        # 6. Build Markdown output พร้อม YAML frontmatter ผ่าน yaml.safe_dump
+        thumbnail = f"https://img.youtube.com/vi/{video_id}/maxresdefault.jpg"
+        fm_dict = {
+            "title": title_display,
+            "original_title": meta.original_title,
+            "channel": channel_name,
+            "video_id": video_id,
+            "source_url": url,
+            "image": thumbnail,
+            "published_at": meta.published_at,
+            "ingested_at": today,
+            # `date` remains an ingestion date for legacy consumers.  Publication
+            # provenance is represented only by `published_at` and must never be
+            # inferred from this compatibility field.
+            "date": today,
+            "entity_type": "youtube_summary",
+            "metadata_source": meta.metadata_source,
+            "verification_status": meta.verification_status,
+            "extracted_tickers": extracted_tickers,
+            "extracted_themes": [],
+            "key_metrics": "",
+            "financial_contradictions": "",
+            "tags": ["youtube", "transcript", "investment_insight"],
+        }
+        fm_str = yaml.safe_dump(fm_dict, allow_unicode=True, sort_keys=False).strip()
 
-    return content
+        content = "\n".join([
+            "---",
+            fm_str,
+            "---",
+            "",
+            f"# {title_display}",
+            f"> แหล่งที่มา: {url} | ช่อง: {channel_name} | วิธีสกัดข้อมูล: {extraction_method} | สถานะการยืนยัน: {meta.verification_status}",
+            "",
+            f'<iframe width="560" height="315" src="https://www.youtube.com/embed/{video_id}" frameborder="0" allowfullscreen></iframe>',
+            "",
+            extracted,
+            "",
+            "## หมายเหตุ",
+            "",
+            "> สกัดข้อมูลจาก YouTube Transcript ผ่าน LLM — ตรวจสอบความถูกต้องก่อนนำไปใช้ตัดสินใจลงทุน",
+            "",
+        ])
+
+        return content
+    except Exception as exc:
+        return f"Error: {exc}"

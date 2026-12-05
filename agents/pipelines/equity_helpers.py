@@ -21,41 +21,9 @@ from schemas.micro_quant_schemas import (
     ThesisDeltaSummary,
 )
 
-import math
+from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
 
 log = logging.getLogger(__name__)
-
-
-def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> dict[str, Any]:
-    """Cleans and sanitizes quantitative signals for LLM prompt ingestion.
-
-    - Replaces NaN, Inf, and -Inf with None
-    - Quantizes floats to clean decimals (2-4 decimal places) to prevent 15-decimal token bloat
-    - Preserves scorecard, thesis falsifiers, and valuation structures
-    """
-    if hasattr(signals, "model_dump"):
-        data = signals.model_dump(mode="json")
-    elif isinstance(signals, dict):
-        data = dict(signals)
-    else:
-        return {}
-
-    def _sanitize(obj: Any) -> Any:
-        if isinstance(obj, float):
-            if math.isnan(obj) or math.isinf(obj):
-                return None
-            return round(obj, 4)
-        elif isinstance(obj, dict):
-            return {
-                k: _sanitize(v)
-                for k, v in obj.items()
-                if k not in ("evidence_snapshot", "sensitivity_matrix", "sensitivity_matrices")
-            }
-        elif isinstance(obj, list):
-            return [_sanitize(v) for v in obj]
-        return obj
-
-    return _sanitize(data)
 
 
 def compute_thesis_delta_from_vault(
@@ -70,9 +38,11 @@ def compute_thesis_delta_from_vault(
     Ensures that the comparison sidecar has analysis_date < current_date.
     """
     try:
+        from core.security import validate_ticker
+
+        raw_ticker = validate_ticker(ticker)
         base = vault_path or Path(os.getenv("OBSIDIAN_VAULT_PATH", "memories"))
-        sanitized_ticker = ticker.replace(".BK", "").strip().upper()
-        raw_ticker = ticker.strip().upper()
+        sanitized_ticker = validate_ticker(raw_ticker.replace(".BK", ""))
         today_str = current_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         candidate_dirs = [
@@ -97,7 +67,8 @@ def compute_thesis_delta_from_vault(
                 # T4 Guard: Must be strictly older than today_str
                 if a_date and a_date < today_str:
                     valid_candidates.append((a_date, p, content))
-            except Exception:
+            except Exception as exc:
+                log.warning("compute_thesis_delta_from_vault: skipping unreadable sidecar %s: %s", p, exc)
                 continue
 
         if not valid_candidates:
@@ -113,7 +84,8 @@ def compute_thesis_delta_from_vault(
                         if a_date and a_date < today_str:
                             valid_candidates.append((a_date, latest_f, content))
                             break
-                    except Exception:
+                    except Exception as exc:
+                        log.warning("compute_thesis_delta_from_vault: skipping unreadable fallback %s: %s", latest_f, exc)
                         continue
 
         if not valid_candidates:
@@ -136,9 +108,13 @@ def compute_thesis_delta_from_vault(
             or getattr(current_signals, "current_price", None)
             or (current_signals.atomic_market_snapshot.analysis_price if current_signals.atomic_market_snapshot else None)
         )
+        from decimal import Decimal, ROUND_HALF_UP
+
+        _q2 = Decimal("0.01")
+        _q1 = Decimal("0.1")
         price_change_pct = (
-            round(((curr_price - prev_price) / prev_price * 100.0), 2)
-            if (curr_price and prev_price and prev_price > 0)
+            float(((Decimal(str(curr_price)) - Decimal(str(prev_price))) / Decimal(str(prev_price)) * Decimal("100")).quantize(_q2, rounding=ROUND_HALF_UP))
+            if (curr_price and prev_price and Decimal(str(prev_price)) > Decimal("0"))
             else None
         )
 
@@ -147,7 +123,7 @@ def compute_thesis_delta_from_vault(
         prev_conv = prev_sc.get("core_conviction_score")
         curr_conv = curr_sc.core_conviction_score if curr_sc else None
         conv_delta = (
-            round(curr_conv - prev_conv, 1)
+            float((Decimal(str(curr_conv)) - Decimal(str(prev_conv))).quantize(_q1, rounding=ROUND_HALF_UP))
             if (curr_conv is not None and prev_conv is not None)
             else None
         )
@@ -163,8 +139,8 @@ def compute_thesis_delta_from_vault(
             else None
         )
         target_delta = (
-            round(((curr_target - prev_target) / prev_target * 100.0), 2)
-            if (curr_target and prev_target and prev_target > 0)
+            float(((Decimal(str(curr_target)) - Decimal(str(prev_target))) / Decimal(str(prev_target)) * Decimal("100")).quantize(_q2, rounding=ROUND_HALF_UP))
+            if (curr_target and prev_target and Decimal(str(prev_target)) > Decimal("0"))
             else None
         )
 
@@ -275,38 +251,57 @@ def load_portfolio_holding_context(
                 position_action_hint=default_hint,
             )
 
-        total_val = float(state.summary.total_value_thb) if state.summary and hasattr(state.summary, "total_value_thb") and state.summary.total_value_thb else 0.0
-        h_val = float(holding.market_value_thb) if hasattr(holding, "market_value_thb") and holding.market_value_thb else 0.0
-        weight_pct = (
-            round((h_val / total_val * 100.0), 2) if total_val > 0 else 0.0
+        from decimal import Decimal, ROUND_HALF_UP
+
+        total_val_dec = (
+            Decimal(str(state.summary.total_value_thb))
+            if state.summary and hasattr(state.summary, "total_value_thb") and state.summary.total_value_thb
+            else Decimal("0")
         )
+        h_val_dec = (
+            Decimal(str(holding.market_value_thb))
+            if hasattr(holding, "market_value_thb") and holding.market_value_thb
+            else Decimal("0")
+        )
+        weight_pct_dec = (
+            ((h_val_dec / total_val_dec) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if total_val_dec > Decimal("0")
+            else Decimal("0")
+        )
+        weight_pct = float(weight_pct_dec)
 
         # D1 Resolution: Do NOT use current_price_usd to identify US stocks!
         # Check avg_cost_usd vs avg_cost_thb and ticker suffix
         avg_usd = getattr(holding, "avg_cost_usd", None)
         avg_thb = getattr(holding, "avg_cost_thb", None)
-        has_usd = isinstance(avg_usd, (int, float))
-        has_thb = isinstance(avg_thb, (int, float))
+        has_usd = isinstance(avg_usd, (int, float, Decimal))
+        has_thb = isinstance(avg_thb, (int, float, Decimal))
         is_us_holding = (has_usd and not has_thb)
 
         if market == "US" or is_us_holding:
-            avg_cost = float(avg_usd) if has_usd else (float(avg_thb) if has_thb else None)
+            avg_cost = float(Decimal(str(avg_usd))) if has_usd else (float(Decimal(str(avg_thb))) if has_thb else None)
         else:
-            avg_cost = float(avg_thb) if has_thb else (float(avg_usd) if has_usd else None)
+            avg_cost = float(Decimal(str(avg_thb))) if has_thb else (float(Decimal(str(avg_usd))) if has_usd else None)
 
-        pnl_pct = float(holding.unrealized_pnl_percent) if hasattr(holding, "unrealized_pnl_percent") and holding.unrealized_pnl_percent is not None and not isinstance(holding.unrealized_pnl_percent, type(lambda: None)) else None
+        raw_pnl = getattr(holding, "unrealized_pnl_percent", None)
+        pnl_dec = (
+            Decimal(str(raw_pnl))
+            if raw_pnl is not None and not isinstance(raw_pnl, type(lambda: None))
+            else None
+        )
+        pnl_pct = float(pnl_dec) if pnl_dec is not None else None
 
-        if weight_pct >= 15.0:
-            if stance == "REDUCE" or weight_pct >= 20.0:
+        if weight_pct_dec >= Decimal("15.0"):
+            if stance == "REDUCE" or weight_pct_dec >= Decimal("20.0"):
                 hint = "TRIM_OVERWEIGHT"
             else:
                 hint = "HOLD_FULL_SIZED"
-        elif pnl_pct is not None and pnl_pct > 0:
+        elif pnl_dec is not None and pnl_dec > Decimal("0"):
             if stance in ("ACCUMULATE_NOW", "ACCUMULATE_ON_DIP", "BREAKOUT_BUY"):
                 hint = "ADD_TO_WINNER"
             else:
                 hint = "HOLD_FULL_SIZED"
-        elif pnl_pct is not None and pnl_pct < 0:
+        elif pnl_dec is not None and pnl_dec < Decimal("0"):
             if stance in ("ACCUMULATE_NOW", "ACCUMULATE_ON_DIP", "BREAKOUT_BUY"):
                 hint = "AVERAGING_DOWN_CAUTION"
             else:

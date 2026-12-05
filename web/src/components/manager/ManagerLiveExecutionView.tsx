@@ -66,7 +66,7 @@ export default function ManagerLiveExecutionView({
 
     if (typeof EventSource === 'undefined') return
 
-    const source = new EventSource(`/api/agents/stream/${jobId}`)
+    const source = api.openAgentJobStream(jobId)
 
     source.onmessage = (e) => {
       try {

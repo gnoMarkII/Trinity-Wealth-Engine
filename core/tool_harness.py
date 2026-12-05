@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -512,28 +512,68 @@ class ProgressiveToolRegistry:
         return selected
 
 
+class _HarnessToolProxy:
+    """Lightweight harness proxy for non-BaseTool callables / test doubles that expose `.invoke()`."""
+
+    def __init__(
+        self,
+        target_tool: Any,
+        *,
+        name: str,
+        sync_fn: Callable[..., Any],
+        async_fn: Optional[Callable[..., Coroutine[Any, Any, Any]]] = None,
+    ) -> None:
+        self._target = target_tool
+        self.name = name
+        self._sync_fn = sync_fn
+        self._async_fn = async_fn
+
+    def invoke(self, tool_input: Any, *args: Any, **kwargs: Any) -> Any:
+        return self._sync_fn(tool_input)
+
+    async def ainvoke(self, tool_input: Any, *args: Any, **kwargs: Any) -> Any:
+        if self._async_fn is not None:
+            return await self._async_fn(tool_input)
+        return self._sync_fn(tool_input)
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._target, item)
+
+
+def _resolve_tool_name(tool: Any) -> str:
+    raw_name = getattr(tool, "name", None)
+    if isinstance(raw_name, str) and raw_name:
+        return raw_name
+    return getattr(type(tool), "__name__", "tool")
+
+
 def wrap_tools_with_harness(
     tools: Sequence[BaseTool],
     *,
     max_output_chars: int = DEFAULT_MAX_TOOL_OUTPUT_CHARS,
     exempt_tool_names: Optional[set[str]] = None,
 ) -> list[BaseTool]:
-    """Wraps tools with RunawayTracker checks and output truncation.
+    """Wraps tools with RunawayTracker checks, egress redaction, and output truncation.
 
-    Preserves 100% of tool name, description, args_schema, and return_direct.
+    Preserves 100% of tool name, description, args_schema, and return_direct for
+    LangChain ``BaseTool`` instances, and safely wraps duck-typed tool doubles
+    (objects exposing ``.invoke()`` in unit tests) with the same runtime guards.
     """
     exempt = exempt_tool_names or set()
-    wrapped_list: list[BaseTool] = []
+    wrapped_list: list[Any] = []
 
     for tool in tools:
-        is_exempt = tool.name in exempt
+        tool_name = _resolve_tool_name(tool)
+        is_exempt = tool_name in exempt
 
-        def _make_sync_wrapper(target_tool: BaseTool, exempt_flag: bool) -> Callable[..., Any]:
+        def _make_sync_wrapper(
+            target_tool: Any, target_name: str, exempt_flag: bool
+        ) -> Callable[..., Any]:
             def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
                 tracker = get_current_runaway_tracker()
                 call_args = kwargs if kwargs else (args[0] if len(args) == 1 else args)
                 if tracker:
-                    tracker.check_before_call(target_tool.name, call_args)
+                    tracker.check_before_call(target_name, call_args)
 
                 try:
                     result = target_tool.invoke(call_args)
@@ -545,18 +585,27 @@ def wrap_tools_with_harness(
                 if tracker:
                     tracker.record_output(result)
 
+                if isinstance(result, str):
+                    from core.security import redact_for_egress
+                    result, _ = redact_for_egress(result)
+                elif isinstance(result, (dict, list, tuple)):
+                    from core.security import redact_structured_for_egress
+                    result = redact_structured_for_egress(result)
+
                 if not exempt_flag:
                     result = truncate_tool_output(result, max_chars=max_output_chars)
                 return result
 
             return sync_wrapper
 
-        def _make_async_wrapper(target_tool: BaseTool, exempt_flag: bool) -> Callable[..., Coroutine[Any, Any, Any]]:
+        def _make_async_wrapper(
+            target_tool: Any, target_name: str, exempt_flag: bool
+        ) -> Callable[..., Coroutine[Any, Any, Any]]:
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 tracker = get_current_runaway_tracker()
                 call_args = kwargs if kwargs else (args[0] if len(args) == 1 else args)
                 if tracker:
-                    tracker.check_before_call(target_tool.name, call_args)
+                    tracker.check_before_call(target_name, call_args)
 
                 try:
                     result = await target_tool.ainvoke(call_args)
@@ -568,15 +617,31 @@ def wrap_tools_with_harness(
                 if tracker:
                     tracker.record_output(result)
 
+                if isinstance(result, str):
+                    from core.security import redact_for_egress
+                    result, _ = redact_for_egress(result)
+                elif isinstance(result, (dict, list, tuple)):
+                    from core.security import redact_structured_for_egress
+                    result = redact_structured_for_egress(result)
+
                 if not exempt_flag:
                     result = truncate_tool_output(result, max_chars=max_output_chars)
                 return result
 
             return async_wrapper
 
+        sync_fn = _make_sync_wrapper(tool, tool_name, is_exempt)
+
+        if not isinstance(tool, BaseTool):
+            has_async_proxy = callable(getattr(tool, "ainvoke", None))
+            async_fn = _make_async_wrapper(tool, tool_name, is_exempt) if has_async_proxy else None
+            wrapped_list.append(
+                _HarnessToolProxy(tool, name=tool_name, sync_fn=sync_fn, async_fn=async_fn)
+            )
+            continue
+
         has_async = bool(getattr(tool, "coroutine", None)) or (type(tool)._arun is not BaseTool._arun)
-        sync_fn = _make_sync_wrapper(tool, is_exempt)
-        coroutine_fn = _make_async_wrapper(tool, is_exempt) if has_async else None
+        coroutine_fn = _make_async_wrapper(tool, tool_name, is_exempt) if has_async else None
 
         wrapped_tool = StructuredTool.from_function(
             func=sync_fn,

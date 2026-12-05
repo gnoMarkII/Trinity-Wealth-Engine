@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, Optional
 
 from core.investor_essence.financial_context import parse_numeric_fact, update_readiness
@@ -106,19 +106,32 @@ class FinancialContextService:
             except Exception as ex:
                 logger.warning("Failed to fetch goals for %s: %s", portfolio_id, ex)
 
+        def _goal_dec(raw: Any) -> Decimal:
+            if raw is None or isinstance(raw, bool) or raw == "":
+                return Decimal("0")
+            try:
+                d = raw if isinstance(raw, Decimal) else Decimal(str(raw))
+                return d if d.is_finite() else Decimal("0")
+            except (InvalidOperation, ValueError, TypeError):
+                return Decimal("0")
+
+        def _normalize_amount_dec(d: Decimal) -> Decimal:
+            if d == d.to_integral_value():
+                return d.quantize(Decimal("1"))
+            return d.normalize()
+
         # 1. Main wealth / NAV goal
         nav_goals = [g for g in goals if g.get("goal_type") in ("nav_target", "bucket_target")]
         main_goal = None
         if nav_goals:
-            main_goal = max(nav_goals, key=lambda g: float(g.get("target_amount_thb") or 0))
+            main_goal = max(nav_goals, key=lambda g: _goal_dec(g.get("target_amount_thb")))
         elif goals:
-            main_goal = max(goals, key=lambda g: float(g.get("target_amount_thb") or 0))
+            main_goal = max(goals, key=lambda g: _goal_dec(g.get("target_amount_thb")))
 
         if main_goal:
-            target_amt = main_goal.get("target_amount_thb")
-            if target_amt is not None and float(target_amt) > 0:
-                int_val = int(float(target_amt))
-                derived["target_use_amount"] = Decimal(str(int_val if int_val == float(target_amt) else target_amt))
+            target_amt_d = _goal_dec(main_goal.get("target_amount_thb"))
+            if target_amt_d > Decimal("0"):
+                derived["target_use_amount"] = _normalize_amount_dec(target_amt_d)
 
             goal_name = main_goal.get("name") or ""
             goal_notes = main_goal.get("notes") or ""
@@ -129,9 +142,11 @@ class FinancialContextService:
             # Calculate horizon_years from deadline
             deadline_str = main_goal.get("deadline")
             deadline_days = main_goal.get("deadline_days_left")
-            if deadline_days is not None and deadline_days > 0:
-                years = max(1, round(deadline_days / 365.25))
-                derived["horizon_years"] = Decimal(str(years))
+            if deadline_days is not None and not isinstance(deadline_days, bool) and Decimal(str(deadline_days)) > Decimal("0"):
+                years_d = (Decimal(str(deadline_days)) / Decimal("365.25")).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP
+                )
+                derived["horizon_years"] = max(Decimal("1"), years_d)
             elif deadline_str:
                 try:
                     deadline_year = int(deadline_str.split("-")[0])
@@ -147,11 +162,18 @@ class FinancialContextService:
                 (g for g in goals if g.get("goal_type") == "cash_target" or "สำรอง" in (g.get("name") or "") or "ฉุกเฉิน" in (g.get("name") or "")),
                 None,
             )
-            if cash_goal and cash_goal.get("target_amount_thb"):
-                amt = float(cash_goal["target_amount_thb"])
-                int_val = int(amt)
-                derived["emergency_reserves_amount"] = Decimal(str(int_val if int_val == amt else amt))
-                derived["emergency_reserves_months"] = Decimal("6")
+            if cash_goal and cash_goal.get("target_amount_thb") is not None:
+                amt_d = _goal_dec(cash_goal["target_amount_thb"])
+                if amt_d > Decimal("0"):
+                    derived["emergency_reserves_amount"] = _normalize_amount_dec(amt_d)
+                    derived["emergency_reserves_months"] = Decimal("6")
+                elif cash_balance is not None and cash_balance > 0:
+                    derived["emergency_reserves_amount"] = cash_balance
+                    derived["emergency_reserves_months"] = Decimal("3")
+                else:
+                    derived["emergency_reserves_amount"] = Decimal("0")
+                    derived["emergency_reserves_months"] = Decimal("0")
+                    derived["reserves_outside_portfolio"] = "จัดสรรเงินสำรองฉุกเฉินแยกไว้ภายนอกหรือพอร์ตอื่น"
             elif cash_balance is not None and cash_balance > 0:
                 derived["emergency_reserves_amount"] = cash_balance
                 derived["emergency_reserves_months"] = Decimal("3")

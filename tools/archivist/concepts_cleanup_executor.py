@@ -45,8 +45,9 @@ def _sha256_file(path: Path) -> str:
 
 
 def _write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True, default=str) + "\n", encoding="utf-8")
+    from tools._atomic_io import _atomic_write_to
+
+    _atomic_write_to(path, json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True, default=str) + "\n")
 
 
 def _relative(root: Path, path: Path) -> str:
@@ -151,11 +152,12 @@ def _build_rewrites(
 
 
 def _copy_preimages(root: Path, quarantine: Path, preimages: Mapping[str, str]) -> dict[str, str]:
+    from tools._atomic_io import _atomic_write_to
+
     result: dict[str, str] = {}
     for rel, text in sorted(preimages.items()):
         target = quarantine / "preimages" / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8", newline="\n")
+        _atomic_write_to(target, text)
         result[rel] = _relative(quarantine, target)
     return result
 

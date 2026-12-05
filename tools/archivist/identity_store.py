@@ -100,9 +100,10 @@ class DurableIdentityStore(IdentityReservationPort):
         # All attempts failed — quarantine the corrupt file before raising
         quarantine_path = self._store_file.with_suffix(".corrupt")
         try:
+            from tools._atomic_io import _atomic_write_bytes
+
             corrupt_bytes = self._store_file.read_bytes()
-            assert_write_allowed(quarantine_path)
-            quarantine_path.write_bytes(corrupt_bytes)
+            _atomic_write_bytes(quarantine_path, corrupt_bytes)
             log.error(
                 "Identity store corrupt at %s after 5 attempts; quarantined to %s. Error: %s",
                 self._store_file, quarantine_path, last_exc,

@@ -1,11 +1,14 @@
 import React from 'react'
 import type { ThaiFundFlowDTO } from '../../../api/types'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
+import { ContextTooltip } from '../explainer/ContextTooltip'
+import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
 
 interface DivergingFlowBarProps {
   flow: ThaiFundFlowDTO | null
   loading?: boolean
   error?: string | null
+  isFallback?: boolean
   className?: string
 }
 
@@ -20,6 +23,7 @@ export const DivergingFlowBar: React.FC<DivergingFlowBarProps> = ({
   flow,
   loading = false,
   error = null,
+  isFallback = false,
   className = '',
 }) => {
   if (loading) {
@@ -74,35 +78,66 @@ export const DivergingFlowBar: React.FC<DivergingFlowBarProps> = ({
 
   // Sort descending by net_value
   const sorted = [...flow.investors].sort((a, b) => (b.net_value ?? 0) - (a.net_value ?? 0))
+  const foreignRow = flow.investors.find(
+    (i) => i.investor_type.toLowerCase().includes('foreign') || i.investor_type.includes('ต่างชาติ')
+  )
+  const foreignNet = foreignRow?.net_value ?? 0
 
   return (
-    <div className={`rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
+    <div className={`min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
       {/* Header & Provenance */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-sky-100/70 pb-3">
-        <div>
-          <h3 className="font-bold text-slate-900 text-sm tracking-tight flex items-center gap-2">
-            <span>SET 4-Investor Flow (Diverging Net Flow)</span>
-            <span className="font-mono text-[11px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
-              {flow.market || 'SET'}
-            </span>
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            ยอดซื้อ/ขายสุทธิรายวันจำแนกตามประเภทนักลงทุน (รอบแกนศูนย์ ไม่ใช้ 100% share)
-          </p>
+      <div className="space-y-2 border-b border-sky-100/70 pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
+            <h3 className="font-bold text-slate-900 text-sm tracking-tight flex flex-wrap items-center gap-2">
+              <span>SET 4-Investor Flow (กระแสเงิน 4 กลุ่ม)</span>
+              <span className="font-mono text-[11px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
+                {flow.market || 'SET'}
+              </span>
+            </h3>
+            <ContextTooltip
+              title="กระแสเงินทุน 4 กลุ่มในตลาดหุ้นไทย (SET Investor Flow)"
+              whatIsIt="ยอดซื้อสุทธิหรือขายสุทธิรายวันของ 4 กลุ่มผู้เล่นหลัก: ต่างชาติ, สถาบันในประเทศ, บัญชี บล. และรายย่อย"
+              howToRead="แท่งขวา (สีเขียว) = ซื้อสุทธิ, แท่งซ้าย (สีแดง) = ขายสุทธิ โฟกัสที่นักลงทุนต่างชาติและสถาบัน"
+              impactOnMoney="หากต่างชาติขายต่อเนื่อง หุ้นไทยขนาดใหญ่มักขึ้นช้าและค่าเงินบาทอาจเผชิญแรงกดดัน"
+            />
+          </div>
+
+          <SourceProvenanceBadge
+            origin="provider"
+            sourceName={flow.source || 'Settrade'}
+            observedAt={flow.as_of}
+            compact
+          />
         </div>
 
-        <SourceProvenanceBadge
-          origin="provider"
-          sourceName="Settrade"
-          observedAt={flow.as_of}
-          compact
+        <p className="text-xs text-slate-500">
+          ยอดซื้อ/ขายสุทธิรายวันแยกตามกลุ่มนักลงทุนในตลาดหลักทรัพย์ไทย
+        </p>
+
+        <TrafficLightSubtitle
+          status={foreignNet > 0 ? 'positive' : foreignNet < 0 ? 'warning' : 'neutral'}
+          text={
+            foreignNet > 0
+              ? `ต่างชาติซื้อสุทธิ ${formatThbMil(foreignNet)}: มีเม็ดเงินต่างชาติช่วยหนุนตลาดหุ้นไทย`
+              : foreignNet < 0
+                ? `ต่างชาติขายสุทธิ ${formatThbMil(foreignNet)}: มีแรงขายจากต่างชาติกดดันดัชนีระยะสั้น`
+                : 'แรงซื้อขายต่างชาติอยู่ในภาวะทรงตัว'
+          }
         />
       </div>
 
+      {isFallback && (
+        <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+          อ้างอิงจากรายงานล่าสุด ณ <span className="font-mono font-semibold">{flow.as_of || 'ล่าสุด'}</span>{' '}
+          (Settrade สดขัดข้องชั่วคราว — แสดงเฉพาะยอดซื้อ/ขายสุทธิ ไม่มียอดซื้อ/ขายแยกฝั่ง)
+        </div>
+      )}
+
       {/* Axis Scale Indicator */}
-      <div className="mt-4 flex items-center justify-between text-[11px] text-slate-500 font-semibold uppercase px-1">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-semibold uppercase px-1">
         <span>ประเภทนักลงทุน</span>
-        <div className="flex items-center gap-16 mr-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span>← ขายสุทธิ (Net Sell)</span>
           <span>ซื้อสุทธิ (Net Buy) →</span>
         </div>
@@ -125,8 +160,8 @@ export const DivergingFlowBar: React.FC<DivergingFlowBarProps> = ({
                   : 'bg-slate-50/80 border-slate-100'
               }`}
             >
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <div className="flex items-center gap-2 font-medium text-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs mb-1.5">
+                <div className="flex flex-wrap items-center gap-2 font-medium text-slate-800 min-w-0">
                   <span>{item.investor_type}</span>
                   {isForeign && (
                     <span className="rounded bg-sky-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">
@@ -167,11 +202,13 @@ export const DivergingFlowBar: React.FC<DivergingFlowBarProps> = ({
                 </div>
               </div>
 
-              {/* Buy & Sell details */}
-              <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                <span>ซื้อ: {(item.buy_value ? item.buy_value / 1e6 : 0).toFixed(1)} M</span>
-                <span>ขาย: {(item.sell_value ? item.sell_value / 1e6 : 0).toFixed(1)} M</span>
-              </div>
+              {/* Buy & Sell details (only when provider supplies gross buy/sell legs) */}
+              {((item.buy_value ?? 0) > 0 || (item.sell_value ?? 0) > 0) && (
+                <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                  <span>ซื้อ: {(item.buy_value ? item.buy_value / 1e6 : 0).toFixed(1)} M</span>
+                  <span>ขาย: {(item.sell_value ? item.sell_value / 1e6 : 0).toFixed(1)} M</span>
+                </div>
+              )}
             </div>
           )
         })}
@@ -180,7 +217,11 @@ export const DivergingFlowBar: React.FC<DivergingFlowBarProps> = ({
       <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-2 font-mono">
         <span>มูลค่าการซื้อขายรวม:</span>
         <span className="font-semibold text-slate-700">
-          {flow.total_value ? `${(flow.total_value / 1e6).toLocaleString()} ล้านบาท` : '—'}
+          {flow.total_value
+            ? `${(flow.total_value / 1e6).toLocaleString()} ล้านบาท`
+            : isFallback
+              ? '— (อ้างอิงยอดสุทธิจากรายงาน)'
+              : '—'}
         </span>
       </div>
     </div>

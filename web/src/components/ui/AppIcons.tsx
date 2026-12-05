@@ -490,3 +490,46 @@ export function MenuIcon({ className = 'w-4 h-4', ...rest }: AppIconProps) {
     </svg>
   )
 }
+
+export function ChatBubbleIcon({ className = 'w-4 h-4', ...rest }: AppIconProps) {
+  return (
+    <svg {...baseProps} className={className} {...rest}>
+      <path d="M5 19l1.2-3.6A7.5 7.5 0 1112 19.5c-1.3 0-2.55-.32-3.65-.9L5 19z" />
+    </svg>
+  )
+}
+
+export function SplitColumnsIcon({ className = 'w-4 h-4', ...rest }: AppIconProps) {
+  return (
+    <svg {...baseProps} className={className} {...rest}>
+      <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+      <path d="M11 4.5v15" />
+    </svg>
+  )
+}
+
+export function InboxTrayIcon({ className = 'w-4 h-4', ...rest }: AppIconProps) {
+  return (
+    <svg {...baseProps} className={className} {...rest}>
+      <path d="M4 13l2-7h12l2 7v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5z" />
+      <path d="M4 13h4.5l1.5 2.5h4l1.5-2.5H20" />
+    </svg>
+  )
+}
+
+export function ClockAlertIcon({ className = 'w-4 h-4', ...rest }: AppIconProps) {
+  return (
+    <svg {...baseProps} className={className} {...rest}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5v5l3 1.75" />
+    </svg>
+  )
+}
+
+export function ActivityPulseIcon({ className = 'w-4 h-4', ...rest }: AppIconProps) {
+  return (
+    <svg {...baseProps} className={className} {...rest}>
+      <path d="M3 12h4l2.5-6 4 12 2.5-6H21" />
+    </svg>
+  )
+}

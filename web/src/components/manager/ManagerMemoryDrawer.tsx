@@ -1,28 +1,38 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { HermesSyncStatusDTO, SandboxStateSnapshotDTO } from '../../api/types'
+import { getErrorMessage } from '../../utils/errorUtils'
 import { BookOpenIcon, CloseIcon, RefreshIcon, ShieldCheckIcon, SparklesIcon } from '../ui/AppIcons'
 import { InPlaceDialog } from '../ui/Modal'
 
 interface ManagerMemoryDrawerProps {
   isOpen: boolean
   onClose: () => void
+  onQuickCommand?: (command: string) => void
+  refreshTrigger?: number
 }
 
-export default function ManagerMemoryDrawer({ isOpen, onClose }: ManagerMemoryDrawerProps) {
+export default function ManagerMemoryDrawer({
+  isOpen,
+  onClose,
+  onQuickCommand,
+  refreshTrigger = 0,
+}: ManagerMemoryDrawerProps) {
   const [snapshot, setSnapshot] = useState<SandboxStateSnapshotDTO | null>(null)
   const [syncStatus, setSyncStatus] = useState<HermesSyncStatusDTO | null>(null)
   const [isSyncing, setIsSyncing] = useState(false)
   const [syncMsg, setSyncMsg] = useState<string | null>(null)
   const [promotingSkill, setPromotingSkill] = useState<string | null>(null)
   const [promoteMsg, setPromoteMsg] = useState<string | null>(null)
+  const [expandedMemory, setExpandedMemory] = useState<string | null>(null)
+  const [expandedSkill, setExpandedSkill] = useState<string | null>(null)
 
   useEffect(() => {
     if (!isOpen) return
 
     api.getSandboxState().then(setSnapshot).catch(() => {})
     api.getHermesSyncStatus().then(setSyncStatus).catch(() => {})
-  }, [isOpen])
+  }, [isOpen, refreshTrigger])
 
   if (!isOpen) return null
 
@@ -34,8 +44,8 @@ export default function ManagerMemoryDrawer({ isOpen, onClose }: ManagerMemoryDr
       setSyncMsg(res.success ? 'อัปเดตตามต้นน้ำสำเร็จ' : `ข้อผิดพลาด: ${res.output}`)
       const updated = await api.getHermesSyncStatus()
       setSyncStatus(updated)
-    } catch (err: any) {
-      setSyncMsg(err.message || 'เกิดข้อผิดพลาดในการดึงอัปเดต')
+    } catch (err: unknown) {
+      setSyncMsg(getErrorMessage(err, 'เกิดข้อผิดพลาดในการดึงอัปเดต'))
     } finally {
       setIsSyncing(false)
     }
@@ -49,8 +59,8 @@ export default function ManagerMemoryDrawer({ isOpen, onClose }: ManagerMemoryDr
       setPromoteMsg(res.message || 'อนุมัติเปิดใช้งานสกิลสำเร็จ')
       const updated = await api.getSandboxState()
       setSnapshot(updated)
-    } catch (err: any) {
-      setPromoteMsg(err.message || 'ไม่สามารถอนุมัติสกิลได้')
+    } catch (err: unknown) {
+      setPromoteMsg(getErrorMessage(err, 'ไม่สามารถอนุมัติสกิลได้'))
     } finally {
       setPromotingSkill(null)
     }
@@ -93,9 +103,15 @@ export default function ManagerMemoryDrawer({ isOpen, onClose }: ManagerMemoryDr
                 <RefreshIcon className="h-3.5 w-3.5 text-section-accent" />
                 <span>NousResearch/hermes-agent</span>
               </span>
-              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                Isolated Clone
-              </span>
+              {syncStatus?.has_updates ? (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  มีอัปเดตใหม่ ({syncStatus.upstream_commit})
+                </span>
+              ) : (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  Isolated Clone
+                </span>
+              )}
             </div>
 
             <div className="space-y-1.5 text-xs text-slate-600">
@@ -128,7 +144,33 @@ export default function ManagerMemoryDrawer({ isOpen, onClose }: ManagerMemoryDr
           <div className="rounded-2xl border border-sky-100 bg-surface p-4 shadow-sm">
             <h4 className="text-xs font-bold text-sky-900 mb-2">🧠 ความจำระยะยาว (manager_sandbox/memory/)</h4>
             <div className="space-y-2">
-              {snapshot?.memory_files && snapshot.memory_files.length > 0 ? (
+              {snapshot?.memory_previews && snapshot.memory_previews.length > 0 ? (
+                snapshot.memory_previews.map((mem) => {
+                  const isExp = expandedMemory === mem.filename
+                  return (
+                    <div
+                      key={mem.filename}
+                      className="rounded-xl border border-sky-100 bg-white p-2.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setExpandedMemory(isExp ? null : mem.filename)}
+                        className="flex w-full items-center justify-between text-left"
+                      >
+                        <span className="font-medium text-sky-950">📄 {mem.filename}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {mem.char_count}/{mem.char_limit} chars {isExp ? '▲' : '▼'}
+                        </span>
+                      </button>
+                      {isExp && (
+                        <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-sky-50/60 p-2 font-mono text-[11px] text-slate-700">
+                          {mem.preview?.trim() || '(ว่าง)'}
+                        </pre>
+                      )}
+                    </div>
+                  )
+                })
+              ) : snapshot?.memory_files && snapshot.memory_files.length > 0 ? (
                 snapshot.memory_files.map((file) => (
                   <div
                     key={file}
@@ -186,23 +228,145 @@ export default function ManagerMemoryDrawer({ isOpen, onClose }: ManagerMemoryDr
             </h4>
             <div className="space-y-2">
               {snapshot?.active_skills && snapshot.active_skills.length > 0 ? (
-                snapshot.active_skills.map((skill) => (
-                  <div
-                    key={skill.name}
-                    className="rounded-xl border border-sky-100 bg-white p-2.5 text-xs"
-                  >
-                    <div className="flex items-center gap-1.5 font-medium text-sky-950">
-                      <SparklesIcon className="h-3.5 w-3.5 text-sky-500 shrink-0" />
-                      <span>{skill.name}</span>
+                snapshot.active_skills.map((skill) => {
+                  const isExp = expandedSkill === skill.name
+                  return (
+                    <div
+                      key={skill.name}
+                      className="rounded-xl border border-sky-100 bg-white p-2.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedSkill(isExp ? null : skill.name)}
+                          className="flex items-center gap-1.5 font-medium text-sky-950 text-left min-w-0"
+                        >
+                          <SparklesIcon className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                          <span className="truncate">{skill.name}</span>
+                          {skill.pinned && (
+                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
+                              PIN
+                            </span>
+                          )}
+                          {skill.state === 'stale' && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Stale
+                            </span>
+                          )}
+                        </button>
+                        {(skill.use_count || skill.view_count || skill.patch_count) ? (
+                          <span className="text-[10px] text-slate-400 shrink-0">
+                            u:{skill.use_count ?? 0} v:{skill.view_count ?? 0} p:{skill.patch_count ?? 0}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">{skill.description}</div>
+                      {skill.scripts && skill.scripts.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {skill.scripts.map((sc) => (
+                            <span key={sc} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                              scripts/{sc}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {isExp && (
+                        <div className="mt-2 space-y-2 border-t border-sky-100 pt-2">
+                          {skill.content_preview && (
+                            <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-sky-50/50 p-2 font-mono text-[11px] text-slate-700">
+                              {skill.content_preview}
+                            </pre>
+                          )}
+                          {onQuickCommand && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onQuickCommand(`/${skill.name}`)
+                                  onClose()
+                                }}
+                                className="rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100"
+                              >
+                                ▶ เรียกใช้สกิล
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onQuickCommand(`${skill.pinned ? '/unpin' : '/pin'} ${skill.name}`)
+                                  onClose()
+                                }}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                {skill.pinned ? '📌 เลิกปักหมุด' : '📌 ปักหมุดถาวร'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[11px] text-slate-500 line-clamp-1">{skill.description}</div>
-                  </div>
-                ))
+                  )
+                })
               ) : (
                 <p className="text-xs text-slate-500 italic">ไม่มีสกิลเพิ่มเติมในขณะนี้</p>
               )}
             </div>
           </div>
+
+          {/* Archived Skills */}
+          {snapshot?.archived_skills && snapshot.archived_skills.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 shadow-sm">
+              <h4 className="text-xs font-bold text-slate-700 mb-2">
+                🗄️ สกิลที่ถูกจัดเก็บชั่วคราว (.archive)
+              </h4>
+              <div className="space-y-1.5">
+                {snapshot.archived_skills.map((skill) => (
+                  <div
+                    key={skill.name}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                  >
+                    <span className="truncate font-medium text-slate-700">{skill.name}</span>
+                    {onQuickCommand && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onQuickCommand(`/restore ${skill.name}`)
+                          onClose()
+                        }}
+                        className="shrink-0 rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:bg-sky-100"
+                      >
+                        ♻️ กู้คืน
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Self-Evolution Timeline */}
+          {snapshot?.recent_audit_entries && snapshot.recent_audit_entries.length > 0 && (
+            <div className="rounded-2xl border border-sky-100 bg-surface p-4 shadow-sm">
+              <h4 className="text-xs font-bold text-sky-900 mb-2">📈 บันทึกวิวัฒนาการล่าสุด (Evolution Timeline)</h4>
+              <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1 custom-scrollbar">
+                {snapshot.recent_audit_entries.slice(0, 12).map((entry, idx) => (
+                  <div
+                    key={`${entry.ts}-${idx}`}
+                    className="rounded-lg border border-sky-100/80 bg-white px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-800">
+                        {entry.event}
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        {entry.ts ? entry.ts.slice(0, 19).replace('T', ' ') : ''}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-slate-600 line-clamp-2">{entry.summary}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="pt-4 border-t border-sky-100 text-center">

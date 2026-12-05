@@ -287,25 +287,24 @@ class MacroExportAuditor:
         bundle_captured: Set[str] = set()
         if bundle_dir and bundle_dir.exists():
             sources_dir = bundle_dir / "sources" if (bundle_dir / "sources").exists() else bundle_dir
-            for f in sources_dir.glob("*.md"):
+            grouped_contents: Dict[str, List[str]] = {}
+            for f in sorted(sources_dir.glob("*.md")):
                 bundle_files.append(f.name)
                 content = f.read_text(encoding="utf-8")
+                family_key = re.sub(r"-part-\d+\.md$", "", f.name)
+                if family_key == f.name:
+                    family_key = f.stem
+                grouped_contents.setdefault(family_key, []).append(content)
 
-                # Check truncation in rendered files
-                if f.name == "reports-history-001.md":
-                    # Verify not sliced to 10
+            assembled = {k: "".join(parts) for k, parts in grouped_contents.items()}
+            for family_key, content in assembled.items():
+                if family_key == "reports-history-001":
                     matches = re.findall(r"### Report: ([^\n]+)", content)
                     for m in matches:
                         bundle_captured.add(f"report:{m.strip()}")
 
-                elif f.name == "observables-global-001.md":
-                    pass
-
-                elif f.name == "news-and-references-001.md":
-                    pass
-
-                elif f.name == "structured-appendix-001.md":
-                    # Check raw JSON blocks
+                elif family_key == "structured-appendix-001":
+                    # Check raw JSON blocks across reassembled appendix parts
                     if "```json:latest_report" not in content:
                         diffs.append(
                             AuditDiff(

@@ -46,16 +46,13 @@ def is_transient_upstream_error(exc: Exception) -> bool:
         if exc.status_code is not None and 400 <= exc.status_code < 500 and exc.status_code not in (429, 403):
             return False
         return True
-    try:
-        import requests
-        if isinstance(exc, (requests.ConnectionError, requests.Timeout, requests.RequestException)):
-            if isinstance(exc, requests.HTTPError) and exc.response is not None:
-                code = exc.response.status_code
-                if 400 <= code < 500 and code not in (429, 403):
-                    return False
-            return True
-    except ImportError:
-        pass
+    mro_names = {cls.__name__ for cls in type(exc).__mro__}
+    if mro_names & {"ConnectionError", "Timeout", "ReadTimeout", "ConnectTimeout", "RequestException", "HTTPError", "HTTPStatusError"}:
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None) if response is not None else getattr(exc, "status_code", None)
+        if isinstance(status_code, int) and 400 <= status_code < 500 and status_code not in (429, 403):
+            return False
+        return True
     if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
         return True
     # General upstream failures (e.g. mock side_effect exceptions) are transient
@@ -331,6 +328,34 @@ class ThreadSafeTTLCache:
         with self._global_lock:
             self._entries.clear()
             self._key_locks.clear()
+
+
+def serialize_cache_object(obj: Any) -> Any:
+    """Recursively convert dataclasses, enums, Pydantic models, and containers to JSON-safe dicts/lists."""
+    from enum import Enum
+
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+    if isinstance(obj, Enum):
+        return serialize_cache_object(obj.value)
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return {k: serialize_cache_object(v) for k, v in dataclasses.asdict(obj).items()}
+    if hasattr(obj, "model_dump") and not isinstance(obj, type):
+        try:
+            return serialize_cache_object(obj.model_dump(mode="json"))
+        except TypeError:
+            return serialize_cache_object(obj.model_dump())
+    if isinstance(obj, (list, tuple, set)):
+        return [serialize_cache_object(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: serialize_cache_object(v) for k, v in obj.items()}
+    if hasattr(obj, "__dict__") and not isinstance(obj, type):
+        return {
+            k: serialize_cache_object(v)
+            for k, v in obj.__dict__.items()
+            if not str(k).startswith("_")
+        }
+    return obj
 
 
 # Alias for backwards compatibility with adapters

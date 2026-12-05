@@ -123,7 +123,26 @@ class FarsideEtfFlowsAdapter(SpotEtfFlowsPort):
         if not date_rows:
             raise ProviderError(f"No date rows found in Farside {asset} table", source="Farside")
 
+        def _row_has_published_flows(row_cells: List[str]) -> bool:
+            if ticker_headers and len(ticker_headers) == len(row_cells):
+                for i, ticker in enumerate(ticker_headers):
+                    t_clean = ticker.strip().upper()
+                    if not t_clean or t_clean in ("DATE", "TOTAL", "FEE", "SEED"):
+                        continue
+                    if _parse_farside_number(row_cells[i]) is not None:
+                        return True
+                return False
+            tot = _parse_farside_number(row_cells[-1])
+            return tot is not None and tot != 0.0
+
         last_row = date_rows[-1]
+        skipped_pending_dates: List[str] = []
+        for candidate in reversed(date_rows):
+            if _row_has_published_flows(candidate):
+                last_row = candidate
+                break
+            skipped_pending_dates.append(candidate[0])
+
         raw_date_str = last_row[0]
         try:
             iso_date = datetime.strptime(raw_date_str, "%d %b %Y").strftime("%Y-%m-%d")
@@ -153,14 +172,26 @@ class FarsideEtfFlowsAdapter(SpotEtfFlowsPort):
                     )
                 )
 
+        missing_issuers = [item.ticker for item in issuers if item.daily_net_inflow_usd is None]
+        is_partial = (daily_total_usd is None) or bool(missing_issuers)
+        notes = f"Parsed from Farside Investors; {len(issuers)} issuers." if issuers else "Farside table"
+        if missing_issuers:
+            reported_count = len(issuers) - len(missing_issuers)
+            notes += (
+                f" Partial session — pending issuers not yet reported: {', '.join(missing_issuers)} "
+                f"({reported_count}/{len(issuers)} reported)."
+            )
+        if skipped_pending_dates:
+            notes += f" Skipped pending session(s) with no published issuer flows: {', '.join(skipped_pending_dates)}."
+
         return SpotEtfFlowSnapshot(
             asset=asset,
             report_date=iso_date,
             daily_total_usd=daily_total_usd,
             cumulative_total_usd=cum_total_usd,
             issuers=tuple(issuers),
-            is_partial=(daily_total_usd is None),
-            completeness_notes=f"Parsed from Farside Investors; {len(issuers)} issuers." if issuers else "Farside table",
+            is_partial=is_partial,
+            completeness_notes=notes,
             fetched_at=time.time(),
             source="Farside",
         )

@@ -1,7 +1,8 @@
-import { AGENT_ROSTER, type AgentRosterItem } from '../AgentStatusPanel'
+import { AGENT_ROSTER, type AgentRosterItem } from '../agentRoster'
 import type { ActiveAgentStatusDTO } from '../../api/types'
 import { nodeDisplayName } from '../../lib/nodeDisplayNames'
 import { flowLabel } from '../../lib/flows'
+import { BoltStrategyIcon, SparklesIcon, SwarmNodesIcon } from '../ui/AppIcons'
 
 export interface ManagerSwarmViewProps {
   activeStatus?: ActiveAgentStatusDTO | null
@@ -9,35 +10,46 @@ export interface ManagerSwarmViewProps {
 }
 
 // ข้อมูลความสามารถและเครื่องมือเฉพาะทางของแต่ละ Specialist Agent
-const AGENT_CAPABILITIES: Record<string, { roleTitle: string; tools: string[]; focusArea: string }> = {
+const AGENT_CAPABILITIES: Record<
+  string,
+  { roleTitle: string; tools: string[]; focusArea: string; quickPrompt: string }
+> = {
   'Macro Quant': {
     roleTitle: 'Quantitative Observable Matrix',
     tools: ['Bond Yield Curve', 'FRED Data Matrix', 'Liquidity Proxy'],
     focusArea: 'คำนวณ Yield Spread, ค่าเงินดอลลาร์ และดัชนีชี้วัดเศรษฐกิจเชิงปริมาณ',
+    quickPrompt: 'ช่วยสรุปสัญญาณ Macro Quant ล่าสุด (Yield Curve, Liquidity และความเสี่ยงระบบ)',
   },
   'Macro Economist': {
     roleTitle: 'Global Macro & Policy Specialist',
     tools: ['Fed/BoT Tracker', 'Policy Sentiment', 'Regime Synthesis'],
     focusArea: 'วิเคราะห์นโยบายการเงิน ธนาคารกลาง ทิศทางดอกเบี้ย และสภาวะเศรษฐกิจมหภาค',
+    quickPrompt: 'ช่วยวิเคราะห์ทิศทางนโยบายดอกเบี้ย Fed/BoT และ Macro Regime ที่กระทบพอร์ตตอนนี้',
   },
   'Strategic Allocator': {
     roleTitle: 'Guardrails & Portfolio Optimizer',
     tools: ['3-Bucket Allocation', 'Risk Parity', 'Regime Guardrails'],
     focusArea: 'กำหนดสัดส่วนสินทรัพย์ 3 ถัง (สภาพคล่อง / หลัก / เติบโต) ตามสภาวะตลาด',
+    quickPrompt: 'ช่วยทบทวนสัดส่วนพอร์ต 3 ถังและ Guardrails ปัจจุบัน พร้อมข้อเสนอแนะในการปรับสมดุล',
   },
   'Equity Intel': {
     roleTitle: '3-Stage Stock Deep Dive',
     tools: ['5x5 DCF Sensitivity', 'Earnings Analyzer', 'Moat Scenarios'],
     focusArea: 'วิเคราะห์หุ้นรายตัวเชิงลึก 3 ขั้นตอน: งบการเงิน, Transcript และมูลค่าเหมาะสม',
+    quickPrompt: 'ช่วยคัดกรองและวิเคราะห์ Valuation รวมถึงจุดเสี่ยงของหุ้นหลักในพอร์ตตอนนี้',
   },
   Archivist: {
     roleTitle: 'Obsidian Memory & Knowledge Vault',
     tools: ['Obsidian Adapter', 'Vector Search', 'Audit Trail'],
     focusArea: 'บันทึกบทเรียน การตัดสินใจลงทุน และประวัติพอร์ตลงใน Obsidian Vault',
+    quickPrompt: 'ช่วยสรุปบทเรียนการลงทุนและบันทึกสำคัญล่าสุดจาก Knowledge Vault ที่เกี่ยวกับพอร์ตปัจจุบัน',
   },
 }
 
-export default function ManagerSwarmView({ activeStatus }: ManagerSwarmViewProps) {
+export default function ManagerSwarmView({
+  activeStatus,
+  onTriggerResearch,
+}: ManagerSwarmViewProps) {
   const isRunning = Boolean(activeStatus?.running)
   const isOtherFlow = isRunning && activeStatus?.flow !== 'manager'
   const activeNode = activeStatus?.node
@@ -49,7 +61,7 @@ export default function ManagerSwarmView({ activeStatus }: ManagerSwarmViewProps
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-sky-400 via-cyan-400 to-sky-600 text-white shadow-[0_2px_10px_rgba(14,165,233,0.3)]">
-              <span className="text-base">🐝</span>
+              <SwarmNodesIcon className="h-4 w-4" />
             </div>
             <div>
               <h3 className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
@@ -109,6 +121,7 @@ export default function ManagerSwarmView({ activeStatus }: ManagerSwarmViewProps
             roleTitle: agent.sublabel,
             tools: ['Trinity Core'],
             focusArea: agent.sublabel,
+            quickPrompt: `ช่วยปรึกษาและวิเคราะห์ประเด็นด้าน ${agent.label}`,
           }
 
           return (
@@ -176,20 +189,33 @@ export default function ManagerSwarmView({ activeStatus }: ManagerSwarmViewProps
                 {caps.focusArea}
               </p>
 
-              {/* Tool Chips */}
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {caps.tools.map((tool) => (
-                  <span
-                    key={tool}
-                    className={`rounded-md border px-2 py-0.5 text-xs font-medium font-mono ${
-                      isActive
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-sky-100 bg-sky-50/60 text-sky-700'
-                    }`}
+              {/* Tool Chips + Quick Trigger */}
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {caps.tools.map((tool) => (
+                    <span
+                      key={tool}
+                      className={`rounded-md border px-2 py-0.5 text-xs font-medium font-mono ${
+                        isActive
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-sky-100 bg-sky-50/60 text-sky-700'
+                      }`}
+                    >
+                      {tool}
+                    </span>
+                  ))}
+                </div>
+                {onTriggerResearch && (
+                  <button
+                    type="button"
+                    onClick={() => onTriggerResearch(caps.quickPrompt)}
+                    aria-label={`สั่งวิเคราะห์ด้วย ${agent.label}`}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800 shadow-xs transition-colors hover:border-sky-300 hover:bg-sky-50"
                   >
-                    {tool}
-                  </span>
-                ))}
+                    <SparklesIcon className="h-3 w-3 text-sky-600" />
+                    <span>เรียกปรึกษา →</span>
+                  </button>
+                )}
               </div>
             </div>
           )
@@ -198,8 +224,9 @@ export default function ManagerSwarmView({ activeStatus }: ManagerSwarmViewProps
 
       {/* Collaboration Flow Diagram Card */}
       <div className="rounded-2xl border border-sky-100 bg-white/70 p-4 shadow-sm">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
-          🏛️ Trinity Multi-Agent Architecture
+        <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
+          <BoltStrategyIcon className="h-3.5 w-3.5 text-sky-600" />
+          <span>Trinity Multi-Agent Architecture</span>
         </h4>
         <div className="flex flex-col gap-2 text-xs font-medium text-slate-700">
           <div className="flex items-center gap-2.5 p-2 rounded-xl bg-sky-50/70 border border-sky-100">

@@ -16,11 +16,7 @@ from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRe
 from tools.portfolio.services.batch_trade_import_service import BatchTradeImportService
 from tools.portfolio.services.trading_service import PortfolioTradingService
 from tools.portfolio.services.ledger_service import PortfolioLedgerService
-from tools.portfolio.services.dime_sync_service import (
-    DimeSyncService,
-    _load_sync_history,
-    _save_sync_history,
-)
+from tools.portfolio.services.dime_sync_service import DimeSyncService
 from tools.portfolio.ports.trade_ingestion_port import (
     TradeEmailSourcePort,
     TradeDocumentParserPort,

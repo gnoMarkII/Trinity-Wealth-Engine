@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import ManagerSwarmView from './ManagerSwarmView'
 
 describe('ManagerSwarmView', () => {
@@ -48,5 +48,19 @@ describe('ManagerSwarmView', () => {
     )
 
     expect(screen.getByText(/กำลังรัน Workflow: News\/YouTube/)).toBeInTheDocument()
+  })
+
+  it('invokes onTriggerResearch when clicking a specialist quick action button', () => {
+    const onTriggerResearch = vi.fn()
+    render(
+      <ManagerSwarmView
+        activeStatus={{ running: false, flow: null, node: null, job_id: null }}
+        onTriggerResearch={onTriggerResearch}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'สั่งวิเคราะห์ด้วย Macro Quant' }))
+    expect(onTriggerResearch).toHaveBeenCalledTimes(1)
+    expect(onTriggerResearch).toHaveBeenCalledWith(expect.stringContaining('Macro Quant'))
   })
 })

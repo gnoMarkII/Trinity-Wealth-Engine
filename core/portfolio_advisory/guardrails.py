@@ -11,13 +11,15 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import logging
 import math
 from typing import Any, List, Optional, Tuple
 
 from core.portfolio_advisory.models import (
     DataAnomalyWarning,
-    QuarantinedHoldingItem,
 )
+
+_log = logging.getLogger(__name__)
 
 
 def safe_decimal(
@@ -29,7 +31,7 @@ def safe_decimal(
 
     Handles NaN, Inf, -Inf, None, MagicMock, and unparseable strings gracefully.
     """
-    if val is None or val.__class__.__name__ == "MagicMock":
+    if val is None or isinstance(val, bool) or val.__class__.__name__ == "MagicMock":
         return default
     if isinstance(val, (int, Decimal)):
         res = Decimal(str(val))
@@ -79,8 +81,14 @@ def resolve_holding_currency_and_market(holding: Any) -> Tuple[str, str]:
 
     avg_usd = getattr(holding, "avg_cost_usd", None)
     avg_thb = getattr(holding, "avg_cost_thb", None)
-    has_usd = isinstance(avg_usd, (int, float, Decimal)) and float(avg_usd) > 0
-    has_thb = isinstance(avg_thb, (int, float, Decimal)) and float(avg_thb) > 0
+    has_usd = (
+        isinstance(avg_usd, (int, float, Decimal))
+        and (safe_decimal(avg_usd, default=Decimal("0"), quantum=None) or Decimal("0")) > Decimal("0")
+    )
+    has_thb = (
+        isinstance(avg_thb, (int, float, Decimal))
+        and (safe_decimal(avg_thb, default=Decimal("0"), quantum=None) or Decimal("0")) > Decimal("0")
+    )
 
     if has_usd and not has_thb:
         return "US", "USD"
@@ -115,8 +123,15 @@ def check_future_date_anomaly(date_str: Optional[str], threshold_days: int = 1) 
                 severity="critical",
                 remedy_hint="Ensure system clock and upstream report generation dates are synchronized.",
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        _log.warning("T1 check_future_date_anomaly failed to parse date '%s': %s", date_str, exc)
+        return DataAnomalyWarning(
+            guardrail_code="MALFORMED_DATE_ANOMALY",
+            ticker="",
+            message=f"Malformed date '{date_str}' could not be parsed as ISO-8601",
+            severity="warning",
+            remedy_hint="Ensure upstream report dates use valid ISO-8601 format (YYYY-MM-DD).",
+        )
     return None
 
 
@@ -136,14 +151,32 @@ def check_stale_portfolio_price(
     if price_date:
         try:
             p_date = date.fromisoformat(str(price_date)[:10])
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("T2 check_stale_portfolio_price failed to parse price_date '%s': %s", price_date, exc)
+            warn = DataAnomalyWarning(
+                guardrail_code="PORTFOLIO_PRICE_OLDER_THAN_SIDECAR",
+                ticker="",
+                message=f"Malformed portfolio price date '{price_date}' — failing closed as stale",
+                severity="warning",
+                remedy_hint="Trigger a price refresh to regenerate a valid market valuation timestamp.",
+            )
+            return True, warn
 
     if sidecar_date:
         try:
             s_date = date.fromisoformat(str(sidecar_date)[:10])
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("T2 check_stale_portfolio_price failed to parse sidecar_date '%s': %s", sidecar_date, exc)
+
+    if p_date and s_date and p_date < s_date:
+        warn = DataAnomalyWarning(
+            guardrail_code="PORTFOLIO_PRICE_OLDER_THAN_SIDECAR",
+            ticker="",
+            message=f"Portfolio price date ({p_date}) is older than sidecar analysis date ({s_date})",
+            severity="warning",
+            remedy_hint="Trigger a price refresh to synchronize portfolio prices with the latest equity analysis.",
+        )
+        return True, warn
 
     if p_date:
         days_old = (today - p_date).days
@@ -186,8 +219,16 @@ def check_macro_cross_scale_drift(
                     severity="warning",
                     remedy_hint="Run Strategic Allocator to refresh macro direction before aggressive rebalancing.",
                 ))
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("T3 check_macro_cross_scale_drift failed to parse macro_evaluated_at '%s': %s", macro_evaluated_at, exc)
+            is_stale = True
+            warnings.append(DataAnomalyWarning(
+                guardrail_code="CROSS_SCALE_DATE_DRIFT",
+                ticker="MACRO",
+                message=f"Malformed macro strategy timestamp '{macro_evaluated_at}' — failing closed as stale",
+                severity="warning",
+                remedy_hint="Run Strategic Allocator to regenerate a valid macro direction timestamp.",
+            ))
     else:
         is_stale = True
 

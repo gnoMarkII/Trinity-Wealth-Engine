@@ -118,8 +118,8 @@ class NotebookLMPostProductionApplicationService:
             title, summary, source_ref = extract_briefing_metadata(briefing_path, raw_text)
             if self._outbox is not None:
                 existing = self._outbox.get(delivery_key)
-                if existing and existing.get("status") == "sent":
-                    self._log_step(job_id, "discord_skipped", "ข้ามการส่ง Discord (outbox ส่งสำเร็จแล้ว)")
+                if existing and existing.get("status") in ("sent", "skipped"):
+                    self._log_step(job_id, "discord_skipped", "ข้ามการส่ง Discord (outbox ดำเนินการแล้ว)")
                     return
                 self._outbox.enqueue(
                     event_id=delivery_key,
@@ -134,6 +134,10 @@ class NotebookLMPostProductionApplicationService:
                         "source_ref": source_ref,
                     },
                 )
+                claim_fn = getattr(self._outbox, "claim_for_delivery", None)
+                if callable(claim_fn) and not claim_fn(delivery_key):
+                    self._log_step(job_id, "discord_skipped", "ข้ามการส่ง Discord (worker อื่นกำลังจัดส่ง)")
+                    return
             delivery = self._notifier.send(
                 audio_path=result.audio_path,
                 title=title,
@@ -148,8 +152,12 @@ class NotebookLMPostProductionApplicationService:
                 self._state.mark_discord_events_sent(card_id, [delivery_key])
                 self._log_step(job_id, "discord", f"โพสต์ไฟล์เสียงขึ้น Discord สำเร็จ: {Path(result.audio_path).name}")
             elif status == "skipped_oversize":
+                if self._outbox is not None and hasattr(self._outbox, "mark_skipped"):
+                    self._outbox.mark_skipped(delivery_key, message or "skipped_oversize")
                 self._log_step(job_id, "discord_skipped_oversize", f"⚠️ {message}")
             elif status == "skipped_disabled":
+                if self._outbox is not None and hasattr(self._outbox, "mark_skipped"):
+                    self._outbox.mark_skipped(delivery_key, message or "skipped_disabled")
                 self._log_step(job_id, "discord_skipped", f"ข้ามการส่ง Discord ({message})")
             else:
                 if self._outbox is not None:

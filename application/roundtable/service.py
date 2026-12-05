@@ -274,8 +274,19 @@ class RoundtableApplicationService:
         self._session_locks: Dict[str, asyncio.Lock] = {}
         self._stream_locks: Dict[str, asyncio.Lock] = {}
         self._cancel_events: Dict[str, asyncio.Event] = {}
+        self._vault_save_receipts: Dict[tuple[str, bool], SaveToVaultResponseDTO] = {}
+
+    def _prune_idle_locks(self) -> None:
+        if len(self._session_locks) > 256:
+            for sid in [k for k, lk in list(self._session_locks.items()) if not lk.locked()][:128]:
+                self._session_locks.pop(sid, None)
+        if len(self._stream_locks) > 256:
+            for sid in [k for k, lk in list(self._stream_locks.items()) if not lk.locked()][:128]:
+                self._stream_locks.pop(sid, None)
+                self._cancel_events.pop(sid, None)
 
     def _get_stream_lock(self, session_id: str) -> asyncio.Lock:
+        self._prune_idle_locks()
         lock = self._stream_locks.get(session_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -283,6 +294,7 @@ class RoundtableApplicationService:
         return lock
 
     def _get_lock(self, session_id: str) -> asyncio.Lock:
+        self._prune_idle_locks()
         lock = self._session_locks.get(session_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -1214,6 +1226,10 @@ class RoundtableApplicationService:
         if session.primary_ticker:
             tags.append(session.primary_ticker.lower())
 
+        receipt_key = (session_id, bool(req.also_update_thesis))
+        if receipt_key in self._vault_save_receipts:
+            return self._vault_save_receipts[receipt_key]
+
         res = self._vault_writer.save_roundtable_note(
             title=title,
             markdown_content=markdown_content,
@@ -1227,12 +1243,15 @@ class RoundtableApplicationService:
             if upd:
                 thesis_claim_id = str(upd.get("claim_id") or "") or None
 
-        return SaveToVaultResponseDTO(
+        response_dto = SaveToVaultResponseDTO(
             ok=bool(res.get("ok", True)),
             vault_path=str(res.get("vault_path") or ""),
             thesis_claim_id=thesis_claim_id,
             message="บันทึกลง Obsidian Vault สำเร็จ",
         )
+        if response_dto.ok:
+            self._vault_save_receipts[receipt_key] = response_dto
+        return response_dto
 
     def update_thesis(
         self, session_id: str, req: UpdateThesisFromPlaybookRequest

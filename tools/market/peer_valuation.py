@@ -5,6 +5,7 @@
 
 ไม่รวมใน composite_score — เป็น contextual indicator แยกต่างหาก (ดู schemas/micro_quant_schemas.py)
 """
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -132,17 +133,36 @@ def compute_peer_relative_score(
     Returns:
         (peer_relative_score, pe_vs_peer_avg_pct, peer_count, flag)
     """
-    if own_pe is None or own_pe <= 0:
+    if own_pe is None or isinstance(own_pe, bool) or own_pe <= 0:
         return None, None, None, "missing_own_pe:peer_relative"
 
-    valid_pes = [p["pe"] for p in peer_metrics if p.get("pe") is not None and p["pe"] > 0]
+    valid_pes: List[Decimal] = []
+    for p in peer_metrics:
+        raw_pe = p.get("pe")
+        if raw_pe is None or isinstance(raw_pe, bool):
+            continue
+        try:
+            d = raw_pe if isinstance(raw_pe, Decimal) else Decimal(str(raw_pe))
+            if d.is_finite() and d > Decimal("0"):
+                valid_pes.append(d)
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+
     if len(valid_pes) < _MIN_VALID_PEERS:
         return None, None, len(valid_pes), "insufficient_peers:peer_relative"
 
-    peer_avg_pe = sum(valid_pes) / len(valid_pes)
-    pe_vs_peer_avg_pct = round((own_pe - peer_avg_pe) / peer_avg_pe * 100, 2)
+    own_pe_d = own_pe if isinstance(own_pe, Decimal) else Decimal(str(own_pe))
+    peer_avg_pe_d = sum(valid_pes, Decimal("0")) / Decimal(len(valid_pes))
+    pe_vs_peer_d = (((own_pe_d - peer_avg_pe_d) / peer_avg_pe_d) * Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    pe_vs_peer_avg_pct = float(pe_vs_peer_d)
 
     score = _linear_score(pe_vs_peer_avg_pct, best=-20, worst=50)
-    score = round(score, 1) if score is not None else None
+    score = (
+        float(Decimal(str(score)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+        if score is not None
+        else None
+    )
 
     return score, pe_vs_peer_avg_pct, len(valid_pes), None

@@ -12,6 +12,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from core.financial_parsers import extract_json_block
 from core.llm_factory import detect_provider, get_llm
+from core.model_registry import get_model_name
+from core.prompt_harness import get_harness
+from core.security import sanitize_messages_for_llm
 from application.investor_essence.dto import (
     AllocationPlanRowProposal,
     AxisProposal,
@@ -38,14 +41,8 @@ from application.investor_essence.ports import (
 
 logger = logging.getLogger(__name__)
 
-PROMPT_DIR = Path(__file__).resolve().parent.parent.parent.parent / "prompts" / "skills" / "investor_essence"
-
-
 def _read_prompt(filename: str) -> str:
-    path = PROMPT_DIR / filename
-    if not path.is_file():
-        raise FileNotFoundError(f"Missing prompt template: {path}")
-    return path.read_text(encoding="utf-8")
+    return get_harness("investor_essence").get_skill_text(filename, strict=False)
 
 
 def _safe_json_loads(text: str) -> Dict[str, Any]:
@@ -70,8 +67,9 @@ class LlmInvestorEssenceAdapter(
     def _get_active_llm(self, temperature: float = 0.2) -> BaseChatModel:
         if self._llm is not None:
             return self._llm
-        provider = detect_provider("gemini-2.5-flash")
-        return get_llm(provider, "gemini-2.5-flash", temperature=temperature)
+        model_name = get_model_name("investor_essence")
+        provider = detect_provider(model_name)
+        return get_llm(provider, model_name, temperature=temperature)
 
     def _invoke_and_parse(self, system_prompt: str, user_prompt: str) -> Dict[str, Any]:
         last_exc: Optional[Exception] = None
@@ -82,10 +80,10 @@ class LlmInvestorEssenceAdapter(
                 prompt_text = user_prompt
                 if attempt > 0:
                     prompt_text += "\n\nคำเตือน: โปรดส่งผลลัพธ์เป็น JSON ล้วนๆ ที่ถูกต้องตามมาตรฐาน JSON (RFC 8259) เท่านั้น ห้ามใส่คอมเมนต์หรือ trailing comma และ escape double quotes ภายในข้อความอย่างถูกต้อง"
-                messages = [
+                messages = sanitize_messages_for_llm([
                     SystemMessage(content=system_prompt),
                     HumanMessage(content=prompt_text),
-                ]
+                ])
                 response = llm.invoke(messages)
                 content = response.content if hasattr(response, "content") else str(response)
                 return _safe_json_loads(content)

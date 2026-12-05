@@ -28,6 +28,7 @@ export const PromiseMethodologyAccordion: React.FC<PromiseMethodologyAccordionPr
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
+        aria-label="วิธีการ เกณฑ์ให้คะแนน และบทถอดความที่ใช้"
         className="w-full p-5 text-left flex items-center justify-between gap-4 hover:bg-surface-muted/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-section-accent/60"
       >
         <div className="flex items-center gap-3">

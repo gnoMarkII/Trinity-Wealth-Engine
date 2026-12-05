@@ -1,48 +1,23 @@
 """GET/POST /api/kanban/cards, PUT /api/kanban/move — state เก็บใน SQLite ของ Web UI เอง
 ไม่สร้างไฟล์ลง Obsidian Vault (ดู Rev.2 1.1 — Vault ต้องคงความสะอาดเป็น institutional archive)
 """
-from typing import Optional
-
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from api.auth import require_session
 from api.dependencies import get_kanban_service
+from api.schemas.kanban import (
+    CreateCardRequest,
+    CreateCardResponse,
+    KanbanCardDTO,
+    MoveCardRequest,
+    ToggleDiscordRequest,
+    UpdateCardRequest,
+)
 from application.kanban.service import KanbanApplicationService
-from api.schemas import KanbanCardDTO
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
 _VALID_COLUMNS = {"backlog", "approval", "executing", "done"}
-
-
-class CreateCardRequest(BaseModel):
-    title: str
-    flow: str = "manager"
-    prompt: Optional[str] = None
-    scope: str = "both"
-
-
-class UpdateCardRequest(BaseModel):
-    title: str
-    prompt: Optional[str] = None
-    flow: str
-    scope: str = "both"
-
-
-class MoveCardRequest(BaseModel):
-    card_id: str
-    column_name: str
-    job_id: Optional[str] = None
-
-
-class ToggleDiscordRequest(BaseModel):
-    enabled: bool
-
-
-class CreateCardResponse(BaseModel):
-    card: KanbanCardDTO
-    created: bool
 
 
 def _to_api_card(card) -> KanbanCardDTO:
@@ -64,7 +39,7 @@ def create_card(
 ) -> CreateCardResponse:
     title = payload.title.strip()
     if not title:
-        raise HTTPException(status_code=400, detail="title ว่างเปล่า")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="title ว่างเปล่า")
 
     card_dto, created = service.create_card(
         title=title,
@@ -83,13 +58,13 @@ def update_card(
 ) -> KanbanCardDTO:
     title = payload.title.strip()
     if not title:
-        raise HTTPException(status_code=400, detail="title ว่างเปล่า")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="title ว่างเปล่า")
 
     existing = service.get_card(card_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="ไม่พบการ์ดนี้")
     if existing.column_name != "backlog":
-        raise HTTPException(status_code=400, detail="แก้ไขได้เฉพาะการ์ดที่ยังอยู่ใน Backlog เท่านั้น")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="แก้ไขได้เฉพาะการ์ดที่ยังอยู่ใน Backlog เท่านั้น")
 
     updated = service.update_card(
         card_id=card_id,
@@ -109,7 +84,10 @@ def move_card(
     service: KanbanApplicationService = Depends(get_kanban_service),
 ) -> KanbanCardDTO:
     if payload.column_name not in _VALID_COLUMNS:
-        raise HTTPException(status_code=400, detail=f"column_name ต้องเป็นหนึ่งใน {sorted(_VALID_COLUMNS)}")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"column_name ต้องเป็นหนึ่งใน {sorted(_VALID_COLUMNS)}",
+        )
 
     updated = service.move_card(card_id=payload.card_id, target_column=payload.column_name, job_id=payload.job_id)
     if updated is None:

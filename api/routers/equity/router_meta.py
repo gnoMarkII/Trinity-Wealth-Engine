@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.dependencies import get_equity_query_service
 from api.schemas import EquityNoteContentDTO, EquitySummaryDTO
 from application.equity.query_service import EquityNoteAccessError, EquityResearchQueryService
+from core.logger import get_logger
 
+logger = get_logger(__name__)
 router = APIRouter()
 
 
@@ -30,4 +32,5 @@ def get_equity_note_content(
         status = 403 if str(exc).startswith("Access denied") else 400
         raise HTTPException(status_code=status, detail=str(exc)) from exc
     except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to read note content: {exc}") from exc
+        logger.exception("Failed to read equity note content for %s: %s", rel_path, exc)
+        raise HTTPException(status_code=500, detail="Failed to read note content due to an internal error.") from exc

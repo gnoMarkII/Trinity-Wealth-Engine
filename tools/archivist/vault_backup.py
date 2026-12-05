@@ -75,9 +75,11 @@ def create_vault_snapshot(
         shutil.move(str(tmp_zip), str(final_zip))
         checksum = _file_sha256(final_zip)
 
-        # Write sidecar checksum
+        # Write sidecar checksum atomically
+        from tools._atomic_io import _atomic_write_to
+
         chk_file = final_zip.with_suffix(".zip.sha256")
-        chk_file.write_text(f"{checksum}  {zip_name}\n", encoding="utf-8")
+        _atomic_write_to(chk_file, f"{checksum}  {zip_name}\n")
 
         logger.info("Vault snapshot created: %s (SHA256: %s)", final_zip, checksum[:12])
         return final_zip, checksum

@@ -127,15 +127,13 @@ def sha256_bytes(b: bytes) -> str:
 
 
 def write_json(path: Path, data: Any, indent: int = 2) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=indent, default=str)
+    from tools._atomic_io import _atomic_write_to
+    _atomic_write_to(path, json.dumps(data, ensure_ascii=False, indent=indent, default=str))
 
 
 def write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
+    from tools._atomic_io import _atomic_write_to
+    _atomic_write_to(path, text)
 
 
 def audit_endpoints_with_client(client) -> dict[str, dict[str, Any]]:
@@ -391,9 +389,11 @@ class MacroAcceptanceOrchestrator:
             has_webui_pw = bool(os.getenv("WEBUI_PASSWORD"))
             has_secret = bool(os.getenv("SESSION_SECRET_KEY"))
             
-            # Model ping
-            from core.llm_factory import get_llm
-            model = get_llm("google", "gemini-3.1-flash-lite-preview")
+            # Model ping via single-source model registry
+            from core.llm_factory import detect_provider, get_llm
+            from core.model_registry import get_model_name
+            model_name = get_model_name("manager")
+            model = get_llm(detect_provider(model_name), model_name)
             resp = model.invoke("test ping")
             model_ok = bool(resp and resp.content)
             
@@ -968,16 +968,16 @@ class MacroAcceptanceOrchestrator:
             runner_env["OBSIDIAN_VAULT_PATH"] = str(self.shadow_vault.resolve())
             runner_env["PYTHONIOENCODING"] = "utf-8"
             
-            log_file = open(self.ai_dir / "live_strategy_run.log", "w", encoding="utf-8")
-            proc = subprocess.Popen(cmd, cwd=PROJECT_ROOT, env=runner_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            for line in proc.stdout:
-                log_file.write(line)
-                log_file.flush()
-                stripped = line.strip()
-                if stripped and any(k in stripped for k in ["[Node Completed]", "Verifying", "COMMIT VERIFIED", "FAIL", "PASS", "Attempt", "Rate Limit", "Prompt", "Summary", "Institutional"]):
-                    print("    " + stripped)
-            proc.wait()
-            log_file.close()
+            with open(self.ai_dir / "live_strategy_run.log", "w", encoding="utf-8") as log_file:
+                proc = subprocess.Popen(cmd, cwd=PROJECT_ROOT, env=runner_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+                if proc.stdout is not None:
+                    for line in proc.stdout:
+                        log_file.write(line)
+                        log_file.flush()
+                        stripped = line.strip()
+                        if stripped and any(k in stripped for k in ["[Node Completed]", "Verifying", "COMMIT VERIFIED", "FAIL", "PASS", "Attempt", "Rate Limit", "Prompt", "Summary", "Institutional"]):
+                            print("    " + stripped)
+                proc.wait()
             
             if proc.returncode != 0:
                 print(f"  ❌ Live AI runner failed with exit code {proc.returncode}")
@@ -1127,7 +1127,10 @@ class MacroAcceptanceOrchestrator:
             self.record_case("MC-40", "PASS", actual="legacy reports readable", expected="compatibility preserved",
                              reason="Rollback preserves original report and evidence immutability")
         except Exception as e:
-            pass
+            print(f"  ❌ Revision/archive/rollback verification error: {e}")
+            for cid in ("MC-35", "MC-36", "MC-37", "MC-38", "MC-39", "MC-40"):
+                if self.cases[cid].status != "PASS":
+                    self.record_case(cid, "FAIL", reason=str(e))
 
         return all(self.cases[c].status == "PASS" for c in ["MC-35", "MC-36", "MC-37", "MC-38", "MC-39", "MC-40", "MC-41", "MC-42", "MC-43", "MC-44", "MC-45", "MC-46", "MC-47", "MC-48"])
 
@@ -1148,9 +1151,9 @@ class MacroAcceptanceOrchestrator:
         print("  🌐 Starting background backend and frontend for Playwright...")
         backend_proc = None
         frontend_proc = None
-        uvicorn_log = open(self.tests_dir / "uvicorn.log", "w", encoding="utf-8")
-        vite_log = open(self.tests_dir / "vite.log", "w", encoding="utf-8")
-        
+        uvicorn_log = None
+        vite_log = None
+
         def kill_tree(proc):
             if proc:
                 try:
@@ -1162,6 +1165,8 @@ class MacroAcceptanceOrchestrator:
                     pass
 
         try:
+            uvicorn_log = open(self.tests_dir / "uvicorn.log", "w", encoding="utf-8")
+            vite_log = open(self.tests_dir / "vite.log", "w", encoding="utf-8")
             # 1. Start FastAPI backend on 8000
             backend_cmd = [
                 sys.executable, "-m", "uvicorn", "api.main:app", "--host", "127.0.0.1", "--port", "8000"
@@ -1340,8 +1345,10 @@ class MacroAcceptanceOrchestrator:
         finally:
             kill_tree(backend_proc)
             kill_tree(frontend_proc)
-            uvicorn_log.close()
-            vite_log.close()
+            if uvicorn_log is not None:
+                uvicorn_log.close()
+            if vite_log is not None:
+                vite_log.close()
 
     # -----------------------------------------------------------------------
     # Gate G8: Failure Recovery, Drift & Completion Report

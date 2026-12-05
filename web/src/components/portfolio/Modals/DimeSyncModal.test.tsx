@@ -10,14 +10,14 @@ vi.mock('../../../api/client', () => ({
     scanDimeUpload: vi.fn(),
     commitDimeTrades: vi.fn(),
     streamBatchDimeSync: vi.fn(),
-    getDimePdfUrl: vi.fn(() => '/api/portfolio/dime/pdf?test=1'),
+    fetchDimePdfBlob: vi.fn().mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' })),
     getDimePdfText: vi.fn(),
     getWealthXEmails: vi.fn(),
     scanWealthXEmail: vi.fn(),
     scanWealthXUpload: vi.fn(),
     commitWealthXTrades: vi.fn(),
     streamBatchWealthXSync: vi.fn(),
-    getWealthXPdfUrl: vi.fn(() => '/api/portfolio/wealthx/pdf?test=1'),
+    fetchWealthXPdfBlob: vi.fn().mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' })),
     getWealthXPdfText: vi.fn(),
     getScbEmails: vi.fn(),
     scanScbEmail: vi.fn(),
@@ -369,8 +369,6 @@ describe('DimeSyncModal', () => {
   })
 
   it('supports partial item selection and passes selectedItemIds on commit for Dime & WealthX', async () => {
-    const onClose = vi.fn()
-    const onSuccess = vi.fn()
     const mockState = {
       holdings: [],
       summary: {},

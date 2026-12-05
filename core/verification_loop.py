@@ -159,7 +159,10 @@ def invoke_react_with_verification(
     max_self_corrections: int = 1,
 ) -> tuple[dict[str, Any], str]:
     """Invokes a ReAct agent graph and runs up to `max_self_corrections` in-place repair turns."""
-    result = agent_graph.invoke({"messages": initial_messages}, config=config)
+    from core.security import sanitize_messages_for_llm
+
+    safe_initial = sanitize_messages_for_llm(initial_messages)
+    result = agent_graph.invoke({"messages": safe_initial}, config=config)
     messages = list(result.get("messages") or [])
     reply = extract_reply_fn(messages) if messages else ""
 
@@ -197,9 +200,9 @@ def invoke_react_with_verification(
                     schema_cls.__name__,
                     "; ".join(outcome.errors),
                 )
-                repair_messages = messages + [
-                    HumanMessage(content=outcome.feedback_message, name="manager")
-                ]
+                repair_messages = sanitize_messages_for_llm(
+                    messages + [HumanMessage(content=outcome.feedback_message, name="manager")]
+                )
                 result = agent_graph.invoke({"messages": repair_messages}, config=config)
                 messages = list(result.get("messages") or [])
                 reply = extract_reply_fn(messages) if messages else ""
@@ -229,9 +232,9 @@ def invoke_react_with_verification(
                     "Required tool verification failed (%s); triggering in-place self-correction.",
                     "; ".join(tool_outcome.errors),
                 )
-                repair_messages = messages + [
-                    HumanMessage(content=tool_outcome.feedback_message, name="manager")
-                ]
+                repair_messages = sanitize_messages_for_llm(
+                    messages + [HumanMessage(content=tool_outcome.feedback_message, name="manager")]
+                )
                 result = agent_graph.invoke({"messages": repair_messages}, config=config)
                 messages = list(result.get("messages") or [])
                 reply = extract_reply_fn(messages) if messages else ""

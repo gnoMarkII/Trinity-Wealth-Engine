@@ -19,8 +19,9 @@ def _vault_path() -> Path:
 
 
 class StrategyVaultAdapter:
-    def __init__(self, vault_path: Path | None = None) -> None:
+    def __init__(self, vault_path: Path | None = None, *, v2_only: bool = False) -> None:
         self._vault_path = vault_path
+        self._v2_only = v2_only
 
     @property
     def vault_path(self) -> Path:
@@ -29,8 +30,9 @@ class StrategyVaultAdapter:
     def latest(self) -> dict[str, Any]:
         manifest_candidates = [
             self.vault_path / "30_Knowledge_Base" / "Macroeconomics" / "Strategies" / "Macro_Strategy_Latest.json",
-            self.vault_path / "30_Knowledge_Base" / "Strategies" / "Macro_Strategy_Latest.json",
         ]
+        if not self._v2_only:
+            manifest_candidates.append(self.vault_path / "30_Knowledge_Base" / "Strategies" / "Macro_Strategy_Latest.json")
         for manifest_path in manifest_candidates:
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -47,7 +49,7 @@ class StrategyVaultAdapter:
         if v2_dir.exists():
             candidates.extend(p for p in v2_dir.rglob("Macro_Strategy_Direction_*.json") if "Revisions" not in p.parts)
         v1_dir = self.vault_path / "30_Knowledge_Base" / "Strategies"
-        if v1_dir.exists():
+        if not self._v2_only and v1_dir.exists():
             candidates.extend(p for p in v1_dir.glob("Macro_Strategy_Direction_*.json") if "Revisions" not in p.parts)
         if not candidates:
             raise FileNotFoundError("No Macro Strategy sidecar is available")
@@ -93,6 +95,10 @@ class StrategyVaultAdapter:
         receipt = port.get_receipt(idempotency_key=f"macro-strategy-report:{report_id}")
         if receipt is None or not receipt.is_success or not receipt.note_id or not receipt.revision_id:
             raise FileNotFoundError("Macro report not found")
+        if self._v2_only:
+            relative = Path(str(receipt.relative_path or "")).as_posix()
+            if not relative.startswith("30_Knowledge_Base/Macroeconomics/Strategies/"):
+                raise FileNotFoundError("Macro report is outside Vault V2 strategy paths")
         try:
             artifact = DurableArtifactStore(paths).get_revision_artifact(receipt.note_id, receipt.revision_id)
         except ArtifactError as exc:

@@ -25,6 +25,12 @@ class MacroCorpusSnapshot:
     thailand_hard_data: Optional[Dict[str, Any]] = None
     sector_rotation: Optional[Dict[str, Any]] = None
     news_funnel: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    daily_digest: Optional[Dict[str, Any]] = None
+    weekly_digest: Optional[Dict[str, Any]] = None
+    narrative_contexts: List[Dict[str, Any]] = field(default_factory=list)
+    strategy_markdown_reports: List[Dict[str, Any]] = field(default_factory=list)
+    digest_history: Optional[Dict[str, Any]] = None
+    vault_observables_snapshots: List[Dict[str, Any]] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -70,6 +76,20 @@ class MacroExportBundlePort(Protocol):
         """Construct deterministic markdown source parts and return (bundle_path, content_hash, inventory)."""
         ...
 
+    def cleanup_bundle(
+        self, bundle_dir: Path, keep_manifest_path: Optional[str] = None
+    ) -> None:
+        """Delete a duplicate provisional bundle directory unless it matches keep_manifest_path."""
+        ...
+
+    def read_manifest(self, manifest_path: str) -> Optional[Dict[str, Any]]:
+        """Read and parse manifest.json from disk, returning None if unavailable."""
+        ...
+
+    def resolve_bundle_dir(self, manifest_path: Optional[str]) -> Optional[Path]:
+        """Verify and return the bundle directory for manifest_path, or None if missing."""
+        ...
+
 
 @runtime_checkable
 class MacroExportRepositoryPort(Protocol):
@@ -88,6 +108,12 @@ class MacroExportRepositoryPort(Protocol):
         ...
 
     def get_latest(self) -> Optional[MacroExportRecord]:
+        ...
+
+    def claim_for_execution(
+        self, export_id: str, job_id: str
+    ) -> Optional[MacroExportRecord]:
+        """Atomically transition an eligible export to uploading for job_id (optimistic CAS fence)."""
         ...
 
     def update_state(

@@ -1105,15 +1105,27 @@ class SqliteOperationRepository(OperationRepositoryPort):
             result=result_dict,
         )
 
-    def claim_lease(self, worker_id: str, lease_seconds: int) -> Optional[Dict[str, Any]]:
+    def claim_lease(
+        self, worker_id: str, lease_seconds: int, max_attempts: int = 5
+    ) -> Optional[Dict[str, Any]]:
         now = time.time()
         expires = now + lease_seconds
 
+        # Transition exhausted retryable / expired-running ops to terminal 'failed'
+        self._conn.execute(
+            "UPDATE investor_operations SET status = 'failed', "
+            "error_message = COALESCE(error_message, '[MaxAttemptsExceeded] Operation exceeded max retry attempts'), "
+            "updated_at = ? "
+            "WHERE (status = 'retryable' OR (status = 'running' AND lease_expires_at < ?)) AND attempts >= ?",
+            (now, now, max_attempts),
+        )
+
         row = self._conn.execute(
             "SELECT operation_id, fencing_token FROM investor_operations "
-            "WHERE status = 'queued' OR (status = 'running' AND lease_expires_at < ?) "
+            "WHERE (status IN ('queued', 'retryable') OR (status = 'running' AND lease_expires_at < ?)) "
+            "AND attempts < ? "
             "ORDER BY created_at ASC LIMIT 1",
-            (now,),
+            (now, max_attempts),
         ).fetchone()
         if not row:
             return None
@@ -1142,6 +1154,16 @@ class SqliteOperationRepository(OperationRepositoryPort):
             "payload": json.loads(op_row[3]),
             "fencing_token": op_row[4],
         }
+
+    def renew_lease(self, operation_id: str, fence: int, lease_seconds: int) -> bool:
+        now = time.time()
+        expires = now + lease_seconds
+        cursor = self._conn.execute(
+            "UPDATE investor_operations SET lease_expires_at = ?, updated_at = ? "
+            "WHERE operation_id = ? AND fencing_token = ? AND status = 'running'",
+            (expires, now, operation_id, fence),
+        )
+        return cursor.rowcount == 1
 
     def complete_with_fence(self, operation_id: str, fence: int, result: Dict[str, Any]) -> bool:
         now = time.time()
@@ -1194,10 +1216,13 @@ class SqliteIntentRepository(IntentRepositoryPort):
     def get_intent_by_idempotency(
         self, scope: str, kind: str, idempotency_key: str
     ) -> Optional[Dict[str, Any]]:
-        prefix = f"{scope}:{kind}:{idempotency_key}:%"
+        def _escape_like(val: str) -> str:
+            return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+        prefix = f"{_escape_like(scope)}:{_escape_like(kind)}:{_escape_like(idempotency_key)}:%"
         row = self._conn.execute(
             "SELECT intent_id, status, receipt_json, request_fingerprint "
-            "FROM investor_intents WHERE request_fingerprint LIKE ? LIMIT 1",
+            "FROM investor_intents WHERE request_fingerprint LIKE ? ESCAPE '\\' LIMIT 1",
             (prefix,),
         ).fetchone()
         if not row:

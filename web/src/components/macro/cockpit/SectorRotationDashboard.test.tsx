@@ -201,4 +201,21 @@ describe('SectorRotationDashboard', () => {
     expect(dailyBtn).toHaveClass('bg-white')
     expect(dailyBtn).toHaveClass('text-slate-900')
   })
+
+  it('folds performance table behind Local Expand in Easy Mode while showing 4-zone plain-Thai guide', async () => {
+    vi.spyOn(api, 'getSectorRotation')
+      .mockImplementation(async (timeframe = 'weekly', tail = 12) => warmResponse(timeframe, tail) as any)
+
+    const user = userEvent.setup()
+    render(<SectorRotationDashboard viewMode="easy" />)
+
+    // Plain-Thai 4-zone guide visible
+    expect(await screen.findByText(/กำลังฟื้นตัว → กำลังพุ่งแรง → เริ่มแผ่ว → ยังซบเซา/)).toBeInTheDocument()
+    // Performance table collapsed in Easy Mode
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+
+    // Clicking Local Expand opens the table
+    await user.click(screen.getByRole('button', { name: /ดูตารางผลตอบแทนรายหมวดละเอียด/i }))
+    expect(screen.getByRole('table')).toBeInTheDocument()
+  })
 })

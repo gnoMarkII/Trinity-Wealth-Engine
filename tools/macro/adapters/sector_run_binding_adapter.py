@@ -1,12 +1,13 @@
 """Durable, vault-scoped selection bindings for Macro sector evidence."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from filelock import FileLock
 
@@ -22,6 +23,11 @@ class SectorRunBindingStore:
 
     def lock_path(self, run_id: str) -> Path:
         return self._path(run_id).with_suffix(".lock")
+
+    @contextmanager
+    def run_lock(self, run_id: str, timeout: float = 120.0) -> Iterator[None]:
+        with FileLock(str(self.lock_path(run_id)), timeout=timeout):
+            yield
 
     def load(self, run_id: str) -> Optional[dict[str, Any]]:
         try:

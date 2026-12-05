@@ -12,25 +12,12 @@ Chapter 3 (The As-Of State Checkpoint) & Appendix A (State Manifests & sha256sum
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional
 
 
 def compute_bytes_sha256(content: bytes) -> str:
     """Computes standard hexadecimal SHA-256 digest of bytes."""
     return hashlib.sha256(content).hexdigest()
-
-
-def compute_file_sha256(file_path: Path) -> str:
-    """Reads a file in 64KB blocks and returns hexadecimal SHA-256 digest."""
-    sha = hashlib.sha256()
-    with open(file_path, "rb") as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            sha.update(chunk)
-    return sha.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -100,38 +87,41 @@ class StateIntegrityReport:
         }
 
 
-def create_state_manifest(
+def create_state_manifest_from_hashes(
     state_id: str,
-    base_dir: Path,
-    file_rel_paths: Sequence[str],
+    file_hashes: Mapping[str, str],
     cutoff_utc: str,
 ) -> StateManifest:
-    """Constructs a StateManifest by computing SHA-256 for all existing target files."""
-    checksums: Dict[str, str] = {}
-    valid_files: List[str] = []
-
-    for rel_str in file_rel_paths:
-        target_path = base_dir / rel_str
-        if not target_path.is_file():
-            raise FileNotFoundError(f"Cannot freeze state: immutable input file not found: {target_path}")
-        digest = compute_file_sha256(target_path)
-        checksums[rel_str] = digest
-        valid_files.append(rel_str)
-
+    """Constructs a StateManifest from precomputed relative-path SHA-256 hashes."""
+    checksums: Dict[str, str] = {str(k): str(v) for k, v in file_hashes.items()}
     return StateManifest(
         state_id=state_id,
         cutoff_utc=cutoff_utc,
-        immutable_files=valid_files,
+        immutable_files=list(checksums.keys()),
         checksums=checksums,
     )
 
 
-def verify_state_integrity(
+def create_state_manifest_from_bytes(
+    state_id: str,
+    file_contents: Mapping[str, bytes],
+    cutoff_utc: str,
+) -> StateManifest:
+    """Constructs a StateManifest from in-memory file byte payloads."""
+    return create_state_manifest_from_hashes(
+        state_id=state_id,
+        file_hashes={rel: compute_bytes_sha256(raw) for rel, raw in file_contents.items()},
+        cutoff_utc=cutoff_utc,
+    )
+
+
+def verify_state_integrity_from_hashes(
     manifest: StateManifest,
-    base_dir: Path,
+    observed_hashes: Mapping[str, Optional[str]],
 ) -> StateIntegrityReport:
-    """Asserts that historical frozen state files have not been retroactively altered.
-    
+    """Asserts that observed SHA-256 hashes match the frozen checkpoint manifest.
+
+    Pass ``None`` (or omit the key) in ``observed_hashes`` for missing files.
     Hard-fails if even a single byte differs from the frozen checkpoint digest.
     """
     mismatched: List[str] = []
@@ -139,10 +129,10 @@ def verify_state_integrity(
     tamper_details: List[Dict[str, str]] = []
 
     for file_rel in manifest.immutable_files:
-        target_path = base_dir / file_rel
         expected_hash = manifest.checksums.get(file_rel, "")
+        actual_hash = observed_hashes.get(file_rel)
 
-        if not target_path.exists() or not target_path.is_file():
+        if actual_hash is None:
             missing.append(file_rel)
             tamper_details.append({
                 "file": file_rel,
@@ -152,7 +142,6 @@ def verify_state_integrity(
             })
             continue
 
-        actual_hash = compute_file_sha256(target_path)
         if actual_hash != expected_hash:
             mismatched.append(file_rel)
             tamper_details.append({

@@ -126,7 +126,20 @@ class ClaimReviewService:
                 raise ValidationFailedError("Cannot summarize incomplete interview (needs all 10 questions answered)")
 
             evidence = build_evidence_snapshot_from_session(session)
-            proposal = self._essence_generator.generate_summary(evidence, prompt_version=prompt_version)
+            loaded_revision = session.revision
+
+        # Invoke external LLM outside the SQLite UoW transaction
+        proposal = self._essence_generator.generate_summary(evidence, prompt_version=prompt_version)
+
+        with self._uow_factory.open() as uow:
+            session = uow.sessions.get(session_id)
+            if not session:
+                raise ResourceNotFoundError(f"Interview session {session_id} not found")
+            if session.revision != loaded_revision:
+                raise RevisionConflictError(
+                    f"Revision conflict during summary generation: expected {loaded_revision}, current {session.revision}",
+                    latest_revision=session.revision,
+                )
 
             active_qids = set(session.active_question_ids)
             claims: List[EssenceClaim] = []
@@ -370,11 +383,24 @@ class ClaimReviewService:
                 )
 
             evidence = build_evidence_snapshot_from_session(session)
-            proposal = self._interview_generator.generate_clarification(
-                evidence=evidence,
-                unresolved_topic=unresolved_topic,
-                prompt_version=prompt_version,
-            )
+            loaded_revision = session.revision
+
+        # Invoke external LLM outside the SQLite UoW transaction
+        proposal = self._interview_generator.generate_clarification(
+            evidence=evidence,
+            unresolved_topic=unresolved_topic,
+            prompt_version=prompt_version,
+        )
+
+        with self._uow_factory.open() as uow:
+            session = uow.sessions.get(session_id)
+            if not session:
+                raise ResourceNotFoundError(f"Interview session {session_id} not found")
+            if session.revision != loaded_revision:
+                raise RevisionConflictError(
+                    f"Revision mismatch during clarification generation: expected {loaded_revision}, current {session.revision}",
+                    latest_revision=session.revision,
+                )
 
             clarification_idx = len(session.clarifications) + 1
             cid = f"q_clarify_{session_id}_{clarification_idx}"

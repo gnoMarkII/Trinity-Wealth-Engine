@@ -49,6 +49,7 @@ class _StubProviders:
         portfolio=None,
         axis=None,
         macro=None,
+        live_macro=None,
         digest=None,
         reviews=None,
         news_map=None,
@@ -69,6 +70,7 @@ class _StubProviders:
         self._portfolio = portfolio
         self._axis = axis or {}
         self._macro = macro
+        self._live_macro = live_macro
         self._digest = {"headline": "Tech earnings beat consensus"} if digest is None else digest
         self._reviews = reviews or {}
         self._news_map = news_map or {}
@@ -106,6 +108,9 @@ class _StubProviders:
 
     def get_macro_dashboard(self):
         return self._macro
+
+    def get_live_macro_observables(self):
+        return self._live_macro
 
     def get_daily_digest(self):
         return self._digest
@@ -3852,4 +3857,434 @@ def test_macro_and_equity_complete_numeric_propagation_to_gurus():
     assert "EffTax=13.50%" in packet.equity_report_text
     assert "Year|Rev|GrossM|EBIT|R&D%|SG&A%|ROIC%|FCF|CapEx/D&A|Phase" in packet.equity_report_text
     assert "|4.40%|68.40%|" in packet.equity_report_text
+
+
+def test_macro_brief_suppresses_false_credit_spread_warning_and_keeps_genuine_warning():
+    base_macro = {
+        "overall_regime": "Reflation",
+        "evaluated_at": "2026-12-01T21:34:35Z",
+        "time_horizon": "3-6 months",
+        "conviction_level": "medium",
+        "conviction_rationale": "Inflation sticky while growth holds.",
+        "regime_probabilities": {"Reflation": 50.0, "Goldilocks": 20.0},
+        "validation_warnings": [
+            "[CREDIT_SPREAD_WARNING] High Yield Credit Spread exceeded danger threshold",
+            "CREDIT_SPREAD_WARNING",
+            "Genuine liquidity mismatch notice",
+        ],
+        "observable_registry": {
+            "obs_global_macro_snapshot_hyg_20261201": {
+                "observable_id": "obs_global_macro_snapshot_hyg_20261201",
+                "indicator": "High Yield Bond ETF (HYG) (`HYG`)",
+                "value": "76.21",
+                "unit": "USD",
+                "is_valid": True,
+            },
+            "obs_country_macro_snapshot_bamlh0a0hym2_20261201": {
+                "observable_id": "obs_country_macro_snapshot_bamlh0a0hym2_20261201",
+                "indicator": "High Yield Bond Spread (`BAMLH0A0HYM2`)",
+                "value": "3.68 % pts",
+                "unit": "%",
+                "is_valid": True,
+            },
+        },
+    }
+    pkt_safe = RoundtableContextAssembler(
+        providers=_StubProviders(macro=base_macro)
+    ).assemble(
+        session_id="s_credit_safe",
+        agenda_prompt="ตรวจ @Macro",
+        context_refs=["@Macro"],
+    )
+    assert "CREDIT_SPREAD_WARNING" not in pkt_safe.macro_report_text
+    assert "Genuine liquidity mismatch notice" in pkt_safe.macro_report_text
+    assert "US HY OAS (BAMLH0A0HYM2)=3.68%" in pkt_safe.macro_report_text
+    assert "macro_us_hy_oas_pct=3.68" in pkt_safe.verified_numeric_facts
+
+    # Genuine danger HY OAS (> 5.0%) MUST preserve CREDIT_SPREAD_WARNING
+    danger_macro = json.loads(json.dumps(base_macro))
+    danger_macro["observable_registry"]["obs_country_macro_snapshot_bamlh0a0hym2_20261201"]["value"] = "5.45 % pts"
+    pkt_danger = RoundtableContextAssembler(
+        providers=_StubProviders(macro=danger_macro)
+    ).assemble(
+        session_id="s_credit_danger",
+        agenda_prompt="ตรวจ @Macro",
+        context_refs=["@Macro"],
+    )
+    assert "CREDIT_SPREAD_WARNING" in pkt_danger.macro_report_text
+    assert "macro_us_hy_oas_pct=5.45" in pkt_danger.verified_numeric_facts
+
+
+def test_macro_brief_separates_countries_injects_live_observables_and_prevents_multi_ticker_clipping():
+    googl, nvda = _sample_nested_sidecars()
+    macro_snap = {
+        "overall_regime": "Reflation",
+        "evaluated_at": "2026-12-01T21:34:35Z",
+        "time_horizon": "3-6 months",
+        "conviction_level": "medium",
+        "conviction_rationale": "US resilient, Thailand stagflationary pressure, Euro Area sticky inflation.",
+        "regime_probabilities": {"Reflation": 50.0, "Stagflation": 20.0, "Goldilocks": 20.0, "Recession": 10.0},
+        "validation_warnings": ["[CREDIT_SPREAD_WARNING] Legacy HYG false positive"],
+        "asset_allocation": [
+            {"asset_class": "US Equities", "region": "US", "stance": "Overweight", "rationale": "AI earnings leadership"},
+            {"asset_class": "Thai Equities", "region": "Thailand", "stance": "Neutral", "rationale": "Cheap PE but weak inflows"},
+        ],
+        "sector_analysis": {
+            "as_of_date": "2026-12-01",
+            "summary_th": "กลุ่ม Defensive & Cyclical นำตลาด",
+            "watch_conditions": ["US 10Y > 5.25%"],
+        },
+        "risk_scenarios": [
+            {"tail_risk": "Yield Spike", "probability": "30%", "impact": "High", "trigger_to_activate": "US 10Y > 5.3%", "hedge_instruments": ["SHY", "GLD"]}
+        ],
+        "thailand_market_stance": {
+            "valuation": {"pe_ratio": 13.65, "pbv_ratio": 1.34, "dividend_yield": 4.34},
+            "policy_spread_bps": 287.5,
+            "yield_curve_spread_10y_2y_bps": 76.5,
+            "investor_flow": {"institution_net_mb": 1402.82, "foreign_net_mb": -192.07, "retail_net_mb": -4.84},
+            "market_breadth": {"advance_decline_ratio": 1.27, "sentiment": "Broadly Positive"},
+            "physical_gold": {"bar_sell_thb": 58550.0, "unit": "THB/Baht-weight"},
+            "rationale": "SET valuation cheap while foreign flow stays negative.",
+        },
+        "regional_assessments": {
+            "United States": {"economic_state": "Reflation", "growth_score": 0.33, "inflation_score": -1.0, "monetary_score": 0.5, "confidence": 0.9},
+            "Thailand": {"economic_state": "Stagflation", "growth_score": 0.0, "inflation_score": -1.0, "monetary_score": 1.0, "confidence": 0.9},
+            "Euro Area": {"economic_state": "Reflation", "growth_score": 1.0, "inflation_score": -1.0, "monetary_score": 1.0, "confidence": 0.9},
+            "China": {"economic_state": "Unknown", "growth_score": None, "inflation_score": None, "monetary_score": None, "confidence": 0.0},
+            "AU": {"economic_state": "Unknown", "growth_score": None, "inflation_score": None, "monetary_score": None, "confidence": 0.0},
+            "GB": {"economic_state": "Unknown", "growth_score": None, "inflation_score": None, "monetary_score": None, "confidence": 0.0},
+        },
+        "regime_evidence": [
+            {"dimension": "Growth", "signal": "Expansion", "confidence": "high", "evidence": "US Real GDP YoY 2.29%"},
+        ],
+        "dashboard_indicators": [
+            {"indicator_id": "obs_country_macro_snapshot_pcepilfe_20261201", "label": "Core PCE", "value": 3.26},
+            {"indicator_id": "obs_country_macro_snapshot_cp0000ez19m086nest_20261201", "label": "Euro Area CPI", "value": 4.01},
+        ],
+        "observable_registry": {
+            "NOISE_STR": "noise" * 200,
+            "obs_country_macro_snapshot_gdpc1_20261201": {"observable_id": "obs_country_macro_snapshot_gdpc1_20261201", "value": "2.29 % YoY", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_pcepilfe_20261201": {"observable_id": "obs_country_macro_snapshot_pcepilfe_20261201", "value": "3.26 % YoY", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_cpiaucsl_20261201": {"observable_id": "obs_country_macro_snapshot_cpiaucsl_20261201", "value": "3.72 % YoY", "unit": "%", "is_valid": False},
+            "obs_country_macro_snapshot_dfii10_20261201": {"observable_id": "obs_country_macro_snapshot_dfii10_20261201", "value": "2.79 %", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_bamlh0a0hym2_20261201": {"observable_id": "obs_country_macro_snapshot_bamlh0a0hym2_20261201", "value": "3.68 % pts", "unit": "%", "is_valid": True},
+            "obs_global_macro_snapshot_hyg_20261201": {"observable_id": "obs_global_macro_snapshot_hyg_20261201", "indicator": "High Yield Bond ETF (HYG)", "value": "76.21", "unit": "USD", "is_valid": True},
+            "obs_erp_gspc": {"observable_id": "obs_erp_gspc", "value": "-0.12", "unit": "%", "is_valid": True},
+            "obs_ey_gspc": {"observable_id": "obs_ey_gspc", "value": "4.87", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_clvmnacscab1gqea19_20261201": {"observable_id": "obs_country_macro_snapshot_clvmnacscab1gqea19_20261201", "value": "1.28 % YoY", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_cp0000ez19m086nest_20261201": {"observable_id": "obs_country_macro_snapshot_cp0000ez19m086nest_20261201", "value": "4.01 % YoY", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_jpnrgdpexp_20261201": {"observable_id": "obs_country_macro_snapshot_jpnrgdpexp_20261201", "value": "1.16 % YoY", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_ngdprnsaxdcinq_20261201": {"observable_id": "obs_country_macro_snapshot_ngdprnsaxdcinq_20261201", "value": "7.82 % YoY", "unit": "%", "is_valid": True},
+            "obs_country_macro_snapshot_thb_x_20261201": {"observable_id": "obs_country_macro_snapshot_thb_x_20261201", "value": "33.87", "unit": "THB per USD", "is_valid": True},
+            "obs_global_macro_snapshot_gc_f_20261201": {"observable_id": "obs_global_macro_snapshot_gc_f_20261201", "value": "3,668.70", "unit": "USD/oz", "is_valid": True},
+        },
+    }
+    live_macro = {
+        "us": {
+            "yield_curve": {
+                "observation_date": "2026-12-02",
+                "y3m": 4.33,
+                "y2": 4.86,
+                "y10": 5.07,
+                "y30": 5.42,
+                "spread_10y_2y_bps": 21.0,
+                "spread_10y_3m_bps": 74.0,
+                "is_stale": False,
+            },
+            "financial_stress": {
+                "as_of_date": "2026-11-30",
+                "fsi_value": -1.659,
+                "regime": "calm",
+                "is_stale": False,
+            },
+            "sector_rotation": {
+                "as_of_date": "2026-12-02",
+                "freshness": "fresh",
+                "quadrants": {"Leading": ["XLP", "XLV"], "Weakening": ["XLE"], "Lagging": ["XLK"]},
+                "top_3m": [{"ticker": "XLP", "excess_return_pp": 11.1}],
+            },
+            "national_debt": {"record_date": "2026-12-01", "total_public_debt_usd": 40850000000000.0, "is_stale": False},
+            "auction_10y_note": {"latest_auction_date": "2026-11-12", "bid_to_cover": 2.53, "high_yield": 4.68, "is_stale": False},
+        },
+        "th": {
+            "hard_data": {
+                "as_of_date": "2026-12-03",
+                "verified_count": 3,
+                "total_count": 8,
+                "records": [
+                    {"series_id": "TH_REAL_GDP", "value": 2.3, "period": "2026-Q2", "status": "verified", "is_verified": True},
+                    {"series_id": "TH_CPI_YOY", "value": 3.9, "period": "2026-10", "status": "verified", "is_verified": True},
+                ],
+            },
+            "yield_curve": {
+                "observation_date": "2026-12-03",
+                "y2": 1.22,
+                "y10": 1.99,
+                "spread_10y_2y_bps": 77.5,
+                "is_stale": False,
+            },
+            "public_debt": {
+                "reporting_month": "2026-08-31",
+                "debt_to_gdp_pct": 67.94,
+                "total_debt_thb": 13191837860000.0,
+                "is_stale": True,
+                "stale_reason": "MOF 503 fallback",
+            },
+            "retail_gold": {
+                "announced_at": "03/12/2569",
+                "bar_sell": 58850.0,
+                "bar_buy": 58650.0,
+                "is_stale": False,
+            },
+        },
+        "global": {
+            "crypto_liquidity": {
+                "as_of_date": "2026-12-03",
+                "btc_price_usd": 55084.0,
+                "stablecoin_total_usd": 281280000000.0,
+                "stablecoin_change_30d_pct": -4.41,
+                "etf_daily_net_inflow_usd": 190200000.0,
+                "liquidity_regime": "Contracting Liquidity",
+                "is_stale": False,
+            },
+            "gold_cot": {"as_of_date": "2026-11-24", "net_managed_money": 101411, "percentile_52w": 21.0, "is_stale": False},
+            "commodity_vol": [{"symbol": "GVZ", "iv": 28.26, "percentile_52w": 70.0, "regime": "Elevated", "is_stale": False}],
+        },
+        "central_banks": {
+            "as_of_date": "2026-12-03",
+            "is_stale": False,
+            "rates": [
+                {"country": "US", "rate_value": 3.875, "effective_date": "2026-11"},
+                {"country": "TH", "rate_value": 1.0, "effective_date": "2026-10"},
+                {"country": "XM", "rate_value": 2.5, "effective_date": "2026-10"},
+                {"country": "JP", "rate_value": 1.25, "effective_date": "2026-10"},
+                {"country": "CN", "rate_value": 3.0, "effective_date": "2026-10"},
+                {"country": "IN", "rate_value": 5.25, "effective_date": "2026-10"},
+                {"country": "GB", "rate_value": 4.0, "effective_date": "2026-10"},
+                {"country": "AU", "rate_value": 4.6, "effective_date": "2026-10"},
+            ],
+        },
+    }
+
+    pkt_multi = RoundtableContextAssembler(
+        providers=_StubProviders(equity_map={"GOOGL": googl, "NVDA": nvda}, macro=macro_snap, live_macro=live_macro)
+    ).assemble(
+        session_id="s_country_sep_multi",
+        agenda_prompt="เทียบ $GOOGL $NVDA กับ @Macro",
+        context_refs=["$GOOGL", "$NVDA", "@Macro"],
+    )
+    m = pkt_multi.macro_report_text
+    assert len(m) < 8000, f"Multi-ticker @Macro exceeded 8000-char ceiling: {len(m)}"
+    assert "CREDIT_SPREAD_WARNING" not in m
+    assert "noisenoise" not in m
+    assert "|Unknown|N/A|" not in m
+    assert "(No verified regime-score snapshot yet: China, AU, GB)" in m
+
+    # Verify strict per-country separation (extract each country line and verify zero cross-country bleed!)
+    us_line = next(ln for ln in m.splitlines() if "[US | United States]:" in ln)
+    th_line = next(ln for ln in m.splitlines() if "[TH | Thailand]:" in ln)
+    eu_line = next(ln for ln in m.splitlines() if "[EU | Euro Area]:" in ln)
+    jp_line = next(ln for ln in m.splitlines() if "[JP | Japan]:" in ln)
+    cn_line = next(ln for ln in m.splitlines() if "[CN | China]:" in ln)
+    in_line = next(ln for ln in m.splitlines() if "[IN | India]:" in ln)
+    other_line = next(ln for ln in m.splitlines() if "[OTHER COUNTRIES | BIS Policy Rates & Macro]:" in ln)
+    gxb_line = next(ln for ln in m.splitlines() if "[GLOBAL & CROSS-BORDER | FX, Commodities, Gold & Liquidity]:" in ln)
+
+    assert "Core PCE YoY=3.26%" in us_line
+    assert "US CPI YoY" not in us_line  # CPIAUCSL was is_valid=False
+    assert "4.01%" not in us_line       # Euro Area CPI MUST NEVER leak into US!
+    assert "US HY OAS (BAMLH0A0HYM2)=3.68%" in us_line
+    assert "76.21" not in us_line       # HYG ETF MUST NEVER appear as HY Spread!
+    assert "S&P 500 ERP=-0.12%" in us_line
+    assert "US Treasury [LIVE 2026-12-02]:" in us_line and "10Y=5.07%" in us_line and "10Y-2Y=+21 bps" in us_line
+    assert "OFR FSI=-1.659 calm [LIVE 2026-11-30]" in us_line
+    assert "US Sector Rotation [FRESH 2026-12-02]" in us_line
+
+    assert "TH Real GDP YoY=2.30% (2026-Q2)" in th_line
+    assert "TH Headline CPI YoY=3.90% (2026-10)" in th_line
+    assert "BOT Policy Rate=1.00%" in th_line
+    assert "ThaiBMA Gov Yield [LIVE 2026-12-03]: 2Y=1.22%, 10Y=1.99%, 10Y-2Y=+77.5 bps" in th_line
+    assert "MOF Public Debt=67.94% GDP / 13.19T THB [STALE/VAULT 2026-08-31]" in th_line
+    assert "Settrade live unavailable" in th_line
+    assert "Sell=58850 / Buy=58650" in th_line
+
+    assert "EU Real GDP YoY=1.28%" in eu_line and "EU Headline CPI YoY=4.01%" in eu_line and "ECB Policy Rate=2.50%" in eu_line
+    assert "JP Real GDP YoY=1.16%" in jp_line and "BOJ Policy Rate=1.25%" in jp_line
+    assert "PBOC 1Y LPR=3.00%" in cn_line
+    assert "IN Real GDP YoY=7.82%" in in_line and "RBI Repo=5.25%" in in_line
+    assert "UK BoE=4.00%" in other_line and "AU RBA=4.60%" in other_line
+    assert "USD/THB=33.87" in gxb_line and "Fed-BOT Spread(US-TH)=+287.5 bps" in gxb_line
+    assert "BTC=$55084" in gxb_line and "GVZ=28.26" in gxb_line
+
+    # Verify country-prefixed verified numeric facts
+    facts = set(pkt_multi.verified_numeric_facts)
+    for expected in (
+        "macro_us_hy_oas_pct=3.68",
+        "macro_us_sp500_erp_pct=-0.12",
+        "macro_us_treasury_10y_pct=5.07",
+        "macro_us_yield_curve_10y_2y_bps=21",
+        "macro_us_ofr_fsi=-1.659",
+        "macro_th_real_gdp_yoy_pct=2.3",
+        "macro_th_cpi_yoy_pct=3.9",
+        "macro_th_bot_policy_rate_pct=1",
+        "macro_th_debt_to_gdp_pct=67.94",
+        "macro_th_yield_curve_10y_2y_bps=77.5",
+        "macro_th_gold_bar_sell_thb=58850",
+        "macro_eu_cpi_yoy_pct=4.01",
+        "macro_eu_ecb_policy_rate_pct=2.5",
+        "macro_jp_boj_policy_rate_pct=1.25",
+        "macro_xb_us_th_policy_spread_bps=287.5",
+    ):
+        assert expected in facts, f"Missing verified fact: {expected}"
+
+
+def test_macro_brief_live_only_when_ai_dashboard_missing():
+    live_only = {
+        "us": {
+            "yield_curve": {"observation_date": "2026-12-02", "y2": 4.86, "y10": 5.07, "spread_10y_2y_bps": 21.0, "is_stale": False},
+        },
+        "th": {
+            "yield_curve": {"observation_date": "2026-12-03", "y2": 1.22, "y10": 1.99, "spread_10y_2y_bps": 77.5, "is_stale": False},
+        },
+    }
+    pkt = RoundtableContextAssembler(
+        providers=_StubProviders(macro=None, live_macro=live_only)
+    ).assemble(
+        session_id="s_live_only",
+        agenda_prompt="ตรวจ @Macro",
+        context_refs=["@Macro"],
+    )
+    assert "Live Observables Only" in pkt.macro_report_text
+    assert "[US | United States]:" in pkt.macro_report_text
+    assert "[TH | Thailand]:" in pkt.macro_report_text
+    assert "macro_us_treasury_10y_pct=5.07" in pkt.verified_numeric_facts
+    assert "macro_th_gov_yield_10y_pct=1.99" in pkt.verified_numeric_facts
+
+
+def test_macro_brief_sanitizes_stale_usd_thb_copy_and_tags_snapshot_crypto_fallback():
+    macro_snap = {
+        "overall_regime": "Reflation",
+        "evaluated_at": "2026-12-01T21:34:35Z",
+        "time_horizon": "3-6 months",
+        "conviction_level": "medium",
+        "conviction_rationale": "Reflation regime.",
+        "regime_probabilities": {"Reflation": 50.0},
+        "asset_allocation": [
+            {
+                "asset_class": "USD vs THB",
+                "region": "Thailand",
+                "stance": "Overweight",
+                "confidence": "medium",
+                "rationale": (
+                    "ส่วนต่างอัตราดอกเบี้ยนโยบายสหรัฐฯ-ไทยที่กว้างถึง ยังคงเป็นปัจจัยหลัก "
+                    "(ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้ จึงยังประเมินส่วนต่างไม่ได้)"
+                ),
+                "why_not_high": "ความมั่นใจถูกจำกัดไว้เพราะไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบาย (Fed-BoT) ที่ตรวจสอบได้ในระบบ",
+            }
+        ],
+        "observable_registry": {
+            "obs_us_policy_rate_bis": {"observable_id": "obs_us_policy_rate_bis", "value": "3.875", "unit": "%", "is_valid": True},
+            "obs_thai_policy_rate_bis": {"observable_id": "obs_thai_policy_rate_bis", "value": "1.00", "unit": "%", "is_valid": True},
+            "obs_diff_us_th_policy_rate_bis": {"observable_id": "obs_diff_us_th_policy_rate_bis", "value": "287.5", "unit": "bps", "is_valid": True},
+            "obs_global_macro_snapshot_btc_usd_20261201": {"observable_id": "obs_global_macro_snapshot_btc_usd_20261201", "value": "60,721", "unit": "USD", "is_valid": True},
+            "obs_crypto_stablecoin_supply_usd_b": {"observable_id": "obs_crypto_stablecoin_supply_usd_b", "value": "280.86", "unit": "USD Bil", "is_valid": True},
+            "obs_xm_policy_rate_bis": {"observable_id": "obs_xm_policy_rate_bis", "value": "2.50", "unit": "%", "is_valid": True},
+            "obs_jp_policy_rate_bis": {"observable_id": "obs_jp_policy_rate_bis", "value": "1.25", "unit": "%", "is_valid": True},
+        },
+    }
+    pkt = RoundtableContextAssembler(
+        providers=_StubProviders(macro=macro_snap, live_macro=None)
+    ).assemble(
+        session_id="s_sanitize_tags",
+        agenda_prompt="ตรวจ @Macro",
+        context_refs=["@Macro"],
+    )
+    m = pkt.macro_report_text
+    assert "Baseline Snapshot=2026-12-01; [LIVE ...] supersedes older AI Snapshot prose" in m
+    assert "ที่กว้างถึง +287.5 bps ยังคงเป็นปัจจัยหลัก" in m
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in m
+    assert "ไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบาย (Fed-BoT)" not in m
+    assert "Crypto Liquidity [Snapshot 2026-12-01]:" in m
+    assert "ECB Policy Rate=2.50% (Snapshot 2026-12-01)" in m
+    assert "BOJ Policy Rate=1.25% (Snapshot 2026-12-01)" in m
+
+
+def test_macro_brief_discloses_partial_etf_provenance_and_sanitizes_thai_rationale():
+    macro_snap = {
+        "overall_regime": "Reflation",
+        "evaluated_at": "2026-12-04T23:17:54",
+        "time_horizon": "3-6 เดือน",
+        "conviction_level": "medium",
+        "conviction_rationale": "Reflation regime.",
+        "thailand_market_stance": {
+            "policy_spread_bps": 287.5,
+            "valuation": {"pe_ratio": 13.63},
+            "rationale": (
+                "USD vs THB: Overweight (ส่วนต่างอัตราดอกเบี้ยนโยบายสหรัฐฯ-ไทยที่กว้างถึง "
+                "ยังคงสนับสนุนดอลลาร์ (ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้ จึงยังประเมินส่วนต่างไม่ได้))"
+            ),
+        },
+        "observable_registry": {
+            "obs_diff_us_th_policy_rate_bis": {
+                "observable_id": "obs_diff_us_th_policy_rate_bis",
+                "value": "287.5",
+                "unit": "bps",
+                "is_valid": True,
+            },
+            "obs_crypto_etf_daily_net_inflow_m": {
+                "observable_id": "obs_crypto_etf_daily_net_inflow_m",
+                "value": "-715.60",
+                "unit": "USD Mil",
+                "observed_at": "2026-12-03",
+                "is_valid": True,
+                "metadata": {"etf_source": "Farside", "is_partial": False},
+            },
+        },
+    }
+
+    # Case 1: Live partial ETF session (IBIT/FBTC pending) + Thai Rationale policy-spread repair
+    live_macro = {
+        "global": {
+            "crypto_liquidity": {
+                "as_of_date": "2026-12-05",
+                "btc_price_usd": 44169.53,
+                "stablecoin_total_usd": 279840000000.0,
+                "stablecoin_change_30d_pct": -4.37,
+                "etf_daily_net_inflow_usd": -7300000.0,
+                "etf_report_date": "2026-12-04",
+                "etf_source": "Farside",
+                "etf_is_partial": True,
+                "etf_completeness_notes": (
+                    "Parsed from Farside Investors; 12 issuers. "
+                    "Partial session — pending issuers not yet reported: IBIT, FBTC (8/12 reported)."
+                ),
+                "liquidity_regime": "Contracting Liquidity",
+                "is_stale": False,
+            }
+        }
+    }
+    pkt_live = RoundtableContextAssembler(
+        providers=_StubProviders(macro=macro_snap, live_macro=live_macro)
+    ).assemble(
+        session_id="s_etf_partial_live",
+        agenda_prompt="ตรวจ @Macro",
+        context_refs=["@Macro"],
+    )
+    m_live = pkt_live.macro_report_text
+    assert "BTC ETF Daily=-$7.30M (Farside 2026-12-04, PARTIAL - pending IBIT, FBTC)" in m_live
+    assert "Thai Rationale:" in m_live
+    assert "ที่กว้างถึง +287.5 bps ยังคงสนับสนุนดอลลาร์" in m_live
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in m_live
+
+    # Case 2: Snapshot fallback preserves ETF report date & source from observable registry
+    pkt_snap = RoundtableContextAssembler(
+        providers=_StubProviders(macro=macro_snap, live_macro=None)
+    ).assemble(
+        session_id="s_etf_snap",
+        agenda_prompt="ตรวจ @Macro",
+        context_refs=["@Macro"],
+    )
+    assert "BTC ETF Daily=-$715.60M (Farside 2026-12-03)" in pkt_snap.macro_report_text
+
+
 

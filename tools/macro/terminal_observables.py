@@ -675,6 +675,22 @@ def build_crypto_liquidity_observables(
         # 4. Spot BTC ETF Daily Net Inflow (Institutional Capital Flow)
         if liq.etf_daily_net_inflow_usd is not None:
             flow_m = round(liq.etf_daily_net_inflow_usd / 1_000_000.0, 2)
+            etf_obs_date = normalize_observed_date(
+                getattr(liq, "etf_report_date", "") or obs_date,
+                today_str,
+            )
+            etf_source = str(getattr(liq, "etf_source", "") or "SoSoValue").strip()
+            etf_source_slug = re.sub(r"[^A-Za-z0-9]+", "_", etf_source).strip("_") or "ETF"
+            etf_is_partial = bool(getattr(liq, "etf_is_partial", False))
+            etf_notes = str(getattr(liq, "etf_completeness_notes", "") or "").strip()
+            etf_meta: dict[str, Any] = {
+                "daily_usd": liq.etf_daily_net_inflow_usd,
+                "cumulative_usd": liq.etf_cumulative_total_usd,
+                "etf_source": etf_source,
+                "is_partial": etf_is_partial,
+            }
+            if etf_notes:
+                etf_meta["completeness_notes"] = etf_notes
             observables.append(MarketObservable(
                 observable_id="obs_crypto_etf_daily_net_inflow_m",
                 asset_bucket="equities",
@@ -682,16 +698,13 @@ def build_crypto_liquidity_observables(
                 indicator="US Spot Bitcoin ETF Daily Net Inflow",
                 value=f"{flow_m:.2f}",
                 unit="USD Mil",
-                observed_at=obs_date,
-                source_file="Terminal_V2_SoSoValue",
-                provider="Terminal V2 (SoSoValue)",
-                confidence="high" if is_valid else "low",
+                observed_at=etf_obs_date,
+                source_file=f"Terminal_V2_{etf_source_slug}",
+                provider=f"Terminal V2 ({etf_source})",
+                confidence=("medium" if etf_is_partial else "high") if is_valid else "low",
                 is_valid=is_valid,
                 status="verified" if is_valid else "stale",
-                metadata={
-                    "daily_usd": liq.etf_daily_net_inflow_usd,
-                    "cumulative_usd": liq.etf_cumulative_total_usd,
-                },
+                metadata=etf_meta,
             ))
 
     except Exception as e:
@@ -724,26 +737,80 @@ def synthesize_thai_market_stance_narrative(
         val_desc = f" ด้วยระดับราคา {' และ '.join(val_components)}" if val_components else ""
 
         breadth_desc = ""
+        sent_key = str(ad_sent or "").strip().lower()
         if ad_ratio is not None:
-            breadth_desc = f" ประกอบกับ Market Breadth สะท้อนทัศนะเชิงบวก (A/D Ratio {ad_ratio:.2f}x{', ' + ad_sent if ad_sent else ''})"
+            if not sent_key:
+                sent_key = "bullish" if ad_ratio > 1.2 else ("bearish" if ad_ratio < 0.8 else "neutral")
+            if sent_key == "bullish":
+                breadth_label = "สะท้อนแรงซื้อกระจายตัวเชิงบวก"
+            elif sent_key == "bearish":
+                breadth_label = "สะท้อนแรงขายกระจายตัวในวงกว้าง"
+            else:
+                breadth_label = "ทรงตัวในกรอบสมดุล"
+            breadth_desc = (
+                f" ประกอบกับ Market Breadth {breadth_label}"
+                f" (A/D Ratio {ad_ratio:.2f}x{', ' + ad_sent if ad_sent else ''})"
+            )
 
-        parts.append(
-            f"สภาวะตลาดทุนไทยอยู่ในช่วงฟื้นตัวเชิงคุณค่า (Valuation-Driven Recovery){val_desc}{breadth_desc}"
-        )
+        if pe is not None and pe <= 16.0 and sent_key != "bearish":
+            lead = "สภาวะตลาดทุนไทยอยู่ในช่วงฟื้นตัวเชิงคุณค่า (Valuation-Driven Recovery)"
+        else:
+            lead = "สภาวะตลาดทุนไทยเคลื่อนไหวตามระดับมูลค่าและโครงสร้างตลาด"
+
+        parts.append(f"{lead}{val_desc}{breadth_desc}")
 
     # 2. Investor Flow
     flow = stance.get("investor_flow") or {}
     foreign = flow.get("foreign_net_mb")
     inst = flow.get("institution_net_mb")
-    if foreign is not None or inst is not None:
-        flow_components = []
+    prop = flow.get("prop_net_mb")
+    retail = flow.get("retail_net_mb")
+
+    def _fmt_flow(label: str, amount: float) -> str:
+        if amount > 0:
+            return f"{label}ซื้อสุทธิ {amount:+,.2f} ล้านบาท"
+        if amount < 0:
+            return f"{label}ขายสุทธิ {amount:+,.2f} ล้านบาท"
+        return f"{label}ทรงตัว 0.00 ล้านบาท"
+
+    if any(v is not None for v in (foreign, inst, prop, retail)):
+        primary_components: list[str] = []
+        absorbers: list[str] = []
+        has_selling_pressure = (
+            (foreign is not None and foreign < 0)
+            or (inst is not None and inst < 0)
+        )
+
         if foreign is not None:
-            f_act = "ซื้อสุทธิ" if foreign > 0 else "ขายสุทธิ"
-            flow_components.append(f"นักลงทุนต่างชาติ{f_act} {foreign:+,.2f} ล้านบาท")
+            primary_components.append(_fmt_flow("นักลงทุนต่างชาติ", foreign))
+
         if inst is not None:
-            i_act = "ซื้อสุทธิ" if inst > 0 else "ขายสุทธิ"
-            flow_components.append(f"สถาบันในประเทศ{i_act} {inst:+,.2f} ล้านบาท เข้ามาช่วยดูดซับแรงขาย")
-        parts.append(f"ด้านกระแสเงินทุน: {', '.join(flow_components)}")
+            if inst > 0 and foreign is not None and foreign < 0:
+                absorbers.append(_fmt_flow("สถาบันในประเทศ", inst))
+            else:
+                primary_components.append(_fmt_flow("สถาบันในประเทศ", inst))
+
+        if retail is not None:
+            if retail > 0 and has_selling_pressure:
+                absorbers.append(_fmt_flow("นักลงทุนรายย่อย", retail))
+            elif not primary_components and not absorbers:
+                primary_components.append(_fmt_flow("นักลงทุนรายย่อย", retail))
+
+        if prop is not None:
+            if prop > 0 and has_selling_pressure:
+                absorbers.append(_fmt_flow("บัญชีบริษัทหลักทรัพย์", prop))
+            elif not primary_components and not absorbers:
+                primary_components.append(_fmt_flow("บัญชีบริษัทหลักทรัพย์", prop))
+
+        flow_sentence_parts: list[str] = []
+        if primary_components:
+            flow_sentence_parts.append(", ".join(primary_components))
+        if absorbers:
+            absorber_str = " และ".join(absorbers) if len(absorbers) <= 2 else ", ".join(absorbers)
+            prefix = "โดยมี" if flow_sentence_parts else ""
+            flow_sentence_parts.append(f"{prefix}{absorber_str} เข้ามาช่วยดูดซับแรงขาย")
+        if flow_sentence_parts:
+            parts.append(f"ด้านกระแสเงินทุน: {' '.join(flow_sentence_parts)}")
 
     # 3. Policy Rate Differential Spread
     spread = stance.get("policy_spread_bps")
@@ -757,9 +824,17 @@ def synthesize_thai_market_stance_narrative(
     yc_spread = stance.get("yield_curve_spread_10y_2y_bps")
     if yc_spread is not None:
         sign = "+" if yc_spread > 0 else ""
-        curve_type = "Steepening" if yc_spread > 50 else ("Inverted" if yc_spread < 0 else "Flat")
+        if yc_spread > 50:
+            curve_type = "Steepening"
+            curve_desc = "สะท้อนมุมมองการฟื้นตัวของเศรษฐกิจระยะยาว"
+        elif yc_spread < 0:
+            curve_type = "Inverted"
+            curve_desc = "สะท้อนความเสี่ยงการชะลอตัวของเศรษฐกิจ"
+        else:
+            curve_type = "Flat"
+            curve_desc = "สะท้อนภาวะเศรษฐกิจทรงตัว"
         parts.append(
-            f"เส้นอัตราผลตอบแทนพันธบัตรรัฐบาลไทย (ThaiBMA 10Y-2Y Spread {sign}{yc_spread:.1f} bps, {curve_type}) สะท้อนมุมมองการฟื้นตัวของเศรษฐกิจระยะยาว"
+            f"เส้นอัตราผลตอบแทนพันธบัตรรัฐบาลไทย (ThaiBMA 10Y-2Y Spread {sign}{yc_spread:.1f} bps, {curve_type}) {curve_desc}"
         )
 
     # 5. Asset Allocation Stance
@@ -767,7 +842,13 @@ def synthesize_thai_market_stance_narrative(
         asset_summaries = []
         for a in thai_assets:
             a_class = getattr(a, "asset_class", None) or (a.get("asset_class") if isinstance(a, dict) else "")
-            a_stance = getattr(a, "stance", None) or (a.get("stance") if isinstance(a, dict) else "")
+            raw_stance = getattr(a, "stance", None) or (a.get("stance") if isinstance(a, dict) else "")
+            if hasattr(raw_stance, "value"):
+                a_stance = str(raw_stance.value)
+            else:
+                a_stance = str(raw_stance or "")
+                if a_stance.startswith("AssetStance."):
+                    a_stance = a_stance.split(".", 1)[1].capitalize()
             a_rat = getattr(a, "rationale", None) or (a.get("rationale") if isinstance(a, dict) else "")
             if a_class and a_stance:
                 asset_summaries.append(f"{a_class}: {a_stance} ({a_rat})" if a_rat else f"{a_class}: {a_stance}")

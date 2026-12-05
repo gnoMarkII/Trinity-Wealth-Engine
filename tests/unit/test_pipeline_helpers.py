@@ -247,6 +247,98 @@ def test_enrich_macro_direction_post_allocation_set_equities():
     assert "set_flow.md" in enriched.source_files
 
 
+def test_enrich_macro_direction_post_allocation_preserves_verified_spread_and_clean_thai_narrative():
+    """Post-allocation enrichment synthesizes Thai rationale after revalidation without enum leaks or false spread disclaimers."""
+    registry = {
+        "obs_diff_us_th_policy_rate_bis": MarketObservable(
+            observable_id="obs_diff_us_th_policy_rate_bis",
+            asset_bucket="cash",
+            region="Global",
+            indicator="US-Thailand Policy Rate Differential (BIS)",
+            value="287.5",
+            unit="bps",
+            observed_at="2026-12-04",
+            source_file="Terminal_V2_BIS",
+            provider="Terminal V2 (BIS)",
+            is_valid=True,
+        ),
+        "obs_set_flow_foreign": MarketObservable(
+            observable_id="obs_set_flow_foreign",
+            asset_bucket="equities",
+            region="Thailand",
+            indicator="SET Foreign Investor Net Flow",
+            value="-1961.07",
+            unit="THB Mil",
+            observed_at="2026-12-04",
+            source_file="Terminal_V2_Settrade",
+            provider="Terminal V2 (Settrade)",
+            is_valid=True,
+        ),
+    }
+
+    direction = MacroStrategyDirection(
+        evaluated_at="2026-12-04T00:00:00Z",
+        overall_regime=EconomicState.REFLATION,
+        key_assumptions=["Reflation base case"],
+        focus_themes=["Carry Trade"],
+        conviction_level="medium",
+        conviction_rationale="US-TH policy spread divergence",
+        quant_narrative_alignment="aligned",
+        asset_allocation=[
+            AssetAllocationView(
+                asset_class="SET Equities (Thailand)",
+                asset_bucket="equities",
+                region="Thailand",
+                stance=AssetStance.OVERWEIGHT,
+                rationale="Valuation น่าสนใจ P/E 13.63x",
+                confidence="medium",
+                supporting_data=["SET Foreign Investor Net Flow = -1961.07 THB Mil"],
+                observable_refs=["obs_set_flow_foreign"],
+                source_refs=["Terminal_V2_Settrade", "Country_Macro_Snapshot_2026-12-04.md"],
+            ),
+            AssetAllocationView(
+                asset_class="USD vs THB",
+                asset_bucket="fx",
+                region="Thailand",
+                stance=AssetStance.OVERWEIGHT,
+                rationale="ส่วนต่างอัตราดอกเบี้ยนโยบายสหรัฐฯ-ไทยที่กว้างถึง +287.5 bps สนับสนุนดอลลาร์แข็งค่า",
+                confidence="medium",
+                supporting_data=["US-Thailand Policy Rate Differential = +287.5 bps"],
+                observable_refs=["obs_diff_us_th_policy_rate_bis"],
+                source_refs=["Terminal_V2_BIS", "Country_Macro_Snapshot_2026-12-04.md"],
+            ),
+        ],
+    )
+
+    allocator_quant = {
+        "regions": {
+            "Thailand": {
+                "market_stance": {
+                    "investor_flow": {
+                        "foreign_net_mb": -1961.07,
+                        "institution_net_mb": -750.13,
+                        "prop_net_mb": 237.91,
+                        "retail_net_mb": 2473.29,
+                    },
+                    "valuation": {"pe_ratio": 13.63, "dividend_yield": 4.35},
+                    "market_breadth": {"advance_decline_ratio": 0.83, "sentiment": "neutral"},
+                    "policy_spread_bps": 287.5,
+                }
+            }
+        }
+    }
+
+    enriched = enrich_macro_direction_post_allocation(direction, allocator_quant, registry)
+    rationale = (enriched.thailand_market_stance or {}).get("rationale", "")
+    assert "AssetStance." not in rationale
+    assert "USD vs THB: Overweight" in rationale
+    assert "+287.5 bps" in rationale
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in rationale
+    assert "สถาบันในประเทศขายสุทธิ -750.13 ล้านบาท เข้ามาช่วยดูดซับแรงขาย" not in rationale
+    assert "นักลงทุนรายย่อยซื้อสุทธิ +2,473.29 ล้านบาท และบัญชีบริษัทหลักทรัพย์ซื้อสุทธิ +237.91 ล้านบาท เข้ามาช่วยดูดซับแรงขาย" in rationale
+    assert "ทรงตัวในกรอบสมดุล (A/D Ratio 0.83x, neutral)" in rationale
+
+
 def test_canonicalize_macro_report_direction():
     """Tests canonical report extraction from sidecar result and direction model validation."""
     direction = MacroStrategyDirection(

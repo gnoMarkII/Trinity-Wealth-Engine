@@ -140,9 +140,12 @@ class IndexingWorker:
                     "eligible_chunk_count": generation.get("eligible_chunk_count", 0),
                 }
             )
-        tmp = self._state_file.with_suffix(self._state_file.suffix + ".tmp")
-        tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(self._state_file)
+        from tools._atomic_io import _atomic_write_to
+
+        _atomic_write_to(
+            self._state_file,
+            json.dumps(state, indent=2, ensure_ascii=False),
+        )
 
     def _iter_catalog_entries(self):
         def eligible(entry):

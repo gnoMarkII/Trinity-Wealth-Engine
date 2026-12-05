@@ -77,7 +77,7 @@ def test_get_position_review_success():
 
 def test_get_position_review_invalid_ticker():
     response = client.get("/api/equity/%20%20%20/position-review")
-    assert response.status_code == 400
+    assert response.status_code == 422
 
 
 def test_yfinance_position_review_adapter_ignores_elapsed_earnings_dates(monkeypatch):

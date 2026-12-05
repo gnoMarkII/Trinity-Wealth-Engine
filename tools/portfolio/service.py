@@ -436,6 +436,9 @@ class PortfolioService:
     ) -> List[Dict]:
         return self._ledger_service.get_structured_trades_log(portfolio_id=portfolio_id, symbol=symbol)
 
+    def compute_transactions_summary(self, rows: List[Dict]) -> Dict:
+        return self._ledger_service.compute_transactions_summary(rows)
+
     def update_trade_note(self, tx_id: str, notes: str, portfolio_id: str = "default") -> Dict:
         return self._ledger_service.update_trade_note(tx_id=tx_id, notes=notes, portfolio_id=portfolio_id)
 

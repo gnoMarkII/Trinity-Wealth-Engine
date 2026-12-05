@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from api.auth import require_session
 from api.main import app
 from tools.market.terminal_v2.adapters.bis_adapter import BisPolicyRatesHttpAdapter
 from tools.market.terminal_v2.adapters.cboe_commodity_vol_adapter import CboeCommodityVolAdapter
@@ -91,9 +92,20 @@ def client(mock_service_offline, monkeypatch):
     monkeypatch.setenv("ENABLE_JOB_WORKERS", "false")
     monkeypatch.setenv("SCHEDULERS_ENABLED", "false")
     app.dependency_overrides[get_terminal_data_service] = lambda: mock_service_offline
+    app.dependency_overrides[require_session] = lambda: {"user": "test_admin"}
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.pop(get_terminal_data_service, None)
+    app.dependency_overrides.pop(require_session, None)
+
+
+def test_terminal_v2_requires_authentication(monkeypatch):
+    monkeypatch.setenv("ENABLE_BACKGROUND_WORKERS", "false")
+    monkeypatch.setenv("ENABLE_JOB_WORKERS", "false")
+    monkeypatch.setenv("SCHEDULERS_ENABLED", "false")
+    with TestClient(app) as unauth_client:
+        resp = unauth_client.get("/api/v2/market/thailand/flow?market=SET")
+        assert resp.status_code == 401
 
 
 # ============================================================================

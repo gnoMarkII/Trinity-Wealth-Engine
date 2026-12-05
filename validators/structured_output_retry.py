@@ -88,9 +88,11 @@ def invoke_with_retry(
             agent_name=agent_name,
         )
 
+    from core.security import sanitize_messages_for_llm
+
     structured = model.with_structured_output(output_schema)
-    current_messages = list(messages)
-    
+    current_messages = list(sanitize_messages_for_llm(messages))
+
     direction = structured.invoke(current_messages)
     if hasattr(direction, "revalidate_with_registry"):
         direction = direction.revalidate_with_registry(observable_registry)
@@ -111,7 +113,7 @@ def invoke_with_retry(
                 f"กรุณาสร้างและส่งคืนอ็อบเจกต์ {schema_name} ฉบับแก้ไขให้สมบูรณ์และถูกต้องตามข้อจำกัดข้างต้นทั้งหมด"
             )
         }
-        current_messages.append(retry_msg)
+        current_messages.append(sanitize_messages_for_llm([retry_msg])[0])
         try:
             new_direction = structured.invoke(current_messages)
             if hasattr(new_direction, "revalidate_with_registry"):
@@ -148,18 +150,16 @@ def invoke_with_retry(
 
     # Record failure telemetry event if issues were encountered
     if initial_issues:
-        try:
-            from tools.telemetry.failure_ledger import record_probe_event
-            record_probe_event(
-                domain="macro",
-                event_type="probe_resolved" if not quality.should_retry else "probe_failed",
-                issues=initial_issues,
-                resolved=not quality.should_retry,
-                retries_count=max_retries - retries_left,
-                context_meta={"agent": agent_name},
-            )
-        except Exception as exc:
-            logger.debug(f"Telemetry recording skipped: {exc}")
+        from validators.telemetry_hook import emit_probe_event
+
+        emit_probe_event(
+            domain="macro",
+            event_type="probe_resolved" if not quality.should_retry else "probe_failed",
+            issues=initial_issues,
+            resolved=not quality.should_retry,
+            retries_count=max_retries - retries_left,
+            context_meta={"agent": agent_name},
+        )
 
     # After all retries exhausted, check if explicit fallback placeholders are needed for coverage
     if COVERAGE_WARNING_INCOMPLETE in quality.critical_ids or COVERAGE_WARNING_INCOMPLETE in quality.soft_ids:

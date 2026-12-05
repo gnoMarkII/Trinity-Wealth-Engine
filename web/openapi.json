@@ -2008,6 +2008,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 96,
+              "pattern": "^[A-Za-z0-9_.\\-]+$",
               "title": "Snapshot Id"
             }
           },
@@ -2853,6 +2854,80 @@
         }
       }
     },
+    "/api/macro/thailand/hard-data": {
+      "get": {
+        "summary": "Get Thailand macroeconomic hard data status & verified values",
+        "operationId": "get_thai_hard_data_api_macro_thailand_hard_data_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThaiHardDataSnapshotDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/macro/thailand/hard-data/sync": {
+      "post": {
+        "summary": "Sync keyless official Thailand hard data (BIS CPI, Policy Rate, MOF Debt, ThaiBMA)",
+        "operationId": "sync_thai_hard_data_keyless_api_macro_thailand_hard_data_sync_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThaiHardDataSnapshotDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/macro/thailand/hard-data/record": {
+      "post": {
+        "summary": "Record a verified official Thailand release (NESDC GDP / MOC Core CPI / CSV)",
+        "operationId": "record_thai_hard_data_release_api_macro_thailand_hard_data_record_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThaiHardDataRecordRequestDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThaiHardDataSnapshotDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/advisory": {
       "get": {
         "tags": [
@@ -3565,58 +3640,22 @@
       }
     },
     "/api/portfolio/dime/pdf": {
-      "get": {
+      "post": {
         "tags": [
           "Dime Sync"
         ],
         "summary": "Get Dime Pdf Endpoint",
-        "operationId": "get_dime_pdf_endpoint_api_portfolio_dime_pdf_get",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
+        "operationId": "get_dime_pdf_endpoint_api_portfolio_dime_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DimePdfRequestDTO"
+              }
             }
           },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          },
-          {
-            "name": "decrypt",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": true,
-              "title": "Decrypt"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3640,48 +3679,22 @@
       }
     },
     "/api/portfolio/dime/pdf-text": {
-      "get": {
+      "post": {
         "tags": [
           "Dime Sync"
         ],
         "summary": "Get Dime Pdf Text Endpoint",
-        "operationId": "get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_get",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
+        "operationId": "get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DimePdfTextRequestDTO"
+              }
             }
           },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3975,58 +3988,22 @@
       }
     },
     "/api/portfolio/wealthx/pdf": {
-      "get": {
+      "post": {
         "tags": [
           "WealthX Sync"
         ],
         "summary": "Get Wealthx Pdf Endpoint",
-        "operationId": "get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_get",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
+        "operationId": "get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WealthXPdfRequestDTO"
+              }
             }
           },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          },
-          {
-            "name": "decrypt",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": true,
-              "title": "Decrypt"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4050,48 +4027,22 @@
       }
     },
     "/api/portfolio/wealthx/pdf-text": {
-      "get": {
+      "post": {
         "tags": [
           "WealthX Sync"
         ],
         "summary": "Get Wealthx Pdf Text Endpoint",
-        "operationId": "get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_get",
-        "parameters": [
-          {
-            "name": "message_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Message Id"
+        "operationId": "get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WealthXPdfTextRequestDTO"
+              }
             }
           },
-          {
-            "name": "attachment_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Attachment Id"
-            }
-          },
-          {
-            "name": "password",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Password"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4627,7 +4578,7 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -4772,7 +4723,7 @@
           }
         },
         "responses": {
-          "200": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -5129,7 +5080,7 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -9621,6 +9572,108 @@
         }
       }
     },
+    "/api/manager/sandbox/skills/{skill_name}/pin": {
+      "post": {
+        "tags": [
+          "Manager Chat"
+        ],
+        "summary": "Pin Skill",
+        "description": "Pin or unpin an active sandbox skill so it is exempt from staleness archival.",
+        "operationId": "pin_skill_api_manager_sandbox_skills__skill_name__pin_post",
+        "parameters": [
+          {
+            "name": "skill_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Skill Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinSkillRequest",
+                "default": {
+                  "pinned": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Pin Skill Api Manager Sandbox Skills  Skill Name  Pin Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/manager/sandbox/skills/{skill_name}/restore": {
+      "post": {
+        "tags": [
+          "Manager Chat"
+        ],
+        "summary": "Restore Skill",
+        "description": "Restore an archived sandbox skill back to active status.",
+        "operationId": "restore_skill_api_manager_sandbox_skills__skill_name__restore_post",
+        "parameters": [
+          {
+            "name": "skill_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Skill Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Restore Skill Api Manager Sandbox Skills  Skill Name  Restore Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/manager/pm-review/today": {
       "get": {
         "tags": [
@@ -10994,7 +11047,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -13215,6 +13268,34 @@
           "fetched_at"
         ],
         "title": "AuctionDemandSnapshotSchema"
+      },
+      "AuditLogEntryDTO": {
+        "properties": {
+          "ts": {
+            "type": "string",
+            "title": "Ts"
+          },
+          "event": {
+            "type": "string",
+            "title": "Event"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "ts",
+          "event",
+          "summary"
+        ],
+        "title": "AuditLogEntryDTO"
       },
       "AverageTrajectoryPointDTO": {
         "properties": {
@@ -16452,6 +16533,40 @@
         ],
         "title": "DimeEmailMetadataDTO"
       },
+      "DimePdfRequestDTO": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "attachment_id": {
+            "type": "string",
+            "title": "Attachment Id"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "decrypt": {
+            "type": "boolean",
+            "title": "Decrypt",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "attachment_id"
+        ],
+        "title": "DimePdfRequestDTO"
+      },
       "DimePdfTextPageDTO": {
         "properties": {
           "page_number": {
@@ -16469,6 +16584,35 @@
           "text"
         ],
         "title": "DimePdfTextPageDTO"
+      },
+      "DimePdfTextRequestDTO": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "attachment_id": {
+            "type": "string",
+            "title": "Attachment Id"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "attachment_id"
+        ],
+        "title": "DimePdfTextRequestDTO"
       },
       "DimePdfTextResponseDTO": {
         "properties": {
@@ -24211,6 +24355,39 @@
         ],
         "title": "MarketValuationResponse"
       },
+      "MemoryFilePreviewDTO": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "char_count": {
+            "type": "integer",
+            "title": "Char Count"
+          },
+          "char_limit": {
+            "type": "integer",
+            "title": "Char Limit"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          },
+          "preview": {
+            "type": "string",
+            "title": "Preview",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "char_count",
+          "char_limit"
+        ],
+        "title": "MemoryFilePreviewDTO"
+      },
       "MetalsCotResponse": {
         "properties": {
           "commodity": {
@@ -24927,6 +25104,17 @@
               }
             ],
             "title": "Error"
+          },
+          "recovery_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Status"
           }
         },
         "type": "object",
@@ -26244,6 +26432,18 @@
           "detail"
         ],
         "title": "PersonalAxisCheckItem"
+      },
+      "PinSkillRequest": {
+        "properties": {
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "description": "Whether to pin (True) or unpin (False) the skill",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "PinSkillRequest"
       },
       "PivotLevelsDTO": {
         "properties": {
@@ -30352,6 +30552,27 @@
               }
             ],
             "title": "Last Audit Entry"
+          },
+          "memory_previews": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryFilePreviewDTO"
+            },
+            "type": "array",
+            "title": "Memory Previews"
+          },
+          "archived_skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillManifestDTO"
+            },
+            "type": "array",
+            "title": "Archived Skills"
+          },
+          "recent_audit_entries": {
+            "items": {
+              "$ref": "#/components/schemas/AuditLogEntryDTO"
+            },
+            "type": "array",
+            "title": "Recent Audit Entries"
           }
         },
         "type": "object",
@@ -31688,6 +31909,48 @@
             "type": "string",
             "title": "Created At",
             "default": ""
+          },
+          "use_count": {
+            "type": "integer",
+            "title": "Use Count",
+            "default": 0
+          },
+          "view_count": {
+            "type": "integer",
+            "title": "View Count",
+            "default": 0
+          },
+          "patch_count": {
+            "type": "integer",
+            "title": "Patch Count",
+            "default": 0
+          },
+          "last_activity_at": {
+            "type": "string",
+            "title": "Last Activity At",
+            "default": ""
+          },
+          "state": {
+            "type": "string",
+            "title": "State",
+            "default": "active"
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "default": false
+          },
+          "scripts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scripts"
+          },
+          "content_preview": {
+            "type": "string",
+            "title": "Content Preview",
+            "default": ""
           }
         },
         "type": "object",
@@ -32698,6 +32961,301 @@
           "investors"
         ],
         "title": "ThaiFundFlowResponse"
+      },
+      "ThaiHardDataRecordDTO": {
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "title": "Series Id"
+          },
+          "indicator_name": {
+            "type": "string",
+            "title": "Indicator Name"
+          },
+          "thai_label": {
+            "type": "string",
+            "title": "Thai Label"
+          },
+          "source_authority": {
+            "type": "string",
+            "title": "Source Authority"
+          },
+          "frequency": {
+            "type": "string",
+            "title": "Frequency"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev"
+          },
+          "ma": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "is_verified": {
+            "type": "boolean",
+            "title": "Is Verified",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "missing"
+          },
+          "age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Days"
+          },
+          "cutoff_days": {
+            "type": "integer",
+            "title": "Cutoff Days",
+            "default": 90
+          },
+          "sync_mode": {
+            "type": "string",
+            "title": "Sync Mode",
+            "default": "manual_official"
+          },
+          "editable": {
+            "type": "boolean",
+            "title": "Editable",
+            "default": false
+          },
+          "gap_reason": {
+            "type": "string",
+            "title": "Gap Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "series_id",
+          "indicator_name",
+          "thai_label",
+          "source_authority",
+          "frequency",
+          "unit"
+        ],
+        "title": "ThaiHardDataRecordDTO"
+      },
+      "ThaiHardDataRecordRequestDTO": {
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 3,
+            "title": "Series Id"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "source_authority": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Authority"
+          },
+          "csv_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csv Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "series_id"
+        ],
+        "title": "ThaiHardDataRecordRequestDTO"
+      },
+      "ThaiHardDataSnapshotDTO": {
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "title": "As Of Date"
+          },
+          "last_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refreshed At"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/ThaiHardDataRecordDTO"
+            },
+            "type": "array",
+            "title": "Records"
+          },
+          "verified_count": {
+            "type": "integer",
+            "title": "Verified Count",
+            "default": 0
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count",
+            "default": 0
+          },
+          "data_gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Data Gaps"
+          },
+          "is_hard_data_complete": {
+            "type": "boolean",
+            "title": "Is Hard Data Complete",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of_date"
+        ],
+        "title": "ThaiHardDataSnapshotDTO"
       },
       "ThaiPublicDebtComponentSchema": {
         "properties": {
@@ -35675,6 +36233,40 @@
         ],
         "title": "WealthXEmailMetadataDTO"
       },
+      "WealthXPdfRequestDTO": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "attachment_id": {
+            "type": "string",
+            "title": "Attachment Id"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "decrypt": {
+            "type": "boolean",
+            "title": "Decrypt",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "attachment_id"
+        ],
+        "title": "WealthXPdfRequestDTO"
+      },
       "WealthXPdfTextPageDTO": {
         "properties": {
           "page_number": {
@@ -35692,6 +36284,35 @@
           "text"
         ],
         "title": "WealthXPdfTextPageDTO"
+      },
+      "WealthXPdfTextRequestDTO": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "attachment_id": {
+            "type": "string",
+            "title": "Attachment Id"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "attachment_id"
+        ],
+        "title": "WealthXPdfTextRequestDTO"
       },
       "WealthXPdfTextResponseDTO": {
         "properties": {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from '../api/client'
 import type { ApprovalPayload, JobStatusDTO } from '../api/types'
 import type { TerminalStatus } from '../lib/agentStatus'
 import { nodeDisplayName } from '../lib/nodeDisplayNames'
@@ -58,7 +59,7 @@ export default function LiveTerminal({ jobId, onStatusChange, onNodeUpdate, onAw
     setStatus('streaming')
     setErrorMessage(null)
 
-    const source = new EventSource(`/api/agents/stream/${jobId}`)
+    const source = api.openAgentJobStream(jobId)
 
     source.onmessage = (e) => {
       let payload: LogLine

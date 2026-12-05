@@ -102,99 +102,102 @@ def search_youtube_insights(
     Returns:
         str: รายงานสรุปข้อมูลคลิปที่ตรงเงื่อนไข พร้อม Section สำคัญ (ใจความสำคัญ, แนวคิดการลงทุน, หุ้นและสินทรัพย์)
     """
-    vault_base = Path(os.getenv("OBSIDIAN_VAULT_PATH", VAULT_PATH))
-    summaries_dir = vault_base / "30_Knowledge_Base" / "YouTube_Summaries"
-    if not summaries_dir.exists():
-        return f"ไม่พบโฟลเดอร์คลังข้อมูล YouTube Summaries ที่: {summaries_dir}"
+    try:
+        vault_base = Path(os.getenv("OBSIDIAN_VAULT_PATH", VAULT_PATH))
+        summaries_dir = vault_base / "30_Knowledge_Base" / "YouTube_Summaries"
+        if not summaries_dir.exists():
+            return f"ไม่พบโฟลเดอร์คลังข้อมูล YouTube Summaries ที่: {summaries_dir}"
 
-    cutoff_date = datetime.now(timezone.utc).date() - timedelta(days=lookback_days)
-    candidates: List[Tuple[datetime, str, str, str, Dict[str, str]]] = []
+        cutoff_date = datetime.now(timezone.utc).date() - timedelta(days=lookback_days)
+        candidates: List[Tuple[datetime, str, str, str, Dict[str, str]]] = []
 
-    for md_file in summaries_dir.rglob("*.md"):
-        if "Inbox" in md_file.parts or "Revisions" in md_file.parts:
-            continue
-        try:
-            content = md_file.read_text(encoding="utf-8")
-            entity_type = extract_yaml_frontmatter_value(content, "entity_type")
-            if entity_type and entity_type not in {"youtube_insight", "youtube_summary"}:
+        for md_file in summaries_dir.rglob("*.md"):
+            if "Inbox" in md_file.parts or "Revisions" in md_file.parts:
                 continue
-
-            # วันที่
-            date_str = extract_yaml_frontmatter_value(content, "date")
-            published_at = None
-            if date_str:
-                try:
-                    published_at = datetime.strptime(date_str[:10], "%Y-%m-%d")
-                except ValueError:
-                    pass
-            if not published_at:
-                mtime = datetime.fromtimestamp(md_file.stat().st_mtime)
-                published_at = mtime
-
-            if published_at.date() < cutoff_date:
-                continue
-
-            # ชื่อช่อง
-            clip_channel = get_channel_with_fallback(content)
-            if channel and channel.lower() not in clip_channel.lower():
-                continue
-
-            # ค้นหา Query
-            if query:
-                q_lower = query.lower()
-                title_val = extract_yaml_frontmatter_value(content, "title") or ""
-                if q_lower not in content.lower() and q_lower not in title_val.lower() and q_lower not in clip_channel.lower():
+            try:
+                content = md_file.read_text(encoding="utf-8")
+                entity_type = extract_yaml_frontmatter_value(content, "entity_type")
+                if entity_type and entity_type not in {"youtube_insight", "youtube_summary"}:
                     continue
 
-            # สกัด Display Title และ Sections สำคัญ
-            frontmatter_title = extract_yaml_frontmatter_value(content, "title") or md_file.stem
-            display_title = get_display_title(content, clip_channel, fallback_title=frontmatter_title)
-            source_url = extract_yaml_frontmatter_value(content, "source_url") or ""
+                # วันที่
+                date_str = extract_yaml_frontmatter_value(content, "date")
+                published_at = None
+                if date_str:
+                    try:
+                        published_at = datetime.strptime(date_str[:10], "%Y-%m-%d")
+                    except ValueError:
+                        pass
+                if not published_at:
+                    mtime = datetime.fromtimestamp(md_file.stat().st_mtime)
+                    published_at = mtime
 
-            sections = extract_sections(content, ["ใจความสำคัญ", "แนวคิดการลงทุน", "หุ้นและสินทรัพย์"])
-            candidates.append((published_at, display_title, clip_channel, source_url, sections))
+                if published_at.date() < cutoff_date:
+                    continue
 
-        except Exception as e:
-            logger.warning("Error reading file %s in search_youtube_insights: %s", md_file.name, e)
-            continue
+                # ชื่อช่อง
+                clip_channel = get_channel_with_fallback(content)
+                if channel and channel.lower() not in clip_channel.lower():
+                    continue
 
-    if not candidates:
-        return f"ไม่พบคลิป YouTube ในคลังที่ตรงเงื่อนไข (ค้นหา: '{query}', ช่อง: '{channel}', ย้อนหลัง: {lookback_days} วัน)"
+                # ค้นหา Query
+                if query:
+                    q_lower = query.lower()
+                    title_val = extract_yaml_frontmatter_value(content, "title") or ""
+                    if q_lower not in content.lower() and q_lower not in title_val.lower() and q_lower not in clip_channel.lower():
+                        continue
 
-    # เรียงลำดับจากใหม่ไปเก่า
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    selected = candidates[:max_results]
+                # สกัด Display Title และ Sections สำคัญ
+                frontmatter_title = extract_yaml_frontmatter_value(content, "title") or md_file.stem
+                display_title = get_display_title(content, clip_channel, fallback_title=frontmatter_title)
+                source_url = extract_yaml_frontmatter_value(content, "source_url") or ""
 
-    output_lines = [
-        f"### ผลการค้นหาไอเดียจาก YouTube Summaries (พบ {len(selected)} จากทั้งหมด {len(candidates)} รายการตรงเงื่อนไข)",
-        "",
-    ]
+                sections = extract_sections(content, ["ใจความสำคัญ", "แนวคิดการลงทุน", "หุ้นและสินทรัพย์"])
+                candidates.append((published_at, display_title, clip_channel, source_url, sections))
 
-    for pub_dt, disp_title, ch, url, sections in selected:
-        pub_str = pub_dt.strftime("%Y-%m-%d")
-        output_lines.append(f"#### {disp_title} ({pub_str})")
-        if url:
-            output_lines.append(f"- **URL:** {url}")
-        output_lines.append(f"- **ช่อง:** {ch}")
+            except Exception as e:
+                logger.warning("Error reading file %s in search_youtube_insights: %s", md_file.name, e)
+                continue
 
-        if sections["ใจความสำคัญ"]:
-            output_lines.append("- **ใจความสำคัญ:**")
-            for line in sections["ใจความสำคัญ"].splitlines()[:5]:  # แสดงไม่เกิน 5 bullet
-                if line.strip():
-                    output_lines.append(f"  {line.strip()}")
+        if not candidates:
+            return f"ไม่พบคลิป YouTube ในคลังที่ตรงเงื่อนไข (ค้นหา: '{query}', ช่อง: '{channel}', ย้อนหลัง: {lookback_days} วัน)"
 
-        if sections["แนวคิดการลงทุน"]:
-            output_lines.append("- **แนวคิดการลงทุน:**")
-            for line in sections["แนวคิดการลงทุน"].splitlines()[:5]:
-                if line.strip():
-                    output_lines.append(f"  {line.strip()}")
+        # เรียงลำดับจากใหม่ไปเก่า
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        selected = candidates[:max_results]
 
-        if sections["หุ้นและสินทรัพย์"]:
-            output_lines.append("- **หุ้น/สินทรัพย์ที่กล่าวถึง:**")
-            for line in sections["หุ้นและสินทรัพย์"].splitlines()[:5]:
-                if line.strip():
-                    output_lines.append(f"  {line.strip()}")
+        output_lines = [
+            f"### ผลการค้นหาไอเดียจาก YouTube Summaries (พบ {len(selected)} จากทั้งหมด {len(candidates)} รายการตรงเงื่อนไข)",
+            "",
+        ]
 
-        output_lines.append("")
+        for pub_dt, disp_title, ch, url, sections in selected:
+            pub_str = pub_dt.strftime("%Y-%m-%d")
+            output_lines.append(f"#### {disp_title} ({pub_str})")
+            if url:
+                output_lines.append(f"- **URL:** {url}")
+            output_lines.append(f"- **ช่อง:** {ch}")
 
-    return "\n".join(output_lines)
+            if sections["ใจความสำคัญ"]:
+                output_lines.append("- **ใจความสำคัญ:**")
+                for line in sections["ใจความสำคัญ"].splitlines()[:5]:  # แสดงไม่เกิน 5 bullet
+                    if line.strip():
+                        output_lines.append(f"  {line.strip()}")
+
+            if sections["แนวคิดการลงทุน"]:
+                output_lines.append("- **แนวคิดการลงทุน:**")
+                for line in sections["แนวคิดการลงทุน"].splitlines()[:5]:
+                    if line.strip():
+                        output_lines.append(f"  {line.strip()}")
+
+            if sections["หุ้นและสินทรัพย์"]:
+                output_lines.append("- **หุ้น/สินทรัพย์ที่กล่าวถึง:**")
+                for line in sections["หุ้นและสินทรัพย์"].splitlines()[:5]:
+                    if line.strip():
+                        output_lines.append(f"  {line.strip()}")
+
+            output_lines.append("")
+
+        return "\n".join(output_lines)
+    except Exception as exc:
+        return f"Error: {exc}"

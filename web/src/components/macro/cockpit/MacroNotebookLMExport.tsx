@@ -10,6 +10,8 @@ import {
   RefreshIcon,
   SparklesIcon,
 } from '../../ui/AppIcons'
+import { evaluateDocumentFamily, isSourceResultOk } from '../../notebooklm/sourceChecklist'
+import { NotebookLMDetailsPopover } from '../../notebooklm/NotebookLMDetailsPopover'
 
 interface MacroNotebookLMExportProps {
   onNotify?: (message: string, type: 'info' | 'success' | 'error') => void
@@ -19,6 +21,18 @@ const IN_PROGRESS_STATES = ['queued', 'preparing', 'uploading', 'verifying', 'ru
 const COMPLETED_STATES = ['ready', 'ready_with_warnings', 'completed']
 const FAILED_STATES = ['failed', 'partial', 'blocked']
 
+const MACRO_DOCUMENT_ITEMS = [
+  { code: '00', matchPrefixes: ['00-research-guide'], label: 'คู่มือแนวทางการค้นคว้า & Prompt ตัวอย่าง' },
+  { code: '01', matchPrefixes: ['01-current-macro-report'], label: 'รายงานภาพรวมเศรษฐกิจ Macro ปัจจุบัน' },
+  { code: '02', matchPrefixes: ['reports-history'], label: 'ประวัติรายงานเศรษฐกิจย้อนหลัง' },
+  { code: '03', matchPrefixes: ['observables-us'], label: 'ตลาดสหรัฐฯ & สภาพคล่องทางการเงิน' },
+  { code: '04', matchPrefixes: ['observables-th'], label: 'ข้อมูลเศรษฐกิจ & หนี้สาธารณะไทย' },
+  { code: '05', matchPrefixes: ['observables-global'], label: 'ตัวชี้วัดตลาดโลก & สินค้าโภคภัณฑ์' },
+  { code: '06', matchPrefixes: ['sector-rotation'], label: 'การหมุนเวียนกลุ่มอุตสาหกรรม (Sector Rotation)' },
+  { code: '07', matchPrefixes: ['news-and-references'], label: 'ข่าวกรองและแหล่งอ้างอิง (Curated News)' },
+  { code: '08', matchPrefixes: ['structured-appendix'], label: 'ภาคผนวกข้อมูลเชิงโครงสร้าง (Structured JSON)' },
+] as const
+
 export const MacroNotebookLMExport: React.FC<MacroNotebookLMExportProps> = ({ onNotify }) => {
   const [exportData, setExportData] = useState<MacroNotebookLMExportStatusDTO | null>(null)
   const [loading, setLoading] = useState(false)
@@ -26,131 +40,138 @@ export const MacroNotebookLMExport: React.FC<MacroNotebookLMExportProps> = ({ on
   const [showDetails, setShowDetails] = useState(false)
   const popoverRef = useRef<HTMLDivElement>(null)
 
-  // Polling ref to prevent concurrent poll loops
+  // Polling ref and unmount / stale-token guards to prevent concurrent poll loops and unmount leaks
   const pollTimerRef = useRef<number | null>(null)
+  const isMountedRef = useRef(true)
+  const activeTokenRef = useRef(0)
+  const onNotifyRef = useRef(onNotify)
+  onNotifyRef.current = onNotify
 
-  const stopPolling = () => {
+  const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
       window.clearTimeout(pollTimerRef.current)
       pollTimerRef.current = null
     }
-  }
+  }, [])
 
-  const pollExport = useCallback((exportId: string) => {
+  const pollExport = useCallback((exportId: string, token: number) => {
     stopPolling()
     pollTimerRef.current = window.setTimeout(async () => {
+      if (!isMountedRef.current || activeTokenRef.current !== token) return
       try {
         const updated = await api.getMacroNotebookLMExport(exportId)
+        if (!isMountedRef.current || activeTokenRef.current !== token) return
         setExportData(updated)
         if (IN_PROGRESS_STATES.includes(updated.state)) {
-          pollExport(exportId)
+          pollExport(exportId, token)
         } else if (COMPLETED_STATES.includes(updated.state)) {
-          onNotify?.('ส่งข้อมูล Macro ไปยัง NotebookLM สำเร็จ พร้อมค้นคว้าแล้ว', 'success')
+          onNotifyRef.current?.('ส่งข้อมูล Macro ไปยัง NotebookLM สำเร็จ พร้อมค้นคว้าแล้ว', 'success')
         } else if (FAILED_STATES.includes(updated.state)) {
-          onNotify?.(`การส่งข้อมูล Macro ไปยัง NotebookLM: ${updated.error || updated.state}`, 'error')
+          onNotifyRef.current?.(`การส่งข้อมูล Macro ไปยัง NotebookLM: ${updated.error || updated.state}`, 'error')
         }
       } catch (err) {
+        if (!isMountedRef.current || activeTokenRef.current !== token) return
         console.error('Failed to poll macro export:', err)
       }
     }, 2500)
-  }, [onNotify])
+  }, [stopPolling])
 
   // Fetch latest export on mount
   useEffect(() => {
-    let isMounted = true
+    isMountedRef.current = true
+    const token = ++activeTokenRef.current
     const checkLatest = async () => {
       setLoading(true)
       try {
         const latest = await api.getLatestMacroNotebookLMExport()
-        if (!isMounted) return
+        if (!isMountedRef.current || activeTokenRef.current !== token) return
         setExportData(latest)
         if (latest && IN_PROGRESS_STATES.includes(latest.state)) {
-          pollExport(latest.export_id)
+          pollExport(latest.export_id, token)
         }
       } catch (err) {
         // 404 or null is normal if no export has been made yet
-        if (err instanceof ApiError && err.status === 404) {
+        if (isMountedRef.current && activeTokenRef.current === token && err instanceof ApiError && err.status === 404) {
           setExportData(null)
         }
       } finally {
-        if (isMounted) setLoading(false)
+        if (isMountedRef.current && activeTokenRef.current === token) setLoading(false)
       }
     }
 
     checkLatest()
     return () => {
-      isMounted = false
+      isMountedRef.current = false
+      activeTokenRef.current += 1
       stopPolling()
     }
-  }, [pollExport])
+  }, [pollExport, stopPolling])
 
-  // Close popover when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setShowDetails(false)
-      }
-    }
-    if (showDetails) {
-      document.addEventListener('mousedown', handleClickOutside)
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside)
-    }
-  }, [showDetails])
+  const handleCloseDetails = useCallback(() => {
+    setShowDetails(false)
+  }, [])
 
   const handleExport = async () => {
     if (isSubmitting) return
+    const token = activeTokenRef.current
     setIsSubmitting(true)
     try {
       const resp = await api.exportMacroToNotebookLM({ mode: 'all_retained' })
-      onNotify?.('เริ่มกระบวนการจัดเตรียมและอัปโหลดข้อมูล Macro ไปยัง NotebookLM', 'info')
-      pollExport(resp.export_id)
+      if (!isMountedRef.current || activeTokenRef.current !== token) return
+      onNotifyRef.current?.('เริ่มกระบวนการจัดเตรียมและอัปโหลดข้อมูล Macro ไปยัง NotebookLM', 'info')
+      pollExport(resp.export_id, token)
       // Instant optimistic fetch
       const current = await api.getMacroNotebookLMExport(resp.export_id)
+      if (!isMountedRef.current || activeTokenRef.current !== token) return
       setExportData(current)
     } catch (err) {
+      if (!isMountedRef.current || activeTokenRef.current !== token) return
       console.error('Failed to trigger macro export:', err)
-      onNotify?.(
+      onNotifyRef.current?.(
         err instanceof ApiError ? err.message : 'ไม่สามารถส่งข้อมูลไปยัง NotebookLM ได้',
         'error'
       )
     } finally {
-      setIsSubmitting(false)
+      if (isMountedRef.current) setIsSubmitting(false)
     }
   }
 
   const handleRetry = async () => {
     if (!exportData || isSubmitting) return
+    const token = activeTokenRef.current
     setIsSubmitting(true)
     try {
       const resp = await api.retryMacroNotebookLMExport(exportData.export_id)
-      onNotify?.('สั่งลองส่งข้อมูล Macro ใหม่อีกครั้งแล้ว', 'info')
-      pollExport(resp.export_id)
+      if (!isMountedRef.current || activeTokenRef.current !== token) return
+      onNotifyRef.current?.('สั่งลองส่งข้อมูล Macro ใหม่อีกครั้งแล้ว', 'info')
+      pollExport(resp.export_id, token)
       const current = await api.getMacroNotebookLMExport(resp.export_id)
+      if (!isMountedRef.current || activeTokenRef.current !== token) return
       setExportData(current)
     } catch (err) {
+      if (!isMountedRef.current || activeTokenRef.current !== token) return
       console.error('Failed to retry macro export:', err)
-      onNotify?.(
+      onNotifyRef.current?.(
         err instanceof ApiError ? err.message : 'ไม่สามารถลองส่งข้อมูลใหม่ได้',
         'error'
       )
     } finally {
-      setIsSubmitting(false)
+      if (isMountedRef.current) setIsSubmitting(false)
     }
   }
 
   const isCompleted = Boolean(exportData && COMPLETED_STATES.includes(exportData.state))
   const isFailed = Boolean(exportData && FAILED_STATES.includes(exportData.state))
-  const isInProgress = (exportData && IN_PROGRESS_STATES.includes(exportData.state)) || isSubmitting
+  const isBackendInProgress = Boolean(exportData && IN_PROGRESS_STATES.includes(exportData.state))
+  const isInProgress = isBackendInProgress || isSubmitting
   const primaryNotebook = exportData?.notebooks && exportData.notebooks.length > 0 ? exportData.notebooks[0] : null
-  const okSourcesCount = exportData?.source_results?.filter((s) => ['success', 'ready', 'ok'].includes(s.status)).length ?? 0
-  const totalSourcesCount = exportData?.source_results?.length || 9
+  const okSourcesCount = exportData?.source_results?.filter((s) => isSourceResultOk(s.status)).length ?? 0
+  const totalSourcesCount = exportData?.source_results?.length || MACRO_DOCUMENT_ITEMS.length
 
   return (
     <div className="relative inline-flex items-center gap-2" ref={popoverRef}>
-      {/* 1. If completed, show "เปิด NotebookLM" link + status badge */}
-      {isCompleted && primaryNotebook && (
+      {/* 1. If completed (and not currently re-exporting), show "เปิด NotebookLM" link + status badge */}
+      {isCompleted && primaryNotebook && !isInProgress && (
         <div className="flex items-center gap-1.5">
           <a
             href={primaryNotebook.url}
@@ -186,7 +207,9 @@ export const MacroNotebookLMExport: React.FC<MacroNotebookLMExportProps> = ({ on
         <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-1.5 text-xs font-medium text-sky-900 animate-pulse shadow-sm">
           <RefreshIcon className="h-3.5 w-3.5 animate-spin text-section-accent shrink-0" />
           <span>
-            กำลังส่งออก Macro ({okSourcesCount}/{totalSourcesCount})...
+            {isBackendInProgress
+              ? `กำลังส่งออก Macro (${okSourcesCount}/${totalSourcesCount})...`
+              : 'กำลังเตรียมส่งออก Macro...'}
           </span>
         </div>
       )}
@@ -230,123 +253,143 @@ export const MacroNotebookLMExport: React.FC<MacroNotebookLMExportProps> = ({ on
         </button>
       )}
 
-      {/* Popover Disclosure: Source Coverage & Re-export */}
-      {showDetails && exportData && (
-        <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl border border-sky-200/80 bg-white/95 p-4 shadow-xl backdrop-blur-md z-50 animate-in fade-in zoom-in-95">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-1.5">
-              <SparklesIcon className="h-4 w-4 text-section-accent shrink-0" />
-              <span className="font-bold text-xs text-slate-900">
-                NotebookLM Research Bundle
-              </span>
-            </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                isCompleted
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  : 'bg-rose-50 text-rose-700 border border-rose-200'
-              }`}
-            >
-              {isCompleted ? 'พร้อมใช้งาน' : isFailed ? 'ล้มเหลว' : 'กำลังประมวลผล'}
-            </span>
-          </div>
-
-          <div className="py-2.5 space-y-2 text-[11px] text-slate-600">
-            <div className="flex justify-between items-center text-[11px] text-slate-500">
-              <span>รายงานประเมินเมื่อ:</span>
-              <span className="font-mono text-slate-700">
-                {exportData.snapshot_at
-                  ? new Date(exportData.snapshot_at).toLocaleString('th-TH')
-                  : 'N/A'}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-[11px] text-slate-500">
-              <span>Snapshot Hash:</span>
-              <span className="font-mono text-slate-700" title={exportData.bundle_hash}>
-                {exportData.bundle_hash ? `${exportData.bundle_hash.slice(0, 14)}...` : 'N/A'}
+      {/* Popover Disclosure: Source Coverage & Re-export (Portaled above all backdrop-blur stacking contexts) */}
+      <NotebookLMDetailsPopover
+        open={Boolean(showDetails && exportData)}
+        anchorRef={popoverRef}
+        onClose={handleCloseDetails}
+      >
+        {exportData && (
+          <>
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-1.5">
+                <SparklesIcon className="h-4 w-4 text-section-accent shrink-0" />
+                <span className="font-bold text-xs text-slate-900">
+                  NotebookLM Research Bundle
+                </span>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                  isCompleted
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border border-rose-200'
+                }`}
+              >
+                {isCompleted ? 'พร้อมใช้งาน' : isFailed ? 'ล้มเหลว' : 'กำลังประมวลผล'}
               </span>
             </div>
 
-            {/* Sources Checklist */}
-            <div className="mt-2 space-y-1 rounded-xl bg-slate-50/80 p-2.5 border border-slate-100">
-              <span className="font-semibold text-slate-700 block mb-1">
-                เอกสารที่ส่งออก ({okSourcesCount}/{totalSourcesCount}):
-              </span>
-              <div className="grid grid-cols-1 gap-1 text-[11px]">
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>00: คู่มือแนวทางการค้นคว้า & Prompt ตัวอย่าง</span>
+            <div className="py-2.5 space-y-2 text-[11px] text-slate-600">
+              <div className="flex justify-between items-center text-[11px] text-slate-500">
+                <span>รายงานประเมินเมื่อ:</span>
+                <span className="font-mono text-slate-700">
+                  {exportData.snapshot_at
+                    ? new Date(exportData.snapshot_at).toLocaleString('th-TH')
+                    : 'N/A'}
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-[11px] text-slate-500">
+                <span>Snapshot Hash:</span>
+                <span className="font-mono text-slate-700" title={exportData.bundle_hash}>
+                  {exportData.bundle_hash ? `${exportData.bundle_hash.slice(0, 14)}...` : 'N/A'}
+                </span>
+              </div>
+
+              {/* Warnings list if any */}
+              {exportData.warnings && exportData.warnings.length > 0 && (
+                <div className="rounded-xl bg-amber-50/80 p-2 border border-amber-200/70 text-[11px] text-amber-900 space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangleIcon className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                    <span>ข้อสังเกตความสมบูรณ์ของข้อมูล:</span>
+                  </div>
+                  <ul className="list-disc list-inside space-y-0.5 pl-1 text-[11px] text-amber-800">
+                    {exportData.warnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>01: รายงานภาพรวมเศรษฐกิจ Macro ปัจจุบัน</span>
+              )}
+
+              {/* Error explanation if failed */}
+              {exportData.error && (
+                <div className="rounded-xl bg-rose-50/80 p-2 border border-rose-200 text-[11px] text-rose-800">
+                  <span className="font-semibold block mb-0.5">ข้อผิดพลาด:</span>
+                  <p className="text-[11px]">{exportData.error}</p>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>02: ประวัติรายงานเศรษฐกิจย้อนหลัง</span>
+              )}
+
+              {/* Sources Checklist */}
+              <div className="mt-2 space-y-1 rounded-xl bg-slate-50/80 p-2.5 border border-slate-100">
+                <span className="font-semibold text-slate-700 block mb-1">
+                  เอกสารที่ส่งออก ({okSourcesCount}/{totalSourcesCount}):
+                </span>
+                <div className="grid grid-cols-1 gap-1 text-[11px]">
+                  {MACRO_DOCUMENT_ITEMS.map((doc) => {
+                    const evaluation = evaluateDocumentFamily(
+                      exportData.source_results,
+                      doc.matchPrefixes,
+                      isCompleted
+                    )
+                    return (
+                      <div key={doc.code} className="flex items-center gap-1.5 justify-between">
+                        <div className="flex items-center gap-1.5 truncate">
+                          {evaluation.isOk ? (
+                            <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
+                          ) : (
+                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-400 mx-0.5 shrink-0" />
+                          )}
+                          <span className="truncate" title={doc.label}>
+                            {doc.code}: {doc.label}
+                            {evaluation.partCount > 1 ? ` (${evaluation.partCount} ส่วน)` : ''}
+                          </span>
+                        </div>
+                        {evaluation.failedStatus && (
+                          <span className="text-[11px] text-rose-600 shrink-0">
+                            {evaluation.failedStatus}
+                          </span>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>03: ตลาดสหรัฐฯ & สภาพคล่องทางการเงิน</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>04: ข้อมูลเศรษฐกิจ & หนี้สาธารณะไทย</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>05: ตัวชี้วัดตลาดโลก & สินค้าโภคภัณฑ์</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>06: การหมุนเวียนกลุ่มอุตสาหกรรม (Sector Rotation)</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>07: ข่าวกรองและแหล่งอ้างอิง (Curated News)</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSmallIcon className="h-3 w-3 text-emerald-600 shrink-0" />
-                  <span>08: ภาคผนวกข้อมูลเชิงโครงสร้าง (Structured JSON)</span>
-                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-500 italic pt-1">
+                * Research Companion สำหรับค้นคว้าเท่านั้น — ไม่มีการสร้าง Podcast, Discord หรือเขียนทับ conviction
               </div>
             </div>
 
-            <div className="text-[11px] text-slate-500 italic pt-1">
-              * Research Companion สำหรับค้นคว้าเท่านั้น — ไม่มีการสร้าง Podcast, Discord หรือเขียนทับ conviction
-            </div>
-          </div>
-
-          {/* Action Row inside popover */}
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setShowDetails(false)
-                handleExport()
-              }}
-              disabled={isSubmitting}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-section-accent hover:bg-sky-50 transition-colors disabled:opacity-50"
-              title="สร้าง Snapshot ใหม่และส่งออกอีกครั้ง"
-            >
-              <RefreshIcon className="h-3 w-3 shrink-0" />
-              <span>ส่งออกชุดข้อมูลใหม่</span>
-            </button>
-
-            {primaryNotebook?.url && (
-              <a
-                href={primaryNotebook.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg bg-section-accent px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90 transition-opacity"
+            {/* Action Row inside popover */}
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDetails(false)
+                  handleExport()
+                }}
+                disabled={isSubmitting}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-section-accent hover:bg-sky-50 transition-colors disabled:opacity-50"
+                title="สร้าง Snapshot ใหม่และส่งออกอีกครั้ง"
               >
-                <span>เปิดในเบราว์เซอร์</span>
-                <ExternalLinkIcon className="h-3 w-3 shrink-0" />
-              </a>
-            )}
-          </div>
-        </div>
-      )}
+                <RefreshIcon className="h-3 w-3 shrink-0" />
+                <span>ส่งออกชุดข้อมูลใหม่</span>
+              </button>
+
+              {primaryNotebook?.url && (
+                <a
+                  href={primaryNotebook.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-section-accent px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90 transition-opacity"
+                >
+                  <span>เปิดในเบราว์เซอร์</span>
+                  <ExternalLinkIcon className="h-3 w-3 shrink-0" />
+                </a>
+              )}
+            </div>
+          </>
+        )}
+      </NotebookLMDetailsPopover>
     </div>
   )
 }

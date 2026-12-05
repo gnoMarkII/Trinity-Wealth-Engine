@@ -42,6 +42,9 @@ const STATUS_CONFIG: Record<TrafficStatus, { bg: string; border: string; text: s
   },
 }
 
+const LEADING_STATUS_ICON_RE =
+  /^(?:🟢|🟡|🔴|⚪|🔵|⚠️|⚠|🚨|✅|💡|⚖️|⚖|🏛️|🏛|🪙|💵|💱)\s*/u
+
 export const TrafficLightSubtitle: React.FC<TrafficLightSubtitleProps> = ({
   status,
   text,
@@ -50,13 +53,16 @@ export const TrafficLightSubtitle: React.FC<TrafficLightSubtitleProps> = ({
 }) => {
   const cfg = STATUS_CONFIG[status]
   const displayIcon = icon || cfg.defaultIcon
+  const cleanText = text.replace(LEADING_STATUS_ICON_RE, '')
 
   return (
     <div
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-tight ${cfg.bg} ${cfg.border} ${cfg.text} ${className}`}
+      className={`flex w-full items-start gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium leading-snug ${cfg.bg} ${cfg.border} ${cfg.text} ${className}`}
     >
-      <span className="shrink-0 text-[11px]">{displayIcon}</span>
-      <span>{text}</span>
+      <span className="shrink-0 text-[11px] leading-snug" aria-hidden="true">
+        {displayIcon}
+      </span>
+      <span className="min-w-0 flex-1 break-words">{cleanText}</span>
     </div>
   )
 }

@@ -5,12 +5,13 @@
 """
 import hmac
 import time
+import uuid
 from collections import defaultdict, deque
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from pydantic import BaseModel
 from core.security import AuthenticatedPrincipal
+from api.schemas.auth import LoginRequest
 
 from api.config import (
     SESSION_COOKIE_NAME,
@@ -26,11 +27,24 @@ _SESSION_SALT = "invest-agents-session"
 # single-process จึงไม่ต้องพึ่ง redis; กัน brute force กรณี expose ผ่าน tunnel/internet
 _LOGIN_WINDOW_SECONDS = 60.0
 _LOGIN_MAX_ATTEMPTS_PER_WINDOW = 10
+_MAX_TRACKED_IPS = 2048
 _login_attempts: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _prune_stale_login_attempts(now: float) -> None:
+    if len(_login_attempts) <= _MAX_TRACKED_IPS:
+        return
+    stale_keys = [
+        ip for ip, dq in list(_login_attempts.items())
+        if not dq or (now - dq[-1]) > _LOGIN_WINDOW_SECONDS
+    ]
+    for ip in stale_keys:
+        _login_attempts.pop(ip, None)
 
 
 def _check_login_rate_limit(client_ip: str) -> None:
     now = time.monotonic()
+    _prune_stale_login_attempts(now)
     attempts = _login_attempts[client_ip]
     while attempts and now - attempts[0] > _LOGIN_WINDOW_SECONDS:
         attempts.popleft()
@@ -50,13 +64,6 @@ def _serializer() -> URLSafeTimedSerializer:
             "(ห้าม auto-generate เพราะจะทำให้ session ทุกใบ invalid ทันทีที่ restart process)"
         )
     return URLSafeTimedSerializer(secret, salt=_SESSION_SALT)
-
-
-class LoginRequest(BaseModel):
-    password: str
-
-
-import uuid
 
 
 def _set_session_cookie(response: Response) -> str:
@@ -87,7 +94,12 @@ def login(payload: LoginRequest, request: Request, response: Response) -> dict:
 
 @router.post("/api/auth/logout")
 def logout(response: Response) -> dict:
-    response.delete_cookie(SESSION_COOKIE_NAME)
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        httponly=True,
+        samesite="lax",
+        secure=get_cookie_secure(),
+    )
     return {"ok": True}
 
 
@@ -131,18 +143,6 @@ def get_authenticated_principal(principal: AuthenticatedPrincipal = Depends(requ
     return principal
 
 
-def get_session_id(request: Request) -> str:
+def get_session_id(principal: AuthenticatedPrincipal = Depends(require_session)) -> str:
     """Extract authenticated session ID for session-bound operations."""
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    if not token:
-        raise HTTPException(status_code=401, detail="ไม่พบ session — กรุณา login ก่อน")
-    try:
-        data = _serializer().loads(token, max_age=SESSION_MAX_AGE_SECONDS)
-        sid = data.get("sid")
-        if not sid:
-            return "legacy_default_session"
-        return str(sid)
-    except SignatureExpired:
-        raise HTTPException(status_code=401, detail="session หมดอายุ — กรุณา login ใหม่")
-    except BadSignature:
-        raise HTTPException(status_code=401, detail="session ไม่ถูกต้อง")
+    return principal.session_id

@@ -23,6 +23,8 @@ export interface ManagerResearchJobCardProps {
   status?: ResearchCardLiveStatus
   onOpenKanban?: () => void
   onSelectJob?: (jobId: string) => void
+  onHoverJob?: (jobId: string | null) => void
+  onJobActionComplete?: () => void
 }
 
 export default function ManagerResearchJobCard({
@@ -32,6 +34,8 @@ export default function ManagerResearchJobCard({
   status = 'queued',
   onSelectJob,
   onOpenKanban,
+  onHoverJob,
+  onJobActionComplete,
 }: ManagerResearchJobCardProps) {
   const [liveStatus, setLiveStatus] = useState<ResearchCardLiveStatus>(status)
   const [currentNode, setCurrentNode] = useState<string | null>(null)
@@ -54,6 +58,8 @@ export default function ManagerResearchJobCard({
 
   const timerRef = useRef<number | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
+  const onJobActionCompleteRef = useRef(onJobActionComplete)
+  onJobActionCompleteRef.current = onJobActionComplete
 
   // 1. Initial status check and output fetch if already completed
   useEffect(() => {
@@ -124,7 +130,7 @@ export default function ManagerResearchJobCard({
     }
     if (typeof EventSource === 'undefined') return
 
-    const source = new EventSource(`/api/agents/stream/${jobId}`)
+    const source = api.openAgentJobStream(jobId)
     eventSourceRef.current = source
 
     source.onmessage = (e) => {
@@ -147,6 +153,7 @@ export default function ManagerResearchJobCard({
       setCurrentNode(null)
       source.close()
       api.getJobOutputs(jobId).then(setOutputs).catch(() => {})
+      onJobActionCompleteRef.current?.()
     })
 
     source.addEventListener('done_with_warnings', () => {
@@ -154,12 +161,14 @@ export default function ManagerResearchJobCard({
       setCurrentNode(null)
       source.close()
       api.getJobOutputs(jobId).then(setOutputs).catch(() => {})
+      onJobActionCompleteRef.current?.()
     })
 
     source.addEventListener('done_with_errors', () => {
       setLiveStatus('failed')
       setCurrentNode(null)
       source.close()
+      onJobActionCompleteRef.current?.()
     })
 
     source.addEventListener('awaiting_approval', (e: MessageEvent) => {
@@ -172,6 +181,7 @@ export default function ManagerResearchJobCard({
       setLiveStatus('awaiting_approval')
       setCurrentNode(null)
       source.close()
+      onJobActionCompleteRef.current?.()
     })
 
     source.onerror = () => {
@@ -207,6 +217,7 @@ export default function ManagerResearchJobCard({
       await api.resumeJob(jobId, [], [], undefined, undefined, 'approve')
       setInterruptPayload(null)
       setLiveStatus('queued')
+      onJobActionComplete?.()
     } catch (e) {
       setActionError(e instanceof ApiError ? e.message : 'ไม่สามารถยอมรับเริ่มรันได้')
     } finally {
@@ -223,6 +234,7 @@ export default function ManagerResearchJobCard({
       setInterruptPayload(null)
       setErrorMessage('ยกเลิกโดยผู้ใช้ก่อนเริ่มรัน')
       setLiveStatus('cancelled')
+      onJobActionComplete?.()
     } catch (e) {
       setActionError(e instanceof ApiError ? e.message : 'ไม่สามารถยกเลิกงานได้')
     } finally {
@@ -256,7 +268,11 @@ export default function ManagerResearchJobCard({
     const preRunInstruction =
       interruptPayload?.type === 'pre_run_approval' ? interruptPayload.instruction : undefined
     return (
-      <div className="my-2.5 space-y-2.5 rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 shadow-sm animate-card-in">
+      <div
+        onMouseEnter={() => onHoverJob?.(jobId)}
+        onMouseLeave={() => onHoverJob?.(null)}
+        className="my-2.5 space-y-2.5 rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 shadow-sm animate-card-in"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
@@ -321,7 +337,11 @@ export default function ManagerResearchJobCard({
   // =========================================================================
   if (liveStatus === 'running' || liveStatus === 'queued') {
     return (
-      <div className="my-2.5 overflow-hidden rounded-xl border border-sky-200/90 bg-gradient-to-r from-sky-50/80 via-white to-sky-50/50 p-3 shadow-sm backdrop-blur-md animate-card-in">
+      <div
+        onMouseEnter={() => onHoverJob?.(jobId)}
+        onMouseLeave={() => onHoverJob?.(null)}
+        className="my-2.5 overflow-hidden rounded-xl border border-sky-200/90 bg-gradient-to-r from-sky-50/80 via-white to-sky-50/50 p-3 shadow-sm backdrop-blur-md animate-card-in"
+      >
         <div className="flex items-center justify-between gap-3">
           {/* Left: Glowing Pulse Beacon & Compact Working Status */}
           <div className="flex items-center gap-2.5 min-w-0">
@@ -373,7 +393,11 @@ export default function ManagerResearchJobCard({
 
   if (liveStatus === 'cancelled') {
     return (
-      <div className="my-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+      <div
+        onMouseEnter={() => onHoverJob?.(jobId)}
+        onMouseLeave={() => onHoverJob?.(null)}
+        className="my-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700"
+      >
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold">⏹️ ยกเลิกคำขอรันงานแล้ว (การ์ดถูกส่งกลับ Backlog)</span>
           <span className="font-mono text-[11px] text-slate-500">ID: {jobId}</span>
@@ -385,7 +409,11 @@ export default function ManagerResearchJobCard({
 
   if (liveStatus === 'failed') {
     return (
-      <div className="my-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+      <div
+        onMouseEnter={() => onHoverJob?.(jobId)}
+        onMouseLeave={() => onHoverJob?.(null)}
+        className="my-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+      >
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold">❌ การรันงานวิจัยล้มเหลว</span>
           <span className="font-mono text-[11px] text-rose-600">ID: {jobId}</span>
@@ -399,7 +427,11 @@ export default function ManagerResearchJobCard({
   // RENDER: Completed State with Full Research Report (พอทำงานเสร็จถึงค่อยรายงาน)
   // =========================================================================
   return (
-    <div className="my-3 rounded-2xl border border-emerald-200 bg-gradient-to-b from-emerald-50/40 via-white to-sky-50/30 p-4 shadow-sm backdrop-blur-md transition-all hover:border-emerald-300 animate-card-in">
+    <div
+      onMouseEnter={() => onHoverJob?.(jobId)}
+      onMouseLeave={() => onHoverJob?.(null)}
+      className="my-3 rounded-2xl border border-emerald-200 bg-gradient-to-b from-emerald-50/40 via-white to-sky-50/30 p-4 shadow-sm backdrop-blur-md transition-all hover:border-emerald-300 animate-card-in"
+    >
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-emerald-100">
         <div className="flex items-center gap-3">

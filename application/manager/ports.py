@@ -14,10 +14,35 @@ from core.sandbox.models import (
 class SandboxAdapterPort(Protocol):
     """Port for interacting with manager_sandbox/ file boundaries."""
     def get_snapshot(self) -> SandboxStateSnapshot: ...
-    def execute_scratch_script(self, filename: str, code: str) -> SandboxExecutionResult: ...
-    def update_memory(self, target: str, markdown_content: str) -> None: ...
+    def execute_scratch_script(
+        self,
+        filename: str,
+        code: str,
+        session_id: str = "default",
+        reset_kernel: bool = False,
+    ) -> SandboxExecutionResult: ...
+    def update_memory(
+        self,
+        target: str,
+        markdown_content: str,
+        action: str = "replace",
+        old_text: str = "",
+    ) -> None: ...
+    def read_memory(self, target: str) -> str: ...
     def save_skill(self, skill_name: str, skill_content: str) -> bool: ...
     def promote_quarantined_skill(self, skill_name: str) -> bool: ...
+    def read_skill(self, skill_name: str, support_file: Optional[str] = None) -> str: ...
+    def patch_skill(
+        self,
+        skill_name: str,
+        old_text: str = "",
+        new_text: str = "",
+        updated_markdown: str = "",
+        script_filename: Optional[str] = None,
+        script_code: Optional[str] = None,
+    ) -> bool: ...
+    def pin_skill(self, skill_name: str, pinned: bool = True) -> bool: ...
+    def restore_archived_skill(self, skill_name: str) -> bool: ...
 
 
 class AdvisorSessionRepoPort(Protocol):
@@ -34,6 +59,13 @@ class AdvisorSessionRepoPort(Protocol):
         content: str,
         citations: Sequence[str] = (),
     ) -> AdvisorChatMessage: ...
+    def search_messages(
+        self,
+        query: str,
+        limit: int = 8,
+        exclude_session_id: Optional[str] = None,
+    ) -> list[dict[str, str]]: ...
+    def delete_last_turn(self, session_id: str) -> int: ...
 
 
 class AdvisorStreamEnginePort(Protocol):

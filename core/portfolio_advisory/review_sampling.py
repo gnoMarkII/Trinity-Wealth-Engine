@@ -12,8 +12,8 @@ Architecture Rule (Layer 1 - Core Domain):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import Enum
-import math
 from typing import Any, Dict, List, Optional, Sequence
 
 
@@ -148,8 +148,8 @@ def select_review_sample(
     # --- Priority 2: Extreme Daily Mover (1 item) ---
     mover_sym = _extract_symbol(top_mover) if top_mover else ""
     if mover_sym and mover_sym not in seen_symbols and len(sampled) < max_sample_size:
-        change_pct = top_mover.get("change_pct", 0.0) if top_mover else 0.0
-        change_str = f"{change_pct:+.2f}%" if isinstance(change_pct, (int, float)) else str(change_pct)
+        change_pct = top_mover.get("change_pct", Decimal("0")) if top_mover else Decimal("0")
+        change_str = f"{change_pct:+.2f}%" if isinstance(change_pct, (int, float, Decimal)) else str(change_pct)
         sampled.append(
             ReviewSampleItem(
                 sample_id=f"SMP-MOVER-{mover_sym}",

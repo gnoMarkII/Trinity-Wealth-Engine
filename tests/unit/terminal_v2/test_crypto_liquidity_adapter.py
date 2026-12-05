@@ -160,3 +160,70 @@ def test_terminal_data_service_liquidity_synthesis():
     assert liq.stablecoin_total_usd == 200_000_000_000.0
     assert liq.liquidity_regime == "Expanding Liquidity"
     assert liq.etf_daily_net_inflow_usd == 150_000_000.0
+    assert liq.etf_report_date == "2026-10-04"
+    assert liq.etf_source == "SoSoValue"
+    assert liq.etf_is_partial is False
+
+
+def test_terminal_data_service_preserves_distinct_etf_date_source_and_partial_flag():
+    mock_stables_port = MagicMock()
+    mock_stables_port.get_stablecoin_supply.return_value = StablecoinSupplySnapshot(
+        total_circulating_usd=280_000_000_000.0,
+        change_7d_pct=-0.5,
+        change_30d_pct=-4.0,
+        top_stablecoins=(),
+        as_of_date="2026-12-04",
+    )
+    mock_bench_port = MagicMock()
+    mock_bench_port.get_crypto_benchmark.return_value = CryptoBenchmarkSnapshot(
+        symbol="BTC",
+        price_usd=51228.0,
+        change_24h_pct=-2.0,
+        change_7d_pct=-8.0,
+        gold_price_usd=3774.1,
+        btc_gold_ratio=13.57,
+        as_of_date="2026-12-04",
+    )
+    mock_etf_port = MagicMock()
+    mock_etf_port.get_spot_etf_flows.return_value = SpotEtfFlowSnapshot(
+        asset="BTC",
+        report_date="2026-12-03",
+        daily_total_usd=-715_600_000.0,
+        cumulative_total_usd=50_000_000_000.0,
+        issuers=(),
+        is_partial=True,
+        completeness_notes="Partial session — pending issuers not yet reported: IBIT, FBTC (2/4 reported).",
+        source="Farside",
+    )
+
+    service = TerminalDataService(
+        short_volume=MagicMock(),
+        nasdaq_intelligence=MagicMock(),
+        sec_financials=MagicMock(),
+        sec_insider_trades=MagicMock(),
+        ticker_news=MagicMock(),
+        reference_rates=MagicMock(),
+        ofr_stress=MagicMock(),
+        global_policy_rates=MagicMock(),
+        treasury_data=MagicMock(),
+        auction_history=MagicMock(),
+        thai_bond_market=MagicMock(),
+        thai_public_debt=MagicMock(),
+        thai_yield_curve=MagicMock(),
+        options_chain=MagicMock(),
+        commodity_vol=MagicMock(),
+        metals_cot=MagicMock(),
+        prediction_market=MagicMock(),
+        thai_fund_allocation=MagicMock(),
+        spot_etf_flows=mock_etf_port,
+        stablecoin_supply=mock_stables_port,
+        crypto_benchmark=mock_bench_port,
+    )
+
+    liq = service.get_crypto_macro_liquidity()
+    assert liq.as_of_date == "2026-12-04"
+    assert liq.etf_report_date == "2026-12-03"
+    assert liq.etf_source == "Farside"
+    assert liq.etf_is_partial is True
+    assert "IBIT, FBTC" in liq.etf_completeness_notes
+    assert liq.source == "DeFiLlama / Farside / Benchmark"

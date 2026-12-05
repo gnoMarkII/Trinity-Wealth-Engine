@@ -68,3 +68,64 @@ def test_quarterly_fred_period_start_is_not_mistaken_for_release_age():
     assert result.is_valid
     assert result.observed_at == '2026-04-01'
     assert result.metadata['freshness_basis'] == 'quarter_end'
+
+
+def test_fred_jobless_claims_use_persons_unit_and_preserve_numeric_scale(monkeypatch):
+    from schemas.macro_schemas import _has_hard_data_numbers
+    from tools.macro.dashboard import _numeric_value
+    from tools.macro.ticker_config import FRED_SERIES_SPECS
+
+    for sid in ('ICSA', 'CCSA'):
+        spec = FRED_SERIES_SPECS[sid]
+        assert spec.raw_unit == 'Number'
+        assert spec.display_unit == 'persons'
+        assert '(K/' not in spec.name
+        assert 'K' != spec.display_unit
+
+    class FakeFred:
+        def __init__(self, api_key: str):
+            self.api_key = api_key
+
+        def get_series(self, series_id: str, **kwargs):
+            dates = pd.to_datetime(['2026-11-21', '2026-11-28'])
+            if series_id == 'ICSA':
+                return pd.Series([189000.0, 181000.0], index=dates)
+            if series_id == 'CCSA':
+                return pd.Series([1697000.0, 1730000.0], index=dates)
+            return pd.Series(dtype=float)
+
+    monkeypatch.setenv('FRED_API_KEY', 'test-key')
+    monkeypatch.setenv('ALLOW_MOCK_MACRO_INGEST', 'false')
+    monkeypatch.setattr(ingest, 'Fred', FakeFred)
+    monkeypatch.setattr(ingest, '_FRED_SERIES', {
+        'ICSA': (FRED_SERIES_SPECS['ICSA'].name, FRED_SERIES_SPECS['ICSA'].description),
+        'CCSA': (FRED_SERIES_SPECS['CCSA'].name, FRED_SERIES_SPECS['CCSA'].description),
+    })
+    monkeypatch.setattr(ingest, '_US_GROUPS', [('Growth', ['ICSA', 'CCSA'])])
+    monkeypatch.setattr(ingest, '_THAI_INDICATORS', {})
+    monkeypatch.setattr(ingest, '_THAI_GROUPS', [])
+    monkeypatch.setattr(ingest, '_EURO_GROUPS', [])
+    monkeypatch.setattr(ingest, '_CHINA_GROUPS', [])
+    monkeypatch.setattr(ingest, '_JAPAN_GROUPS', [])
+    monkeypatch.setattr(ingest, '_INDIA_GROUPS', [])
+    monkeypatch.setattr(ingest, '_LATAM_GROUPS', [])
+
+    markdown = ingest.ingest_country_macro.invoke({})
+    assert '181,000 persons' in markdown
+    assert '1,730,000 persons' in markdown
+    assert '181000.00 K' not in markdown
+    assert '1730000.00 K' not in markdown
+
+    observables = _extract_market_observables({'Country_Macro_Snapshot': markdown}, {}, '2026-12-04')
+    by_sym = {
+        ('ICSA' if 'icsa' in o.observable_id else 'CCSA'): o
+        for o in observables
+    }
+    assert by_sym['ICSA'].unit == 'persons'
+    assert by_sym['ICSA'].metadata['val'] == 181000.0
+    assert by_sym['ICSA'].metadata['prev'] == 189000.0
+    assert _numeric_value(by_sym['ICSA']) == 181000.0
+    assert by_sym['CCSA'].unit == 'persons'
+    assert by_sym['CCSA'].metadata['val'] == 1730000.0
+    assert _numeric_value(by_sym['CCSA']) == 1730000.0
+    assert _has_hard_data_numbers(['Initial Jobless Claims = 181,000 persons']) is True

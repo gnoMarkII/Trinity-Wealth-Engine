@@ -10,7 +10,7 @@ from core.llm_factory import get_llm, detect_provider
 from core.logger import get_logger
 from core.model_registry import get_model_name
 from core.prompt_harness import TOOLS_PROMPTS_ROOT, get_harness
-from core.security import anonymize_pii
+from core.security import anonymize_pii, redact_for_egress
 
 log = get_logger(__name__)
 
@@ -40,7 +40,7 @@ def _extractor_system_prompt() -> str:
 
 def _call_extractor_llm(raw_content: str, source_label: str) -> str:
     """เรียก LLM สกัดข้อมูลการลงทุน — shared logic สำหรับทั้ง URL, PDF, และ YouTube Transcript"""
-    raw_content, _ = anonymize_pii(raw_content)
+    raw_content, _ = redact_for_egress(raw_content)
 
     if len(raw_content) > _CONTENT_CHAR_LIMIT:
         raw_content = raw_content[:_CONTENT_CHAR_LIMIT] + f"\n...[ตัดทอน — เนื้อหาเกิน {_CONTENT_CHAR_LIMIT:,} ตัวอักษร]"
@@ -82,7 +82,7 @@ def _build_article_md(
     meta_dict = {
         "schema_version": 2,
         "title": safe_title,
-        "entity_type": "article_note",
+        "entity_type": "company_news",
         "source_url": source_url,
         "publisher": urlparse(source_url).netloc.replace("www.", ""),
     }

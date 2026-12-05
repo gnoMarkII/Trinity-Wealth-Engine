@@ -404,6 +404,91 @@ body {
   writing-mode: vertical-rl;
 }
 
+/* ---------- Macro Cockpit Scoped Optical Typography Scaling ----------
+   ปรับลด/ขยายขนาดตัวอักษรเฉพาะหน้า Macro โดยแยกสัดส่วนข้อความทั่วไป (body)
+   กับตัวเลข/หัวข้อใหญ่ (display) และขยาย line-height ให้เหมาะกับวรรณยุกต์ภาษาไทย
+   ทำให้จัดเรียงการ์ด กริด และกราฟ SVG สวยงามเหมือนเดิมทุกขนาด */
+.macro-scalable {
+  --macro-body-scale: 1.12;
+  --macro-display-scale: 1.06;
+}
+.macro-scalable[data-font-scale='compact'] {
+  --macro-body-scale: 0.92;
+  --macro-display-scale: 0.94;
+}
+.macro-scalable[data-font-scale='normal'] {
+  --macro-body-scale: 1;
+  --macro-display-scale: 1;
+}
+.macro-scalable[data-font-scale='comfortable'] {
+  --macro-body-scale: 1.12;
+  --macro-display-scale: 1.06;
+}
+.macro-scalable[data-font-scale='large'] {
+  --macro-body-scale: 1.24;
+  --macro-display-scale: 1.12;
+}
+.macro-scalable[data-font-scale='xl'] {
+  --macro-body-scale: 1.34;
+  --macro-display-scale: 1.18;
+}
+
+.macro-scalable .text-\[11px\] {
+  font-size: calc(11px * var(--macro-body-scale));
+  line-height: 1.5;
+}
+.macro-scalable .text-xs {
+  font-size: calc(0.75rem * var(--macro-body-scale));
+  line-height: 1.55;
+}
+.macro-scalable .text-\[13px\] {
+  font-size: calc(13px * var(--macro-body-scale));
+  line-height: 1.55;
+}
+.macro-scalable .text-sm {
+  font-size: calc(0.875rem * var(--macro-body-scale));
+  line-height: 1.5;
+}
+.macro-scalable .text-base {
+  font-size: calc(1rem * var(--macro-body-scale));
+  line-height: 1.45;
+}
+.macro-scalable .text-lg {
+  font-size: calc(1.125rem * var(--macro-display-scale));
+  line-height: 1.35;
+}
+.macro-scalable .text-xl {
+  font-size: calc(1.25rem * var(--macro-display-scale));
+  line-height: 1.3;
+}
+.macro-scalable .text-2xl {
+  font-size: calc(1.5rem * var(--macro-display-scale));
+  line-height: 1.25;
+}
+
+@media (min-width: 640px) {
+  .macro-scalable .sm\:text-\[13px\] {
+    font-size: calc(13px * var(--macro-body-scale));
+    line-height: 1.55;
+  }
+  .macro-scalable .sm\:text-sm {
+    font-size: calc(0.875rem * var(--macro-body-scale));
+    line-height: 1.5;
+  }
+  .macro-scalable .sm\:text-base {
+    font-size: calc(1rem * var(--macro-body-scale));
+    line-height: 1.45;
+  }
+  .macro-scalable .sm\:text-lg {
+    font-size: calc(1.125rem * var(--macro-display-scale));
+    line-height: 1.35;
+  }
+  .macro-scalable .sm\:text-xl {
+    font-size: calc(1.25rem * var(--macro-display-scale));
+    line-height: 1.3;
+  }
+}
+
 /* ---------- Manager Chat 60fps Fluid Animations ---------- */
 @keyframes manager-orb-breathe {
   0%, 100% {

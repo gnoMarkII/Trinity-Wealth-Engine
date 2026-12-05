@@ -425,6 +425,25 @@
       ],
       "return_annotation": "str"
     },
+    "compute_transactions_summary": {
+      "name": "compute_transactions_summary",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "rows",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "List"
+        }
+      ],
+      "return_annotation": "Dict"
+    },
     "create_portfolio": {
       "name": "create_portfolio",
       "docstring": null,

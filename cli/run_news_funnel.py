@@ -20,8 +20,12 @@ load_dotenv()
 
 from filelock import FileLock
 
+from typing import Any, Callable, Optional
+
+from application.macro.card_service import NewsFunnelCardApplicationService
 from core.logger import get_logger, setup_logging
 from tools.macro.news_funnel import (
+    format_news_funnel_card_prompt,
     get_synthesis_period,
     run_news_funnel_ingest,
     run_news_funnel_synthesize,
@@ -37,16 +41,94 @@ from tools.archivist.vault_paths import VaultPaths
 logger = get_logger("run_news_funnel")
 
 
+class _CliNewsFunnelPromptAdapter:
+    def format_prompt(self, period: str, events: list[dict[str, Any]]) -> str:
+        return format_news_funnel_card_prompt(period, events)
+
+
+class _CliSqliteKanbanCardAdapter:
+    """Minimal CLI-scoped Kanban card persistence adapter (decoupled from api.*)."""
+
+    def __init__(self, db_path: Optional[str] = None) -> None:
+        self._db_path = db_path or os.getenv("WEBUI_STATE_DB_PATH") or os.path.join("data", "webui_state.sqlite")
+
+    def upsert_open_card(self, card: dict[str, Any]) -> dict[str, Any]:
+        import sqlite3
+        import time
+
+        db_file = Path(self._db_path)
+        if not db_file.exists():
+            raise FileNotFoundError(f"Kanban state DB not found at {db_file}")
+        now = time.time()
+        conn = sqlite3.connect(str(db_file), timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT * FROM kanban_cards WHERE flow = ? AND column_name IN ('backlog', 'approval') "
+                "ORDER BY created_at ASC LIMIT 1",
+                (str(card.get("flow") or "news_funnel"),),
+            ).fetchone()
+            if existing is None:
+                card_id = str(card.get("card_id") or "")
+                conn.execute(
+                    "INSERT INTO kanban_cards (card_id, title, column_name, flow, prompt, scope, is_verified, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                    (
+                        card_id,
+                        str(card.get("title") or ""),
+                        str(card.get("column_name") or "backlog"),
+                        str(card.get("flow") or "news_funnel"),
+                        card.get("prompt"),
+                        str(card.get("scope") or "both"),
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                card_id = str(existing["card_id"])
+                conn.execute(
+                    "UPDATE kanban_cards SET title = ?, prompt = ?, updated_at = ? WHERE card_id = ?",
+                    (
+                        str(card.get("title") or existing["title"]),
+                        card.get("prompt"),
+                        now,
+                        card_id,
+                    ),
+                )
+            conn.commit()
+            return {"card_id": card_id, **card}
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def _upsert_kanban_card_default(period: str, pending_events: list[dict[str, Any]]) -> None:
+    try:
+        NewsFunnelCardApplicationService(
+            storage=_CliSqliteKanbanCardAdapter(),
+            prompt=_CliNewsFunnelPromptAdapter(),
+        ).upsert(period, pending_events)
+        logger.info("Created/updated News Funnel Kanban card for %d pending items.", len(pending_events))
+    except Exception as exc:
+        logger.warning("Could not create/update Kanban card in SQLite state DB: %s", exc)
+
+
 def _pipeline_lock_path(store_path: str | None) -> str:
     resolved = Path(resolve_store_path(store_path))
     return str(resolved.with_suffix(resolved.suffix + ".pipeline.lock"))
 
 
-def _handle_synthesize_result(res: dict) -> None:
+def _handle_synthesize_result(
+    res: dict,
+    card_upserter: Optional[Callable[[str, list[dict[str, Any]]], None]] = None,
+) -> None:
     """แสดงผล synthesize และ upsert การ์ด Kanban เมื่อรอบนี้ต้องรออนุมัติผ่าน Web UI"""
     if res.get("status") == "require_kanban_approval":
-        from api.news_funnel_cards import upsert_news_funnel_card
-        upsert_news_funnel_card(res.get("period") or get_synthesis_period(), res.get("pending_events") or [])
+        upserter = card_upserter or _upsert_kanban_card_default
+        upserter(res.get("period") or get_synthesis_period(), res.get("pending_events") or [])
         logger.info("🔔 [Kanban Gated] %s", res.get("message"))
     else:
         logger.info("Synthesize result: %s", res)
@@ -91,8 +173,7 @@ def _run_pipeline(args, mode: str, period: str) -> None:
         # Upsert Kanban card immediately if high-impact items are pending
         pending = get_pending_high_impact_events(store_path=args.store_path)
         if pending:
-            from api.news_funnel_cards import upsert_news_funnel_card
-            upsert_news_funnel_card(period, pending)
+            _upsert_kanban_card_default(period, pending)
 
     elif mode == "synthesize":
         logger.info("Running News Funnel Synthesis for period: %s...", period)

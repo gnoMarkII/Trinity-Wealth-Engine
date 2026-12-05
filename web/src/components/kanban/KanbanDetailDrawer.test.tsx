@@ -354,5 +354,76 @@ describe('KanbanDetailDrawer', () => {
       )
     })
   })
+
+  it('switches to Live Pipeline Log without resetting approvalPayload and hides long prompt in log tab', async () => {
+    vi.mocked(api.getJobStatus).mockResolvedValue({
+      job_id: 'job-log-1',
+      status: 'awaiting_approval',
+      card_id: 'card-log-1',
+      error_message: null,
+      current_node: null,
+      interrupt_payload: {
+        type: 'pre_run_approval',
+        title: 'Macro Audit Card',
+        instruction: 'Long prompt instructions here',
+        flow: 'macro',
+      },
+      log_count: 3,
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    })
+
+    const card = {
+      card_id: 'card-log-1',
+      title: 'Macro Audit Card',
+      prompt: 'UNIQUE_PROMPT_BODY_FOR_TAB_CHECK',
+      flow: 'macro',
+      scope: 'both',
+      column_name: 'approval',
+      display_seq: 15,
+      discord_notify: false,
+      is_verified: true,
+      created_at: 1700000000,
+      updated_at: 1700000000,
+      job_id: 'job-log-1',
+    }
+
+    const onWatchPipeline = vi.fn()
+    const { rerender } = render(
+      <KanbanDetailDrawer
+        card={card}
+        initialTab="summary"
+        onClose={vi.fn()}
+        onCardTransition={vi.fn()}
+        onWatchPipeline={onWatchPipeline}
+      />
+    )
+
+    // Summary tab displays prompt and approval panel, without redundant header "Pipeline" button
+    expect(screen.getByText('UNIQUE_PROMPT_BODY_FOR_TAB_CHECK')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pipeline' })).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByText(/รอการยอมรับก่อนเริ่มรัน/)).toBeInTheDocument()
+    })
+
+    // Clicking Live Pipeline Log sub-tab fires onWatchPipeline and hides prompt without wiping approvalPayload
+    fireEvent.click(screen.getByRole('button', { name: 'Live Pipeline Log' }))
+    expect(onWatchPipeline).toHaveBeenCalledWith('job-log-1')
+
+    // Parent syncing initialTab="log" also preserves approvalPayload
+    rerender(
+      <KanbanDetailDrawer
+        card={card}
+        initialTab="log"
+        onClose={vi.fn()}
+        onCardTransition={vi.fn()}
+        onWatchPipeline={onWatchPipeline}
+      />
+    )
+
+    expect(screen.queryByText('UNIQUE_PROMPT_BODY_FOR_TAB_CHECK')).not.toBeInTheDocument()
+    expect(screen.getByText(/รอการยอมรับก่อนเริ่มรัน/)).toBeInTheDocument()
+    expect(screen.getByTestId('live-terminal')).toBeInTheDocument()
+  })
 })
 

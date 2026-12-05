@@ -19,45 +19,24 @@ import re
 import time
 from typing import Any, Awaitable, Callable
 
-# Optional imports — แต่ละ HTTP stack อาจไม่ติดตั้งครบทุกตัว
-_NETWORK_CLASSES: list[type] = [TimeoutError, ConnectionError]
-_HTTP_ERROR_CLASSES: list[type] = []
-
-try:
-    import requests.exceptions as _req_exc
-    _NETWORK_CLASSES += [_req_exc.Timeout, _req_exc.ConnectionError]
-    _HTTP_ERROR_CLASSES.append(_req_exc.HTTPError)
-except ImportError:
-    pass
-
-try:
-    import curl_cffi.requests.exceptions as _ccf_exc
-    _NETWORK_CLASSES += [_ccf_exc.Timeout, _ccf_exc.ConnectionError]
-    _HTTP_ERROR_CLASSES.append(_ccf_exc.HTTPError)
-except ImportError:
-    pass
-
-try:
-    import httpx as _httpx
-    _NETWORK_CLASSES += [_httpx.TimeoutException, _httpx.ConnectError]
-    _HTTP_ERROR_CLASSES.append(_httpx.HTTPStatusError)
-except ImportError:
-    pass
-
-try:
-    from google.genai import errors as _genai_errors
-    _HTTP_ERROR_CLASSES.append(_genai_errors.APIError)
-except ImportError:
-    pass
-
-try:
-    from yfinance.exceptions import YFRateLimitError
-    _RATE_LIMIT_CLASSES: tuple[type, ...] = (YFRateLimitError,)
-except ImportError:
-    _RATE_LIMIT_CLASSES = ()
-
-_NETWORK_TUPLE = tuple(_NETWORK_CLASSES)
-_HTTP_ERROR_TUPLE = tuple(_HTTP_ERROR_CLASSES)
+# Pure stdlib exception matching by MRO class name (avoids coupling core/ to vendor HTTP/market SDKs)
+_NETWORK_CLASS_NAMES = frozenset({
+    "TimeoutError",
+    "ConnectionError",
+    "Timeout",
+    "ReadTimeout",
+    "ConnectTimeout",
+    "TimeoutException",
+    "ConnectError",
+})
+_HTTP_ERROR_CLASS_NAMES = frozenset({
+    "HTTPError",
+    "HTTPStatusError",
+    "APIError",
+})
+_RATE_LIMIT_CLASS_NAMES = frozenset({
+    "YFRateLimitError",
+})
 
 _MAX_RETRIES = 3
 _TRANSIENT_HTTP_CODES = {429, 500, 502, 503, 504}
@@ -66,6 +45,10 @@ _TRANSIENT_PATTERN = re.compile(
     r'|rate.?limit|too.?many.?requests|timeout|temporarily|service.?unavailable)',
     re.IGNORECASE,
 )
+
+
+def _mro_names(exc: BaseException) -> set[str]:
+    return {cls.__name__ for cls in type(exc).__mro__}
 
 
 def _http_status(exc: Exception) -> int | None:
@@ -82,11 +65,12 @@ def _http_status(exc: Exception) -> int | None:
 
 def is_transient_error(exc: Exception) -> bool:
     """ตรวจว่า exception ควร retry หรือไม่ — ครอบทั้ง class-based check + regex fallback"""
-    if _RATE_LIMIT_CLASSES and isinstance(exc, _RATE_LIMIT_CLASSES):
+    names = _mro_names(exc)
+    if names & _RATE_LIMIT_CLASS_NAMES:
         return True
-    if isinstance(exc, _NETWORK_TUPLE):
+    if isinstance(exc, (TimeoutError, ConnectionError)) or (names & _NETWORK_CLASS_NAMES):
         return True
-    if _HTTP_ERROR_TUPLE and isinstance(exc, _HTTP_ERROR_TUPLE):
+    if names & _HTTP_ERROR_CLASS_NAMES:
         code = _http_status(exc)
         if code in _TRANSIENT_HTTP_CODES:
             return True

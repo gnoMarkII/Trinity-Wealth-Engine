@@ -1,6 +1,6 @@
 import os
 import time
-from typing import Any, Callable, Dict, Optional, TypeVar, Tuple
+from typing import Any, Callable, Optional, TypeVar
 
 from core.logger import get_logger
 
@@ -37,18 +37,19 @@ def with_provider_retry(
 
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
         def wrapper(*args: Any, **kwargs: Any) -> T:
-            import requests
+            timeout_class_names = {"TimeoutError", "Timeout", "ReadTimeout", "ConnectTimeout", "TimeoutException"}
             for attempt in range(1, max_retries + 1):
                 try:
                     # Note: You should ensure the wrapped function respects the timeout_seconds internally if possible
                     return func(*args, **kwargs)
-                except requests.Timeout as e:
-                    logger.warning("⏳ [%s] Timeout (เกิน %.1fs)", provider_name, timeout_seconds)
-                    if fallback_factory:
-                        logger.warning("🔄 [%s] Fallback ไปใช้ Mock/Cached data ชั่วคราว", provider_name)
-                        return fallback_factory()
-                    raise ValueError(f"{provider_name} request timed out") from e
                 except Exception as e:
+                    mro_names = {cls.__name__ for cls in type(e).__mro__}
+                    if isinstance(e, TimeoutError) or (mro_names & timeout_class_names):
+                        logger.warning("⏳ [%s] Timeout (เกิน %.1fs)", provider_name, timeout_seconds)
+                        if fallback_factory:
+                            logger.warning("🔄 [%s] Fallback ไปใช้ Mock/Cached data ชั่วคราว", provider_name)
+                            return fallback_factory()
+                        raise ValueError(f"{provider_name} request timed out") from e
                     # Detect Rate Limit / Too Many Requests
                     err_msg = str(e).lower()
                     if "too many requests" in err_msg or "rate limit" in err_msg or "429" in err_msg:

@@ -23,6 +23,7 @@ def create_kanban_card(
     source_key: str | None = None,
     scope: str = "both",
     is_verified: bool = True,
+    discord_notify: bool = True,
 ) -> None:
     now = time.time()
     next_seq = conn.execute("SELECT COALESCE(MAX(display_seq), 0) + 1 FROM kanban_cards").fetchone()[0]
@@ -30,9 +31,22 @@ def create_kanban_card(
         # The partial unique index on source_key is the final concurrency
         # guard.  INSERT OR IGNORE lets a racing caller re-read the canonical
         # card instead of surfacing an IntegrityError as a duplicate delivery.
-        "INSERT OR IGNORE INTO kanban_cards (card_id, title, column_name, job_id, flow, display_seq, prompt, source_key, scope, is_verified, created_at, updated_at) "
-        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (card_id, title, column_name, flow, next_seq, prompt, source_key, scope, 1 if is_verified else 0, now, now),
+        "INSERT OR IGNORE INTO kanban_cards (card_id, title, column_name, job_id, flow, display_seq, prompt, source_key, scope, is_verified, discord_notify, created_at, updated_at) "
+        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            card_id,
+            title,
+            column_name,
+            flow,
+            next_seq,
+            prompt,
+            source_key,
+            scope,
+            1 if is_verified else 0,
+            1 if discord_notify else 0,
+            now,
+            now,
+        ),
     )
 
 
@@ -116,12 +130,32 @@ def create_parking_lot_cards(
 
 
 def update_kanban_card(
-    conn: sqlite3.Connection, card_id: str, title: str, prompt: str | None, flow: str, scope: str
+    conn: sqlite3.Connection,
+    card_id: str,
+    title: str,
+    prompt: str | None,
+    flow: str,
+    scope: str,
+    discord_notify: bool | None = None,
 ) -> None:
     now = time.time()
+    if discord_notify is not None:
+        conn.execute(
+            "UPDATE kanban_cards SET title = ?, prompt = ?, flow = ?, scope = ?, discord_notify = ?, updated_at = ? WHERE card_id = ?",
+            (title, prompt, flow, scope, 1 if discord_notify else 0, now, card_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE kanban_cards SET title = ?, prompt = ?, flow = ?, scope = ?, updated_at = ? WHERE card_id = ?",
+            (title, prompt, flow, scope, now, card_id),
+        )
+
+
+def update_kanban_display_seq(conn: sqlite3.Connection, card_id: str, new_seq: int) -> None:
+    now = time.time()
     conn.execute(
-        "UPDATE kanban_cards SET title = ?, prompt = ?, flow = ?, scope = ?, updated_at = ? WHERE card_id = ?",
-        (title, prompt, flow, scope, now, card_id),
+        "UPDATE kanban_cards SET display_seq = ?, updated_at = ? WHERE card_id = ?",
+        (int(new_seq), now, card_id),
     )
 
 

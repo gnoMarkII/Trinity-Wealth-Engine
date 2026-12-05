@@ -56,3 +56,25 @@ class AdvisorySynthesizerPort(Protocol):
         quant_report: PortfolioAdvisoryQuantReport,
     ) -> PortfolioAdvisoryNarrativeDTO:
         ...
+
+
+class FundLookThroughDataPort(Protocol):
+    """Port for fetching mutual fund constituent holdings and sector breakdown."""
+    def fetch_constituents(self, symbol: str) -> Optional[Any]:
+        ...
+
+
+class PortfolioActionEnginePort(Protocol):
+    """Port for evaluating single-security portfolio action sizing and constraints."""
+    def build_action_portfolio_state(
+        self,
+        portfolio_state: Any,
+        market: str,
+        target_ticker: str = "",
+        target_sector: Optional[str] = None,
+        sector_map: Optional[Dict[str, str]] = None,
+    ) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+        ...
+
+    def compute_portfolio_action(self, **kwargs: Any) -> Any:
+        ...

@@ -36,11 +36,23 @@ CREATE TABLE IF NOT EXISTS portfolio_state_mirror (
 """
 
 
+class _ClosingConnection(sqlite3.Connection):
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 def _get_connection(db_path: str) -> sqlite3.Connection:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=10.0)
-    conn.execute(_INIT_SQL)
-    conn.commit()
+    conn = sqlite3.connect(db_path, timeout=10.0, factory=_ClosingConnection)
+    try:
+        conn.execute(_INIT_SQL)
+        conn.commit()
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 

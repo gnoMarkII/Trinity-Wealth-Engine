@@ -1,5 +1,6 @@
 """Application use case service for News and YouTube Digest."""
 from datetime import datetime, timedelta, timezone
+import threading
 from typing import Any, Dict, List, Optional
 import uuid
 
@@ -33,6 +34,8 @@ class DigestApplicationService:
         self._llm_port = llm_port
         self._storage = storage_port
         self._calendar_port = calendar_port
+        self._daily_lock = threading.Lock()
+        self._weekly_lock = threading.Lock()
 
     def get_candidates(
         self,
@@ -212,17 +215,18 @@ class DigestApplicationService:
 
         holding_contexts, holdings_map, portfolio_summary = self._portfolio_reader.get_portfolio_context()
 
-        # Execute One-Shot LLM Call
-        llm_output = self._llm_port.invoke_daily(
-            candidates=active_candidates,
-            youtube_docs=yt_docs,
-            portfolio_summary=portfolio_summary,
-        )
+        # Execute One-Shot LLM Call under per-kind lock to prevent concurrent duplicate LLM bills
+        with self._daily_lock:
+            llm_output = self._llm_port.invoke_daily(
+                candidates=active_candidates,
+                youtube_docs=yt_docs,
+                portfolio_summary=portfolio_summary,
+            )
 
-        now_time = datetime.now()
-        date_str = now_time.strftime("%Y-%m-%d")
-        period = "morning" if now_time.hour < 12 else "evening"
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_utc = datetime.now(timezone.utc)
+        date_str = now_utc.strftime("%Y-%m-%d")
+        period = "morning" if now_utc.hour < 12 else "evening"
+        now_iso = now_utc.isoformat()
 
         # Map candidate details back onto synthesized items
         candidate_map = {c.candidate_id: c for c in active_candidates}
@@ -321,6 +325,23 @@ class DigestApplicationService:
         custom_news_items: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Execute One-Shot Weekly Synthesis with 7-day news and YouTube insights."""
+        with self._weekly_lock:
+            return self._synthesize_weekly_locked(
+                days=days,
+                selected_video_ids=selected_video_ids,
+                excluded_news_ids=excluded_news_ids,
+                custom_youtube_urls=custom_youtube_urls,
+                custom_news_items=custom_news_items,
+            )
+
+    def _synthesize_weekly_locked(
+        self,
+        days: int = 7,
+        selected_video_ids: Optional[List[str]] = None,
+        excluded_news_ids: Optional[List[str]] = None,
+        custom_youtube_urls: Optional[List[str]] = None,
+        custom_news_items: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
         selected_video_ids = selected_video_ids or []
         excluded_news_ids = excluded_news_ids or []
         custom_youtube_urls = custom_youtube_urls or []
@@ -387,10 +408,10 @@ class DigestApplicationService:
             portfolio_summary=portfolio_summary,
         )
 
-        now_time = datetime.now()
+        now_time = datetime.now(timezone.utc)
         date_str = now_time.strftime("%Y-%m-%d")
         from_date_str = (now_time - timedelta(days=days)).strftime("%Y-%m-%d")
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = now_time.isoformat()
 
         # Build items payload
         candidate_map = {c.candidate_id: c for c in active_news}

@@ -35,7 +35,7 @@ router = APIRouter(tags=["Portfolio Advisory"])
     summary="Get Tier 1 Portfolio Advisory Report and Cached Playbook",
     dependencies=[Depends(require_session)],
 )
-async def get_portfolio_advisory_endpoint(
+def get_portfolio_advisory_endpoint(
     refresh_prices: bool = Query(default=False, description="Whether to trigger an immediate live price fetch before evaluation"),
     portfolio_id: str = Query(default="default", description="Portfolio identifier to evaluate"),
     advisory_service: PortfolioAdvisoryService = Depends(get_portfolio_advisory_service),
@@ -54,7 +54,7 @@ async def get_portfolio_advisory_endpoint(
     summary="Synthesize AI Strategic Playbook",
     dependencies=[Depends(require_session)],
 )
-async def synthesize_advisory_playbook_endpoint(
+def synthesize_advisory_playbook_endpoint(
     request: Optional[SynthesizeAdvisoryPlaybookRequest] = None,
     portfolio_id: str = Query(default="default", description="Portfolio identifier to synthesize"),
     advisory_service: PortfolioAdvisoryService = Depends(get_portfolio_advisory_service),
@@ -74,7 +74,7 @@ async def synthesize_advisory_playbook_endpoint(
     summary="Get Chapter 8 Factor Exposure & Missing Price Invariant Snapshot",
     dependencies=[Depends(require_session)],
 )
-async def get_factor_exposure_endpoint(
+def get_factor_exposure_endpoint(
     portfolio_id: str = Query(default="default", description="Portfolio identifier to evaluate"),
     service: PMReviewApplicationService = Depends(get_pm_review_service),
 ) -> FactorExposureSnapshotDTO:

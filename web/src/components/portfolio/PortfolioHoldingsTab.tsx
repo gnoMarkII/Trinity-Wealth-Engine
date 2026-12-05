@@ -408,7 +408,7 @@ export default function PortfolioHoldingsTab({
             <button
               type="button"
               onClick={() => { setSelectedSymbols(new Set()); setSelectionNotice(null) }}
-              className="rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700"
+              className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200 transition-colors"
             >
               ยกเลิก
             </button>
@@ -582,8 +582,17 @@ export default function PortfolioHoldingsTab({
                       {/* Col 1: Symbol (Line 1) + Company Name (Line 2) + Glass-Box Look-Through Badge */}
                       <td className="px-4 py-4 align-top">
                         <div className="font-extrabold text-slate-900 text-base tracking-tight font-mono">{h.symbol}</div>
-                        <div className="mt-0.5 text-xs text-slate-500 line-clamp-1 font-medium">
-                          {h.company_name || (h.asset_type === 'Gold' ? 'ARR Paotang Gold 99.99%' : 'N/A')}
+                        <div
+                          className="mt-0.5 text-xs text-slate-500 line-clamp-1 font-medium"
+                          title={h.company_name || undefined}
+                        >
+                          {h.company_name || (
+                            h.asset_type === 'Gold'
+                              ? 'ARR Paotang Gold 99.99%'
+                              : isPvd
+                                ? `BBLAM PVD (${h.pvd_valuation?.sub_fund_code || h.symbol})`
+                                : 'N/A'
+                          )}
                         </div>
                         {(h.asset_type === 'Fund' || isPvd || h.symbol.startsWith('PVD_')) && (
                           <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">

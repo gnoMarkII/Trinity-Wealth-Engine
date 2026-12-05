@@ -12,6 +12,7 @@ import pytest
 from application.resilience.routine_monitor_service import RoutineMonitorApplicationService
 from application.thesis.catalyst_service import CatalystApplicationService
 from application.equity.estimate_service import EstimateLedgerApplicationService
+from tools.storage.json_state_store_adapter import JsonFileStateStoreAdapter
 from core.equity_analytics.estimate_ledger import (
     EstimateRecord,
     EstimateType,
@@ -26,7 +27,7 @@ from core.thesis.catalyst_queue import (
 
 def test_routine_monitor_durable_persistence(tmp_path: Path):
     storage_file = tmp_path / "routine_history.json"
-    svc1 = RoutineMonitorApplicationService(storage_path=storage_file)
+    svc1 = RoutineMonitorApplicationService(state_store=JsonFileStateStoreAdapter(storage_file))
 
     # Record heartbeat
     rec = svc1.record_run_heartbeat(
@@ -40,7 +41,7 @@ def test_routine_monitor_durable_persistence(tmp_path: Path):
     assert storage_file.exists()
 
     # Re-instantiate fresh service simulating restart
-    svc2 = RoutineMonitorApplicationService(storage_path=storage_file)
+    svc2 = RoutineMonitorApplicationService(state_store=JsonFileStateStoreAdapter(storage_file))
     assert len(svc2._execution_history) == 1
     assert svc2._execution_history[0].execution_id == "EXEC-TEST-001"
     assert svc2._execution_history[0].routine_id == "ROUTINE-AM-REVIEW"
@@ -49,7 +50,7 @@ def test_routine_monitor_durable_persistence(tmp_path: Path):
 
 def test_catalyst_service_durable_persistence(tmp_path: Path):
     storage_file = tmp_path / "catalyst_state.json"
-    svc1 = CatalystApplicationService(storage_path=storage_file)
+    svc1 = CatalystApplicationService(state_store=JsonFileStateStoreAdapter(storage_file))
 
     # Register custom capture triggering an exception
     cap = SourceCaptureRecord(
@@ -80,7 +81,7 @@ def test_catalyst_service_durable_persistence(tmp_path: Path):
     assert storage_file.exists()
 
     # Re-instantiate fresh service simulating restart
-    svc2 = CatalystApplicationService(storage_path=storage_file)
+    svc2 = CatalystApplicationService(state_store=JsonFileStateStoreAdapter(storage_file))
     reloaded_exceptions = svc2.scan_exceptions(date_overrides={"CAT-001": "2026-11-05"})
     reloaded_target = next(e for e in reloaded_exceptions if e.catalyst_id == "CAT-001")
     assert reloaded_target.status == "ACKNOWLEDGED"
@@ -89,7 +90,7 @@ def test_catalyst_service_durable_persistence(tmp_path: Path):
 
 def test_estimate_ledger_durable_persistence(tmp_path: Path):
     storage_file = tmp_path / "estimate_ledger.json"
-    svc1 = EstimateLedgerApplicationService(storage_path=storage_file)
+    svc1 = EstimateLedgerApplicationService(state_store=JsonFileStateStoreAdapter(storage_file))
 
     # Append revision
     rev = EstimateRecord(
@@ -116,7 +117,7 @@ def test_estimate_ledger_durable_persistence(tmp_path: Path):
     assert storage_file.exists()
 
     # Re-instantiate fresh service simulating restart
-    svc2 = EstimateLedgerApplicationService(storage_path=storage_file)
+    svc2 = EstimateLedgerApplicationService(state_store=JsonFileStateStoreAdapter(storage_file))
     trail = svc2.list_estimates_for_ticker("SYN-NSTAR")
     assert any(r.estimate_id == "EST-0002" for r in trail)
     reloaded_rev = next(r for r in trail if r.estimate_id == "EST-0002")

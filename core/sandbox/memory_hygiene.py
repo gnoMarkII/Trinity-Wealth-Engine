@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from core.security import anonymize_pii
+from core.security import anonymize_pii, redact_for_egress, redact_secrets as _redact_secrets  # redact_for_egress re-exported via core.sandbox
 
 _INJECTION_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r"ignore\s+(all\s+)?(previous|prior)\s+instructions", re.IGNORECASE),
@@ -28,6 +28,9 @@ class MemorySanitizationResult:
     violations: tuple[str, ...]
 
 
+# Secret patterns and egress redaction are centralized in core.security.
+
+
 def sanitize_memory_markdown(raw_content: str) -> MemorySanitizationResult:
     """Sanitize and validate markdown content before storing in manager_sandbox/memory/."""
     violations: list[str] = []
@@ -46,7 +49,12 @@ def sanitize_memory_markdown(raw_content: str) -> MemorySanitizationResult:
         sanitized = _JAVASCRIPT_URI_PATTERN.sub("blocked-uri:", sanitized)
         violations.append("Blocked 'javascript:' URI protocol")
 
-    # 3. PII Anonymization
+    # 3. Credential / Secret Redaction
+    sanitized, had_secret = _redact_secrets(sanitized)
+    if had_secret:
+        violations.append("Credential or secret detected and redacted")
+
+    # 4. PII Anonymization
     sanitized, had_pii = anonymize_pii(sanitized)
     if had_pii:
         violations.append("PII detected and redacted")

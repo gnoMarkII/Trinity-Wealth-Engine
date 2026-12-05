@@ -177,16 +177,19 @@ def read_file(filepath: str) -> str:
         str: เนื้อหาของไฟล์พร้อม header ระบุชื่อไฟล์ (หรือข้อความแจ้งเตือนหากไม่พบไฟล์)
     """
     try:
-        file_path = _safe_read_path(filepath)
-    except ValueError:
-        return f"ไม่พบไฟล์: {filepath}"
-    if not file_path.is_file():
-        return f"ไม่พบไฟล์: {filepath}"
+        try:
+            file_path = _safe_read_path(filepath)
+        except ValueError:
+            return f"ไม่พบไฟล์: {filepath}"
+        if not file_path.is_file():
+            return f"ไม่พบไฟล์: {filepath}"
 
-    content = file_path.read_text(encoding="utf-8")
-    if len(content) > _READ_FILE_LIMIT:
-        content = content[:_READ_FILE_LIMIT] + f"\n\n...[ตัดทอน — ไฟล์ยาว {len(content)} ตัวอักษร]"
-    return f"=== {filepath} ===\n\n{content}"
+        content = file_path.read_text(encoding="utf-8")
+        if len(content) > _READ_FILE_LIMIT:
+            content = content[:_READ_FILE_LIMIT] + f"\n\n...[ตัดทอน — ไฟล์ยาว {len(content)} ตัวอักษร]"
+        return f"=== {filepath} ===\n\n{content}"
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 @tool
@@ -202,96 +205,108 @@ def read_note_chunk(
     integer cursor is accepted for compatibility, but the normal response
     binds the offset to the complete-note SHA-256 and returns a stale-cursor
     error if the note changed between pages.
+
+    Args:
+        filepath (str): Relative path to the Vault note (inside OBSIDIAN_VAULT_PATH).
+        cursor (str): Opaque JSON cursor token from the previous page (empty for first page).
+        max_chars (int): Maximum characters to return in this page.
+        expected_content_sha256 (str): Optional SHA-256 hash pin to detect note modifications.
+
+    Returns:
+        str: JSON payload containing chunk content, content_sha256, next_cursor, and status.
     """
     try:
-        file_path = _safe_read_path(filepath)
-    except ValueError:
-        return json.dumps(
-            {"status": "NOT_FOUND", "filepath": filepath, "error": "path_outside_vault"},
-            ensure_ascii=False,
-        )
-    if not file_path.is_file():
-        return json.dumps(
-            {"status": "NOT_FOUND", "filepath": filepath, "error": "file_not_found"},
-            ensure_ascii=False,
-        )
-    try:
-        content = file_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        return json.dumps(
-            {"status": "ERROR", "filepath": filepath, "error": str(exc)},
-            ensure_ascii=False,
-        )
-
-    content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    token = str(cursor or "").strip()
-    offset = 0
-    cursor_hash = ""
-    if token:
         try:
-            if token.isdigit():
-                offset = int(token)
-            else:
-                parsed = json.loads(token)
-                if isinstance(parsed, dict):
-                    offset = int(parsed.get("offset", 0) or 0)
-                    cursor_hash = str(parsed.get("content_sha256") or "")
-        except (TypeError, ValueError, json.JSONDecodeError):
+            file_path = _safe_read_path(filepath)
+        except ValueError:
             return json.dumps(
-                {"status": "ERROR", "filepath": filepath, "error": "invalid_cursor"},
+                {"status": "NOT_FOUND", "filepath": filepath, "error": "path_outside_vault"},
                 ensure_ascii=False,
             )
-    expected = str(expected_content_sha256 or cursor_hash).strip()
-    if expected and expected != content_hash:
+        if not file_path.is_file():
+            return json.dumps(
+                {"status": "NOT_FOUND", "filepath": filepath, "error": "file_not_found"},
+                ensure_ascii=False,
+            )
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return json.dumps(
+                {"status": "ERROR", "filepath": filepath, "error": str(exc)},
+                ensure_ascii=False,
+            )
+
+        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        token = str(cursor or "").strip()
+        offset = 0
+        cursor_hash = ""
+        if token:
+            try:
+                if token.isdigit():
+                    offset = int(token)
+                else:
+                    parsed = json.loads(token)
+                    if isinstance(parsed, dict):
+                        offset = int(parsed.get("offset", 0) or 0)
+                        cursor_hash = str(parsed.get("content_sha256") or "")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return json.dumps(
+                    {"status": "ERROR", "filepath": filepath, "error": "invalid_cursor"},
+                    ensure_ascii=False,
+                )
+        expected = str(expected_content_sha256 or cursor_hash).strip()
+        if expected and expected != content_hash:
+            return json.dumps(
+                {
+                    "status": "STALE_CURSOR",
+                    "filepath": filepath,
+                    "content_sha256": content_hash,
+                    "error": "note_changed_between_pages; restart_from_cursor_empty",
+                },
+                ensure_ascii=False,
+            )
+        try:
+            page_size = max(1, min(int(max_chars), 8000))
+        except (TypeError, ValueError):
+            page_size = _READ_FILE_LIMIT
+        offset = max(0, min(offset, len(content)))
+        end = min(len(content), offset + page_size)
+        page = content[offset:end]
+        eof = end >= len(content)
+        next_cursor = "" if eof else json.dumps(
+            {"offset": end, "content_sha256": content_hash},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        revision_id = ""
+        try:
+            from tools.archivist.metadata import parse_note
+
+            metadata, _, _ = parse_note(content)
+            revision_id = str(
+                metadata.get("current_revision_id")
+                or metadata.get("revision_id")
+                or ""
+            )
+        except Exception:
+            revision_id = ""
         return json.dumps(
             {
-                "status": "STALE_CURSOR",
-                "filepath": filepath,
+                "status": "PASS",
+                "filepath": str(file_path.relative_to(VAULT_PATH.resolve()).as_posix()),
+                "content": page,
+                "offset": offset,
+                "next_offset": None if eof else end,
+                "next_cursor": next_cursor,
+                "eof": eof,
                 "content_sha256": content_hash,
-                "error": "note_changed_between_pages; restart_from_cursor_empty",
+                "revision_id": revision_id,
+                "page_chars": len(page),
+                "total_chars": len(content),
             },
             ensure_ascii=False,
         )
-    try:
-        page_size = max(1, min(int(max_chars), 8000))
-    except (TypeError, ValueError):
-        page_size = _READ_FILE_LIMIT
-    offset = max(0, min(offset, len(content)))
-    end = min(len(content), offset + page_size)
-    page = content[offset:end]
-    eof = end >= len(content)
-    next_cursor = "" if eof else json.dumps(
-        {"offset": end, "content_sha256": content_hash},
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-    revision_id = ""
-    try:
-        from tools.archivist.metadata import parse_note
-
-        metadata, _, _ = parse_note(content)
-        revision_id = str(
-            metadata.get("current_revision_id")
-            or metadata.get("revision_id")
-            or ""
-        )
-    except Exception:
-        revision_id = ""
-    return json.dumps(
-        {
-            "status": "PASS",
-            "filepath": str(file_path.relative_to(VAULT_PATH.resolve()).as_posix()),
-            "content": page,
-            "offset": offset,
-            "next_offset": None if eof else end,
-            "next_cursor": next_cursor,
-            "eof": eof,
-            "content_sha256": content_hash,
-            "revision_id": revision_id,
-            "page_chars": len(page),
-            "total_chars": len(content),
-        },
-        ensure_ascii=False,
-    )
+    except Exception as exc:
+        return json.dumps({"status": "ERROR", "error": str(exc)}, ensure_ascii=False)
 
 

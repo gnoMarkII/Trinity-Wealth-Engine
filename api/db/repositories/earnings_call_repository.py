@@ -225,3 +225,25 @@ def get_run_by_source_key(conn: sqlite3.Connection, source_key: str) -> Optional
     cur = conn.execute("SELECT * FROM earnings_call_runs WHERE source_key = ?", (source_key,))
     row = cur.fetchone()
     return _row_to_run_dto(row) if row else None
+
+
+def list_runs_by_ticker(
+    conn: sqlite3.Connection,
+    ticker: str,
+    limit: Optional[int] = 50,
+) -> list[EarningsCallRunDTO]:
+    """List earnings call processing runs for a ticker ordered newest-first."""
+    clean = (ticker or "").strip().upper()
+    if not clean:
+        return []
+    if limit is None:
+        cur = conn.execute(
+            "SELECT * FROM earnings_call_runs WHERE UPPER(ticker) = ? ORDER BY created_at DESC",
+            (clean,),
+        )
+    else:
+        cur = conn.execute(
+            "SELECT * FROM earnings_call_runs WHERE UPPER(ticker) = ? ORDER BY created_at DESC LIMIT ?",
+            (clean, max(1, int(limit))),
+        )
+    return [_row_to_run_dto(r) for r in cur.fetchall()]

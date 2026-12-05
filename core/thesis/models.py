@@ -9,7 +9,7 @@ from enum import Enum
 from decimal import Decimal
 import hashlib
 import json
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 from core.thesis.evidence_taxonomy import EvidenceTier
 

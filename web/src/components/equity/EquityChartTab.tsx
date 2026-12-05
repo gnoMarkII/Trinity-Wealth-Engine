@@ -7,7 +7,8 @@ import type {
   InsiderFilingDTO,
   AnalystContextDTO,
 } from '../../api/types'
-import { EquityChart, INTERVAL_RANGES } from './EquityChart'
+import { EquityChart } from './EquityChart'
+import { INTERVAL_RANGES } from './equityChartConstants'
 import { SupportResistanceTable } from './SupportResistanceTable'
 
 interface EquityChartTabProps {

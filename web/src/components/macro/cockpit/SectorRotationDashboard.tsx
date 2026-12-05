@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api/client'
 import type { SectorAnalysisDTO, SectorRotationHistoryDTO, SectorRotationResponseDTO, SectorRotationRowDTO } from '../../../api/types'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
+import { ContextTooltip } from '../explainer/ContextTooltip'
 
 // Quadrant configurations with rich HSL/curated palettes
 const QUADRANT_CONFIG = {
@@ -161,16 +162,18 @@ function SectorMap({
   )
 
   return (
-    <div className="relative overflow-x-auto rounded-xl bg-slate-900/[0.02]">
+    <div
+      className="relative overflow-x-auto rounded-xl bg-slate-900/[0.02]"
+      onMouseLeave={() => {
+        setTooltipData(null)
+        onHover(null)
+      }}
+    >
       <svg
         viewBox="0 0 648 468"
         role="img"
         aria-label="US sector relative rotation map"
         className="min-w-[540px] w-full select-none"
-        onMouseLeave={() => {
-          setTooltipData(null)
-          onHover(null)
-        }}
       >
         <defs>
           {/* Subtle quadrant gradients */}
@@ -637,13 +640,12 @@ function RelativePriceChart({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" onMouseLeave={() => setHoverIndex(null)}>
         <svg
           viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label="Sector relative price performance chart"
           className="min-w-[460px] w-full"
-          onMouseLeave={() => setHoverIndex(null)}
         >
           <defs>
             <linearGradient id="rel-price-area-grad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -719,8 +721,15 @@ function RelativePriceChart({
   )
 }
 
-export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAnalysisDTO | null }) {
+export function SectorRotationDashboard({
+  aiAnalysis,
+  viewMode = 'pro',
+}: {
+  aiAnalysis?: SectorAnalysisDTO | null
+  viewMode?: 'easy' | 'pro'
+}) {
   const [timeframe, setTimeframe] = useState<'weekly' | 'daily'>('weekly')
+  const [localShowTable, setLocalShowTable] = useState(false)
   const [data, setData] = useState<SectorRotationResponseDTO | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -911,7 +920,7 @@ export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAna
     if (firstTicker && !snapshot?.rows.some((row) => row.ticker === selectedTicker)) {
       setSelectedTicker(firstTicker)
     }
-  }, [firstTicker, snapshot?.snapshot_id, selectedTicker])
+  }, [firstTicker, snapshot?.rows, selectedTicker])
 
   const selectedRowHistory = historyData && snapshot && historyData.snapshot_id === snapshot.snapshot_id && historyData.timeframe === timeframe
     ? historyData.rows.find((row) => row.ticker === selectedRow?.ticker)
@@ -923,24 +932,23 @@ export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAna
       aria-labelledby="sector-rotation-title"
     >
       {/* 1. Header Bar */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <span className="text-xl">🌐</span>
-            <h2 id="sector-rotation-title" className="text-lg font-bold tracking-tight text-slate-900">
-              US Sector Rotation (RRG)
+      <div className="space-y-2 border-b border-slate-100 pb-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 basis-64 flex-1 min-w-0">
+            <span className="text-xl" aria-hidden="true">🌐</span>
+            <h2 id="sector-rotation-title" className="text-base sm:text-lg font-bold tracking-tight text-slate-900">
+              2. เงินกำลังหมุนเข้ากลุ่มหุ้นสหรัฐฯ กลุ่มไหน? (US Sector Rotation — RRG)
             </h2>
-            <span className="rounded-full border border-blue-200 bg-blue-50/80 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 shadow-sm">
-              Python calculation
-            </span>
+            <ContextTooltip
+              title="วิธีอ่านกราฟหมุนเวียนกลุ่มอุตสาหกรรม (RRG 4 โซน)"
+              whatIsIt="กราฟเปรียบเทียบความแข็งแกร่งและแรงส่งของหุ้นสหรัฐฯ 11 กลุ่มเทียบกับดัชนีตลาดรวม S&P 500 (SPY)"
+              howToRead="กลุ่มหุ้นมักหมุนตามเข็มนาฬิกา: 🔵 กำลังฟื้นตัว (ซ้ายบน) → 🟢 กำลังพุ่งแรง/นำตลาด (ขวาบน) → 🟡 เริ่มแผ่ว (ขวาล่าง) → 🔴 ยังซบเซา (ซ้ายล่าง)"
+              impactOnMoney="ช่วยให้ไม่ไปไล่ซื้อกลุ่มที่แรงเริ่มแผ่ว และมองหากลุ่มที่กำลังฟื้นตัวหรือนำตลาดเพื่อศึกษาต่อ"
+            />
           </div>
-          <p className="mt-1 text-xs text-slate-500">
-            กราฟ Relative Rotation Graph วิเคราะห์ทิศทางและวัฏจักร 11 หมวดอุตสาหกรรมสหรัฐฯ เทียบดัชนี SPY (Benchmark)
-          </p>
-        </div>
 
-        {/* Global Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+          {/* Global Controls */}
+          <div className="flex flex-wrap items-center gap-2">
           {/* Timeframe selector */}
           <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
             <button
@@ -973,7 +981,14 @@ export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAna
             <span className={loading ? 'animate-spin' : ''}>🔄</span>
             {loading ? 'กำลังคำนวณ…' : 'Refresh'}
           </button>
+          </div>
         </div>
+
+        <p className="text-xs text-slate-500 leading-relaxed">
+          <span className="font-semibold text-slate-700">ดูเพื่ออะไร:</span> เช็กทิศทาง 11 กลุ่มหุ้นสหรัฐฯ เทียบตลาดรวม SPY
+          <span className="mx-1.5 text-slate-300">•</span>
+          <span className="font-semibold text-slate-700">ทำไมสำคัญ:</span> คลิกการ์ด 4 โซนสีด้านล่าง (กำลังฟื้นตัว → กำลังพุ่งแรง → เริ่มแผ่ว → ยังซบเซา) เพื่อคัดกรองกลุ่มที่น่าจับตา
+        </p>
       </div>
 
       {/* Error & Status Alerts */}
@@ -1142,8 +1157,8 @@ export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAna
             })}
           </div>
 
-          {/* 3. Main Display Grid: Map on Left, Performance Table on Right */}
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1.25fr_0.95fr]">
+          {/* 3. Main Display Grid: Map on Left, Performance Table on Right (Local-Expandable in Easy Mode) */}
+          <div className={`grid grid-cols-1 gap-5 ${viewMode === 'pro' || localShowTable ? 'xl:grid-cols-[1.25fr_0.95fr]' : ''}`}>
             {/* Left: Enhanced Relative Rotation Map */}
             <div className="flex flex-col rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm sm:p-4">
               {/* Map Controls Toolbar */}
@@ -1206,12 +1221,35 @@ export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAna
               />
             </div>
 
-            {/* Right: Sector Performance Table */}
+            {/* Right: Sector Performance Table (Auto-shown in Pro, Local Expand in Easy Mode) */}
+            {viewMode === 'easy' && !localShowTable ? (
+              <div className="rounded-2xl border border-dashed border-sky-200 bg-sky-50/40 p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-600">
+                  🌱 ซ่อนตารางผลตอบแทนละเอียด (1W–1Y) ไว้ในโหมดอ่านง่าย — คลิกจุดบนกราฟเพื่อดูสรุปทีละกลุ่มได้ทันที
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLocalShowTable(true)}
+                  className="rounded-lg border border-sky-200 bg-white px-3 py-1.5 text-xs font-semibold text-section-accent hover:bg-sky-50 transition-colors"
+                >
+                  ดูตารางผลตอบแทนรายหมวดละเอียด (1W–1Y) ▼
+                </button>
+              </div>
+            ) : (
             <div className="flex flex-col rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-sm sm:p-4">
               {/* Table Toolbar */}
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-slate-900">ผลตอบแทนรายหมวด</span>
+                  {viewMode === 'easy' && (
+                    <button
+                      type="button"
+                      onClick={() => setLocalShowTable(false)}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline"
+                    >
+                      ย่อตาราง ▲
+                    </button>
+                  )}
                   {activeQuadrantFilter && (
                     <span className="flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
                       หมวด: <strong>{activeQuadrantFilter}</strong>
@@ -1329,7 +1367,7 @@ export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAna
                               : 'hover:bg-slate-50/70'
                           }`}
                         >
-                          <td className="px-2 py-2.5">
+                          <td className="px-2 py-2.5" aria-label={`${row.ticker} ${SECTOR_INFO[row.ticker]?.th || row.name}`}>
                             <div className="flex items-center gap-1.5">
                               <span className="text-sm">{SECTOR_INFO[row.ticker]?.icon || '📊'}</span>
                               <div>
@@ -1421,6 +1459,7 @@ export function SectorRotationDashboard({ aiAnalysis }: { aiAnalysis?: SectorAna
                 </table>
               </div>
             </div>
+            )}
           </div>
 
           {/* 4. Selected Sector Deep-Dive Card */}

@@ -8,7 +8,7 @@ Strictly zero imports from API, infrastructure, or external frameworks.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import logging
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -132,12 +132,16 @@ class ThesisSynthesisApplicationService:
                     stop_loss = (current_price * Decimal("0.85")).quantize(Decimal("0.01"))
 
         # 4. Determine Growth Floor threshold
+        q1 = Decimal("0.1")
         growth_floor: Optional[Decimal] = None
         yoy_growth = quant.get("revenue_growth_yoy_pct")
         if custom_growth_floor is not None:
             growth_floor = Decimal(str(custom_growth_floor))
-        elif yoy_growth is not None:
-            growth_floor = max(Decimal("5.0"), Decimal(str(round(float(yoy_growth) * 0.70, 1))))
+        elif yoy_growth is not None and not isinstance(yoy_growth, bool):
+            growth_floor = max(
+                Decimal("5.0"),
+                (Decimal(str(yoy_growth)) * Decimal("0.70")).quantize(q1, rounding=ROUND_HALF_UP),
+            )
 
         # 5. Determine Margin Floor threshold (separating operating_margin vs fcf_margin)
         margin_floor: Optional[Decimal] = None
@@ -153,12 +157,18 @@ class ThesisSynthesisApplicationService:
                     margin_floor = None
             if margin_floor is None:
                 op_margin = quant.get("operating_margin_pct") or quant.get("ebit_margin_pct")
-                if op_margin is not None:
+                if op_margin is not None and not isinstance(op_margin, bool):
                     margin_metric = "operating_margin"
-                    margin_floor = max(Decimal("5.0"), Decimal(str(round(float(op_margin) * 0.70, 1))))
-                elif quant.get("fcf_margin_pct") is not None:
+                    margin_floor = max(
+                        Decimal("5.0"),
+                        (Decimal(str(op_margin)) * Decimal("0.70")).quantize(q1, rounding=ROUND_HALF_UP),
+                    )
+                elif quant.get("fcf_margin_pct") is not None and not isinstance(quant.get("fcf_margin_pct"), bool):
                     margin_metric = "fcf_margin"
-                    margin_floor = max(Decimal("5.0"), Decimal(str(round(float(quant.get("fcf_margin_pct")) * 0.70, 1))))
+                    margin_floor = max(
+                        Decimal("5.0"),
+                        (Decimal(str(quant.get("fcf_margin_pct"))) * Decimal("0.70")).quantize(q1, rounding=ROUND_HALF_UP),
+                    )
 
         # 6. Formulate Falsifier Rules
         falsifiers: List[FalsifierRule] = []

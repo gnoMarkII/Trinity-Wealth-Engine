@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -192,5 +193,137 @@ describe('MacroNotebookLMExport', () => {
     await userEvent.click(retryBtn)
 
     expect(api.retryMacroNotebookLMExport).toHaveBeenCalledWith('export_003')
+  })
+
+  it('shows warnings, error explanation, and marks split document family failed if a partition fails', async () => {
+    const mockPartial: MacroNotebookLMExportStatusDTO = {
+      export_id: 'export_004',
+      job_id: 'job_004',
+      mode: 'all_retained',
+      state: 'partial',
+      stage: 'verifying',
+      snapshot_at: '2026-10-05T09:30:00Z',
+      bundle_hash: 'hash_partial',
+      notebooks: [],
+      counts: { total_sources: 3 },
+      source_results: [
+        { file_name: '00-research-guide.md', title: 'Research Guide', status: 'ready' },
+        { file_name: 'observables-global-001-part-001.md', title: 'Global Observables P1', status: 'ready' },
+        { file_name: 'observables-global-001-part-002.md', title: 'Global Observables P2', status: 'failed' },
+      ],
+      coverage: {
+        strategy_report_present: true,
+        historical_reports_count: 1,
+        catalog_notes_count: 1,
+        indicator_series_count: 1,
+        market_observables_cached: 13,
+        market_observables_total: 13,
+        thailand_hard_data_present: true,
+        sector_rotation_present: true,
+        news_events_count: 1,
+      },
+      warnings: ['Missing V2 series archive'],
+      error: 'Readback mismatch on observables-global-001-part-002.md',
+      can_retry: true,
+    }
+    vi.mocked(api.getLatestMacroNotebookLMExport).mockResolvedValueOnce(mockPartial)
+
+    render(<MacroNotebookLMExport />)
+
+    const failedBadge = await screen.findByRole('button', { name: /ส่งออกไม่สำเร็จ/i })
+    await userEvent.click(failedBadge)
+
+    expect(screen.getByText(/ข้อสังเกตความสมบูรณ์ของข้อมูล:/i)).toBeInTheDocument()
+    expect(screen.getByText(/Missing V2 series archive/i)).toBeInTheDocument()
+    expect(screen.getByText(/Readback mismatch on observables-global-001-part-002\.md/i)).toBeInTheDocument()
+    expect(screen.getByText(/05: ตัวชี้วัดตลาดโลก & สินค้าโภคภัณฑ์ \(2 ส่วน\)/i)).toBeInTheDocument()
+    expect(screen.getByText('failed')).toBeInTheDocument()
+
+    // Popover must portal to document.body (escaping parent backdrop-blur stacking contexts),
+    // stay clamped within viewport bounds, and dismiss cleanly on Escape
+    const popover = screen.getByTestId('notebooklm-details-popover')
+    expect(popover.parentElement).toBe(document.body)
+    expect(popover.style.position).toBe('fixed')
+    expect(parseFloat(popover.style.left)).toBeGreaterThanOrEqual(12)
+
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByTestId('notebooklm-details-popover')).not.toBeInTheDocument()
+  })
+
+  it('does not get stuck in submitting state or duplicate buttons when parent passes inline onNotify during re-export', async () => {
+    const completedSnapshot: MacroNotebookLMExportStatusDTO = {
+      export_id: 'export_prev',
+      job_id: 'job_prev',
+      mode: 'all_retained',
+      state: 'ready',
+      stage: 'completed',
+      snapshot_at: '2026-12-05T01:00:00Z',
+      bundle_hash: 'hash_prev',
+      notebooks: [
+        {
+          notebook_id: 'nb_prev',
+          title: 'Macro Prev',
+          url: 'https://notebooklm.google.com/notebook/nb_prev',
+          status: 'ready',
+          source_count: 15,
+        },
+      ],
+      counts: {},
+      source_results: [{ file_name: '00-research-guide.md', title: 'Guide', status: 'success' }],
+      coverage: {
+        strategy_report_present: true,
+        historical_reports_count: 1,
+        catalog_notes_count: 5,
+        indicator_series_count: 80,
+        market_observables_cached: 21,
+        market_observables_total: 26,
+        thailand_hard_data_present: true,
+        sector_rotation_present: true,
+        news_events_count: 1,
+      },
+      warnings: [],
+      can_retry: false,
+    }
+    const newReadySnapshot: MacroNotebookLMExportStatusDTO = {
+      ...completedSnapshot,
+      export_id: 'export_new',
+      job_id: 'job_new',
+      state: 'ready',
+    }
+
+    vi.mocked(api.getLatestMacroNotebookLMExport).mockResolvedValue(completedSnapshot)
+    vi.mocked(api.exportMacroToNotebookLM).mockResolvedValue({
+      export_id: 'export_new',
+      job_id: 'job_new',
+      state: 'queued',
+      stage: 'dispatched',
+      message: 'Export queued',
+    })
+    vi.mocked(api.getMacroNotebookLMExport).mockResolvedValue(newReadySnapshot)
+
+    function ParentWithInlineNotify() {
+      const [toast, setToast] = useState<string | null>(null)
+      return (
+        <div>
+          <MacroNotebookLMExport onNotify={(msg) => setToast(msg)} />
+          {toast && <div data-testid="parent-toast">{toast}</div>}
+        </div>
+      )
+    }
+
+    render(<ParentWithInlineNotify />)
+
+    const detailsBtn = await screen.findByRole('button', { name: /1\/1 แหล่ง/i })
+    await userEvent.click(detailsBtn)
+    await userEvent.click(screen.getByRole('button', { name: /ส่งออกชุดข้อมูลใหม่/i }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('parent-toast')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /เปิด NotebookLM เพื่อค้นคว้า/i })).toBeInTheDocument()
+    })
+
+    // Must NEVER stay stuck showing spinner alongside the completed button, and must NOT refetch latest on parent re-render
+    expect(screen.queryByText(/กำลังส่งออก Macro|กำลังเตรียมส่งออก Macro/i)).not.toBeInTheDocument()
+    expect(api.getLatestMacroNotebookLMExport).toHaveBeenCalledTimes(1)
   })
 })

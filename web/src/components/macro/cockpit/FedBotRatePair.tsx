@@ -1,6 +1,9 @@
 import React, { useState } from 'react'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
+import { StaleDataBanner } from './StaleDataBanner'
 import { PolicyRateComparisonBar } from '../../charts/PolicyRateComparisonBar'
+import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
+import { formatSpreadDual } from '../explainer/macroFormatters'
 
 interface RateItem {
   country: string
@@ -61,33 +64,41 @@ export const FedBotRatePair: React.FC<FedBotRatePairProps> = ({
   const spreadVsBot = ratesData.spreads_vs_bot_repo?.['US']
   const effectiveDateUs = usRate?.effective_date || usRate?.effectiveDate || '—'
   const effectiveDateTh = thRate?.effective_date || thRate?.effectiveDate || '—'
+  const isStale = Boolean(ratesData.is_stale) || rates.some((r) => Boolean((r as { is_stale?: boolean }).is_stale))
 
   return (
-    <div className={`rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
+    <div className={`min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
       {/* Header & Provenance */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-sky-100/70 pb-3">
-        <div>
-          <h3 className="font-bold text-slate-900 text-sm tracking-tight flex items-center gap-2">
+      <div className="space-y-1.5 border-b border-sky-100/70 pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h3 className="basis-56 flex-1 min-w-0 font-bold text-slate-900 text-sm tracking-tight flex flex-wrap items-center gap-2">
             <span>Fed Funds vs BoT 1D Repo (Policy Rate Spread)</span>
           </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            เปรียบเทียบอัตราดอกเบี้ยนโยบายสหรัฐฯ กับไทย พร้อมส่วนต่างคำนวณจากระบบ
-          </p>
-        </div>
 
-        <SourceProvenanceBadge
-          origin="provider"
-          sourceName="BIS (Central Banks)"
-          observedAt={ratesData.as_of_date}
-          compact
-        />
+          <SourceProvenanceBadge
+            origin="provider"
+            sourceName={isStale ? 'BIS (ข้อมูลสำรอง)' : 'BIS (Central Banks)'}
+            observedAt={ratesData.as_of_date}
+            compact
+          />
+        </div>
+        <p className="text-xs text-slate-500">
+          เปรียบเทียบอัตราดอกเบี้ยนโยบายสหรัฐฯ กับไทย พร้อมส่วนต่างคำนวณจากระบบ
+        </p>
       </div>
+
+      <StaleDataBanner
+        isStale={isStale}
+        observedAt={ratesData.as_of_date}
+        sourceLabel="BIS"
+        className="mt-3"
+      />
 
       {/* Paired Two-Rate Comparison */}
       <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
         {/* US Fed Rate */}
-        <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-          <div className="flex items-center justify-between text-xs mb-1">
+        <div className="min-w-0 rounded-xl bg-slate-50 p-3.5 border border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs mb-1">
             <span className="font-semibold text-slate-800 flex items-center gap-1.5">
               <span>🇺🇸</span>
               <span>Fed Funds Rate</span>
@@ -105,29 +116,26 @@ export const FedBotRatePair: React.FC<FedBotRatePairProps> = ({
           </div>
         </div>
 
-        {/* Spread Box (Calculated by Python) */}
-        <div className="rounded-xl bg-sky-50/80 p-3.5 border border-sky-200/80 flex flex-col justify-between">
+        {/* Spread Box */}
+        <div className="min-w-0 rounded-xl bg-sky-50/80 p-3.5 border border-sky-200/80 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between text-xs mb-1">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs mb-1">
               <span className="font-semibold text-sky-900">ส่วนต่าง (US – TH Spread)</span>
-              <span className="rounded bg-sky-200/70 px-1.5 py-0.5 font-mono text-[11px] font-bold text-sky-950">
-                PYTHON MATH
-              </span>
             </div>
-            <div className="font-mono text-2xl font-extrabold text-sky-900">
+            <div className="font-mono text-lg sm:text-xl font-extrabold text-sky-900">
               {spreadVsBot !== undefined && spreadVsBot !== null
-                ? `${spreadVsBot > 0 ? '+' : ''}${spreadVsBot.toFixed(Number.isInteger(spreadVsBot) ? 0 : 1)} bps`
+                ? formatSpreadDual(spreadVsBot)
                 : 'ไม่มีข้อมูล'}
             </div>
           </div>
           <div className="text-[11px] text-sky-800 mt-2">
-            ส่วนต่างผลตอบแทนดึงดูด/กดดันเงินทุนเคลื่อนย้ายระหว่างประเทศ
+            ส่วนต่างผลตอบแทนที่ดึงดูดหรือกดดันเงินทุนเคลื่อนย้ายระหว่างประเทศ
           </div>
         </div>
 
         {/* TH BoT Rate */}
-        <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-          <div className="flex items-center justify-between text-xs mb-1">
+        <div className="min-w-0 rounded-xl bg-slate-50 p-3.5 border border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs mb-1">
             <span className="font-semibold text-slate-800 flex items-center gap-1.5">
               <span>🇹🇭</span>
               <span>BoT 1-Day Repo</span>
@@ -145,6 +153,22 @@ export const FedBotRatePair: React.FC<FedBotRatePairProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Plain-Thai Verdict for Policy Rate Spread */}
+      {typeof spreadVsBot === 'number' && (
+        <div className="mt-3">
+          <TrafficLightSubtitle
+            status={spreadVsBot >= 200 ? 'warning' : spreadVsBot <= 100 ? 'positive' : 'info'}
+            text={
+              spreadVsBot >= 200
+                ? `สหรัฐฯ ให้ดอกเบี้ยสูงกว่าไทย ${formatSpreadDual(spreadVsBot)}: เงินดอลลาร์ยังมีแรงดึงดูดสูง กดดันค่าเงินบาทและเงินต่างชาติในระยะสั้น`
+                : spreadVsBot > 0
+                  ? `สหรัฐฯ ให้ดอกเบี้ยสูงกว่าไทย ${formatSpreadDual(spreadVsBot)}: ส่วนต่างอยู่ในระดับปานกลาง`
+                  : `ดอกเบี้ยไทยไม่ต่ำกว่าสหรัฐฯ (${formatSpreadDual(spreadVsBot)}): ลดแรงกดดันเงินทุนไหลออก`
+            }
+          />
+        </div>
+      )}
 
       {/* Accordion Toggle for 12 Global Jurisdictions */}
       <div className="mt-4 border-t border-slate-100 pt-3">

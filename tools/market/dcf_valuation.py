@@ -5,7 +5,7 @@ Baseline Source Citations (For Fallbacks):
 2. Thailand Country Risk Premium (CRP): ~1.75% (Damodaran Rating-based CRP Table for Baa2/BBB Sovereign Rating)
 """
 from datetime import datetime, timezone, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional, Dict, List, Tuple, Literal, Callable
 import math
 import statistics
@@ -309,48 +309,66 @@ def generate_dcf_sensitivity_matrix(
     Guarantees g < min(WACC) - 0.5% and g <= min(2.5%, rf) for every cell to prevent singularity.
     """
     # 1. Determine WACC steps (5 steps symmetric around base_wacc_pct)
-    w_step = 0.50
-    w_steps = [round(max(3.5, base_wacc_pct + (i * w_step)), 2) for i in range(-2, 3)]
+    q1 = Decimal("0.1")
+    q2 = Decimal("0.01")
+    d_zero = Decimal("0")
+    d_hundred = Decimal("100")
+    base_wacc_d = Decimal(str(base_wacc_pct))
+    base_g_d = Decimal(str(base_g_pct))
+    cur_price_d = Decimal(str(current_price))
+    w_step = Decimal("0.50")
+    w_steps_d = [max(Decimal("3.5"), base_wacc_d + (Decimal(i) * w_step)).quantize(q2, rounding=ROUND_HALF_UP) for i in range(-2, 3)]
+    w_steps = [float(x) for x in w_steps_d]
 
     # 2. Determine Terminal Growth steps (5 steps symmetric around base_g_pct)
-    g_step = 0.30
-    g_steps = [round(max(0.5, base_g_pct + (j * g_step)), 2) for j in range(-2, 3)]
+    g_step = Decimal("0.30")
+    g_steps_d = [max(Decimal("0.5"), base_g_d + (Decimal(j) * g_step)).quantize(q2, rounding=ROUND_HALF_UP) for j in range(-2, 3)]
+    g_steps = [float(x) for x in g_steps_d]
 
     grid: List[List[SensitivityCell]] = []
     all_prices: List[float] = []
     all_upsides: List[float] = []
 
-    for w_idx, w in enumerate(w_steps):
+    for w_idx, w_d_pct in enumerate(w_steps_d):
         row: List[SensitivityCell] = []
-        w_dec = w / 100.0
-        for g_idx, g in enumerate(g_steps):
-            g_dec = g / 100.0
-            if w_dec <= (g_dec + 0.005):
-                tp = 0.0
+        w_dec = w_d_pct / d_hundred
+        for g_idx, g_d_pct in enumerate(g_steps_d):
+            g_dec = g_d_pct / d_hundred
+            if w_dec <= (g_dec + Decimal("0.005")):
+                tp_d = d_zero
             else:
                 try:
-                    tp = round(calc_target_price_fn(w_dec, g_dec), 2)
+                    tp_raw = calc_target_price_fn(float(w_dec), float(g_dec))
+                    tp_d = Decimal(str(tp_raw)).quantize(q2, rounding=ROUND_HALF_UP)
                 except Exception:
-                    tp = 0.0
+                    tp_d = d_zero
 
-            upside = round(((tp - current_price) / current_price * 100.0), 1) if current_price > 0 else 0.0
-            if tp <= 0:
+            upside_d = (
+                ((tp_d - cur_price_d) / cur_price_d * d_hundred).quantize(q1, rounding=ROUND_HALF_UP)
+                if cur_price_d > d_zero
+                else d_zero
+            )
+            if tp_d <= d_zero:
                 verdict: Literal["undervalued", "fairly_valued", "overvalued", "unavailable"] = "unavailable"
-            elif upside > 15.0:
+            elif upside_d > Decimal("15.0"):
                 verdict = "undervalued"
-            elif upside < -15.0:
+            elif upside_d < Decimal("-15.0"):
                 verdict = "overvalued"
             else:
                 verdict = "fairly_valued"
 
-            is_base = (w_idx == 2 and g_idx == 2) or (abs(w - base_wacc_pct) < 0.01 and abs(g - base_g_pct) < 0.01)
+            is_base = (w_idx == 2 and g_idx == 2) or (
+                abs(w_d_pct - base_wacc_d) < Decimal("0.01") and abs(g_d_pct - base_g_d) < Decimal("0.01")
+            )
+            tp = float(tp_d)
+            upside = float(upside_d)
             all_prices.append(tp)
             all_upsides.append(upside)
 
             row.append(
                 SensitivityCell(
-                    wacc_pct=w,
-                    terminal_growth_pct=g,
+                    wacc_pct=float(w_d_pct),
+                    terminal_growth_pct=float(g_d_pct),
                     target_price=tp,
                     upside_pct=upside,
                     verdict=verdict,
@@ -744,46 +762,95 @@ def compute_dcf_valuation(
         bear_g = min(bear_g, base_g - 0.02)
         bull_g = max(bull_g, base_g + 0.02)
 
-    # Net cash per share adjustment for Equity Value (Cash - Debt)
-    shares_out = (market_cap / current_price) if (current_price > 0 and market_cap > 0) else 0.0
-    net_cash_per_share = 0.0
-    if shares_out > 0 and (cash_and_equivalents > 0 or total_debt > 0):
-        net_cash_per_share = (cash_and_equivalents - total_debt) / shares_out
+    # Net cash per share adjustment for Equity Value (Cash - Debt) — Deterministic Decimal math
+    d_zero = Decimal("0")
+    d_one = Decimal("1")
+    d_hundred = Decimal("100")
+    d_million = Decimal("1000000")
+    q1 = Decimal("0.1")
+    q2 = Decimal("0.01")
+
+    cur_price_dec = Decimal(str(current_price))
+    mcap_dec = Decimal(str(market_cap))
+    cash_dec = Decimal(str(cash_and_equivalents))
+    debt_dec = Decimal(str(total_debt))
+    fcf_ps_dec = Decimal(str(fcf_per_share))
+
+    shares_out_dec = (mcap_dec / cur_price_dec) if (cur_price_dec > d_zero and mcap_dec > d_zero) else d_zero
+    net_cash_ps_dec = d_zero
+    if shares_out_dec > d_zero and (cash_dec > d_zero or debt_dec > d_zero):
+        net_cash_ps_dec = (cash_dec - debt_dec) / shares_out_dec
 
     scenarios: Dict[str, DCFScenario] = {}
-    wacc_f = float(wacc_dec)
-    ebitda_per_share = (fcf_per_share / max(0.1, (1.0 - float(tax_rate_dec)))) * 1.15
-    for key, g in [("bull", bull_g), ("base", base_g), ("bear", bear_g)]:
+    ebitda_ps_dec = (fcf_ps_dec / max(Decimal("0.1"), (d_one - tax_rate_dec))) * Decimal("1.15")
+
+    base_pv_fcf_dec = d_zero
+    base_fcf_5_dec = d_zero
+    base_ebitda_5_dec = d_zero
+    base_tv_undisc_dec = d_zero
+    base_tv_pv_dec = d_zero
+    base_tp_dec: Optional[Decimal] = None
+
+    bull_g_dec = Decimal(str(bull_g))
+    base_g_dec = Decimal(str(base_g))
+    bear_g_dec = Decimal(str(bear_g))
+
+    for key, g_dec in [("bull", bull_g_dec), ("base", base_g_dec), ("bear", bear_g_dec)]:
         # Mid-Year Discounting Convention: (t - 0.5)
-        pv_fcf = sum([(fcf_per_share * ((1.0 + g) ** t)) / ((1.0 + wacc_f) ** (t - 0.5)) for t in range(1, 6)])
-        fcf_5 = fcf_per_share * ((1.0 + g) ** 5)
-        ebitda_5 = ebitda_per_share * ((1.0 + g) ** 5)
+        pv_fcf_dec = sum(
+            (
+                (fcf_ps_dec * ((d_one + g_dec) ** t)) / ((d_one + wacc_dec) ** (Decimal(t) - Decimal("0.5")))
+                for t in range(1, 6)
+            ),
+            d_zero,
+        )
+        fcf_5_dec = fcf_ps_dec * ((d_one + g_dec) ** 5)
+        ebitda_5_dec = ebitda_ps_dec * ((d_one + g_dec) ** 5)
 
-        if wacc_f > g_terminal:
-            terminal_val = (fcf_5 * (1.0 + g_terminal)) / (wacc_f - g_terminal)
+        if wacc_dec > g_terminal_dec:
+            terminal_val_dec = (fcf_5_dec * (d_one + g_terminal_dec)) / (wacc_dec - g_terminal_dec)
         else:
-            terminal_val = 0.0
+            terminal_val_dec = d_zero
 
-        pv_terminal = terminal_val / ((1.0 + wacc_f) ** 5)
-        target_price = max(0.0, round(pv_fcf + pv_terminal + net_cash_per_share, 2))
-        upside = round(((target_price - current_price) / current_price) * 100.0, 1)
-        mos = round(((target_price - current_price) / target_price) * 100.0, 1) if target_price > 0 else 0.0
-        implied_exit_ebitda = round((terminal_val / ebitda_5), 1) if ebitda_5 > 0 else None
-        tot_ebitda_5 = round((ebitda_5 * shares_out) / 1_000_000.0, 2) if (shares_out > 0) else None
+        pv_terminal_dec = terminal_val_dec / ((d_one + wacc_dec) ** 5)
+        raw_tp_dec = pv_fcf_dec + pv_terminal_dec + net_cash_ps_dec
+        target_price_dec = max(d_zero, raw_tp_dec.quantize(q2, rounding=ROUND_HALF_UP))
+        upside_dec = (((target_price_dec - cur_price_dec) / cur_price_dec) * d_hundred).quantize(q1, rounding=ROUND_HALF_UP)
+        mos_dec = (
+            (((target_price_dec - cur_price_dec) / target_price_dec) * d_hundred).quantize(q1, rounding=ROUND_HALF_UP)
+            if target_price_dec > d_zero
+            else d_zero
+        )
+        implied_exit_ebitda = (
+            float((terminal_val_dec / ebitda_5_dec).quantize(q1, rounding=ROUND_HALF_UP))
+            if ebitda_5_dec > d_zero
+            else None
+        )
+        tot_ebitda_5 = (
+            float(((ebitda_5_dec * shares_out_dec) / d_million).quantize(q2, rounding=ROUND_HALF_UP))
+            if shares_out_dec > d_zero
+            else None
+        )
         scenarios[key] = DCFScenario(
-            target_price=target_price,
-            upside_pct=upside,
-            margin_of_safety_pct=mos,
+            target_price=float(target_price_dec),
+            upside_pct=float(upside_dec),
+            margin_of_safety_pct=float(mos_dec),
             implied_exit_ebitda_multiple=implied_exit_ebitda,
             terminal_ebitda=tot_ebitda_5,
         )
+        if key == "base":
+            base_pv_fcf_dec = pv_fcf_dec
+            base_fcf_5_dec = fcf_5_dec
+            base_ebitda_5_dec = ebitda_5_dec
+            base_tv_undisc_dec = terminal_val_dec
+            base_tv_pv_dec = pv_terminal_dec
+            base_tp_dec = target_price_dec
 
     # 6. Verdict via MoS
-    base_tp = scenarios["base"].target_price
-    if base_tp is not None:
-        if current_price <= base_tp * 0.80:
+    if base_tp_dec is not None:
+        if cur_price_dec <= base_tp_dec * Decimal("0.80"):
             verdict = "undervalued"
-        elif current_price >= base_tp * 1.15:
+        elif cur_price_dec >= base_tp_dec * Decimal("1.15"):
             verdict = "overvalued"
         else:
             verdict = "fairly_valued"
@@ -791,36 +858,39 @@ def compute_dcf_valuation(
         verdict = "unavailable"
 
     # 7. Valuation Sanity Audit & 5x5 Sensitivity Matrix (Institutional Standard)
-    base_pv_fcf = sum([(fcf_per_share * ((1.0 + base_g) ** t)) / ((1.0 + wacc_f) ** (t - 0.5)) for t in range(1, 6)])
-    base_fcf_5 = fcf_per_share * ((1.0 + base_g) ** 5)
-    base_ebitda_5 = ebitda_per_share * ((1.0 + base_g) ** 5)
-    base_tv_undisc = (base_fcf_5 * (1.0 + g_terminal)) / (wacc_f - g_terminal) if wacc_f > g_terminal else 0.0
-    base_tv_pv = base_tv_undisc / ((1.0 + wacc_f) ** 5)
-
+    g_terminal_pct = float((g_terminal_dec * d_hundred).quantize(q2, rounding=ROUND_HALF_UP))
     sanity_audit, audit_flags = audit_valuation_sanity(
-        sum_pv_fcf=base_pv_fcf,
-        tv_pv=base_tv_pv,
-        tv_undisc=base_tv_undisc,
-        last_fcf=base_fcf_5,
+        sum_pv_fcf=float(base_pv_fcf_dec),
+        tv_pv=float(base_tv_pv_dec),
+        tv_undisc=float(base_tv_undisc_dec),
+        last_fcf=float(base_fcf_5_dec),
         wacc_pct=wacc_pct,
-        terminal_growth_pct=round(g_terminal * 100.0, 2),
+        terminal_growth_pct=g_terminal_pct,
         risk_free_rate_pct=risk_free_rate,
-        last_ebitda=base_ebitda_5,
+        last_ebitda=float(base_ebitda_5_dec),
     )
     flags.extend(audit_flags)
 
     def _calc_generic_tp(w_d: float, g_d: float) -> float:
-        if w_d <= g_d:
+        w_cell = Decimal(str(w_d))
+        g_cell = Decimal(str(g_d))
+        if w_cell <= g_cell:
             return 0.0
-        pf = sum([(fcf_per_share * ((1.0 + base_g) ** t)) / ((1.0 + w_d) ** (t - 0.5)) for t in range(1, 6)])
-        f5 = fcf_per_share * ((1.0 + base_g) ** 5)
-        tv = (f5 * (1.0 + g_d)) / (w_d - g_d)
-        ptv = tv / ((1.0 + w_d) ** 5)
-        return max(0.0, pf + ptv + net_cash_per_share)
+        pf = sum(
+            (
+                (fcf_ps_dec * ((d_one + base_g_dec) ** t)) / ((d_one + w_cell) ** (Decimal(t) - Decimal("0.5")))
+                for t in range(1, 6)
+            ),
+            d_zero,
+        )
+        f5 = fcf_ps_dec * ((d_one + base_g_dec) ** 5)
+        tv = (f5 * (d_one + g_cell)) / (w_cell - g_cell)
+        ptv = tv / ((d_one + w_cell) ** 5)
+        return float(max(d_zero, pf + ptv + net_cash_ps_dec))
 
     sens_matrix, sens_summary = generate_dcf_sensitivity_matrix(
         base_wacc_pct=wacc_pct,
-        base_g_pct=round(g_terminal * 100.0, 2),
+        base_g_pct=g_terminal_pct,
         current_price=current_price,
         rf_pct=risk_free_rate,
         calc_target_price_fn=_calc_generic_tp,
@@ -828,8 +898,8 @@ def compute_dcf_valuation(
 
     result = DCFResult(
         wacc_pct=wacc_pct,
-        cost_of_equity_pct=round(ke, 2),
-        cost_of_debt_pct=round(kd, 2),
+        cost_of_equity_pct=float(Decimal(str(ke)).quantize(q2, rounding=ROUND_HALF_UP)),
+        cost_of_debt_pct=float(Decimal(str(kd)).quantize(q2, rounding=ROUND_HALF_UP)),
         risk_free_rate_pct=risk_free_rate,
         erp_pct=erp_pct,
         observable_refs=observable_refs,
@@ -846,7 +916,11 @@ def compute_dcf_valuation(
         interest_coverage_ratio=icr_ratio,
         credit_spread_bps=credit_spread_bps,
         benchmark_cost_of_debt_pct=benchmark_kd,
-        terminal_ebitda=round((base_ebitda_5 * shares_out) / 1_000_000.0, 2) if (shares_out > 0) else None,
+        terminal_ebitda=(
+            float(((base_ebitda_5_dec * shares_out_dec) / d_million).quantize(q2, rounding=ROUND_HALF_UP))
+            if shares_out_dec > d_zero
+            else None
+        ),
         implied_exit_ebitda_multiple=sanity_audit.implied_exit_ebitda_multiple,
         implied_exit_fcf_multiple=sanity_audit.implied_exit_fcf_multiple,
     )

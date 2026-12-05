@@ -595,6 +595,10 @@ class CryptoMacroLiquiditySnapshot:
     is_stale: bool = False
     stale_reason: str = ""
     limitations: str = "Level 1 macro liquidity proxy for global risk appetite; not individual asset investment advice."
+    etf_report_date: str = ""
+    etf_source: str = ""
+    etf_is_partial: bool = False
+    etf_completeness_notes: str = ""
 
 
 

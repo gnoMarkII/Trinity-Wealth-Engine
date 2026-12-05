@@ -24,10 +24,11 @@ def _same_file(left: Path, right: Path) -> bool:
 
 
 def _sqlite_is_empty(path: Path) -> bool:
+    from contextlib import closing
     import sqlite3
 
     try:
-        with sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True, timeout=30.0) as conn:
+        with closing(sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True, timeout=30.0)) as conn:
             tables = [str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
             for table in tables:
                 quoted = '"' + table.replace('"', '""') + '"'
@@ -138,7 +139,8 @@ def migrate_runtime_layout(
                 config_changed = True
         result = {"status": "PASS", "vault_root": str(vault), "runtime_base": str(base), "runtime_layout": layout.as_dict(), "entries": entries, "conflicts": [], "applied": apply, "config_vault_id_changed": config_changed}
     if output is not None:
+        from tools._atomic_io import _atomic_write_to
+
         destination = Path(output).resolve()
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _atomic_write_to(destination, json.dumps(result, indent=2, ensure_ascii=False) + "\n")
     return result

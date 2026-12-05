@@ -21,6 +21,7 @@ WRITE_ATTRS = {"write_text", "write_bytes", "unlink", "mkdir"}
 PRODUCTION_ROOTS = {"tools", "application", "api", "agents", "scripts"}
 INTERNAL_SOURCES = {
     "tools/_atomic_io.py": ("infrastructure", "atomic_io"),
+    "tools/archivist/core.py": ("infrastructure", "atomic_io"),
     "tools/archivist/artifact_writer.py": ("infrastructure", "artifact_engine"),
     "tools/archivist/write_adapter.py": ("infrastructure", "broker_executor"),
     "tools/archivist/write_broker.py": ("external_runtime", "broker_runtime"),
@@ -83,6 +84,8 @@ def _rule_for(
                 str(rule.get("expires_on") or "") or None,
             )
     for rule in prefix_rules:
+        if bool(rule.get("classification_only")):
+            continue
         prefix = str(rule.get("prefix") or "").replace("\\", "/")
         if prefix and source.startswith(prefix):
             return (

@@ -29,8 +29,6 @@ from core.tool_harness import (
 
 _ENABLE_TERMINAL_V2_TOOLS = os.getenv("ENABLE_TERMINAL_V2_TOOLS", "true").strip().lower() in ("true", "1", "yes")
 
-_base_macro_quant_tools = [evaluate_macro_matrix]
-
 MACRO_QUANT_TOOL_REGISTRY = ProgressiveToolRegistry(
     agent_name="macro_quant",
     core_tools=[evaluate_macro_matrix],

@@ -34,7 +34,8 @@ def prepare_allocator_quant_payload(
         for raw in quant_data.get("market_observables", []) or []:
             try:
                 obs = raw if isinstance(raw, MarketObservable) else MarketObservable.model_validate(raw)
-            except Exception:
+            except Exception as exc:
+                log.warning("prepare_allocator_quant_payload: skipping invalid observable entry: %s", exc)
                 continue
             observable_registry[obs.observable_id] = obs
 
@@ -97,23 +98,12 @@ def enrich_macro_direction_post_allocation(
     th_llm = getattr(direction, "thailand_market_stance", None) or {}
     merged_stance = dict(th_quant)
 
-    ai_rationale = None
+    llm_rationale = None
     if isinstance(th_llm, dict):
-        ai_rationale = th_llm.get("rationale")
+        llm_rationale = th_llm.get("rationale")
         if th_llm.get("observable_refs"):
             merged_stance["observable_refs"] = th_llm["observable_refs"]
 
-    if not ai_rationale:
-        from tools.macro.terminal_observables import synthesize_thai_market_stance_narrative
-
-        thai_assets_in_dir = [
-            a
-            for a in getattr(direction, "asset_allocation", []) or []
-            if getattr(a, "region", "") == "Thailand" or "THB" in getattr(a, "asset_class", "")
-        ]
-        ai_rationale = synthesize_thai_market_stance_narrative(merged_stance, thai_assets_in_dir)
-
-    merged_stance["rationale"] = ai_rationale
     if not merged_stance.get("observable_refs"):
         merged_stance["observable_refs"] = [
             oid
@@ -126,7 +116,6 @@ def enrich_macro_direction_post_allocation(
             ]
             if oid in observable_registry
         ]
-    direction.thailand_market_stance = merged_stance
 
     # Guarantee SET Equities (Thailand) in asset allocation if Thai quant data exists
     has_thai_equity = any(
@@ -187,7 +176,7 @@ def enrich_macro_direction_post_allocation(
                 asset_bucket="equities",
                 region="Thailand",
                 stance=thai_stance,
-                rationale=merged_stance.get("rationale") or constructed_rationale,
+                rationale=llm_rationale or constructed_rationale,
                 confidence="medium" if len(obs_refs) >= 2 else "low",
                 supporting_data=support_items,
                 observable_refs=obs_refs,
@@ -206,9 +195,25 @@ def enrich_macro_direction_post_allocation(
         if getattr(a, "asset_bucket", None) == "cash" and getattr(a, "region", None) == "US":
             a.region = "Global"
 
-    # Revalidate with registry to ensure all guardrails, sources, and refs are pristine
+    # Revalidate with registry FIRST so all guardrails, spreads, and asset rationales are finalized
+    # before synthesizing thailand_market_stance.rationale from direction.asset_allocation.
     if hasattr(direction, "revalidate_with_registry"):
         direction = direction.revalidate_with_registry(observable_registry)
+
+    if llm_rationale:
+        ai_rationale = llm_rationale
+    else:
+        from tools.macro.terminal_observables import synthesize_thai_market_stance_narrative
+
+        thai_assets_in_dir = [
+            a
+            for a in getattr(direction, "asset_allocation", []) or []
+            if getattr(a, "region", "") == "Thailand" or "THB" in getattr(a, "asset_class", "")
+        ]
+        ai_rationale = synthesize_thai_market_stance_narrative(merged_stance, thai_assets_in_dir)
+
+    merged_stance["rationale"] = ai_rationale
+    direction.thailand_market_stance = merged_stance
 
     # Preserve cited sources in direction.source_files without blindly dumping all evaluated_sources
     if not getattr(direction, "source_files", None):
@@ -299,18 +304,20 @@ def resolve_sector_context_for_quant(
     if sector_context_status["status"] == "unavailable":
         sector_context = None
 
-    quant_instruction = raw_instruction
+    from core.prompt_harness import get_harness
+
+    macro_quant_harness = get_harness("macro_quant")
     if sector_context:
-        quant_instruction += (
-            "\n\nDeterministic sector rotation evidence for this macro run (cite its values as market evidence; "
-            "do not count ETFs as GDP/CPI hard-data or infer fund flows):\n"
-            + json.dumps(sector_context, ensure_ascii=False)
+        quant_instruction = macro_quant_harness.get_skill_text(
+            "SECTOR_AVAILABLE.md",
+            raw_instruction=raw_instruction,
+            sector_context_json=json.dumps(sector_context, ensure_ascii=False),
         )
     else:
-        quant_instruction += (
-            "\n\nSector rotation context status: unavailable ("
-            + str(sector_context_status.get("reason") or "no_valid_snapshot")
-            + "). Continue the macro analysis using the other evidence and do not assert sector facts."
+        quant_instruction = macro_quant_harness.get_skill_text(
+            "SECTOR_UNAVAILABLE.md",
+            raw_instruction=raw_instruction,
+            reason=str(sector_context_status.get("reason") or "no_valid_snapshot"),
         )
 
     return (

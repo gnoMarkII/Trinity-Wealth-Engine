@@ -1,7 +1,10 @@
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from core.logger import get_logger
 from core.prompt_harness import get_harness
 from schemas.micro_quant_schemas import EquityNarrativeOutput
+
+log = get_logger(__name__)
 
 
 def invoke_equity_synthesizer(
@@ -31,7 +34,8 @@ def invoke_equity_synthesizer(
     import json
     try:
         quant_data = json.loads(quant_json) if quant_json else {}
-    except Exception:
+    except Exception as exc:
+        log.warning("equity_synthesizer: failed to parse quant_json for observable registry: %s", exc)
         quant_data = {}
 
     narrative, _ = invoke_with_retry(

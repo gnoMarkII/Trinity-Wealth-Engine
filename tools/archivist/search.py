@@ -80,8 +80,10 @@ def get_query_vector_runtime(vault_root: Path, active_runtime: Path, manifest: d
             except (OSError, UnicodeDecodeError, ValueError):
                 pass
 
+        from contextlib import closing
+
         uri = f"file:{source_db.as_posix()}?mode=ro&immutable=1"
-        with sqlite3.connect(uri, uri=True) as conn:
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
             row = conn.execute("SELECT id FROM collections WHERE name = ?", (collection_name,)).fetchone()
             segment_rows = (
                 conn.execute(
@@ -535,15 +537,28 @@ def _search_legacy_index(keyword: str) -> str:
 
 @tool
 def search_all_memories(keyword: str) -> str:
-    """ค้นหาความจำด้วย semantic search โดย query path ของ V2 เป็น read-only."""
-    from tools.archivist.catalog_runtime import resolve_catalog_path
+    """ค้นหาความจำด้วย semantic search โดย query path ของ V2 เป็น read-only.
+
+    Args:
+        keyword (str): คำค้นหาภาษาไทยหรืออังกฤษสำหรับค้นหาบันทึกใน Obsidian Vault.
+
+    Returns:
+        str: รายการบันทึกที่เกี่ยวข้องพร้อมข้อความตัวอย่าง หรือข้อความ Error หากค้นหาไม่สำเร็จ.
+    """
     try:
-        catalog_exists = resolve_catalog_path(VAULT_PATH, require_exists=True).is_file()
-    except (FileNotFoundError, OSError):
-        catalog_exists = False
-    if catalog_exists:
-        return _search_registered_v2(keyword)
-    return _search_legacy_index(keyword)
+        from tools.archivist.catalog_runtime import resolve_catalog_path
+        try:
+            try:
+                catalog_exists = resolve_catalog_path(VAULT_PATH, require_exists=True).is_file()
+            except (FileNotFoundError, OSError):
+                catalog_exists = False
+            if catalog_exists:
+                return _search_registered_v2(keyword)
+            return _search_legacy_index(keyword)
+        except Exception as exc:
+            return f"Error: ค้นหาความจำไม่สำเร็จ ({exc})"
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 @tool
@@ -559,108 +574,119 @@ def search_memories_with_evidence(
     read-only hybrid vector/lexical layer, then applies the evidence contract
     before any passage is returned. A preview is marked as such; callers
     should use ``read_note_chunk`` for a complete long note.
+
+    Args:
+        keyword (str): Search query for retrieving grounded Vault passages.
+        retrieval_namespace (str): Retrieval index namespace (default 'primary').
+        production_mode (bool): Whether to enforce strict production evidence checks.
+
+    Returns:
+        str: JSON payload containing matched results, evidence citations, and status.
     """
-    from tools.archivist.ai_answer_contract import collect_evidence, validate_answer
-    from tools.archivist.catalog_adapter import SqliteNoteCatalogAdapter
-    from tools.archivist.catalog_runtime import resolve_catalog_path
-
-    namespace = str(retrieval_namespace or "primary").strip().lower()
     try:
-        catalog_path = resolve_catalog_path(VAULT_PATH, require_exists=True)
-        catalog = SqliteNoteCatalogAdapter(
-            db_path=catalog_path,
-            vault_root=VAULT_PATH,
-            read_only=True,
-        )
-    except Exception as exc:
-        return json.dumps(
-            {
-                "status": "BLOCKED",
-                "keyword": keyword,
-                "retrieval_namespace": namespace,
-                "error": f"catalog_unavailable: {exc}",
-                "results": [],
-                "evidence": [],
-            },
-            ensure_ascii=False,
-        )
+        from tools.archivist.ai_answer_contract import collect_evidence, validate_answer
+        from tools.archivist.catalog_adapter import SqliteNoteCatalogAdapter
+        from tools.archivist.catalog_runtime import resolve_catalog_path
 
-    try:
-        from tools.archivist.hybrid_retriever import hybrid_search
+        namespace = str(retrieval_namespace or "primary").strip().lower()
+        try:
+            catalog_path = resolve_catalog_path(VAULT_PATH, require_exists=True)
+            catalog = SqliteNoteCatalogAdapter(
+                db_path=catalog_path,
+                vault_root=VAULT_PATH,
+                read_only=True,
+            )
+        except Exception as exc:
+            return json.dumps(
+                {
+                    "status": "BLOCKED",
+                    "keyword": keyword,
+                    "retrieval_namespace": namespace,
+                    "error": f"catalog_unavailable: {exc}",
+                    "results": [],
+                    "evidence": [],
+                },
+                ensure_ascii=False,
+            )
 
-        documents = hybrid_search(
+        try:
+            from tools.archivist.hybrid_retriever import hybrid_search
+
+            documents = hybrid_search(
+                VAULT_PATH,
+                catalog,
+                catalog_path,
+                keyword,
+                vector_results=_current_vector_results(keyword, catalog),
+                k=5,
+            )
+        except Exception as exc:
+            return json.dumps(
+                {
+                    "status": "BLOCKED",
+                    "keyword": keyword,
+                    "retrieval_namespace": namespace,
+                    "error": f"retrieval_failed: {exc}",
+                    "results": [],
+                    "evidence": [],
+                },
+                ensure_ascii=False,
+            )
+
+        evidence = collect_evidence(
             VAULT_PATH,
             catalog,
-            catalog_path,
-            keyword,
-            vector_results=_current_vector_results(keyword, catalog),
-            k=5,
+            documents,
+            retrieval_namespace=namespace,
         )
-    except Exception as exc:
+        evidence_by_path = {
+            str(item.get("relative_path") or ""): item
+            for item in evidence
+        }
+        results: list[dict] = []
+        for document in documents:
+            metadata = getattr(document, "metadata", {}) or {}
+            relative_path = str(
+                metadata.get("relative_path") or metadata.get("source") or ""
+            ).replace("\\", "/").strip("/")
+            item = evidence_by_path.get(relative_path)
+            if item is None:
+                continue
+            result = dict(item)
+            result.update(
+                {
+                    "content": str(getattr(document, "page_content", "") or ""),
+                    "retrieval_score": metadata.get("retrieval_score"),
+                }
+            )
+            results.append(result)
+
+        cited_paths = [str(item["relative_path"]) for item in evidence]
+        contract = validate_answer(
+            "retrieval_context" if evidence else "",
+            evidence,
+            cited_paths=cited_paths,
+            production_mode=bool(production_mode),
+            retrieval_namespace=namespace,
+        )
+        limitations = list(contract.get("limitations") or [])
+        if any(item.get("content_truncated") for item in evidence):
+            limitations.append("One or more results are previews; page the note before making a completeness claim.")
         return json.dumps(
             {
-                "status": "BLOCKED",
+                "status": contract["status"],
                 "keyword": keyword,
                 "retrieval_namespace": namespace,
-                "error": f"retrieval_failed: {exc}",
-                "results": [],
-                "evidence": [],
+                "production_mode": bool(production_mode),
+                "results": results,
+                "evidence": evidence,
+                "contract": contract,
+                "limitations": sorted(set(limitations)),
             },
             ensure_ascii=False,
         )
-
-    evidence = collect_evidence(
-        VAULT_PATH,
-        catalog,
-        documents,
-        retrieval_namespace=namespace,
-    )
-    evidence_by_path = {
-        str(item.get("relative_path") or ""): item
-        for item in evidence
-    }
-    results: list[dict] = []
-    for document in documents:
-        metadata = getattr(document, "metadata", {}) or {}
-        relative_path = str(
-            metadata.get("relative_path") or metadata.get("source") or ""
-        ).replace("\\", "/").strip("/")
-        item = evidence_by_path.get(relative_path)
-        if item is None:
-            continue
-        result = dict(item)
-        result.update(
-            {
-                "content": str(getattr(document, "page_content", "") or ""),
-                "retrieval_score": metadata.get("retrieval_score"),
-            }
-        )
-        results.append(result)
-
-    cited_paths = [str(item["relative_path"]) for item in evidence]
-    contract = validate_answer(
-        "retrieval_context" if evidence else "",
-        evidence,
-        cited_paths=cited_paths,
-        production_mode=bool(production_mode),
-        retrieval_namespace=namespace,
-    )
-    limitations = list(contract.get("limitations") or [])
-    if any(item.get("content_truncated") for item in evidence):
-        limitations.append("One or more results are previews; page the note before making a completeness claim.")
-    return json.dumps(
-        {
-            "status": contract["status"],
-            "keyword": keyword,
-            "retrieval_namespace": namespace,
-            "production_mode": bool(production_mode),
-            "results": results,
-            "evidence": evidence,
-            "contract": contract,
-            "limitations": sorted(set(limitations)),
-        },
-        ensure_ascii=False,
-    )
+    except Exception as exc:
+        return json.dumps({"status": "ERROR", "error": str(exc)}, ensure_ascii=False)
 
 
 def _find_file_by_name(name: str, all_files: list[Path]) -> Path | None:
@@ -740,142 +766,145 @@ def search_graph_context(entity_name: str) -> str:
     Returns:
         str: เนื้อหาของ Entity หลัก พร้อมกับเนื้อหาแบบตัดทอนของไฟล์ทั้งหมดที่เชื่อมโยงอยู่ (หรือแจ้งเตือนหากไม่พบไฟล์)
     """
-    # The module-level path is intentionally kept compatible with legacy
-    # callers/tests and may be relative (for example ``memories``).  Normalize
-    # once at the GraphRAG boundary so every catalog/path operation uses the
-    # same absolute Vault root on Windows and POSIX.
-    vault_root = VAULT_PATH.resolve()
-    all_files = [path.resolve() for path in _graph_eligible_files(_searchable_files())]
-    if not all_files:
-        return "ยังไม่มีไฟล์ความจำใดใน Vault"
-
-    # Step 1-2: หาและอ่านไฟล์หลัก
-    main_file = _find_file_by_name(entity_name, all_files)
-    if main_file is None:
-        return f"ไม่พบไฟล์สำหรับ entity '{entity_name}' ใน Vault"
-
-    eligible = {path.resolve() for path in all_files}
-    main_content = main_file.read_text(encoding="utf-8")
-    output = f"--- Main Entity: {main_file.stem} ---\n{main_content}\n"
-
-    def _context(path: Path) -> str:
-        content = path.read_text(encoding="utf-8")
-        if len(content) > _LINKED_CONTENT_LIMIT:
-            return content[:_LINKED_CONTENT_LIMIT] + "\n...[ตัดทอน]"
-        return content
-
-    def _linked_targets(path: Path, content: str) -> list[tuple[str, Path | None, str]]:
-        """Resolve portable Markdown edges and legacy wikilinks from a note."""
-        raw_links: list[tuple[str, str]] = [
-            (link.destination, "markdown")
-            for link in iter_internal_markdown_links(content)
-        ]
-        raw_links.extend(
-            (raw.split("|", 1)[0].strip(), "wikilink")
-            for raw in re.findall(r"\[\[(.*?)\]\]", content)
-        )
-        result: list[tuple[str, Path | None, str]] = []
-        seen: set[tuple[str, str]] = set()
-        for target, link_type in raw_links:
-            key = (target, link_type)
-            if not target or key in seen:
-                continue
-            seen.add(key)
-            resolution = resolve_vault_target_detailed(
-                vault_root,
-                target,
-                source=path,
-            )
-            target_path = resolution.target if resolution.status == "resolved" else None
-            if target_path is not None and target_path.resolve() not in eligible:
-                # Excluded/restricted notes are not GraphRAG evidence.
-                target_path = None
-            result.append((target, target_path, link_type))
-        return result
-
-    outgoing: list[tuple[str, Path | None, str]] = []
-    backlinks: list[tuple[str, Path]] = []
-    used_catalog_graph = False
     try:
-        from tools.archivist.catalog_adapter import SqliteNoteCatalogAdapter
-        from tools.archivist.catalog_runtime import resolve_catalog_path
+        # The module-level path is intentionally kept compatible with legacy
+        # callers/tests and may be relative (for example ``memories``).  Normalize
+        # once at the GraphRAG boundary so every catalog/path operation uses the
+        # same absolute Vault root on Windows and POSIX.
+        vault_root = VAULT_PATH.resolve()
+        all_files = [path.resolve() for path in _graph_eligible_files(_searchable_files())]
+        if not all_files:
+            return "ยังไม่มีไฟล์ความจำใดใน Vault"
 
-        catalog_path = resolve_catalog_path(vault_root, require_exists=True)
-        catalog = SqliteNoteCatalogAdapter(
-            db_path=catalog_path,
-            vault_root=vault_root,
-            read_only=True,
-        )
-        main_entry = catalog.get_by_path(main_file.relative_to(vault_root).as_posix())
-        if main_entry is not None:
-            catalog_outgoing = catalog.iter_link_edges(note_id=main_entry.note_id, direction="outgoing")
-            catalog_incoming = catalog.iter_link_edges(note_id=main_entry.note_id, direction="incoming")
-            if catalog_outgoing or catalog_incoming:
-                used_catalog_graph = True
-                for edge in catalog_outgoing:
-                    target = vault_root / str(edge["target_relative_path"])
-                    target_entry = catalog.get_by_path(str(edge["target_relative_path"]))
-                    if (
-                        target.resolve() in eligible
-                        and target_entry is not None
-                        and str(edge.get("target_content_sha256") or "") == str(target_entry.content_sha256)
-                    ):
-                        outgoing.append((str(edge["raw_target"]), target, "markdown"))
-                for edge in catalog_incoming:
-                    source = vault_root / str(edge["source_relative_path"])
-                    source_entry = catalog.get_by_path(str(edge["source_relative_path"]))
-                    if (
-                        source.resolve() in eligible
-                        and source_entry is not None
-                        and str(edge.get("source_content_sha256") or "") == str(source_entry.content_sha256)
-                    ):
-                        backlinks.append((source.stem, source))
-    except Exception:
-        # A legacy generation may not yet contain note_links.  The filesystem
-        # fallback below is read-only and uses the exact same resolver.
+        # Step 1-2: หาและอ่านไฟล์หลัก
+        main_file = _find_file_by_name(entity_name, all_files)
+        if main_file is None:
+            return f"ไม่พบไฟล์สำหรับ entity '{entity_name}' ใน Vault"
+
+        eligible = {path.resolve() for path in all_files}
+        main_content = main_file.read_text(encoding="utf-8")
+        output = f"--- Main Entity: {main_file.stem} ---\n{main_content}\n"
+
+        def _context(path: Path) -> str:
+            content = path.read_text(encoding="utf-8")
+            if len(content) > _LINKED_CONTENT_LIMIT:
+                return content[:_LINKED_CONTENT_LIMIT] + "\n...[ตัดทอน]"
+            return content
+
+        def _linked_targets(path: Path, content: str) -> list[tuple[str, Path | None, str]]:
+            """Resolve portable Markdown edges and legacy wikilinks from a note."""
+            raw_links: list[tuple[str, str]] = [
+                (link.destination, "markdown")
+                for link in iter_internal_markdown_links(content)
+            ]
+            raw_links.extend(
+                (raw.split("|", 1)[0].strip(), "wikilink")
+                for raw in re.findall(r"\[\[(.*?)\]\]", content)
+            )
+            result: list[tuple[str, Path | None, str]] = []
+            seen: set[tuple[str, str]] = set()
+            for target, link_type in raw_links:
+                key = (target, link_type)
+                if not target or key in seen:
+                    continue
+                seen.add(key)
+                resolution = resolve_vault_target_detailed(
+                    vault_root,
+                    target,
+                    source=path,
+                )
+                target_path = resolution.target if resolution.status == "resolved" else None
+                if target_path is not None and target_path.resolve() not in eligible:
+                    # Excluded/restricted notes are not GraphRAG evidence.
+                    target_path = None
+                result.append((target, target_path, link_type))
+            return result
+
+        outgoing: list[tuple[str, Path | None, str]] = []
+        backlinks: list[tuple[str, Path]] = []
         used_catalog_graph = False
+        try:
+            from tools.archivist.catalog_adapter import SqliteNoteCatalogAdapter
+            from tools.archivist.catalog_runtime import resolve_catalog_path
 
-    if not used_catalog_graph:
-        outgoing = _linked_targets(main_file, main_content)
-        for candidate in all_files:
-            if candidate.resolve() == main_file.resolve():
-                continue
-            try:
-                candidate_content = candidate.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            for _, resolved, _ in _linked_targets(candidate, candidate_content):
-                if resolved is not None and resolved.resolve() == main_file.resolve():
-                    backlinks.append((candidate.stem, candidate))
-                    break
+            catalog_path = resolve_catalog_path(vault_root, require_exists=True)
+            catalog = SqliteNoteCatalogAdapter(
+                db_path=catalog_path,
+                vault_root=vault_root,
+                read_only=True,
+            )
+            main_entry = catalog.get_by_path(main_file.relative_to(vault_root).as_posix())
+            if main_entry is not None:
+                catalog_outgoing = catalog.iter_link_edges(note_id=main_entry.note_id, direction="outgoing")
+                catalog_incoming = catalog.iter_link_edges(note_id=main_entry.note_id, direction="incoming")
+                if catalog_outgoing or catalog_incoming:
+                    used_catalog_graph = True
+                    for edge in catalog_outgoing:
+                        target = vault_root / str(edge["target_relative_path"])
+                        target_entry = catalog.get_by_path(str(edge["target_relative_path"]))
+                        if (
+                            target.resolve() in eligible
+                            and target_entry is not None
+                            and str(edge.get("target_content_sha256") or "") == str(target_entry.content_sha256)
+                        ):
+                            outgoing.append((str(edge["raw_target"]), target, "markdown"))
+                    for edge in catalog_incoming:
+                        source = vault_root / str(edge["source_relative_path"])
+                        source_entry = catalog.get_by_path(str(edge["source_relative_path"]))
+                        if (
+                            source.resolve() in eligible
+                            and source_entry is not None
+                            and str(edge.get("source_content_sha256") or "") == str(source_entry.content_sha256)
+                        ):
+                            backlinks.append((source.stem, source))
+        except Exception:
+            # A legacy generation may not yet contain note_links.  The filesystem
+            # fallback below is read-only and uses the exact same resolver.
+            used_catalog_graph = False
 
-    if outgoing or backlinks:
-        output += "\n--- Linked Connections (portable Markdown + legacy adapter) ---\n"
-        seen_paths: set[Path] = set()
-        for target, linked_file, link_type in outgoing:
-            if linked_file is not None:
+        if not used_catalog_graph:
+            outgoing = _linked_targets(main_file, main_content)
+            for candidate in all_files:
+                if candidate.resolve() == main_file.resolve():
+                    continue
+                try:
+                    candidate_content = candidate.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                for _, resolved, _ in _linked_targets(candidate, candidate_content):
+                    if resolved is not None and resolved.resolve() == main_file.resolve():
+                        backlinks.append((candidate.stem, candidate))
+                        break
+
+        if outgoing or backlinks:
+            output += "\n--- Linked Connections (portable Markdown + legacy adapter) ---\n"
+            seen_paths: set[Path] = set()
+            for target, linked_file, link_type in outgoing:
+                if linked_file is not None:
+                    linked_file = linked_file.resolve()
+                    if linked_file in seen_paths:
+                        continue
+                    seen_paths.add(linked_file)
+                    output += (
+                        f"\n- outgoing [{target}] ({link_type}) -> "
+                        f"{linked_file.relative_to(vault_root).as_posix()}:\n"
+                        f"{_context(linked_file)}\n"
+                    )
+                else:
+                    output += f"\n- outgoing [{target}]: (ไม่พบไฟล์ใน Vault; excluded from searchable GraphRAG)\n"
+            for title, linked_file in backlinks:
                 linked_file = linked_file.resolve()
                 if linked_file in seen_paths:
                     continue
                 seen_paths.add(linked_file)
                 output += (
-                    f"\n- outgoing [{target}] ({link_type}) -> "
+                    f"\n- incoming [{title}] <- "
                     f"{linked_file.relative_to(vault_root).as_posix()}:\n"
                     f"{_context(linked_file)}\n"
                 )
-            else:
-                output += f"\n- outgoing [{target}]: (ไม่พบไฟล์ใน Vault; excluded from searchable GraphRAG)\n"
-        for title, linked_file in backlinks:
-            linked_file = linked_file.resolve()
-            if linked_file in seen_paths:
-                continue
-            seen_paths.add(linked_file)
-            output += (
-                f"\n- incoming [{title}] <- "
-                f"{linked_file.relative_to(vault_root).as_posix()}:\n"
-                f"{_context(linked_file)}\n"
-            )
 
-    return output
+        return output
+    except Exception as exc:
+        return f"Error: {exc}"
 
 

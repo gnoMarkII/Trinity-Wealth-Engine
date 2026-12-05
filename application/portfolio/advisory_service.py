@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Literal, Optional
+import threading
+from typing import Any, Dict, Literal, Optional
 
 from application.portfolio.advisory_ports import (
     AdvisorySynthesizerPort,
     AdvisoryVaultPort,
     EquitySidecarReaderPort,
     MacroContextReaderPort,
+    PortfolioActionEnginePort,
     PortfolioStateReaderPort,
 )
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
@@ -23,11 +25,6 @@ from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_paylo
 from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
 from schemas.micro_quant_schemas import DeterministicScorecard, QuantSignals
 from schemas.portfolio_policy_schemas import PortfolioPolicy
-from tools.market.portfolio_action_engine import (
-    PortfolioActionVerdict,
-    build_action_portfolio_state,
-    compute_portfolio_action,
-)
 from schemas.portfolio_advisory_schemas import (
     AdvisorySidecarRecord,
     DataAnomalyWarningDTO,
@@ -229,6 +226,7 @@ class PortfolioAdvisoryService:
         vault_port: AdvisoryVaultPort,
         synthesizer_port: AdvisorySynthesizerPort,
         look_through_service: Optional[Any] = None,
+        action_engine: Optional[PortfolioActionEnginePort] = None,
     ) -> None:
         self._portfolio_reader = portfolio_reader
         self._macro_reader = macro_reader
@@ -236,6 +234,17 @@ class PortfolioAdvisoryService:
         self._vault_port = vault_port
         self._synthesizer_port = synthesizer_port
         self._look_through_service = look_through_service
+        self._action_engine = action_engine
+        self._synth_locks_guard = threading.Lock()
+        self._synth_locks: Dict[str, threading.Lock] = {}
+
+    def _get_synth_lock(self, portfolio_id: str) -> threading.Lock:
+        with self._synth_locks_guard:
+            lock = self._synth_locks.get(portfolio_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._synth_locks[portfolio_id] = lock
+            return lock
 
     def get_advisory_quant_report(
         self,
@@ -298,6 +307,14 @@ class PortfolioAdvisoryService:
         portfolio_id: str = "default",
     ) -> PortfolioAdvisoryNarrativeDTO:
         """Executes Tier 2 AI Strategic Playbook Synthesis and persists to Vault."""
+        with self._get_synth_lock(portfolio_id):
+            return self._synthesize_playbook_locked(force_refresh=force_refresh, portfolio_id=portfolio_id)
+
+    def _synthesize_playbook_locked(
+        self,
+        force_refresh: bool = False,
+        portfolio_id: str = "default",
+    ) -> PortfolioAdvisoryNarrativeDTO:
         report = self.get_advisory_quant_report(refresh_prices=False, portfolio_id=portfolio_id)
 
         # Cache hit check
@@ -358,15 +375,17 @@ class PortfolioAdvisoryService:
         current_price: Optional[float] = None,
         portfolio_id: str = "default",
         refresh_prices: bool = False,
-    ) -> PortfolioActionVerdict:
+    ) -> Any:
         """Evaluates multi-constraint single-holding sizing policy against live portfolio state."""
+        if self._action_engine is None:
+            raise RuntimeError("PortfolioActionEnginePort is not configured on PortfolioAdvisoryService")
         san_ticker = ticker.strip().upper()
         resolved_market: Literal["TH", "US"] = market or (
             "TH" if quant_signals.market == "TH" or san_ticker.endswith(".BK") else "US"
         )
         local_currency = "THB" if resolved_market == "TH" else "USD"
         if policy is None:
-            return compute_portfolio_action(
+            return self._action_engine.compute_portfolio_action(
                 ticker=san_ticker,
                 market=resolved_market,
                 scorecard=scorecard,
@@ -406,7 +425,7 @@ class PortfolioAdvisoryService:
         if effective_price is None and quant_signals.raw_analysis_price and quant_signals.raw_analysis_price > 0:
             effective_price = float(quant_signals.raw_analysis_price)
 
-        action_state, missing_fx_reason = build_action_portfolio_state(
+        action_state, missing_fx_reason = self._action_engine.build_action_portfolio_state(
             portfolio_state,
             market=resolved_market,
             target_ticker=san_ticker,
@@ -414,7 +433,7 @@ class PortfolioAdvisoryService:
             sector_map=sector_map,
         )
         if missing_fx_reason is not None or action_state is None:
-            return PortfolioActionVerdict(
+            return self._action_engine.make_unavailable_verdict(
                 ticker=san_ticker,
                 portfolio_id=policy.portfolio_id,
                 action="RESTRICTED_MISSING_FX",
@@ -424,7 +443,7 @@ class PortfolioAdvisoryService:
                 status="unavailable",
             )
 
-        return compute_portfolio_action(
+        return self._action_engine.compute_portfolio_action(
             ticker=san_ticker,
             market=resolved_market,
             scorecard=scorecard,

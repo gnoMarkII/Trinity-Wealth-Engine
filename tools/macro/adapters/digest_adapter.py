@@ -21,13 +21,15 @@ from core.news_digest.engine import (
     match_tickers_and_portfolio,
 )
 from core.news_digest.models import (
+    PortfolioHoldingContext,
+    PreLLMNewsCandidate,
+    PreLLMYouTubeCandidate,
+)
+from schemas.news_digest_schemas import (
     OneShotDailyLLMOutput,
     OneShotDigestItemLLM,
     OneShotWeeklyLLMOutput,
     OneShotYouTubeHighlightLLM,
-    PortfolioHoldingContext,
-    PreLLMNewsCandidate,
-    PreLLMYouTubeCandidate,
     WeeklyPortfolioMatrixRowLLM,
 )
 from tools.knowledge.search_youtube_insights import extract_first_bullet_of_key_takeaways

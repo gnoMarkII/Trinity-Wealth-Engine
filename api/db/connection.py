@@ -939,13 +939,18 @@ def get_connection(
         os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
     try:
-        conn.execute("PRAGMA busy_timeout=30000")
-        conn.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.OperationalError:
-        pass
-    conn.row_factory = sqlite3.Row
-    with _INIT_LOCK:
-        if path not in _INITIALIZED_DB_PATHS:
-            (schema_initializer or init_schema)(conn)
-            _INITIALIZED_DB_PATHS.add(path)
+        try:
+            conn.execute("PRAGMA busy_timeout=30000")
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+        except sqlite3.OperationalError:
+            pass
+        conn.row_factory = sqlite3.Row
+        with _INIT_LOCK:
+            if path not in _INITIALIZED_DB_PATHS:
+                (schema_initializer or init_schema)(conn)
+                _INITIALIZED_DB_PATHS.add(path)
+    except Exception:
+        conn.close()
+        raise
     return conn

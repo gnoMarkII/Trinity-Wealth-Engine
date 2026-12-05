@@ -1,7 +1,7 @@
 """Inbound HTTP adapter for Equity Event Study & Historical Scenario Analysis."""
 import logging
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from api.dependencies import get_event_study_service
 from api.schemas.event_study import (
@@ -41,7 +41,7 @@ def execute_event_study(
     try:
         clean_ticker = validate_ticker(ticker)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     try:
         report = service.run_event_study(
@@ -53,7 +53,10 @@ def execute_event_study(
         )
     except Exception as exc:
         log.exception("Event study execution failed for %s: %s", clean_ticker, exc)
-        raise HTTPException(status_code=500, detail=f"Failed to execute event study: {exc}") from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to execute event study due to an internal error.",
+        ) from exc
 
     # Map domain models to DTOs
     events_dto: List[EventInstanceDTO] = []

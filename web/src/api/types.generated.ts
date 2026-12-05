@@ -1018,6 +1018,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/macro/thailand/hard-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Thailand macroeconomic hard data status & verified values */
+        get: operations["get_thai_hard_data_api_macro_thailand_hard_data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/macro/thailand/hard-data/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync keyless official Thailand hard data (BIS CPI, Policy Rate, MOF Debt, ThaiBMA) */
+        post: operations["sync_thai_hard_data_keyless_api_macro_thailand_hard_data_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/macro/thailand/hard-data/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a verified official Thailand release (NESDC GDP / MOC Core CPI / CSV) */
+        post: operations["record_thai_hard_data_release_api_macro_thailand_hard_data_record_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/advisory": {
         parameters: {
             query?: never;
@@ -1298,10 +1349,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Dime Pdf Endpoint */
-        get: operations["get_dime_pdf_endpoint_api_portfolio_dime_pdf_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /** Get Dime Pdf Endpoint */
+        post: operations["get_dime_pdf_endpoint_api_portfolio_dime_pdf_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1315,10 +1366,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Dime Pdf Text Endpoint */
-        get: operations["get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /** Get Dime Pdf Text Endpoint */
+        post: operations["get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1434,10 +1485,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Wealthx Pdf Endpoint */
-        get: operations["get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /** Get Wealthx Pdf Endpoint */
+        post: operations["get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1451,10 +1502,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Wealthx Pdf Text Endpoint */
-        get: operations["get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /** Get Wealthx Pdf Text Endpoint */
+        post: operations["get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3663,6 +3714,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/manager/sandbox/skills/{skill_name}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pin Skill
+         * @description Pin or unpin an active sandbox skill so it is exempt from staleness archival.
+         */
+        post: operations["pin_skill_api_manager_sandbox_skills__skill_name__pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/sandbox/skills/{skill_name}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Skill
+         * @description Restore an archived sandbox skill back to active status.
+         */
+        post: operations["restore_skill_api_manager_sandbox_skills__skill_name__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/manager/pm-review/today": {
         parameters: {
             query?: never;
@@ -5069,6 +5160,20 @@ export interface components {
             stale_reason?: string | null;
             /** Limitations */
             limitations?: string[];
+        };
+        /** AuditLogEntryDTO */
+        AuditLogEntryDTO: {
+            /** Ts */
+            ts: string;
+            /** Event */
+            event: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
         };
         /** AverageTrajectoryPointDTO */
         AverageTrajectoryPointDTO: {
@@ -6492,12 +6597,35 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** DimePdfRequestDTO */
+        DimePdfRequestDTO: {
+            /** Message Id */
+            message_id: string;
+            /** Attachment Id */
+            attachment_id: string;
+            /** Password */
+            password?: string | null;
+            /**
+             * Decrypt
+             * @default true
+             */
+            decrypt: boolean;
+        };
         /** DimePdfTextPageDTO */
         DimePdfTextPageDTO: {
             /** Page Number */
             page_number: number;
             /** Text */
             text: string;
+        };
+        /** DimePdfTextRequestDTO */
+        DimePdfTextRequestDTO: {
+            /** Message Id */
+            message_id: string;
+            /** Attachment Id */
+            attachment_id: string;
+            /** Password */
+            password?: string | null;
         };
         /** DimePdfTextResponseDTO */
         DimePdfTextResponseDTO: {
@@ -9741,6 +9869,25 @@ export interface components {
             /** Stale Reason */
             stale_reason?: string | null;
         };
+        /** MemoryFilePreviewDTO */
+        MemoryFilePreviewDTO: {
+            /** Filename */
+            filename: string;
+            /** Char Count */
+            char_count: number;
+            /** Char Limit */
+            char_limit: number;
+            /**
+             * Updated At
+             * @default
+             */
+            updated_at: string;
+            /**
+             * Preview
+             * @default
+             */
+            preview: string;
+        };
         /** MetalsCotResponse */
         MetalsCotResponse: {
             /** Commodity */
@@ -10057,6 +10204,8 @@ export interface components {
             notebook_id?: string | null;
             /** Error */
             error?: string | null;
+            /** Recovery Status */
+            recovery_status?: string | null;
         };
         /** OHLCVCandleDTO */
         OHLCVCandleDTO: {
@@ -10604,6 +10753,15 @@ export interface components {
             status: "aligned" | "caution" | "conflict" | "not_set";
             /** Detail */
             detail: string;
+        };
+        /** PinSkillRequest */
+        PinSkillRequest: {
+            /**
+             * Pinned
+             * @description Whether to pin (True) or unpin (False) the skill
+             * @default true
+             */
+            pinned: boolean;
         };
         /** PivotLevelsDTO */
         PivotLevelsDTO: {
@@ -12400,6 +12558,12 @@ export interface components {
             scratch_files_count: number;
             /** Last Audit Entry */
             last_audit_entry?: string | null;
+            /** Memory Previews */
+            memory_previews?: components["schemas"]["MemoryFilePreviewDTO"][];
+            /** Archived Skills */
+            archived_skills?: components["schemas"]["SkillManifestDTO"][];
+            /** Recent Audit Entries */
+            recent_audit_entries?: components["schemas"]["AuditLogEntryDTO"][];
         };
         /** SaveToVaultRequest */
         SaveToVaultRequest: {
@@ -12859,6 +13023,43 @@ export interface components {
              * @default
              */
             created_at: string;
+            /**
+             * Use Count
+             * @default 0
+             */
+            use_count: number;
+            /**
+             * View Count
+             * @default 0
+             */
+            view_count: number;
+            /**
+             * Patch Count
+             * @default 0
+             */
+            patch_count: number;
+            /**
+             * Last Activity At
+             * @default
+             */
+            last_activity_at: string;
+            /**
+             * State
+             * @default active
+             */
+            state: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Scripts */
+            scripts?: string[];
+            /**
+             * Content Preview
+             * @default
+             */
+            content_preview: string;
         };
         /** SourceOverrideAck */
         SourceOverrideAck: {
@@ -13292,6 +13493,110 @@ export interface components {
             is_stale: boolean;
             /** Stale Reason */
             stale_reason?: string | null;
+        };
+        /** ThaiHardDataRecordDTO */
+        ThaiHardDataRecordDTO: {
+            /** Series Id */
+            series_id: string;
+            /** Indicator Name */
+            indicator_name: string;
+            /** Thai Label */
+            thai_label: string;
+            /** Source Authority */
+            source_authority: string;
+            /** Frequency */
+            frequency: string;
+            /** Unit */
+            unit: string;
+            /** Value */
+            value?: number | null;
+            /** Prev */
+            prev?: number | null;
+            /** Ma */
+            ma?: number | null;
+            /** Period */
+            period?: string | null;
+            /** Observed At */
+            observed_at?: string | null;
+            /** Published At */
+            published_at?: string | null;
+            /**
+             * Is Verified
+             * @default false
+             */
+            is_verified: boolean;
+            /**
+             * Status
+             * @default missing
+             */
+            status: string;
+            /** Age Days */
+            age_days?: number | null;
+            /**
+             * Cutoff Days
+             * @default 90
+             */
+            cutoff_days: number;
+            /**
+             * Sync Mode
+             * @default manual_official
+             */
+            sync_mode: string;
+            /**
+             * Editable
+             * @default false
+             */
+            editable: boolean;
+            /**
+             * Gap Reason
+             * @default
+             */
+            gap_reason: string;
+        };
+        /** ThaiHardDataRecordRequestDTO */
+        ThaiHardDataRecordRequestDTO: {
+            /** Series Id */
+            series_id: string;
+            /** Value */
+            value?: number | null;
+            /** Prev */
+            prev?: number | null;
+            /** Period */
+            period?: string | null;
+            /** Observed At */
+            observed_at?: string | null;
+            /** Published At */
+            published_at?: string | null;
+            /** Source Authority */
+            source_authority?: string | null;
+            /** Csv Text */
+            csv_text?: string | null;
+        };
+        /** ThaiHardDataSnapshotDTO */
+        ThaiHardDataSnapshotDTO: {
+            /** As Of Date */
+            as_of_date: string;
+            /** Last Refreshed At */
+            last_refreshed_at?: string | null;
+            /** Records */
+            records?: components["schemas"]["ThaiHardDataRecordDTO"][];
+            /**
+             * Verified Count
+             * @default 0
+             */
+            verified_count: number;
+            /**
+             * Total Count
+             * @default 0
+             */
+            total_count: number;
+            /** Data Gaps */
+            data_gaps?: string[];
+            /**
+             * Is Hard Data Complete
+             * @default false
+             */
+            is_hard_data_complete: boolean;
         };
         /** ThaiPublicDebtComponentSchema */
         ThaiPublicDebtComponentSchema: {
@@ -14289,12 +14594,35 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** WealthXPdfRequestDTO */
+        WealthXPdfRequestDTO: {
+            /** Message Id */
+            message_id: string;
+            /** Attachment Id */
+            attachment_id: string;
+            /** Password */
+            password?: string | null;
+            /**
+             * Decrypt
+             * @default true
+             */
+            decrypt: boolean;
+        };
         /** WealthXPdfTextPageDTO */
         WealthXPdfTextPageDTO: {
             /** Page Number */
             page_number: number;
             /** Text */
             text: string;
+        };
+        /** WealthXPdfTextRequestDTO */
+        WealthXPdfTextRequestDTO: {
+            /** Message Id */
+            message_id: string;
+            /** Attachment Id */
+            attachment_id: string;
+            /** Password */
+            password?: string | null;
         };
         /** WealthXPdfTextResponseDTO */
         WealthXPdfTextResponseDTO: {
@@ -16445,6 +16773,79 @@ export interface operations {
             };
         };
     };
+    get_thai_hard_data_api_macro_thailand_hard_data_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThaiHardDataSnapshotDTO"];
+                };
+            };
+        };
+    };
+    sync_thai_hard_data_keyless_api_macro_thailand_hard_data_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThaiHardDataSnapshotDTO"];
+                };
+            };
+        };
+    };
+    record_thai_hard_data_release_api_macro_thailand_hard_data_record_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThaiHardDataRecordRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThaiHardDataSnapshotDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_portfolio_advisory_endpoint_api_portfolio_advisory_get: {
         parameters: {
             query?: {
@@ -16939,19 +17340,18 @@ export interface operations {
             };
         };
     };
-    get_dime_pdf_endpoint_api_portfolio_dime_pdf_get: {
+    get_dime_pdf_endpoint_api_portfolio_dime_pdf_post: {
         parameters: {
-            query: {
-                message_id: string;
-                attachment_id: string;
-                password?: string | null;
-                decrypt?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DimePdfRequestDTO"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -16973,18 +17373,18 @@ export interface operations {
             };
         };
     };
-    get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_get: {
+    get_dime_pdf_text_endpoint_api_portfolio_dime_pdf_text_post: {
         parameters: {
-            query: {
-                message_id: string;
-                attachment_id: string;
-                password?: string | null;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DimePdfTextRequestDTO"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -17203,19 +17603,18 @@ export interface operations {
             };
         };
     };
-    get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_get: {
+    get_wealthx_pdf_endpoint_api_portfolio_wealthx_pdf_post: {
         parameters: {
-            query: {
-                message_id: string;
-                attachment_id: string;
-                password?: string | null;
-                decrypt?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WealthXPdfRequestDTO"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -17237,18 +17636,18 @@ export interface operations {
             };
         };
     };
-    get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_get: {
+    get_wealthx_pdf_text_endpoint_api_portfolio_wealthx_pdf_text_post: {
         parameters: {
-            query: {
-                message_id: string;
-                attachment_id: string;
-                password?: string | null;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WealthXPdfTextRequestDTO"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -17643,7 +18042,7 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17760,7 +18159,7 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18055,7 +18454,7 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21101,6 +21500,76 @@ export interface operations {
             };
         };
     };
+    pin_skill_api_manager_sandbox_skills__skill_name__pin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PinSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_skill_api_manager_sandbox_skills__skill_name__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_today_morning_packet_api_manager_pm_review_today_get: {
         parameters: {
             query?: {
@@ -22062,7 +22531,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

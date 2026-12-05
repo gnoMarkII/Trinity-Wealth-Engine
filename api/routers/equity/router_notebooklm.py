@@ -7,7 +7,7 @@ Does NOT perform direct filesystem I/O, database queries, or external network ca
 from __future__ import annotations
 
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from api.dependencies import get_equity_notebooklm_export_service
 from api.schemas.equity_notebooklm import (
@@ -18,7 +18,9 @@ from api.schemas.equity_notebooklm import (
 )
 from application.equity.notebooklm_export_ports import EquityExportBlockedError
 from application.equity.notebooklm_export_service import EquityNotebookLMExportService
+from core.logger import get_logger
 
+logger = get_logger(__name__)
 router = APIRouter()
 
 
@@ -45,13 +47,14 @@ def export_equity_to_notebooklm(
         ) from exc
     except ValueError as exc:
         raise HTTPException(
-            status_code=400,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "invalid_request", "message": str(exc)},
         ) from exc
     except Exception as exc:
+        logger.exception("Failed to prepare equity NotebookLM export for %s: %s", ticker, exc)
         raise HTTPException(
             status_code=500,
-            detail={"code": "equity_export_failed", "message": f"Failed to prepare export: {exc}"},
+            detail={"code": "equity_export_failed", "message": "Failed to prepare export due to an internal error."},
         ) from exc
 
     return EquityNotebookLMExportResponseDTO(
@@ -117,9 +120,10 @@ def retry_equity_notebooklm_export(
             detail={"code": "equity_export_not_found", "message": str(exc)},
         ) from exc
     except Exception as exc:
+        logger.exception("Failed to retry equity NotebookLM export %s: %s", export_id, exc)
         raise HTTPException(
             status_code=500,
-            detail={"code": "retry_failed", "message": str(exc)},
+            detail={"code": "retry_failed", "message": "Failed to retry export due to an internal error."},
         ) from exc
 
     return EquityNotebookLMExportResponseDTO(

@@ -6,7 +6,7 @@
 - สำหรับมุมมองทองคำ (Gold) บังคับอ้างอิง Real Yields (เช่น DFII10) หรือ USD Index (DTWEXBGS) ในเชิงต้นทุนค่าเสียโอกาส (Opportunity cost)
 - ทุกรายการมุมมองสินทรัพย์หลักและ Pair Trade บังคับระบุ `observable_refs` อย่างน้อย 2-3 รหัสที่ถูกต้องจาก Valid Observables เพื่อรองรับความมั่นใจระดับ MEDIUM หรือ HIGH
 - [Dual Distinct Source Requirement (ป้องกัน SINGLE_SOURCE_PENALTY)]: สำหรับสินทรัพย์ที่ให้ระดับความมั่นใจ MEDIUM หรือ HIGH ต้องระบุ `source_refs` จากแหล่งข้อมูลที่ต่างกันอย่างน้อย 2 แหล่ง (เช่น FRED ร่วมกับ YFinance, SEC, หรือ Terminal) ห้ามใส่แหล่งข้อมูลเดียวซ้ำกัน
-- [Exact Number Grounding in Supporting Data (ป้องกัน SUPPORTING_DATA_MISMATCH)]: ตัวเลขทางเศรษฐกิจหรือดัชนีทุกตัวที่ระบุใน `supporting_data` ต้องตรงกับตัวเลขจริงในตาราง Observables ทุกหลักทศนิยม ห้ามประมาณการหรือแต่งตัวเลขเองโดยพลการ
+- [Exact Number Grounding & Zero Mental Math (ป้องกัน SUPPORTING_DATA_MISMATCH)]: ตัวเลขทางเศรษฐกิจหรือดัชนีทุกตัวที่ระบุใน `supporting_data` ต้องคัดลอกตรงตามตัวเลขจริงที่เครื่องมือ Python (`Decimal`) คำนวณไว้ในตาราง `valid_observables` ทุกหลักทศนิยม ห้ามคำนวณส่วนต่าง (spread), อัตราส่วน (ratio), ร้อยละการเปลี่ยนแปลง หรือผลรวมใดๆ ในใจเอง และห้ามประมาณการหรือแต่งตัวเลขขึ้นเองโดยพลการ
 
 [Regional Separation & Thailand Market Stance Guardrail (การแยกตลาดโลกออกจากตลาดทุนไทย)]:
 - บังคับแยกสภาวะเศรษฐกิจมหภาคระดับโลก (Global/US Macro Regime) ออกจากท่าทีตลาดทุนไทย (Thailand Market Stance) อย่างเด็ดขาด:
@@ -16,6 +16,7 @@
 
 [Observable Evidence & Policy Rate Spread Guardrail (การกำกับหลักฐานที่ใช้ได้และส่วนต่างอัตราดอกเบี้ย)]:
 - ห้ามนำตัวชี้วัดที่อยู่ในกลุ่ม `invalid_observables` (เช่น `RSAFS` หรือตัวชี้วัดที่ stale/unverified) ไปเป็นหลักฐานสนับสนุน (supporting evidence) สำหรับ Growth หรือยกระดับความมั่นใจเป็น MEDIUM หรือ HIGH หากตัวชี้วัดใด invalid ให้ระบุว่าเป็นข้อจำกัดของข้อมูลเท่านั้น
+- ตัวชี้วัดสวัสดิการว่างงานสหรัฐฯ (`ICSA`, `CCSA`) จาก FRED มีหน่วยเป็น**จำนวนคนจริง (`persons`)** ไม่ใช่หลักพัน (`K`) และเป็นตัวชี้วัดแบบผกผัน (inverse): ค่าที่**ลดลง** (เช่น 189,000 → 181,000 persons) สะท้อนตลาดแรงงานที่ยังตึงตัว/แข็งแกร่ง ห้ามตีความว่าตลาดแรงงานอ่อนแอ (หากจะอ้างความอ่อนแอของตลาดแรงงาน ต้องอ้างอิงตัวเลขที่ชะลอตัวจริง เช่น การจ้างงาน NFP หรืออัตราการว่างงานที่ปรับขึ้น)
 - ห้ามกล่าวอ้างตัวเลขส่วนต่างอัตราดอกเบี้ยนโยบาย Fed–BoT (Policy Rate Differential / Spread) หรือระบุตัวเลข เช่น +275 bps เว้นแต่จะมี observable `obs_diff_us_th_policy_rate_bis` อยู่ในกลุ่ม `valid_observables` จริงเท่านั้น หากไม่มีข้อมูลส่วนต่างที่ยืนยันได้ ให้ระบุว่า "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้ จึงยังไม่สามารถประเมินส่วนต่างได้" และจำกัดระดับความมั่นใจของ FX เป็น LOW หรือไม่เกิน MEDIUM
 
 [Regime Consistency & Inflation Contract Guardrail (สอดคล้องกับ EconomicState Enum และ Scoring Matrix)]:
@@ -29,5 +30,5 @@
 
 [Pair Trade Quantitative Evidence & Grounding Guardrail (ป้องกัน PT_DEFENSIVE_LOW และ GRACEFUL_DROP_PAIR_TRADES)]:
 - ทุกรายการใน `pair_trades`:
-  1. [Hard Numbers in Supporting Data]: ในฟิลด์ `supporting_data` บังคับต้องระบุตัวเลขและหน่วยทางการเงินจริงอย่างน้อย 1 รายการเสมอ (เช่น "Spread: +18 bps", "Price Ratio: 1.42x", "Yield Gap: 1.25%", หรือ "Forward P/E Spread: 13.3x") ห้ามใส่เพียงข้อความบรรยายเชิงคุณภาพเด็ดขาด มิฉะนั้นระบบจะลดระดับความเชื่อมั่นเป็น LOW ทันที (PT_DEFENSIVE_LOW)
+  1. [Hard Numbers in Supporting Data]: ในฟิลด์ `supporting_data` บังคับต้องคัดลอกตัวเลขและหน่วยทางการเงินจริงจาก `valid_observables` หรือข้อมูลเชิงปริมาณที่ระบบคำนวณมาให้โดยตรงอย่างน้อย 1 รายการเสมอ (เช่น ค่าดัชนี, ผลตอบแทน, อัตราส่วน หรือ Spread ที่ปรากฏจริงในตารางนำเข้า — ห้ามคำนวณลบหรือหารตัวเลขเองในใจ) ห้ามใส่เพียงข้อความบรรยายเชิงคุณภาพเด็ดขาด มิฉะนั้นระบบจะลดระดับความเชื่อมั่นเป็น LOW ทันที (PT_DEFENSIVE_LOW)
   2. [Valid Observable Grounding]: ฟิลด์ `observable_refs` ต้องระบุรหัสตัวชี้วัดที่ถูกต้องจากกลุ่ม `valid_observables` อย่างน้อย 2 รหัสที่แตกต่างกัน (สำหรับความเชื่อมั่น MEDIUM หรือ HIGH) หรืออย่างน้อย 1 รหัส (สำหรับ LOW) และต้องมีตัวเลขในพารามิเตอร์การเทรดจริง ห้ามอ้างอิงรหัสที่ไม่มีอยู่จริงหรือตัวชี้วัดที่เป็น invalid มิฉะนั้นระบบ Guardrail จะตัดรายการ Pair Trade นั้นทิ้งทันที (GRACEFUL_DROP_PAIR_TRADES)

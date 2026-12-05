@@ -18,15 +18,13 @@ import {
   StarIcon,
 } from '../components/ui/AppIcons'
 
+import { normalizeTicker } from './equityTickerUtils'
+
 // For explicit mock mode
 const isMockMode = import.meta.env.VITE_EQUITY_MOCK === 'true' && import.meta.env.DEV
 
 const STAGGER_STEP_MS = 30
 const STAGGER_CAP_MS = 240
-
-export function normalizeTicker(sym: string): string {
-  return sym.trim().toUpperCase().replace(/\.(BK|TH)$/i, '')
-}
 
 export interface SidebarStockItem {
   symbol: string
@@ -59,7 +57,11 @@ export default function Equity() {
   const [modalTicker, setModalTicker] = useState<string | undefined>(undefined)
   const [modalMarket, setModalMarket] = useState<'US' | 'TH' | undefined>(undefined)
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [activeDispatchedJob, setActiveDispatchedJob] = useState<{ jobId: string; ticker: string } | null>(null)
+  const [activeDispatchedJob, setActiveDispatchedJob] = useState<{
+    jobId: string
+    cardId?: string
+    ticker: string
+  } | null>(null)
   const [toastState, setToastState] = useState<{ message: string; actionLabel?: string; onAction?: () => void } | null>(null)
 
   const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -168,11 +170,15 @@ export default function Equity() {
           return true
         } else if (job.status === 'error') {
           const failedTicker = activeDispatchedJob.ticker
+          const failedJobId = activeDispatchedJob.jobId
+          const failedCardId = activeDispatchedJob.cardId
           setActiveDispatchedJob(null)
+          const params = new URLSearchParams({ view: 'kanban', job: failedJobId, tab: 'log' })
+          if (failedCardId) params.set('card', failedCardId)
           setToastState({
             message: `การวิเคราะห์หุ้น ${failedTicker} ล้มเหลว: ${job.error_message || 'เกิดข้อผิดพลาด'}`,
             actionLabel: 'ดูสถานะใน Kanban',
-            onAction: () => navigate('/kanban'),
+            onAction: () => navigate(`/manager?${params.toString()}`),
           })
           return true
         }
@@ -849,12 +855,14 @@ export default function Equity() {
           portfolioOptions={portfolioStocks}
           watchlistOptions={watchlistStocks}
           onClose={() => setIsModalOpen(false)}
-          onDispatched={(jobId, _cardId, dispatchedTicker) => {
-            setActiveDispatchedJob({ jobId, ticker: dispatchedTicker })
+          onDispatched={(jobId, cardId, dispatchedTicker) => {
+            setActiveDispatchedJob({ jobId, cardId, ticker: dispatchedTicker })
+            const params = new URLSearchParams({ view: 'kanban', job: jobId })
+            if (cardId) params.set('card', cardId)
             setToastState({
               message: `ส่งคำขอวิเคราะห์หุ้น ${dispatchedTicker} เข้า Request Approve แล้ว — กรุณากดยอมรับใน Kanban ก่อนเริ่มรัน`,
               actionLabel: 'ดูสถานะใน Kanban',
-              onAction: () => navigate('/kanban'),
+              onAction: () => navigate(`/manager?${params.toString()}`),
             })
           }}
         />

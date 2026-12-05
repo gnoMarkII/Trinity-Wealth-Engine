@@ -308,4 +308,7 @@ def update_master_index() -> str:
     Returns:
         str: สถานะการอัปเดต Index และสถิติจำนวนไฟล์
     """
-    return _rebuild_index()
+    try:
+        return _rebuild_index()
+    except Exception as exc:
+        return f"Error: {exc}"

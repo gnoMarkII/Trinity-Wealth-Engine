@@ -1,7 +1,7 @@
 import time
 import uuid
-from decimal import Decimal
-from typing import Optional, Dict, List
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Any, Optional, Dict, List
 
 from core.logger import get_logger
 from tools.portfolio.domain.constants import _FLOAT_EPS, _MONEY_DP
@@ -49,6 +49,51 @@ class PortfolioLedgerService:
 
     def get_structured_trades_log(self, portfolio_id: str = "default", symbol: Optional[str] = None):
         return self.repo.read_trade_log(portfolio_id, symbol=symbol)
+
+    @staticmethod
+    def compute_transactions_summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Compute deterministic Decimal buy/sell/realized P&L summary from trade rows."""
+        q2 = Decimal("0.01")
+        zero = Decimal("0")
+
+        def _dec(val: Any) -> Decimal:
+            if val is None or isinstance(val, bool) or val == "":
+                return zero
+            try:
+                d = val if isinstance(val, Decimal) else Decimal(str(val))
+                return d if d.is_finite() else zero
+            except (InvalidOperation, ValueError, TypeError):
+                return zero
+
+        total_buy_count = 0
+        total_sell_count = 0
+        total_buy_thb = zero
+        total_sell_thb = zero
+        total_realized_pnl_thb = zero
+
+        for r in rows:
+            action = str(r.get("action") or r.get("Action") or "").strip().upper()
+            cost_d = _dec(r.get("cost_thb") if "cost_thb" in r else r.get("Cost_THB"))
+            raw_pnl = r.get("realized_pnl_thb") if "realized_pnl_thb" in r else r.get("Realized_PnL_THB")
+            has_pnl = raw_pnl is not None and raw_pnl != ""
+            pnl_d = _dec(raw_pnl) if has_pnl else zero
+
+            if action == "BUY":
+                total_buy_count += 1
+                total_buy_thb += cost_d
+            elif action == "SELL":
+                total_sell_count += 1
+                total_sell_thb += cost_d + pnl_d
+            if has_pnl:
+                total_realized_pnl_thb += pnl_d
+
+        return {
+            "total_buy_count": total_buy_count,
+            "total_sell_count": total_sell_count,
+            "total_buy_thb": float(total_buy_thb.quantize(q2, rounding=ROUND_HALF_UP)),
+            "total_sell_thb": float(total_sell_thb.quantize(q2, rounding=ROUND_HALF_UP)),
+            "total_realized_pnl_thb": float(total_realized_pnl_thb.quantize(q2, rounding=ROUND_HALF_UP)),
+        }
 
     def update_trade_note(self, tx_id: str, notes: str, portfolio_id: str = "default") -> Dict:
         pid = validate_portfolio_id(portfolio_id)

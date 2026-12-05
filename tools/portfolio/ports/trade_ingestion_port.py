@@ -131,3 +131,67 @@ class TradeStagingPort(ABC):
         """Pop scan provenance metadata for a given scan_id."""
         return None
 
+
+class SyncHistoryStorePort(ABC):
+    """Port for persisting broker sync history and reading fallback ledger rows."""
+
+    @abstractmethod
+    def load_history(self, broker: str, portfolio_id: str, account_email: str) -> Dict[str, Any]:
+        """Load broker sync history state."""
+        pass
+
+    @abstractmethod
+    def save_history(
+        self,
+        broker: str,
+        portfolio_id: str,
+        account_email: str,
+        history: Dict[str, Any],
+    ) -> None:
+        """Atomically persist broker sync history state."""
+        pass
+
+    def read_trade_log_rows(self, portfolio_id: str) -> List[Dict[str, str]]:
+        """Optional fallback reader for active trade log rows when repository UoW is unavailable."""
+        return []
+
+
+class InMemorySyncHistoryStore(SyncHistoryStorePort):
+    """In-memory default SyncHistoryStorePort for isolated unit testing without disk I/O."""
+
+    def __init__(self) -> None:
+        self._store: Dict[tuple[str, str, str], Dict[str, Any]] = {}
+
+    def load_history(self, broker: str, portfolio_id: str, account_email: str) -> Dict[str, Any]:
+        key = (broker, portfolio_id, (account_email or "default").strip().lower())
+        existing = self._store.get(key)
+        if existing is None:
+            return {
+                "account_email": account_email,
+                "portfolio_id": portfolio_id,
+                "synced_emails": {},
+            }
+        data = dict(existing)
+        data["synced_emails"] = dict(existing.get("synced_emails") or {})
+        return data
+
+    def save_history(
+        self,
+        broker: str,
+        portfolio_id: str,
+        account_email: str,
+        history: Dict[str, Any],
+    ) -> None:
+        key = (broker, portfolio_id, (account_email or "default").strip().lower())
+        copied = dict(history)
+        copied["synced_emails"] = dict(history.get("synced_emails") or {})
+        self._store[key] = copied
+
+
+class ScbamHtmlParserPort(ABC):
+    """Port for parsing SCBAM Fund Click HTML confirmation emails."""
+
+    @abstractmethod
+    def parse_html(self, html_content: str) -> Optional[Any]:
+        """Parse SCBAM HTML email body into a structured order record or None."""
+        pass

@@ -81,18 +81,22 @@ class CompositeMarketPriceAdapter(MarketPricePort):
         state.fx_rates["USDTHB"] = fx_rate
         results["USDTHB"] = f"{fx_rate:.4f} ({fx_source})"
 
-        def _fetch_one(t: Tuple[Holding, str, str, bool]) -> Tuple[Holding, Optional[float], str, bool, Optional[str]]:
+        def _fetch_one(t: Tuple[Holding, str, str, bool]) -> Tuple[Holding, Optional[float], str, bool, Optional[str], Optional[str]]:
             holding, symbol, ccy, is_fund = t
             extra_info = None
+            fund_name: Optional[str] = None
             if is_fund:
                 nav_data = self.fund_provider.fetch_nav(symbol)
+                raw_name = (nav_data.name_th if nav_data else None) or self.fund_provider.get_fund_name(symbol)
+                if isinstance(raw_name, str) and raw_name.strip():
+                    fund_name = raw_name.strip()
                 if nav_data and nav_data.nav > 0:
                     extra_info = nav_data.nav_date
-                    return holding, nav_data.nav, "THB", True, extra_info
-                return holding, None, "THB", True, None
+                    return holding, nav_data.nav, "THB", True, extra_info, fund_name
+                return holding, None, "THB", True, None, fund_name
             else:
                 price = self.equity_provider.fetch_price(symbol, ccy)
-                return holding, price, ccy, False, None
+                return holding, price, ccy, False, None, None
 
         max_workers = min(len(targets), 8)
         timeout_total = _TIMEOUT_PER_ITEM * max(len(targets), 1)
@@ -103,7 +107,9 @@ class CompositeMarketPriceAdapter(MarketPricePort):
 
             for f in done:
                 try:
-                    holding, price, ccy, is_fund, extra_info = f.result()
+                    holding, price, ccy, is_fund, extra_info, fund_name = f.result()
+                    if is_fund and fund_name:
+                        holding.company_name = fund_name
                     if price is not None and price > 0:
                         if ccy == "USD":
                             holding.current_price_usd = price
@@ -143,6 +149,10 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                 results[h.symbol] = "PVD statement valuation (no fundamentals)"
                 continue
             if self._is_fund(h.symbol, h.asset_type):
+                if not h.company_name or force:
+                    raw_name = self.fund_provider.get_fund_name(h.symbol)
+                    if isinstance(raw_name, str) and raw_name.strip():
+                        h.company_name = raw_name.strip()
                 results[h.symbol] = "Fund (no stock ratios)"
             else:
                 equity_holdings.append(h)

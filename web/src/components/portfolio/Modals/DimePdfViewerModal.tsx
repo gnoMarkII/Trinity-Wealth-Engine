@@ -16,25 +16,69 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
   const [loadingText, setLoadingText] = useState(false)
   const [textError, setTextError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string>('')
+  const [loadingPdf, setLoadingPdf] = useState(false)
+  const [pdfError, setPdfError] = useState<string | null>(null)
 
   const messageId = warning.message_id || ''
   const attachmentId = warning.attachment_id || ''
 
-  const pdfInlineUrl = source === 'scb' && messageId
-    ? api.getScbEmailHtmlUrl(messageId)
-    : messageId && attachmentId
-      ? (source === 'wealthx'
-          ? api.getWealthXPdfUrl(messageId, attachmentId, password, true)
-          : api.getDimePdfUrl(messageId, attachmentId, password, true))
-      : ''
+  const scbHtmlUrl = source === 'scb' && messageId ? api.getScbEmailHtmlUrl(messageId) : ''
 
-  const pdfDownloadUrl = source === 'scb'
-    ? ''
-    : messageId && attachmentId
-      ? (source === 'wealthx'
-          ? api.getWealthXPdfUrl(messageId, attachmentId, password, false)
-          : api.getDimePdfUrl(messageId, attachmentId, password, false))
-      : ''
+  // Fetch PDF via POST body (never pass password in GET query string) and display as Blob URL
+  useEffect(() => {
+    if (source === 'scb' || !messageId || !attachmentId) {
+      setPdfBlobUrl('')
+      return
+    }
+    let cancelled = false
+    let createdUrl = ''
+    setLoadingPdf(true)
+    setPdfError(null)
+    const fetcher =
+      source === 'wealthx'
+        ? api.fetchWealthXPdfBlob(messageId, attachmentId, password, true)
+        : api.fetchDimePdfBlob(messageId, attachmentId, password, true)
+    fetcher
+      .then((blob) => {
+        if (cancelled) return
+        createdUrl = URL.createObjectURL(blob)
+        setPdfBlobUrl(createdUrl)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setPdfError(err instanceof Error ? err.message : 'ไม่สามารถโหลดเอกสาร PDF ได้')
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPdf(false)
+      })
+    return () => {
+      cancelled = true
+      if (createdUrl) URL.revokeObjectURL(createdUrl)
+    }
+  }, [messageId, attachmentId, password, source])
+
+  const handleDownloadPdf = async () => {
+    if (source === 'scb' || !messageId || !attachmentId) return
+    try {
+      const blob =
+        source === 'wealthx'
+          ? await api.fetchWealthXPdfBlob(messageId, attachmentId, password, false)
+          : await api.fetchDimePdfBlob(messageId, attachmentId, password, false)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = warning.filename || 'confirmation.pdf'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } catch (err: unknown) {
+      setPdfError(err instanceof Error ? err.message : 'ไม่สามารถดาวน์โหลดเอกสาร PDF ได้')
+    }
+  }
+
+  const pdfInlineUrl = source === 'scb' ? scbHtmlUrl : pdfBlobUrl
 
   // Load raw text on demand when switching to 'text' tab
   useEffect(() => {
@@ -48,8 +92,8 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
         .then((res) => {
           setTextData(res)
         })
-        .catch((err: any) => {
-          setTextError(err?.message || 'ไม่สามารถสกัดข้อความจาก PDF ได้')
+        .catch((err: unknown) => {
+          setTextError(err instanceof Error ? err.message : 'ไม่สามารถสกัดข้อความจาก PDF ได้')
         })
         .finally(() => {
           setLoadingText(false)
@@ -122,11 +166,10 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
           <button
             type="button"
             onClick={() => setActiveTab('pdf')}
-            className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-              activeTab === 'pdf'
+            className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${activeTab === 'pdf'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
-            }`}
+              }`}
           >
             {source === 'scb' ? '📧 ดูอีเมลฉบับเต็ม (HTML Email)' : '📄 ดูเอกสาร PDF'}
           </button>
@@ -134,11 +177,10 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
             <button
               type="button"
               onClick={() => setActiveTab('text')}
-              className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                activeTab === 'text'
+              className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${activeTab === 'text'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
-              }`}
+                }`}
             >
               📝 ข้อความในเอกสาร (Raw Text)
             </button>
@@ -156,9 +198,9 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
               {copied ? '✓ คัดลอกแล้ว' : '📋 คัดลอกข้อความ'}
             </button>
           )}
-          {pdfInlineUrl && (
+          {source !== 'scb' && pdfBlobUrl && (
             <a
-              href={pdfInlineUrl}
+              href={pdfBlobUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100 shadow-sm transition-colors cursor-pointer"
@@ -166,14 +208,14 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
               ↗️ เปิดในแท็บใหม่
             </a>
           )}
-          {pdfDownloadUrl && (
-            <a
-              href={pdfDownloadUrl}
-              download={warning.filename || 'confirmation.pdf'}
+          {source !== 'scb' && messageId && attachmentId && (
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-sm transition-colors cursor-pointer"
             >
               📥 ดาวน์โหลด
-            </a>
+            </button>
           )}
         </div>
       </div>
@@ -182,11 +224,20 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
       <div className="mt-4">
         {activeTab === 'pdf' ? (
           <div>
-            {pdfInlineUrl ? (
+            {loadingPdf ? (
+              <div className="flex flex-col items-center justify-center p-16 text-slate-500 text-xs gap-3">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
+                กำลังโหลดเอกสาร PDF...
+              </div>
+            ) : pdfError ? (
+              <div className="flex flex-col items-center justify-center p-12 rounded-2xl bg-rose-50 text-rose-700 text-xs">
+                {pdfError}
+              </div>
+            ) : pdfInlineUrl ? (
               <div className="relative overflow-hidden rounded-2xl border border-sky-100 bg-slate-50 shadow-inner">
                 <iframe
                   src={pdfInlineUrl}
-                  sandbox="allow-scripts allow-same-origin"
+                  sandbox={source === 'scb' ? '' : 'allow-same-origin'}
                   title={`${source === 'scb' ? 'SCBAM Email' : 'Dime PDF'} - ${warning.filename || warning.subject || 'Confirmation'}`}
                   className="w-full h-[540px] border-0 bg-white"
                 />
@@ -199,7 +250,7 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
             )}
             <p className="mt-2 text-[11px] text-slate-500 text-center">
               {source === 'scb'
-                ? '* แสดงเนื้อหาอีเมลยืนยันจาก SCBAM Fund Click โดยตรง สามารถกดปุ่ม "เปิดในแท็บใหม่" เพื่อเปิดดูเต็มหน้าจอ'
+                ? '* แสดงเนื้อหาอีเมลยืนยันจาก SCBAM Fund Click ภายใน sandbox ที่ปลอดภัย'
                 : '* เอกสารถูกถอดรหัสชั่วคราวเพื่อให้เปิดอ่านได้สะดวก หากหน้าต่างไม่แสดงตัวอย่าง สามารถกดปุ่ม "เปิดในแท็บใหม่" หรือ "ดาวน์โหลด"'}
             </p>
           </div>

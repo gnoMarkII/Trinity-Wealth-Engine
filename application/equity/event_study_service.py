@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from core.event_study.engine import EventStudyEngine
 from core.event_study.models import DailyPriceBar, EventStudyReport
-from tools.market.event_study_presets import get_preset_catalog, list_event_presets
+from core.event_study.presets import get_preset_catalog, list_event_presets
 
 log = logging.getLogger(__name__)
 

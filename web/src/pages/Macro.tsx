@@ -1,19 +1,23 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '../api/client'
 import type {
-  MacroDashboardDTO,
-  TreasuryYieldCurveDTO,
-  CommodityVolSnapshotDTO,
   AuctionDemandSnapshotDTO,
-  UsNationalDebtDTO,
-  ThaiFundFlowDTO,
-  ThaiRetailGoldDTO,
-  MarketValuationDTO,
-  MarketBreadthDTO,
-  ThaiYieldCurveDTO,
-  ThaiPublicDebtDTO,
+  CommodityVolSnapshotDTO,
   CryptoMacroLiquidityDTO,
+  FinancialStressResponseDTO,
+  GlobalPolicyRatesResponseDTO,
+  MacroDashboardDTO,
+  MarketBreadthDTO,
+  MarketValuationDTO,
+  MetalsCotResponseDTO,
+  ThaiFundFlowDTO,
+  ThaiHardDataSnapshotDTO,
+  ThaiPublicDebtDTO,
+  ThaiRetailGoldDTO,
+  ThaiYieldCurveDTO,
+  TreasuryYieldCurveDTO,
+  UsNationalDebtDTO,
 } from '../api/types'
 import MacroReferenceDrawer from '../components/MacroReferenceDrawer'
 import { MacroGlossaryDrawer } from '../components/macro/explainer/MacroGlossaryDrawer'
@@ -23,10 +27,17 @@ import { AiBriefingCard } from '../components/macro/cockpit/AiBriefingCard'
 import { AiAnalysisSection } from '../components/macro/cockpit/AiAnalysisSection'
 import { UsMacroSection } from '../components/macro/cockpit/UsMacroSection'
 import { ThailandMacroSection } from '../components/macro/cockpit/ThailandMacroSection'
-import { ThaiMarketRadarCard } from '../components/macro/ThaiMarketRadarCard'
 import { CrossBorderSection } from '../components/macro/cockpit/CrossBorderSection'
 import { SourceProvenanceBadge } from '../components/macro/cockpit/SourceProvenanceBadge'
 import { MacroNotebookLMExport } from '../components/macro/cockpit/MacroNotebookLMExport'
+import {
+  DEFAULT_MACRO_FONT_SCALE,
+  getMacroFontScaleOption,
+  readInitialMacroFontScale,
+  saveMacroFontScale,
+  stepMacroFontScale,
+  type MacroFontScale,
+} from '../components/macro/cockpit/macroFontScale'
 import {
   BookOpenIcon,
   CompassIcon,
@@ -34,6 +45,18 @@ import {
   RefreshIcon,
   ScrollHistoryIcon,
 } from '../components/ui/AppIcons'
+
+const VIEW_MODE_STORAGE_KEY = 'macro_view_mode'
+
+function readInitialViewMode(): 'easy' | 'pro' {
+  try {
+    const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY)
+    if (saved === 'pro' || saved === 'easy') return saved
+  } catch {
+    // ignore storage restrictions
+  }
+  return 'easy'
+}
 
 export default function Macro() {
   const navigate = useNavigate()
@@ -48,42 +71,77 @@ export default function Macro() {
     setSearchParams({ tab: nextTab }, { replace: true })
   }
 
+  // Global Easy / Pro Mode (Default = 'easy' per user confirmation)
+  const [viewMode, setViewMode] = useState<'easy' | 'pro'>(readInitialViewMode)
+  const handleViewModeChange = (nextMode: 'easy' | 'pro') => {
+    setViewMode(nextMode)
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode)
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  // Optical Font Scale (Scoped to Macro content, Default = 'comfortable' 112%)
+  const [fontScale, setFontScale] = useState<MacroFontScale>(readInitialMacroFontScale)
+  const activeFontOption = getMacroFontScaleOption(fontScale)
+  const handleFontScaleChange = (nextScale: MacroFontScale) => {
+    setFontScale(nextScale)
+    saveMacroFontScale(nextScale)
+  }
+
   // 2. Independent AI Dashboard state (isolated from market provider failures)
   const [aiData, setAiData] = useState<MacroDashboardDTO | null>(null)
   const [aiLoading, setAiLoading] = useState(true)
   const [aiError, setAiError] = useState<string | null>(null)
 
-  // 3. Independent Market Provider states
+  // 3. Core Live Vitals (US Yield Curve + Global Policy Rates)
   const [yieldCurve, setYieldCurve] = useState<TreasuryYieldCurveDTO | null>(null)
   const [loadingYield, setLoadingYield] = useState(false)
   const [errorYield, setErrorYield] = useState<string | null>(null)
 
-  const [financialStress, setFinancialStress] = useState<any | null>(null)
-  const [loadingStress, setLoadingStress] = useState(false)
-  const [errorStress, setErrorStress] = useState<string | null>(null)
-
-  const [metalsCot, setMetalsCot] = useState<any | null>(null)
-  const [globalPolicyRates, setGlobalPolicyRates] = useState<any | null>(null)
+  const [globalPolicyRates, setGlobalPolicyRates] = useState<GlobalPolicyRatesResponseDTO | null>(null)
   const [loadingPolicy, setLoadingPolicy] = useState(false)
   const [errorPolicy, setErrorPolicy] = useState<string | null>(null)
 
+  // US Deep Observables (Lazy-loaded on 'us' tab)
+  const [financialStress, setFinancialStress] = useState<FinancialStressResponseDTO | null>(null)
+  const [loadingStress, setLoadingStress] = useState(false)
+  const [errorStress, setErrorStress] = useState<string | null>(null)
+  const [metalsCot, setMetalsCot] = useState<MetalsCotResponseDTO | null>(null)
   const [commodityVol, setCommodityVol] = useState<CommodityVolSnapshotDTO[] | null>(null)
   const [auctionDemandNote, setAuctionDemandNote] = useState<AuctionDemandSnapshotDTO | null>(null)
   const [auctionDemandBill, setAuctionDemandBill] = useState<AuctionDemandSnapshotDTO | null>(null)
   const [nationalDebt, setNationalDebt] = useState<UsNationalDebtDTO[] | null>(null)
   const [cryptoLiquidity, setCryptoLiquidity] = useState<CryptoMacroLiquidityDTO | null>(null)
   const [loadingCrypto, setLoadingCrypto] = useState(false)
-  const [marketIssues, setMarketIssues] = useState<string[]>([])
 
-  // Thai Market Observables
+  // Thai Market Observables & Keyless Hard Data (Lazy-loaded on 'th' / 'cross-border')
   const [flow, setFlow] = useState<ThaiFundFlowDTO | null>(null)
   const [gold, setGold] = useState<ThaiRetailGoldDTO | null>(null)
   const [valuation, setValuation] = useState<MarketValuationDTO | null>(null)
   const [breadth, setBreadth] = useState<MarketBreadthDTO | null>(null)
   const [thaiYieldCurve, setThaiYieldCurve] = useState<ThaiYieldCurveDTO | null>(null)
   const [thaiPublicDebt, setThaiPublicDebt] = useState<ThaiPublicDebtDTO | null>(null)
+  const [thaiHardData, setThaiHardData] = useState<ThaiHardDataSnapshotDTO | null>(null)
+  const [syncingHardData, setSyncingHardData] = useState(false)
   const [loadingThai, setLoadingThai] = useState(false)
   const [errorThai, setErrorThai] = useState<string | null>(null)
+
+  // Per-tab market issues so inactive tab issues don't clutter the user's current view
+  const [issuesByTab, setIssuesByTab] = useState<Record<MacroRegionTab, string[]>>({
+    ai: [],
+    us: [],
+    th: [],
+    'cross-border': [],
+  })
+
+  // Track which tab groups have been fetched (prevents duplicate calls on tab switches)
+  const loadedGroupsRef = useRef<{ core: boolean; usDeep: boolean; th: boolean }>({
+    core: false,
+    usDeep: false,
+    th: false,
+  })
 
   // Metadata & UI states
   const [lastMarketFetched, setLastMarketFetched] = useState<string | null>(null)
@@ -97,6 +155,12 @@ export default function Macro() {
     onAction?: () => void
     type?: 'info' | 'success' | 'error'
   } | null>(null)
+
+  const stampFetchTime = () => {
+    setLastMarketFetched(
+      new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    )
+  }
 
   // Fetch AI Report independently
   const fetchAiDashboard = useCallback(async () => {
@@ -112,213 +176,211 @@ export default function Macro() {
     }
   }, [])
 
-  // Quick Refresh function for market observables without modifying AI evaluated_at
-  const fetchMarketObservables = useCallback(async () => {
-    setIsRefreshingMarket(true)
+  // Group 1: Core Vitals (US Yield Curve + Global Policy Rates)
+  const fetchCoreLiveVitals = useCallback(async () => {
     setLoadingYield(true)
-    setLoadingStress(true)
     setLoadingPolicy(true)
-    setLoadingThai(true)
-    setLoadingCrypto(true)
+    const issues: string[] = []
 
-    const pYc = Promise.resolve(api.getTreasuryYieldCurve?.())
-      .then((val) => {
-        setYieldCurve(val)
-        setErrorYield(null)
-        return { status: 'fulfilled' as const, value: val }
-      })
-      .catch((err) => {
-        setErrorYield('ไม่สามารถเชื่อมต่อ US Treasury Yield Curve ได้')
-        return { status: 'rejected' as const, reason: err }
-      })
-      .finally(() => setLoadingYield(false))
+    const [ycRes, bisRes] = await Promise.all([
+      Promise.resolve(api.getTreasuryYieldCurve?.())
+        .then((val) => {
+          setYieldCurve(val)
+          setErrorYield(null)
+          if (val?.is_stale) issues.push('US Yield Curve: ข้อมูลบางส่วนล้าสมัย')
+          return true
+        })
+        .catch(() => {
+          setErrorYield('ไม่สามารถเชื่อมต่อ US Treasury Yield Curve ได้')
+          issues.push('US Yield Curve: ดึงข้อมูลไม่สำเร็จ')
+          return false
+        })
+        .finally(() => setLoadingYield(false)),
+      Promise.resolve(api.getGlobalPolicyRates?.())
+        .then((val) => {
+          setGlobalPolicyRates(val)
+          setErrorPolicy(null)
+          if (val?.is_stale) issues.push('Policy Rates: ข้อมูลบางส่วนล้าสมัย')
+          return true
+        })
+        .catch(() => {
+          setErrorPolicy('ไม่สามารถเชื่อมต่ออัตราดอกเบี้ยนโยบาย BIS ได้')
+          issues.push('Policy Rates: ดึงข้อมูลไม่สำเร็จ')
+          return false
+        })
+        .finally(() => setLoadingPolicy(false)),
+    ])
+
+    void ycRes
+    void bisRes
+    loadedGroupsRef.current.core = true
+    setIssuesByTab((prev) => ({ ...prev, ai: issues, 'cross-border': issues }))
+    stampFetchTime()
+  }, [])
+
+  // Group 2: US Deep Observables (Lazy-loaded on 'us' tab)
+  const fetchUsDeepObservables = useCallback(async () => {
+    setLoadingStress(true)
+    setLoadingCrypto(true)
+    const issues: string[] = []
 
     const pFsi = Promise.resolve(api.getFinancialStress?.())
       .then((val) => {
         setFinancialStress(val)
         setErrorStress(null)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('OFR Stress: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setErrorStress('ไม่สามารถเชื่อมต่อ OFR Financial Stress Index ได้')
-        return { status: 'rejected' as const, reason: err }
+        issues.push('OFR Stress: ดึงข้อมูลไม่สำเร็จ')
       })
       .finally(() => setLoadingStress(false))
 
     const pCot = Promise.resolve(api.getMetalsCot?.('gold'))
       .then((val) => {
         setMetalsCot(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('Gold COT: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setMetalsCot(null)
-        return { status: 'rejected' as const, reason: err }
       })
-
-    const pBis = Promise.resolve(api.getGlobalPolicyRates?.())
-      .then((val) => {
-        setGlobalPolicyRates(val)
-        setErrorPolicy(null)
-        return { status: 'fulfilled' as const, value: val }
-      })
-      .catch((err) => {
-        setErrorPolicy('ไม่สามารถเชื่อมต่ออัตราดอกเบี้ยนโยบาย BIS ได้')
-        return { status: 'rejected' as const, reason: err }
-      })
-      .finally(() => setLoadingPolicy(false))
 
     const pVol = Promise.resolve(api.getCommodityVolatility?.())
       .then((val) => {
         setCommodityVol(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (Array.isArray(val) && val.some((v) => v?.is_stale)) {
+          issues.push('Commodity Volatility: ข้อมูลบางส่วนล้าสมัย')
+        }
       })
-      .catch((err) => {
-        setCommodityVol(null)
-        return { status: 'rejected' as const, reason: err }
-      })
+      .catch(() => setCommodityVol(null))
 
     const pAucNote = Promise.resolve(api.getTreasuryAuctionDemand?.('Note', '10-Year'))
-      .then((val) => {
-        setAuctionDemandNote(val)
-        return { status: 'fulfilled' as const, value: val }
-      })
-      .catch((err) => {
-        setAuctionDemandNote(null)
-        return { status: 'rejected' as const, reason: err }
-      })
+      .then((val) => setAuctionDemandNote(val))
+      .catch(() => setAuctionDemandNote(null))
 
     const pAucBill = Promise.resolve(api.getTreasuryAuctionDemand?.('Bill', '13-Week'))
-      .then((val) => {
-        setAuctionDemandBill(val)
-        return { status: 'fulfilled' as const, value: val }
-      })
-      .catch((err) => {
-        setAuctionDemandBill(null)
-        return { status: 'rejected' as const, reason: err }
-      })
+      .then((val) => setAuctionDemandBill(val))
+      .catch(() => setAuctionDemandBill(null))
 
     const pDebt = Promise.resolve(api.getNationalDebt?.(30))
-      .then((val) => {
-        setNationalDebt(val)
-        return { status: 'fulfilled' as const, value: val }
-      })
-      .catch((err) => {
-        setNationalDebt(null)
-        return { status: 'rejected' as const, reason: err }
-      })
+      .then((val) => setNationalDebt(val))
+      .catch(() => setNationalDebt(null))
 
-    const pCryptoLiq = Promise.resolve(api.getCryptoMacroLiquidity?.())
+    const pCrypto = Promise.resolve(api.getCryptoMacroLiquidity?.())
       .then((val) => {
         setCryptoLiquidity(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('Crypto Liquidity: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
-        setCryptoLiquidity(null)
-        return { status: 'rejected' as const, reason: err }
-      })
+      .catch(() => setCryptoLiquidity(null))
       .finally(() => setLoadingCrypto(false))
 
-    // Thai Observables
-    const pThFlow = Promise.resolve(api.getThaiInvestorFlow?.('SET'))
+    await Promise.all([pFsi, pCot, pVol, pAucNote, pAucBill, pDebt, pCrypto])
+    loadedGroupsRef.current.usDeep = true
+    setIssuesByTab((prev) => ({ ...prev, us: issues }))
+    stampFetchTime()
+  }, [])
+
+  // Group 3: Thailand Observables + Keyless Hard Data (Lazy-loaded on 'th' / 'cross-border')
+  const fetchThaiObservables = useCallback(async () => {
+    setLoadingThai(true)
+    const issues: string[] = []
+    let thaiErrCount = 0
+
+    const pFlow = Promise.resolve(api.getThaiInvestorFlow?.('SET'))
       .then((val) => {
         setFlow(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('SET Flow: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setFlow(null)
-        return { status: 'rejected' as const, reason: err }
+        thaiErrCount++
       })
 
-    const pThGold = Promise.resolve(api.getThaiRetailGold?.())
+    const pGold = Promise.resolve(api.getThaiRetailGold?.())
       .then((val) => {
         setGold(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('GTA Gold: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setGold(null)
-        return { status: 'rejected' as const, reason: err }
+        thaiErrCount++
       })
 
-    const pThVal = Promise.resolve(api.getThaiMarketValuation?.('SET'))
+    const pVal = Promise.resolve(api.getThaiMarketValuation?.('SET'))
       .then((val) => {
         setValuation(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('SET Valuation: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setValuation(null)
-        return { status: 'rejected' as const, reason: err }
+        thaiErrCount++
       })
 
-    const pThBreadth = Promise.resolve(api.getThaiMarketBreadth?.('SET'))
+    const pBreadth = Promise.resolve(api.getThaiMarketBreadth?.('SET'))
       .then((val) => {
         setBreadth(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('SET Breadth: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setBreadth(null)
-        return { status: 'rejected' as const, reason: err }
+        thaiErrCount++
       })
 
     const pThYield = Promise.resolve(api.getThaiYieldCurve?.())
       .then((val) => {
         setThaiYieldCurve(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('ThaiBMA Yield Curve: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setThaiYieldCurve(null)
-        return { status: 'rejected' as const, reason: err }
+        thaiErrCount++
       })
 
     const pThDebt = Promise.resolve(api.getThaiPublicDebt?.())
       .then((val) => {
         setThaiPublicDebt(val)
-        return { status: 'fulfilled' as const, value: val }
+        if (val?.is_stale) issues.push('Thai Public Debt: ข้อมูลบางส่วนล้าสมัย')
       })
-      .catch((err) => {
+      .catch(() => {
         setThaiPublicDebt(null)
-        return { status: 'rejected' as const, reason: err }
+        thaiErrCount++
       })
 
-    Promise.allSettled([pThFlow, pThGold, pThVal, pThBreadth, pThYield, pThDebt]).then(([f, g, v, b, y, d]) => {
-      let thaiErrCount = 0
-      if (f.status === 'fulfilled' && f.value.status === 'rejected') thaiErrCount++
-      if (g.status === 'fulfilled' && g.value.status === 'rejected') thaiErrCount++
-      if (v.status === 'fulfilled' && v.value.status === 'rejected') thaiErrCount++
-      if (b.status === 'fulfilled' && b.value.status === 'rejected') thaiErrCount++
-      if (y.status === 'fulfilled' && y.value.status === 'rejected') thaiErrCount++
-      if (d.status === 'fulfilled' && d.value.status === 'rejected') thaiErrCount++
-      if (thaiErrCount > 0) {
-        setErrorThai(`มีข้อมูลตลาดไทย ${thaiErrCount} รายการที่ไม่สามารถดึงได้`)
-      } else {
-        setErrorThai(null)
-      }
-      setLoadingThai(false)
-    })
+    const pHardData = Promise.resolve(api.getThaiHardData?.())
+      .then((val) => {
+        if (val) setThaiHardData(val)
+      })
+      .catch(() => {
+        // Hard data endpoint optional in legacy mocks
+      })
 
-    const [yc, fsi, cot, bis, vol, aucNote, aucBill, debt, thFlow, thGold, thVal, thBreadth, thYield, thDebt, cryptoLiq] =
-      await Promise.all([pYc, pFsi, pCot, pBis, pVol, pAucNote, pAucBill, pDebt, pThFlow, pThGold, pThVal, pThBreadth, pThYield, pThDebt, pCryptoLiq])
+    await Promise.all([pFlow, pGold, pVal, pBreadth, pThYield, pThDebt, pHardData])
 
-    const providerResults = [yc, fsi, cot, bis, vol, aucNote, aucBill, debt, thFlow, thGold, thVal, thBreadth, thYield, thDebt, cryptoLiq]
-    const providerNames = ['US Yield Curve', 'OFR Stress', 'Gold COT', 'Policy Rates', 'Commodity Volatility', '10Y Auction', '13W Auction', 'US Debt', 'SET Flow', 'GTA Gold', 'SET Valuation', 'SET Breadth', 'ThaiBMA Yield Curve', 'Thai Public Debt', 'Crypto Liquidity']
-    setMarketIssues(providerResults.flatMap((result, index) => {
-      if (result.status === 'rejected') return [`${providerNames[index]}: ดึงข้อมูลไม่สำเร็จ`]
-      const values = Array.isArray(result.value) ? result.value : [result.value]
-      return values.some((value) => value?.is_stale)
-        ? [`${providerNames[index]}: ข้อมูลบางส่วนล้าสมัย`]
-        : []
-    }))
-
-    setLastMarketFetched(
-      new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    )
-    setIsRefreshingMarket(false)
+    if (thaiErrCount > 0) {
+      setErrorThai(`มีข้อมูลตลาดไทย ${thaiErrCount} รายการที่ไม่สามารถดึงได้`)
+    } else {
+      setErrorThai(null)
+    }
+    setLoadingThai(false)
+    loadedGroupsRef.current.th = true
+    setIssuesByTab((prev) => ({ ...prev, th: issues }))
+    stampFetchTime()
   }, [])
 
-  // Initial load
+  // Initial mount: load ONLY AI report + Core live vitals (3 calls instead of 19!)
   useEffect(() => {
-    fetchAiDashboard()
-    fetchMarketObservables()
-  }, [fetchAiDashboard, fetchMarketObservables])
+    void fetchAiDashboard()
+    void fetchCoreLiveVitals()
+  }, [fetchAiDashboard, fetchCoreLiveVitals])
+
+  // Lazy load tab-specific providers when the user visits that tab for the first time
+  useEffect(() => {
+    if (activeTab === 'us' && !loadedGroupsRef.current.usDeep) {
+      void fetchUsDeepObservables()
+    } else if ((activeTab === 'th' || activeTab === 'cross-border') && !loadedGroupsRef.current.th) {
+      void fetchThaiObservables()
+    }
+  }, [activeTab, fetchUsDeepObservables, fetchThaiObservables])
 
   // Fallback to 'us' tab if initial AI load completed without report and user did not explicitly choose ?tab
   useEffect(() => {
@@ -326,6 +388,46 @@ export default function Macro() {
       setSearchParams({ tab: 'us' }, { replace: true })
     }
   }, [aiLoading, aiData, tabParam, setSearchParams])
+
+  // Tab-Scoped Refresh button handler
+  const handleRefreshActiveTab = async () => {
+    if (isRefreshingMarket) return
+    setIsRefreshingMarket(true)
+    try {
+      if (activeTab === 'us') {
+        await Promise.all([fetchCoreLiveVitals(), fetchUsDeepObservables()])
+      } else if (activeTab === 'th') {
+        await fetchThaiObservables()
+      } else if (activeTab === 'cross-border') {
+        await Promise.all([fetchCoreLiveVitals(), fetchThaiObservables()])
+      } else {
+        await fetchCoreLiveVitals()
+      }
+    } finally {
+      setIsRefreshingMarket(false)
+    }
+  }
+
+  // Keyless auto-sync handler for Thailand Hard Data (BIS CPI + BIS Policy Rate + MOF + ThaiBMA)
+  const handleSyncThaiHardData = async () => {
+    if (syncingHardData || !api.syncThaiHardData) return
+    setSyncingHardData(true)
+    try {
+      const updated = await api.syncThaiHardData()
+      setThaiHardData(updated)
+      setToastState({
+        message: 'ซิงก์ข้อมูลเศรษฐกิจไทยแบบ Keyless สำเร็จแล้ว (BIS CPI / กนง. / MOF / ThaiBMA)',
+        type: 'success',
+      })
+    } catch (err) {
+      setToastState({
+        message: err instanceof ApiError ? err.message : 'ไม่สามารถซิงก์ข้อมูลเศรษฐกิจไทยได้ในขณะนี้',
+        type: 'error',
+      })
+    } finally {
+      setSyncingHardData(false)
+    }
+  }
 
   // Trigger AI Job via Kanban
   const handleUpdateMacro = async () => {
@@ -350,19 +452,28 @@ export default function Macro() {
     }
 
     try {
-      await api.dispatchJob(instruction, cardId, 'manager', 'both', true)
+      const job = await api.dispatchJob(instruction, cardId, 'manager', 'both', true)
+      const params = new URLSearchParams({ view: 'kanban' })
+      if (cardId) params.set('card', cardId)
+      if (job?.job_id) params.set('job', job.job_id)
+      const targetUrl = `/manager?${params.toString()}`
       setToastState({
         message: 'ส่งคำขอวิเคราะห์ภาวะเศรษฐกิจมหภาคเข้า Request Approve แล้ว — กรุณากดยอมรับใน Kanban ก่อนเริ่มรัน',
         actionLabel: 'ดูสถานะใน Kanban',
-        onAction: () => navigate('/kanban'),
+        onAction: () => navigate(targetUrl),
         type: 'success',
       })
     } catch (err) {
       console.error('Failed to dispatch macro job:', err)
+      const fallbackUrl = cardId
+        ? `/manager?view=kanban&card=${encodeURIComponent(cardId)}`
+        : '/manager?view=kanban'
       setToastState({
         message:
           (err instanceof ApiError ? err.message : 'เกิดข้อผิดพลาดในการเริ่มงานวิเคราะห์') +
           ' — สร้างการ์ดไว้ที่ Backlog แล้ว กด dispatch เองในการ์ดนั้นได้',
+        actionLabel: 'เปิดการ์ดในบอร์ดงาน',
+        onAction: () => navigate(fallbackUrl),
         type: 'error',
       })
     } finally {
@@ -370,30 +481,94 @@ export default function Macro() {
     }
   }
 
-  return (
-    <div className="animate-page-in space-y-6 pb-12">
-      {/* 1. Topmost Anchor: AI Executive Briefing (ส่วนที่ AI วิเคราะห์อยู่บนสุดทั้งหมด) */}
-      <AiBriefingCard
-        aiData={aiData}
-        aiLoading={aiLoading}
-        aiError={aiError}
-        onUpdateMacro={handleUpdateMacro}
-        updating={updating}
-        onNavigateToAiTab={() => handleTabChange('ai')}
-      />
+  const activeTabIssues = issuesByTab[activeTab] ?? []
+  const referenceCount =
+    (aiData?.dashboard_indicators?.length ?? 0) +
+    Object.keys(aiData?.observable_registry ?? {}).length
 
-      {/* 2. Cockpit Slim Toolbar & Controls (แถบควบคุมกะทัดรัด จัดเรียงอัตโนมัติไม่ล้นขอบ) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-edge bg-surface-1 backdrop-blur-md px-3.5 py-2 shadow-sm">
-        <div className="flex items-center gap-2.5 min-w-0">
+  return (
+    <div className="animate-page-in space-y-5 pb-12">
+      {/* 1. Cockpit Slim Toolbar & Global Easy/Pro Switch */}
+      <div className="relative z-20 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-edge bg-surface-1 backdrop-blur-md px-3.5 py-2.5 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50/90 border border-blue-200/70 text-section-accent">
             <CompassIcon className="h-4 w-4 shrink-0" />
           </span>
-          <h1 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900 leading-snug">
+          <h1 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 leading-snug">
             Macro Cockpit (ห้องควบคุมภาวะเศรษฐกิจมหภาค)
           </h1>
+
+          {/* Easy / Pro Global Mode Switch (Default = Easy Mode) */}
+          <div
+            className="inline-flex rounded-lg border border-sky-200/90 bg-slate-50/90 p-0.5 text-xs"
+            role="group"
+            aria-label="เลือกระดับรายละเอียดหน้าจอ"
+          >
+            <button
+              type="button"
+              onClick={() => handleViewModeChange('easy')}
+              aria-pressed={viewMode === 'easy'}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                viewMode === 'easy'
+                  ? 'bg-section-accent text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              🌱 โหมดอ่านง่าย
+            </button>
+            <button
+              type="button"
+              onClick={() => handleViewModeChange('pro')}
+              aria-pressed={viewMode === 'pro'}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                viewMode === 'pro'
+                  ? 'bg-section-accent text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              🔬 โหมดเจาะลึก (Pro)
+            </button>
+          </div>
+
+          {/* Scoped Font Size Adjuster (A− / % / A+) — toolbar stays stable while content scales */}
+          <div
+            className="inline-flex items-center rounded-lg border border-sky-200/90 bg-slate-50/90 p-0.5 text-xs"
+            role="group"
+            aria-label="ปรับขนาดตัวอักษรหน้า Macro"
+          >
+            <button
+              type="button"
+              onClick={() => handleFontScaleChange(stepMacroFontScale(fontScale, -1))}
+              disabled={fontScale === 'compact'}
+              aria-label="ลดขนาดตัวอักษร"
+              title="ลดขนาดตัวอักษร"
+              className="rounded-md px-2 py-1 text-xs font-bold text-slate-700 hover:bg-white hover:text-slate-900 disabled:opacity-35 disabled:hover:bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
+            >
+              A−
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFontScaleChange(DEFAULT_MACRO_FONT_SCALE)}
+              aria-label={`ขนาดตัวอักษรปัจจุบัน ${activeFontOption.label} (${activeFontOption.percentLabel}) — คลิกเพื่อรีเซ็ต`}
+              title={`ขนาดตัวอักษร: ${activeFontOption.label} (${activeFontOption.percentLabel}) — คลิกเพื่อรีเซ็ตเป็นค่าแนะนำ (112%)`}
+              className="rounded-md px-2 py-1 font-mono text-[11px] font-semibold text-sky-900 hover:bg-white transition-colors tabular-nums min-w-[3.4rem] text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
+            >
+              {activeFontOption.percentLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFontScaleChange(stepMacroFontScale(fontScale, 1))}
+              disabled={fontScale === 'xl'}
+              aria-label="ขยายขนาดตัวอักษร"
+              title="ขยายขนาดตัวอักษร"
+              className="rounded-md px-2 py-1 text-xs font-bold text-slate-700 hover:bg-white hover:text-slate-900 disabled:opacity-35 disabled:hover:bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
+            >
+              A+
+            </button>
+          </div>
         </div>
 
-        {/* Hidden from visual toolbar per user request, preserved for accessibility & screen readers */}
+        {/* Preserved for accessibility & screen readers */}
         <div className="sr-only">
           <SourceProvenanceBadge origin="provider" compact />
           <SourceProvenanceBadge origin="deterministic" compact />
@@ -401,7 +576,7 @@ export default function Macro() {
           <SourceProvenanceBadge origin="external" compact />
         </div>
 
-        {/* Action Buttons Toolbar */}
+        {/* Action Buttons Toolbar (Single canonical References button, no floating duplicate) */}
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <MacroNotebookLMExport
             onNotify={(msg, type) =>
@@ -414,23 +589,28 @@ export default function Macro() {
 
           <button
             type="button"
-            onClick={fetchMarketObservables}
+            onClick={() => void handleRefreshActiveTab()}
             disabled={isRefreshingMarket}
             className="flex items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-section-accent shadow-sm transition-all hover:bg-sky-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
-            title="ดึงข้อมูลตลาดสดล่าสุด (ไม่รัน AI)"
+            title="ดึงข้อมูลตลาดสดล่าสุดเฉพาะแท็บที่กำลังเปิดอยู่ (ไม่รัน AI)"
           >
             <RefreshIcon className={isRefreshingMarket ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
-            <span>{isRefreshingMarket ? 'กำลังดึง...' : 'รีเฟรชข้อมูลตลาด'}</span>
+            <span>{isRefreshingMarket ? 'กำลังดึง...' : 'รีเฟรชแท็บนี้'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsRefDrawerOpen(true)}
             className="flex items-center gap-1.5 rounded-lg border border-edge bg-panel px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-sm transition-all hover:bg-surface-strong hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
-            title="เปิดเอกสารอ้างอิงและตัวชี้วัด"
+            title="เปิดเอกสารอ้างอิงและตัวชี้วัดทั้งหมด"
           >
             <ScrollHistoryIcon className="h-3.5 w-3.5 text-slate-600" />
             <span>References</span>
+            {referenceCount > 0 && (
+              <span className="rounded-full bg-sky-100 px-1.5 py-0.2 font-mono text-[11px] font-bold text-sky-900">
+                {referenceCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -464,44 +644,63 @@ export default function Macro() {
         </div>
       </div>
 
-      {marketIssues.length > 0 && (
-        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-          ข้อมูลตลาดที่ต้องตรวจสอบ: {marketIssues.join(' • ')}
-        </div>
-      )}
+      {/* 2–4. Scalable Macro Content Wrapper (keeps top toolbar stable while scaling text harmoniously) */}
+      <div className="macro-scalable space-y-5" data-font-scale={fontScale} data-testid="macro-scalable-region">
+        {/* 2. Region & Analysis Navigation (4 Plain-Thai Tabs) */}
+        <MacroRegionTabs activeTab={activeTab} onChange={handleTabChange} />
 
-      {/* 3. Region & Analysis Navigation (4 Tabs) */}
-      <MacroRegionTabs activeTab={activeTab} onChange={handleTabChange} />
-
-      {/* 4. Tab Contents with Error Isolation */}
-      {activeTab === 'ai' && (
-        <AiAnalysisSection
+        {/* 3. AI Executive Briefing (Full on Tab 1; Auto-Compact 1-row bar on Tabs 2-4!) */}
+        <AiBriefingCard
           aiData={aiData}
+          yieldCurve={yieldCurve}
           aiLoading={aiLoading}
           aiError={aiError}
+          onUpdateMacro={handleUpdateMacro}
+          updating={updating}
+          onNavigateToAiTab={() => handleTabChange('ai')}
+          compact={activeTab !== 'ai'}
         />
-      )}
 
-      {activeTab === 'us' && (
-        <UsMacroSection
-          yieldCurve={yieldCurve}
-          financialStress={financialStress}
-          metalsCot={metalsCot}
-          commodityVol={commodityVol}
-          auctionDemandNote={auctionDemandNote}
-          auctionDemandBill={auctionDemandBill}
-          nationalDebt={nationalDebt}
-          loadingYield={loadingYield}
-          loadingStress={loadingStress}
-          errorYield={errorYield}
-          errorStress={errorStress}
-          cryptoLiquidity={cryptoLiquidity}
-          loadingCrypto={loadingCrypto}
-        />
-      )}
+        {activeTabIssues.length > 0 && (
+          <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+            ข้อมูลตลาดในแท็บนี้ที่ต้องตรวจสอบ: {activeTabIssues.join(' • ')}
+          </div>
+        )}
 
-      {activeTab === 'th' && (
-        <div className="space-y-6">
+        {/* 4. Tab Contents with Error Isolation */}
+        {activeTab === 'ai' && (
+          <AiAnalysisSection
+            aiData={aiData}
+            yieldCurve={yieldCurve}
+            globalPolicyRates={globalPolicyRates}
+            aiLoading={aiLoading}
+            aiError={aiError}
+            viewMode={viewMode}
+            onComparePortfolio={() => navigate('/portfolio')}
+            onNavigateToUsTab={() => handleTabChange('us')}
+          />
+        )}
+
+        {activeTab === 'us' && (
+          <UsMacroSection
+            yieldCurve={yieldCurve}
+            financialStress={financialStress}
+            metalsCot={metalsCot}
+            commodityVol={commodityVol}
+            auctionDemandNote={auctionDemandNote}
+            auctionDemandBill={auctionDemandBill}
+            nationalDebt={nationalDebt}
+            loadingYield={loadingYield}
+            loadingStress={loadingStress}
+            errorYield={errorYield}
+            errorStress={errorStress}
+            cryptoLiquidity={cryptoLiquidity}
+            loadingCrypto={loadingCrypto}
+            viewMode={viewMode}
+          />
+        )}
+
+        {activeTab === 'th' && (
           <ThailandMacroSection
             flow={flow}
             gold={gold}
@@ -509,52 +708,50 @@ export default function Macro() {
             breadth={breadth}
             thaiYieldCurve={thaiYieldCurve}
             thaiPublicDebt={thaiPublicDebt}
+            thaiHardData={thaiHardData}
+            syncingHardData={syncingHardData}
+            onSyncHardData={() => void handleSyncThaiHardData()}
+            onHardDataUpdated={(snap) => {
+              setThaiHardData(snap)
+              setToastState({
+                message: 'บันทึกตัวเลขเศรษฐกิจทางการของไทยเรียบร้อยแล้ว — กด "อัปเดตบทวิเคราะห์" เพื่อให้ AI ประเมินรอบใหม่ได้ทันที',
+                type: 'success',
+              })
+            }}
             aiData={aiData}
             globalPolicyRates={globalPolicyRates}
             loading={loadingThai}
             error={errorThai}
           />
-          <ThaiMarketRadarCard />
-        </div>
-      )}
+        )}
 
-      {activeTab === 'cross-border' && (
-        <CrossBorderSection
-          globalPolicyRates={globalPolicyRates}
-          yieldCurve={yieldCurve}
-          flow={flow}
-          loadingPolicy={loadingPolicy}
-          errorPolicy={errorPolicy}
+        {activeTab === 'cross-border' && (
+          <CrossBorderSection
+            globalPolicyRates={globalPolicyRates}
+            yieldCurve={yieldCurve}
+            flow={flow}
+            gold={gold}
+            aiData={aiData}
+            loadingPolicy={loadingPolicy}
+            errorPolicy={errorPolicy}
+          />
+        )}
+
+        {/* Slide-over Reference Drawer Panel */}
+        {aiData && (
+          <MacroReferenceDrawer
+            data={aiData}
+            isOpen={isRefDrawerOpen}
+            onClose={() => setIsRefDrawerOpen(false)}
+          />
+        )}
+
+        {/* Slide-over Macro Glossary Drawer Panel */}
+        <MacroGlossaryDrawer
+          isOpen={isGlossaryOpen}
+          onClose={() => setIsGlossaryOpen(false)}
         />
-      )}
-
-      {/* Floating Right Side Tab Button */}
-      {aiData && (
-        <button
-          type="button"
-          onClick={() => setIsRefDrawerOpen(true)}
-          className="fixed right-0 top-1/3 z-40 flex items-center gap-2 rounded-l-xl border-y border-l border-sky-200 bg-white/95 backdrop-blur-md px-3 py-3.5 text-xs font-semibold text-slate-800 shadow-[0_8px_24px_rgba(14,165,233,0.16)] transition-all hover:bg-sky-50 hover:pl-4 hover:text-section-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
-          title="เปิดแท็บแหล่งอ้างอิงและตัวชี้วัด (Reference Drawer)"
-        >
-          <ScrollHistoryIcon className="h-3.5 w-3.5 text-section-accent" />
-          <span className="writing-vertical tracking-wide">References</span>
-        </button>
-      )}
-
-      {/* Slide-over Reference Drawer Panel */}
-      {aiData && (
-        <MacroReferenceDrawer
-          data={aiData}
-          isOpen={isRefDrawerOpen}
-          onClose={() => setIsRefDrawerOpen(false)}
-        />
-      )}
-
-      {/* Slide-over Macro Glossary Drawer Panel */}
-      <MacroGlossaryDrawer
-        isOpen={isGlossaryOpen}
-        onClose={() => setIsGlossaryOpen(false)}
-      />
+      </div>
 
       {toastState && (
         <Toast

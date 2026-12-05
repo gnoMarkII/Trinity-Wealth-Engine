@@ -27,12 +27,12 @@ export interface ReverseDcfProps extends Partial<ReverseDCFResultDTO> {
 }
 
 export interface PiotroskiProps {
-  f_score?: number
+  f_score?: number | null
   status?: string
   profitability_points?: number
   leverage_liquidity_points?: number
   operating_efficiency_points?: number
-  exclusion_reason?: string
+  exclusion_reason?: string | null
 }
 
 export interface CapitalQualityProps {
@@ -108,9 +108,6 @@ export default function ValuationWorkbenchCard({
   dividendYieldPct,
   sectorKpis,
 }: Props) {
-  // If no valuation data at all
-  if (!reverseDcf && !dcf && !piotroski) return null
-
   // Interactive Scenario Selection State (Bear, Base, Bull)
   const [selectedScenarioKey, setSelectedScenarioKey] = useState<'bear' | 'base' | 'bull'>('base')
   const [isWaccModalOpen, setIsWaccModalOpen] = useState(false)
@@ -121,6 +118,9 @@ export default function ValuationWorkbenchCard({
     type: 'valuation' | 'operating' | 'macro'
     data: SensitivityCellDTO | OperatingSensitivityCellDTO | MacroSensitivityCellDTO
   } | null>(null)
+
+  // If no valuation data at all
+  if (!reverseDcf && !dcf && !piotroski) return null
 
   const dcfScenariosList = dcf?.scenarios
     ? [
@@ -1016,6 +1016,7 @@ export default function ValuationWorkbenchCard({
                     key={sc.key}
                     role="button"
                     tabIndex={0}
+                    aria-label={`Select ${sc.label} scenario`}
                     aria-pressed={isSelected}
                     onClick={() => setSelectedScenarioKey(sc.key as 'bear' | 'base' | 'bull')}
                     onKeyDown={(e) => {

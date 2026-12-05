@@ -17,6 +17,9 @@ def test_notebooklm_service_list_available_sources(tmp_path: Path):
     file2 = sources_dir / "2026-08-21_Energy_Storage_rev2_ef567890_unverified.md"
     file2.write_text("# Energy Briefing", encoding="utf-8")
 
+    # Navigation index files inside NotebookLM_Sources must never appear as Briefing Book sources
+    (sources_dir / "index.md").write_text("# Vault Index", encoding="utf-8")
+
     fake_repo = MagicMock()
     service = NotebookLMApplicationService(
         repo=fake_repo,

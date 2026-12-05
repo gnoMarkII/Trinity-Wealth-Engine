@@ -814,3 +814,63 @@ async def test_pipeline_works_without_on_step_callback(monkeypatch, briefing_fil
         briefing_file, confirm_generation=True,
     )
     assert result.status == "completed"
+
+
+async def test_research_export_pipeline_extended_poll_readiness_tolerates_slow_indexing(monkeypatch, tmp_path):
+    """Verify run_research_export_pipeline defaults to 60x2s (120s) readiness window and succeeds past 12 polls."""
+    import inspect
+    from contextlib import asynccontextmanager
+    from tools.content.notebooklm import research_export_pipeline as rep
+
+    sig = inspect.signature(rep.run_research_export_pipeline)
+    assert sig.parameters["poll_attempts"].default == 60
+    assert sig.parameters["poll_interval"].default == 2.0
+
+    bundle_dir = tmp_path / "bundle"
+    sources_dir = bundle_dir / "sources"
+    sources_dir.mkdir(parents=True)
+    src_file = sources_dir / "00-guide.md"
+    src_file.write_text("# Research Guide\nContent", encoding="utf-8")
+    sha = rep.hashlib.sha256(src_file.read_bytes()).hexdigest()
+    (bundle_dir / "inventory.json").write_text(
+        rep.json.dumps({
+            "content_hash": "hash-abc",
+            "warnings": [],
+            "sources": [{"file_name": "00-guide.md", "relative_path": "sources/00-guide.md", "sha256": sha}],
+        }),
+        encoding="utf-8",
+    )
+
+    poll_calls = {"count": 0}
+
+    @asynccontextmanager
+    async def fake_open_session():
+        yield object()
+
+    async def fake_call_tool(session, name, args):
+        if name == "server_info":
+            return {"auth_status": "configured"}
+        if name == "notebook_create":
+            return {"notebook_id": "nb-slow", "notebook_url": "https://notebooklm.google.com/notebook/nb-slow"}
+        if name == "source_add":
+            return {"source_id": "src-slow"}
+        if name == "source_get_content":
+            poll_calls["count"] += 1
+            return {"status": "processing" if poll_calls["count"] < 15 else "ready", "content": src_file.read_text(encoding="utf-8")}
+        if name == "notebook_get":
+            return {"status": "success", "sources": [{"id": "src-slow"}]}
+        return {}
+
+    monkeypatch.setattr(rep.adapter, "open_session", fake_open_session)
+    monkeypatch.setattr(rep.adapter, "call_tool", fake_call_tool)
+
+    result = await rep.run_research_export_pipeline(
+        bundle_dir=bundle_dir,
+        export_id="exp-slow",
+        title="Slow Indexing Test",
+        poll_attempts=20,
+        poll_interval=0.0,
+    )
+    assert result["status"] == "ready"
+    assert result["uploaded_count"] == 1
+    assert poll_calls["count"] == 15

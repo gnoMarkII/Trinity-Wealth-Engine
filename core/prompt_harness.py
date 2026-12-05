@@ -1,6 +1,7 @@
 import os
 import re
 import logging
+import threading
 from typing import Dict, Any, Optional, Sequence
 from pathlib import Path
 
@@ -31,6 +32,7 @@ class PromptHarness:
             
         # Cache format: {filename: (mtime, content)}
         self._cache: Dict[str, tuple[float, str]] = {}
+        self._lock = threading.RLock()
 
     def _load_file_with_cache(self, filename: str, required: bool = True) -> str:
         filepath = self.agent_dir / filename
@@ -38,20 +40,21 @@ class PromptHarness:
             if required:
                 raise FileNotFoundError(f"Skill file missing: {filepath}")
             return ""
-            
+
         mtime = os.path.getmtime(filepath)
-        if filename in self._cache:
-            cached_mtime, cached_content = self._cache[filename]
-            if cached_mtime == mtime:
-                return cached_content
-                
-        log.info(f"Loading/hot-reloading skill file: {filepath}")
-        with open(filepath, "r", encoding="utf-8") as f:
-            raw_content = f.read()
-            
-        content = repair_mojibake(raw_content).strip()
-        self._cache[filename] = (mtime, content)
-        return content
+        with self._lock:
+            if filename in self._cache:
+                cached_mtime, cached_content = self._cache[filename]
+                if cached_mtime == mtime:
+                    return cached_content
+
+            log.info(f"Loading/hot-reloading skill file: {filepath}")
+            with open(filepath, "r", encoding="utf-8") as f:
+                raw_content = f.read()
+
+            content = repair_mojibake(raw_content).strip()
+            self._cache[filename] = (mtime, content)
+            return content
 
     def format_mustache(self, template: str, strict: bool = True, **kwargs: Any) -> str:
         """
@@ -211,10 +214,13 @@ class PromptHarness:
 TOOLS_PROMPTS_ROOT = Path(__file__).resolve().parent.parent / "prompts" / "tools"
 
 _harness_instances: Dict[str, PromptHarness] = {}
+_HARNESS_LOCK = threading.RLock()
+
 
 def get_harness(agent_name: str, skills_root: Optional[str | Path] = None) -> PromptHarness:
-    """Returns a singleton PromptHarness instance for the specified agent."""
+    """Returns a thread-safe singleton PromptHarness instance for the specified agent."""
     key = f"{agent_name}:{skills_root}"
-    if key not in _harness_instances:
-        _harness_instances[key] = PromptHarness(agent_name, skills_root)
-    return _harness_instances[key]
+    with _HARNESS_LOCK:
+        if key not in _harness_instances:
+            _harness_instances[key] = PromptHarness(agent_name, skills_root)
+        return _harness_instances[key]

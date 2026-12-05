@@ -15,6 +15,8 @@ ALLOWED_MODULES: frozenset[str] = frozenset({
     "functools",
     "typing",
     "dataclasses",
+    "re",
+    "trinity_tools",
 })
 
 FORBIDDEN_BUILTINS: frozenset[str] = frozenset({

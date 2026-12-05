@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import EquityStockControls, { parseEquityStock, updateEquityPromptAndTitle } from './EquityStockControls'
+import EquityStockControls from './EquityStockControls'
+import { parseEquityStock, updateEquityPromptAndTitle } from './equityStockControlHelpers'
 import { api } from '../../api/client'
 
 vi.mock('../../api/client', () => ({

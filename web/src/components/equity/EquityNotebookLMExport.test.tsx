@@ -297,4 +297,51 @@ describe('EquityNotebookLMExport', () => {
       screen.getByText(/00: คู่มือแนวทางการค้นคว้า & Prompt ตัวอย่าง/i)
     ).toBeInTheDocument()
   })
+
+  it('marks split document family failed if any -part- partition fails', async () => {
+    const mockPartial: EquityNotebookLMExportStatusDTO = {
+      export_id: 'eq_export_005',
+      ticker: 'GOOGL',
+      market: 'US',
+      job_id: 'job_005',
+      mode: 'all_retained',
+      state: 'partial',
+      stage: 'verifying',
+      snapshot_at: '2026-10-16T12:00:00Z',
+      bundle_hash: 'hashgooglpartial005',
+      notebooks: [],
+      counts: { total_sources: 3 },
+      source_results: [
+        { file_name: '00-research-guide.md', title: 'Guide', status: 'ready' },
+        { file_name: '09-structured-appendix-part-001.md', title: 'Appendix P1', status: 'ready' },
+        { file_name: '09-structured-appendix-part-002.md', title: 'Appendix P2', status: 'failed' },
+      ],
+      coverage: {
+        has_latest_analysis: true,
+        historical_analyses_count: 1,
+        has_financials: true,
+        has_sec_filings: true,
+        has_insider_trades: true,
+        earnings_calls_count: 1,
+        news_count: 10,
+        has_options_derivatives: false,
+        has_portfolio_holding: true,
+        user_notes_count: 5,
+      },
+      warnings: [],
+      error: 'Upload verification failed on part 002',
+      can_retry: true,
+    }
+    vi.mocked(api.getLatestEquityNotebookLMExport).mockResolvedValueOnce(mockPartial)
+
+    render(<EquityNotebookLMExport ticker="GOOGL" market="US" />)
+
+    const failedBadge = await screen.findByRole('button', { name: /ส่งออกไม่สำเร็จ/i })
+    await userEvent.click(failedBadge)
+
+    expect(
+      screen.getByText(/09: ภาคผนวกข้อมูลโครงสร้างเชิงลึก \(Structured JSON Appendix\) \(2 ส่วน\)/i)
+    ).toBeInTheDocument()
+    expect(screen.getByText('failed')).toBeInTheDocument()
+  })
 })

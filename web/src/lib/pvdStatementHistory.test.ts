@@ -145,8 +145,10 @@ describe('PVD statement history', () => {
     expect(latest.comparisons.find((item) => item.code === 'FUND_B')?.deltaCents).toBe(-2n)
     expect(latest.comparisons.find((item) => item.code === 'FUND_C')?.status).toBe('zero_both')
     expect(latest.comparisons.find((item) => item.code === 'FUND_H')?.status).toBe('new')
-    expect(latest.funds.find((fund) => fund.code === 'FUND_A')?.rawValueCents).toBe(10001n)
-    expect(latest.funds.find((fund) => fund.code === 'FUND_A')?.units! * latest.funds.find((fund) => fund.code === 'FUND_A')!.nav).not.toBe(Number(latest.funds.find((fund) => fund.code === 'FUND_A')!.rawValueCents) / 100)
+    const fundA = latest.funds.find((fund) => fund.code === 'FUND_A')
+    expect(fundA).toBeDefined()
+    expect(fundA!.rawValueCents).toBe(10001n)
+    expect(fundA!.units * fundA!.nav).not.toBe(Number(fundA!.rawValueCents) / 100)
   })
 
   it('flags conflicting duplicate IDs, duplicate fund codes, partial adjustments, and same-day statements', () => {

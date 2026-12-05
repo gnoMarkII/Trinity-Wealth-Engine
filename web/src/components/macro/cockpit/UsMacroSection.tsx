@@ -1,11 +1,13 @@
 import React, { useState } from 'react'
 import type {
-  TreasuryYieldCurveDTO,
-  CommodityVolSnapshotDTO,
   AuctionDemandSnapshotDTO,
-  UsNationalDebtDTO,
-  MacroDashboardDTO,
+  CommodityVolSnapshotDTO,
   CryptoMacroLiquidityDTO,
+  FinancialStressResponseDTO,
+  MacroDashboardDTO,
+  MetalsCotResponseDTO,
+  TreasuryYieldCurveDTO,
+  UsNationalDebtDTO,
 } from '../../../api/types'
 import { CryptoLiquidityCard } from '../CryptoLiquidityCard'
 import { YieldCurveChart } from './YieldCurveChart'
@@ -15,11 +17,12 @@ import { CommodityVolCard } from '../CommodityVolCard'
 import { TreasuryAuctionDemandCard } from '../TreasuryAuctionDemandCard'
 import { StackedAreaChart } from '../../charts/StackedAreaChart'
 import { SectorRotationDashboard } from './SectorRotationDashboard'
+import { SectionGuideHeader } from '../explainer/SectionGuideHeader'
 
 interface UsMacroSectionProps {
   yieldCurve: TreasuryYieldCurveDTO | null
-  financialStress: any | null
-  metalsCot: any | null
+  financialStress: FinancialStressResponseDTO | null
+  metalsCot: MetalsCotResponseDTO | null
   commodityVol: CommodityVolSnapshotDTO[] | null
   auctionDemandNote: AuctionDemandSnapshotDTO | null
   auctionDemandBill: AuctionDemandSnapshotDTO | null
@@ -33,6 +36,7 @@ interface UsMacroSectionProps {
   aiData?: MacroDashboardDTO | null
   aiLoading?: boolean
   aiError?: string | null
+  viewMode?: 'easy' | 'pro'
 }
 
 export const UsMacroSection: React.FC<UsMacroSectionProps> = ({
@@ -49,32 +53,21 @@ export const UsMacroSection: React.FC<UsMacroSectionProps> = ({
   loadingStress = false,
   errorYield = null,
   errorStress = null,
+  viewMode = 'easy',
 }) => {
-  const [showGlobalContext, setShowGlobalContext] = useState(false)
+  // Local Expand strictly isolated from Global Easy/Pro switch!
+  const [localExpandedProTools, setLocalExpandedProTools] = useState(false)
+  const isProToolsOpen = viewMode === 'pro' || localExpandedProTools
 
   return (
     <div className="space-y-6">
-      {/* 1. S&P 500 Sector Rotation Analysis (RRG & Relative Momentum) */}
-      <SectorRotationDashboard />
-
-      {/* Crypto Macro Liquidity Radar (Level 1 Proxy) */}
-      <CryptoLiquidityCard
-        data={cryptoLiquidity}
-        loading={loadingCrypto}
-      />
-
-      {/* 2. US Primary Market & Yield Observables (Verified Data) */}
+      {/* 1. Basics First: US Yield Curve & Financial Stress (Moved ABOVE RRG for beginner clarity) */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between border-b border-sky-100/70 pb-2">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <span>ข้อมูลตลาดและอัตราผลตอบแทนสหรัฐฯ (US Observables)</span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              ข้อมูลปฐมภูมิทางการจาก US Treasury และ OFR ใช้ประเมินเส้นอัตราผลตอบแทนและความตึงตัวของระบบการเงิน
-            </p>
-          </div>
-        </div>
+        <SectionGuideHeader
+          title="1. สัญญาณสุขภาพเศรษฐกิจและระบบการเงินสหรัฐฯ (พื้นฐานที่ต้องดูก่อน)"
+          whatText="เช็กเส้นดอกเบี้ยพันธบัตร (Yield Curve) และความตึงตัวระบบธนาคาร (Financial Stress)"
+          whyText="ถ้าเส้นดอกเบี้ยชันปกติและระบบการเงินไม่ตึง โอกาสเกิดวิกฤตฉับพลันจะต่ำ"
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
           <YieldCurveChart data={yieldCurve} loading={loadingYield} error={errorYield} />
@@ -83,31 +76,43 @@ export const UsMacroSection: React.FC<UsMacroSectionProps> = ({
             asOfDate={financialStress?.as_of_date}
             regime={financialStress?.regime}
             categories={financialStress?.categories}
+            isStale={financialStress?.is_stale}
             loading={loadingStress}
             error={errorStress}
           />
         </div>
       </div>
 
-      {/* 3. Global Context with US Impact (Collapsible Accordion) */}
-      <div className="rounded-2xl border border-slate-200/90 bg-white/80 p-4 shadow-sm">
+      {/* 2. S&P 500 Sector Rotation Analysis (RRG with Beginner 4-Zone Guide) */}
+      <SectorRotationDashboard viewMode={viewMode} />
+
+      {/* 3. Pro Deep Tools (Local Expand in Easy Mode, auto-open in Pro Mode) */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white/85 p-4 shadow-sm">
         <button
           type="button"
-          onClick={() => setShowGlobalContext(!showGlobalContext)}
-          className="flex items-center justify-between w-full text-left font-semibold text-sm text-slate-800 hover:text-sky-700 transition-colors"
+          onClick={() => setLocalExpandedProTools((prev) => !prev)}
+          aria-expanded={isProToolsOpen}
+          className="flex items-center justify-between w-full text-left font-semibold text-sm text-slate-800 hover:text-sky-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 rounded-lg"
         >
-          <div className="flex items-center gap-2">
-            <span>🌐</span>
-            <span>บริบทโลกที่มีผลต่อสหรัฐฯ (Commodity Vol, Gold COT, Debt & Auctions)</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>🔬</span>
+            <span>เครื่องมือเจาะลึกเพิ่มเติม (Crypto Liquidity, Gold COT, Commodity Vol, Auctions &amp; US Debt)</span>
             <span className="text-[11px] font-normal text-slate-500">
-              {showGlobalContext ? '(คลิกเพื่อย่อ)' : '(คลิกเพื่อขยายดูรายละเอียด 4 แผง)'}
+              {viewMode === 'pro'
+                ? '(เปิดอัตโนมัติในโหมดเจาะลึก)'
+                : localExpandedProTools
+                  ? '(คลิกเพื่อย่อเฉพาะส่วนนี้)'
+                  : '(คลิกเพื่อขยายดูรายละเอียด 5 แผง)'}
             </span>
           </div>
-          <span className="font-mono text-xs text-slate-500">{showGlobalContext ? '▲' : '▼'}</span>
+          <span className="font-mono text-xs text-sky-700 shrink-0">{isProToolsOpen ? '▲' : '▼'}</span>
         </button>
 
-        {showGlobalContext && (
+        {isProToolsOpen && (
           <div className="mt-4 space-y-5 border-t border-slate-100 pt-4">
+            {/* Crypto Macro Liquidity Radar */}
+            <CryptoLiquidityCard data={cryptoLiquidity} loading={loadingCrypto} />
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
               {/* CFTC Gold COT */}
               {metalsCot ? (
@@ -122,6 +127,7 @@ export const UsMacroSection: React.FC<UsMacroSectionProps> = ({
                   managedMoney={metalsCot.managed_money}
                   swapDealers={metalsCot.swap_dealers}
                   producerMerchant={metalsCot.producer_merchant}
+                  isStale={metalsCot.is_stale}
                 />
               ) : (
                 <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs text-slate-500">
@@ -157,11 +163,11 @@ export const UsMacroSection: React.FC<UsMacroSectionProps> = ({
                     },
                   }))}
                 categories={[
-                  { key: 'public', label: 'Debt Held by Public', color: '#0284c7' },
-                  { key: 'intragov', label: 'Intragovernmental Holdings', color: '#8b5cf6' },
+                  { key: 'public', label: 'หนี้ที่ถือโดยประชาชน/นักลงทุน', color: '#0284c7' },
+                  { key: 'intragov', label: 'หนี้ระหว่างหน่วยงานรัฐ', color: '#8b5cf6' },
                 ]}
-                title="US National Debt: Debt to the Penny (Held by Public vs Intragovernmental)"
-                subtitle="ข้อมูลหนี้สาธารณะสหรัฐฯ รายวันจาก US Treasury Fiscal Data ไม่นับรวม Maturity Composition ตามนิยามข้อมูล"
+                title="หนี้สาธารณะสหรัฐฯ รายวัน (US National Debt)"
+                subtitle="ติดตามภาระหนี้รวมของรัฐบาลสหรัฐฯ จากกระทรวงการคลัง (US Treasury Fiscal Data)"
                 unit="$T"
                 height={260}
                 defaultMode="absolute"

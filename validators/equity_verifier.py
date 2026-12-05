@@ -11,7 +11,6 @@ Validates LLM-generated narrative against deterministic quant data:
    narrative must not give an unhedged strong buy recommendation.
 """
 from dataclasses import dataclass, field
-import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -114,8 +113,10 @@ def invoke_equity_with_verifier(
     agent_name: str = "equity_synthesizer",
 ) -> tuple[EquityNarrativeOutput, EquityVerificationResult]:
     """Invoke LLM for EquityNarrativeOutput with verification probe and best-of retry."""
+    from core.security import sanitize_messages_for_llm
+
     structured = model.with_structured_output(EquityNarrativeOutput)
-    current_messages = list(messages)
+    current_messages = list(sanitize_messages_for_llm(messages))
 
     narrative = structured.invoke(current_messages)
     quality = EquityVerificationResult.from_narrative(narrative, quant_data)
@@ -130,7 +131,7 @@ def invoke_equity_with_verifier(
             "role": "human",
             "content": f"{quality.retry_feedback}\n\nกรุณาสร้างและส่งคืนอ็อบเจกต์ EquityNarrativeOutput ฉบับแก้ไขให้ถูกต้องตามข้อจำกัดข้างต้น",
         }
-        current_messages.append(retry_msg)
+        current_messages.append(sanitize_messages_for_llm([retry_msg])[0])
         try:
             new_narrative = structured.invoke(current_messages)
             new_quality = EquityVerificationResult.from_narrative(new_narrative, quant_data)
@@ -149,26 +150,24 @@ def invoke_equity_with_verifier(
         finally:
             retries_left -= 1
 
-    try:
-        from tools.telemetry.failure_ledger import record_probe_event
-        if initial_issues:
-            event_type = "probe_resolved" if not quality.should_retry else "probe_failed"
-            resolved = not quality.should_retry
-            issues = initial_issues
-        else:
-            event_type = "probe_clean_first_pass"
-            resolved = True
-            issues = []
+    from validators.telemetry_hook import emit_probe_event
 
-        record_probe_event(
-            domain="equity",
-            event_type=event_type,
-            issues=issues,
-            resolved=resolved,
-            retries_count=max_retries - retries_left,
-            context_meta={"agent": agent_name, "ticker": quant_data.get("ticker") if quant_data else None},
-        )
-    except Exception as exc:
-        logger.debug(f"Telemetry recording skipped: {exc}")
+    if initial_issues:
+        event_type = "probe_resolved" if not quality.should_retry else "probe_failed"
+        resolved = not quality.should_retry
+        issues = initial_issues
+    else:
+        event_type = "probe_clean_first_pass"
+        resolved = True
+        issues = []
+
+    emit_probe_event(
+        domain="equity",
+        event_type=event_type,
+        issues=issues,
+        resolved=resolved,
+        retries_count=max_retries - retries_left,
+        context_meta={"agent": agent_name, "ticker": quant_data.get("ticker") if quant_data else None},
+    )
 
     return narrative, quality

@@ -5,7 +5,16 @@
   "allOf": [{"$ref": "../core/note-v2.json"}],
   "required": ["document_role", "portfolio_id", "search_scope"],
   "properties": {
-    "document_role": {"const": "projection"},
+    "document_role": {
+      "enum": [
+        "projection",
+        "portfolio_state",
+        "portfolio_item",
+        "goals",
+        "watchlist",
+        "journal"
+      ]
+    },
     "portfolio_id": {"type": "string", "minLength": 1},
     "search_scope": {"const": "excluded"},
     "projection_of": {"const": "portfolio_transactions"},

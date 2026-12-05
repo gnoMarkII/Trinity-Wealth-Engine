@@ -34,29 +34,39 @@ class SqliteInvestorRuntimeUow(InvestorRuntimeUow):
         if self._conn is None:
             self._conn = get_connection(self._db_path)
             self._owns_conn = True
-        if not self._conn.in_transaction:
-            self._conn.execute("BEGIN IMMEDIATE")
-            self._owns_transaction = True
+        try:
+            if not self._conn.in_transaction:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._owns_transaction = True
+        except Exception:
+            if self._owns_conn and self._conn is not None:
+                try:
+                    self._conn.close()
+                finally:
+                    self._conn = None
+                    self._owns_conn = False
+            raise
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         if self._conn is not None:
-            if not self._owns_transaction:
+            try:
+                if self._owns_transaction:
+                    if exc_type is not None:
+                        try:
+                            self._conn.rollback()
+                        except Exception:
+                            pass
+                    else:
+                        self._conn.commit()
+            finally:
+                self._owns_transaction = False
                 if self._owns_conn:
-                    self._conn.close()
-                    self._conn = None
-                return
-            if exc_type is not None:
-                try:
-                    self._conn.rollback()
-                except Exception:
-                    pass
-            else:
-                self._conn.commit()
-            if self._owns_conn:
-                self._conn.close()
-                self._conn = None
-            self._owns_transaction = False
+                    try:
+                        self._conn.close()
+                    finally:
+                        self._conn = None
+                        self._owns_conn = False
 
     @property
     def conn(self) -> sqlite3.Connection:

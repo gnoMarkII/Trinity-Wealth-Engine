@@ -794,7 +794,11 @@ export const EarningsCallTab: React.FC<EarningsCallTabProps> = ({ ticker }) => {
                   </div>
                   <div>
                     <Link
-                      to="/kanban"
+                      to={
+                        result?.kanban_card_id && result.period === currentActiveCall.period
+                          ? `/manager?view=kanban&card=${encodeURIComponent(result.kanban_card_id)}`
+                          : '/manager?view=kanban'
+                      }
                       className="inline-flex items-center gap-1 text-sky-600 hover:text-sky-800 font-semibold underline underline-offset-2"
                     >
                       <span>เปิดดูในการ์ด Kanban Board</span>

@@ -415,11 +415,12 @@ def build_cleanup_plan(snapshot: Mapping[str, Any], *, policy_version: str = "r1
 
 
 def write_jsonl(path: str | Path, rows: Iterable[Mapping[str, Any]]) -> None:
+    from tools._atomic_io import _atomic_write_to
+
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
+    _atomic_write_to(
+        target,
         "".join(json.dumps(_json_safe(dict(row)), ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
-        encoding="utf-8",
     )
 
 

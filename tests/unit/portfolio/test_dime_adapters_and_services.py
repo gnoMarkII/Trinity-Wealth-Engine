@@ -222,8 +222,10 @@ def test_dime_sync_service_sync_history_and_partial_quarantine(isolated_portfoli
     batch_svc = BatchTradeImportService(repo=repo)
 
     from unittest.mock import MagicMock
+    from tools.portfolio.adapters.markdown.sync_history_adapter import MarkdownSyncHistoryStoreAdapter
     from tools.portfolio.ports.trade_ingestion_port import TradeDocumentMetadata
-    from tools.portfolio.services.dime_sync_service import DimeSyncService, _load_sync_history
+    from tools.portfolio.services.dime_sync_service import DimeSyncService
+    history_store = MarkdownSyncHistoryStoreAdapter()
 
     mock_email_source = MagicMock()
     mock_parser = MagicMock()
@@ -275,6 +277,7 @@ def test_dime_sync_service_sync_history_and_partial_quarantine(isolated_portfoli
         parser=mock_parser,
         staging=staging,
         batch_import_service=batch_svc,
+        history_store=history_store,
     )
 
     # Run stream_batch_sync
@@ -288,7 +291,7 @@ def test_dime_sync_service_sync_history_and_partial_quarantine(isolated_portfoli
     assert scan_id != ""
 
     # Before commit, sync history must be empty!
-    hist_before = _load_sync_history("default", "tester@example.com")
+    hist_before = history_store.load_history("dime", "default", "tester@example.com")
     assert hist_before["synced_emails"] == {}
 
     # Commit staged
@@ -297,7 +300,7 @@ def test_dime_sync_service_sync_history_and_partial_quarantine(isolated_portfoli
     # After commit:
     # Email 1 (valid) must be in synced_emails
     # Email 2 (quarantined) must NOT be in synced_emails!
-    hist_after = _load_sync_history("default", "tester@example.com")
+    hist_after = history_store.load_history("dime", "default", "tester@example.com")
     assert "gm_msg_1" in hist_after["synced_emails"]
     assert "gm_msg_2" not in hist_after["synced_emails"]
     assert hist_after["synced_emails"]["gm_msg_1"]["order_ids"] == ["ORD_G1"]

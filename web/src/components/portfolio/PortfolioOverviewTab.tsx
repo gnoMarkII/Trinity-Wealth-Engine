@@ -280,11 +280,10 @@ export default function PortfolioOverviewTab({
                 {rebalanceCandidates.map((c) => (
                   <span
                     key={c.bucket_id}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold font-sans tabular-nums ${
-                      c.direction === 'over'
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold font-sans tabular-nums ${c.direction === 'over'
                         ? 'border-amber-300 bg-amber-100/80 text-amber-900'
                         : 'border-rose-300 bg-rose-100/80 text-rose-900'
-                    }`}
+                      }`}
                   >
                     <span>{c.name}:</span>
                     <span>
@@ -507,9 +506,8 @@ export default function PortfolioOverviewTab({
                       }}
                       onMouseEnter={() => setHoveredBucket(s.bucket_id)}
                       onMouseLeave={() => setHoveredBucket(null)}
-                      className={`cursor-pointer transition-all focus-visible:outline-none focus-visible:bg-sky-100/70 ${
-                        isHovered ? 'bg-flow-cyan/15 scale-[1.005]' : 'hover:bg-sky-50/60'
-                      }`}
+                      className={`cursor-pointer transition-all focus-visible:outline-none focus-visible:bg-sky-100/70 ${isHovered ? 'bg-flow-cyan/15 scale-[1.005]' : 'hover:bg-sky-50/60'
+                        }`}
                     >
                       <td className="px-3.5 py-3.5 font-medium text-slate-900 flex items-center gap-2.5" aria-label="Bucket Details">
                         <span
@@ -530,30 +528,30 @@ export default function PortfolioOverviewTab({
                       <td className="px-3.5 py-3.5 text-right font-mono tabular-nums font-bold text-slate-900 text-xs sm:text-sm whitespace-nowrap">
                         {s.actual_percent.toFixed(1)}%
                       </td>
-                      <td className="px-3.5 py-3.5 text-right align-middle whitespace-nowrap">
-                        <div className="flex flex-col items-end gap-1">
-                          <span
-                            className={`inline-block rounded-lg border px-2 py-0.5 text-xs font-mono tabular-nums font-bold ${varColorClass}`}
-                          >
-                            {s.variance > 0 ? '+' : ''}
-                            {s.variance.toFixed(1)}%
-                          </span>
-                          <div className="w-16 sm:w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden relative flex items-center">
-                            <div className="absolute left-1/2 top-0 bottom-0 w-[1px] bg-slate-300 z-10" />
-                            {s.variance > 0 ? (
-                              <div
-                                className="h-full bg-amber-500 rounded-r-full transition-all duration-300 absolute left-1/2"
-                                style={{ width: `${barPercent}%` }}
-                              />
-                            ) : s.variance < 0 ? (
-                              <div
-                                className="h-full bg-rose-500 rounded-l-full transition-all duration-300 absolute right-1/2"
-                                style={{ width: `${barPercent}%` }}
-                              />
-                            ) : null}
+                        <td className="px-3.5 py-3.5 text-right align-middle whitespace-nowrap" aria-label={`Variance ${s.variance > 0 ? '+' : ''}${s.variance.toFixed(1)}%`}>
+                          <div className="flex flex-col items-end gap-1">
+                            <span
+                              className={`inline-block rounded-lg border px-2 py-0.5 text-xs font-mono tabular-nums font-bold ${varColorClass}`}
+                            >
+                              {s.variance > 0 ? '+' : ''}
+                              {s.variance.toFixed(1)}%
+                            </span>
+                            <div className="w-16 sm:w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden relative flex items-center">
+                              <div className="absolute left-1/2 top-0 bottom-0 w-[1px] bg-slate-300 z-10" />
+                              {s.variance > 0 ? (
+                                <div
+                                  className="h-full bg-amber-500 rounded-r-full transition-all duration-300 absolute left-1/2"
+                                  style={{ width: `${barPercent}%` }}
+                                />
+                              ) : s.variance < 0 ? (
+                                <div
+                                  className="h-full bg-rose-500 rounded-l-full transition-all duration-300 absolute right-1/2"
+                                  style={{ width: `${barPercent}%` }}
+                                />
+                              ) : null}
+                            </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
                     </tr>
                   )
                 })}
@@ -594,7 +592,7 @@ export default function PortfolioOverviewTab({
       <PortfolioPerformanceCard
         performanceRows={performanceRows ?? []}
         daysRange={daysRange}
-        onChangeDaysRange={onChangeDaysRange ?? (() => {})}
+        onChangeDaysRange={onChangeDaysRange ?? (() => { })}
         portfolioId={portfolioId}
         onSnapshotTriggered={onSnapshotTriggered}
       />

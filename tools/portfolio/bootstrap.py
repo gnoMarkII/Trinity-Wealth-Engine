@@ -11,8 +11,10 @@ from tools.portfolio.ports.journal_port import TradeJournalPort
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.dividend_port import DividendHistoryPort
 from tools.portfolio.ports.trade_ingestion_port import (
-    TradeEmailSourcePort,
+    ScbamHtmlParserPort,
+    SyncHistoryStorePort,
     TradeDocumentParserPort,
+    TradeEmailSourcePort,
     TradeStagingPort,
 )
 
@@ -50,6 +52,8 @@ class PortfolioDependencies:
     arr_gold_parser: Optional[ArrGoldParserPort] = None
     staging: Optional[TradeStagingPort] = None
     thai_fund_adapter: Optional[ThaiFundPricePort] = None
+    sync_history_store: Optional[SyncHistoryStorePort] = None
+    scbam_parser: Optional[ScbamHtmlParserPort] = None
 
 
 def resolve_legacy_portfolio_dependencies(
@@ -95,6 +99,8 @@ def resolve_legacy_portfolio_dependencies(
             wealthx_parser=defaults.wealthx_parser,
             staging=defaults.staging,
             thai_fund_adapter=defaults.thai_fund_adapter,
+            sync_history_store=defaults.sync_history_store,
+            scbam_parser=defaults.scbam_parser,
         )
 
     defaults = build_default_portfolio_dependencies(db_path=db_path)
@@ -111,6 +117,8 @@ def resolve_legacy_portfolio_dependencies(
         wealthx_parser=defaults.wealthx_parser,
         staging=defaults.staging,
         thai_fund_adapter=defaults.thai_fund_adapter,
+        sync_history_store=defaults.sync_history_store,
+        scbam_parser=defaults.scbam_parser,
     )
 
 
@@ -151,6 +159,8 @@ def build_default_portfolio_dependencies(db_path: Optional[str] = None) -> Portf
 
     from tools.portfolio.adapters.dime.gmail_imap_adapter import GmailImapSourceAdapter
     from tools.portfolio.adapters.dime.isolated_parser_adapter import IsolatedDimePdfParserAdapter
+    from tools.portfolio.adapters.markdown.sync_history_adapter import MarkdownSyncHistoryStoreAdapter
+    from tools.portfolio.adapters.scb.scbam_parser_adapter import ScbamHtmlParserAdapter
     from tools.portfolio.adapters.wealthx.wealthx_parser_adapter import WealthXPdfParserAdapter
     from tools.portfolio.adapters.arr_gold.arr_gold_parser_adapter import ArrGoldParserAdapter
 
@@ -159,6 +169,8 @@ def build_default_portfolio_dependencies(db_path: Optional[str] = None) -> Portf
     wealthx_parser = WealthXPdfParserAdapter()
     arr_gold_parser = ArrGoldParserAdapter()
     staging = get_default_staging_adapter()
+    sync_history_store = MarkdownSyncHistoryStoreAdapter()
+    scbam_parser = ScbamHtmlParserAdapter()
 
     return PortfolioDependencies(
         repo=repo,
@@ -174,6 +186,8 @@ def build_default_portfolio_dependencies(db_path: Optional[str] = None) -> Portf
         arr_gold_parser=arr_gold_parser,
         staging=staging,
         thai_fund_adapter=fund_price_provider,
+        sync_history_store=sync_history_store,
+        scbam_parser=scbam_parser,
     )
 
 
@@ -243,6 +257,7 @@ def build_portfolio_application(
             parser=resolved_deps.parser,
             staging=resolved_deps.staging,
             batch_import_service=batch_import_service,
+            history_store=resolved_deps.sync_history_store,
         )
 
     wealthx_sync_service = None
@@ -252,6 +267,7 @@ def build_portfolio_application(
             parser=resolved_deps.wealthx_parser,
             staging=resolved_deps.staging,
             batch_import_service=batch_import_service,
+            history_store=resolved_deps.sync_history_store,
         )
 
     scbam_sync_service = None
@@ -261,6 +277,8 @@ def build_portfolio_application(
             price_port=resolved_deps.thai_fund_adapter,
             staging=resolved_deps.staging,
             batch_importer=batch_import_service,
+            scbam_parser=resolved_deps.scbam_parser,
+            history_store=resolved_deps.sync_history_store,
         )
 
     arr_gold_sync_service = None
@@ -270,6 +288,7 @@ def build_portfolio_application(
             parser=resolved_deps.arr_gold_parser,
             staging=resolved_deps.staging,
             batch_import_service=batch_import_service,
+            history_store=resolved_deps.sync_history_store,
         )
 
     return PortfolioApplication(

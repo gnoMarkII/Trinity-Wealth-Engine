@@ -1,10 +1,13 @@
 """FastAPI Sub-router for Portfolio CRUD, State, Buckets, and Allocation Targets."""
+from typing import Any, Callable
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.auth import require_session
-from api.dependencies import get_portfolio_service
+from api.dependencies import get_bucket_recommendation_fn, get_portfolio_service
+from core.logger import get_logger
 from tools.portfolio.service import PortfolioService
-from tools.portfolio.services.bucket_ai_service import recommend_holding_buckets
+
+logger = get_logger(__name__)
 from api.schemas import (
     PortfolioMetaDTO,
     CreatePortfolioRequestDTO,
@@ -139,15 +142,18 @@ def batch_assign_holding_buckets(
 def recommend_holding_buckets_endpoint(
     portfolio_id: str = "default",
     service: PortfolioService = Depends(get_portfolio_service),
+    bucket_recommender: Callable[[Any], Any] = Depends(get_bucket_recommendation_fn),
 ) -> HoldingsBucketRecommendationResponseDTO:
     with handle_portfolio_exceptions():
         state = service.get_structured_portfolio_state(portfolio_id=portfolio_id)
         try:
-            return recommend_holding_buckets(state)
+            rec_result = bucket_recommender(state)
+            return HoldingsBucketRecommendationResponseDTO.model_validate(rec_result.model_dump())
         except Exception as exc:
+            logger.exception("AI bucket recommendation failed for portfolio=%s: %s", portfolio_id, exc)
             raise HTTPException(
                 status_code=503,
-                detail=f"ระบบ AI แนะนำกลุ่มกลยุทธ์ไม่พร้อมใช้งาน: {exc}",
+                detail="ระบบ AI แนะนำกลุ่มกลยุทธ์ไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่อีกครั้ง",
             ) from exc
 
 

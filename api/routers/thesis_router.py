@@ -5,107 +5,33 @@ from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
 
 from api.auth import require_session
 from api.dependencies import get_thesis_service, get_thesis_synthesis_service
+from api.schemas.thesis import (
+    BatchSynthesizeRequestDTO,
+    CatalystEventDTO,
+    CreateThesisRequestDTO,
+    EarningsBridgeDriverDTO,
+    EarningsBridgeRequestDTO,
+    FalsifierRuleDTO,
+    SynthesizeThesisRequestDTO,
+    ThesisClaimDTO,
+    WatchdogScanResponseDTO,
+)
 from application.thesis.thesis_service import ThesisApplicationService
 from application.thesis.thesis_synthesis_service import ThesisSynthesisApplicationService
 from core.equity_analytics.earnings_bridge import DriverCategory, EarningsBridgeEngine, EarningsDriver
+from core.logger import get_logger
 from core.security import validate_ticker
 from core.thesis.evidence_taxonomy import EvidenceTier
 from core.thesis.models import CatalystEvent, FalsifierRule
 from api.routers.thesis.router_catalyst import router as catalyst_router
 
+logger = get_logger(__name__)
+
 router = APIRouter(prefix="/api/thesis", tags=["thesis"], dependencies=[Depends(require_session)])
 router.include_router(catalyst_router)
-
-
-class FalsifierRuleDTO(BaseModel):
-    falsifier_id: str
-    metric_name: str
-    operator: str
-    threshold_value: str
-    unit: str = "USD"
-    period_basis: str = "QUARTERLY"
-    invalidation_impact: str = "BREAKS_BUY_CASE"
-    narrative_explanation: str = ""
-
-
-class CatalystEventDTO(BaseModel):
-    catalyst_id: str
-    event_name: str
-    expected_date_str: str
-    confidence_window_days: int = 7
-    source_locator: str = ""
-    status: str = "PENDING"
-    observed_date_str: Optional[str] = None
-
-
-class ThesisClaimDTO(BaseModel):
-    claim_id: str
-    ticker: str
-    version: int
-    prior_claim_id: Optional[str] = None
-    as_of_utc: str
-    claim_statement: str
-    falsifiers: List[FalsifierRuleDTO]
-    linked_catalysts: List[CatalystEventDTO]
-    status: str
-    evidence_tier: str
-    author_role: str
-    checksum_sha256: str
-
-
-class CreateThesisRequestDTO(BaseModel):
-    claim_statement: str = Field(..., min_length=5, description="Core thesis statement")
-    falsifiers: List[FalsifierRuleDTO] = Field(default_factory=list)
-    catalysts: List[CatalystEventDTO] = Field(default_factory=list)
-    evidence_tier: str = Field(default="DOCUMENTED")
-    author_role: str = Field(default="HUMAN_PM")
-    prior_claim_id: Optional[str] = Field(default=None, description="Set for revisions")
-    as_of_utc: Optional[str] = None
-
-
-class WatchdogScanResponseDTO(BaseModel):
-    exceptions_detected: int
-    exceptions: List[Dict[str, Any]]
-
-
-class SynthesizeThesisRequestDTO(BaseModel):
-    dry_run: bool = Field(default=False)
-    custom_stop_loss: Optional[float] = None
-    custom_growth_floor: Optional[float] = None
-    custom_margin_floor: Optional[float] = None
-    author_role: str = Field(default="HERMES_ADVISOR")
-
-
-class BatchSynthesizeRequestDTO(BaseModel):
-    portfolio_id: str = Field(default="default")
-    dry_run: bool = Field(default=False)
-
-
-class EarningsBridgeDriverDTO(BaseModel):
-    name: str
-    category: str
-    impact_value: str
-    unit: str = "USD"
-    narrative: str = ""
-
-
-class EarningsBridgeRequestDTO(BaseModel):
-    ticker: str
-    period: str
-    as_of_date: Optional[str] = None
-    revenue_reported: str
-    revenue_consensus: str
-    eps_reported: str
-    eps_consensus: str
-    revenue_unit: str = "USD_M"
-    eps_unit: str = "USD"
-    ebit_margin_reported: Optional[str] = None
-    ebit_margin_consensus: Optional[str] = None
-    revenue_drivers: Optional[List[EarningsBridgeDriverDTO]] = None
 
 
 @router.get("/{ticker}", response_model=Optional[ThesisClaimDTO])
@@ -117,7 +43,7 @@ def get_active_thesis(
     try:
         clean = validate_ticker(ticker)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     claim = service.get_active_thesis(clean)
     if not claim:
         return None
@@ -134,7 +60,7 @@ def get_thesis_as_of(
     try:
         clean = validate_ticker(ticker)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
     claim = service.get_thesis_as_of(ticker=clean, as_of_utc=as_of_utc)
     if not claim:
         return None
@@ -154,9 +80,10 @@ def evaluate_watchdog_scan(
             exceptions=[e.to_dict() for e in exceptions],
         )
     except Exception as exc:
+        logger.exception("Watchdog evaluation failed for ticker=%s: %s", ticker, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Watchdog evaluation failed: {exc}",
+            detail="Watchdog evaluation failed due to an internal error.",
         )
 
 
@@ -176,10 +103,16 @@ def synthesize_thesis_for_ticker(
             custom_margin_floor=req.custom_margin_floor,
             author_role=req.author_role,
         )
-    except Exception as exc:
+    except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to synthesize thesis for {ticker}: {exc}",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        )
+    except Exception as exc:
+        logger.exception("Failed to synthesize thesis for %s: %s", ticker, exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to synthesize thesis due to an internal error.",
         )
 
 
@@ -194,10 +127,16 @@ def batch_synthesize_portfolio_theses(
             portfolio_id=req.portfolio_id,
             dry_run=req.dry_run,
         )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        )
     except Exception as exc:
+        logger.exception("Batch thesis synthesis failed for portfolio=%s: %s", req.portfolio_id, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Batch thesis synthesis failed: {exc}",
+            detail="Batch thesis synthesis failed due to an internal error.",
         )
 
 
@@ -237,10 +176,16 @@ def generate_earnings_bridge(
             revenue_drivers=drivers,
         )
         return bridge.to_dict()
-    except Exception as exc:
+    except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to generate earnings bridge: {exc}",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        )
+    except Exception as exc:
+        logger.exception("Failed to generate earnings bridge for %s: %s", req.ticker, exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to generate earnings bridge due to an internal error.",
         )
 
 
@@ -301,9 +246,15 @@ def record_or_revise_thesis(
                 as_of_utc=req.as_of_utc,
             )
         return ThesisClaimDTO(**record.to_dict())
-    except Exception as exc:
+    except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to record thesis: {exc}",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        )
+    except Exception as exc:
+        logger.exception("Failed to record thesis for %s: %s", ticker, exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to record thesis due to an internal error.",
         )
 

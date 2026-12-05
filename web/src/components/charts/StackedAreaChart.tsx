@@ -202,12 +202,14 @@ export const StackedAreaChart: React.FC<StackedAreaChartProps> = ({
         ))}
       </div>
 
-      <div className="relative w-full overflow-hidden rounded-xl border border-sky-100 bg-gradient-to-b from-slate-50/80 via-white to-sky-50/20 p-2 shadow-sm">
+      <div
+        className="relative w-full overflow-hidden rounded-xl border border-sky-100 bg-gradient-to-b from-slate-50/80 via-white to-sky-50/20 p-2 shadow-sm"
+        onMouseLeave={() => setHoverIndex(null)}
+      >
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="h-full w-full select-none"
           preserveAspectRatio="none"
-          onMouseLeave={() => setHoverIndex(null)}
           role="figure"
           aria-label={title || 'Stacked Area Chart'}
         >

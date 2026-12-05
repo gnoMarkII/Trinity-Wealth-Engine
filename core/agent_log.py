@@ -1,6 +1,8 @@
-"""Agent activity logger — structured Markdown logs in Obsidian
+"""Agent activity logger — structured Markdown logs stored in external runtime directory.
 
-Format: Foldable Callouts representing lifecycle of a turn
+Format: Foldable Callouts representing lifecycle of a turn.
+All logged content is atomically persisted outside Obsidian Vault (per storage_contract.json
+operational_logs=external_runtime) and scrubbed through core.security.redact_for_egress.
 """
 import os
 import json
@@ -9,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from core.security import anonymize_pii
+from core.security import redact_for_egress
 
 _PREVIEW_LIMIT = 3000
 _lock = Lock()
@@ -17,17 +19,29 @@ _lock = Lock()
 
 def _today_path() -> Path:
     day = datetime.now().strftime("%Y-%m-%d")
-    vault_path = Path(os.getenv("OBSIDIAN_VAULT_PATH", "./memories"))
-    return vault_path / "01_Daily_Logs" / f"Agent_Log_{day}.md"
+    log_dir = Path(os.getenv("AGENT_LOG_DIR", "./logs/agent_logs"))
+    return log_dir / f"Agent_Log_{day}.md"
 
 
-def _ensure_file(path: Path) -> None:
-    """สร้างไฟล์ + YAML frontmatter ครั้งแรกของวัน — caller ต้องถือ _lock"""
-    if path.exists():
-        return
+def _atomic_replace_text(path: Path, content: str) -> None:
+    """Atomically write UTF-8 text via temp file + os.replace()."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _ensure_header(path: Path) -> str:
+    """Return initial Markdown header for a daily agent log file."""
     day = path.stem.replace("Agent_Log_", "")
-    header = (
+    return (
         "---\n"
         f"title: Agent Log {day}\n"
         "entity_type: agent_log\n"
@@ -36,15 +50,14 @@ def _ensure_file(path: Path) -> None:
         "---\n\n"
         f"# Agent Activity Log — {day}\n\n"
     )
-    path.write_text(header, encoding="utf-8")
 
 
 def _write_entry(entry: str) -> None:
+    safe_entry, _ = redact_for_egress(entry)
     path = _today_path()
     with _lock:
-        _ensure_file(path)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(entry + "\n\n")
+        existing = path.read_text(encoding="utf-8") if path.exists() else _ensure_header(path)
+        _atomic_replace_text(path, existing + safe_entry + "\n\n")
 
 
 def _format_time(elapsed_sec: float | None = None) -> str:
@@ -105,7 +118,7 @@ def _prefix_multiline(text: str, prefix: str = "> ") -> str:
 
 def log_turn_start(turn_id: str, user_message: str) -> None:
     """ขึ้นหัวข้อใหม่สำหรับ Turn ของ User"""
-    clean_msg, _ = anonymize_pii(user_message)
+    clean_msg, _ = redact_for_egress(user_message)
     clean_msg = clean_msg.strip()
     entry = f"## 🗣️ User Request {_format_time()}\n**Turn ID:** `{turn_id}`\n\n{clean_msg}"
     _write_entry(entry)

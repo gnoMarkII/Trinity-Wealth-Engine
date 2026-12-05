@@ -848,7 +848,7 @@ export default function InvestmentAxisEditor({
                   <button
                     type="button"
                     onClick={handleAddSecondaryMethod}
-                    className="rounded-lg bg-slate-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 shrink-0"
+                    className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700 transition-colors shrink-0"
                   >
                     + เพิ่ม
                   </button>

@@ -10,7 +10,10 @@ from decimal import Decimal
 import logging
 from typing import Any, Dict, List, Optional
 
-from application.portfolio.advisory_ports import PortfolioStateReaderPort
+from application.portfolio.advisory_ports import (
+    FundLookThroughDataPort,
+    PortfolioStateReaderPort,
+)
 from core.portfolio.look_through_calculator import LookThroughCalculator
 from core.portfolio.look_through_models import (
     FundConstituentHolding,
@@ -26,7 +29,6 @@ from schemas.portfolio_advisory_schemas import (
     PortfolioLookThroughReportDTO,
     TrueSectorExposureDTO,
 )
-from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort, FundConstituentsData
 
 log = logging.getLogger(__name__)
 
@@ -37,12 +39,12 @@ class FundLookThroughService:
     def __init__(
         self,
         portfolio_reader: PortfolioStateReaderPort,
-        fund_port: ThaiFundPricePort,
+        fund_port: FundLookThroughDataPort,
     ) -> None:
         self._portfolio_reader = portfolio_reader
         self._fund_port = fund_port
 
-    def get_fund_constituents(self, symbol: str) -> Optional[FundConstituentsData]:
+    def get_fund_constituents(self, symbol: str) -> Optional[Any]:
         """Fetch constituent holdings, sector breakdown, and asset allocation for a single fund."""
         try:
             return self._fund_port.fetch_constituents(symbol)

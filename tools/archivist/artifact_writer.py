@@ -22,6 +22,7 @@ from typing import Any, Callable, Optional, Union
 from filelock import FileLock
 
 from application.knowledge.identity import build_document_key
+from tools._atomic_io import _atomic_write_bytes
 from tools.archivist.core import _atomic_write_text
 from tools.archivist.identity_store import DurableIdentityStore
 from tools.archivist.maintenance_guard import assert_write_allowed
@@ -611,7 +612,7 @@ class ArtifactWriter:
                         if t_comp.suffix.lower() == ".json" or not isinstance(companion_artifacts[s_comp.name], bytes):
                             _atomic_write_text(comp_rev_file, s_comp.read_text(encoding="utf-8"))
                         else:
-                            comp_rev_file.write_bytes(s_comp.read_bytes())
+                            _atomic_write_bytes(comp_rev_file, s_comp.read_bytes())
 
                 # Write the complete immutable manifest.  The manifest itself
                 # is not included in its own digest, avoiding a hash cycle.
@@ -646,7 +647,7 @@ class ArtifactWriter:
                     if s_comp.suffix.lower() == ".json" or not isinstance(companion_artifacts[s_comp.name], bytes):
                         _atomic_write_text(t_comp, s_comp.read_text(encoding="utf-8"))
                     else:
-                        t_comp.write_bytes(s_comp.read_bytes())
+                        _atomic_write_bytes(t_comp, s_comp.read_bytes())
                 for removed in removed_companions:
                     if removed.exists():
                         removed.unlink()
@@ -818,7 +819,7 @@ def recover_pending_writes(root: Union[str, Path, None] = None) -> list[str]:
                 if comp_path.suffix.lower() == ".json":
                     _atomic_write_text(comp_path, comp_bytes.decode("utf-8"))
                 else:
-                    comp_path.write_bytes(comp_bytes)
+                    _atomic_write_bytes(comp_path, comp_bytes)
 
             for removed_str in data.get("removed_companions", []):
                 removed_path = Path(removed_str).resolve()

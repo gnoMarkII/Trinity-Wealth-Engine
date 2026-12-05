@@ -21,8 +21,52 @@ from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.price_port import MarketPricePort
 
 
+_PRICE_FIELDS = ("current_price_thb", "current_price_usd", "fx_rate")
+_FUNDAMENTAL_FIELDS = (
+    "company_name",
+    "pe_ratio",
+    "eps",
+    "payout_ratio",
+    "market_cap_value",
+    "dividend_per_share",
+    "dividend_yield",
+    "fundamentals_updated_at",
+)
+
+
 def _find_holding(state: PortfolioState, symbol: str):
     return next((h for h in state.holdings if h.symbol == symbol), None)
+
+
+def _merge_refreshed_market_fields(
+    target: PortfolioState,
+    refreshed: PortfolioState,
+    *,
+    merge_prices: bool,
+    merge_fundamentals: bool,
+) -> None:
+    """Merge refreshed price/FX/fundamental fields onto the latest locked state without clobbering concurrent mutations."""
+    if merge_prices:
+        if refreshed.fx_rates:
+            target.fx_rates.update(refreshed.fx_rates)
+        if getattr(refreshed, "price_refresh_info", None) is not None:
+            target.price_refresh_info = dict(refreshed.price_refresh_info)
+
+    refreshed_by_sym = {h.symbol: h for h in refreshed.holdings}
+    for h in target.holdings:
+        src = refreshed_by_sym.get(h.symbol)
+        if src is None or h.asset_type in ("Cash", "PVD") or h.symbol.upper().startswith("PVD_"):
+            continue
+        if merge_prices:
+            for field_name in _PRICE_FIELDS:
+                val = getattr(src, field_name, None)
+                if val is not None:
+                    setattr(h, field_name, val)
+        if merge_fundamentals:
+            for field_name in _FUNDAMENTAL_FIELDS:
+                val = getattr(src, field_name, None)
+                if val is not None:
+                    setattr(h, field_name, val)
 
 
 class PortfolioStateService:
@@ -61,12 +105,23 @@ class PortfolioStateService:
     ) -> PortfolioState:
         pid = validate_portfolio_id(portfolio_id)
         if refresh_prices or fetch_fundamentals:
+            # Perform slow market/fundamental network I/O OUTSIDE the portfolio file lock
+            # so concurrent readers (goals, allocations, watchlist) never time out.
+            snapshot = self.repo.load_state(pid).model_copy(deep=True)
+            do_prices = bool(refresh_prices and self.price_provider)
+            do_fundamentals = bool(fetch_fundamentals and self.price_provider)
+            if do_prices and self.price_provider:
+                self.price_provider.refresh_portfolio_prices(snapshot)
+            if do_fundamentals and self.price_provider:
+                self.price_provider.fetch_fundamentals(snapshot, force=False)
             with self.repo.unit_of_work(pid) as uow:
                 state = uow.load_state()
-                if refresh_prices and self.price_provider:
-                    self.price_provider.refresh_portfolio_prices(state)
-                if fetch_fundamentals and self.price_provider:
-                    self.price_provider.fetch_fundamentals(state, force=False)
+                _merge_refreshed_market_fields(
+                    state,
+                    snapshot,
+                    merge_prices=do_prices,
+                    merge_fundamentals=do_fundamentals,
+                )
                 recalc_all(state)
                 uow.commit(state, LedgerChange(kind="unchanged"))
                 return state
@@ -77,12 +132,22 @@ class PortfolioStateService:
         pid = validate_portfolio_id(portfolio_id)
         refresh_info: Dict[str, str] = {}
         try:
-            with self.repo.unit_of_work(pid) as uow:
-                state = uow.load_state()
-                if refresh_prices and self.price_provider:
-                    refresh_info = self.price_provider.refresh_portfolio_prices(state)
+            if refresh_prices and self.price_provider:
+                snapshot = self.repo.load_state(pid).model_copy(deep=True)
+                refresh_info = self.price_provider.refresh_portfolio_prices(snapshot)
+                with self.repo.unit_of_work(pid) as uow:
+                    state = uow.load_state()
+                    _merge_refreshed_market_fields(
+                        state,
+                        snapshot,
+                        merge_prices=True,
+                        merge_fundamentals=False,
+                    )
+                    recalc_all(state)
                     uow.commit(state, LedgerChange(kind="unchanged"))
-                else:
+            else:
+                with self.repo.unit_of_work(pid) as uow:
+                    state = uow.load_state()
                     recalc_all(state)
         except Timeout:
             return json.dumps({"error": f"portfolio lock timeout for '{portfolio_id}'"}, ensure_ascii=False)
@@ -180,6 +245,7 @@ class PortfolioStateService:
             state.holdings = [h for h in state.holdings if h.symbol not in sym_set]
             if len(state.holdings) == before_len and symbols:
                 raise ValueError("ไม่พบสินทรัพย์ตามที่ระบุเพื่อลบ")
+            recalc_all(state)
             uow.commit(state, LedgerChange(kind="unchanged"))
             return state
 

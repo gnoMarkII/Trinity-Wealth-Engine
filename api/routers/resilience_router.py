@@ -11,6 +11,7 @@ from api.schemas.resilience import (
     RoutineStatusReportDTO,
 )
 from application.resilience.routine_monitor_service import RoutineMonitorApplicationService
+from core.security import AuthenticatedPrincipal
 
 router = APIRouter(prefix="/api/resilience", tags=["resilience-routines"])
 
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/api/resilience", tags=["resilience-routines"])
 @router.get("/routine-status", response_model=RoutineStatusReportDTO)
 def get_routine_status(
     target_date: Optional[str] = Query(None, description="Date in YYYY-MM-DD format"),
-    user: dict = Depends(require_session),
+    user: AuthenticatedPrincipal = Depends(require_session),
     service: RoutineMonitorApplicationService = Depends(get_routine_monitor_service),
 ) -> RoutineStatusReportDTO:
     """Returns freshness report and late/missed run status for the morning review."""
@@ -30,7 +31,7 @@ def get_routine_status(
 @router.post("/heartbeat", response_model=RoutineExecutionRecordDTO)
 def record_heartbeat(
     payload: RoutineHeartbeatRequestDTO,
-    user: dict = Depends(require_session),
+    user: AuthenticatedPrincipal = Depends(require_session),
     service: RoutineMonitorApplicationService = Depends(get_routine_monitor_service),
 ) -> RoutineExecutionRecordDTO:
     """Records an automated worker routine execution heartbeat."""
@@ -47,7 +48,7 @@ def record_heartbeat(
 
 @router.get("/routine-history", response_model=List[RoutineExecutionRecordDTO])
 def get_routine_history(
-    user: dict = Depends(require_session),
+    user: AuthenticatedPrincipal = Depends(require_session),
     service: RoutineMonitorApplicationService = Depends(get_routine_monitor_service),
 ) -> List[RoutineExecutionRecordDTO]:
     """Retrieves full audit log of all scheduled routine runs."""

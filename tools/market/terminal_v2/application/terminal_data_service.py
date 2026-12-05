@@ -385,6 +385,8 @@ class TerminalDataService(TerminalDataServicePort):
 
     def get_crypto_macro_liquidity(self) -> CryptoMacroLiquiditySnapshot:
         """Synthesized Level 1 crypto macro liquidity proxy (Stablecoins + BTC/Gold + ETF Flows)."""
+        from concurrent.futures import ThreadPoolExecutor
+
         btc_price: Optional[float] = None
         btc_24h_pct: Optional[float] = None
         btc_7d_pct: Optional[float] = None
@@ -392,49 +394,64 @@ class TerminalDataService(TerminalDataServicePort):
         as_of = date.today().isoformat()
         stale_reasons = []
 
-        if self._crypto_benchmark:
-            try:
-                bench = self._crypto_benchmark.get_crypto_benchmark()
-                btc_price = bench.price_usd
-                btc_24h_pct = bench.change_24h_pct
-                btc_7d_pct = bench.change_7d_pct
-                btc_gold_ratio = bench.btc_gold_ratio
-                if bench.as_of_date:
-                    as_of = bench.as_of_date
-                if bench.is_stale:
-                    stale_reasons.append(f"Benchmark: {bench.stale_reason}")
-            except Exception as e:
-                logger.warning("Failed to fetch crypto benchmark in liquidity synthesis: %s", e)
-                stale_reasons.append(f"Benchmark error: {str(e)}")
-
         stable_total: Optional[float] = None
         stable_7d_pct: Optional[float] = None
         stable_30d_pct: Optional[float] = None
         top_stables = ()
 
-        if self._stablecoin_supply:
-            try:
-                stables = self._stablecoin_supply.get_stablecoin_supply()
-                stable_total = stables.total_circulating_usd
-                stable_7d_pct = stables.change_7d_pct
-                stable_30d_pct = stables.change_30d_pct
-                top_stables = stables.top_stablecoins
-                if stables.is_stale:
-                    stale_reasons.append(f"Stablecoins: {stables.stale_reason}")
-            except Exception as e:
-                logger.warning("Failed to fetch stablecoin supply in liquidity synthesis: %s", e)
-                stale_reasons.append(f"Stablecoin error: {str(e)}")
-
         etf_daily: Optional[float] = None
         etf_cum: Optional[float] = None
-        try:
-            etf_snap = self.get_spot_etf_flows("BTC")
-            etf_daily = etf_snap.daily_total_usd
-            etf_cum = etf_snap.cumulative_total_usd
-            if etf_snap.is_stale:
-                stale_reasons.append(f"ETF flows: {etf_snap.stale_reason}")
-        except Exception as e:
-            logger.debug("Optional ETF flows fetch in liquidity synthesis: %s", e)
+        etf_report_date: str = ""
+        etf_source: str = ""
+        etf_is_partial: bool = False
+        etf_completeness_notes: str = ""
+
+        # Fetch all 3 independent crypto liquidity legs concurrently to cut cold-cache latency ~3x
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="crypto-liq") as pool:
+            f_bench = pool.submit(self._crypto_benchmark.get_crypto_benchmark) if self._crypto_benchmark else None
+            f_stables = pool.submit(self._stablecoin_supply.get_stablecoin_supply) if self._stablecoin_supply else None
+            f_etf = pool.submit(self.get_spot_etf_flows, "BTC")
+
+            if f_bench is not None:
+                try:
+                    bench = f_bench.result()
+                    btc_price = bench.price_usd
+                    btc_24h_pct = bench.change_24h_pct
+                    btc_7d_pct = bench.change_7d_pct
+                    btc_gold_ratio = bench.btc_gold_ratio
+                    if bench.as_of_date:
+                        as_of = bench.as_of_date
+                    if bench.is_stale:
+                        stale_reasons.append(f"Benchmark: {bench.stale_reason}")
+                except Exception as e:
+                    logger.warning("Failed to fetch crypto benchmark in liquidity synthesis: %s", e)
+                    stale_reasons.append(f"Benchmark error: {str(e)}")
+
+            if f_stables is not None:
+                try:
+                    stables = f_stables.result()
+                    stable_total = stables.total_circulating_usd
+                    stable_7d_pct = stables.change_7d_pct
+                    stable_30d_pct = stables.change_30d_pct
+                    top_stables = stables.top_stablecoins
+                    if stables.is_stale:
+                        stale_reasons.append(f"Stablecoins: {stables.stale_reason}")
+                except Exception as e:
+                    logger.warning("Failed to fetch stablecoin supply in liquidity synthesis: %s", e)
+                    stale_reasons.append(f"Stablecoin error: {str(e)}")
+
+            try:
+                etf_snap = f_etf.result()
+                etf_daily = etf_snap.daily_total_usd
+                etf_cum = etf_snap.cumulative_total_usd
+                etf_report_date = etf_snap.report_date or ""
+                etf_source = etf_snap.source or ""
+                etf_is_partial = bool(etf_snap.is_partial)
+                etf_completeness_notes = etf_snap.completeness_notes or ""
+                if etf_snap.is_stale:
+                    stale_reasons.append(f"ETF flows: {etf_snap.stale_reason}")
+            except Exception as e:
+                logger.debug("Optional ETF flows fetch in liquidity synthesis: %s", e)
 
         regime = "Neutral"
         if stable_30d_pct is not None and stable_30d_pct > 1.0:
@@ -459,8 +476,12 @@ class TerminalDataService(TerminalDataServicePort):
             liquidity_regime=regime,
             as_of_date=as_of,
             fetched_at=time.time(),
-            source="DeFiLlama / SoSoValue / Benchmark",
+            source=f"DeFiLlama / {etf_source or 'SoSoValue'} / Benchmark",
             is_stale=bool(stale_reasons),
             stale_reason="; ".join(stale_reasons) if stale_reasons else "",
+            etf_report_date=etf_report_date,
+            etf_source=etf_source,
+            etf_is_partial=etf_is_partial,
+            etf_completeness_notes=etf_completeness_notes,
         )
 

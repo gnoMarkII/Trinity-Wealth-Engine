@@ -11,6 +11,7 @@ class FundNavData(BaseModel):
     nav_date: str = Field(description="Date of the NAV (YYYY-MM-DD)")
     percent_change: Optional[float] = Field(default=None, description="Daily NAV change percentage")
     currency: str = Field(default="THB", description="Currency of the NAV")
+    name_th: Optional[str] = Field(default=None, description="Full Thai or display name of the mutual fund")
 
 
 class FundHoldingItem(BaseModel):
@@ -67,5 +68,9 @@ class ThaiFundPricePort(ABC):
 
     def fetch_constituents(self, symbol: str) -> Optional[FundConstituentsData]:
         """Fetch constituent holdings, sector breakdown, and asset allocation for a fund."""
+        return None
+
+    def get_fund_name(self, symbol: str) -> Optional[str]:
+        """Look up full display/Thai name for a mutual fund symbol."""
         return None
 

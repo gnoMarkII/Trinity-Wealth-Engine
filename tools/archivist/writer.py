@@ -401,95 +401,30 @@ def save_memory(
     Returns:
         str: ข้อความยืนยันสถานะการบันทึก (new หรือ append) พร้อม path ของไฟล์
     """
-    vault_root = _current_vault_path()
-    assert_write_allowed(vault_root)
-    if VaultPaths(vault_root).layout_version >= 2:
-        return _save_memory_v2(
-            title=title,
-            content=content,
-            folder_path=folder_path,
-            tags=tags,
-            entity_type=entity_type,
-            aliases=aliases,
-            linked_files=linked_files,
-            vault_root=vault_root,
-        )
-    raise RuntimeError(
-        "Legacy V1 Markdown writes are disabled; migrate the vault to layout_version=2 "
-        "or use the V2 writer contract."
-    )
-    entry = MemoryEntry(
-        title=title,
-        content=content,
-        folder_path=folder_path,
-        tags=tags,
-        entity_type=entity_type,
-        aliases=aliases or [],
-        linked_files=linked_files or [],
-    )
-
-    target_dir = vault_root / entry.folder_path
-    target_dir.mkdir(parents=True, exist_ok=True)
-
-    safe_title = _sanitize_filename(entry.title)
-    file_path = target_dir / f"{safe_title}.md"
-
-    date_str = datetime.now().strftime("%Y-%m-%d")
-
-    body = entry.content
-    if entry.linked_files:
-        related_links = "\n".join(
-            "- "
-            + render_resolved_markdown_link(
-                vault_root,
-                file_path,
-                f,
-                label=Path(str(f).replace("\\", "/")).stem,
+    try:
+        vault_root = _current_vault_path()
+        assert_write_allowed(vault_root)
+        if VaultPaths(vault_root).layout_version >= 2:
+            return _save_memory_v2(
+                title=title,
+                content=content,
+                folder_path=folder_path,
+                tags=tags,
+                entity_type=entity_type,
+                aliases=aliases,
+                linked_files=linked_files,
+                vault_root=vault_root,
             )
-            for f in entry.linked_files
+        raise RuntimeError(
+            "Legacy V1 Markdown writes are disabled; migrate the vault to layout_version=2 "
+            "or use the V2 writer contract."
         )
-        body += f"\n\n## Related\n{related_links}\n"
-
-    with get_note_lock(file_path):
-        if file_path.exists():
-            post = fm.loads(file_path.read_text(encoding="utf-8"))
-            meta = dict(post.metadata)
-
-            # Merge: union tags/aliases, append linked_files unique, update last_updated
-            existing_tags = list(meta.get("tags") or [])
-            existing_aliases = list(meta.get("aliases") or [])
-            merged_tags = list(dict.fromkeys(existing_tags + entry.tags))
-            merged_aliases = list(dict.fromkeys(existing_aliases + entry.aliases))
-
-            meta["tags"] = merged_tags
-            meta["aliases"] = merged_aliases
-            meta["last_updated"] = date_str
-            meta.setdefault("title", entry.title)
-            meta.setdefault("entity_type", entry.entity_type)
-            meta.setdefault("date", date_str)
-
-            appended_body = (
-                f"{post.content.rstrip()}\n\n<!-- Update -->\n\n## Update — {date_str}\n\n{body}"
-            )
-            new_post = fm.Post(content=appended_body)
-            new_post.metadata.update(meta)
-            _atomic_write_text(file_path, fm.dumps(new_post, sort_keys=False))
-            _index_upsert(file_path)
-            _sync_to_catalog(file_path)
-            return f"เพิ่มข้อมูลสำเร็จ (append): {file_path}"
-
-        new_post = fm.Post(content=body)
-        new_post.metadata.update({
-            "title": entry.title,
-            "entity_type": entry.entity_type,
-            "aliases": entry.aliases,
-            "tags": entry.tags,
-            "date": date_str,
-        })
-        _atomic_write_text(file_path, fm.dumps(new_post, sort_keys=False))
-        _index_upsert(file_path)
-        _sync_to_catalog(file_path)
-        return f"บันทึกสำเร็จ (new): {file_path}"
+    except RuntimeError as exc:
+        if "Legacy V1 Markdown writes are disabled" in str(exc):
+            raise
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: ไม่สามารถบันทึกความจำ '{title}' ได้ ({exc})"
 
 
 
@@ -535,117 +470,26 @@ def write_raw_markdown(content: str, folder_path: str, filename: str) -> str:
     Returns:
         str: ข้อความยืนยันสถานะการบันทึกไฟล์ (เช่น raw, new หรือ raw, overwritten)
     """
-    vault_path = _current_vault_path()
-    assert_write_allowed(vault_path)
-    if VaultPaths(vault_path).layout_version >= 2:
-        return _write_raw_markdown_v2(
-            content=content,
-            folder_path=folder_path,
-            filename=filename,
-            vault_root=vault_path,
+    try:
+        vault_path = _current_vault_path()
+        assert_write_allowed(vault_path)
+        if VaultPaths(vault_path).layout_version >= 2:
+            return _write_raw_markdown_v2(
+                content=content,
+                folder_path=folder_path,
+                filename=filename,
+                vault_root=vault_path,
+            )
+        raise RuntimeError(
+            "Legacy V1 Markdown writes are disabled; migrate the vault to layout_version=2 "
+            "or use the capture/published V2 writer contract."
         )
-    raise RuntimeError(
-        "Legacy V1 Markdown writes are disabled; migrate the vault to layout_version=2 "
-        "or use the capture/published V2 writer contract."
-    )
-    entity_type_val = extract_yaml_frontmatter_value(content, "entity_type")
-    if entity_type_val in {"goal", "financial_goal"}:
-        return GOAL_NOT_IN_VAULT
-
-    resolved_path = _maybe_inject_ticker_subfolder(folder_path, content)
-    target_dir = vault_path / resolved_path
-    target_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = _sanitize_filename(filename)
-    safe_name = re.sub(r'[,()\[\].—–]', '', safe_name)
-    safe_name = re.sub(r'_{2,}', '_', safe_name).strip('_') or "untitled"
-
-    # ครอบทั้ง youtube_insight และ article_note — เดิมมีแค่ youtube_insight ทำให้ข่าวที่ agent
-    # เรียก write_raw_markdown ตรง ๆ (ไม่ผ่าน agents/news_youtube_flow.py::_save_ingested_content)
-    # ไม่มี date prefix ในชื่อไฟล์เลย ต่างจาก News Funnel ที่มี {date}_{title} เสมอ — เช็คเฉพาะ
-    # entity_type_val == "article_note" ตรง ๆ (ไม่ fallback ไปเช็คด้วยชื่อ folder แบบ youtube_insight)
-    # เพราะโฟลเดอร์ 'News' ยังถูกใช้ generic โดยเนื้อหาที่ไม่มี entity_type อยู่ (ดู test_writer.py)
-    # Format date_prefix for youtube_insight and article_note
-    date_val = extract_yaml_frontmatter_value(content, "published_at") or extract_yaml_frontmatter_value(content, "date")
-    if not date_val:
-        m_date = _DATE_FRONTMATTER_RE.search(content)
-        if m_date:
-            date_val = m_date.group(1).strip()
-    date_prefix = date_val[:10] if date_val and len(date_val) >= 10 else datetime.now().strftime("%Y-%m-%d")
-
-    if (entity_type_val == "youtube_insight" or str(resolved_path).rstrip("/").endswith("YouTube_Summaries") or entity_type_val == "article_note") and not re.match(r"^\d{4}-\d{2}-\d{2}", safe_name) and not re.match(r"^YT\d+$", safe_name):
-        if re.match(r"^\d{4}-\d{2}-\d{2}$", date_prefix):
-            safe_name = f"{date_prefix} {safe_name}"
-
-    # V2 routing for News and YouTube_Summaries to YYYY/MM
-    vp = VaultPaths(vault_path)
-    if vp.layout_version >= 2 and "Inbox" not in str(resolved_path):
-        year = date_prefix[:4] if len(date_prefix) >= 4 and date_prefix[:4].isdigit() else "_undated"
-        month = date_prefix[5:7] if len(date_prefix) >= 7 and date_prefix[5:7].isdigit() else ""
-        sub = f"{year}/{month}" if month else year
-        if entity_type_val in ("article_note", "article", "company_news") or str(resolved_path).rstrip("/").endswith("News"):
-            target_dir = vault_path / "30_Knowledge_Base" / "News" / sub
-            target_dir.mkdir(parents=True, exist_ok=True)
-        elif entity_type_val in ("youtube_insight", "youtube_summary") or str(resolved_path).rstrip("/").endswith("YouTube_Summaries"):
-            target_dir = vault_path / "30_Knowledge_Base" / "YouTube_Summaries" / sub
-            target_dir.mkdir(parents=True, exist_ok=True)
-        elif entity_type_val == "macro_strategy" or "Strategies" in str(resolved_path):
-            target_dir = vault_path / "30_Knowledge_Base" / "Macroeconomics" / "Strategies" / sub
-            target_dir.mkdir(parents=True, exist_ok=True)
-        elif entity_type_val in ("macro_daily", "macro_snapshot", "us_sectors_pulse", "regional_macro", "economic_fundamentals") or "Daily_Snapshots" in str(resolved_path):
-            target_dir = vault_path / "30_Knowledge_Base" / "Macroeconomics" / "Daily_Snapshots" / sub
-            target_dir.mkdir(parents=True, exist_ok=True)
-
-    file_path = target_dir / f"{safe_name}.md"
-    existed = file_path.exists()
-    _atomic_write_text(file_path, content)
-    _index_upsert(file_path)
-    _sync_to_catalog(file_path)
-
-    # Dual-Path Archiving for Macro Strategy Direction (V1 legacy only)
-    if entity_type_val == "macro_strategy":
-        if VaultPaths(vault_path).layout_version < 2:
-            other_path = "30_Knowledge_Base/Strategies" if "Daily_Snapshots" in str(resolved_path) else "30_Knowledge_Base/Macroeconomics/Daily_Snapshots"
-            other_dir = vault_path / other_path
-            other_dir.mkdir(parents=True, exist_ok=True)
-            other_file = other_dir / f"{safe_name}.md"
-            if other_file.resolve() != file_path.resolve():
-                _atomic_write_text(other_file, content)
-                _index_upsert(other_file)
-                _sync_to_catalog(other_file)
-
-    # Layer-1 Entity stub — auto-create {ticker}.md hub for Stocks snapshots
-    if "Stocks" in resolved_path.split("/"):
-        ticker_val = extract_yaml_frontmatter_value(content, "ticker") or extract_yaml_frontmatter_value(content, "tickers")
-        if not ticker_val:
-            m = _TICKER_FRONTMATTER_RE.search(content)
-            if m:
-                ticker_val = m.group(1).strip()
-        if ticker_val:
-            _ensure_stock_entity_stub(target_dir, ticker_val)
-
-    # Auto-create Obsidian Canvas for YouTube Insights
-    if entity_type_val == "youtube_insight":
-        try:
-            # Temporarily disabled per user request
-            # _create_youtube_canvas(file_path, content)
-            pass
-        except Exception as e:
-            log.warning("[CANVAS FAIL] | %s: %s", file_path.name, e)
-        _mark_youtube_digest_read(content)
-
-    if entity_type_val == "Company_News":
-        try:
-            parsed_data = parse_company_news_items(content)
-            json_path = file_path.with_suffix(".json")
-            _atomic_write_text(json_path, json.dumps(parsed_data, ensure_ascii=False, indent=2))
-        except Exception as e:
-            log.warning("[NEWS SIDECAR FAIL] | %s: %s", file_path.name, e)
-
-    if "News" in resolved_path.split("/"):
-        _mark_news_radar_read(content)
-
-    action = "overwritten" if existed else "new"
-    return f"บันทึกสำเร็จ (raw, {action}): {file_path}"
+    except RuntimeError as exc:
+        if "Legacy V1 Markdown writes are disabled" in str(exc):
+            raise
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: ไม่สามารถบันทึกไฟล์ '{filename}' ได้ ({exc})"
 
 
 def _mark_news_radar_read(content: str) -> None:

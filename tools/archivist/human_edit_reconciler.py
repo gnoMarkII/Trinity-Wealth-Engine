@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
+
+from filelock import FileLock
 
 from application.knowledge.write_models import KnowledgeWriteCommand, KnowledgeWriteReceipt
 from application.knowledge.write_ports import KnowledgeWritePort
@@ -321,7 +324,11 @@ class HumanEditReconciler:
 
     def _write_events(self, report: ReconciliationReport) -> None:
         self.event_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.event_path.open("a", encoding="utf-8", newline="\n") as stream:
-            for finding in report.findings:
-                event = {"event_version": 1, "observed_at": _utc_now(), **finding.to_dict()}
-                stream.write(json.dumps(event, ensure_ascii=False) + "\n")
+        lock_path = self.event_path.with_suffix(self.event_path.suffix + ".lock")
+        with FileLock(str(lock_path), timeout=15):
+            with self.event_path.open("a", encoding="utf-8", newline="\n") as stream:
+                for finding in report.findings:
+                    event = {"event_version": 1, "observed_at": _utc_now(), **finding.to_dict()}
+                    stream.write(json.dumps(event, ensure_ascii=False) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())

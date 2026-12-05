@@ -15,7 +15,7 @@ from application.notebooklm.ports import (
 from application.notebooklm.dto import NotebookLMAvailableSourceDTO, NotebookLMStatusDTO
 from application.notebooklm.domain import parse_source_filename
 
-NOTEBOOKLM_SOURCES_DIR = Path("memories/30_Knowledge_Base/NotebookLM_Sources").resolve()
+NOTEBOOKLM_SOURCES_DIR = Path("memories/30_Knowledge_Base/NotebookLM_Sources")
 
 # Historical import path retained for callers that used the private helper.
 _parse_source_filename = parse_source_filename
@@ -120,17 +120,18 @@ class NotebookLMApplicationService:
         if self._manifest_port:
             manifest_res = self._manifest_port.get_for_source(source_path)
             if manifest_res is not None and hasattr(manifest_res, "load_status"):
-                from tools.content.notebooklm.manifest import ManifestStatus
-                blocked_statuses = (
-                    ManifestStatus.CORRUPT,
-                    ManifestStatus.UNSUPPORTED_VERSION,
-                    ManifestStatus.CONFLICT,
-                    ManifestStatus.MISSING_HISTORY,
-                )
-                if manifest_res.load_status in blocked_statuses:
+                raw_status = getattr(manifest_res.load_status, "value", manifest_res.load_status)
+                status_str = str(raw_status or "").strip().lower()
+                blocked_statuses = {
+                    "corrupt",
+                    "unsupported_version",
+                    "conflict",
+                    "missing_history",
+                }
+                if status_str in blocked_statuses:
                     raise RuntimeError(
                         f"NotebookLM dispatch blocked: source manifest is "
-                        f"{manifest_res.load_status.value}: {manifest_res.error_message}"
+                        f"{status_str}: {manifest_res.error_message}"
                     )
 
         if card.get("prompt") != source_path:

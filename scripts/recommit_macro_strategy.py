@@ -70,8 +70,8 @@ def recommit():
         if k not in obs_registry:
             try:
                 obs_registry[k] = MarketObservable.model_validate(v)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"Warning: skipped invalid observable {k}: {exc}")
 
     # 4. Prepare regional assessments mapping
     regional_assessments = {

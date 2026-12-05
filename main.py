@@ -6,7 +6,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from core.logger import setup_logging
 from core.retry import is_transient_error as _is_transient_error, with_retry
-from core.security import anonymize_pii
+from core.security import redact_for_egress
 from core.utils import normalize_content
 
 load_dotenv()
@@ -43,9 +43,12 @@ def _run_turn(graph, inputs: dict, config: dict) -> None:
 
 
 def main():
-    api_key = os.getenv("GOOGLE_API_KEY")
-    if not api_key or api_key == "your_google_api_key_here":
-        print("ERROR: กรุณาตั้งค่า GOOGLE_API_KEY ใน .env ก่อน")
+    from core.llm_factory import check_llm_preflight
+    from core.model_registry import get_model_name
+
+    is_ready, preflight_msg = check_llm_preflight(get_model_name("manager"))
+    if not is_ready:
+        print(f"ERROR: {preflight_msg}")
         return
 
     from agents.research_swarm_flow import build_graph
@@ -88,9 +91,9 @@ def main():
                 print("ออกจากโปรแกรม...")
                 break
 
-            user_input, had_pii = anonymize_pii(user_input)
-            if had_pii:
-                print("[Security] ตรวจพบและลบข้อมูล PII ก่อนส่งเข้าประมวลผล")
+            user_input, had_sensitive = redact_for_egress(user_input)
+            if had_sensitive:
+                print("[Security] ตรวจพบและลบข้อมูล PII/Secrets ก่อนส่งเข้าประมวลผล")
 
             print("\n[กำลังประมวลผล...]")
 

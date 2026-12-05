@@ -11,6 +11,16 @@ vi.mock('../api/client', async (importOriginal) => {
     ...actual,
     api: {
       getMacroDashboard: vi.fn(),
+      getMacroIndicatorSeries: vi.fn().mockResolvedValue({
+        indicator_id: 'cpi',
+        label: 'US CPI YoY',
+        unit: '%',
+        range: '3m',
+        points: [
+          { observed_at: '2026-07-01', value: 2.9 },
+          { observed_at: '2026-09-01', value: 2.6 },
+        ],
+      }),
       createKanbanCard: vi.fn(),
       dispatchJob: vi.fn(),
       getTreasuryYieldCurve: vi.fn().mockResolvedValue({
@@ -44,13 +54,14 @@ vi.mock('../api/client', async (importOriginal) => {
         as_of_date: '2026-09-26',
         rates: [
           { country: 'US', rate_value: 5.25, rate_type: 'Fed Funds' },
-          { country: 'TH', rate_value: 2.50, rate_type: 'BOT Repo' },
+          { country: 'TH', rate_value: 2.5, rate_type: 'BOT Repo' },
         ],
         spreads_vs_bot_repo: { US: 275 },
       }),
       getCommodityVolatility: vi.fn().mockResolvedValue([]),
       getTreasuryAuctionDemand: vi.fn().mockResolvedValue(null),
       getNationalDebt: vi.fn().mockResolvedValue([]),
+      getCryptoMacroLiquidity: vi.fn().mockResolvedValue(null),
       getThaiInvestorFlow: vi.fn().mockResolvedValue({
         market: 'SET',
         as_of: '2026-09-26',
@@ -85,6 +96,44 @@ vi.mock('../api/client', async (importOriginal) => {
         source: 'Settrade',
         is_stale: false,
       }),
+      getThaiYieldCurve: vi.fn().mockResolvedValue(null),
+      getThaiPublicDebt: vi.fn().mockResolvedValue(null),
+      getThaiHardData: vi.fn().mockResolvedValue({
+        as_of_date: '2026-10-05',
+        verified_count: 1,
+        total_count: 4,
+        is_hard_data_complete: false,
+        data_gaps: ['TH_REAL_GDP'],
+        records: [
+          {
+            series_id: 'TH_CPI_YOY',
+            indicator_name: 'Thailand Headline CPI YoY',
+            thai_label: 'เงินเฟ้อทั่วไปไทย (Headline CPI YoY)',
+            value: 2.51,
+            prev: 2.82,
+            unit: '% YoY',
+            frequency: 'Monthly',
+            period: '2026-10',
+            observed_at: '2026-10-31',
+            source_authority: 'BIS SDMX (WS_LONG_CPI)',
+            sync_mode: 'keyless_auto',
+            status: 'verified',
+            is_verified: true,
+            cutoff_days: 75,
+            gap_reason: '',
+            editable: true,
+          },
+        ],
+      }),
+      syncThaiHardData: vi.fn().mockResolvedValue({
+        as_of_date: '2026-10-05',
+        verified_count: 1,
+        total_count: 4,
+        is_hard_data_complete: false,
+        data_gaps: ['TH_REAL_GDP'],
+        records: [],
+      }),
+      recordThaiHardData: vi.fn(),
     },
   }
 })
@@ -101,15 +150,19 @@ const mockMacroDashboard = {
   asset_allocation: [],
   pair_trades: [],
   risk_scenarios: [],
+  dashboard_indicators: [
+    { indicator_id: 'cpi', label: 'US CPI YoY', display_value: '2.60%', observed_at: '2026-09-30', series_key: 'CPIAUCSL' },
+  ],
   evaluated_at: '2026-08-08',
 }
 
-describe('Macro Page - Dual Track Cockpit', () => {
+describe('Macro Page - Dual Track Cockpit (v5)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.localStorage.clear()
   })
 
-  it('renders macro cockpit with provenance badges and triggers analysis update', async () => {
+  it('defaults to Easy Mode, renders provenance badges & Macro Vitals, and triggers analysis update', async () => {
     vi.mocked(api.getMacroDashboard).mockResolvedValue(mockMacroDashboard as any)
     vi.mocked(api.createKanbanCard).mockResolvedValue({
       created: true,
@@ -146,21 +199,34 @@ describe('Macro Page - Dual Track Cockpit', () => {
       </MemoryRouter>
     )
 
-    // Check Header and Provenance badges
     expect(screen.getByText('Macro Cockpit (ห้องควบคุมภาวะเศรษฐกิจมหภาค)')).toBeInTheDocument()
     expect(screen.getAllByText('ข้อมูลจากผู้ให้บริการ')[0]).toBeInTheDocument()
     expect(screen.getAllByText('ระบบคำนวณ')[0]).toBeInTheDocument()
     expect(screen.getAllByText('AI วิเคราะห์')[0]).toBeInTheDocument()
 
-    // Default tab is AI Analysis
+    // Global Easy Mode is selected by default
+    const easyBtn = screen.getByRole('button', { name: /โหมดอ่านง่าย/i })
+    const proBtn = screen.getByRole('button', { name: /โหมดเจาะลึก/i })
+    expect(easyBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(proBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Default tab is AI Analysis with Macro Vitals Strip
     await waitFor(() => {
       expect(screen.getAllByText(/Goldilocks/i)[0]).toBeInTheDocument()
-      expect(screen.getByText(/บทวิเคราะห์สภาวะเศรษฐกิจและการจัดสรรสินทรัพย์เชิงลึก/)).toBeInTheDocument()
+      expect(screen.getByText(/ตัวเลขหัวใจเศรษฐกิจ \(Macro Vitals\)/)).toBeInTheDocument()
+      expect(screen.getByText(/คำแนะนำจัดสรรสัดส่วนสินทรัพย์/)).toBeInTheDocument()
     })
 
-    const updateBtn = screen.getByRole('button', { name: /อัปเดตบทวิเคราะห์/ })
-    expect(updateBtn).toBeInTheDocument()
+    // Lazy Tab Loading check: US deep & Thai endpoints NOT fetched while still on AI tab!
+    expect(api.getFinancialStress).not.toHaveBeenCalled()
+    expect(api.getThaiInvestorFlow).not.toHaveBeenCalled()
 
+    // Toggle to Pro Mode persists in localStorage
+    await userEvent.click(proBtn)
+    expect(window.localStorage.getItem('macro_view_mode')).toBe('pro')
+
+    // Trigger AI analysis job
+    const updateBtn = screen.getByRole('button', { name: /อัปเดตบทวิเคราะห์/ })
     await userEvent.click(updateBtn)
 
     await waitFor(() => {
@@ -183,7 +249,7 @@ describe('Macro Page - Dual Track Cockpit', () => {
     })
   })
 
-  it('switches between AI, US, Thailand, and Cross-Border tabs', async () => {
+  it('switches across tabs with lazy fetching, auto-compacts AiBriefingCard on Tabs 2-4, and omits deleted ThaiMarketRadarCard', async () => {
     vi.mocked(api.getMacroDashboard).mockResolvedValue(mockMacroDashboard as any)
 
     render(
@@ -192,30 +258,31 @@ describe('Macro Page - Dual Track Cockpit', () => {
       </MemoryRouter>
     )
 
-    // Switch to US tab
-    const usTabBtn = screen.getByRole('button', { name: /สหรัฐอเมริกา \(US\)/i })
-    await userEvent.click(usTabBtn)
+    // Switch to US tab -> triggers US lazy fetch + auto-compacts AI briefing bar
+    await userEvent.click(screen.getByRole('button', { name: /สหรัฐอเมริกา \(US\)/i }))
 
     await waitFor(() => {
+      expect(api.getFinancialStress).toHaveBeenCalledTimes(1)
+      expect(screen.getByLabelText('แถบสรุปภาวะเศรษฐกิจแบบย่อ')).toBeInTheDocument()
       expect(screen.getByText('US Treasury Yield Curve (Cross-Section)')).toBeInTheDocument()
       expect(screen.getByText('US Financial Stress Index (OFR FSI)')).toBeInTheDocument()
     })
 
-    // Switch to Thailand tab
-    const thaiTabBtn = screen.getByRole('button', { name: /ประเทศไทย \(TH\)/i })
-    await userEvent.click(thaiTabBtn)
+    // Switch to Thailand tab -> triggers TH lazy fetch + Keyless Hard Data panel (NO legacy ThaiMarketRadarCard!)
+    await userEvent.click(screen.getByRole('button', { name: /ประเทศไทย \(TH\)/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/สถานะเศรษฐกิจไทย: ยังประเมินไม่ได้/i)).toBeInTheDocument()
+      expect(api.getThaiInvestorFlow).toHaveBeenCalledTimes(1)
+      expect(api.getThaiHardData).toHaveBeenCalledTimes(1)
+      expect(screen.getByText(/ตัวชี้วัดเศรษฐกิจจริงของไทย \(Thailand Hard Data\)/)).toBeInTheDocument()
       expect(screen.getByText(/SET 4-Investor Flow/i)).toBeInTheDocument()
       expect(screen.getByText(/SET Market Breadth/i)).toBeInTheDocument()
-      expect(screen.getByText('Thailand Market Radar & Stance')).toBeInTheDocument()
-      expect(screen.getByText('TERMINAL V2')).toBeInTheDocument()
+      expect(screen.queryByText('Thailand Market Radar & Stance')).not.toBeInTheDocument()
+      expect(screen.queryByText('TERMINAL V2')).not.toBeInTheDocument()
     })
 
     // Switch to Cross-Border tab
-    const crossBorderTabBtn = screen.getByRole('button', { name: /ความเชื่อมโยง US–TH/i })
-    await userEvent.click(crossBorderTabBtn)
+    await userEvent.click(screen.getByRole('button', { name: /ความเชื่อมโยง US–TH/i }))
 
     await waitFor(() => {
       expect(screen.getByText(/Fed Funds vs BoT 1D Repo/i)).toBeInTheDocument()
@@ -223,7 +290,7 @@ describe('Macro Page - Dual Track Cockpit', () => {
     })
   })
 
-  it('isolates AI failure so market observables remain visible', async () => {
+  it('isolates AI failure so market observables remain visible on US fallback tab', async () => {
     vi.mocked(api.getMacroDashboard).mockRejectedValue(new Error('Strategy snapshot not found'))
 
     render(
@@ -232,11 +299,54 @@ describe('Macro Page - Dual Track Cockpit', () => {
       </MemoryRouter>
     )
 
-    // Even if AI report fails, the page does NOT crash or blank out
-    // and automatically falls back to US tab displaying pure market observables
     await waitFor(() => {
       expect(screen.getByText('US Treasury Yield Curve (Cross-Section)')).toBeInTheDocument()
       expect(screen.getByText('US Financial Stress Index (OFR FSI)')).toBeInTheDocument()
     })
+  })
+
+  it('defaults font scale to comfortable (112%) and supports A+/A-/reset with localStorage persistence', async () => {
+    vi.mocked(api.getMacroDashboard).mockResolvedValue(mockMacroDashboard as any)
+
+    render(
+      <MemoryRouter>
+        <Macro />
+      </MemoryRouter>
+    )
+
+    const scalable = screen.getByTestId('macro-scalable-region')
+    const decBtn = screen.getByRole('button', { name: 'ลดขนาดตัวอักษร' })
+    const incBtn = screen.getByRole('button', { name: 'ขยายขนาดตัวอักษร' })
+
+    // Default = comfortable (112%)
+    expect(scalable).toHaveAttribute('data-font-scale', 'comfortable')
+    expect(screen.getByText('112%')).toBeInTheDocument()
+
+    // Step up to large (124%) -> xl (134%, disabled)
+    await userEvent.click(incBtn)
+    expect(scalable).toHaveAttribute('data-font-scale', 'large')
+    expect(screen.getByText('124%')).toBeInTheDocument()
+    expect(window.localStorage.getItem('macro_font_scale')).toBe('large')
+
+    await userEvent.click(incBtn)
+    expect(scalable).toHaveAttribute('data-font-scale', 'xl')
+    expect(screen.getByText('134%')).toBeInTheDocument()
+    expect(incBtn).toBeDisabled()
+
+    // Click center readout to reset back to recommended comfortable (112%)
+    await userEvent.click(screen.getByText('134%'))
+    expect(scalable).toHaveAttribute('data-font-scale', 'comfortable')
+    expect(screen.getByText('112%')).toBeInTheDocument()
+
+    // Step down to normal (100%) -> compact (92%, disabled)
+    await userEvent.click(decBtn)
+    expect(scalable).toHaveAttribute('data-font-scale', 'normal')
+    expect(screen.getByText('100%')).toBeInTheDocument()
+
+    await userEvent.click(decBtn)
+    expect(scalable).toHaveAttribute('data-font-scale', 'compact')
+    expect(screen.getByText('92%')).toBeInTheDocument()
+    expect(decBtn).toBeDisabled()
+    expect(window.localStorage.getItem('macro_font_scale')).toBe('compact')
   })
 })

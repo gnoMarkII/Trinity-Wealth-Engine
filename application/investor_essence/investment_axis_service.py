@@ -40,6 +40,7 @@ from application.investor_essence.ports import (
     ConfirmedKnowledgeReaderPort,
     IdGeneratorPort,
     InvestorRuntimeUowFactory,
+    KnowledgePublicationPort,
     KnowledgeWritePort,
     PortfolioPlanningPort,
 )
@@ -112,6 +113,7 @@ class InvestmentAxisService:
         reader_port: Optional[ConfirmedKnowledgeReaderPort] = None,
         knowledge_write: Optional[KnowledgeWritePort] = None,
         portfolio_planning: Optional[PortfolioPlanningPort] = None,
+        knowledge_publisher: Optional[KnowledgePublicationPort] = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._axis_generator = axis_generator
@@ -120,6 +122,7 @@ class InvestmentAxisService:
         self._reader_port = reader_port
         self._knowledge_write = knowledge_write
         self._portfolio_planning = portfolio_planning
+        self._knowledge_publisher = knowledge_publisher
 
     def create_axis_draft(
         self,
@@ -181,13 +184,15 @@ class InvestmentAxisService:
                 except Exception as e:
                     logger.warning("Failed to retrieve goals for axis draft (portfolio %s): %s", portfolio_id, e)
 
-            proposal = self._axis_generator.generate_axis(
-                accepted_claims=accepted_claims,
-                financial_context=ctx_dict,
-                prompt_version=prompt_version,
-                goals=goals,
-            )
+        # Invoke external LLM outside the SQLite UoW transaction
+        proposal = self._axis_generator.generate_axis(
+            accepted_claims=accepted_claims,
+            financial_context=ctx_dict,
+            prompt_version=prompt_version,
+            goals=goals,
+        )
 
+        with self._uow_factory.open() as uow:
             risk_limits_dict: Dict[str, NumericPolicyField] = {}
             for k, rf in proposal.risk_limits.items():
                 val_dec = Decimal(rf.value) if rf.value is not None else None
@@ -458,6 +463,26 @@ class InvestmentAxisService:
             if not draft:
                 raise ResourceNotFoundError("InvestmentAxisDraft", draft_id)
 
+            scope = f"portfolio:{draft.portfolio_id}"
+            req_hash = hashlib.sha256(
+                f"confirm_axis:{draft_id}:rev={expected_draft_revision}".encode("utf-8")
+            ).hexdigest()
+
+            # 1. Idempotency Check BEFORE any revision check or state mutation
+            if idempotency_key:
+                cached = uow.intents.get_command_receipt(scope, "confirm_axis", idempotency_key)
+                if cached:
+                    if cached.get("request_hash") != req_hash:
+                        raise IdempotencyConflictError(idempotency_key)
+                    res = cached["result"]
+                    return ConfirmationView(
+                        confirmation_id=res["confirmation_id"],
+                        status=res["status"],
+                        accepted_claims_count=res["accepted_claims_count"],
+                        artifact_ref=res.get("artifact_ref"),
+                        message=res.get("message", "Axis confirmed (idempotent replay)"),
+                    )
+
             if expected_draft_revision is not None and draft.revision != expected_draft_revision:
                 raise RevisionConflictError(
                     resource_id=draft.draft_id,
@@ -477,9 +502,9 @@ class InvestmentAxisService:
 
                 target_amt = ctx.target_use_amount
                 if target_amt is None and goals:
-                    main_g = max(goals, key=lambda g: float(g.get("target_amount_thb") or 0))
+                    main_g = max(goals, key=lambda g: Decimal(str(g.get("target_amount_thb") or 0)))
                     if main_g.get("target_amount_thb"):
-                        target_amt = Decimal(str(int(float(main_g["target_amount_thb"]))))
+                        target_amt = Decimal(str(main_g["target_amount_thb"]))
 
                 reserves = ctx.emergency_reserves_amount or Decimal("200000")
                 reserves_m = ctx.emergency_reserves_months or Decimal("6")
@@ -514,24 +539,6 @@ class InvestmentAxisService:
                 blocking_issues = [i.message for i in ctx.readiness_issues if i.severity == "blocking"]
                 if blocking_issues:
                     raise AxisIncompleteError([f"Financial context blocking: {b}" for b in blocking_issues])
-
-            scope = f"portfolio:{draft.portfolio_id}"
-            req_hash = hashlib.sha256(f"confirm_axis:{draft_id}".encode("utf-8")).hexdigest()
-
-            # 1. Idempotency Check
-            if idempotency_key:
-                cached = uow.intents.get_command_receipt(scope, "confirm_axis", idempotency_key)
-                if cached:
-                    if cached.get("request_hash") != req_hash:
-                        raise IdempotencyConflictError(idempotency_key)
-                    res = cached["result"]
-                    return ConfirmationView(
-                        confirmation_id=res["confirmation_id"],
-                        status=res["status"],
-                        accepted_claims_count=res["accepted_claims_count"],
-                        artifact_ref=res.get("artifact_ref"),
-                        message=res.get("message", "Axis confirmed (idempotent replay)"),
-                    )
 
             # 2. Auto-confirm proposed numeric limits with non-null values upon explicit confirmation
             auto_confirmed_limits = {}
@@ -671,7 +678,7 @@ class InvestmentAxisService:
                     actual_ref=actual,
                 )
 
-            # 5. Optional Knowledge Broker write
+            # 5. Commit SQLite BEFORE external Knowledge Broker Vault publication
             artifact_ref_dict = {
                 "document_key": doc_key,
                 "note_id": conf_id,
@@ -679,24 +686,6 @@ class InvestmentAxisService:
                 "content_hash": confirmed.content_hash,
                 "artifact_set_hash": confirmed.content_hash,
             }
-            if self._knowledge_write is not None:
-                try:
-                    from tools.investor_essence.adapters.knowledge_publication_adapter import (
-                        KnowledgePublicationAdapter,
-                    )
-                    pub_adapter = KnowledgePublicationAdapter(self._knowledge_write)
-                    pub_ref = pub_adapter.publish_axis(
-                        confirmation_id=conf_id,
-                        portfolio_id=draft.portfolio_id,
-                        snapshot_dict=confirmed_snapshot,
-                        idempotency_key=idempotency_key,
-                    )
-                    if pub_ref:
-                        artifact_ref_dict = pub_ref
-                except Exception as ex:
-                    logger.warning("Optional knowledge write broker axis submission failed: %s", ex)
-
-            # 6. Create Confirmation View & Record Receipt
             view = ConfirmationView(
                 confirmation_id=conf_id,
                 status="committed",
@@ -716,7 +705,49 @@ class InvestmentAxisService:
                 )
 
             uow.commit()
-            return view
+
+        # 6. External Knowledge Broker write runs strictly AFTER SQLite commit
+        publisher = self._knowledge_publisher
+        if publisher is None and self._knowledge_write is not None and hasattr(self._knowledge_write, "publish_axis"):
+            publisher = self._knowledge_write  # type: ignore[assignment]
+        if publisher is not None:
+            try:
+                pub_ref = publisher.publish_axis(
+                    confirmation_id=conf_id,
+                    portfolio_id=draft.portfolio_id,
+                    snapshot_dict=confirmed_snapshot,
+                    idempotency_key=idempotency_key,
+                )
+                if pub_ref:
+                    view = ConfirmationView(
+                        confirmation_id=conf_id,
+                        status="committed",
+                        accepted_claims_count=len(confirmed.complete_sections),
+                        artifact_ref=pub_ref,
+                        message=f"Investment axis confirmed for portfolio {draft.portfolio_id}",
+                    )
+                    if idempotency_key:
+                        from dataclasses import asdict
+                        with self._uow_factory.open() as post_uow:
+                            post_uow.intents.save_command_receipt(
+                                scope=scope,
+                                use_case="confirm_axis",
+                                idempotency_key=idempotency_key,
+                                request_hash=req_hash,
+                                result=asdict(view),
+                            )
+                            post_uow.commit()
+            except Exception as ex:
+                logger.warning("Post-commit knowledge broker axis submission failed for %s: %s", conf_id, ex)
+                view = ConfirmationView(
+                    confirmation_id=conf_id,
+                    status="committed",
+                    accepted_claims_count=len(confirmed.complete_sections),
+                    artifact_ref=artifact_ref_dict,
+                    message=f"Investment axis committed for portfolio {draft.portfolio_id}; Vault publication deferred: {ex}",
+                )
+
+        return view
 
     def get_current_confirmed_axis(self, portfolio_id: str) -> Optional[Dict[str, Any]]:
         with self._uow_factory.open() as uow:

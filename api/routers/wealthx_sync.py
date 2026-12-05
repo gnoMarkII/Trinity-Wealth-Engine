@@ -2,13 +2,17 @@
 import asyncio
 from contextlib import contextmanager
 import json
+from pathlib import Path
 import threading
-from typing import Optional
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from typing import Any, Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from api.auth import require_session, get_session_id
-from api.dependencies import get_portfolio_service
+from api.dependencies import get_wealthx_sync_service
+from core.logger import get_logger
+from core.security import sanitize_content_disposition_filename, validate_email_identifier
 from api.schemas.wealthx_sync import (
     WealthXBatchScanRequestDTO,
     WealthXEmailListResponseDTO,
@@ -19,6 +23,8 @@ from api.schemas.wealthx_sync import (
     WealthXScanResponseDTO,
     WealthXCommitRequestDTO,
     WealthXCommitResponseDTO,
+    WealthXPdfRequestDTO,
+    WealthXPdfTextRequestDTO,
     WealthXPdfTextPageDTO,
     WealthXPdfTextResponseDTO,
 )
@@ -31,9 +37,8 @@ from tools.portfolio.domain.errors import (
     TradeReconciliationError,
 )
 from tools.portfolio.domain.models import TradeImportItem
-from tools.portfolio.service import PortfolioService
 
-
+logger = get_logger(__name__)
 router = APIRouter(prefix="/api/portfolio/wealthx", tags=["WealthX Sync"], dependencies=[Depends(require_session)])
 
 
@@ -50,15 +55,19 @@ def _map_wealthx_exceptions():
     except TradeDuplicateError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except TradeReconciliationError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except TimeoutError as e:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"เกิดข้อผิดพลาดในการประมวลผล WealthX: {e}") from e
+        logger.exception("WealthX sync processing failed: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="เกิดข้อผิดพลาดภายในระบบระหว่างประมวลผล WealthX",
+        ) from e
 
 
 def _item_to_dto(it: TradeImportItem) -> WealthXStagedItemDTO:
@@ -97,12 +106,12 @@ def _item_to_dto(it: TradeImportItem) -> WealthXStagedItemDTO:
 def search_wealthx_emails_endpoint(
     query: str = "",
     limit: int = 500,
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> WealthXEmailListResponseDTO:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
     with _map_wealthx_exceptions():
-        items = service._wealthx_sync_service.scan_emails(query=query, limit=limit)
+        items = sync_service.scan_emails(query=query, limit=limit)
         return WealthXEmailListResponseDTO(
             emails=[
                 WealthXEmailMetadataDTO(
@@ -122,42 +131,58 @@ def search_wealthx_emails_endpoint(
 @router.post("/scan/batch-stream")
 async def scan_batch_stream_endpoint(
     payload: WealthXBatchScanRequestDTO,
+    request: Request,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> StreamingResponse:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
 
     async def event_generator():
         queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        cancel_event = threading.Event()
 
         def sync_worker():
             try:
-                for event in service._wealthx_sync_service.stream_batch_sync(
+                for event in sync_service.stream_batch_sync(
                     password=payload.password,
                     force_rescan=payload.force_rescan,
                     portfolio_id=payload.portfolio_id,
                     session_id=session_id,
                 ):
+                    if cancel_event.is_set():
+                        break
                     loop.call_soon_threadsafe(queue.put_nowait, event)
-                loop.call_soon_threadsafe(queue.put_nowait, None)
+                if not cancel_event.is_set():
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
             except Exception as e:
-                loop.call_soon_threadsafe(queue.put_nowait, {"event": "error", "data": {"detail": str(e)}})
-                loop.call_soon_threadsafe(queue.put_nowait, None)
+                logger.exception("WealthX batch sync worker failed: %s", e)
+                if not cancel_event.is_set():
+                    loop.call_soon_threadsafe(
+                        queue.put_nowait,
+                        {"event": "error", "data": {"detail": "เกิดข้อผิดพลาดภายในระบบระหว่างซิงก์ WealthX"}},
+                    )
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=sync_worker, daemon=True).start()
 
-        while True:
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=3.0)
-                if item is None:
+        try:
+            while True:
+                if await request.is_disconnected():
+                    cancel_event.set()
                     break
-                evt_name = item.get("event", "message")
-                data_str = json.dumps(item.get("data", {}), ensure_ascii=False)
-                yield f"event: {evt_name}\ndata: {data_str}\n\n"
-            except asyncio.TimeoutError:
-                yield ": ping\n\n"
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=3.0)
+                    if item is None:
+                        break
+                    evt_name = item.get("event", "message")
+                    data_str = json.dumps(item.get("data", {}), ensure_ascii=False)
+                    yield f"event: {evt_name}\ndata: {data_str}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            cancel_event.set()
 
     return StreamingResponse(
         event_generator(),
@@ -174,12 +199,12 @@ async def scan_batch_stream_endpoint(
 def scan_email_attachment_endpoint(
     payload: WealthXScanEmailRequestDTO,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> WealthXScanResponseDTO:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
     with _map_wealthx_exceptions():
-        scan_id, items = service._wealthx_sync_service.parse_and_stage_email(
+        scan_id, items = sync_service.parse_and_stage_email(
             message_id=payload.message_id,
             attachment_id=payload.attachment_id,
             password=payload.password,
@@ -193,19 +218,29 @@ def scan_email_attachment_endpoint(
         )
 
 
+_MAX_PDF_BYTES = 20 * 1024 * 1024
+
+
 @router.post("/scan/upload", response_model=WealthXScanResponseDTO)
 async def scan_upload_pdf_endpoint(
     pdf_file: UploadFile = File(...),
     password: Optional[str] = Form(None),
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> WealthXScanResponseDTO:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
 
-    content = await pdf_file.read()
+    filename = pdf_file.filename or ""
+    if filename and Path(filename).suffix.lower() != ".pdf":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Only .pdf files are supported")
+
+    content = await pdf_file.read(_MAX_PDF_BYTES + 1)
+    if len(content) > _MAX_PDF_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="PDF file exceeds 20 MB limit")
     with _map_wealthx_exceptions():
-        scan_id, items = service._wealthx_sync_service.parse_and_stage_upload(
+        scan_id, items = await run_in_threadpool(
+            sync_service.parse_and_stage_upload,
             pdf_bytes=content,
             password=password,
             session_id=session_id,
@@ -222,12 +257,12 @@ async def scan_upload_pdf_endpoint(
 def get_staged_endpoint(
     scan_id: str,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> WealthXScanResponseDTO:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
     with _map_wealthx_exceptions():
-        items = service._wealthx_sync_service.get_staged(scan_id=scan_id, session_id=session_id)
+        items = sync_service.get_staged(scan_id=scan_id, session_id=session_id)
         dto_items = [_item_to_dto(it) for it in items]
         return WealthXScanResponseDTO(
             scan_id=scan_id,
@@ -241,16 +276,16 @@ def commit_staged_endpoint(
     scan_id: str,
     payload: WealthXCommitRequestDTO,
     session_id: str = Depends(get_session_id),
-    service: PortfolioService = Depends(get_portfolio_service),
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> WealthXCommitResponseDTO:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
     with _map_wealthx_exceptions():
-        items = service._wealthx_sync_service.get_staged(scan_id=scan_id, session_id=session_id)
+        items = sync_service.get_staged(scan_id=scan_id, session_id=session_id)
         if payload.selected_item_ids is not None:
             selected_set = set(payload.selected_item_ids)
             items = [item for item in items if item.item_id in selected_set]
-        state = service._wealthx_sync_service.commit_staged(
+        state = sync_service.commit_staged(
             scan_id=scan_id,
             session_id=session_id,
             portfolio_id=payload.portfolio_id,
@@ -263,49 +298,50 @@ def commit_staged_endpoint(
         )
 
 
-@router.get("/pdf")
+@router.post("/pdf")
 def get_wealthx_pdf_endpoint(
-    message_id: str,
-    attachment_id: str,
-    password: Optional[str] = None,
-    decrypt: bool = True,
-    service: PortfolioService = Depends(get_portfolio_service),
+    payload: WealthXPdfRequestDTO,
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> Response:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
     with _map_wealthx_exceptions():
-        pdf_bytes, filename = service._wealthx_sync_service.get_email_pdf(
-            message_id=message_id,
-            attachment_id=attachment_id,
-            password=password,
-            decrypt=decrypt,
+        safe_msg_id = validate_email_identifier(payload.message_id, "message_id")
+        safe_att_id = validate_email_identifier(payload.attachment_id, "attachment_id")
+        pdf_bytes, filename = sync_service.get_email_pdf(
+            message_id=safe_msg_id,
+            attachment_id=safe_att_id,
+            password=payload.password,
+            decrypt=payload.decrypt,
         )
+        safe_filename = sanitize_content_disposition_filename(filename, fallback="wealthx_confirmation.pdf")
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={
-                "Content-Disposition": f'inline; filename="{filename}"',
+                "Content-Disposition": f'inline; filename="{safe_filename}"',
                 "Content-Type": "application/pdf",
+                "X-Content-Type-Options": "nosniff",
                 "X-Frame-Options": "SAMEORIGIN",
                 "Content-Security-Policy": "frame-ancestors 'self' http://localhost:5173 http://localhost:8000 http://127.0.0.1:5173 http://127.0.0.1:8000",
             },
         )
 
 
-@router.get("/pdf-text", response_model=WealthXPdfTextResponseDTO)
+@router.post("/pdf-text", response_model=WealthXPdfTextResponseDTO)
 def get_wealthx_pdf_text_endpoint(
-    message_id: str,
-    attachment_id: str,
-    password: Optional[str] = None,
-    service: PortfolioService = Depends(get_portfolio_service),
+    payload: WealthXPdfTextRequestDTO,
+    sync_service: Any = Depends(get_wealthx_sync_service),
 ) -> WealthXPdfTextResponseDTO:
-    if not getattr(service, "_wealthx_sync_service", None):
+    if not sync_service:
         raise HTTPException(status_code=503, detail="WealthX Sync Service is not available")
     with _map_wealthx_exceptions():
-        data = service._wealthx_sync_service.get_email_pdf_text(
-            message_id=message_id,
-            attachment_id=attachment_id,
-            password=password,
+        safe_msg_id = validate_email_identifier(payload.message_id, "message_id")
+        safe_att_id = validate_email_identifier(payload.attachment_id, "attachment_id")
+        data = sync_service.get_email_pdf_text(
+            message_id=safe_msg_id,
+            attachment_id=safe_att_id,
+            password=payload.password,
         )
         return WealthXPdfTextResponseDTO(
             message_id=data["message_id"],

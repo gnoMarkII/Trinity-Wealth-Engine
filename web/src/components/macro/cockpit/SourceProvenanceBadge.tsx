@@ -57,14 +57,14 @@ export const SourceProvenanceBadge: React.FC<SourceProvenanceBadgeProps> = ({
   const config = ORIGIN_CONFIG[origin]
 
   return (
-    <div className={`inline-flex flex-wrap items-center gap-2 text-xs ${className}`}>
+    <div className={`inline-flex max-w-full flex-wrap items-center gap-2 text-xs ${className}`}>
       <span
         title={config.desc}
-        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold text-[11px] shadow-sm ${config.badgeClass}`}
+        className={`inline-flex max-w-full flex-wrap items-center gap-1 rounded-md border px-2 py-0.5 font-semibold text-[11px] shadow-sm break-words ${config.badgeClass}`}
       >
-        <span>{config.icon}</span>
+        <span className="shrink-0">{config.icon}</span>
         <span>{config.label}</span>
-        {sourceName && <span className="font-mono font-normal opacity-75">• {sourceName}</span>}
+        {sourceName && <span className="font-mono font-normal opacity-75 break-words">• {sourceName}</span>}
       </span>
 
       {!compact && (

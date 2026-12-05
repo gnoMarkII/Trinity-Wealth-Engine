@@ -438,3 +438,105 @@ def test_ag215_regression_baseline_fixture_execution():
     assert "stale_rate" in scenarios
     assert "negative_spread" in scenarios
     assert "zero_spread" in scenarios
+
+
+def test_synthesize_thai_narrative_accurate_flow_breadth_and_enum_formatting():
+    from schemas.macro_schemas import AssetAllocationView, AssetStance
+    from tools.macro.terminal_observables import synthesize_thai_market_stance_narrative
+
+    # Case 1: Both Foreign & Institution sell; Retail & Prop absorb selling; Neutral breadth
+    stance_sell = {
+        "valuation": {"pe_ratio": 13.63, "dividend_yield": 4.35},
+        "market_breadth": {"advance_decline_ratio": 0.83, "sentiment": "neutral"},
+        "investor_flow": {
+            "foreign_net_mb": -1961.07,
+            "institution_net_mb": -750.13,
+            "prop_net_mb": 237.91,
+            "retail_net_mb": 2473.29,
+        },
+        "policy_spread_bps": 287.5,
+        "yield_curve_spread_10y_2y_bps": 76.6,
+    }
+    thai_assets = [
+        AssetAllocationView(
+            asset_class="SET Equities (Thailand)",
+            asset_bucket="equities",
+            region="Thailand",
+            stance=AssetStance.OVERWEIGHT,
+            rationale="Valuation น่าสนใจ P/E 13.63x",
+            supporting_data=["SET P/E = 13.63x"],
+        ),
+        AssetAllocationView(
+            asset_class="USD vs THB",
+            asset_bucket="fx",
+            region="Thailand",
+            stance=AssetStance.OVERWEIGHT,
+            rationale="ส่วนต่างอัตราดอกเบี้ยนโยบายสหรัฐฯ-ไทยที่กว้างถึง +287.5 bps สนับสนุนดอลลาร์แข็งค่า",
+            supporting_data=["Fed-BOT Spread = +287.5 bps"],
+        ),
+    ]
+    text = synthesize_thai_market_stance_narrative(stance_sell, thai_assets)
+    assert "สะท้อนทัศนะเชิงบวก" not in text
+    assert "ทรงตัวในกรอบสมดุล (A/D Ratio 0.83x, neutral)" in text
+    assert "สถาบันในประเทศขายสุทธิ -750.13 ล้านบาท เข้ามาช่วยดูดซับแรงขาย" not in text
+    assert "นักลงทุนต่างชาติขายสุทธิ -1,961.07 ล้านบาท, สถาบันในประเทศขายสุทธิ -750.13 ล้านบาท" in text
+    assert "นักลงทุนรายย่อยซื้อสุทธิ +2,473.29 ล้านบาท และบัญชีบริษัทหลักทรัพย์ซื้อสุทธิ +237.91 ล้านบาท เข้ามาช่วยดูดซับแรงขาย" in text
+    assert "AssetStance." not in text
+    assert "SET Equities (Thailand): Overweight" in text
+    assert "USD vs THB: Overweight" in text
+
+    # Case 2: Foreign sells & Institution actually buys to absorb
+    stance_inst_buy = {
+        "market_breadth": {"advance_decline_ratio": 0.65, "sentiment": "bearish"},
+        "investor_flow": {"foreign_net_mb": -1500.0, "institution_net_mb": 900.0},
+    }
+    text_inst = synthesize_thai_market_stance_narrative(stance_inst_buy)
+    assert "สะท้อนแรงขายกระจายตัวในวงกว้าง" in text_inst
+    assert "สถาบันในประเทศซื้อสุทธิ +900.00 ล้านบาท เข้ามาช่วยดูดซับแรงขาย" in text_inst
+
+    # Case 3: Both Foreign & Institution buy -> never claims absorbing selling
+    stance_both_buy = {
+        "market_breadth": {"advance_decline_ratio": 1.45, "sentiment": "bullish"},
+        "investor_flow": {"foreign_net_mb": 1500.0, "institution_net_mb": 500.0},
+    }
+    text_buy = synthesize_thai_market_stance_narrative(stance_both_buy)
+    assert "สะท้อนแรงซื้อกระจายตัวเชิงบวก" in text_buy
+    assert "เข้ามาช่วยดูดซับแรงขาย" not in text_buy
+
+
+def test_build_crypto_liquidity_observables_preserves_etf_date_provider_and_partial_flag():
+    from tools.macro.terminal_observables import build_crypto_liquidity_observables
+    from tools.market.terminal_v2.domain.models import CryptoMacroLiquiditySnapshot
+
+    mock_service = MagicMock()
+    mock_service.get_crypto_macro_liquidity.return_value = CryptoMacroLiquiditySnapshot(
+        btc_price_usd=51228.0,
+        btc_change_24h_pct=-2.0,
+        btc_change_7d_pct=-8.0,
+        btc_gold_ratio=13.57,
+        stablecoin_total_usd=279_840_000_000.0,
+        stablecoin_change_7d_pct=-0.68,
+        stablecoin_change_30d_pct=-4.37,
+        top_stablecoins=(),
+        etf_daily_net_inflow_usd=-7_300_000.0,
+        etf_cumulative_total_usd=49_997_000_000.0,
+        liquidity_regime="Contracting Liquidity",
+        as_of_date="2026-12-05",
+        source="DeFiLlama / Farside / Benchmark",
+        etf_report_date="2026-12-04",
+        etf_source="Farside",
+        etf_is_partial=True,
+        etf_completeness_notes="Partial session — pending issuers not yet reported: IBIT, FBTC.",
+    )
+
+    observables = build_crypto_liquidity_observables(
+        terminal_data_service=mock_service,
+        as_of_date="2026-12-05",
+    )
+    etf_obs = next(o for o in observables if o.observable_id == "obs_crypto_etf_daily_net_inflow_m")
+    assert etf_obs.observed_at == "2026-12-04"
+    assert etf_obs.provider == "Terminal V2 (Farside)"
+    assert etf_obs.source_file == "Terminal_V2_Farside"
+    assert etf_obs.confidence == "medium"
+    assert etf_obs.metadata["is_partial"] is True
+    assert "IBIT, FBTC" in etf_obs.metadata["completeness_notes"]

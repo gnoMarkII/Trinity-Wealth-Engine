@@ -1,7 +1,9 @@
 import React from 'react'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
+import { StaleDataBanner } from './StaleDataBanner'
 import { ContextTooltip } from '../explainer/ContextTooltip'
 import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
+import { formatSigmaPlain } from '../explainer/macroFormatters'
 
 interface CategoryItem {
   label: string
@@ -13,6 +15,7 @@ interface OfrStressBarProps {
   asOfDate?: string
   regime?: string
   categories?: CategoryItem[]
+  isStale?: boolean
   loading?: boolean
   error?: string | null
   className?: string
@@ -23,6 +26,7 @@ export const OfrStressBar: React.FC<OfrStressBarProps> = ({
   asOfDate,
   regime,
   categories = [],
+  isStale = false,
   loading = false,
   error = null,
   className = '',
@@ -48,15 +52,16 @@ export const OfrStressBar: React.FC<OfrStressBarProps> = ({
     )
   }
 
-  const isStressPositive = fsiValue > 0
+  const sigmaInfo = formatSigmaPlain(fsiValue)
+  const isStressPositive = sigmaInfo.isElevated
   const maxAbs = Math.max(1.5, ...categories.map((c) => Math.abs(c.value)), Math.abs(fsiValue))
 
   return (
-    <div className={`rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
+    <div className={`min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
       {/* Header & Provenance */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-sky-100/70 pb-3">
-        <div>
-          <div className="flex items-center gap-2">
+      <div className="space-y-2 border-b border-sky-100/70 pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
             <h3 className="font-bold text-slate-900 text-sm tracking-tight">
               US Financial Stress Index (OFR FSI)
             </h3>
@@ -76,38 +81,47 @@ export const OfrStressBar: React.FC<OfrStressBarProps> = ({
               {regime || (isStressPositive ? 'Elevated Stress' : 'Below Average Stress')}
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            ดัชนีความตึงตัวในตลาดการเงินสหรัฐฯ 5 หมวด (ค่า 0 = ระดับความเครียดเฉลี่ยในอดีต)
-          </p>
-          <div className="mt-2">
-            {isStressPositive ? (
-              <TrafficLightSubtitle
-                status="danger"
-                text="🔴 ตลาดการเงินเริ่มตึงตัว: สถาบันการเงินระมัดระวังการปล่อยกู้ สภาพคล่องลดลง"
-              />
-            ) : (
-              <TrafficLightSubtitle
-                status="positive"
-                text="🟢 สภาพคล่องในระบบการเงินดี: สถาบันการเงินไม่ตึงตัว ไม่มีสัญญาณวิกฤตสภาพคล่อง"
-              />
-            )}
-          </div>
+
+          <SourceProvenanceBadge
+            origin="provider"
+            sourceName={isStale ? 'OFR (ข้อมูลสำรอง)' : 'OFR (US Treasury)'}
+            observedAt={asOfDate}
+            publishedAt="T-2 Business Days Lag"
+            compact
+          />
         </div>
 
-        <SourceProvenanceBadge
-          origin="provider"
-          sourceName="OFR (US Treasury)"
-          observedAt={asOfDate}
-          publishedAt="T-2 Business Days Lag"
-          compact
-        />
+        <p className="text-xs text-slate-500">
+          ดัชนีความตึงตัวในตลาดการเงินสหรัฐฯ 5 หมวด (ค่า 0 = ระดับความเครียดเฉลี่ยในอดีต)
+        </p>
+
+        {isStressPositive ? (
+          <TrafficLightSubtitle
+            status="danger"
+            text="ตลาดการเงินเริ่มตึงตัว: สถาบันการเงินระมัดระวังการปล่อยกู้ สภาพคล่องลดลง"
+          />
+        ) : (
+          <TrafficLightSubtitle
+            status="positive"
+            text="สภาพคล่องในระบบการเงินดี: สถาบันการเงินไม่ตึงตัว ไม่มีสัญญาณวิกฤตสภาพคล่อง"
+          />
+        )}
       </div>
+
+      <StaleDataBanner
+        isStale={isStale}
+        observedAt={asOfDate}
+        sourceLabel="OFR (US Treasury)"
+        className="mt-3"
+      />
 
       {/* Aggregate Score Display */}
       <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2 rounded-xl bg-slate-50 p-3 border border-slate-100">
         <div>
           <span className="text-[11px] font-semibold text-slate-600">คะแนนความตึงตัวรวม (FSI Aggregate):</span>
-          <p className="text-[11px] text-slate-500">หน่วยเป็นส่วนเบี่ยงเบนมาตรฐาน (σ) รอบค่าเฉลี่ย 0</p>
+          <p className="text-[11px] text-slate-500">
+            {sigmaInfo.plainLabel} (ค่า 0 = ระดับปกติในอดีต, ติดลบ = ยิ่งผ่อนคลาย)
+          </p>
         </div>
         <div className="flex items-baseline gap-1.5 font-mono">
           <span
@@ -124,9 +138,9 @@ export const OfrStressBar: React.FC<OfrStressBarProps> = ({
       {/* 5 Categories Diverging Bars around Zero Baseline */}
       {categories.length > 0 && (
         <div className="mt-4 space-y-2 text-xs">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 font-semibold uppercase px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-semibold uppercase px-1">
             <span>หมวดความเสี่ยง</span>
-            <div className="flex items-center gap-16 mr-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span>← สงบกว่าปกติ</span>
               <span>ตึงตัวกว่าปกติ →</span>
             </div>
@@ -182,7 +196,7 @@ export const OfrStressBar: React.FC<OfrStressBarProps> = ({
       )}
 
       <p className="mt-3 text-[11px] text-slate-500">
-        ℹ️ ใช้ Diverging Bars รอบแกน 0 แทนการใช้กรอบสมมติ ข้อมูลประกาศย้อนหลัง 2 วันทำการตามธรรมชาติของรายงาน OFR
+        ข้อมูลจากกระทรวงการคลังสหรัฐฯ (OFR) ประกาศตามรอบปกติย้อนหลัง 2 วันทำการ (ฝั่งซ้ายสีเขียว = ยิ่งผ่อนคลาย, ฝั่งขวาสีส้ม = ยิ่งตึงตัว)
       </p>
     </div>
   )

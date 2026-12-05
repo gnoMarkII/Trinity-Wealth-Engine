@@ -291,9 +291,15 @@ class TestAtomicWriteGoalsException:
         def mock_replace(*args, **kwargs):
             raise OSError("Mock disk error")
         monkeypatch.setattr(os, "replace", mock_replace)
-        
+
+        # @tool contract: never raise unhandled exceptions into ReAct loop
+        res = pt.set_goal.func(name="A", goal_type="nav_target", target_amount_thb=1e6)
+        assert res.startswith("Error:")
+        assert "Mock disk error" in res
+
+        # Underlying atomic writer still propagates OSError and cleans up temp file
         with pytest.raises(OSError, match="Mock disk error"):
-            pt.set_goal.func(name="A", goal_type="nav_target", target_amount_thb=1e6)
+            goals._atomic_write_goals("test content")
 
 class TestGoalItemToMd:
     def test_notes_included(self, isolated_portfolio):
@@ -382,3 +388,74 @@ class TestGetGoalsProgressExceptions:
         assert g["deadline"] == "BAD-DATE"
         assert "deadline_days_left" not in g
         assert g["notes"] == "Has notes"
+
+    def test_portfolio_lock_timeout_never_zeroes_goal_current_amount(self, monkeypatch, isolated_portfolio):
+        """Regression: lock contention during market price refresh must NOT silently zero goal NAV to 0 THB."""
+        from filelock import Timeout
+        import json
+
+        pt = isolated_portfolio
+        pt._manage_cash_flow_locked(628245.67, "deposit", "THB")
+        pt.set_goal.func(name="พอร์ตลงทุนเอง", goal_type="nav_target", target_amount_thb=10_000_000)
+
+        class _TimeoutLock:
+            def __enter__(self):
+                raise Timeout("default.lock")
+            def __exit__(self, *args):
+                return False
+
+        monkeypatch.setattr("tools.portfolio.goals._get_portfolio_lock", lambda pid="default": _TimeoutLock())
+
+        with pytest.raises(Timeout):
+            pt.get_structured_goals()
+
+        tool_res = json.loads(pt.get_goals_progress.func())
+        assert "error" in tool_res
+        assert "lock timeout" in tool_res["error"]
+
+    def test_price_refresh_releases_lock_during_network_io_so_goals_read_succeeds(self, isolated_portfolio):
+        """Regression: get_structured_portfolio_state(refresh_prices=True) must not hold the file lock across network I/O."""
+        import threading
+        from unittest.mock import MagicMock
+        from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
+        from tools.portfolio.services.portfolio_state_service import PortfolioStateService
+
+        pt = isolated_portfolio
+        pt._manage_cash_flow_locked(500_000.0, "deposit", "THB")
+        pt.set_goal.func(name="พอร์ตลงทุนเอง", goal_type="nav_target", target_amount_thb=10_000_000)
+
+        concurrent_goals_seen = []
+        thread_errors = []
+
+        def _refresh_while_goals_read(state):
+            # Run GET /api/portfolio/actual/goals on a separate thread mid-refresh to verify
+            # the portfolio FileLock is truly released during slow network I/O.
+            def _worker():
+                try:
+                    concurrent_goals_seen.extend(pt.get_structured_goals())
+                except Exception as exc:
+                    thread_errors.append(exc)
+
+            t = threading.Thread(target=_worker)
+            t.start()
+            t.join(timeout=5.0)
+            assert not t.is_alive(), "Concurrent goals reader blocked on portfolio lock during network refresh!"
+            return {}
+
+        mock_price_provider = MagicMock()
+        mock_price_provider.refresh_portfolio_prices.side_effect = _refresh_while_goals_read
+        mock_price_provider.fetch_fundamentals.return_value = {}
+
+        state_svc = PortfolioStateService(
+            repo=MarkdownVaultRepositoryAdapter(),
+            price_provider=mock_price_provider,
+        )
+        refreshed = state_svc.get_structured_portfolio_state(
+            refresh_prices=True,
+            fetch_fundamentals=True,
+            portfolio_id="default",
+        )
+        assert not thread_errors
+        assert refreshed.summary.total_value_thb == pytest.approx(500_000.0, rel=1e-3)
+        assert len(concurrent_goals_seen) == 1
+        assert concurrent_goals_seen[0]["current_amount_thb"] == pytest.approx(500_000.0, rel=1e-3)

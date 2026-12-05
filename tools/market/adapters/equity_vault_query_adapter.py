@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Optional
@@ -28,6 +29,381 @@ from tools.archivist.parser import (
 
 log = logging.getLogger(__name__)
 
+_EQUITY_MENTION_ALIASES: dict[str, tuple[str, ...]] = {
+    "GOOGL": ("GOOG",),
+    "GOOG": ("GOOGL",),
+    "BRK.B": ("BRK-B", "BRK.A", "BRK-A"),
+    "BRK-B": ("BRK.B", "BRK.A", "BRK-A"),
+    "BRK.A": ("BRK-A", "BRK.B", "BRK-B"),
+}
+_AMBIGUOUS_UPPERCASE_WORDS: frozenset[str] = frozenset({
+    "ALL", "AND", "ARE", "BIG", "BUT", "CAN", "CEO", "CFO", "COO", "CTO",
+    "DAY", "ETF", "FED", "FOR", "GDP", "GET", "HAS", "HOW", "IPO", "KEY",
+    "LOW", "MAY", "NET", "NEW", "NOT", "NOW", "ONE", "OUT", "OWN", "PER",
+    "PUT", "ROI", "RUN", "SEC", "SEE", "SET", "THE", "TOP", "TWO", "USA",
+    "USD", "USE", "WAY", "WHO", "WHY", "YES", "YOY", "QOQ",
+})
+_FRONTMATTER_CONTINUATION_KEY_RE = re.compile(
+    r"(?im)^(?:extracted_tickers|mentioned_tickers|affected_tickers|last_updated|date|canonical_url|related_entities)\s*:"
+)
+_FM_LIST_KEY_NAMES = "extracted_tickers|mentioned_tickers|affected_tickers|tickers?"
+_FM_SCALAR_KEY_NAMES = f"{_FM_LIST_KEY_NAMES}|ticker|symbol"
+_ASSETS_SECTION_RE = re.compile(r"(?im)^##\s+หุ้นและสินทรัพย์\b([\s\S]*?)(?=^##\s+|\Z)")
+_SUMMARY_SECTION_RE = re.compile(r"(?im)^##\s+ใจความสำคัญ\b([\s\S]*?)(?=^##\s+|\Z)")
+_IMPACT_SCORE_RE = re.compile(
+    r"\*\*Macro Impact:\*\*\s*(\d+(?:\.\d+)?)\s*/\s*10(?:\s*\|\s*\*\*Asset Impact:\*\*\s*(\d+(?:\.\d+)?)\s*/\s*10)?",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class _TickerMatchSpec:
+    """Compiled matchers and variants for one canonical equity ticker."""
+
+    clean: str
+    bare: str
+    variants: tuple[str, ...]
+    mention_variants: tuple[str, ...]
+    filename_re: re.Pattern[str]
+    tag_re: re.Pattern[str]
+    wikilink_re: re.Pattern[str]
+    fm_inline_re: re.Pattern[str]
+    fm_list_key_re: re.Pattern[str]
+    yaml_list_item_re: re.Pattern[str]
+    related_security_re: re.Pattern[str]
+    exchange_token_re: re.Pattern[str]
+    emphasis_token_re: Optional[re.Pattern[str]]
+    assets_emphasis_re: re.Pattern[str]
+
+
+def _build_ticker_match_spec(clean_ticker: str) -> _TickerMatchSpec:
+    """Compile folder variants and content matchers for a validated ticker."""
+    bare = clean_ticker[:-3] if clean_ticker.endswith(".BK") else clean_ticker
+    variants = tuple(
+        dict.fromkeys([clean_ticker, bare, f"{bare}.BK"] if clean_ticker.endswith(".BK") else [clean_ticker, bare])
+    )
+    mention_variants = tuple(
+        dict.fromkeys(
+            list(variants)
+            + list(_EQUITY_MENTION_ALIASES.get(clean_ticker, ()))
+            + list(_EQUITY_MENTION_ALIASES.get(bare, ()))
+        )
+    )
+    strict_escaped = "|".join(re.escape(v) for v in variants)
+    mention_escaped = "|".join(re.escape(v) for v in mention_variants)
+    unambiguous = [v for v in mention_variants if len(v) >= 2 and v.upper() not in _AMBIGUOUS_UPPERCASE_WORDS]
+    emphasis_token_re: Optional[re.Pattern[str]] = None
+    if unambiguous:
+        upper_escaped = "|".join(re.escape(v.upper()) for v in unambiguous)
+        emphasis_token_re = re.compile(
+            rf"(?:(?<!\*)\*\*(?:{upper_escaped})\*\*(?!\*)|`(?:{upper_escaped})`|\(\s*(?:{upper_escaped})\s*\))"
+        )
+    upper_mention_escaped = "|".join(re.escape(v.upper()) for v in mention_variants)
+    return _TickerMatchSpec(
+        clean=clean_ticker,
+        bare=bare,
+        variants=variants,
+        mention_variants=mention_variants,
+        filename_re=re.compile(rf"(?<![A-Za-z0-9])(?:{strict_escaped})(?![A-Za-z0-9])", re.IGNORECASE),
+        tag_re=re.compile(rf"(?i)(?<![A-Za-z0-9_])#(?:{mention_escaped})\b"),
+        wikilink_re=re.compile(rf"(?i)\[\[(?:[^\]]+/)?(?:{mention_escaped})(?:[|#][^\]]*)?\]\]"),
+        fm_inline_re=re.compile(
+            rf"(?im)^\s*(?:{_FM_SCALAR_KEY_NAMES}):\s*(?:\[[^\]]*\b(?:{mention_escaped})\b|\S*\b(?:{mention_escaped})\b)"
+        ),
+        fm_list_key_re=re.compile(rf"(?im)^\s*(?:{_FM_LIST_KEY_NAMES}):\s*$"),
+        yaml_list_item_re=re.compile(rf"(?im)^\s*-\s*['\"]?(?:{mention_escaped})['\"]?\s*$"),
+        related_security_re=re.compile(
+            rf"(?is)entity_type:\s*security\s*\r?\n\s*key:\s*['\"]?(?:{mention_escaped})['\"]?(?:\s|$)"
+        ),
+        exchange_token_re=re.compile(
+            rf"\(\s*(?:NASDAQ|NYSE|AMEX|CBOE|SET|BKK|OTC)\s*:\s*(?:{upper_mention_escaped})\s*\)"
+        ),
+        emphasis_token_re=emphasis_token_re,
+        assets_emphasis_re=re.compile(
+            rf"(?:(?<!\*)\*\*(?:{upper_mention_escaped})\*\*(?!\*)|`(?:{upper_mention_escaped})`|\b(?:{upper_mention_escaped})\b)"
+        ),
+    )
+
+
+def _split_frontmatter_header_and_body(content: str) -> tuple[str, str]:
+    """Split frontmatter metadata and body, preserving two-fence migrated headers."""
+    stripped = content.lstrip("\ufeff")
+    if not (stripped.startswith("---\n") or stripped.startswith("---\r\n")):
+        return "", stripped.strip()
+    head = stripped[:8192]
+    fences = [m for m in re.finditer(r"(?m)^---\s*$", head) if m.start() > 0]
+    if not fences:
+        return "", stripped.strip()
+    end_fence = fences[0]
+    if len(fences) > 1:
+        gap = head[fences[0].end():fences[1].start()]
+        if not re.search(r"(?m)^\s*(?:#|>)", gap) and _FRONTMATTER_CONTINUATION_KEY_RE.search(gap):
+            end_fence = fences[1]
+    return stripped[3:end_fence.start()], stripped[end_fence.end():].strip()
+
+
+def _extract_yaml_field(fm_block: str, *keys: str) -> Optional[str]:
+    """Extract the first non-empty scalar field value matching keys in priority order."""
+    if not fm_block:
+        return None
+    for key in keys:
+        pattern = rf"(?im)^\s*{re.escape(key)}\s*:\s*(?:[\"'](?P<qval>[^\"'\r\n]+)[\"']|(?P<uval>[^\r\n#]+))"
+        match = re.search(pattern, fm_block)
+        if not match:
+            continue
+        raw = match.group("qval") if match.group("qval") is not None else match.group("uval")
+        val = (raw or "").strip()
+        if val and val.lower() not in {"null", "none", "n/a", "ไม่ยืนยัน"}:
+            return val
+    return None
+
+
+def _extract_yaml_list(fm_block: str, *keys: str) -> list[str]:
+    """Extract list items from inline `[A, B]` or multiline `- ITEM` YAML fields."""
+    if not fm_block:
+        return []
+    values: list[str] = []
+    seen: set[str] = set()
+    lines = fm_block.splitlines()
+    for key in keys:
+        key_re = re.compile(rf"^\s*{re.escape(key)}\s*:\s*(.*)$", re.IGNORECASE)
+        for idx, line in enumerate(lines):
+            m = key_re.match(line)
+            if not m:
+                continue
+            rest = m.group(1).strip()
+            if rest.startswith("[") and rest.endswith("]"):
+                for token in rest[1:-1].split(","):
+                    cleaned = token.strip().strip("'\"")
+                    if cleaned and cleaned not in seen:
+                        seen.add(cleaned)
+                        values.append(cleaned)
+                continue
+            if rest and not rest.startswith("#"):
+                cleaned = rest.strip().strip("'\"")
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    values.append(cleaned)
+                continue
+            for sub in lines[idx + 1:]:
+                if not sub.strip():
+                    continue
+                if re.match(r"^\s*-\s+(.+)$", sub):
+                    cleaned = sub.split("-", 1)[1].strip().strip("'\"")
+                    if cleaned and cleaned not in seen:
+                        seen.add(cleaned)
+                        values.append(cleaned)
+                else:
+                    break
+    return values
+
+
+def _compute_age_freshness(
+    published: Any, item: dict[str, Any], now_utc: datetime
+) -> tuple[int, str, bool]:
+    """Compute (age_hours, freshness_reason, is_stale) from ISO/date timestamps."""
+    published_dt = None
+    if published:
+        raw_pub = str(published).strip()
+        try:
+            published_dt = datetime.fromisoformat(raw_pub.replace("Z", "+00:00"))
+            if published_dt.tzinfo is None:
+                published_dt = published_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_pub):
+                try:
+                    published_dt = datetime.strptime(raw_pub, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                except Exception:
+                    published_dt = None
+    if published_dt is not None:
+        age_hours = max(0, int((now_utc - published_dt).total_seconds() / 3600))
+        _, freshness_reason = calculate_freshness(age_hours, ThemeCategory.RISK_SENTIMENT)
+        return age_hours, freshness_reason, age_hours > 48
+    age_hours = int(item.get("age_hours", 9999))
+    freshness_reason = str(item.get("freshness_reason", "Unknown age"))
+    return age_hours, freshness_reason, bool(item.get("is_stale", True))
+
+
+def _extract_summary_bullets(body_text: str, *, limit: int = 8) -> list[str]:
+    """Extract key summary bullets or concise prose lines from markdown body."""
+    sec_m = _SUMMARY_SECTION_RE.search(body_text)
+    target = sec_m.group(1) if sec_m else body_text
+    bullets: list[str] = []
+    for raw_line in target.splitlines():
+        ln = raw_line.strip()
+        if not ln or ln.startswith(("---", "<iframe", "![", "[Open source", "> แหล่งที่มา:", "#")):
+            continue
+        if re.match(r"^[-*]\s+", ln):
+            cleaned = re.sub(r"^[-*]\s+", "", ln).replace("**", "").strip()
+            if cleaned:
+                bullets.append(cleaned)
+        elif not sec_m and not ln.startswith(">"):
+            cleaned = ln.replace("**", "").strip()
+            if cleaned:
+                bullets.append(cleaned)
+        if len(bullets) >= limit:
+            break
+    return bullets
+
+
+def _parse_article_md_news_item(
+    path: Path, fm_block: str, body_text: str, now_utc: datetime
+) -> Optional[dict[str, Any]]:
+    """Parse an individual Vault News markdown article into a news item dict."""
+    entity_type = (_extract_yaml_field(fm_block, "entity_type") or "").lower()
+    if entity_type == "youtube_summary":
+        return None
+    title = _extract_yaml_field(fm_block, "title")
+    if not title:
+        h1 = re.search(r"(?m)^#\s+(.+)$", body_text)
+        if h1:
+            title = h1.group(1).strip()
+        else:
+            title = re.sub(r"^20\d{2}-\d{2}-\d{2}[_\s-]+", "", path.stem).strip() or path.stem
+    if not title:
+        return None
+
+    source = _extract_yaml_field(fm_block, "publisher", "canonical_publisher", "source") or "News Vault"
+    link = _extract_yaml_field(fm_block, "source_url", "canonical_url", "url", "link") or ""
+    if not link:
+        m_link = re.search(r">\s*แหล่งที่มา:\s*(https?://\S+)", body_text)
+        if m_link:
+            link = m_link.group(1).strip()
+
+    published_at = _extract_yaml_field(fm_block, "last_updated", "published_at", "date")
+    if not published_at:
+        m_date = re.search(r"20\d{2}-\d{2}-\d{2}", path.name)
+        if m_date:
+            published_at = m_date.group(0)
+
+    summary_bullets = _extract_summary_bullets(body_text, limit=5)
+    summary = " | ".join(summary_bullets)[:600] if summary_bullets else ""
+    if not summary and not link:
+        return None
+
+    macro_score = None
+    asset_score = None
+    m_imp = _IMPACT_SCORE_RE.search(body_text)
+    if m_imp:
+        macro_score = float(m_imp.group(1))
+        asset_score = float(m_imp.group(2)) if m_imp.group(2) else None
+
+    affected = _extract_yaml_list(
+        fm_block, "extracted_tickers", "affected_tickers", "mentioned_tickers", "tickers"
+    )
+    age_hours, freshness_reason, is_stale = _compute_age_freshness(
+        published_at, {"age_hours": 9999, "is_stale": True}, now_utc
+    )
+    return {
+        "title": title,
+        "source": source,
+        "link": link,
+        "published_at": published_at,
+        "age_hours": age_hours,
+        "freshness_reason": freshness_reason,
+        "is_stale": is_stale,
+        "sources_count": 1,
+        "summary": summary or title,
+        "what_happened": summary or None,
+        "why_it_matters": None,
+        "thesis_signal": None,
+        "impact_type": None,
+        "macro_impact_score": macro_score,
+        "asset_impact_score": asset_score,
+        "portfolio_impact_note": None,
+        "youtube_corroboration": None,
+        "affected_tickers": affected or None,
+    }
+
+
+def _parse_youtube_md_mention(
+    path: Path, fm_block: str, body_text: str
+) -> Optional[dict[str, Any]]:
+    """Parse a Vault YouTube_Summaries markdown note into a youtube_mention dict."""
+    title = _extract_yaml_field(fm_block, "title", "original_title")
+    if not title:
+        h1 = re.search(r"(?m)^#\s+(.+)$", body_text)
+        title = h1.group(1).strip() if h1 else path.stem
+    link = _extract_yaml_field(fm_block, "source_url", "url", "link") or ""
+    vid = _extract_yaml_field(fm_block, "video_id") or ""
+    if not vid and link:
+        m_vid = re.search(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{6,})", link)
+        if m_vid:
+            vid = m_vid.group(1)
+    if not link and vid:
+        link = f"https://www.youtube.com/watch?v={vid}"
+    channel = _extract_yaml_field(fm_block, "channel")
+    if not channel:
+        m_ch = re.search(r"ช่อง:\s*([^|\r\n]+)", body_text)
+        channel = m_ch.group(1).strip() if m_ch else "YouTube"
+    published_at = _extract_yaml_field(fm_block, "published_at", "date", "ingested_at")
+    if not published_at:
+        m_date = re.search(r"20\d{2}-\d{2}-\d{2}", path.name)
+        published_at = m_date.group(0) if m_date else None
+
+    mentioned = _extract_yaml_list(fm_block, "extracted_tickers", "mentioned_tickers", "tickers")
+    assets_m = _ASSETS_SECTION_RE.search(body_text)
+    if assets_m:
+        seen_t = set(mentioned)
+        for tok in re.findall(r"\*\*([A-Z][A-Z0-9.\-]{0,9})\*\*", assets_m.group(1)):
+            if tok not in seen_t and tok not in _AMBIGUOUS_UPPERCASE_WORDS:
+                seen_t.add(tok)
+                mentioned.append(tok)
+
+    takeaways = _extract_summary_bullets(body_text, limit=8)
+    return {
+        "video_id": vid,
+        "title": title,
+        "thai_title": title,
+        "channel": channel,
+        "link": link,
+        "published_at": published_at,
+        "key_takeaways": takeaways,
+        "alignment_with_news": None,
+        "alignment_note": None,
+        "mentioned_tickers": mentioned,
+    }
+
+
+def _match_note_content(
+    spec: _TickerMatchSpec,
+    folder_name: str,
+    filename: str,
+    content: str,
+    fm_block: str,
+    body_text: str,
+    *,
+    include_extended: bool,
+) -> Optional[str]:
+    """Classify how a markdown note matches the target ticker, or None if unmatched."""
+    if "Earnings_Calls" in folder_name:
+        return "earnings_call"
+    if spec.tag_re.search(content):
+        return "tag"
+    if spec.wikilink_re.search(content):
+        return "wikilink"
+    header_probe = fm_block or content[:4096]
+    if (
+        spec.fm_inline_re.search(header_probe)
+        or (spec.fm_list_key_re.search(header_probe) and spec.yaml_list_item_re.search(header_probe))
+        or spec.related_security_re.search(header_probe)
+    ):
+        return "frontmatter"
+    if spec.exchange_token_re.search(body_text):
+        return "mention"
+    assets_m = _ASSETS_SECTION_RE.search(body_text)
+    if assets_m and spec.assets_emphasis_re.search(assets_m.group(1)):
+        return "mention"
+    if spec.emphasis_token_re and spec.emphasis_token_re.search(body_text):
+        return "mention"
+    if include_extended and (
+        folder_name.startswith("Stocks/")
+        or folder_name.startswith("20_Stocks/")
+        or spec.filename_re.search(filename)
+    ):
+        return "ticker_path"
+    return None
+
 try:
     from tools.archivist import core as _archivist_core
 
@@ -39,8 +415,9 @@ except Exception:  # pragma: no cover - import failure is handled on access
 class EquityVaultQueryAdapter:
     """Read Equity sidecars and notes from the configured Vault."""
 
-    def __init__(self, vault_path: Optional[Path] = None) -> None:
+    def __init__(self, vault_path: Optional[Path] = None, *, v2_only: bool = False) -> None:
         self._vault_path = vault_path
+        self._v2_only = v2_only
 
     @property
     def vault_path(self) -> Path:
@@ -108,7 +485,7 @@ class EquityVaultQueryAdapter:
             from tools.archivist.catalog_runtime import resolve_catalog_path
             cat_db = resolve_catalog_path(self.vault_path, require_exists=True)
             if cat_db.exists():
-                cat = SqliteNoteCatalogAdapter(db_path=cat_db, vault_root=self.vault_path)
+                cat = SqliteNoteCatalogAdapter(db_path=cat_db, vault_root=self.vault_path, read_only=True)
                 rel_paths = cat.get_sidecars(ticker)
                 for rp in rel_paths:
                     p = self.vault_path / rp
@@ -117,36 +494,45 @@ class EquityVaultQueryAdapter:
         except Exception:
             all_files.clear()
 
-        # 2. Fallback to filesystem globbing if catalog returned no files
-        if not all_files:
-            if ticker:
-                # V2 path: Stocks/{ticker}/Analysis/*.json
-                all_files.extend(self.vault_path.glob(f"30_Knowledge_Base/Stocks/{ticker}/Analysis/* Equity Analysis *.json"))
-                # V1 path: Stocks/{ticker}/*.json
+        # 2. Merge disk discovery even when the catalog is only partially indexed.
+        if ticker:
+            # V2 path: Stocks/{ticker}/Analysis/*.json
+            all_files.extend(self.vault_path.glob(f"30_Knowledge_Base/Stocks/{ticker}/Analysis/**/* Equity Analysis *.json"))
+            if not self._v2_only:
                 all_files.extend(self.vault_path.glob(f"30_Knowledge_Base/Stocks/{ticker}/{ticker} Equity Analysis *.json"))
-                # System sidecar path (.system/sidecars/{ticker}/)
-                all_files.extend(self.vault_path.glob(f".system/sidecars/{ticker}/* Equity Analysis *.json"))
-            else:
-                # V2 path: Stocks/*/Analysis/*.json
-                all_files.extend(self.vault_path.glob("30_Knowledge_Base/Stocks/*/Analysis/* Equity Analysis *.json"))
-                # V1 path: Stocks/*/*.json
+            # System sidecar path (.system/sidecars/{ticker}/)
+            all_files.extend(self.vault_path.glob(f".system/sidecars/{ticker}/**/* Equity Analysis *.json"))
+        else:
+            # V2 path: Stocks/*/Analysis/*.json
+            all_files.extend(self.vault_path.glob("30_Knowledge_Base/Stocks/*/Analysis/**/* Equity Analysis *.json"))
+            if not self._v2_only:
                 all_files.extend(self.vault_path.glob("30_Knowledge_Base/Stocks/*/* Equity Analysis *.json"))
-                # System sidecar path
-                all_files.extend(self.vault_path.glob(".system/sidecars/*/* Equity Analysis *.json"))
+            # System sidecar path
+            all_files.extend(self.vault_path.glob(".system/sidecars/*/**/* Equity Analysis *.json"))
 
-        # Deduplicate and exclude 'latest.json' pointer when date-stamped files exist
-        seen: set[str] = set()
-        result: list[Path] = []
-        for p in all_files:
-            p_res = p.resolve()
-            p_str = str(p_res)
-            if p_str not in seen and p.is_file():
-                # Avoid duplicate latest pointer if date-specific files exist
-                if p.name.endswith("latest.json") and len(all_files) > 1:
+        # Catalog + disk can list the same pointer twice. Deduplicate first,
+        # then omit latest pointers only if a dated report for that ticker exists.
+        unique: dict[Path, Path] = {}
+        for path in all_files:
+            if self._v2_only:
+                try:
+                    parts = path.resolve().relative_to(self.vault_path).parts
+                except ValueError:
                     continue
-                seen.add(p_str)
-                result.append(p)
-        return result
+                canonical = (len(parts) >= 5 and parts[:2] == ("30_Knowledge_Base", "Stocks") and parts[3] == "Analysis")
+                system_sidecar = len(parts) >= 4 and parts[:2] == (".system", "sidecars")
+                if not (canonical or system_sidecar):
+                    continue
+            if path.is_file() and not any(part in {"Revisions", ".trash"} for part in path.parts):
+                unique.setdefault(path.resolve(), path)
+        dated_tickers = {
+            path.name.split(" Equity Analysis ", 1)[0].upper()
+            for path in unique.values() if re.search(r"20\d{2}-\d{2}-\d{2}", path.name)
+        }
+        return [path for path in unique.values() if not (
+            path.name.endswith("latest.json")
+            and path.name.split(" Equity Analysis ", 1)[0].upper() in dated_tickers
+        )]
 
     def _latest_sidecar(
         self, files: list[Path], expected_ticker: str, *, strict: bool
@@ -264,152 +650,235 @@ class EquityVaultQueryAdapter:
             return None
         return self._model_detail(latest[0], latest[1], self.vault_path)
 
-    def get_news(self, ticker: str) -> Optional[dict[str, Any]]:
-        clean = self._validate_ticker(ticker)
-        ticker_regex = re.compile(rf"(?<![A-Za-z0-9]){re.escape(clean)}(?![A-Za-z0-9])", re.IGNORECASE)
+    @staticmethod
+    def _extract_yt_dict(y: dict[str, Any]) -> dict[str, Any]:
+        yt_title = y.get("thai_title") or y.get("title", "")
+        vid = y.get("video_id", "")
+        return {
+            "video_id": vid,
+            "title": yt_title,
+            "thai_title": yt_title,
+            "channel": y.get("channel", "YouTube"),
+            "link": y.get("link") or (f"https://www.youtube.com/watch?v={vid}" if vid else ""),
+            "published_at": y.get("published_at"),
+            "key_takeaways": y.get("key_takeaways", []),
+            "alignment_with_news": y.get("alignment_with_news"),
+            "alignment_note": y.get("alignment_note"),
+            "mentioned_tickers": y.get("mentioned_tickers") or y.get("tickers") or [],
+        }
 
-        # 0. Check pre-indexed ticker intelligence from Digest Store (Instant Single Source of Truth)
+    @staticmethod
+    def _extract_digest_news_item(n: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(n.get("links"), list) and n["links"]:
+            link_val = n["links"][0]
+        else:
+            link_val = n.get("link") or n.get("url") or ""
+        return {
+            "title": n.get("thai_headline") or n.get("headline") or n.get("title", ""),
+            "source": n.get("source") or "Daily Digest",
+            "link": link_val,
+            "published_at": n.get("published_at"),
+            "age_hours": n.get("age_hours", 0),
+            "freshness_reason": n.get("freshness_label", "Fresh"),
+            "is_stale": n.get("is_stale", False),
+            "sources_count": n.get("sources_count", 1),
+            "summary": n.get("what_happened") or n.get("summary", ""),
+            "what_happened": n.get("what_happened"),
+            "why_it_matters": n.get("why_it_matters"),
+            "thesis_signal": n.get("thesis_signal"),
+            "impact_type": n.get("impact_type"),
+            "macro_impact_score": n.get("macro_impact_score"),
+            "asset_impact_score": n.get("asset_impact_score"),
+            "portfolio_impact_note": n.get("portfolio_impact_note"),
+            "youtube_corroboration": n.get("youtube_corroboration"),
+            "affected_tickers": n.get("affected_tickers") or n.get("tickers"),
+        }
+
+    def _read_digest_store_news(self, spec: _TickerMatchSpec) -> Optional[dict[str, Any]]:
+        candidate_stores: list[Path] = []
+        env_digest = os.getenv("DIGEST_STORE_PATH")
+        if env_digest:
+            candidate_stores.append(Path(env_digest))
+        else:
+            candidate_stores.append(self.vault_path / "digest_store.json")
         try:
-            from tools.macro.digest_store import get_ticker_intelligence
-            intel = get_ticker_intelligence(clean)
-            intel_news = intel.get("news_items", [])
-            intel_yt = intel.get("youtube_mentions", [])
-            if intel_news or intel_yt:
-                items: list[dict[str, Any]] = []
-                for n in intel_news:
-                    link_val = ""
-                    if isinstance(n.get("links"), list) and n.get("links"):
-                        link_val = n["links"][0]
-                    elif n.get("link"):
-                        link_val = n["link"]
-                    items.append({
-                        "title": n.get("thai_headline") or n.get("title", ""),
-                        "source": n.get("source") or "Daily Digest",
-                        "link": link_val,
-                        "published_at": n.get("published_at"),
-                        "age_hours": n.get("age_hours", 0),
-                        "freshness_reason": n.get("freshness_label", "สดใหม่"),
-                        "is_stale": n.get("is_stale", False),
-                        "sources_count": n.get("sources_count", 1),
-                        "summary": n.get("what_happened") or n.get("summary", ""),
-                        "what_happened": n.get("what_happened"),
-                        "why_it_matters": n.get("why_it_matters"),
-                        "thesis_signal": n.get("thesis_signal"),
-                        "impact_type": n.get("impact_type"),
-                        "macro_impact_score": n.get("macro_impact_score"),
-                        "asset_impact_score": n.get("asset_impact_score"),
-                    })
-                yt_mentions: list[dict[str, Any]] = []
-                for y in intel_yt:
-                    yt_title = y.get("thai_title") or y.get("title", "")
-                    yt_mentions.append({
-                        "video_id": y.get("video_id", ""),
-                        "title": yt_title,
-                        "thai_title": yt_title,
-                        "channel": y.get("channel", "YouTube"),
-                        "link": f"https://www.youtube.com/watch?v={y.get('video_id', '')}",
-                        "published_at": y.get("published_at"),
-                        "key_takeaways": y.get("key_takeaways", []),
-                        "alignment_with_news": y.get("alignment_with_news"),
-                        "alignment_note": y.get("alignment_note"),
-                    })
-                market_type = "TH" if (clean.endswith(".BK") or clean in {"PTT", "SCB", "KBANK", "CPALL", "DELTA", "ADVANC", "AOT", "BDMS"}) else "US"
-                return {
-                    "ticker": clean,
-                    "market": market_type,
-                    "last_updated": intel.get("last_updated") or datetime.now(timezone.utc).isoformat(),
-                    "news_date": datetime.now().strftime("%Y-%m-%d"),
-                    "items": items,
-                    "youtube_mentions": yt_mentions,
-                }
+            from tools.macro.digest_store import (
+                get_ticker_intelligence,
+                load_digest_store,
+                resolve_digest_store_path,
+            )
+
+            candidate_stores.append(Path(resolve_digest_store_path()))
+        except Exception:
+            get_ticker_intelligence = None  # type: ignore[assignment]
+            load_digest_store = None  # type: ignore[assignment]
+
+        seen_store_paths: set[Path] = set()
+        resolved_stores: list[Path] = []
+        for sp in candidate_stores:
+            rsp = sp.resolve()
+            if rsp not in seen_store_paths and rsp.is_file():
+                seen_store_paths.add(rsp)
+                resolved_stores.append(rsp)
+
+        digest_result: Optional[dict[str, Any]] = None
+        default_market = (
+            "TH"
+            if (
+                spec.clean.endswith(".BK")
+                or spec.clean in {"PTT", "SCB", "KBANK", "CPALL", "DELTA", "ADVANC", "AOT", "BDMS"}
+            )
+            else "US"
+        )
+        mention_bares = {v.upper().replace(".BK", "") for v in spec.mention_variants}
+        escaped_mentions = "|".join(re.escape(v) for v in spec.mention_variants)
+        mention_regex = re.compile(rf"(?<![A-Za-z0-9])(?:{escaped_mentions})(?![A-Za-z0-9])", re.IGNORECASE)
+
+        try:
+            if get_ticker_intelligence is not None:
+                store_targets: list[Optional[str]] = [str(sp) for sp in resolved_stores] or [None]
+                intel_news: list[dict[str, Any]] = []
+                intel_yt: list[dict[str, Any]] = []
+                last_upd: Optional[str] = None
+                for sp_arg in store_targets:
+                    for query_var in dict.fromkeys([spec.clean] + list(spec.mention_variants)):
+                        intel = get_ticker_intelligence(query_var, store_path=sp_arg)
+                        intel_news.extend(intel.get("news_items") or [])
+                        intel_yt.extend(intel.get("youtube_mentions") or [])
+                        if not last_upd and intel.get("last_updated"):
+                            last_upd = intel.get("last_updated")
+                if intel_news or intel_yt:
+                    digest_result = {
+                        "ticker": spec.clean,
+                        "market": default_market,
+                        "last_updated": last_upd or datetime.now(timezone.utc).isoformat(),
+                        "news_date": datetime.now().strftime("%Y-%m-%d"),
+                        "items": [self._extract_digest_news_item(n) for n in intel_news if isinstance(n, dict)],
+                        "youtube_mentions": [self._extract_yt_dict(y) for y in intel_yt if isinstance(y, dict)],
+                    }
         except Exception as exc:
             log.warning("Could not load ticker intelligence from digest store: %s", exc)
 
-        # 1. Search Vault V2: 30_Knowledge_Base/News/**
-        v2_news_dir = self.vault_path / "30_Knowledge_Base" / "News"
+        try:
+            if load_digest_store is not None:
+                for store_path in resolved_stores:
+                    raw_store = load_digest_store(str(store_path))
+                    if not isinstance(raw_store, dict):
+                        continue
+                    extra_items: list[dict[str, Any]] = []
+                    extra_yt: list[dict[str, Any]] = []
+                    hist_containers: list[Any] = [
+                        raw_store.get("latest_daily"),
+                        raw_store.get("latest_weekly"),
+                    ]
+                    for hist_key in ("daily_history", "weekly_history"):
+                        hist_val = raw_store.get(hist_key)
+                        if isinstance(hist_val, dict):
+                            hist_containers.extend(hist_val.values())
+                        elif isinstance(hist_val, (list, tuple)):
+                            hist_containers.extend(hist_val)
+                    for rec in hist_containers:
+                        if not isinstance(rec, dict):
+                            continue
+                        for n in rec.get("items") or rec.get("news_items") or rec.get("curated_news") or []:
+                            if not isinstance(n, dict):
+                                continue
+                            raw_tks = (n.get("tickers") or []) + (n.get("affected_tickers") or [])
+                            n_tickers = {str(t).strip().upper().replace(".BK", "") for t in raw_tks if t}
+                            blob = (
+                                f"{n.get('title', '')} {n.get('headline', '')} "
+                                f"{n.get('thai_headline', '')} {n.get('what_happened', '')} {n.get('summary', '')}"
+                            )
+                            if (mention_bares & n_tickers) or mention_regex.search(blob):
+                                extra_items.append(self._extract_digest_news_item(n))
+                        for y in rec.get("youtube_mentions") or rec.get("youtube_highlights") or []:
+                            if not isinstance(y, dict):
+                                continue
+                            raw_y_tks = (
+                                (y.get("tickers") or [])
+                                + (y.get("affected_tickers") or [])
+                                + (y.get("mentioned_tickers") or [])
+                            )
+                            y_tickers = {str(t).strip().upper().replace(".BK", "") for t in raw_y_tks if t}
+                            blob = f"{y.get('title', '')} {y.get('thai_title', '')} {y.get('alignment_note', '')}"
+                            if (mention_bares & y_tickers) or mention_regex.search(blob):
+                                extra_yt.append(self._extract_yt_dict(y))
+                    if extra_items or extra_yt:
+                        if digest_result is None:
+                            digest_result = {
+                                "ticker": spec.clean,
+                                "market": default_market,
+                                "last_updated": datetime.now(timezone.utc).isoformat(),
+                                "news_date": datetime.now().strftime("%Y-%m-%d"),
+                                "items": [],
+                                "youtube_mentions": [],
+                            }
+                        digest_result["items"].extend(extra_items)
+                        digest_result["youtube_mentions"].extend(extra_yt)
+        except Exception as exc:
+            log.debug("Digest store history scan skipped for %s: %s", spec.clean, exc)
+        return digest_result
+
+    def _collect_structured_news_files(
+        self, spec: _TickerMatchSpec, *, skip_root_news_md: bool
+    ) -> tuple[list[Path], list[Path]]:
+        v2_news_dirs = [self.vault_path / "30_Knowledge_Base" / "News"]
+        root_news_dir = v2_news_dirs[0]
+        for var in spec.variants:
+            v2_news_dirs.append(self.vault_path / "30_Knowledge_Base" / "Stocks" / var / "News")
         v2_json_files: list[Path] = []
         v2_md_files: list[Path] = []
-        if v2_news_dir.is_dir():
+        seen_v2_paths: set[Path] = set()
+        for v2_news_dir in v2_news_dirs:
+            if not v2_news_dir.is_dir():
+                continue
             for f in v2_news_dir.rglob("*.json"):
-                if f.is_file() and "news" in f.stem.lower() and ticker_regex.search(f.name):
+                if f.is_file() and f not in seen_v2_paths and "news" in f.stem.lower() and spec.filename_re.search(f.name):
+                    seen_v2_paths.add(f)
                     v2_json_files.append(f)
+            if skip_root_news_md and v2_news_dir == root_news_dir:
+                continue
             for f in v2_news_dir.rglob("*.md"):
-                if f.is_file() and "news" in f.stem.lower() and ticker_regex.search(f.name):
+                if f.is_file() and f not in seen_v2_paths and "news" in f.stem.lower() and spec.filename_re.search(f.name):
+                    seen_v2_paths.add(f)
                     v2_md_files.append(f)
 
-        # 2. Search Vault V1: 30_Knowledge_Base/Stocks/{clean}/*News*
-        stock_dir = self.vault_path / "30_Knowledge_Base" / "Stocks" / clean
         v1_json_files: list[Path] = []
         v1_md_files: list[Path] = []
-        if stock_dir.is_dir():
-            v1_json_files = [f for f in stock_dir.glob("*News*.json") if ticker_regex.search(f.name)]
-            v1_md_files = [f for f in stock_dir.glob("*News*.md") if ticker_regex.search(f.name)]
+        for var in ([] if self._v2_only else spec.variants):
+            stock_dir = self.vault_path / "30_Knowledge_Base" / "Stocks" / var
+            if stock_dir.is_dir():
+                v1_json_files.extend(
+                    f for f in stock_dir.glob("*News*.json") if spec.filename_re.search(f.name) and f not in v1_json_files
+                )
+                v1_md_files.extend(
+                    f for f in stock_dir.glob("*News*.md") if spec.filename_re.search(f.name) and f not in v1_md_files
+                )
+        return v2_json_files + v1_json_files, v2_md_files + v1_md_files
 
-        all_json_files = v2_json_files + v1_json_files
-        all_md_files = v2_md_files + v1_md_files
-
-        if not all_json_files and not all_md_files:
-            return None
-
-        def _file_sort_key(p: Path) -> tuple[str, float]:
-            m = re.search(r"20\d{2}-\d{2}-\d{2}", p.name)
-            date_part = m.group(0) if m else "1970-01-01"
-            return (date_part, p.stat().st_mtime)
-
-        raw_data: Optional[dict[str, Any]] = None
-        fallback_data: Optional[dict[str, Any]] = None
-
-        for json_file in sorted(all_json_files, key=_file_sort_key, reverse=True):
-            try:
-                candidate = json.loads(json_file.read_text(encoding="utf-8"))
-                if isinstance(candidate, dict):
-                    if candidate.get("items"):
-                        raw_data = candidate
-                        break
-                    if fallback_data is None:
-                        fallback_data = candidate
-            except Exception as exc:
-                log.warning("Failed to read Equity news JSON %s: %s", json_file, exc)
-
-        if not raw_data and all_md_files:
-            for md_file in sorted(all_md_files, key=_file_sort_key, reverse=True):
-                try:
-                    candidate = parse_company_news_items(md_file.read_text(encoding="utf-8"))
-                    if isinstance(candidate, dict):
-                        if candidate.get("items"):
-                            raw_data = candidate
-                            break
-                        if fallback_data is None:
-                            fallback_data = candidate
-                except Exception as exc:
-                    log.warning("Failed to parse Equity news Markdown %s: %s", md_file, exc)
-
-        if raw_data is None:
-            raw_data = fallback_data
-        if not isinstance(raw_data, dict):
-            return None
-
-        now_utc = datetime.now(timezone.utc)
-        items: list[dict[str, Any]] = []
-        for item in raw_data.get("items", []):
+    @staticmethod
+    def _ingest_vault_news_candidate(
+        candidate: dict[str, Any],
+        vault_items: list[dict[str, Any]],
+        vault_yt: list[dict[str, Any]],
+        vault_meta: dict[str, Optional[str]],
+        now_utc: datetime,
+    ) -> None:
+        if not vault_meta["market"] and candidate.get("market") in ("TH", "US"):
+            vault_meta["market"] = str(candidate["market"])
+        if not vault_meta["last_updated"] and candidate.get("last_updated"):
+            vault_meta["last_updated"] = str(candidate["last_updated"])
+        if not vault_meta["news_date"] and candidate.get("date"):
+            vault_meta["news_date"] = str(candidate["date"])
+        for y in candidate.get("youtube_mentions") or []:
+            if isinstance(y, dict):
+                vault_yt.append(y)
+        for item in candidate.get("items") or []:
+            if not isinstance(item, dict):
+                continue
             published = item.get("published_at")
-            published_dt = None
-            if published:
-                try:
-                    published_dt = datetime.fromisoformat(str(published).replace("Z", "+00:00"))
-                    if published_dt.tzinfo is None:
-                        published_dt = published_dt.replace(tzinfo=timezone.utc)
-                except Exception:
-                    published_dt = None
-            if published_dt:
-                age_hours = int((now_utc - published_dt).total_seconds() / 3600)
-                _, freshness_reason = calculate_freshness(age_hours, ThemeCategory.RISK_SENTIMENT)
-                stale = age_hours > 48
-            else:
-                age_hours = int(item.get("age_hours", 9999))
-                freshness_reason = item.get("freshness_reason", "Unknown age")
-                stale = bool(item.get("is_stale", True))
-            items.append({
+            age_hours, freshness_reason, stale = _compute_age_freshness(published, item, now_utc)
+            vault_items.append({
                 "title": item.get("title", ""),
                 "source": item.get("source", "N/A"),
                 "link": item.get("link", ""),
@@ -418,21 +887,120 @@ class EquityVaultQueryAdapter:
                 "freshness_reason": freshness_reason,
                 "is_stale": stale,
                 "sources_count": item.get("sources_count", 1),
-                "summary": item.get("summary", ""),
+                "summary": item.get("summary") or item.get("what_happened") or "",
+                "what_happened": item.get("what_happened"),
+                "why_it_matters": item.get("why_it_matters"),
+                "thesis_signal": item.get("thesis_signal"),
+                "impact_type": item.get("impact_type"),
+                "macro_impact_score": item.get("macro_impact_score"),
+                "asset_impact_score": item.get("asset_impact_score"),
+                "portfolio_impact_note": item.get("portfolio_impact_note"),
+                "youtube_corroboration": item.get("youtube_corroboration"),
+                "affected_tickers": item.get("affected_tickers") or item.get("tickers"),
             })
-        return {
-            "ticker": raw_data.get("ticker", clean),
-            "market": "TH" if raw_data.get("market", "US") == "TH" else "US",
-            "last_updated": raw_data.get("last_updated"),
-            "news_date": raw_data.get("date"),
-            "items": items,
+
+    def _build_merged_news_payload(
+        self,
+        spec: _TickerMatchSpec,
+        digest_result: Optional[dict[str, Any]],
+        all_json_files: list[Path],
+        all_md_files: list[Path],
+        vault_items: list[dict[str, Any]],
+        vault_yt: list[dict[str, Any]],
+        vault_meta: dict[str, Optional[str]],
+        now_utc: datetime,
+    ) -> Optional[dict[str, Any]]:
+        def _file_sort_key(p: Path) -> tuple[str, float]:
+            m = re.search(r"20\d{2}-\d{2}-\d{2}", p.name)
+            return (m.group(0) if m else "1970-01-01", p.stat().st_mtime)
+
+        for json_file in sorted(all_json_files, key=_file_sort_key, reverse=True):
+            try:
+                candidate = json.loads(json_file.read_text(encoding="utf-8"))
+                if isinstance(candidate, dict):
+                    self._ingest_vault_news_candidate(candidate, vault_items, vault_yt, vault_meta, now_utc)
+            except Exception as exc:
+                log.warning("Failed to read Equity news JSON %s: %s", json_file, exc)
+
+        for md_file in sorted(all_md_files, key=_file_sort_key, reverse=True):
+            try:
+                candidate = parse_company_news_items(md_file.read_text(encoding="utf-8"))
+                if isinstance(candidate, dict):
+                    self._ingest_vault_news_candidate(candidate, vault_items, vault_yt, vault_meta, now_utc)
+            except Exception as exc:
+                log.warning("Failed to parse Equity news Markdown %s: %s", md_file, exc)
+
+        if (
+            not digest_result
+            and not vault_items
+            and not vault_yt
+            and vault_meta["last_updated"] is None
+            and vault_meta["news_date"] is None
+        ):
+            return None
+
+        merged_items: list[dict[str, Any]] = []
+        seen_item_keys: set[str] = set()
+        for src_item in (digest_result.get("items", []) if digest_result else []) + vault_items:
+            link_norm = str(src_item.get("link") or "").strip().lower()
+            title_norm = re.sub(r"\s+", " ", str(src_item.get("title") or "").strip().lower())
+            date_norm = str(src_item.get("published_at") or "").strip()[:10]
+            k = f"l:{link_norm}|{title_norm}" if link_norm else f"t:{title_norm}|{date_norm}"
+            if k in ("l:|", "t:|") or k in seen_item_keys:
+                continue
+            seen_item_keys.add(k)
+            merged_items.append(src_item)
+
+        merged_yt: list[dict[str, Any]] = []
+        seen_yt_keys: set[str] = set()
+        for yt in (digest_result.get("youtube_mentions", []) if digest_result else []) + vault_yt:
+            vid = str(yt.get("video_id") or "").strip()
+            t_norm = re.sub(r"\s+", " ", str(yt.get("title") or "").strip().lower())
+            k = f"v:{vid}" if vid else f"t:{t_norm}"
+            if k in ("v:", "t:") or k in seen_yt_keys:
+                continue
+            seen_yt_keys.add(k)
+            merged_yt.append(yt)
+
+        out: dict[str, Any] = {
+            "ticker": spec.clean,
+            "market": (
+                digest_result["market"]
+                if digest_result and digest_result.get("market") in ("TH", "US")
+                else ("TH" if vault_meta["market"] == "TH" else "US")
+            ),
+            "last_updated": (digest_result or {}).get("last_updated") or vault_meta["last_updated"],
+            "news_date": (digest_result or {}).get("news_date") or vault_meta["news_date"],
+            "items": merged_items,
         }
+        if merged_yt or digest_result is not None:
+            out["youtube_mentions"] = merged_yt
+        return out
+
+    def get_news(self, ticker: str) -> Optional[dict[str, Any]]:
+        clean = self._validate_ticker(ticker)
+        spec = _build_ticker_match_spec(clean)
+        now_utc = datetime.now(timezone.utc)
+        digest_result = self._read_digest_store_news(spec)
+        all_json_files, all_md_files = self._collect_structured_news_files(spec, skip_root_news_md=True)
+        _, vault_items, vault_yt, vault_meta = self._scan_vault_notes_and_media(
+            spec,
+            days=0,
+            include_extended=False,
+            collect_news_media=True,
+            folder_filter={"News", "YouTube_Summaries"},
+        )
+        return self._build_merged_news_payload(
+            spec, digest_result, all_json_files, all_md_files, vault_items, vault_yt, vault_meta, now_utc
+        )
 
     @staticmethod
-    def _note_datetime(filename: str, mtime: float, content: str = "") -> datetime:
+    def _note_datetime(filename: str, mtime: float, content: str = "", fm_block: str = "") -> datetime:
         match = re.search(r"20\d{2}-\d{2}-\d{2}", filename)
-        if not match and content:
-            match = re.search(r"20\d{2}-\d{2}-\d{2}", extract_yaml_frontmatter_value(content, "date") or "")
+        if not match and (fm_block or content):
+            fm_date = _extract_yaml_field(fm_block, "date") if fm_block else None
+            raw_date = fm_date or extract_yaml_frontmatter_value(content, "date") or ""
+            match = re.search(r"20\d{2}-\d{2}-\d{2}", raw_date)
         if match:
             try:
                 return datetime.strptime(match.group(0), "%Y-%m-%d").replace(tzinfo=timezone.utc)
@@ -440,31 +1008,66 @@ class EquityVaultQueryAdapter:
                 pass
         return datetime.fromtimestamp(mtime, tz=timezone.utc)
 
-    def list_notes(self, ticker: str, days: int = 3) -> dict[str, Any]:
-        clean = self._validate_ticker(ticker)
+    def _scan_vault_notes_and_media(
+        self,
+        spec: _TickerMatchSpec,
+        days: int = 3,
+        *,
+        include_extended: bool = False,
+        collect_news_media: bool = False,
+        folder_filter: Optional[set[str]] = None,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Optional[str]]]:
         now_utc = datetime.now(timezone.utc)
         cutoff = (now_utc - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0) if days > 0 else None
-        tag_pattern = re.compile(rf"(?i)(?<![A-Za-z0-9_])#{re.escape(clean)}\b")
-        wikilink_pattern = re.compile(rf"(?i)\[\[(?:[^\]]+/)?{re.escape(clean)}(?:[|#][^\]]*)?\]\]")
-        frontmatter_pattern = re.compile(rf"(?i)^\s*tickers?:\s*\[?.*?\b{re.escape(clean)}\b", re.MULTILINE)
-        vault_name = os.getenv("OBSIDIAN_VAULT_NAME", self.vault_path.name)
+        vault_root = self.vault_path
+        vault_name = os.getenv("OBSIDIAN_VAULT_NAME", vault_root.name)
         notes: list[dict[str, Any]] = []
+        vault_items: list[dict[str, Any]] = []
+        vault_yt: list[dict[str, Any]] = []
+        vault_meta: dict[str, Optional[str]] = {"last_updated": None, "news_date": None, "market": None}
         seen: set[str] = set()
-        search_folders = [
-            "News",
-            "YouTube_Summaries",
-            f"Earnings_Calls/{clean}",
-            f"Stocks/{clean}/Earnings",
-            f"Stocks/{clean}/Analysis",
+
+        search_targets: list[tuple[str, Path]] = [
+            ("News", vault_root / "30_Knowledge_Base" / "News"),
+            ("YouTube_Summaries", vault_root / "30_Knowledge_Base" / "YouTube_Summaries"),
         ]
-        for folder_name in search_folders:
-            target_dir = self.vault_path / "30_Knowledge_Base" / folder_name
+        for var in spec.variants:
+            if not self._v2_only:
+                search_targets.append((f"Earnings_Calls/{var}", vault_root / "30_Knowledge_Base" / f"Earnings_Calls/{var}"))
+            search_targets.extend([
+                (f"Stocks/{var}/Earnings", vault_root / "30_Knowledge_Base" / f"Stocks/{var}/Earnings"),
+                (f"Stocks/{var}/Analysis", vault_root / "30_Knowledge_Base" / f"Stocks/{var}/Analysis"),
+            ])
+        if include_extended:
+            for var in spec.variants:
+                search_targets.append((f"Stocks/{var}", vault_root / "30_Knowledge_Base" / f"Stocks/{var}"))
+                if not self._v2_only:
+                    search_targets.append((f"20_Stocks/{var}", vault_root / "20_Stocks" / var))
+            search_targets.extend([
+                ("Advisor_Notes", vault_root / "30_Knowledge_Base" / "Advisor_Notes"),
+                ("Research", vault_root / "30_Knowledge_Base" / "Research"),
+                ("Quant", vault_root / "30_Knowledge_Base" / "Quant"),
+                ("20_Portfolio_Management", vault_root / "20_Portfolio_Management"),
+            ])
+
+        for folder_name, target_dir in search_targets:
+            if folder_filter is not None and folder_name not in folder_filter:
+                continue
             if not target_dir.exists():
                 continue
             for path in target_dir.rglob("*.md"):
                 if "Revisions" in path.parts:
                     continue
-                relative = str(path.relative_to(self.vault_path)).replace("\\", "/")
+                rel_path = path.relative_to(vault_root)
+                relative = rel_path.as_posix()
+                parts = rel_path.parts
+                if (
+                    self._v2_only
+                    and len(parts) == 4
+                    and parts[:2] == ("30_Knowledge_Base", "Stocks")
+                    and path.name != f"{parts[2]}.md"
+                ):
+                    continue
                 if relative in seen or path.name.startswith(".") or path.name == "index.md":
                     continue
                 if cutoff is not None and folder_name in ("News", "YouTube_Summaries"):
@@ -478,18 +1081,19 @@ class EquityVaultQueryAdapter:
                             pass
                 try:
                     content = path.read_text(encoding="utf-8", errors="ignore")
-                    matched_by = None
-                    if "Earnings_Calls" in folder_name:
-                        matched_by = "earnings_call"
-                    elif tag_pattern.search(content):
-                        matched_by = "tag"
-                    elif wikilink_pattern.search(content):
-                        matched_by = "wikilink"
-                    elif frontmatter_pattern.search(content):
-                        matched_by = "frontmatter"
+                    fm_block, body_text = _split_frontmatter_header_and_body(content)
+                    matched_by = _match_note_content(
+                        spec,
+                        folder_name,
+                        path.name,
+                        content,
+                        fm_block,
+                        body_text,
+                        include_extended=include_extended,
+                    )
                     if not matched_by:
                         continue
-                    note_dt = self._note_datetime(path.name, path.stat().st_mtime, content)
+                    note_dt = self._note_datetime(path.name, path.stat().st_mtime, content, fm_block=fm_block)
                     if cutoff is not None and note_dt < cutoff:
                         continue
                     seen.add(relative)
@@ -497,14 +1101,14 @@ class EquityVaultQueryAdapter:
                         matched_by = "youtube"
                     elif "Earnings" in folder_name:
                         matched_by = "earnings_call"
-                    elif folder_name.endswith("/Analysis") or "/Analysis" in folder_name:
+                    elif folder_name.endswith("/Analysis") or "/Analysis" in relative:
                         matched_by = "equity_analysis"
-                    else:
+                    elif folder_name == "News" or "/News/" in relative or "news" in path.stem.lower():
                         matched_by = "news"
-                    body_text = re.sub(r"\A\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|\Z)", "", content)
-                    body_text = re.sub(r"<!--[\s\S]*?-->", " ", body_text)
+
+                    clean_body = re.sub(r"<!--[\s\S]*?-->", " ", body_text).strip()
                     lines: list[str] = []
-                    for raw_line in body_text.splitlines():
+                    for raw_line in clean_body.splitlines():
                         ln = raw_line.strip()
                         if not ln or ln.startswith("---") or re.match(r"^\|[\s\-:|]+\|$", ln):
                             continue
@@ -515,15 +1119,35 @@ class EquityVaultQueryAdapter:
                             break
                     notes.append({
                         "title": path.stem,
-                        "folder": str(path.parent.relative_to(self.vault_path)).replace("\\", "/"),
+                        "folder": rel_path.parent.as_posix(),
                         "relative_path": relative,
                         "obsidian_uri": f"obsidian://open?vault={vault_name}&file={relative}",
                         "snippet": " ".join(lines)[:250],
+                        "full_body": clean_body,
                         "modified_at": note_dt.isoformat(),
                         "matched_by": matched_by,
                     })
+
+                    if collect_news_media and folder_name == "News":
+                        if "สรุปย่อ:" in content or re.search(r"(?m)^\s*\d+\.\s+\*\*", clean_body):
+                            candidate = parse_company_news_items(content)
+                            if isinstance(candidate, dict) and candidate.get("items"):
+                                self._ingest_vault_news_candidate(candidate, vault_items, vault_yt, vault_meta, now_utc)
+                                continue
+                        article_item = _parse_article_md_news_item(path, fm_block, clean_body, now_utc)
+                        if article_item is not None:
+                            vault_items.append(article_item)
+                            if not vault_meta["last_updated"]:
+                                vault_meta["last_updated"] = _extract_yaml_field(fm_block, "last_updated", "date")
+                            if not vault_meta["news_date"]:
+                                vault_meta["news_date"] = _extract_yaml_field(fm_block, "date")
+                    elif collect_news_media and folder_name == "YouTube_Summaries":
+                        yt_item = _parse_youtube_md_mention(path, fm_block, clean_body)
+                        if yt_item is not None:
+                            vault_yt.append(yt_item)
                 except OSError as exc:
                     log.warning("Failed to inspect Equity note %s: %s", path, exc)
+
         folders_with_dated = {
             item["folder"]
             for item in notes
@@ -538,7 +1162,56 @@ class EquityVaultQueryAdapter:
             )
         ]
         notes.sort(key=lambda item: item["modified_at"], reverse=True)
-        return {"ticker": clean, "total_count": len(notes), "items": notes}
+        return {"ticker": spec.clean, "total_count": len(notes), "items": notes}, vault_items, vault_yt, vault_meta
+
+    def capture_news_and_notes(
+        self,
+        ticker: str,
+        days: int = 0,
+        *,
+        include_extended: bool = True,
+    ) -> tuple[Optional[dict[str, Any]], dict[str, Any]]:
+        """Capture news, YouTube mentions, and matching notes in one Vault traversal."""
+        clean = self._validate_ticker(ticker)
+        spec = _build_ticker_match_spec(clean)
+        now_utc = datetime.now(timezone.utc)
+        digest_result = self._read_digest_store_news(spec)
+        all_json_files, all_md_files = self._collect_structured_news_files(spec, skip_root_news_md=True)
+        notes_payload, vault_items, vault_yt, vault_meta = self._scan_vault_notes_and_media(
+            spec,
+            days=days,
+            include_extended=include_extended,
+            collect_news_media=True,
+        )
+        news_payload = self._build_merged_news_payload(
+            spec, digest_result, all_json_files, all_md_files, vault_items, vault_yt, vault_meta, now_utc
+        )
+        return news_payload, notes_payload
+
+    def list_extended_notes(self, ticker: str, days: int = 180) -> dict[str, Any]:
+        """Return extended Vault research/portfolio notes for full corpus export."""
+        return self._list_notes_impl(ticker, days=days, include_extended=True)
+
+    def list_notes(
+        self,
+        ticker: str,
+        days: int = 3,
+    ) -> dict[str, Any]:
+        return self._list_notes_impl(ticker, days=days, include_extended=False)
+
+    def _list_notes_impl(
+        self,
+        ticker: str,
+        days: int = 3,
+        *,
+        include_extended: bool = False,
+    ) -> dict[str, Any]:
+        clean = self._validate_ticker(ticker)
+        spec = _build_ticker_match_spec(clean)
+        notes_payload, _, _, _ = self._scan_vault_notes_and_media(
+            spec, days=days, include_extended=include_extended, collect_news_media=False
+        )
+        return notes_payload
 
     def read_note(self, relative_path: str) -> dict[str, Any]:
         if ".." in relative_path or relative_path.startswith(("/", "\\")):

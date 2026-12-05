@@ -7,7 +7,7 @@ manager decides whether the whole unit is committed or rolled back.
 import sqlite3
 from typing import TYPE_CHECKING, Optional
 
-from api.db.connection import get_connection
+import api.db.connection as _db_connection
 
 if TYPE_CHECKING:
     from application.earnings_call.ports import EarningsCallWorkflowPort
@@ -29,39 +29,49 @@ class DbUnitOfWork:
 
     def __enter__(self) -> "DbUnitOfWork":
         if self._conn is None:
-            self._conn = get_connection(self._db_path)
+            self._conn = _db_connection.get_connection(self._db_path)
             self._owns_conn = True
         # Start an explicit transaction so a read followed by several writes
         # is part of the same unit even before the first INSERT/UPDATE.
-        if not self._conn.in_transaction:
-            self._conn.execute("BEGIN IMMEDIATE")
-            self._owns_transaction = True
+        try:
+            if not self._conn.in_transaction:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._owns_transaction = True
+        except Exception:
+            if self._owns_conn and self._conn is not None:
+                try:
+                    self._conn.close()
+                finally:
+                    self._conn = None
+                    self._owns_conn = False
+            raise
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> Optional[bool]:
         if self._conn is not None:
-            if not self._owns_transaction:
+            try:
+                if self._owns_transaction:
+                    if exc_type is not None:
+                        try:
+                            self._conn.rollback()
+                        except Exception:
+                            pass
+                    else:
+                        self._conn.commit()
+            finally:
+                self._owns_transaction = False
                 if self._owns_conn:
-                    self._conn.close()
-                    self._conn = None
-                return None
-            if exc_type is not None:
-                try:
-                    self._conn.rollback()
-                except Exception:
-                    pass
-            else:
-                self._conn.commit()
-            if self._owns_conn:
-                self._conn.close()
-                self._conn = None
-            self._owns_transaction = False
+                    try:
+                        self._conn.close()
+                    finally:
+                        self._conn = None
+                        self._owns_conn = False
         return None
 
     @property
     def conn(self) -> sqlite3.Connection:
         if self._conn is None:
-            self._conn = get_connection(self._db_path)
+            self._conn = _db_connection.get_connection(self._db_path)
             self._owns_conn = True
         return self._conn
 

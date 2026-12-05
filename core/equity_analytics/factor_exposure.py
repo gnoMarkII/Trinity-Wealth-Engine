@@ -11,12 +11,12 @@ Implements Chapter 8 of 'Claude Code for Hedge Funds':
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 from enum import Enum
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 
 class MissingPriceError(ValueError):
@@ -162,6 +162,7 @@ def calculate_portfolio_exposure(
 
     long_mv = Decimal("0.0")
     short_mv = Decimal("0.0")
+    eligible_count = 0
 
     for pos in positions:
         if pos.price is None or pos.price <= Decimal("0.0"):
@@ -169,6 +170,7 @@ def calculate_portfolio_exposure(
                 raise MissingPriceError(pos.symbol)
             continue
 
+        eligible_count += 1
         mv = pos.shares * pos.price
         if mv >= Decimal("0.0"):
             long_mv += mv
@@ -195,7 +197,7 @@ def calculate_portfolio_exposure(
         long_exposure_pct=long_pct,
         short_exposure_pct=short_pct,
         net_exposure_pct=net_pct,
-        eligible_positions_count=len(positions),
+        eligible_positions_count=eligible_count,
         status="REVIEW_REQUIRED",
     )
 

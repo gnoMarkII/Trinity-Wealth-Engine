@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from tools._atomic_io import _atomic_write_to
+
 
 @dataclass
 class SourceUploadState:
@@ -48,11 +50,7 @@ class ResearchExportManifest:
 
 
 def save_research_export_manifest(manifest_path: Path, manifest: ResearchExportManifest) -> None:
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = manifest_path.with_suffix(".tmp")
-    data_str = json.dumps(manifest.to_dict(), indent=2)
-    temp_path.write_text(data_str, encoding="utf-8")
-    temp_path.replace(manifest_path)
+    _atomic_write_to(manifest_path, json.dumps(manifest.to_dict(), indent=2))
 
 
 class ManifestCorruptError(Exception):

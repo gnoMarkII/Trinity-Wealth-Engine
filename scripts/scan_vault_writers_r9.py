@@ -108,14 +108,50 @@ def _base_row(row: dict[str, Any], *, category: str, profile: str, owner: str | 
     return value
 
 
-def _classify_legacy_row(row: dict[str, Any], *, direct: dict[str, dict[str, Any]], contract: dict[str, Any]) -> dict[str, Any]:
+VAULT_TARGET_MARKERS = (
+    "30_Knowledge_Base",
+    "20_Portfolio_Management",
+    "00_Index",
+    "00_Inbox",
+    "40_Archive",
+    "90_Attachments",
+    ".sync_history",
+    "OBSIDIAN_VAULT_PATH",
+    "VaultPaths",
+    "get_vault_path",
+)
+
+
+def _source_targets_vault(root: Path, source: str, cache: dict[str, bool]) -> bool:
+    """Return True if source file references Vault paths or Vault path helpers."""
+    if source in cache:
+        return cache[source]
+    target_file = root / source
+    try:
+        text = target_file.read_text(encoding="utf-8-sig")
+    except OSError:
+        cache[source] = False
+        return False
+    matched = any(marker in text for marker in VAULT_TARGET_MARKERS)
+    cache[source] = matched
+    return matched
+
+
+def _classify_legacy_row(
+    row: dict[str, Any],
+    *,
+    direct: dict[str, dict[str, Any]],
+    contract: dict[str, Any],
+    root: Path | None = None,
+    vault_target_cache: dict[str, bool] | None = None,
+) -> dict[str, Any]:
     source = str(row.get("source_file") or "").replace("\\", "/")
     operation = str(row.get("operation") or "")
     rule = direct.get(source)
     if rule is not None:
         profile = str(rule.get("profile") or "allowlisted")
         target_pattern = str(rule.get("target_pattern") or "")
-        category = "vault_write_capability" if any(token in target_pattern for token in ("30_Knowledge_Base", "20_Portfolio_Management", "90_Attachments", ".system")) else "generic_filesystem_write"
+        category = "vault_write_capability" if any(token in target_pattern for token in ("30_Knowledge_Base", "20_Portfolio_Management", "00_Index", "40_Archive", "90_Attachments", ".system", ".sync_history")) else "generic_filesystem_write"
         disposition = "allowlisted"
         required = ("source", "profile", "owner", "reason", "target_pattern", "test_id")
         if any(not str(rule.get(field) or "").strip() for field in required):
@@ -140,6 +176,16 @@ def _classify_legacy_row(row: dict[str, Any], *, direct: dict[str, dict[str, Any
         return _base_row(row, category="test", profile="test", owner="test-suite", reason="temporary test/rehearsal filesystem", rule=None, disposition="test")
     if source.startswith("generated/"):
         return _base_row(row, category="generated", profile="generated", owner="build", reason="generated artifact", rule=None, disposition="generated")
+    if root is not None and _source_targets_vault(root, source, vault_target_cache if vault_target_cache is not None else {}):
+        return _base_row(
+            row,
+            category="vault_write_capability",
+            profile="unresolved",
+            owner=None,
+            reason="unallowlisted production file with Vault path reference performs filesystem write",
+            rule=None,
+            disposition="unresolved",
+        )
     return _base_row(row, category="generic_filesystem_write", profile="generic_filesystem_write", owner=None, reason="not proven to target the Vault", rule=None, disposition="classified")
 
 
@@ -211,7 +257,17 @@ def scan(root: Path) -> dict[str, Any]:
     contract = _contract(root)
     direct = _direct_rules(contract)
     legacy = scan_r8(root)
-    rows = [_classify_legacy_row(dict(row), direct=direct, contract=contract) for row in legacy.get("rows") or []]
+    vault_target_cache: dict[str, bool] = {}
+    rows = [
+        _classify_legacy_row(
+            dict(row),
+            direct=direct,
+            contract=contract,
+            root=root,
+            vault_target_cache=vault_target_cache,
+        )
+        for row in legacy.get("rows") or []
+    ]
     structural, parse_errors = _structural_rows(root, contract)
     rows.extend(structural)
     counts: dict[str, int] = {}

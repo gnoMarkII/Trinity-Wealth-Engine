@@ -182,3 +182,161 @@ def test_credit_spread_warning():
     assert len(findings) == 1
     assert "CREDIT_SPREAD_WARNING" in str(findings[0].warning)
     assert findings[0].downgrade_conviction is False
+
+
+def test_credit_spread_observable_and_guardrail_ignore_hyg_etf_price():
+    """High Yield Bond ETF (HYG = $76.21 USD) must NEVER be mistaken for HY Credit Spread (BAMLH0A0HYM2 = 3.68%)."""
+    hyg_etf = MarketObservable(
+        observable_id="obs_global_macro_snapshot_hyg_20261201",
+        asset_bucket="fixed_income",
+        region="Global",
+        indicator="High Yield Bond ETF (HYG) (`HYG`)",
+        value="76.21",
+        unit="USD",
+        observed_at="2026-12-01",
+        source_file="Global_Macro_Snapshot_2026-12-01.md",
+        is_valid=True,
+        metadata={"val": 76.21},
+    )
+    baml_spread = MarketObservable(
+        observable_id="obs_country_macro_snapshot_bamlh0a0hym2_20261201",
+        asset_bucket="fixed_income",
+        region="United States",
+        indicator="High Yield Bond Spread (`BAMLH0A0HYM2`)",
+        value="3.68 % pts",
+        unit="%",
+        observed_at="2026-11-27",
+        source_file="Country_Macro_Snapshot_2026-12-01.md",
+        is_valid=True,
+        metadata={"val": 3.68},
+    )
+
+    # Even when HYG appears FIRST, build_credit_spread_observable must pick BAMLH0A0HYM2
+    picked = build_credit_spread_observable(existing_observables=[hyg_etf, baml_spread])
+    assert picked is not None
+    assert picked.observable_id == baml_spread.observable_id
+    assert picked.metadata["hy_spread_pct"] == 3.68
+    assert "hy_spread_pct" not in hyg_etf.metadata
+
+    # Guardrail must NOT fire CREDIT_SPREAD_WARNING when HY OAS = 3.68% (<= 5.0%)
+    direction = MacroStrategyDirection(
+        evaluated_at="2026-12-01T00:00:00",
+        overall_regime="Reflation",
+        asset_allocation=[],
+        focus_themes=["Growth"],
+        conviction_level="medium",
+        conviction_rationale="Benign credit spreads",
+        quant_narrative_alignment="aligned",
+        observable_registry={
+            hyg_etf.observable_id: hyg_etf,
+            baml_spread.observable_id: baml_spread,
+        },
+    )
+    assert check_credit_spread_warning(direction) == []
+    assert not any("CREDIT_SPREAD_WARNING" in str(w) for w in direction.validation_warnings)
+
+
+def test_macro_dashboard_dto_suppresses_legacy_false_credit_spread_warning():
+    from api.schemas.macro import macro_dashboard_dto_from_raw
+    from schemas.warning_registry import CREDIT_SPREAD_WARNING, WarningMessage
+
+    serialized_warning = str(WarningMessage(CREDIT_SPREAD_WARNING))
+
+    raw_benign = {
+        "evaluated_at": "2026-12-01T21:34:35",
+        "overall_regime": "Reflation",
+        "validation_warnings": [serialized_warning, "CREDIT_SPREAD_WARNING"],
+        "observable_registry": {
+            "obs_global_macro_snapshot_hyg_20261201": {
+                "observable_id": "obs_global_macro_snapshot_hyg_20261201",
+                "indicator": "High Yield Bond ETF (HYG) (`HYG`)",
+                "value": "76.21",
+                "unit": "USD",
+                "is_valid": True,
+                "metadata": {"hy_spread_pct": 76.21},
+            },
+            "obs_country_macro_snapshot_bamlh0a0hym2_20261201": {
+                "observable_id": "obs_country_macro_snapshot_bamlh0a0hym2_20261201",
+                "indicator": "High Yield Bond Spread (`BAMLH0A0HYM2`)",
+                "value": "3.68 % pts",
+                "unit": "%",
+                "is_valid": True,
+                "metadata": {"val": 3.68},
+            },
+        },
+    }
+    dto_benign = macro_dashboard_dto_from_raw(raw_benign)
+    assert dto_benign.warnings == []
+
+    # Genuine high credit spread (> 5.0%) must still surface CREDIT_SPREAD_WARNING
+    raw_danger = {
+        "evaluated_at": "2026-12-01T21:34:35",
+        "overall_regime": "Recession",
+        "validation_warnings": [serialized_warning],
+        "observable_registry": {
+            "obs_country_macro_snapshot_bamlh0a0hym2_20261201": {
+                "observable_id": "obs_country_macro_snapshot_bamlh0a0hym2_20261201",
+                "indicator": "High Yield Bond Spread (`BAMLH0A0HYM2`)",
+                "value": "5.45 % pts",
+                "unit": "%",
+                "is_valid": True,
+                "metadata": {"val": 5.45},
+            },
+        },
+    }
+    dto_danger = macro_dashboard_dto_from_raw(raw_danger)
+    assert len(dto_danger.warnings) == 1
+    assert dto_danger.warnings[0].code == "CREDIT_SPREAD_WARNING"
+
+
+def test_macro_dashboard_dto_sanitizes_legacy_missing_policy_spread_copy():
+    from api.schemas.macro import macro_dashboard_dto_from_raw
+
+    raw_report = {
+        "evaluated_at": "2026-12-01T21:34:35",
+        "overall_regime": "Reflation",
+        "asset_allocation": [
+            {
+                "asset_class": "USD vs THB",
+                "region": "Thailand",
+                "stance": "Overweight",
+                "confidence": "medium",
+                "rationale": (
+                    "ส่วนต่างอัตราดอกเบี้ยนโยบายสหรัฐฯ-ไทยที่กว้างถึง ยังคงเป็นปัจจัยหลักที่สนับสนุนการแข็งค่าของดอลลาร์ "
+                    "(ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้ จึงยังประเมินส่วนต่างไม่ได้)"
+                ),
+                "why_not_high": "ความมั่นใจถูกจำกัดไว้เพราะไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบาย (Fed-BoT) ที่ตรวจสอบได้ในระบบ",
+            }
+        ],
+        "observable_registry": {
+            "obs_diff_us_th_policy_rate_bis": {
+                "observable_id": "obs_diff_us_th_policy_rate_bis",
+                "value": "287.5",
+                "unit": "bps",
+                "is_valid": True,
+            }
+        },
+        "thailand_market_stance": {
+            "policy_spread_bps": 287.5,
+            "rationale": (
+                "กลยุทธ์จัดสรรสินทรัพย์: USD vs THB: Overweight "
+                "(ส่วนต่างอัตราดอกเบี้ยนโยบายสหรัฐฯ-ไทยที่กว้างถึง ยังคงเป็นปัจจัยหลัก "
+                "(ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้ จึงยังประเมินส่วนต่างไม่ได้))"
+            ),
+        },
+    }
+    dto = macro_dashboard_dto_from_raw(raw_report)
+    assert len(dto.asset_allocation) == 1
+    usd_thb = dto.asset_allocation[0]
+    assert "+287.5 bps" in usd_thb.rationale
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in usd_thb.rationale
+    assert usd_thb.why_not_high == ""
+    assert dto.thailand_market_stance is not None
+    assert "+287.5 bps" in dto.thailand_market_stance["rationale"]
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in dto.thailand_market_stance["rationale"]
+
+    from core.macro.sanitizers import sanitize_macro_report_copy
+    sanitized = sanitize_macro_report_copy(raw_report)
+    assert "+287.5 bps" in sanitized["thailand_market_stance"]["rationale"]
+    assert "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้" not in sanitized["thailand_market_stance"]["rationale"]
+

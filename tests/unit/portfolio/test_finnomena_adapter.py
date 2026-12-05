@@ -108,3 +108,35 @@ def test_fetch_nav_network_error_returns_none(tmp_path, sample_catalog_json, cap
         assert "F00000ZMXD" in mock_get.call_args.args[0]
         assert "/nav/" in mock_get.call_args.args[0]
         assert "Connection reset" in caplog.text
+
+
+def test_get_fund_name_and_nav_includes_name_th(tmp_path, sample_catalog_json, sample_nav_json):
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+
+    mock_catalog_resp = MagicMock()
+    mock_catalog_resp.json.return_value = sample_catalog_json
+    mock_catalog_resp.raise_for_status.return_value = None
+
+    mock_nav_resp = MagicMock()
+    mock_nav_resp.json.return_value = sample_nav_json
+    mock_nav_resp.raise_for_status.return_value = None
+
+    def mock_get(url, *args, **kwargs):
+        if "public/list" in url:
+            return mock_catalog_resp
+        return mock_nav_resp
+
+    with patch.object(adapter._session, "get", side_effect=mock_get):
+        assert adapter.get_fund_name("PRINCIPAL VNEQ-A") == "พรินซิเพิล เวียดนาม อิควิตี้"
+        assert adapter.get_fund_name("PRINCIPAL-VNEQ-A") == "พรินซิเพิล เวียดนาม อิควิตี้"
+        assert adapter.get_fund_name("KT-ASIAG-A") == "เคแทม เอเชีย โกรท อิควิตี้"
+        assert adapter.get_fund_name("UNKNOWN-FUND") is None
+
+        nav_data = adapter.fetch_nav("PRINCIPAL VNEQ-A")
+        assert nav_data is not None
+        assert nav_data.name_th == "พรินซิเพิล เวียดนาม อิควิตี้"
+
+    # Reload from disk cache in a fresh adapter instance without network calls
+    adapter2 = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    with patch.object(adapter2._session, "get", side_effect=AssertionError("Should read from cache")):
+        assert adapter2.get_fund_name("PRINCIPAL VNEQ-A") == "พรินซิเพิล เวียดนาม อิควิตี้"

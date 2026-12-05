@@ -456,7 +456,7 @@ def test_roundtable_prerequisite_guard_and_dispatch(authed_client: TestClient, t
         assert create_resp.json()["missing_prerequisite_tickers"] == ["NVDA"]
 
         disp_resp = authed_client.post("/api/roundtable/prerequisites/NVDA/dispatch")
-        assert disp_resp.status_code == 200
+        assert disp_resp.status_code == 202
         assert disp_resp.json()["ok"] is True
         assert disp_resp.json()["job_id"] == "job_nvda_001"
         assert providers.dispatched_tickers == ["NVDA"]

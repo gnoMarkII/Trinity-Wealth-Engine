@@ -111,7 +111,7 @@ def test_value_error_mapping(authed_client, isolated_api_portfolio):
     app.dependency_overrides[get_portfolio_service] = lambda: fake_service
     try:
         r = authed_client.get("/api/portfolio/actual/allocations")
-        assert r.status_code == 400
+        assert r.status_code == 422
         assert "Invalid state" in r.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_portfolio_service, None)
@@ -174,7 +174,7 @@ def test_actual_transactions_keeps_pvd_rows_without_changing_buy_sell_summary(au
         dict(base, Transaction_ID="pvd-snapshot", Symbol="PVD_SINSA_FI", Action="PVD_SNAPSHOT", Units="123.4567", Price="10.1234", Cost_THB="900.00", Realized_PnL_THB="", Gross_Amount="1250.00", Reconciliation_Adjustment="0.01", Source="BBLAM_PVD", Asset_Type="PVD", Cash_Adjusted="NO", PVD_Metadata_JSON=metadata),
     ]
     service = MagicMock()
-    service.get_structured_trades_log.return_value = rows
+    from tools.portfolio.services.ledger_service import PortfolioLedgerService; service.get_structured_trades_log.return_value = rows; service.compute_transactions_summary.side_effect = PortfolioLedgerService.compute_transactions_summary
     monkeypatch.setitem(app.dependency_overrides, get_portfolio_service, lambda: service)
 
     response = authed_client.get("/api/portfolio/actual/transactions?portfolio_id=mixed")

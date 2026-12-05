@@ -7,5 +7,9 @@ audit/*
 !audit/.gitkeep
 skills/_quarantine/*
 !skills/_quarantine/.gitkeep
+skills/.archive/
+skills/.usage.json
+skills/.usage.json.lock
+skills/.curator_state
 .sandbox.lock
 

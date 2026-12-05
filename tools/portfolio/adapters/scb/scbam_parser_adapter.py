@@ -4,6 +4,7 @@ Parses order confirmation emails from SCBAM Fund Click (fundclick.scbam@scb.co.t
 Extracts transaction date, effective date, transaction number, fund symbol,
 account number, and amount.
 """
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
@@ -117,10 +118,47 @@ def parse_scbam_fundclick_html(html_content: str) -> Optional[SCBAMRawOrder]:
         log.warning("SCBAM parser: Amount not found in email.")
         return None
 
-    # 7. Action
-    action = "BUY"
-    if "ขาย" in text or "Redemption" in text:
+    # 7. Action classification (guard against cancelled, failed, and switch orders)
+    text_no_unsub = re.sub(r"ยกเลิกการรับข่าวสาร|unsubscribe", "", text, flags=re.IGNORECASE)
+    th_tx_type = extract_labeled_value(text, ["ประเภทรายการ"], value_pattern=r"([^\r\n]+)") or ""
+    en_tx_type = extract_labeled_value(text, ["Transaction Type"], value_pattern=r"([^\r\n]+)") or ""
+    tx_type_combined = f"{th_tx_type} {en_tx_type}".strip().lower()
+
+    cancel_markers = (
+        "ยกเลิกคำสั่ง",
+        "ยกเลิกรายการ",
+        "ยืนยันการยกเลิก",
+        "คำสั่งถูกยกเลิก",
+        "ทำรายการไม่สำเร็จ",
+        "รายการไม่สำเร็จ",
+        "การทำรายการไม่สำเร็จ",
+        "order cancelled",
+        "order canceled",
+        "transaction cancelled",
+        "transaction canceled",
+        "transaction failed",
+        "order rejected",
+        "payment failed",
+    )
+    text_lower = text_no_unsub.lower()
+
+    if (
+        any(m in text_lower for m in cancel_markers)
+        or any(k in tx_type_combined for k in ("ยกเลิก", "ไม่สำเร็จ", "cancel", "reject", "fail"))
+    ):
+        action = "CANCEL"
+    elif "สับเปลี่ยน" in tx_type_combined or "switch" in tx_type_combined:
+        action = "SWITCH"
+    elif any(k in tx_type_combined for k in ("ขาย", "redemption", "sell")):
         action = "SELL"
+    elif any(k in tx_type_combined for k in ("ซื้อ", "purchase", "subscription")):
+        action = "BUY"
+    elif "สับเปลี่ยน" in text_no_unsub or "switching" in text_lower:
+        action = "SWITCH"
+    elif "ขายคืน" in text_no_unsub or "ขายกองทุน" in text_no_unsub or "redemption" in text_lower:
+        action = "SELL"
+    else:
+        action = "BUY"
 
     return SCBAMRawOrder(
         tx_date=tx_date,
@@ -133,3 +171,10 @@ def parse_scbam_fundclick_html(html_content: str) -> Optional[SCBAMRawOrder]:
         action=action,
         raw_html=html_content,
     )
+
+
+class ScbamHtmlParserAdapter:
+    """Adapter implementing ScbamHtmlParserPort."""
+
+    def parse_html(self, html_content: str) -> Optional[SCBAMRawOrder]:
+        return parse_scbam_fundclick_html(html_content)

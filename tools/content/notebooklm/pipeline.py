@@ -447,7 +447,7 @@ async def run_notebooklm_post_production_pipeline(
                         s_resp = await adapter.call_tool(session, "source_describe", {
                             "source_id": source_id
                         })
-                        if s_resp.get("status") == "success":
+                        if isinstance(s_resp, dict) and s_resp.get("status") in ("success", "ready", "ok"):
                             break
                     except Exception:
                         pass

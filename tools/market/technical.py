@@ -63,116 +63,122 @@ def ingest_stock_momentum(ticker: str, market: Market = "US") -> str:
     Args:
         ticker (str): Ticker symbol เช่น 'AAPL', 'PTT' (ห้ามมี .BK suffix — ระบบจะเติมให้)
         market (Market): 'TH' สำหรับหุ้นไทย (SET) หรือ 'US' สำหรับหุ้นอเมริกา (default)
+
+    Returns:
+        str: รายงานโมเมนตัมและสถิติราคาในรูปแบบ Markdown พร้อม YAML Frontmatter หรือข้อความ Error.
     """
-    resolved = resolve_asset(ticker, market_hint=market)
-    display_sym = resolved.raw_symbol.removesuffix(".BK")
-    yf_sym = resolved.provider_symbol
-    currency = _currency_for(market)
-    today = datetime.now().strftime("%Y-%m-%d")
-    now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
     try:
-        tk = yf.Ticker(yf_sym)
-        info = _with_retry(lambda: tk.info)
-    except Exception as e:
-        log.warning("yfinance fetch failed | %s (%s): %s", display_sym, market, e)
-        return f"ERROR: ไม่สามารถดึงข้อมูล {display_sym} ({market}) ได้: {e}"
+        resolved = resolve_asset(ticker, market_hint=market)
+        display_sym = resolved.raw_symbol.removesuffix(".BK")
+        yf_sym = resolved.provider_symbol
+        currency = _currency_for(market)
+        today = datetime.now().strftime("%Y-%m-%d")
+        now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    if not info or info.get("quoteType") is None:
-        return f"ERROR: ไม่พบข้อมูลสำหรับ ticker '{display_sym}' market={market} — ตรวจสอบว่า Symbol ถูกต้อง"
+        try:
+            tk = yf.Ticker(yf_sym)
+            info = _with_retry(lambda: tk.info)
+        except Exception as e:
+            log.warning("yfinance fetch failed | %s (%s): %s", display_sym, market, e)
+            return f"ERROR: ไม่สามารถดึงข้อมูล {display_sym} ({market}) ได้: {e}"
 
-    short_name = info.get("shortName") or display_sym
-    cur = info.get("currentPrice")
-    m50 = info.get("fiftyDayAverage")
-    m200 = info.get("twoHundredDayAverage")
+        if not info or info.get("quoteType") is None:
+            return f"ERROR: ไม่พบข้อมูลสำหรับ ticker '{display_sym}' market={market} — ตรวจสอบว่า Symbol ถูกต้อง"
 
-    current_price = _fmt_number(cur, fmt=",.2f", suffix=f" {currency}")
-    ma50 = _fmt_number(m50, fmt=",.2f", suffix=f" {currency}")
-    ma200 = _fmt_number(m200, fmt=",.2f", suffix=f" {currency}")
-    high52 = _fmt_number(info.get("fiftyTwoWeekHigh"), fmt=",.2f", suffix=f" {currency}")
-    low52 = _fmt_number(info.get("fiftyTwoWeekLow"), fmt=",.2f", suffix=f" {currency}")
+        short_name = info.get("shortName") or display_sym
+        cur = info.get("currentPrice")
+        m50 = info.get("fiftyDayAverage")
+        m200 = info.get("twoHundredDayAverage")
 
-    signal_parts = []
-    if cur and m50:
-        signal_parts.append("เหนือ MA50 ✓" if cur > m50 else "ใต้ MA50 ✗")
-    if cur and m200:
-        signal_parts.append("เหนือ MA200 ✓" if cur > m200 else "ใต้ MA200 ✗")
-    signal_str = " | ".join(signal_parts) if signal_parts else "N/A"
+        current_price = _fmt_number(cur, fmt=",.2f", suffix=f" {currency}")
+        ma50 = _fmt_number(m50, fmt=",.2f", suffix=f" {currency}")
+        ma200 = _fmt_number(m200, fmt=",.2f", suffix=f" {currency}")
+        high52 = _fmt_number(info.get("fiftyTwoWeekHigh"), fmt=",.2f", suffix=f" {currency}")
+        low52 = _fmt_number(info.get("fiftyTwoWeekLow"), fmt=",.2f", suffix=f" {currency}")
 
-    # Insider
-    insider_held_raw = info.get("heldPercentInsiders")
-    insider_held = _fmt_number(
-        insider_held_raw * 100 if insider_held_raw is not None else None,
-        fmt=".2f", suffix="%"
-    )
-    insider_tx_summary = _summarize_insider_transactions(tk)
+        signal_parts = []
+        if cur and m50:
+            signal_parts.append("เหนือ MA50 ✓" if cur > m50 else "ใต้ MA50 ✗")
+        if cur and m200:
+            signal_parts.append("เหนือ MA200 ✓" if cur > m200 else "ใต้ MA200 ✗")
+        signal_str = " | ".join(signal_parts) if signal_parts else "N/A"
 
-    # Institution & Short Interest
-    inst_held_raw = info.get("heldPercentInstitutions")
-    inst_held = _fmt_number(
-        inst_held_raw * 100 if inst_held_raw is not None else None,
-        fmt=".2f", suffix="%"
-    )
-    short_ratio = _fmt_number(info.get("shortRatio"), fmt=".2f", suffix=" วัน")
-    short_pct_raw = info.get("sharesPercentSharesOut")
-    short_pct = _fmt_number(
-        short_pct_raw * 100 if short_pct_raw is not None else None,
-        fmt=".2f", suffix="%"
-    )
+        # Insider
+        insider_held_raw = info.get("heldPercentInsiders")
+        insider_held = _fmt_number(
+            insider_held_raw * 100 if insider_held_raw is not None else None,
+            fmt=".2f", suffix="%"
+        )
+        insider_tx_summary = _summarize_insider_transactions(tk)
 
-    md_lines = [
-        "---",
-        "schema_version: 2",
-        f"title: {display_sym} Momentum Insider {today}",
-        "entity_type: Stock_Momentum",
-        f"ticker: {display_sym}",
-        f"market: {market}",
-        f"date: {today}",
-        f"last_updated: {now_time}",
-        f"tags: [stock_momentum, {display_sym.lower()}, market_{market.lower()}, stock_analysis, technical]",
-        "---",
-        "",
-        f"# โมเมนตัมราคาและคนวงใน: {short_name} ({display_sym}, {market})",
-        "",
-        "## สัญญาณเทคนิค (Technical Signals)",
-        "",
-        "| ดัชนี | ค่า | ความหมาย |",
-        "|-------|-----|---------|",
-        f"| **ราคาปัจจุบัน** | {current_price} | ราคาตลาดล่าสุด |",
-        f"| **MA50** | {ma50} | ค่าเฉลี่ยเคลื่อนที่ 50 วัน |",
-        f"| **MA200** | {ma200} | ค่าเฉลี่ยเคลื่อนที่ 200 วัน |",
-        f"| **52W High** | {high52} | ราคาสูงสุดใน 52 สัปดาห์ |",
-        f"| **52W Low** | {low52} | ราคาต่ำสุดใน 52 สัปดาห์ |",
-        "",
-        f"> **สัญญาณ:** {signal_str}",
-        "",
-        "## ข้อมูลคนวงใน (Insider Activity)",
-        "",
-        "| รายการ | ค่า |",
-        "|--------|-----|",
-        f"| **% Insider Hold** | {insider_held} |",
-        f"| **ซื้อ/ขาย (6 เดือน)** | {insider_tx_summary} |",
-        "",
-        "## พฤติกรรมสถาบันและการชอร์ตเซล (Institution & Short Interest)",
-        "",
-        "| ดัชนี | ค่า | ความหมาย |",
-        "|-------|-----|---------|",
-        f"| **% Institution Hold** | {inst_held} | สัดส่วนหุ้นที่สถาบัน (กองทุน/บริษัท) ถือครอง — สูง = ความเชื่อมั่นสถาบัน |",
-        f"| **Short Ratio** | {short_ratio} | จำนวนวันที่ต้องใช้ปิด Short ทั้งหมด — >5 วัน = ความเสี่ยง Short Squeeze สูง |",
-        f"| **Short % of Float** | {short_pct} | % หุ้นที่ถูก Short เทียบหุ้นที่ซื้อขายได้ — >10% = มี Bearish Sentiment สูง |",
-        "",
-        "## Related",
-        "",
-        f"- {display_sym}",
-        "",
-        "## หมายเหตุ",
-        "",
-        "> ข้อมูลจาก Yahoo Finance — MA = Moving Average | Insider Hold = % หุ้นที่ผู้บริหารถือครอง",
-        "> Institution Hold = กองทุน/บริษัทใหญ่ | Short Ratio = Days to Cover | Short % Float = Short Interest",
-        "",
-    ]
+        # Institution & Short Interest
+        inst_held_raw = info.get("heldPercentInstitutions")
+        inst_held = _fmt_number(
+            inst_held_raw * 100 if inst_held_raw is not None else None,
+            fmt=".2f", suffix="%"
+        )
+        short_ratio = _fmt_number(info.get("shortRatio"), fmt=".2f", suffix=" วัน")
+        short_pct_raw = info.get("sharesPercentSharesOut")
+        short_pct = _fmt_number(
+            short_pct_raw * 100 if short_pct_raw is not None else None,
+            fmt=".2f", suffix="%"
+        )
 
-    return "\n".join(md_lines)
+        md_lines = [
+            "---",
+            "schema_version: 2",
+            f"title: {display_sym} Momentum Insider {today}",
+            "entity_type: Stock_Momentum",
+            f"ticker: {display_sym}",
+            f"market: {market}",
+            f"date: {today}",
+            f"last_updated: {now_time}",
+            f"tags: [stock_momentum, {display_sym.lower()}, market_{market.lower()}, stock_analysis, technical]",
+            "---",
+            "",
+            f"# โมเมนตัมราคาและคนวงใน: {short_name} ({display_sym}, {market})",
+            "",
+            "## สัญญาณเทคนิค (Technical Signals)",
+            "",
+            "| ดัชนี | ค่า | ความหมาย |",
+            "|-------|-----|---------|",
+            f"| **ราคาปัจจุบัน** | {current_price} | ราคาตลาดล่าสุด |",
+            f"| **MA50** | {ma50} | ค่าเฉลี่ยเคลื่อนที่ 50 วัน |",
+            f"| **MA200** | {ma200} | ค่าเฉลี่ยเคลื่อนที่ 200 วัน |",
+            f"| **52W High** | {high52} | ราคาสูงสุดใน 52 สัปดาห์ |",
+            f"| **52W Low** | {low52} | ราคาต่ำสุดใน 52 สัปดาห์ |",
+            "",
+            f"> **สัญญาณ:** {signal_str}",
+            "",
+            "## ข้อมูลคนวงใน (Insider Activity)",
+            "",
+            "| รายการ | ค่า |",
+            "|--------|-----|",
+            f"| **% Insider Hold** | {insider_held} |",
+            f"| **ซื้อ/ขาย (6 เดือน)** | {insider_tx_summary} |",
+            "",
+            "## พฤติกรรมสถาบันและการชอร์ตเซล (Institution & Short Interest)",
+            "",
+            "| ดัชนี | ค่า | ความหมาย |",
+            "|-------|-----|---------|",
+            f"| **% Institution Hold** | {inst_held} | สัดส่วนหุ้นที่สถาบัน (กองทุน/บริษัท) ถือครอง — สูง = ความเชื่อมั่นสถาบัน |",
+            f"| **Short Ratio** | {short_ratio} | จำนวนวันที่ต้องใช้ปิด Short ทั้งหมด — >5 วัน = ความเสี่ยง Short Squeeze สูง |",
+            f"| **Short % of Float** | {short_pct} | % หุ้นที่ถูก Short เทียบหุ้นที่ซื้อขายได้ — >10% = มี Bearish Sentiment สูง |",
+            "",
+            "## Related",
+            "",
+            f"- {display_sym}",
+            "",
+            "## หมายเหตุ",
+            "",
+            "> ข้อมูลจาก Yahoo Finance — MA = Moving Average | Insider Hold = % หุ้นที่ผู้บริหารถือครอง",
+            "> Institution Hold = กองทุน/บริษัทใหญ่ | Short Ratio = Days to Cover | Short % Float = Short Interest",
+            "",
+        ]
+
+        return "\n".join(md_lines)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 @traceable(run_type="parser")

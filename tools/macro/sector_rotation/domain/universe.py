@@ -1,13 +1,15 @@
-"""Versioned sector universe shared by ingestion, API and AI."""
-from tools.macro.ticker_config import _US_SECTORS
-
-UNIVERSE_VERSION = "spdr-select-sector-11-v1"
-BENCHMARK = "SPY"
-SECTOR_TICKERS: tuple[str, ...] = (
-    "XLK", "XLC", "XLY", "XLF", "XLI", "XLB", "XLE", "XLV", "XLP", "XLU", "XLRE"
+"""Compatibility re-export of pure sector universe from application.macro.sector_rotation_universe."""
+from application.macro.sector_rotation_universe import (
+    BENCHMARK,
+    SECTOR_TICKERS,
+    UNIVERSE_VERSION,
+    _SECTOR_DISPLAY_NAMES,
+    sector_name,
 )
 
-
-def sector_name(ticker: str) -> str:
-    return _US_SECTORS.get(ticker, (ticker, ""))[0]
-
+__all__ = [
+    "UNIVERSE_VERSION",
+    "BENCHMARK",
+    "SECTOR_TICKERS",
+    "sector_name",
+]

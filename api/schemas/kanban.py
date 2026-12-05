@@ -62,6 +62,35 @@ class KanbanCardDTO(BaseModel):
     updated_at: float
 
 
+class CreateCardRequest(BaseModel):
+    title: str
+    flow: str = "manager"
+    prompt: Optional[str] = None
+    scope: str = "both"
+
+
+class UpdateCardRequest(BaseModel):
+    title: str
+    prompt: Optional[str] = None
+    flow: str
+    scope: str = "both"
+
+
+class MoveCardRequest(BaseModel):
+    card_id: str
+    column_name: str
+    job_id: Optional[str] = None
+
+
+class ToggleDiscordRequest(BaseModel):
+    enabled: bool
+
+
+class CreateCardResponse(BaseModel):
+    card: KanbanCardDTO
+    created: bool
+
+
 # ---------------------------------------------------------
 # Actual Portfolio Hub DTOs (Phase 1 & Phase 2)
 # ---------------------------------------------------------

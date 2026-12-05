@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { api } from '../api/client'
 import { mockEquitySummary, mockEquityDetailAAPL } from '../mocks/equity'
-import { normalizeTicker } from './Equity'
+import { normalizeTicker } from './equityTickerUtils'
 
 vi.mock('../api/client', () => {
   class MockApiError extends Error {

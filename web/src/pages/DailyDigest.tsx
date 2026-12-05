@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react'
+import { getErrorMessage } from '../utils/errorUtils'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
@@ -96,8 +97,8 @@ export default function DailyDigest() {
         )
         setSelectedVideoIds(initialSelected)
       }
-    } catch (err: any) {
-      setError(err?.message || 'เกิดข้อผิดพลาดในการโหลดข้อมูล')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'เกิดข้อผิดพลาดในการโหลดข้อมูล'))
     } finally {
       setLoading(false)
     }
@@ -111,8 +112,8 @@ export default function DailyDigest() {
         try {
           const res = await api.getWeeklyDigest()
           setWeeklyData(res)
-        } catch (err: any) {
-          setError(err?.message || 'ไม่สามารถโหลดสรุปรายสัปดาห์ได้')
+        } catch (err: unknown) {
+          setError(getErrorMessage(err, 'ไม่สามารถโหลดสรุปรายสัปดาห์ได้'))
         }
       }
       if (!weeklyCandidates) {
@@ -120,7 +121,7 @@ export default function DailyDigest() {
         try {
           const res = await api.getDigestCandidates(7, false, 168)
           setWeeklyCandidates(res)
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Failed to load weekly candidates', err)
         } finally {
           setCandidatesLoading(false)
@@ -132,7 +133,7 @@ export default function DailyDigest() {
         try {
           const res = await api.getDigestCandidates(1, false, 36)
           setDailyCandidates(res)
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Failed to load daily candidates', err)
         } finally {
           setCandidatesLoading(false)
@@ -160,8 +161,8 @@ export default function DailyDigest() {
         )
         setSelectedVideoIds(initialSelected)
       }
-    } catch (err: any) {
-      setError('ไม่สามารถรีเฟรชรายการข้อมูลก่อนสังเคราะห์ได้: ' + (err?.message || 'Unknown error'))
+    } catch (err: unknown) {
+      setError('ไม่สามารถรีเฟรชรายการข้อมูลก่อนสังเคราะห์ได้: ' + getErrorMessage(err, 'Unknown error'))
     } finally {
       setCandidatesLoading(false)
     }
@@ -212,8 +213,8 @@ export default function DailyDigest() {
     try {
       const res = await api.getDailyDigest(targetDate)
       setDailyData(res)
-    } catch (err: any) {
-      setError('ไม่สามารถโหลดข้อมูลย้อนหลังได้: ' + (err?.message || ''))
+    } catch (err: unknown) {
+      setError('ไม่สามารถโหลดข้อมูลย้อนหลังได้: ' + getErrorMessage(err, ''))
     } finally {
       setLoading(false)
     }
@@ -225,8 +226,8 @@ export default function DailyDigest() {
     try {
       const res = await api.getWeeklyDigest(targetDate)
       setWeeklyData(res)
-    } catch (err: any) {
-      setError('ไม่สามารถโหลดข้อมูลย้อนหลังได้: ' + (err?.message || ''))
+    } catch (err: unknown) {
+      setError('ไม่สามารถโหลดข้อมูลย้อนหลังได้: ' + getErrorMessage(err, ''))
     } finally {
       setLoading(false)
     }
@@ -313,8 +314,8 @@ export default function DailyDigest() {
       })
       setDailyData(res)
       setShowSelectionGate(false)
-    } catch (err: any) {
-      setError('เกิดข้อผิดพลาดในการสังเคราะห์: ' + (err?.message || 'Unknown error'))
+    } catch (err: unknown) {
+      setError('เกิดข้อผิดพลาดในการสังเคราะห์: ' + getErrorMessage(err, 'Unknown error'))
     } finally {
       setSynthesizing(false)
     }
@@ -334,8 +335,8 @@ export default function DailyDigest() {
       })
       setWeeklyData(res)
       setShowSelectionGate(false)
-    } catch (err: any) {
-      setError('เกิดข้อผิดพลาดในการสังเคราะห์รายสัปดาห์: ' + (err?.message || 'Unknown error'))
+    } catch (err: unknown) {
+      setError('เกิดข้อผิดพลาดในการสังเคราะห์รายสัปดาห์: ' + getErrorMessage(err, 'Unknown error'))
     } finally {
       setSynthesizing(false)
     }
@@ -458,8 +459,8 @@ export default function DailyDigest() {
         setJournalItem(null)
         setJournalSuccess(null)
       }, 1500)
-    } catch (err: any) {
-      setError('ไม่สามารถบันทึก Journal ได้: ' + err.message)
+    } catch (err: unknown) {
+      setError('ไม่สามารถบันทึก Journal ได้: ' + getErrorMessage(err))
     } finally {
       setJournalSaving(false)
     }

@@ -16,8 +16,8 @@ export interface InsiderConvictionProps {
   open_market_s_count_90d?: number
   open_market_s_value_usd?: number
   c_suite_p_count?: number
-  insider_buy_range_min?: number
-  insider_buy_range_max?: number
+  insider_buy_range_min?: number | null
+  insider_buy_range_max?: number | null
 }
 
 interface Props {

@@ -47,10 +47,6 @@ ARCHIVIST_TOOL_REGISTRY = ProgressiveToolRegistry(
 )
 
 _EXEMPT_ARCHIVIST_TOOLS = {"write_raw_markdown", "save_memory"}
-_archivist_tools = wrap_tools_with_harness(
-    ARCHIVIST_TOOL_REGISTRY.all_tools(),
-    exempt_tool_names=_EXEMPT_ARCHIVIST_TOOLS,
-)
 
 
 def get_archivist_tools(instruction: str | None = None) -> list:

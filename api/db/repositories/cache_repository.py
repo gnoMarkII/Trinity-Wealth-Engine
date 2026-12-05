@@ -84,11 +84,6 @@ def get_financial_statements_cache(
         raw_json = d.get("data_json", "{}") or "{}"
         decoded = json.loads(raw_json)
         if not isinstance(decoded, dict):
-            # Non-dict JSON -> Corrupted row
-            conn.execute(
-                "DELETE FROM financial_statements_cache WHERE market = ? AND provider_symbol = ?",
-                (market.upper(), provider_symbol.upper()),
-            )
             return None
 
         # Support Schema V6 (Do not reuse V5/V4 caches with potentially faulty FCF fields)
@@ -100,14 +95,6 @@ def get_financial_statements_cache(
         decoded["_raw_synced_at"] = d["synced_at"]
         return decoded
     except Exception:
-        # Corrupted JSON string -> Auto-heal by deleting
-        try:
-            conn.execute(
-                "DELETE FROM financial_statements_cache WHERE market = ? AND provider_symbol = ?",
-                (market.upper(), provider_symbol.upper()),
-            )
-        except Exception:
-            pass
         return None
 
 

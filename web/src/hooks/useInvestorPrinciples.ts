@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { getErrorMessage } from '../utils/errorUtils'
 import { api } from '../api/client'
 import type {
   SessionResponseDTO,
@@ -227,9 +228,9 @@ export function useInvestorPrinciples({
           }
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (isMountedRef.current && currentGen === portfolioFetchGenRef.current) {
-        setError(err?.message || 'เกิดข้อผิดพลาดในการโหลดข้อมูลหลักการลงทุน')
+        setError(getErrorMessage(err, 'เกิดข้อผิดพลาดในการโหลดข้อมูลหลักการลงทุน'))
       }
     } finally {
       if (isMountedRef.current && currentGen === portfolioFetchGenRef.current) {
@@ -265,8 +266,8 @@ export function useInvestorPrinciples({
       setPreview(null)
       setApplyReceipt(null)
       setActiveMilestone('essence')
-    } catch (err: any) {
-      setError(err?.message || 'ไม่สามารถเริ่มการค้นหาแก่นแท้ได้')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'ไม่สามารถเริ่มการค้นหาแก่นแท้ได้'))
     } finally {
       setActionLoading(false)
       setActionStatusText(null)
@@ -284,8 +285,8 @@ export function useInvestorPrinciples({
       setBucketPlan(null)
       setPreview(null)
       setApplyReceipt(null)
-    } catch (err: any) {
-      setError(err?.message || 'ไม่สามารถล้างข้อมูลแกนหลักและ Buckets ได้')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'ไม่สามารถล้างข้อมูลแกนหลักและ Buckets ได้'))
     } finally {
       setActionLoading(false)
       setActionStatusText(null)
@@ -331,8 +332,8 @@ export function useInvestorPrinciples({
           const finalizedSess = await api.getEssenceSession(session.session_id)
           setSession(finalizedSess)
         }
-      } catch (err: any) {
-        setError(err?.message || 'เกิดข้อผิดพลาดในการบันทึกคำตอบหรือสร้างคำถามถัดไป')
+      } catch (err: unknown) {
+        setError(getErrorMessage(err, 'เกิดข้อผิดพลาดในการบันทึกคำตอบหรือสร้างคำถามถัดไป'))
       } finally {
         setActionLoading(false)
         setActionStatusText(null)
@@ -352,8 +353,8 @@ export function useInvestorPrinciples({
         expected_revision: session.revision,
       })
       setSession(nextSess)
-    } catch (err: any) {
-      setError(err?.message || 'เกิดข้อผิดพลาดในการสร้างคำถามถัดไป')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'เกิดข้อผิดพลาดในการสร้างคำถามถัดไป'))
     } finally {
       setActionLoading(false)
       setActionStatusText(null)
@@ -372,8 +373,8 @@ export function useInvestorPrinciples({
       setSummary(sumRes)
       const finalizedSess = await api.getEssenceSession(session.session_id)
       setSession(finalizedSess)
-    } catch (err: any) {
-      setError(err?.message || 'เกิดข้อผิดพลาดในการสังเคราะห์แก่นแท้')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'เกิดข้อผิดพลาดในการสังเคราะห์แก่นแท้'))
     } finally {
       setActionLoading(false)
       setActionStatusText(null)
@@ -391,8 +392,8 @@ export function useInvestorPrinciples({
           expected_revision: summary.revision,
         })
         setSummary(updatedSummary)
-      } catch (err: any) {
-        setError(err?.message || 'ไม่สามารถบันทึกการประเมินข้อสรุปได้')
+      } catch (err: unknown) {
+        setError(getErrorMessage(err, 'ไม่สามารถบันทึกการประเมินข้อสรุปได้'))
       } finally {
         setActionLoading(false)
       }
@@ -411,8 +412,8 @@ export function useInvestorPrinciples({
           expected_revision: summary.revision,
         })
         setSummary(updatedSummary)
-      } catch (err: any) {
-        setError(err?.message || 'ไม่สามารถแก้ไขข้อความได้')
+      } catch (err: unknown) {
+        setError(getErrorMessage(err, 'ไม่สามารถแก้ไขข้อความได้'))
       } finally {
         setActionLoading(false)
       }
@@ -431,8 +432,8 @@ export function useInvestorPrinciples({
           expected_revision: summary.revision,
         })
         setSummary(updatedSummary)
-      } catch (err: any) {
-        setError(err?.message || 'ไม่สามารถตัดข้อสรุปออกได้')
+      } catch (err: unknown) {
+        setError(getErrorMessage(err, 'ไม่สามารถตัดข้อสรุปออกได้'))
       } finally {
         setActionLoading(false)
       }
@@ -465,8 +466,8 @@ export function useInvestorPrinciples({
         if (proceedToAxis) {
           setActiveMilestone('axis')
         }
-      } catch (err: any) {
-        setError(err?.message || 'เกิดข้อผิดพลาดในการยืนยันแก่นแท้')
+      } catch (err: unknown) {
+        setError(getErrorMessage(err, 'เกิดข้อผิดพลาดในการยืนยันแก่นแท้'))
       } finally {
         setActionLoading(false)
         setActionStatusText(null)
@@ -492,8 +493,8 @@ export function useInvestorPrinciples({
         const fc = await api.updateFinancialContext(portfolioId, updates)
         setFinancialContext(fc)
         return fc
-      } catch (err: any) {
-        const msg = err?.message || 'ไม่สามารถบันทึกบริบททางการเงินได้'
+      } catch (err: unknown) {
+        const msg = getErrorMessage(err, 'ไม่สามารถบันทึกบริบททางการเงินได้')
         setError(msg)
         throw err
       } finally {
@@ -517,8 +518,8 @@ export function useInvestorPrinciples({
       const fc = await api.syncFinancialContextFromGoals(portfolioId)
       setFinancialContext(fc)
       return fc
-    } catch (err: any) {
-      const msg = err?.message || 'ไม่สามารถซิงค์ข้อมูลจากเป้าหมายได้'
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, 'ไม่สามารถซิงค์ข้อมูลจากเป้าหมายได้')
       setError(msg)
       throw err
     } finally {
@@ -540,8 +541,8 @@ export function useInvestorPrinciples({
       const draft = await api.createAxisDraft(portfolioId)
       setAxisDraft(draft)
       return draft
-    } catch (err: any) {
-      const msg = err?.message || 'ไม่สามารถสร้างร่างแกนหลักการลงทุนได้'
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, 'ไม่สามารถสร้างร่างแกนหลักการลงทุนได้')
       setError(msg)
       throw err
     } finally {
@@ -583,7 +584,7 @@ export function useInvestorPrinciples({
         })
         setAxisDraft(updated)
         return updated
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (portfolioId) {
           try {
             const latest = await api.getLatestAxisDraft(portfolioId)
@@ -592,7 +593,7 @@ export function useInvestorPrinciples({
             // ignore
           }
         }
-        const msg = err?.message || 'ไม่สามารถแก้ไขร่างแกนหลักได้'
+        const msg = getErrorMessage(err, 'ไม่สามารถแก้ไขร่างแกนหลักได้')
         setError(msg)
         throw err
       } finally {
@@ -641,7 +642,7 @@ export function useInvestorPrinciples({
           setActiveMilestone('buckets')
         }
         return refreshed as ConfirmedAxisDTO
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (portfolioId) {
           try {
             const latest = await api.getLatestAxisDraft(portfolioId)
@@ -650,7 +651,7 @@ export function useInvestorPrinciples({
             // ignore
           }
         }
-        const msg = err?.message || 'เกิดข้อผิดพลาดในการยืนยันแกนหลัก'
+        const msg = getErrorMessage(err, 'เกิดข้อผิดพลาดในการยืนยันแกนหลัก')
         setError(msg)
         throw err
       } finally {
@@ -685,8 +686,8 @@ export function useInvestorPrinciples({
         setPreview(null)
       }
       return plan
-    } catch (err: any) {
-      const msg = err?.message || 'ไม่สามารถสร้างร่าง Purpose Buckets ได้'
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, 'ไม่สามารถสร้างร่าง Purpose Buckets ได้')
       setError(msg)
       throw err
     } finally {
@@ -723,8 +724,8 @@ export function useInvestorPrinciples({
           setPreview(null)
         }
         return updated
-      } catch (err: any) {
-        const msg = err?.message || 'ไม่สามารถปรับเปลี่ยน Purpose Buckets ได้'
+      } catch (err: unknown) {
+        const msg = getErrorMessage(err, 'ไม่สามารถปรับเปลี่ยน Purpose Buckets ได้')
         setError(msg)
         throw err
       } finally {
@@ -747,8 +748,8 @@ export function useInvestorPrinciples({
       const prev = await api.previewBucketPlan(bucketPlan.draft_id)
       setPreview(prev)
       return prev
-    } catch (err: any) {
-      const msg = err?.message || 'ไม่สามารถดูตัวอย่างการจัดสัดส่วนได้'
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, 'ไม่สามารถดูตัวอย่างการจัดสัดส่วนได้')
       setError(msg)
       throw err
     } finally {
@@ -784,8 +785,8 @@ export function useInvestorPrinciples({
         setApplyReceipt(receipt)
         onPortfolioChangeNeeded?.()
         return receipt
-      } catch (err: any) {
-        const msg = err?.message || 'เกิดข้อผิดพลาดในการนำ Buckets ไปใช้กับพอร์ต'
+      } catch (err: unknown) {
+        const msg = getErrorMessage(err, 'เกิดข้อผิดพลาดในการนำ Buckets ไปใช้กับพอร์ต')
         setError(msg)
         throw err
       } finally {

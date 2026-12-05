@@ -87,6 +87,19 @@ class DimeWarningItemDTO(BaseModel):
     can_preview: bool = False
 
 
+class DimePdfRequestDTO(BaseModel):
+    message_id: str
+    attachment_id: str
+    password: Optional[str] = None
+    decrypt: bool = True
+
+
+class DimePdfTextRequestDTO(BaseModel):
+    message_id: str
+    attachment_id: str
+    password: Optional[str] = None
+
+
 class DimePdfTextPageDTO(BaseModel):
     page_number: int
     text: str

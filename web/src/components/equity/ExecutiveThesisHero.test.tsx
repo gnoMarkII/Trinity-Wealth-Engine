@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
-import ExecutiveThesisHero, { getStanceBadgeStyle } from './ExecutiveThesisHero'
+import ExecutiveThesisHero from './ExecutiveThesisHero'
+import { getStanceBadgeStyle } from './executiveThesisHelpers'
 
 describe('ExecutiveThesisHero', () => {
   const mockScorecard = {

@@ -237,10 +237,13 @@ def main() -> int:
     print("🏛️  TRINITY WEALTH ENGINE — INSTITUTIONAL READINESS AUDIT (APPENDIX J)")
     print("=" * 80)
 
+    from tools.storage.json_state_store_adapter import LocalReadinessFilesystemAdapter
+
     service = InstitutionalReadinessAuditService(
         repo_root=_PROJECT_ROOT,
         db_integrity_checker=_check_sqlite_db_integrity,
         packet_rebuild_checker=_check_packet_rebuild,
+        filesystem=LocalReadinessFilesystemAdapter(),
     )
     report = service.run_readiness_audit(
         signatory="PORTFOLIO_MANAGER_HERMES",

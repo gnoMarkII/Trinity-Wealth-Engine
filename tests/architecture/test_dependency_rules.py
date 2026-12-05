@@ -20,21 +20,81 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def _get_imports(file_path: Path) -> list[tuple[int, str]]:
-    """Parse python file and extract all imported module names with line numbers."""
+    """Parse python file and extract all imported module names (resolving relative imports) with line numbers."""
     with open(file_path, "r", encoding="utf-8-sig") as f:
         content = f.read()
 
     tree = ast.parse(content, filename=str(file_path))
-    imports = []
+    rel_no_ext = file_path.resolve().relative_to(PROJECT_ROOT).with_suffix("")
+    pkg_parts = list(rel_no_ext.parts[:-1])
+    imports: list[tuple[int, str]] = []
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imports.append((node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
-            if node.module:
+            if node.level and node.level > 0:
+                trim = max(0, len(pkg_parts) - (node.level - 1))
+                base = pkg_parts[:trim]
+                if node.module:
+                    mod_path = ".".join(base + node.module.split("."))
+                    imports.append((node.lineno, mod_path))
+                    for alias in node.names:
+                        if alias.name != "*":
+                            imports.append((node.lineno, f"{mod_path}.{alias.name}"))
+                else:
+                    for alias in node.names:
+                        if alias.name != "*":
+                            imports.append((node.lineno, ".".join(base + [alias.name])))
+            elif node.module:
                 imports.append((node.lineno, node.module))
+                for alias in node.names:
+                    if alias.name != "*":
+                        imports.append((node.lineno, f"{node.module}.{alias.name}"))
     return imports
+
+
+def _is_injected_port_or_in_memory_receiver(expr: ast.AST) -> bool:
+    """Return True if attribute receiver is an injected port (self._*) or stdlib wave module."""
+    if isinstance(expr, ast.Name) and expr.id == "wave":
+        return True
+    if (
+        isinstance(expr, ast.Attribute)
+        and isinstance(expr.value, ast.Name)
+        and expr.value.id == "self"
+        and expr.attr.startswith("_")
+    ):
+        return True
+    return False
+
+
+def _find_direct_filesystem_io(file_path: Path) -> list[tuple[int, str]]:
+    """Detect direct filesystem I/O calls (excluding calls through injected self._* ports)."""
+    forbidden_builtins = {"open"}
+    forbidden_path_methods = {"open", "read_text", "write_text", "write_bytes", "mkdir", "unlink"}
+    forbidden_os_methods = {"remove", "unlink", "makedirs", "mkdir", "replace"}
+
+    with open(file_path, "r", encoding="utf-8-sig") as f:
+        tree = ast.parse(f.read(), filename=str(file_path))
+
+    hits: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in forbidden_builtins:
+            hits.append((node.lineno, f"{func.id}()"))
+        elif isinstance(func, ast.Attribute):
+            if (
+                isinstance(func.value, ast.Name)
+                and func.value.id == "os"
+                and func.attr in forbidden_os_methods
+            ):
+                hits.append((node.lineno, f"os.{func.attr}()"))
+            elif func.attr in forbidden_path_methods and not _is_injected_port_or_in_memory_receiver(func.value):
+                hits.append((node.lineno, f".{func.attr}()"))
+    return hits
 
 
 def _find_sys_modules_lookups(file_path: Path) -> list[tuple[int, str]]:
@@ -66,8 +126,8 @@ def _find_sys_modules_lookups(file_path: Path) -> list[tuple[int, str]]:
 
 
 def test_domain_layer_isolation():
-    """Domain layers must not import infrastructure, frameworks, adapters, or api."""
-    domain_dirs = [
+    """Domain layers must not import infrastructure, frameworks, adapters, HTTP/LLM SDKs, or perform disk I/O."""
+    pure_core_dirs = [
         PROJECT_ROOT / "core" / "investor_essence",
         PROJECT_ROOT / "core" / "portfolio",
         PROJECT_ROOT / "core" / "portfolio_advisory",
@@ -78,10 +138,18 @@ def test_domain_layer_isolation():
         PROJECT_ROOT / "core" / "sandbox",
         PROJECT_ROOT / "core" / "news_digest",
         PROJECT_ROOT / "core" / "roundtable",
+        PROJECT_ROOT / "core" / "governance",
+        PROJECT_ROOT / "core" / "macro",
+        PROJECT_ROOT / "core" / "resilience",
+        PROJECT_ROOT / "core" / "thesis",
+    ]
+    domain_dirs = [
+        *pure_core_dirs,
         PROJECT_ROOT / "tools" / "portfolio" / "domain",
         PROJECT_ROOT / "tools" / "market" / "financials" / "domain",
         PROJECT_ROOT / "tools" / "market" / "ohlcv" / "domain",
         PROJECT_ROOT / "tools" / "market" / "terminal_v2" / "domain",
+        PROJECT_ROOT / "tools" / "macro" / "sector_rotation" / "domain",
     ]
 
     forbidden_patterns = [
@@ -89,17 +157,31 @@ def test_domain_layer_isolation():
         "sqlite3",
         "yfinance",
         "langchain",
+        "langchain_core",
+        "langgraph",
+        "langsmith",
+        "requests",
+        "httpx",
+        "aiohttp",
+        "urllib.request",
+        "google.genai",
+        "openai",
+        "anthropic",
+        "curl_cffi",
+        "sentence_transformers",
         "api",
         "tools.portfolio.adapters",
         "tools.market.financials.adapters",
         "tools.market.ohlcv.adapters",
         "tools.market.terminal_v2.adapters",
-            ]
+    ]
 
+    pure_core_set = set(pure_core_dirs)
     violations = []
     for domain_dir in domain_dirs:
         if not domain_dir.is_dir():
             continue
+        is_pure_core = domain_dir in pure_core_set
         for root, _, files in os.walk(domain_dir):
             for file in files:
                 if file.endswith(".py"):
@@ -110,15 +192,22 @@ def test_domain_layer_isolation():
                             if imported == forbidden or imported.startswith(forbidden + "."):
                                 if not is_allowed(rel_path, imported, "forbidden_domain_import"):
                                     violations.append(f"{rel_path}:{lineno} imports '{imported}' (forbidden in domain)")
+                        if is_pure_core and (imported == "pydantic" or imported.startswith("pydantic.")):
+                            if not is_allowed(rel_path, imported, "forbidden_domain_import"):
+                                violations.append(f"{rel_path}:{lineno} imports '{imported}' (forbidden in pure core domain)")
+                    if is_pure_core:
+                        for lineno, call_name in _find_direct_filesystem_io(file_path):
+                            violations.append(f"{rel_path}:{lineno} performs direct filesystem I/O '{call_name}'")
 
     assert not violations, "Domain layer violations found:\n" + "\n".join(violations)
 
 
 def test_portfolio_services_do_not_import_adapters():
-    """Application services must not import concrete adapters directly."""
+    """Application services must not import concrete adapters, HTTP/LLM SDKs, or legacy modules."""
     services_dir = PROJECT_ROOT / "tools" / "portfolio" / "services"
     assert services_dir.is_dir(), "Missing portfolio services directory"
 
+    forbidden_sdks = ("requests", "httpx", "aiohttp", "urllib.request", "google.genai", "openai", "anthropic")
     violations = []
     for root, _, files in os.walk(services_dir):
         for file in files:
@@ -132,8 +221,31 @@ def test_portfolio_services_do_not_import_adapters():
                     if imported == "tools.portfolio.journal" or imported.startswith("tools.portfolio.journal."):
                         if not is_allowed(rel_path, imported, "forbidden_service_import"):
                             violations.append(f"{rel_path}:{lineno} imports legacy module '{imported}'")
+                    for sdk in forbidden_sdks:
+                        if imported == sdk or imported.startswith(sdk + "."):
+                            if not is_allowed(rel_path, imported, "forbidden_service_import"):
+                                violations.append(f"{rel_path}:{lineno} imports HTTP/LLM SDK '{imported}'")
 
-    assert not violations, "Portfolio services importing concrete adapters:\n" + "\n".join(violations)
+    assert not violations, "Portfolio services importing concrete adapters or SDKs:\n" + "\n".join(violations)
+
+
+def test_application_and_portfolio_services_do_not_perform_direct_filesystem_io():
+    """Application services and portfolio services must delegate disk I/O to injected ports/adapters."""
+    check_dirs = [
+        PROJECT_ROOT / "application",
+        PROJECT_ROOT / "tools" / "portfolio" / "services",
+    ]
+    violations = []
+    for base_dir in check_dirs:
+        if not base_dir.is_dir():
+            continue
+        for file_path in sorted(base_dir.rglob("*.py")):
+            if "__pycache__" in file_path.parts:
+                continue
+            rel_path = file_path.relative_to(PROJECT_ROOT).as_posix()
+            for lineno, call_name in _find_direct_filesystem_io(file_path):
+                violations.append(f"{rel_path}:{lineno} calls direct filesystem I/O '{call_name}'")
+    assert not violations, "Application / portfolio services performing direct filesystem I/O:\n" + "\n".join(violations)
 
 
 def test_application_and_router_layers_do_not_import_infrastructure():
@@ -158,12 +270,25 @@ def test_application_and_router_layers_do_not_import_infrastructure():
         "sqlite3",
         "yfinance",
         "fastapi",
-        ".adapters",
+        "requests",
+        "httpx",
+        "aiohttp",
+        "urllib.request",
+        "google.genai",
+        "openai",
+        "anthropic",
         "tools.portfolio.adapters",
         "tools.market.adapters",
         "tools.macro.adapters",
-                "tools.content.notebooklm.adapter",
+        "tools.investor_essence.adapters",
+        "tools.content.notebooklm.adapter",
     )
+
+    def _is_forbidden_app_import(imported: str) -> bool:
+        if ".adapters." in imported or imported.endswith(".adapters"):
+            return True
+        return any(imported == pattern or imported.startswith(pattern + ".") for pattern in application_forbidden)
+
     violations = []
     for base_dir in application_dirs:
         if not base_dir.is_dir():
@@ -175,7 +300,7 @@ def test_application_and_router_layers_do_not_import_infrastructure():
                 path = Path(root) / file
                 rel = path.relative_to(PROJECT_ROOT).as_posix()
                 for lineno, imported in _get_imports(path):
-                    if any(imported == pattern or imported.startswith(pattern + ".") for pattern in application_forbidden):
+                    if _is_forbidden_app_import(imported):
                         if not is_allowed(rel, imported, "infrastructure_import"):
                             violations.append(f"{rel}:{lineno} imports '{imported}'")
     for path in application_files:
@@ -183,7 +308,7 @@ def test_application_and_router_layers_do_not_import_infrastructure():
             continue
         rel = path.relative_to(PROJECT_ROOT).as_posix()
         for lineno, imported in _get_imports(path):
-            if any(imported == pattern or imported.startswith(pattern + ".") for pattern in application_forbidden):
+            if _is_forbidden_app_import(imported):
                 if not is_allowed(rel, imported, "infrastructure_import"):
                     violations.append(f"{rel}:{lineno} imports '{imported}'")
     assert not violations, "Application layer infrastructure imports found:\n" + "\n".join(violations)
@@ -238,16 +363,19 @@ def test_routers_are_http_only_and_do_not_perform_filesystem_io():
 
 def test_background_workers_use_compatibility_adapter_not_state_db_directly():
     """Worker entry points must depend on an outbound adapter boundary."""
-    worker_files = (
+    worker_files = [
         PROJECT_ROOT / "api" / "jobs.py",
         PROJECT_ROOT / "api" / "notebooklm_worker.py",
         PROJECT_ROOT / "api" / "news_funnel_cards.py",
-    )
+    ]
+    workers_dir = PROJECT_ROOT / "api" / "workers"
+    if workers_dir.is_dir():
+        worker_files.extend(sorted(workers_dir.glob("*.py")))
     violations = []
     for path in worker_files:
         rel = path.relative_to(PROJECT_ROOT).as_posix()
         for lineno, imported in _get_imports(path):
-            if imported == "api.state_db" or imported == "api":
+            if imported == "api.state_db" or imported.startswith("api.state_db."):
                 violations.append(f"{rel}:{lineno} imports '{imported}' directly")
     assert not violations, "Background workers importing state_db directly:\n" + "\n".join(violations)
 
@@ -369,12 +497,14 @@ def test_lower_layers_do_not_import_api():
 
 
 def test_dao_no_commit_or_rollback():
-    """Raw DAO files in api/db/repositories must not call .commit() or .rollback() directly."""
+    """Raw DAO files in api/db/repositories must not call .commit(), .rollback(), or SQL COMMIT/ROLLBACK."""
     repo_dir = PROJECT_ROOT / "api" / "db" / "repositories"
     assert repo_dir.is_dir(), "Missing repositories directory"
 
     violations = []
-    for file_path in repo_dir.glob("*.py"):
+    for file_path in sorted(repo_dir.rglob("*.py")):
+        if "__pycache__" in file_path.parts:
+            continue
         rel_path = file_path.relative_to(PROJECT_ROOT).as_posix()
         with open(file_path, "r", encoding="utf-8-sig") as f:
             content = f.read()
@@ -383,21 +513,40 @@ def test_dao_no_commit_or_rollback():
             if isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Attribute) and node.func.attr in ("commit", "rollback"):
                     violations.append(f"{rel_path}:{node.lineno} calls forbidden method '{node.func.attr}()' on connection")
+                elif isinstance(node.func, ast.Attribute) and node.func.attr == "executescript":
+                    sql_arg = node.args[0] if node.args else None
+                    if isinstance(sql_arg, ast.Constant) and isinstance(sql_arg.value, str):
+                        upper_sql = sql_arg.value.upper()
+                        if "COMMIT" in upper_sql or "ROLLBACK" in upper_sql:
+                            violations.append(f"{rel_path}:{node.lineno} executescript() contains COMMIT/ROLLBACK")
 
     assert not violations, "Raw DAOs calling transaction methods directly:\n" + "\n".join(violations)
 
 
 def test_raw_daos_do_not_construct_connections():
-    """Raw SQL repositories must receive a connection from their caller."""
+    """Raw SQL repositories must receive a connection from their caller (never call sqlite3.connect or api.db.connection)."""
     repo_dir = PROJECT_ROOT / "api" / "db" / "repositories"
     violations = []
-    for file_path in repo_dir.glob("*.py"):
+    for file_path in sorted(repo_dir.rglob("*.py")):
+        if "__pycache__" in file_path.parts:
+            continue
         rel_path = file_path.relative_to(PROJECT_ROOT).as_posix()
         for lineno, imported in _get_imports(file_path):
             if imported == "api.db.connection" or imported.startswith("api.db.connection."):
                 violations.append(f"{rel_path}:{lineno} imports connection factory '{imported}'")
+        with open(file_path, "r", encoding="utf-8-sig") as f:
+            tree = ast.parse(f.read(), filename=str(file_path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "sqlite3"
+                and node.func.attr == "connect"
+            ):
+                violations.append(f"{rel_path}:{node.lineno} constructs raw sqlite3.connect() directly")
 
-    assert not violations, "Raw DAOs importing the connection factory:\n" + "\n".join(violations)
+    assert not violations, "Raw DAOs importing or constructing connections:\n" + "\n".join(violations)
 
 
 def test_db_uow_exposes_typed_workflow_boundary_without_dynamic_dao_proxy():
@@ -454,7 +603,8 @@ def test_no_unallowed_sys_modules_in_production():
 
 
 def test_allowlist_entries_are_valid():
-    """All allowlist entries must point to existing files with owners, removal phases, and conditions."""
+    """All allowlist entries must point to existing, actively matched violations (zero stale entries)."""
+    stale = []
     for entry in ARCHITECTURE_ALLOWLIST:
         file_path = PROJECT_ROOT / entry.source_file
         assert file_path.is_file(), f"Allowlist entry file does not exist: {entry.source_file}"
@@ -462,6 +612,10 @@ def test_allowlist_entries_are_valid():
         assert entry.reason, f"Allowlist entry missing reason: {entry.source_file}"
         assert entry.removal_phase.startswith("Phase "), f"Invalid removal phase: {entry.removal_phase}"
         assert entry.removal_condition, f"Allowlist entry missing removal condition: {entry.source_file}"
+        imports = [imp for _, imp in _get_imports(file_path)]
+        if not any(imp == entry.imported_module or imp.startswith(entry.imported_module + ".") for imp in imports):
+            stale.append(f"{entry.source_file} -> {entry.imported_module} ({entry.violation_type})")
+    assert not stale, "Stale/unused allowlist entries must be removed:\n" + "\n".join(stale)
 
 
 def test_core_and_application_modules_are_imported_by_production_code():

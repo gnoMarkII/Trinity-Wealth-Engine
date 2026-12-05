@@ -17,10 +17,13 @@ from core.logger import setup_logging
 
 setup_logging()
 
-from api import auth, jobs, notebooklm_worker, routes_debug, routes_kanban
+from api import auth, jobs, notebooklm_worker
 from api.db import get_connection, init_schema
 from api.routers.agents_router import router as agents_router
+from api.routers.debug_router import router as debug_router
+from api.routers.kanban_router import router as kanban_router
 from api.routers.notebooklm_router import router as notebooklm_router
+import tools.telemetry.failure_ledger  # noqa: F401 — wire validator telemetry probe recorder
 from api.routers.health_router import router as health_router
 from api.routers.portfolio import router as portfolio_router
 from api.routers.pvd_sync import router as pvd_sync_router
@@ -87,19 +90,21 @@ async def lifespan(app: FastAPI):
     # but no background task or scheduler is started when explicitly disabled
     # (notably in tests and one-shot CLI deployments).
     if job_workers_enabled:
-        if schedulers_enabled:
+        if workers_enabled or schedulers_enabled:
             app.state.job_queue.reenqueue_pending()
         app.state.job_queue.start()
-        if schedulers_enabled:
+        if workers_enabled or schedulers_enabled:
             app.state.notebooklm_job_queue.reenqueue_pending()
         app.state.notebooklm_job_queue.start()
 
     from api.workers.earnings_call_outbox_worker import EarningsCallOutboxWorker
     from api.workers.investor_workflow_worker import InvestorWorkflowWorker
+    from api.workers.notification_outbox_worker import NotificationOutboxWorker
     from api.workers.portfolio_snapshot_worker import PortfolioDailySnapshotWorker
     app.state.earnings_call_outbox_worker = None
     app.state.portfolio_snapshot_worker = None
     app.state.investor_workflow_worker = None
+    app.state.notification_outbox_worker = None
     if workers_enabled:
         from api.dependencies import (
             get_bucket_planning_service,
@@ -130,7 +135,12 @@ async def lifespan(app: FastAPI):
         )
         app.state.investor_workflow_worker.start()
 
+        app.state.notification_outbox_worker = NotificationOutboxWorker()
+        app.state.notification_outbox_worker.start()
+
     yield
+    if app.state.notification_outbox_worker is not None:
+        await app.state.notification_outbox_worker.stop()
     if app.state.investor_workflow_worker is not None:
         await app.state.investor_workflow_worker.stop()
     if app.state.portfolio_snapshot_worker is not None:
@@ -151,10 +161,15 @@ async def security_and_cache_headers(request, call_next):
     # (โหลด script จาก s3.tradingview.com) กับ YouTube embed ซึ่งต้อง allowlist ละเอียด
     # และพังเงียบง่ายถ้าตั้งพลาด (ดู docs ของ widget ก่อนถ้าจะเพิ่มภายหลัง)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    if (
+    if request.url.path.startswith("/api/portfolio/scb/emails"):
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers["Content-Security-Policy"] = (
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; "
+            "frame-ancestors 'self' http://localhost:5173 http://localhost:8000 http://127.0.0.1:5173 http://127.0.0.1:8000"
+        )
+    elif (
         request.url.path.startswith("/api/portfolio/dime/pdf")
         or request.url.path.startswith("/api/portfolio/wealthx/pdf")
-        or request.url.path.startswith("/api/portfolio/scb/emails")
     ):
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault(
@@ -177,8 +192,8 @@ app.include_router(wealthx_sync_router)
 app.include_router(scb_sync_router)
 app.include_router(arr_gold_sync_router)
 app.include_router(agents_router)
-app.include_router(routes_kanban.router)
-app.include_router(routes_debug.router)
+app.include_router(kanban_router)
+app.include_router(debug_router)
 app.include_router(notebooklm_router)
 app.include_router(equity_router)
 app.include_router(ohlcv_router)

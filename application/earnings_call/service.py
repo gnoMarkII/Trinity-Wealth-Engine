@@ -122,70 +122,78 @@ class EarningsCallApplicationService:
 
         # 2. Generate Highlights via LLM if not yet done
         highlights = run.highlights
-        if not highlights:
-            self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
-            highlights = self._llm.summarize(ticker=ticker, period=period, transcript=transcript)
-            if not highlights or not highlights.strip():
-                raise EarningsCallProcessingError("LLM returned empty highlights")
-            self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
-            try:
-                run = self._workflow.save_summary(run.run_id, execution_token, highlights)
-            except EarningsCallLeaseExpiredError as exc:
-                raise EarningsCallRunInProgressError(run.run_id) from exc
+        try:
+            if not highlights:
+                self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
+                highlights = self._llm.summarize(ticker=ticker, period=period, transcript=transcript)
+                if not highlights or not highlights.strip():
+                    raise EarningsCallProcessingError("LLM returned empty highlights")
+                self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
+                try:
+                    run = self._workflow.save_summary(run.run_id, execution_token, highlights)
+                except EarningsCallLeaseExpiredError as exc:
+                    raise EarningsCallRunInProgressError(run.run_id) from exc
 
-        # 3. Write note to Obsidian and enqueue Outbox event
-        vault_path = run.vault_path
-        if not vault_path:
-            self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
-            # Keep the historical string-path writer contract at the boundary,
-            # while allowing the V2 adapter to expose the immutable revision
-            # reference created by ArtifactWriter.
-            vault_write = self._writer.write_note(
-                ticker=ticker,
-                period=period,
-                transcript=transcript,
-                highlights=highlights,
-            )
-            write_result = (
-                vault_write
-                if isinstance(vault_write, EarningsCallWriteResultDTO)
-                else getattr(self._writer, "last_write_result", None)
-            )
-            if isinstance(write_result, EarningsCallWriteResultDTO):
-                vault_path = write_result.vault_path
-                revision_ref = (
-                    f"{write_result.note_id}:{write_result.revision_id}"
-                    if write_result.note_id and write_result.revision_id
-                    else None
+            # 3. Write note to Obsidian and enqueue Outbox event
+            vault_path = run.vault_path
+            if not vault_path:
+                self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
+                # Keep the historical string-path writer contract at the boundary,
+                # while allowing the V2 adapter to expose the immutable revision
+                # reference created by ArtifactWriter.
+                vault_write = self._writer.write_note(
+                    ticker=ticker,
+                    period=period,
+                    transcript=transcript,
+                    highlights=highlights,
                 )
-                content_sha256 = write_result.content_sha256
+                write_result = (
+                    vault_write
+                    if isinstance(vault_write, EarningsCallWriteResultDTO)
+                    else getattr(self._writer, "last_write_result", None)
+                )
+                if isinstance(write_result, EarningsCallWriteResultDTO):
+                    vault_path = write_result.vault_path
+                    revision_ref = (
+                        f"{write_result.note_id}:{write_result.revision_id}"
+                        if write_result.note_id and write_result.revision_id
+                        else None
+                    )
+                    content_sha256 = write_result.content_sha256
+                else:
+                    vault_path = str(vault_write)
+                    revision_ref = None
+                    content_sha256 = None
+                # The filesystem call is outside SQLite; renew immediately before
+                # recording its result so a slow write cannot cross the execution
+                # lease boundary and then mutate state with a stale token.
+                self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
+                try:
+                    record_kwargs = {
+                        "run_id": run.run_id,
+                        "execution_token": execution_token,
+                        "vault_path": vault_path,
+                        "outbox_lease_seconds": 60,
+                    }
+                    if revision_ref is not None:
+                        record_kwargs["revision_ref"] = revision_ref
+                    if content_sha256 is not None:
+                        record_kwargs["content_sha256"] = content_sha256
+                    run, event, outbox_lease = self._workflow.record_note_and_enqueue(**record_kwargs)
+                except EarningsCallLeaseExpiredError as exc:
+                    raise EarningsCallRunInProgressError(run.run_id) from exc
             else:
-                vault_path = str(vault_write)
-                revision_ref = None
-                content_sha256 = None
-            # The filesystem call is outside SQLite; renew immediately before
-            # recording its result so a slow write cannot cross the execution
-            # lease boundary and then mutate state with a stale token.
-            self._renew_or_raise(run.run_id, execution_token, extension_seconds=90)
+                # Note already written in previous attempt, grab pending outbox event if available
+                events = self._workflow.list_pending_outbox(limit=10)
+                event = next((e for e in events if e.run_id == run.run_id), None)
+                outbox_lease = self._workflow.lease_outbox_event(event.event_id, lease_seconds=60) if event else None
+        except Exception:
+            # Release execution lease immediately on failure so retries are not blocked for 90s
             try:
-                record_kwargs = {
-                    "run_id": run.run_id,
-                    "execution_token": execution_token,
-                    "vault_path": vault_path,
-                    "outbox_lease_seconds": 60,
-                }
-                if revision_ref is not None:
-                    record_kwargs["revision_ref"] = revision_ref
-                if content_sha256 is not None:
-                    record_kwargs["content_sha256"] = content_sha256
-                run, event, outbox_lease = self._workflow.record_note_and_enqueue(**record_kwargs)
-            except EarningsCallLeaseExpiredError as exc:
-                raise EarningsCallRunInProgressError(run.run_id) from exc
-        else:
-            # Note already written in previous attempt, grab pending outbox event if available
-            events = self._workflow.list_pending_outbox(limit=10)
-            event = next((e for e in events if e.run_id == run.run_id), None)
-            outbox_lease = self._workflow.lease_outbox_event(event.event_id, lease_seconds=60) if event else None
+                self._workflow.renew_execution_lease(run.run_id, execution_token, lease_seconds=0)
+            except Exception:
+                pass
+            raise
 
         # 4. Immediate initial delivery via Outbox Lease
         if event and outbox_lease:

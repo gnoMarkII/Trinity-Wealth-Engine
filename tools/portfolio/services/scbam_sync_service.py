@@ -5,19 +5,13 @@ HTML parsing, historical NAV resolution via FinnomenaFundAdapter,
 conflict detection, staging, and atomic ledger commit with CASH_THB deduction.
 """
 from contextlib import contextmanager
-import csv
 from datetime import datetime
 from decimal import Decimal
 import json
 import logging
-import os
-from pathlib import Path
-import re
 from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 import uuid
 
-from tools.portfolio.adapters.markdown.paths import get_vault_path, get_trades_log_filepath
-from tools.portfolio.adapters.scb.scbam_parser_adapter import parse_scbam_fundclick_html, SCBAMRawOrder
 from tools.portfolio.domain.calculations import extract_active_ledger_identities
 from tools.portfolio.domain.models import (
     PortfolioState,
@@ -29,9 +23,12 @@ from tools.portfolio.domain.models import (
     UNITS_QUANTUM,
 )
 from tools.portfolio.ports.trade_ingestion_port import (
+    InMemorySyncHistoryStore,
+    ScbamHtmlParserPort,
+    SyncHistoryStorePort,
+    TradeDocumentMetadata,
     TradeEmailSourcePort,
     TradeStagingPort,
-    TradeDocumentMetadata,
 )
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort
 from .batch_trade_import_service import BatchTradeImportService
@@ -39,55 +36,10 @@ from .batch_trade_import_service import BatchTradeImportService
 log = logging.getLogger(__name__)
 
 
-def _sanitize_email_for_filename(email: str) -> str:
-    cleaned = (email or "default").strip().lower()
-    return re.sub(r"[^a-zA-Z0-9_.-]", "_", cleaned)
-
-
-def _get_sync_history_file(portfolio_id: str, account_email: str) -> Path:
-    sync_dir = get_vault_path() / ".sync_history"
-    from tools.archivist.maintenance_guard import assert_write_allowed
-    assert_write_allowed(sync_dir)
-    sync_dir.mkdir(parents=True, exist_ok=True)
-    sanitized = _sanitize_email_for_filename(account_email)
-    return sync_dir / f"scbam_{sanitized}_{portfolio_id}.json"
-
-
-def _load_sync_history(portfolio_id: str, account_email: str) -> Dict[str, Any]:
-    history_file = _get_sync_history_file(portfolio_id, account_email)
-    if not history_file.exists():
-        return {
-            "account_email": account_email,
-            "portfolio_id": portfolio_id,
-            "synced_emails": {},
-        }
-    try:
-        with history_file.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-            if not isinstance(data, dict):
-                return {"account_email": account_email, "portfolio_id": portfolio_id, "synced_emails": {}}
-            data.setdefault("synced_emails", {})
-            return data
-    except Exception as e:
-        log.warning("Could not read SCBAM sync history file %s: %s", history_file, e)
-        return {"account_email": account_email, "portfolio_id": portfolio_id, "synced_emails": {}}
-
-
-def _save_sync_history(portfolio_id: str, account_email: str, history: Dict[str, Any]) -> None:
-    history_file = _get_sync_history_file(portfolio_id, account_email)
-    temp_file = history_file.with_suffix(".tmp")
-    try:
-        with temp_file.open("w", encoding="utf-8") as f:
-            json.dump(history, f, ensure_ascii=False, indent=2)
-        temp_file.replace(history_file)
-    except Exception as e:
-        log.error("Failed to write SCBAM sync history to %s: %s", history_file, e)
-        if temp_file.exists():
-            temp_file.unlink(missing_ok=True)
-
-
 def _load_existing_ledger_identities(
-    portfolio_id: str, repo: Optional[Any] = None
+    portfolio_id: str,
+    repo: Optional[Any] = None,
+    history_store: Optional[SyncHistoryStorePort] = None,
 ) -> Dict[Tuple[str, str], Dict[str, str]]:
     """Load active, non-voided transactions keyed by (Confirmation_No, Order_ID)."""
     if repo is not None:
@@ -98,15 +50,12 @@ def _load_existing_ledger_identities(
         except Exception as e:
             log.warning("Could not load identities from repository unit of work for %s: %s", portfolio_id, e)
 
-    fpath = get_trades_log_filepath(portfolio_id)
-    if not fpath.exists():
-        return {}
-    try:
-        with fpath.open("r", encoding="utf-8", newline="") as f:
-            rows = list(csv.DictReader(f))
+    if history_store is not None:
+        try:
+            rows = history_store.read_trade_log_rows(portfolio_id)
             return extract_active_ledger_identities(rows)
-    except Exception as e:
-        log.warning("Could not load existing trade log identities for %s: %s", portfolio_id, e)
+        except Exception as e:
+            log.warning("Could not load existing trade log identities for %s: %s", portfolio_id, e)
     return {}
 
 
@@ -119,17 +68,22 @@ class SCBAMSyncService:
         price_port: ThaiFundPricePort,
         staging: TradeStagingPort,
         batch_importer: BatchTradeImportService,
+        scbam_parser: Optional[ScbamHtmlParserPort] = None,
+        history_store: Optional[SyncHistoryStorePort] = None,
     ):
         self.email_source = email_source
         self.price_port = price_port
         self.staging = staging
         self.batch_importer = batch_importer
+        self.scbam_parser = scbam_parser
+        self.history_store = history_store or InMemorySyncHistoryStore()
 
     def stream_scbam_sync(
         self,
         portfolio_id: str = "default",
         since_date: Optional[str] = None,
         limit: Optional[int] = None,
+        session_id: Optional[str] = None,
     ) -> Generator[str, None, None]:
         """Stream SCBAM Fund Click sync progress and parsed orders via SSE."""
         scan_session_id = f"scan_{int(datetime.now().timestamp())}_{uuid.uuid4().hex[:8]}"
@@ -161,7 +115,9 @@ class SCBAMSyncService:
         yield f"event: status\ndata: {json.dumps({'message': f'พบอีเมลคำสั่งซื้อ SCBAM ทั้งหมด {total_emails} ฉบับ กำลังประมวลผล...'})}\n\n"
 
         repo = getattr(self.batch_importer, "repo", None)
-        existing_identities = _load_existing_ledger_identities(portfolio_id, repo=repo)
+        existing_identities = _load_existing_ledger_identities(
+            portfolio_id, repo=repo, history_store=self.history_store
+        )
 
         staged_items: List[TradeImportItem] = []
         accumulated_warnings: List[Dict[str, Any]] = []
@@ -222,7 +178,9 @@ class SCBAMSyncService:
                 yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
                 continue
 
-            raw_order = parse_scbam_fundclick_html(html_body)
+            if self.scbam_parser is None:
+                raise RuntimeError("ScbamHtmlParserPort is not configured on SCBAMSyncService")
+            raw_order = self.scbam_parser.parse_html(html_body)
             if not raw_order:
                 w_payload = {
                     "subject": meta.subject,
@@ -236,15 +194,52 @@ class SCBAMSyncService:
                 yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
                 continue
 
-            # Only quarantine advance orders (ADV-) whose effective date is in the future (not yet executed)
-            today_iso = datetime.now().strftime("%Y-%m-%d")
-            if raw_order.transaction_no.startswith("ADV-") and raw_order.effective_date > today_iso:
+            # Quarantine cancelled/failed or switch orders so they are never imported as BUY
+            if raw_order.action == "CANCEL":
                 w_payload = {
                     "subject": meta.subject,
                     "message_id": meta.message_id,
                     "filename": "SCBAM Confirmation Email",
                     "received_at": meta.received_at,
-                    "reason": f"รายการคำสั่งล่วงหน้า (Advance Order: {raw_order.transaction_no}) ยังไม่ถึงวันที่มีผล ({raw_order.effective_date}) ระบบจะนำเข้าเมื่อถึงวันที่มีผลและทราบราคา NAV",
+                    "reason": (
+                        f"รายการถูกยกเลิกหรือไม่สำเร็จ ({raw_order.transaction_no}) "
+                        "ระบบข้ามการนำเข้าโดยอัตโนมัติ"
+                    ),
+                    "can_preview": True,
+                }
+                accumulated_warnings.append(w_payload)
+                yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
+                continue
+
+            if raw_order.action == "SWITCH" or raw_order.action not in ("BUY", "SELL"):
+                w_payload = {
+                    "subject": meta.subject,
+                    "message_id": meta.message_id,
+                    "filename": "SCBAM Confirmation Email",
+                    "received_at": meta.received_at,
+                    "reason": (
+                        f"รายการสับเปลี่ยนกองทุนหรือประเภทรายการที่ไม่รองรับ ({raw_order.action}: {raw_order.transaction_no}) "
+                        "ถูกกักกันไม่นำเข้าอัตโนมัติ โปรดตรวจสอบและบันทึกจากรายงานทางการของ SCB Registrar"
+                    ),
+                    "can_preview": True,
+                }
+                accumulated_warnings.append(w_payload)
+                yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
+                continue
+
+            # Always quarantine advance orders (ADV-): SCBAM Fund Click HTML emails only confirm
+            # order receipt (not execution/ATS debit) and SCBAM does not send cancellation emails.
+            if raw_order.transaction_no.upper().startswith("ADV-"):
+                w_payload = {
+                    "subject": meta.subject,
+                    "message_id": meta.message_id,
+                    "filename": "SCBAM Confirmation Email",
+                    "received_at": meta.received_at,
+                    "reason": (
+                        f"รายการคำสั่งล่วงหน้า (Advance Order: {raw_order.transaction_no}, วันที่มีผล {raw_order.effective_date}) "
+                        "ถูกกักกัน (Quarantine) ไม่นำเข้าโดยอัตโนมัติ เนื่องจากอาจถูกยกเลิกหรือไม่มีการตัดเงินจริง "
+                        "โปรดตรวจสอบกับรายงานทางการจาก SCB Registrar"
+                    ),
                     "can_preview": True,
                 }
                 accumulated_warnings.append(w_payload)
@@ -353,7 +348,7 @@ class SCBAMSyncService:
         # Stage items for user commit review
         scan_id = ""
         if staged_items:
-            scan_id = self.staging.stage_items(staged_items)
+            scan_id = self.staging.stage_items(staged_items, session_id=session_id)
 
         complete_payload = {
             "scan_id": scan_id,
@@ -365,19 +360,36 @@ class SCBAMSyncService:
         yield f"event: complete\ndata: {json.dumps(complete_payload)}\n\n"
         yield f"event: done\ndata: {json.dumps({'scan_session_id': scan_id, 'total_emails': total_emails, 'total_orders': len(staged_items), 'new_orders': new_count, 'duplicate_orders': dup_count})}\n\n"
 
-    def scan_scbam_email(self, message_id: str, portfolio_id: str = "default") -> Tuple[str, List[TradeImportItem]]:
+    def scan_scbam_email(
+        self,
+        message_id: str,
+        portfolio_id: str = "default",
+        session_id: Optional[str] = None,
+    ) -> Tuple[str, List[TradeImportItem]]:
         """Scan a single SCBAM email by message ID, parse HTML, query NAV, and stage."""
         html_body = self.email_source.fetch_email_html_body(message_id)
         if not html_body:
             raise ValueError(f"ไม่พบเนื้อหาอีเมลสำหรับ Message ID: {message_id}")
-        raw_order = parse_scbam_fundclick_html(html_body)
+        if self.scbam_parser is None:
+            raise RuntimeError("ScbamHtmlParserPort is not configured on SCBAMSyncService")
+        raw_order = self.scbam_parser.parse_html(html_body)
         if not raw_order:
             raise ValueError("ไม่สามารถสกัดข้อมูลคำสั่งซื้อจากอีเมลนี้ได้ (รูปแบบไม่ตรงกับ SCBAM Fund Click)")
 
-        today_iso = datetime.now().strftime("%Y-%m-%d")
-        if raw_order.transaction_no.startswith("ADV-") and raw_order.effective_date > today_iso:
+        if raw_order.action == "CANCEL":
             raise ValueError(
-                f"คำสั่งซื้อนี้เป็นคำสั่งล่วงหน้า (Advance Order: {raw_order.transaction_no}) ที่ยังไม่ถึงวันที่มีผล ({raw_order.effective_date}) จึงยังไม่สามารถนำเข้าได้ในขณะนี้"
+                f"รายการนี้ถูกยกเลิกหรือไม่สำเร็จ ({raw_order.transaction_no}) ระบบไม่อนุญาตให้นำเข้าสู่พอร์ต"
+            )
+        if raw_order.action == "SWITCH" or raw_order.action not in ("BUY", "SELL"):
+            raise ValueError(
+                f"รายการสับเปลี่ยนกองทุนหรือประเภทรายการที่ไม่รองรับ ({raw_order.action}: {raw_order.transaction_no}) "
+                "ระบบไม่อนุญาตให้นำเข้าโดยอัตโนมัติ โปรดตรวจสอบจากรายงานทางการของ SCB Registrar"
+            )
+
+        if raw_order.transaction_no.upper().startswith("ADV-"):
+            raise ValueError(
+                f"คำสั่งซื้อนี้เป็นคำสั่งล่วงหน้า (Advance Order: {raw_order.transaction_no}) "
+                "ซึ่งมีความเสี่ยงที่จะถูกยกเลิกหรือไม่มีการตัดเงินจริง ระบบจึงไม่อนุญาตให้นำเข้าโดยอัตโนมัติ โปรดตรวจสอบกับรายงานทางการจาก SCB Registrar"
             )
 
         fund_sym = raw_order.fund_code
@@ -417,17 +429,22 @@ class SCBAMSyncService:
             asset_type="Fund",
         )
 
-        scan_id = self.staging.stage_items([item])
+        scan_id = self.staging.stage_items([item], session_id=session_id)
         return scan_id, [item]
+
+    def get_staged(self, scan_id: str, session_id: Optional[str] = None) -> List[TradeImportItem]:
+        """Retrieve staged SCBAM items bound to the caller's session."""
+        return self.staging.get_staged_items(scan_id, session_id=session_id)
 
     def commit_scbam_sync(
         self,
         portfolio_id: str = "default",
         scan_session_id: str = "",
         selected_item_ids: Optional[List[str]] = None,
+        session_id: Optional[str] = None,
     ) -> Tuple[PortfolioState, int]:
         """Commit selected staged SCBAM orders into the authoritative ledger."""
-        staged = self.staging.get_staged_items(scan_session_id)
+        staged = self.staging.get_staged_items(scan_session_id, session_id=session_id)
         if not staged:
             raise ValueError(f"ไม่พบรายการที่สแกนไว้สำหรับ Session ID: {scan_session_id} (Session อาจหมดอายุ)")
 
@@ -444,7 +461,7 @@ class SCBAMSyncService:
         new_state = self.batch_importer.execute_batch_import(items_to_commit, portfolio_id=portfolio_id)
 
         # Clear staging
-        self.staging.delete_staged(scan_session_id)
+        self.staging.delete_staged(scan_session_id, session_id=session_id)
 
         return new_state, len(items_to_commit)
 

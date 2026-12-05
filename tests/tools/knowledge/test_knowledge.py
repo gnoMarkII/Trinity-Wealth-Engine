@@ -32,7 +32,7 @@ class TestBuildArticleMd:
 
     def test_entity_type_article_note(self):
         meta = self._parse_frontmatter(self._build())
-        assert meta.get("entity_type") == "article_note"
+        assert meta.get("entity_type") == "company_news"
 
     def test_source_url_in_frontmatter(self):
         meta = self._parse_frontmatter(self._build(source_url="https://example.com/test"))

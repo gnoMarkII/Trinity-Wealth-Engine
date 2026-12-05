@@ -1,4 +1,5 @@
 """Financial Domain Normalizer: Parsing Helpers, XBRL/HTML Column Resolution, and Sub-item Derivations."""
+from decimal import Decimal, ROUND_HALF_UP
 import logging
 import urllib.parse
 from typing import Any, Literal, Optional
@@ -8,6 +9,12 @@ from tools.market.financials.domain.constants import EDGAR_CONCEPT_SYNONYMS
 from tools.market.financials.domain.models import FinancialCellDTO
 
 log = logging.getLogger(__name__)
+_Q2 = Decimal("0.01")
+
+
+def _dec_sum(*vals: Optional[float]) -> float:
+    total = sum((Decimal(str(v)) for v in vals if v is not None), Decimal("0"))
+    return float(total.quantize(_Q2, rounding=ROUND_HALF_UP))
 
 
 def validate_sec_url(url: Optional[str]) -> Optional[str]:
@@ -216,7 +223,7 @@ def resolve_sub_line_items(
         sga_val = items.get("selling_general_admin", FinancialCellDTO()).value
         if sga_val is None and sm_val is not None and ga_val is not None:
             items["selling_general_admin"] = FinancialCellDTO(
-                value=round(sm_val + ga_val, 2),
+                value=_dec_sum(sm_val, ga_val),
                 source_type="derived",
                 source_concept=None,
                 source_filing_url=filing_url,
@@ -231,7 +238,7 @@ def resolve_sub_line_items(
             dcc_curr, dcc_curr_tag = extract_canonical_cell_from_df(df, "deferred_contract_costs_current", target_col)
             dcc_noncurr, dcc_noncurr_tag = extract_canonical_cell_from_df(df, "deferred_contract_costs_noncurrent", target_col)
             if dcc_curr is not None or dcc_noncurr is not None:
-                combined_dcc = round((dcc_curr or 0.0) + (dcc_noncurr or 0.0), 2)
+                combined_dcc = _dec_sum(dcc_curr, dcc_noncurr)
                 items["deferred_contract_costs"] = FinancialCellDTO(
                     value=combined_dcc,
                     source_type="derived" if (dcc_curr is not None and dcc_noncurr is not None) else "reported",
@@ -249,7 +256,7 @@ def resolve_sub_line_items(
         lt_debt = items.get("long_term_debt", FinancialCellDTO()).value
         if tot_debt is None and (st_debt is not None or lt_debt is not None):
             items["total_debt"] = FinancialCellDTO(
-                value=round((st_debt or 0.0) + (lt_debt or 0.0), 2),
+                value=_dec_sum(st_debt, lt_debt),
                 source_type="derived",
                 source_concept=None,
                 source_filing_url=filing_url,
@@ -294,7 +301,7 @@ def resolve_sub_line_items(
         else:
             if tot_eq is None and stk_eq is not None:
                 items["total_equity"] = FinancialCellDTO(
-                    value=round(stk_eq + nci, 2),
+                    value=_dec_sum(stk_eq, nci),
                     source_type="derived",
                     source_filing_url=filing_url,
                     derivation="Stockholders' Equity + Non-controlling Interests",

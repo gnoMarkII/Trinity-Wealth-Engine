@@ -18,6 +18,25 @@ from tools.portfolio.ports.trade_ingestion_port import (
 log = get_logger(__name__)
 
 
+_CHARSET_ALIASES = {
+    "windows-874": "cp874",
+    "win-874": "cp874",
+    "ms-874": "cp874",
+    "tis-620": "cp874",
+    "tis620": "cp874",
+    "iso-8859-11": "cp874",
+}
+
+
+def _decode_bytes_safe(payload: bytes, charset: Optional[str]) -> str:
+    raw_enc = (charset or "utf-8").strip().lower()
+    enc = _CHARSET_ALIASES.get(raw_enc, raw_enc) or "utf-8"
+    try:
+        return payload.decode(enc, errors="replace")
+    except LookupError:
+        return payload.decode("utf-8", errors="replace")
+
+
 def _decode_mime_words(s: Optional[str]) -> str:
     if not s:
         return ""
@@ -25,7 +44,7 @@ def _decode_mime_words(s: Optional[str]) -> str:
     decoded = []
     for part, enc in parts:
         if isinstance(part, bytes):
-            decoded.append(part.decode(enc or "utf-8", errors="replace"))
+            decoded.append(_decode_bytes_safe(part, enc))
         else:
             decoded.append(str(part))
     return "".join(decoded)
@@ -548,22 +567,24 @@ class GmailImapSourceAdapter(TradeEmailSourcePort):
                 pass
 
     def fetch_email_html_body(self, message_id: str) -> str:
+        from core.security import validate_email_identifier
+        safe_message_id = validate_email_identifier(message_id, "message_id")
         mail = self._get_connection()
         try:
             mail.select("INBOX", readonly=True)
 
             target_uid = None
-            if message_id and "_" in message_id:
-                candidate_uid = message_id.split("_")[0]
+            if "_" in safe_message_id:
+                candidate_uid = safe_message_id.split("_")[0]
                 if candidate_uid.isdigit():
                     target_uid = candidate_uid
 
             if not target_uid:
-                typ, search_data = mail.uid("SEARCH", None, f"X-GM-MSGID {message_id}")
+                typ, search_data = mail.uid("SEARCH", None, f"X-GM-MSGID {safe_message_id}")
                 if typ == "OK" and search_data and search_data[0]:
                     target_uid = search_data[0].split()[-1].decode("ascii")
-                elif message_id.isdigit():
-                    target_uid = message_id
+                elif safe_message_id.isdigit():
+                    target_uid = safe_message_id
 
             if not target_uid:
                 raise ValueError(f"ไม่สามารถระบุ UID สำหรับข้อความ ID '{message_id}'")
@@ -582,11 +603,11 @@ class GmailImapSourceAdapter(TradeEmailSourcePort):
                 if ctype == "text/html":
                     payload = part.get_payload(decode=True)
                     if payload:
-                        html_body = payload.decode("utf-8", errors="replace")
+                        html_body = _decode_bytes_safe(payload, part.get_content_charset())
                 elif ctype == "text/plain":
                     payload = part.get_payload(decode=True)
                     if payload:
-                        plain_body = payload.decode("utf-8", errors="replace")
+                        plain_body = _decode_bytes_safe(payload, part.get_content_charset())
 
             body_to_return = html_body or plain_body
             if not body_to_return:

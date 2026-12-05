@@ -162,12 +162,15 @@ def ingest_article_url(url: str) -> str:
     Returns:
         str: เนื้อหาในรูปแบบ Markdown พร้อม YAML Frontmatter (หรือข้อความ Error)
     """
-    today = datetime.now().strftime("%Y-%m-%d")
-    now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        today = datetime.now().strftime("%Y-%m-%d")
+        now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    extracted, og_image, title, err = extract_article_content(url, check_processed=True)
-    if err:
-        return err
-    return _build_article_md(extracted or "", url, title or url, today, now_time, image=og_image)
+        extracted, og_image, title, err = extract_article_content(url, check_processed=True)
+        if err:
+            return err
+        return _build_article_md(extracted or "", url, title or url, today, now_time, image=og_image)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 

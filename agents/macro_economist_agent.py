@@ -1,39 +1,37 @@
 import json
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain.agents import create_agent
 from tools.macro.news_radar import generate_news_radar_daily
-from tools.knowledge.youtube_monitor import generate_weekly_youtube_digest
-from tools.knowledge.article import ingest_article_url
-from tools.knowledge.youtube import ingest_youtube_transcript
 from tools.macro.baselines import get_macro_baselines
 from tools.macro.content_references import news_references_from_radar, recent_youtube_references
+from core.logger import get_logger
 from core.prompt_harness import get_harness
+from core.security import sanitize_messages_for_llm
+from core.tool_harness import wrap_tools_with_harness
+
+log = get_logger(__name__)
 
 # MACRO_ECONOMIST_SYSTEM_PROMPT ถูกย้ายไปที่ prompts/skills/economist/SKILL.md ผ่านระบบ PromptHarness
 
-_macro_economist_tools = [
-    generate_news_radar_daily,
-    generate_weekly_youtube_digest,
-    ingest_article_url,
-    ingest_youtube_transcript,
-    get_macro_baselines,
-]
 
 def create_macro_economist(model: BaseChatModel):
     from langchain_core.runnables import RunnableLambda
     from langchain_core.messages import AIMessage
     from schemas.macro_schemas import NarrativeContext
-    
+
+    wrapped_baselines, wrapped_news_radar = wrap_tools_with_harness(
+        [get_macro_baselines, generate_news_radar_daily],
+    )
+
     def _run_economist(input_dict):
-        # 1. Fetch data directly without relying on ReAct loop
+        # 1. Fetch data directly through harnessed tools (truncation, tripwire, egress redaction)
         try:
-            baseline_text = get_macro_baselines.invoke({})
+            baseline_text = wrapped_baselines.invoke({})
         except Exception as e:
             baseline_text = f"Error fetching baselines: {e}"
-            
+
         try:
-            news_text = generate_news_radar_daily.invoke({})
+            news_text = wrapped_news_radar.invoke({})
             news_references = news_references_from_radar(news_text)
         except Exception as e:
             news_text = f"Error fetching news: {e}"
@@ -73,10 +71,11 @@ def create_macro_economist(model: BaseChatModel):
         structured = model.with_structured_output(NarrativeContext)
         
         harness = get_harness("economist")
-        res = structured.invoke([
+        safe_messages = sanitize_messages_for_llm([
             {"role": "system", "content": harness.get_system_prompt()},
-            {"role": "user", "content": harness.get_skill_text("HUMAN.md", context=context)}
+            {"role": "user", "content": harness.get_skill_text("HUMAN.md", context=context)},
         ])
+        res = structured.invoke(safe_messages)
         res.report_references = news_references + youtube_references
 
         snapshot_raw = input_dict.get("sector_rotation_snapshot")
@@ -101,7 +100,8 @@ def create_macro_economist(model: BaseChatModel):
                         observable = MarketObservable.model_validate(raw_observable)
                         if observable.is_valid:
                             valid_macro_refs.add(observable.observable_id)
-                    except Exception:
+                    except Exception as exc:
+                        log.warning("macro_economist: skipping malformed observable in sector claim check: %s", exc)
                         continue
             resolved, valid_conditions, valid_claims, rejected = resolve_sector_claims(
                 snapshot,

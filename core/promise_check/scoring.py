@@ -5,12 +5,28 @@ Pure Domain Logic:
 - Adheres to Framework v0.1 rules (points, weighting, guidance bias, transparency).
 """
 from collections import Counter, defaultdict
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 import statistics
 from typing import Any, Dict, List, Optional, Tuple
 
 FRAMEWORK_VERSION = "0.1"
+_ZERO = Decimal("0")
+_HUNDRED = Decimal("100")
+_ONE_DP = Decimal("0.1")
+_TWO_DP = Decimal("0.01")
+
+
+def _to_dec(val: Any) -> Decimal:
+    return val if isinstance(val, Decimal) else Decimal(str(val))
+
+
+def _q1(val: Decimal) -> float:
+    return float(val.quantize(_ONE_DP, rounding=ROUND_HALF_UP))
+
+
+def _q2(val: Decimal) -> float:
+    return float(val.quantize(_TWO_DP, rounding=ROUND_HALF_UP))
 
 STATUSES = [
     "Delivered",
@@ -57,15 +73,20 @@ def word_count(s: Optional[str]) -> int:
     return len((s or "").split())
 
 
+def weight_of_decimal(p: Dict[str, Any]) -> Decimal:
+    """Calculate exact Decimal point weight based on promise type, scope, and deadline precision."""
+    if p.get("type") == "A_numeric" and p.get("target_kind") in ("range", "point", "floor", "ceiling"):
+        w = Decimal("2.0") if p.get("scope") == "company" else Decimal("1.5")
+    else:  # direction-only guidance or milestone
+        w = Decimal("1.0")
+    if p.get("due_precision") == "inferred":
+        w *= Decimal("0.75")
+    return w
+
+
 def weight_of(p: Dict[str, Any]) -> float:
     """Calculate point weight based on promise type, scope, and deadline precision."""
-    if p.get("type") == "A_numeric" and p.get("target_kind") in ("range", "point", "floor", "ceiling"):
-        w = 2.0 if p.get("scope") == "company" else 1.5
-    else:  # direction-only guidance or milestone
-        w = 1.0
-    if p.get("due_precision") == "inferred":
-        w *= 0.75
-    return w
+    return float(weight_of_decimal(p))
 
 
 def score_key(p: Dict[str, Any]) -> Optional[str]:
@@ -202,35 +223,35 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
     n_resolved = len(scored)
 
     if n_resolved > 0:
-        num = sum(POINTS[k] * weight_of(p) for p, k in scored if k is not None)
-        den = sum(weight_of(p) for p, _ in scored)
-        delivery = num / den if den > 0 else 0.0
+        num = sum((Decimal(POINTS[k]) * weight_of_decimal(p) for p, k in scored if k is not None), _ZERO)
+        den = sum((weight_of_decimal(p) for p, _ in scored), _ZERO)
+        delivery: Optional[Decimal] = (num / den) if den > _ZERO else _ZERO
     else:
         delivery = None
 
     owned = counts["Missed"] + counts["Restated (lowered)"]
     dropped = counts["Quietly dropped"]
-    transparency = 100.0 if (owned + dropped) == 0 else 100.0 * owned / (owned + dropped)
-    credibility = None if delivery is None else (0.8 * delivery + 0.2 * transparency)
-    grade = None if credibility is None else next(g for t, g in GRADES if credibility >= t)
+    transparency = _HUNDRED if (owned + dropped) == 0 else (_HUNDRED * Decimal(owned) / Decimal(owned + dropped))
+    credibility = None if delivery is None else (Decimal("0.8") * delivery + Decimal("0.2") * transparency)
+    grade = None if credibility is None else next(g for t, g in GRADES if credibility >= Decimal(t))
     confidence = "Low" if n_resolved < 10 else "Medium" if n_resolved < 20 else "High"
 
     # Guidance Bias calculation (Type A numeric resolved with delta_pct)
     deltas = [
-        p["delta_pct"] for p, k in scored
+        _to_dec(p["delta_pct"]) for p, k in scored
         if p.get("type") == "A_numeric" and p.get("delta_pct") is not None
     ]
 
     if len(deltas) >= MIN_BIAS_N:
-        med = statistics.median(deltas)
-        beat_rate = sum(1 for d in deltas if d > 0) / len(deltas)
-        if med > 0.02 and beat_rate >= 0.8:
+        med: Optional[Decimal] = _to_dec(statistics.median(deltas))
+        beat_rate: Optional[Decimal] = Decimal(sum(1 for d in deltas if d > _ZERO)) / Decimal(len(deltas))
+        if med > Decimal("0.02") and beat_rate >= Decimal("0.8"):
             bias, bias_code = "Sandbagger", "sandbagger"
             bias_msg = "They guide low and beat. Treat their guidance as a floor, not a forecast."
-        elif abs(med) <= 0.02:
+        elif abs(med) <= Decimal("0.02"):
             bias, bias_code = "Straight shooter", "straight"
             bias_msg = "Their numbers land close to what they said. Take guidance at face value."
-        elif med < -0.02:
+        elif med < Decimal("-0.02"):
             bias, bias_code = "Overpromiser", "overpromiser"
             bias_msg = "Actuals tend to come in below guidance. Discount what they tell you."
         else:
@@ -247,13 +268,14 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
 
     # Average Milestone Slip
     slips = [
-        p["slip_quarters"] for p, k in scored
+        _to_dec(p["slip_quarters"]) for p, k in scored
         if p.get("type") == "B_milestone" and p.get("slip_quarters") is not None
     ]
-    avg_slip = statistics.mean(slips) if len(slips) >= 3 else None
+    avg_slip: Optional[Decimal] = (sum(slips, _ZERO) / Decimal(len(slips))) if len(slips) >= 3 else None
 
     # Trend by made_in cohort
     cohorts: List[Dict[str, Any]] = []
+    cohort_hit_rates_dec: List[Optional[Decimal]] = []
     by_q: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for p in promises:
         made_in = p.get("made_in")
@@ -265,6 +287,8 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
         rows = by_q.get(quarter, [])
         res = [p for p in rows if score_key(p) is not None]
         hit = sum(1 for p in res if p.get("status") == "Delivered")
+        hr_dec = (Decimal(hit) / Decimal(len(res))) if res else None
+        cohort_hit_rates_dec.append(hr_dec)
         cohorts.append({
             "quarter": quarter,
             "label": qlabel(quarter),
@@ -274,16 +298,19 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
             "resolved": len(res),
             "delivered": hit,
             "pending": sum(1 for p in rows if p.get("status") == "Pending"),
-            "hit_rate": (hit / len(res)) if res else None,
+            "hit_rate": float(hr_dec) if hr_dec is not None else None,
         })
 
-    usable = [c for c in cohorts if c["resolved"] >= 2]
-    if len(usable) >= 4:
-        half = len(usable) // 2
-        older = statistics.mean(c["hit_rate"] for c in usable[:half] if c["hit_rate"] is not None)
-        newer = statistics.mean(c["hit_rate"] for c in usable[-half:] if c["hit_rate"] is not None)
+    usable_rates = [
+        hr_dec for c, hr_dec in zip(cohorts, cohort_hit_rates_dec)
+        if c["resolved"] >= 2 and hr_dec is not None
+    ]
+    if len(usable_rates) >= 4:
+        half = len(usable_rates) // 2
+        older: Optional[Decimal] = sum(usable_rates[:half], _ZERO) / Decimal(half)
+        newer: Optional[Decimal] = sum(usable_rates[-half:], _ZERO) / Decimal(half)
         diff = newer - older
-        trend = "improving" if diff >= 0.10 else "deteriorating" if diff <= -0.10 else "stable"
+        trend = "improving" if diff >= Decimal("0.10") else "deteriorating" if diff <= Decimal("-0.10") else "stable"
     else:
         older = newer = None
         trend = "insufficient data"
@@ -298,9 +325,9 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
         (p for p in promises if p.get("status") == "Delivered"),
         key=lambda p: (
             soft(p),
-            -weight_of(p),
+            -weight_of_decimal(p),
             p.get("slip_quarters") if p.get("slip_quarters") is not None else 0,
-            -(p.get("delta_pct") or 0),
+            -(_to_dec(p["delta_pct"]) if p.get("delta_pct") is not None else _ZERO),
         ),
     )[:3]
 
@@ -309,8 +336,8 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
         key=lambda p: (
             sev.get(score_key(p) or "", 9),
             soft(p),
-            -weight_of(p),
-            (p.get("delta_pct") or 0),
+            -weight_of_decimal(p),
+            (_to_dec(p["delta_pct"]) if p.get("delta_pct") is not None else _ZERO),
         ),
     )[:3]
 
@@ -325,11 +352,11 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
             "calls": len(calls),
             "missing": [c["quarter"] for c in calls if c.get("status") == "missing"],
         },
-        "credibility": None if credibility is None else round(credibility, 1),
+        "credibility": None if credibility is None else _q1(credibility),
         "grade": grade,
         "confidence": confidence,
-        "delivery": None if delivery is None else round(delivery, 1),
-        "transparency": round(transparency, 1),
+        "delivery": None if delivery is None else _q1(delivery),
+        "transparency": _q1(transparency),
         "n_promises": len(promises),
         "n_resolved": n_resolved,
         "counts": counts,
@@ -337,17 +364,17 @@ def compute_promise_scores(ledger: Dict[str, Any]) -> Dict[str, Any]:
             "label": bias,
             "code": bias_code,
             "message": bias_msg,
-            "median_delta_pct": None if med is None else round(med * 100, 2),
-            "beat_rate": None if beat_rate is None else round(beat_rate * 100, 1),
+            "median_delta_pct": None if med is None else _q2(med * _HUNDRED),
+            "beat_rate": None if beat_rate is None else _q1(beat_rate * _HUNDRED),
             "n": len(deltas),
             "min_n": MIN_BIAS_N,
         },
-        "milestone_slip_quarters": None if avg_slip is None else round(avg_slip, 2),
+        "milestone_slip_quarters": None if avg_slip is None else _q2(avg_slip),
         "milestone_slip_n": len(slips),
         "trend": {
             "verdict": trend,
-            "older_half_hit_rate": None if older is None else round(older * 100, 1),
-            "newer_half_hit_rate": None if newer is None else round(newer * 100, 1),
+            "older_half_hit_rate": None if older is None else _q1(older * _HUNDRED),
+            "newer_half_hit_rate": None if newer is None else _q1(newer * _HUNDRED),
             "cohorts": cohorts,
         },
         "top_kept": [p["id"] for p in kept if p.get("id")],

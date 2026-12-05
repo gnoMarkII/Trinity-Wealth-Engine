@@ -1,5 +1,7 @@
 from langchain_core.language_models.chat_models import BaseChatModel
 from core.prompt_harness import get_harness
+from core.security import sanitize_messages_for_llm
+from core.tool_harness import wrap_tools_with_harness
 
 # EQUITY_NARRATIVE_SYSTEM_PROMPT ถูกย้ายไปที่ prompts/skills/equity_narrative/SKILL.md ผ่านระบบ PromptHarness
 
@@ -15,6 +17,10 @@ def create_equity_narrative(model: BaseChatModel):
     from tools.archivist.search import search_memories_with_evidence
     from tools.market.news import ingest_stock_news
 
+    wrapped_search, wrapped_news = wrap_tools_with_harness(
+        [search_memories_with_evidence, ingest_stock_news],
+    )
+
     def _run_equity_narrative(input_dict):
         ticker = input_dict.get("ticker") or ""
         market = input_dict.get("market", "US")
@@ -25,7 +31,7 @@ def create_equity_narrative(model: BaseChatModel):
         search_keyword = f"{ticker} {company_name}".strip() if company_name else ticker
 
         try:
-            vault_text = search_memories_with_evidence.invoke(
+            vault_text = wrapped_search.invoke(
                 {
                     "keyword": search_keyword,
                     "retrieval_namespace": "primary",
@@ -36,7 +42,7 @@ def create_equity_narrative(model: BaseChatModel):
             vault_text = f"Error searching vault: {e}"
 
         try:
-            news_text = ingest_stock_news.invoke({"ticker": ticker, "market": market})
+            news_text = wrapped_news.invoke({"ticker": ticker, "market": market})
         except Exception as e:
             news_text = f"Error fetching news: {e}"
 
@@ -44,10 +50,11 @@ def create_equity_narrative(model: BaseChatModel):
 
         structured = model.with_structured_output(EquitySentimentContext)
         harness = get_harness("equity_narrative")
-        res = structured.invoke([
+        safe_messages = sanitize_messages_for_llm([
             {"role": "system", "content": harness.get_system_prompt()},
             {"role": "user", "content": harness.get_skill_text("HUMAN.md", ticker=ticker, context=context)},
         ])
+        res = structured.invoke(safe_messages)
 
         return {
             "messages": [AIMessage(content=res.model_dump_json(), name="equity_narrative")],

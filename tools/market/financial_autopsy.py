@@ -801,20 +801,26 @@ def ingest_financial_autopsy(symbol: str, market: str = "US") -> str:
     Args:
         symbol (str): Ticker symbol เช่น 'NVDA', 'PTT'
         market (str): 'US' หรือ 'TH' (default: 'US')
-    """
-    mkt: Optional[Literal["TH", "US"]] = "TH" if market.upper() == "TH" else "US"
-    asset = resolve_asset(symbol, market_hint=mkt)
-    if not asset.eligible_for_financial_autopsy:
-        res = FinancialAutopsyFetchResult(
-            asset=asset,
-            status="unavailable",
-            error_code="INELIGIBLE_ASSET",
-            error_message=f"Symbol {symbol} ({asset.asset_class}) is not eligible for financial autopsy",
-        )
-        return res.model_dump_json()
 
-    result = get_financial_autopsy(asset)
-    return result.model_dump_json()
+    Returns:
+        str: JSON string ของ FinancialAutopsyFetchResult หรือข้อความ Error.
+    """
+    try:
+        mkt: Optional[Literal["TH", "US"]] = "TH" if market.upper() == "TH" else "US"
+        asset = resolve_asset(symbol, market_hint=mkt)
+        if not asset.eligible_for_financial_autopsy:
+            res = FinancialAutopsyFetchResult(
+                asset=asset,
+                status="unavailable",
+                error_code="INELIGIBLE_ASSET",
+                error_message=f"Symbol {symbol} ({asset.asset_class}) is not eligible for financial autopsy",
+            )
+            return res.model_dump_json()
+
+        result = get_financial_autopsy(asset)
+        return result.model_dump_json()
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 # ==============================================================================

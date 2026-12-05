@@ -80,14 +80,14 @@ def test_generate_rejects_non_notebooklm_flow_card(authed_client, _isolate_sourc
     card_id = _create_card(prompt=str(p), flow="manager")
 
     r = authed_client.post("/api/notebooklm/generate", json={"card_id": card_id})
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
 def test_generate_requires_briefing_file_path_when_card_has_no_prompt_yet(authed_client):
     card_id = _create_card(prompt=None)
 
     r = authed_client.post("/api/notebooklm/generate", json={"card_id": card_id})
-    assert r.status_code == 400
+    assert r.status_code == 422
     assert "เลือกไฟล์" in r.json()["detail"]
 
 
@@ -99,7 +99,7 @@ def test_generate_rejects_when_source_file_outside_sources_dir(authed_client, tm
     r = authed_client.post(
         "/api/notebooklm/generate", json={"card_id": card_id, "briefing_file_path": str(outside_file)}
     )
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
 def test_generate_rejects_when_source_file_missing(authed_client, _isolate_sources_dir):
@@ -107,7 +107,7 @@ def test_generate_rejects_when_source_file_missing(authed_client, _isolate_sourc
     card_id = _create_card(prompt=None)
 
     r = authed_client.post("/api/notebooklm/generate", json={"card_id": card_id, "briefing_file_path": str(missing)})
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
 def test_generate_returns_503_when_binary_not_available(authed_client, _isolate_sources_dir, monkeypatch):
@@ -129,7 +129,7 @@ def test_generate_first_time_selection_persists_prompt_and_is_verified(authed_cl
     card_id = _create_card(prompt=None)
 
     r = authed_client.post("/api/notebooklm/generate", json={"card_id": card_id, "briefing_file_path": str(p)})
-    assert r.status_code == 200
+    assert r.status_code == 202
 
     with closing(state_db.get_connection()) as conn:
         card = state_db.get_kanban_card(conn, card_id)
@@ -142,7 +142,7 @@ def test_generate_dispatches_moves_card_to_executing_and_returns_job_id(authed_c
     card_id = _create_card(prompt=str(p))
 
     r = authed_client.post("/api/notebooklm/generate", json={"card_id": card_id})
-    assert r.status_code == 200
+    assert r.status_code == 202
     body = r.json()
     assert body["job_id"]
 
@@ -230,6 +230,8 @@ def test_status_merges_manifest_detail(authed_client, _isolate_sources_dir):
     body = status_resp.json()
     assert body["notebook_id"] == "nb-999"
     assert body["audio_path"] == "/some/path/audio.mp3"
+    assert "recovery_status" in body
+    assert body["recovery_status"] == "resolved"
 
 
 def test_status_does_not_crash_when_source_file_deleted_after_dispatch(authed_client, _isolate_sources_dir):

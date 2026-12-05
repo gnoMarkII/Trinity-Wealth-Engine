@@ -20,6 +20,7 @@ from tools.portfolio.ports.trade_ingestion_port import (
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort, FundNavData
 from tools.portfolio.adapters.dime.inmemory_staging_adapter import InMemoryStagingAdapter
 from tools.portfolio.services.batch_trade_import_service import BatchTradeImportService
+from tools.portfolio.adapters.scb.scbam_parser_adapter import ScbamHtmlParserAdapter
 from tools.portfolio.services.scbam_sync_service import SCBAMSyncService
 
 
@@ -231,6 +232,7 @@ def test_scbam_sync_service_stream_and_commit():
         price_port=price_port,
         staging=staging,
         batch_importer=batch_importer,
+        scbam_parser=ScbamHtmlParserAdapter(),
     )
 
     events_raw = "".join(list(service.stream_scbam_sync(portfolio_id="test_port")))
@@ -291,6 +293,7 @@ def test_scbam_sync_service_deduplication():
         price_port=price_port,
         staging=staging,
         batch_importer=batch_importer,
+        scbam_parser=ScbamHtmlParserAdapter(),
     )
 
     events = "".join(list(service.stream_scbam_sync(portfolio_id="test_port")))
@@ -321,6 +324,7 @@ def test_scbam_single_email_scan():
         price_port=price_port,
         staging=staging,
         batch_importer=batch_importer,
+        scbam_parser=ScbamHtmlParserAdapter(),
     )
 
     scan_id, items = service.scan_scbam_email("msg_1")
@@ -334,7 +338,7 @@ def test_scbam_single_email_scan():
 
 
 def test_scbam_quarantine_advance_orders():
-    """Verify that orders starting with ADV- whose effective date is in the future are quarantined with warning."""
+    """Verify that ALL orders starting with ADV- (future or past) are quarantined with warning."""
     email_source = MockSCBAMEmailSource({
         "msg_adv": SAMPLE_SCBAM_HTML_FUTURE_ADV,  # Contains ADV- with future date 2099-12-31
     })
@@ -349,6 +353,7 @@ def test_scbam_quarantine_advance_orders():
         price_port=price_port,
         staging=staging,
         batch_importer=batch_importer,
+        scbam_parser=ScbamHtmlParserAdapter(),
     )
 
     events_raw = "".join(list(service.stream_scbam_sync(portfolio_id="test_port")))
@@ -376,10 +381,10 @@ def test_scbam_quarantine_advance_orders():
         service.scan_scbam_email("msg_adv")
 
 
-def test_scbam_advance_orders_executed_past_date_staged():
-    """Verify that advance orders whose effective date has arrived are staged as valid trades."""
+def test_scbam_past_advance_orders_also_quarantined():
+    """Regression: past-dated ADV- advance orders MUST stay quarantined (may be cancelled/unpaid)."""
     email_source = MockSCBAMEmailSource({
-        "msg_adv_past": SAMPLE_SCBAM_HTML_SP500,  # Effective date 2025-12-29 (past date)
+        "msg_adv_past": SAMPLE_SCBAM_HTML_SP500,  # Effective date 2025-12-29 (past date), ADV- prefix
     })
     price_port = MockThaiFundPriceAdapter({
         ("SCBS&P500E", "2025-12-29"): 40.3609,
@@ -392,6 +397,7 @@ def test_scbam_advance_orders_executed_past_date_staged():
         price_port=price_port,
         staging=staging,
         batch_importer=batch_importer,
+        scbam_parser=ScbamHtmlParserAdapter(),
     )
 
     events_raw = "".join(list(service.stream_scbam_sync(portfolio_id="test_port")))
@@ -403,18 +409,116 @@ def test_scbam_advance_orders_executed_past_date_staged():
                     complete_data = json.loads(line[5:].strip())
 
     assert complete_data is not None
-    assert complete_data["item_count"] == 1
-    assert len(complete_data["warnings"]) == 0
-    item = complete_data["items"][0]
-    assert item["symbol"] == "SCBS&P500E"
-    assert item["order_id"] == "SCB-ADV-2025-12-26-15.58.25.068380"
-    assert item["units"] == "867.175905"
-    assert item["gross_amount"] == "35000.00"
+    assert complete_data["item_count"] == 0
+    assert len(complete_data["warnings"]) == 1
+    assert "ADV-2025-12-26-15.58.25.068380" in complete_data["warnings"][0]["reason"]
+    assert "Quarantine" in complete_data["warnings"][0]["reason"]
 
-    # Single scan succeeds for past advance order
-    scan_id, single_items = service.scan_scbam_email("msg_adv_past")
-    assert len(single_items) == 1
-    assert single_items[0].symbol == "SCBS&P500E"
-    assert single_items[0].gross_amount == Decimal("35000.00")
+    # Single scan also rejects past advance order
+    with pytest.raises(ValueError, match="Advance Order"):
+        service.scan_scbam_email("msg_adv_past")
+
+
+def test_parse_scbam_action_variants():
+    """Verify BUY (even with unsubscribe footer), SELL, SWITCH, and CANCEL detection."""
+    buy_with_unsub = SAMPLE_SCBAM_HTML_SP500_STD.replace(
+        "</table>",
+        "<tr><td>ประเภทรายการ:</td><td>ซื้อกองทุน</td></tr></table><p>ยกเลิกการรับข่าวสาร unsubscribe</p>",
+    )
+    order_buy = parse_scbam_fundclick_html(buy_with_unsub)
+    assert order_buy is not None
+    assert order_buy.action == "BUY"
+
+    sell_html = SAMPLE_SCBAM_HTML_SP500_STD.replace(
+        "ยืนยันการทำรายการซื้อกองทุน", "ยืนยันการทำรายการขายคืนกองทุน"
+    ).replace(
+        "</table>",
+        "<tr><td>ประเภทรายการ:</td><td>ขายคืนกองทุน</td></tr><tr><td>Transaction Type:</td><td>Redemption</td></tr></table>",
+    )
+    order_sell = parse_scbam_fundclick_html(sell_html)
+    assert order_sell is not None
+    assert order_sell.action == "SELL"
+
+    switch_html = SAMPLE_SCBAM_HTML_SP500_STD.replace(
+        "ยืนยันการทำรายการซื้อกองทุน", "ยืนยันการทำรายการสับเปลี่ยนกองทุน"
+    ).replace(
+        "</table>",
+        "<tr><td>ประเภทรายการ:</td><td>สับเปลี่ยนกองทุน</td></tr><tr><td>Transaction Type:</td><td>Switching</td></tr></table>",
+    )
+    order_switch = parse_scbam_fundclick_html(switch_html)
+    assert order_switch is not None
+    assert order_switch.action == "SWITCH"
+
+    cancel_html = SAMPLE_SCBAM_HTML_SP500_STD.replace(
+        "ยืนยันการทำรายการซื้อกองทุน", "ยืนยันการยกเลิกรายการซื้อกองทุน"
+    )
+    order_cancel = parse_scbam_fundclick_html(cancel_html)
+    assert order_cancel is not None
+    assert order_cancel.action == "CANCEL"
+
+
+def test_scbam_quarantine_cancel_and_switch_orders():
+    """Verify CANCEL and SWITCH emails are quarantined and never staged as BUY."""
+    cancel_html = SAMPLE_SCBAM_HTML_SP500_STD.replace(
+        "ยืนยันการทำรายการซื้อกองทุน", "ยืนยันการยกเลิกคำสั่งซื้อกองทุน"
+    )
+    switch_html = SAMPLE_SCBAM_HTML_GVALUE_STD.replace(
+        "</div>",
+        "<p>ประเภทรายการ: สับเปลี่ยนกองทุน</p></div>",
+    )
+    email_source = MockSCBAMEmailSource({
+        "msg_cancel": cancel_html,
+        "msg_switch": switch_html,
+    })
+    price_port = MockThaiFundPriceAdapter({
+        ("SCBS&P500E", "2025-12-29"): 40.3609,
+        ("SCBGVALUE(E)", "2026-01-16"): 10.5000,
+    })
+    staging = InMemoryStagingAdapter()
+    batch_importer = MockBatchTradeImporter()
+
+    service = SCBAMSyncService(
+        email_source=email_source,
+        price_port=price_port,
+        staging=staging,
+        batch_importer=batch_importer,
+        scbam_parser=ScbamHtmlParserAdapter(),
+    )
+
+    events_raw = "".join(list(service.stream_scbam_sync(portfolio_id="test_port")))
+    complete_data = None
+    for block in events_raw.split("\n\n"):
+        if "event: complete" in block:
+            for line in block.split("\n"):
+                if line.startswith("data:"):
+                    complete_data = json.loads(line[5:].strip())
+
+    assert complete_data is not None
+    assert complete_data["item_count"] == 0
+    assert len(complete_data["warnings"]) == 2
+
+    with pytest.raises(ValueError, match="ยกเลิก"):
+        service.scan_scbam_email("msg_cancel")
+    with pytest.raises(ValueError, match="สับเปลี่ยน"):
+        service.scan_scbam_email("msg_switch")
+
+
+def test_gmail_imap_decode_windows_874():
+    """Verify Thai windows-874 / tis-620 MIME headers and bodies decode safely without LookupError."""
+    from tools.portfolio.adapters.dime.gmail_imap_adapter import (
+        _decode_bytes_safe,
+        _decode_mime_words,
+    )
+
+    thai_text = "ยืนยันการทำรายการซื้อกองทุน"
+    raw_cp874 = thai_text.encode("cp874")
+    assert _decode_bytes_safe(raw_cp874, "windows-874") == thai_text
+    assert _decode_bytes_safe(raw_cp874, "TIS-620") == thai_text
+    assert _decode_bytes_safe(thai_text.encode("utf-8"), "unknown-charset-xyz") == thai_text
+
+    import base64
+    b64_word = base64.b64encode(raw_cp874).decode("ascii")
+    mime_header = f"=?windows-874?B?{b64_word}?="
+    assert _decode_mime_words(mime_header) == thai_text
 
 

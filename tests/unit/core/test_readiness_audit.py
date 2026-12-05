@@ -11,6 +11,7 @@ from core.resilience.readiness_audit import (
     ReadinessDecision,
 )
 from application.resilience.readiness_audit_service import InstitutionalReadinessAuditService
+from tools.storage.json_state_store_adapter import LocalReadinessFilesystemAdapter
 
 
 def test_canonical_questions_count():
@@ -119,7 +120,10 @@ def test_readiness_rejects_empty_manifest(tmp_path):
         "immutable_files": [],
         "checksums": {},
     }), encoding="utf-8")
-    service = InstitutionalReadinessAuditService(repo_root=tmp_path)
+    service = InstitutionalReadinessAuditService(
+        repo_root=tmp_path,
+        filesystem=LocalReadinessFilesystemAdapter(),
+    )
     report = service.run_readiness_audit(write_artifact=False)
     q5 = next(e for e in report.evaluations if e.question_number == 5)
     assert q5.verdict == AuditVerdict.FAIL
@@ -148,7 +152,10 @@ def test_readiness_rejects_arbitrary_dict_contract(tmp_path):
     memories_dir.mkdir(parents=True, exist_ok=True)
     contract = memories_dir / "storage_contract.json"
     contract.write_text(json.dumps({"arbitrary": True}), encoding="utf-8")
-    service = InstitutionalReadinessAuditService(repo_root=tmp_path)
+    service = InstitutionalReadinessAuditService(
+        repo_root=tmp_path,
+        filesystem=LocalReadinessFilesystemAdapter(),
+    )
     report = service.run_readiness_audit(write_artifact=False)
     q5 = next(e for e in report.evaluations if e.question_number == 5)
     assert q5.verdict == AuditVerdict.FAIL

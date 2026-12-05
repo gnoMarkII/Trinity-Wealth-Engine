@@ -2,16 +2,15 @@
 
 Architecture Rule (Layer 2 - Application):
 Coordinates domain models (WorkShape, ExecutionSurface, evaluate_task_route).
-Writes reconstructable routing decision records using atomic file write.
+Delegates reconstructable routing record persistence to JsonDirectoryStorePort.
 """
 from __future__ import annotations
 
-import json
 import logging
-import os
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+import re
+from typing import List, Optional
 
+from application.storage.ports import JsonDirectoryStorePort
 from core.governance.task_router import (
     ExecutionSurface,
     TaskRouteRecord,
@@ -22,26 +21,30 @@ from core.governance.task_router import (
 
 log = logging.getLogger(__name__)
 
+_SAFE_TASK_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_task_filename(task_id: str) -> str:
+    cleaned = _SAFE_TASK_ID_RE.sub("_", str(task_id or "").strip()).strip("._-")
+    if not cleaned:
+        cleaned = "unknown_task"
+    return f"task_route_{cleaned[:100]}.json"
+
 
 class TaskRoutingGovernanceService:
     """Pre-flight governance service evaluating tasks before dispatch to AI, tools, or PM."""
 
-    def __init__(self, routing_audit_dir: Optional[Path] = None) -> None:
-        if routing_audit_dir is not None:
-            self._audit_dir = routing_audit_dir
-        else:
-            audit_root = os.environ.get("AUDIT_STATE_DIR")
-            self._audit_dir = (Path(audit_root) / "routing") if audit_root else Path("review/routing")
+    def __init__(self, audit_store: Optional[JsonDirectoryStorePort] = None) -> None:
+        self._audit_store = audit_store
         self._in_memory_records: List[TaskRouteRecord] = []
         self._load_persisted_artifacts()
 
     def _load_persisted_artifacts(self) -> None:
-        """Reloads persisted routing records from disk on service startup."""
-        if not self._audit_dir.exists():
+        """Reloads persisted routing records via JsonDirectoryStorePort on service startup."""
+        if self._audit_store is None:
             return
-        for file in sorted(self._audit_dir.glob("task_route_*.json")):
+        for data in self._audit_store.list_records(pattern="task_route_*.json"):
             try:
-                data = json.loads(file.read_text(encoding="utf-8"))
                 rec = TaskRouteRecord(
                     task_id=data["task_id"],
                     task_description=data["task_description"],
@@ -57,7 +60,7 @@ class TaskRoutingGovernanceService:
                 )
                 self._in_memory_records.append(rec)
             except Exception as e:
-                log.warning("Could not load routing artifact %s: %s", file, e)
+                log.warning("Could not parse persisted routing record: %s", e)
 
     def route_task(
         self,
@@ -89,12 +92,7 @@ class TaskRoutingGovernanceService:
         return list(self._in_memory_records)
 
     def _persist_routing_artifact(self, record: TaskRouteRecord) -> None:
-        """Atomically persists the routing decision record to disk."""
-        try:
-            self._audit_dir.mkdir(parents=True, exist_ok=True)
-            target = self._audit_dir / f"task_route_{record.task_id}.json"
-            temp_path = self._audit_dir / f"task_route_{record.task_id}.tmp"
-            temp_path.write_text(json.dumps(record.to_dict(), indent=2), encoding="utf-8")
-            temp_path.replace(target)
-        except Exception as err:
-            log.warning("Could not persist routing artifact for %s: %s", record.task_id, err)
+        """Atomically persists the routing decision record via JsonDirectoryStorePort."""
+        if self._audit_store is None:
+            return
+        self._audit_store.save_record(_safe_task_filename(record.task_id), record.to_dict())

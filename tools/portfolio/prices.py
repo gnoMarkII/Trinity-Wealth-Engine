@@ -160,7 +160,17 @@ def _sync_market_prices_impl(portfolio_id: str = "default") -> str:
 
 @tool
 def sync_market_prices(portfolio_id: str = "default") -> str:
-    """ดึงราคาตลาดล่าสุดของทุกสินทรัพย์ในพอร์ตโฟลิโอ"""
-    return _sync_market_prices_impl(portfolio_id=portfolio_id)
+    """ดึงราคาตลาดล่าสุดของทุกสินทรัพย์ในพอร์ตโฟลิโอ.
+
+    Args:
+        portfolio_id (str): รหัสพอร์ตการลงทุนที่ต้องการอัปเดตราคา (ค่าเริ่มต้น 'default').
+
+    Returns:
+        str: สรุปผลการอัปเดตราคาตลาดล่าสุด หรือข้อความ 'Error: ...'.
+    """
+    try:
+        return _sync_market_prices_impl(portfolio_id=portfolio_id)
+    except Exception as exc:
+        return f"Error: {exc}"
 
 

@@ -1,5 +1,5 @@
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Literal, Optional, List, Dict, Tuple, Union
+from typing import Any, Literal, Optional, List, Dict, Tuple, Union
 from core.logger import get_logger
 from .constants import (
     CASH_THB_SYMBOL,
@@ -182,44 +182,80 @@ def calc_holding_currency(h: Holding) -> str:
     return "UNKNOWN"
 
 
+_PCT_QUANTUM = Decimal("0.01")
+_HUNDRED = Decimal("100")
+_ZERO = Decimal("0")
+
+
+def _d(val: Any) -> Decimal:
+    """Convert numeric value to exact Decimal without binary float drift."""
+    if val is None or isinstance(val, bool):
+        return _ZERO
+    if isinstance(val, Decimal):
+        return val if val.is_finite() else _ZERO
+    try:
+        dec = Decimal(str(val))
+        return dec if dec.is_finite() else _ZERO
+    except Exception:
+        return _ZERO
+
+
+def _q_money(val: Decimal) -> float:
+    return float(val.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP))
+
+
+def _q_pct(val: Decimal) -> float:
+    return float(val.quantize(_PCT_QUANTUM, rounding=ROUND_HALF_UP))
+
+
 def recalc_holding(h: Holding, current_fx: float) -> None:
-    """คำนวณ market_value_thb และ unrealized_pnl_percent ให้ holding 1 ตัว."""
+    """คำนวณ market_value_thb และ unrealized_pnl_percent ให้ holding 1 ตัวด้วย Decimal."""
+    fx_d = _d(current_fx)
     if h.asset_type == "PVD" and h.pvd_valuation is not None:
         valuation = h.pvd_valuation
         adjusted_market_value = valuation.statement_market_value + valuation.reconciliation_adjustment
         h.units = float(valuation.units)
         h.current_price_thb = float(valuation.statement_nav)
-        h.avg_cost_thb = float(valuation.cost_basis / valuation.units) if valuation.units else 0.0
-        h.market_value_thb = float(quantize_decimal(adjusted_market_value, MONEY_QUANTUM))
+        h.avg_cost_thb = (
+            float((valuation.cost_basis / valuation.units).quantize(PRICE_QUANTUM, rounding=ROUND_HALF_UP))
+            if valuation.units
+            else 0.0
+        )
+        h.market_value_thb = _q_money(adjusted_market_value)
         h.unrealized_pnl_percent = (
-            round((float(adjusted_market_value - valuation.cost_basis) / float(valuation.cost_basis)) * 100, _PCT_DP)
+            _q_pct(((adjusted_market_value - valuation.cost_basis) / valuation.cost_basis) * _HUNDRED)
             if valuation.cost_basis
             else 0.0
         )
         h.accumulated_dividend_thb = None
         return
 
+    units_d = _d(h.units)
     if h.asset_type == "Cash":
         if h.symbol == CASH_USD_SYMBOL:
-            h.market_value_thb = round(h.units * current_fx, _MONEY_DP)
+            h.market_value_thb = _q_money(units_d * fx_d)
         else:
-            h.market_value_thb = round(h.units, _MONEY_DP)
+            h.market_value_thb = _q_money(units_d)
         h.unrealized_pnl_percent = None
         h.accumulated_dividend_thb = None
         return
 
     if h.avg_cost_usd is not None and h.current_price_usd is not None:
-        h.market_value_thb = round(h.units * h.current_price_usd * current_fx, _MONEY_DP)
+        avg_usd = _d(h.avg_cost_usd)
+        cur_usd = _d(h.current_price_usd)
+        h.market_value_thb = _q_money(units_d * cur_usd * fx_d)
         h.unrealized_pnl_percent = (
-            round((h.current_price_usd - h.avg_cost_usd) / h.avg_cost_usd * 100, _PCT_DP)
-            if h.avg_cost_usd
+            _q_pct(((cur_usd - avg_usd) / avg_usd) * _HUNDRED)
+            if avg_usd != _ZERO
             else 0.0
         )
     elif h.avg_cost_thb is not None and h.current_price_thb is not None:
-        h.market_value_thb = round(h.units * h.current_price_thb, _MONEY_DP)
+        avg_thb = _d(h.avg_cost_thb)
+        cur_thb = _d(h.current_price_thb)
+        h.market_value_thb = _q_money(units_d * cur_thb)
         h.unrealized_pnl_percent = (
-            round((h.current_price_thb - h.avg_cost_thb) / h.avg_cost_thb * 100, _PCT_DP)
-            if h.avg_cost_thb
+            _q_pct(((cur_thb - avg_thb) / avg_thb) * _HUNDRED)
+            if avg_thb != _ZERO
             else 0.0
         )
     else:
@@ -229,54 +265,58 @@ def recalc_holding(h: Holding, current_fx: float) -> None:
 
 
 def compute_total_cost(state: PortfolioState, current_fx: float) -> float:
-    """รวมต้นทุนทุก holding ใน THB."""
-    total = 0.0
+    """รวมต้นทุนทุก holding ใน THB ด้วย Decimal."""
+    fx_d = _d(current_fx)
+    total = _ZERO
     for h in state.holdings:
         if h.asset_type == "PVD" and h.pvd_valuation is not None:
-            total += float(h.pvd_valuation.cost_basis)
+            total += h.pvd_valuation.cost_basis
             continue
+        units_d = _d(h.units)
         if h.asset_type == "Cash":
             if h.symbol == CASH_USD_SYMBOL:
-                total += h.units * current_fx
+                total += units_d * fx_d
             else:
-                total += h.units
+                total += units_d
             continue
         if h.avg_cost_usd is not None and h.current_price_usd is not None:
-            total += h.units * h.avg_cost_usd * current_fx
+            total += units_d * _d(h.avg_cost_usd) * fx_d
         elif h.avg_cost_thb is not None and h.current_price_thb is not None:
-            total += h.units * h.avg_cost_thb
-    return round(total, _MONEY_DP)
+            total += units_d * _d(h.avg_cost_thb)
+    return _q_money(total)
 
 
 def recalc_summary(state: PortfolioState, current_fx: float) -> None:
-    """รวม total_value_thb และ total_unrealized_profit จาก holdings."""
-    total_value = 0.0
-    total_unrealized = 0.0
+    """รวม total_value_thb และ total_unrealized_profit จาก holdings ด้วย Decimal."""
+    fx_d = _d(current_fx)
+    total_value = _ZERO
+    total_unrealized = _ZERO
 
     for h in state.holdings:
-        total_value += h.market_value_thb
+        total_value += _d(h.market_value_thb)
         if h.asset_type == "Cash":
             continue
         if h.asset_type == "PVD" and h.pvd_valuation is not None:
-            total_unrealized += float(
+            total_unrealized += (
                 h.pvd_valuation.statement_market_value
                 + h.pvd_valuation.reconciliation_adjustment
                 - h.pvd_valuation.cost_basis
             )
             continue
+        units_d = _d(h.units)
         if h.avg_cost_usd is not None and h.current_price_usd is not None:
-            total_unrealized += (h.current_price_usd - h.avg_cost_usd) * h.units * current_fx
+            total_unrealized += (_d(h.current_price_usd) - _d(h.avg_cost_usd)) * units_d * fx_d
         elif h.avg_cost_thb is not None and h.current_price_thb is not None:
-            total_unrealized += (h.current_price_thb - h.avg_cost_thb) * h.units
+            total_unrealized += (_d(h.current_price_thb) - _d(h.avg_cost_thb)) * units_d
 
-    state.summary.total_value_thb = round(total_value, _MONEY_DP)
+    state.summary.total_value_thb = _q_money(total_value)
     state.summary.total_cost_basis_thb = compute_total_cost(state, current_fx)
-    state.summary.total_unrealized_profit = round(total_unrealized, _MONEY_DP)
+    state.summary.total_unrealized_profit = _q_money(total_unrealized)
 
 
 def recalc_fundamentals_derived(state: PortfolioState) -> None:
-    """คำนวณ derived fundamentals/metrics ให้ทุก holding (market_cap_tier, yield_on_cost, unrealized_pnl_value)."""
-    current_fx = state.fx_rates.get("USDTHB", 0.0) or 0.0
+    """คำนวณ derived fundamentals/metrics ให้ทุก holding ด้วย Decimal."""
+    fx_d = _d(state.fx_rates.get("USDTHB", 0.0) or 0.0)
     for h in state.holdings:
         if h.asset_type == "Cash":
             setattr(h, "market_cap_tier", "N/A")
@@ -289,11 +329,15 @@ def recalc_fundamentals_derived(state: PortfolioState) -> None:
         if h.asset_type == "PVD" and h.pvd_valuation is not None:
             setattr(h, "market_cap_tier", "N/A")
             setattr(h, "yield_on_cost", None)
-            setattr(h, "unrealized_pnl_value", round(float(
-                h.pvd_valuation.statement_market_value
-                + h.pvd_valuation.reconciliation_adjustment
-                - h.pvd_valuation.cost_basis
-            ), _MONEY_DP))
+            setattr(
+                h,
+                "unrealized_pnl_value",
+                _q_money(
+                    h.pvd_valuation.statement_market_value
+                    + h.pvd_valuation.reconciliation_adjustment
+                    - h.pvd_valuation.cost_basis
+                ),
+            )
             h.dividend_rounds = []
             h.accumulated_dividend_thb = None
             h.upcoming_dividend_thb = None
@@ -301,7 +345,7 @@ def recalc_fundamentals_derived(state: PortfolioState) -> None:
 
         # Market cap tier
         mcap = getattr(h, "market_cap_value", None)
-        if mcap is not None and isinstance(mcap, (int, float)) and mcap > 0:
+        if mcap is not None and isinstance(mcap, (int, float, Decimal)) and not isinstance(mcap, bool) and mcap > 0:
             if mcap >= MARKET_CAP_MEGA_USD:
                 setattr(h, "market_cap_tier", "Mega")
             elif mcap >= MARKET_CAP_LARGE_USD:
@@ -313,25 +357,28 @@ def recalc_fundamentals_derived(state: PortfolioState) -> None:
         else:
             setattr(h, "market_cap_tier", "N/A")
 
-        # Yield on cost
+        # Yield on cost (Decimal)
         div_rate = getattr(h, "dividend_per_share", None)
-        if div_rate is not None and isinstance(div_rate, (int, float)) and div_rate >= 0:
-            if h.avg_cost_usd is not None and h.avg_cost_usd > 0:
-                setattr(h, "yield_on_cost", round((div_rate / h.avg_cost_usd) * 100, _PCT_DP))
-            elif h.avg_cost_thb is not None and h.avg_cost_thb > 0:
-                setattr(h, "yield_on_cost", round((div_rate / h.avg_cost_thb) * 100, _PCT_DP))
+        if div_rate is not None and isinstance(div_rate, (int, float, Decimal)) and not isinstance(div_rate, bool) and _d(div_rate) >= _ZERO:
+            div_d = _d(div_rate)
+            if h.avg_cost_usd is not None and _d(h.avg_cost_usd) > _ZERO:
+                setattr(h, "yield_on_cost", _q_pct((div_d / _d(h.avg_cost_usd)) * _HUNDRED))
+            elif h.avg_cost_thb is not None and _d(h.avg_cost_thb) > _ZERO:
+                setattr(h, "yield_on_cost", _q_pct((div_d / _d(h.avg_cost_thb)) * _HUNDRED))
             else:
                 setattr(h, "yield_on_cost", None)
         else:
             setattr(h, "yield_on_cost", None)
 
         # Unrealized PnL Value (THB)
+        units_d = _d(h.units)
+        mv_d = _d(h.market_value_thb)
         if h.avg_cost_usd is not None and h.current_price_usd is not None:
-            cost_thb = h.units * h.avg_cost_usd * current_fx
-            setattr(h, "unrealized_pnl_value", round(h.market_value_thb - cost_thb, _MONEY_DP))
+            cost_thb = units_d * _d(h.avg_cost_usd) * fx_d
+            setattr(h, "unrealized_pnl_value", _q_money(mv_d - cost_thb))
         elif h.avg_cost_thb is not None and h.current_price_thb is not None:
-            cost_thb = h.units * h.avg_cost_thb
-            setattr(h, "unrealized_pnl_value", round(h.market_value_thb - cost_thb, _MONEY_DP))
+            cost_thb = units_d * _d(h.avg_cost_thb)
+            setattr(h, "unrealized_pnl_value", _q_money(mv_d - cost_thb))
         else:
             setattr(h, "unrealized_pnl_value", None)
 
@@ -350,22 +397,22 @@ def recalc_all(state: PortfolioState) -> None:
 def compute_allocation_breakdown(
     state: PortfolioState, group_by: Literal["asset_type", "currency"] = "asset_type"
 ) -> List[Dict]:
-    """คำนวณ Breakdown การจัดสรรสินทรัพย์ตาม asset_type หรือ currency."""
+    """คำนวณ Breakdown การจัดสรรสินทรัพย์ตาม asset_type หรือ currency ด้วย Decimal."""
     recalc_all(state)
-    total_nav = state.summary.total_value_thb
+    total_nav = _d(state.summary.total_value_thb)
 
     buckets: Dict[str, Dict] = {}
     for h in state.holdings:
         key = h.asset_type if group_by == "asset_type" else calc_holding_currency(h)
-        b = buckets.setdefault(key, {"value_thb": 0.0, "count": 0})
-        b["value_thb"] += h.market_value_thb
+        b = buckets.setdefault(key, {"value_thb": _ZERO, "count": 0})
+        b["value_thb"] += _d(h.market_value_thb)
         b["count"] += 1
 
     breakdown = [
         {
             "group": k,
-            "value_thb": round(v["value_thb"], _MONEY_DP),
-            "pct": round((v["value_thb"] / total_nav * 100) if total_nav > 0 else 0.0, _PCT_DP),
+            "value_thb": _q_money(v["value_thb"]),
+            "pct": _q_pct((v["value_thb"] / total_nav) * _HUNDRED) if total_nav > _ZERO else 0.0,
             "count": v["count"],
         }
         for k, v in buckets.items()
@@ -377,49 +424,50 @@ def compute_allocation_breakdown(
 def compute_target_allocation_variance(
     state: PortfolioState
 ) -> Tuple[List[Dict], Optional[str]]:
-    """คำนวณเปรียบเทียบ Target Allocation กับ Actual Allocation ปัจจุบัน."""
+    """คำนวณเปรียบเทียบ Target Allocation กับ Actual Allocation ปัจจุบันด้วย Decimal."""
     recalc_all(state)
-    total_nav = state.summary.total_value_thb
+    total_nav = _d(state.summary.total_value_thb)
 
-    bucket_values: Dict[str, float] = {}
-    unassigned_thb = 0.0
+    bucket_values: Dict[str, Decimal] = {}
+    unassigned_thb = _ZERO
 
     for h in state.holdings:
+        mv_d = _d(h.market_value_thb)
         if h.bucket_id:
-            bucket_values[h.bucket_id] = bucket_values.get(h.bucket_id, 0.0) + h.market_value_thb
+            bucket_values[h.bucket_id] = bucket_values.get(h.bucket_id, _ZERO) + mv_d
         else:
-            unassigned_thb += h.market_value_thb
+            unassigned_thb += mv_d
 
-    total_target_pct = sum(t.target_percent for t in state.allocation_targets)
+    total_target_pct = sum((_d(t.target_percent) for t in state.allocation_targets), _ZERO)
     warning_flag: Optional[str] = None
-    if abs(total_target_pct - 100.0) > 0.01:
-        warning_flag = f"ผลรวมเป้าหมาย ({total_target_pct:.1f}%) ไม่เท่ากับ 100%"
+    if abs(total_target_pct - _HUNDRED) > Decimal("0.01"):
+        warning_flag = f"ผลรวมเป้าหมาย ({float(total_target_pct):.1f}%) ไม่เท่ากับ 100%"
 
     summaries = []
     for t in state.allocation_targets:
-        actual_thb = bucket_values.get(t.bucket_id, 0.0)
-        actual_pct = round((actual_thb / total_nav) * 100, _PCT_DP) if total_nav > 0 else 0.0
-        variance = round(actual_pct - t.target_percent, _PCT_DP)
+        actual_thb = bucket_values.get(t.bucket_id, _ZERO)
+        actual_pct_d = ((actual_thb / total_nav) * _HUNDRED).quantize(_PCT_QUANTUM, rounding=ROUND_HALF_UP) if total_nav > _ZERO else _ZERO
+        variance_d = (actual_pct_d - _d(t.target_percent)).quantize(_PCT_QUANTUM, rounding=ROUND_HALF_UP)
 
         summaries.append({
             "bucket_id": t.bucket_id,
             "name": t.name,
             "target_percent": t.target_percent,
-            "actual_value_thb": round(actual_thb, _MONEY_DP),
-            "actual_percent": actual_pct,
-            "variance": variance,
+            "actual_value_thb": _q_money(actual_thb),
+            "actual_percent": float(actual_pct_d),
+            "variance": float(variance_d),
             "color": t.color,
         })
 
-    if unassigned_thb > _FLOAT_EPS:
-        actual_pct = round((unassigned_thb / total_nav) * 100, _PCT_DP) if total_nav > 0 else 0.0
+    if unassigned_thb > _d(_FLOAT_EPS):
+        actual_pct_d = ((unassigned_thb / total_nav) * _HUNDRED).quantize(_PCT_QUANTUM, rounding=ROUND_HALF_UP) if total_nav > _ZERO else _ZERO
         summaries.append({
             "bucket_id": "unassigned",
             "name": "Unassigned",
             "target_percent": 0.0,
-            "actual_value_thb": round(unassigned_thb, _MONEY_DP),
-            "actual_percent": actual_pct,
-            "variance": actual_pct,
+            "actual_value_thb": _q_money(unassigned_thb),
+            "actual_percent": float(actual_pct_d),
+            "variance": float(actual_pct_d),
             "color": "#64748B",
         })
 

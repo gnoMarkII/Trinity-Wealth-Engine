@@ -90,8 +90,8 @@ export default function KanbanCardOutputs({ jobId, refreshVersion, onStatusChang
       </div>
 
       {outputs.executive_summary ? (
-        <article className="rounded-xl border border-orange-200/80 bg-orange-50/60 p-3 shadow-[0_8px_22px_rgba(251,140,0,0.06)]">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-orange-800">Executive Research Summary</p>
+        <article className="rounded-xl border border-emerald-200/80 bg-gradient-to-b from-emerald-50/55 via-white to-sky-50/35 p-3 shadow-[0_8px_22px_rgba(16,185,129,0.06)]">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">Executive Research Summary</p>
           <div className="mt-2 text-xs leading-relaxed text-slate-700">
             <OutputMarkdown content={outputs.executive_summary} />
           </div>

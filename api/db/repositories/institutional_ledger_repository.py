@@ -179,6 +179,15 @@ def list_latest_catalysts(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [_catalyst_row(row) for row in rows]
 
 
+def list_catalyst_revisions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Return every retained catalyst revision in deterministic version order."""
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT * FROM catalyst_revisions ORDER BY catalyst_id, revision"
+    ).fetchall()
+    return [_catalyst_row(row) for row in rows]
+
+
 def insert_source_capture(conn: sqlite3.Connection, capture: Mapping[str, Any]) -> dict[str, Any]:
     conn.row_factory = sqlite3.Row
     source = dict(capture)

@@ -38,7 +38,9 @@ from application.earnings_call.errors import (
 )
 from application.earnings_call.service import EarningsCallApplicationService
 from application.earnings_call.workflow import EarningsCallRunStatus
+from core.logger import get_logger
 
+logger = get_logger(__name__)
 router = APIRouter()
 
 
@@ -97,7 +99,7 @@ def summarize_earnings_call(
         run = service.summarize_and_store(request_dto)
     except EarningsCallValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     except EarningsCallProviderUnavailableError as exc:
@@ -217,7 +219,7 @@ def get_earnings_calls(
         notes = service.list_earnings_calls(ticker=ticker)
     except EarningsCallValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     except Exception as exc:
@@ -287,9 +289,10 @@ def sync_promise_ledger(
             limit_calls=limit_calls,
         )
     except Exception as exc:
+        logger.exception("Failed to sync promise ledger for %s: %s", ticker, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to sync promise ledger for {ticker}: {exc}",
+            detail="Failed to sync promise ledger due to an internal error.",
         ) from exc
 
 

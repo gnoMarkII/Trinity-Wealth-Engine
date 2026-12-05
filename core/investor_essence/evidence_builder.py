@@ -14,7 +14,6 @@ from core.investor_essence.models import (
     Answer,
     AnswerKind,
     EvidenceSnapshot,
-    EvidenceType,
     GeneratedQuestion,
 )
 from core.investor_essence.interview import EssenceSession

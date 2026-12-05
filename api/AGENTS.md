@@ -14,9 +14,11 @@ This directory contains FastAPI routers, background saga workers, dependency inj
 
 ---
 
-## 2. 🔄 Saga State Machine & Transactional Outbox
+## 2. 🔄 Saga State Machine, Workers & Transactional Outbox
 
-1. **Transactional Outbox:** Background jobs and state mutations must be recorded within the same SQLite transaction via Unit of Work before notifying workers.
-2. **Execution Lease Fencing:** Workers must check and respect `owns_execution` / lease locks to prevent split-brain processing.
-3. **No Direct DAOs in Routers:** Routers in `api/routers/` must consume application services or dependency providers, never raw filesystem or database connections directly.
-4. **Idempotency:** Mutations should support idempotency keys to ensure safe retries from client apps.
+1. **Canonical Router & Schema Split:** All production HTTP endpoints live in `api/routers/` (protected by `Depends(require_session)` unless explicitly public like `/health` or `/api/auth/login`), and all request/response Pydantic DTOs live in `api/schemas/`.
+2. **Background Workers (`api/workers/`):** Long-running asynchronous workers (`earnings_call_outbox_worker.py`, `investor_workflow_worker.py`, `portfolio_snapshot_worker.py`) plus job queues (`api/jobs.py`, `api/notebooklm_worker.py`) must invoke Application Services and UoW/Repository Ports, never `api.state_db` directly.
+3. **Transactional Outbox:** Background jobs and state mutations must be recorded within the same SQLite transaction via `DbUnitOfWork` before notifying workers.
+4. **Execution Lease & Optimistic CAS Fencing:** Workers must acquire `owns_execution` lease tokens or atomic CAS claims (`claim_for_execution`) before executing irreversible external calls (LLM, Vault, NotebookLM) to prevent split-brain processing.
+5. **No Direct DAOs or Filesystem I/O in Routers:** Routers in `api/routers/` must consume application services via `api/dependencies.py`, never raw filesystem or database connections directly.
+6. **Idempotency:** Mutations should support deterministic idempotency keys / content hashes to ensure safe retries from client apps.

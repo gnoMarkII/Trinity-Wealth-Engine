@@ -3,22 +3,60 @@ import { api, ApiError } from '../../api/client'
 import type { KanbanCardDTO } from '../../api/types'
 import { columnForStatus, type TerminalStatus } from '../../lib/agentStatus'
 import LiveTerminal from '../LiveTerminal'
+import KanbanCard from '../kanban/KanbanCard'
 import KanbanColumn from '../kanban/KanbanColumn'
 import KanbanDetailDrawer from '../kanban/KanbanDetailDrawer'
 import KanbanCardModal from '../kanban/KanbanCardModal'
 import AddCardDropdown from '../kanban/AddCardDropdown'
 import EditTemplateModal from '../kanban/EditTemplateModal'
 import TextInput from '../ui/TextInput'
+import {
+  ActivityPulseIcon,
+  CheckCircleIcon,
+  ClockAlertIcon,
+  InboxTrayIcon,
+  RefreshIcon,
+} from '../ui/AppIcons'
 import type { ColumnDef, FlowFilter, StatusFilter, WorkspacePreview } from '../kanban/types'
 import { FLOW_OPTIONS } from '../../lib/flows'
 import { loadQuickTemplates, saveQuickTemplates, type QuickTemplate } from '../../lib/quickTemplateStorage'
 
-export const KANBAN_COLUMNS: ColumnDef[] = [
-  { key: 'backlog', label: 'Backlog', icon: '📥' },
-  { key: 'approval', label: 'Request Approve', icon: '🙋' },
-  { key: 'executing', label: 'Workers Executing', icon: '🔍' },
-  { key: 'done', label: 'Done', icon: '✅' },
+const KANBAN_COLUMNS: ColumnDef[] = [
+  { key: 'backlog', label: 'Backlog', icon: '' },
+  { key: 'approval', label: 'Request Approve', icon: '' },
+  { key: 'executing', label: 'Workers Executing', icon: '' },
+  { key: 'done', label: 'Done', icon: '' },
 ]
+
+// Linear-style priority order for Split Desk Grouped Queue: urgent approvals & running jobs always on top
+const QUEUE_PRIORITY_ORDER = ['approval', 'executing', 'backlog', 'done'] as const
+
+const QUEUE_GROUP_META: Record<
+  string,
+  { label: string; dotClass: string; badgeClass: string; emptyHint?: string }
+> = {
+  approval: {
+    label: 'รออนุมัติ (Request Approve)',
+    dotClass: 'bg-amber-500 animate-pulse',
+    badgeClass: 'bg-amber-100 text-amber-800',
+  },
+  executing: {
+    label: 'กำลังดำเนินการ (Executing)',
+    dotClass: 'bg-sky-500 animate-pulse',
+    badgeClass: 'bg-sky-100 text-sky-800',
+  },
+  backlog: {
+    label: 'คิวงาน (Backlog)',
+    dotClass: 'bg-slate-400',
+    badgeClass: 'bg-slate-100 text-slate-600',
+    emptyHint: 'ยังไม่มีงานใน Backlog — กด + สร้างงาน หรือสั่งผ่าน Hermes ได้เลย',
+  },
+  done: {
+    label: 'เสร็จล่าสุด (Done · 3 วัน)',
+    dotClass: 'bg-emerald-500',
+    badgeClass: 'bg-emerald-100 text-emerald-800',
+  },
+}
 
 const STATUS_COLUMN_MAP: Record<StatusFilter, string[]> = {
   active: ['approval', 'executing'],
@@ -54,18 +92,30 @@ export interface ManagerKanbanViewProps {
   layoutMode?: 'compact' | 'wide' | 'full'
   refreshTrigger?: number
   selectedJobId?: string | null
+  highlightedJobId?: string | null
+  requestedCardId?: string | null
+  requestedInspectorTab?: 'summary' | 'log'
+  onInspectorClosed?: () => void
+  onPinCardToChat?: (card: KanbanCardDTO) => void
   onAskAiWithCard?: (prompt: string, card: KanbanCardDTO) => void
   onWatchPipeline?: (jobId: string) => void
   onApprovalCountChange?: (count: number) => void
+  onCardsSync?: (cards: KanbanCardDTO[]) => void
 }
 
 export default function ManagerKanbanView({
   layoutMode = 'compact',
   refreshTrigger,
   selectedJobId,
+  highlightedJobId,
+  requestedCardId,
+  requestedInspectorTab = 'summary',
+  onInspectorClosed,
+  onPinCardToChat,
   onAskAiWithCard,
   onWatchPipeline,
   onApprovalCountChange,
+  onCardsSync,
 }: ManagerKanbanViewProps) {
   const [cards, setCards] = useState<KanbanCardDTO[]>([])
   const [modalState, setModalState] = useState<ModalState>(null)
@@ -85,7 +135,8 @@ export default function ManagerKanbanView({
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('all')
   const [search, setSearch] = useState('')
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
-  const [compactActiveTab, setCompactActiveTab] = useState<string>('backlog')
+  const [inspectorTab, setInspectorTab] = useState<'summary' | 'log'>('summary')
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
 
   const tickTimer = useRef<number | null>(null)
   const noticeDismissTimer = useRef<number | null>(null)
@@ -101,7 +152,36 @@ export default function ManagerKanbanView({
     cardsRef.current = cards
     const approvalCount = cards.filter((c) => c.column_name === 'approval').length
     onApprovalCountChange?.(approvalCount)
-  }, [cards, onApprovalCountChange])
+    onCardsSync?.(cards)
+  }, [cards, onApprovalCountChange, onCardsSync])
+
+  // Open requested card when triggered from Unified Action Strip, Chat Job Card, or URL Deep-Link
+  useEffect(() => {
+    if (!requestedCardId) return
+    if (selectedJobId) {
+      handledJobIdRef.current = selectedJobId
+    }
+    setSelectedCardId(requestedCardId)
+    setInspectorTab(requestedInspectorTab)
+  }, [requestedCardId, requestedInspectorTab, selectedJobId])
+
+  // Escape closes Slide-Over Card Inspector cleanly before any outer panel listeners
+  useEffect(() => {
+    if (!selectedCardId) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (selectedJobId) {
+          handledJobIdRef.current = selectedJobId
+        }
+        setSelectedCardId(null)
+        onInspectorClosed?.()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [selectedCardId, selectedJobId, onInspectorClosed])
 
   function removeActiveDispatch(cardId: string) {
     setActiveDispatches((prev) => {
@@ -173,9 +253,7 @@ export default function ManagerKanbanView({
         // Mark as handled immediately so subsequent polls or user card changes are never overridden
         handledJobIdRef.current = targetJobId
         setSelectedCardId(match.card_id)
-        if (layoutMode === 'compact') {
-          setCompactActiveTab(match.column_name)
-        }
+        setInspectorTab(requestedInspectorTab)
         return true
       }
       return false
@@ -213,7 +291,7 @@ export default function ManagerKanbanView({
       window.clearTimeout(timer1)
       window.clearTimeout(timer2)
     }
-  }, [selectedJobId, cards, layoutMode])
+  }, [selectedJobId, cards, layoutMode, requestedInspectorTab])
 
   useEffect(() => {
     if (activeCount > 0) {
@@ -339,9 +417,7 @@ export default function ManagerKanbanView({
       const instruction = card.prompt?.trim() || card.title
       const job = await api.dispatchJob(instruction, card.card_id, flow, card.scope ?? 'both', true)
       if (job.status === 'awaiting_approval') {
-        if (layoutMode === 'compact') {
-          setCompactActiveTab('approval')
-        }
+        setCollapsedGroups((prev) => ({ ...prev, approval: false }))
         flashNotice('ส่งการ์ดเข้า Request Approve แล้ว — กรุณากดยอมรับก่อนเริ่มรัน')
       } else {
         setActiveDispatches((prev) => ({
@@ -437,7 +513,13 @@ export default function ManagerKanbanView({
     const filtered = cards.filter((c) => {
       if (c.column_name !== colKey) return false
       if (flowFilter !== 'all' && c.flow !== flowFilter) return false
-      if (searchLower && !c.title.toLowerCase().includes(searchLower)) return false
+      if (searchLower) {
+        const seqTag = c.display_seq != null ? `#ag-${c.display_seq}` : ''
+        const matchesTitle = c.title.toLowerCase().includes(searchLower)
+        const matchesSeq = seqTag.includes(searchLower) || (c.display_seq != null && String(c.display_seq) === searchLower)
+        const matchesPrompt = Boolean(c.prompt && c.prompt.toLowerCase().includes(searchLower))
+        if (!matchesTitle && !matchesSeq && !matchesPrompt) return false
+      }
       if (colKey === 'done' && daysSince(c.updated_at) > DONE_HIDE_AFTER_DAYS) return false
       return true
     })
@@ -448,25 +530,72 @@ export default function ManagerKanbanView({
   }
 
   function handleAskAi(card: KanbanCardDTO) {
+    if (onPinCardToChat) {
+      onPinCardToChat(card)
+      return
+    }
     if (!onAskAiWithCard) return
     const prompt = `กรุณาช่วยวิเคราะห์และให้คำแนะนำสำหรับงานนี้:\n- ID: #AG-${card.display_seq ?? card.card_id}\n- Flow: ${card.flow}\n- หัวข้องาน: ${card.title}\n- คำสั่ง: ${card.prompt?.trim() || '(ไม่มีคำสั่งเพิ่มเติม)'}\n- สถานะปัจจุบัน: ${card.column_name}`
     onAskAiWithCard(prompt, card)
   }
 
+  function handleCloseInspector() {
+    if (selectedJobId) {
+      handledJobIdRef.current = selectedJobId
+    }
+    setSelectedCardId(null)
+    onInspectorClosed?.()
+  }
+
+  function openCardInspector(card: KanbanCardDTO, tab: 'summary' | 'log' = 'summary') {
+    setSelectedCardId(card.card_id)
+    setInspectorTab(tab)
+  }
+
+  function renderGroupIcon(colKey: string) {
+    if (colKey === 'approval') return <ClockAlertIcon className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+    if (colKey === 'executing') return <ActivityPulseIcon className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+    if (colKey === 'done') return <CheckCircleIcon className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+    return <InboxTrayIcon className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+  }
+
   const selectedCard = cards.find((c) => c.card_id === selectedCardId) ?? null
+  const isQueueMode = layoutMode === 'compact'
 
   return (
-    <div className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-slate-50/50">
-      {/* Top Filter and Controls Bar */}
-      <div className="shrink-0 space-y-2 border-b border-sky-100/70 bg-white/70 p-2.5 backdrop-blur-md">
-        <div className="flex items-center gap-2">
+    <div className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-slate-50/45 relative">
+      {/* Compact Single-Tier Toolbar (eliminates nested status/column tab conflict) */}
+      <div className="shrink-0 space-y-2 border-b border-sky-100/80 bg-white/80 px-3 py-2 backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-2">
           <TextInput
             uiSize="sm"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาชื่องาน..."
-            className="flex-1 min-w-[130px]"
+            placeholder="ค้นหาชื่องาน, #AG-xx หรือคำสั่ง..."
+            className="flex-1 min-w-[120px]"
           />
+          <select
+            value={flowFilter}
+            onChange={(e) => setFlowFilter(e.target.value as FlowFilter)}
+            aria-label="กรองตามกระบวนงาน"
+            className="rounded-lg border border-sky-100 bg-white/95 px-2 py-1 text-xs font-medium text-sky-950 shadow-sm focus:outline-none focus:ring-1 focus:ring-sky-300"
+          >
+            <option value="all">ทุก Flow</option>
+            {FLOW_OPTIONS.map((f) => (
+              <option key={f.key} value={f.key}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => refresh().catch(() => {})}
+            title="รีเฟรชข้อมูลบอร์ดงาน"
+            aria-label="รีเฟรชข้อมูลบอร์ดงาน"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-100 bg-white text-sky-700 shadow-sm hover:bg-sky-50 transition-colors"
+          >
+            <RefreshIcon className="h-3.5 w-3.5" />
+          </button>
           <AddCardDropdown
             quickTemplates={quickTemplates}
             onQuickCreate={handleQuickCreate}
@@ -475,55 +604,35 @@ export default function ManagerKanbanView({
           />
         </div>
 
-        {/* Filters Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          {/* Status Tabs */}
-          <div className="flex items-center rounded-lg bg-sky-100/50 p-0.5">
-            {STATUS_TABS.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setStatusFilter(t.key)}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-all ${
-                  statusFilter === t.key
-                    ? 'bg-white text-sky-950 shadow-sm'
-                    : 'text-slate-500 hover:text-sky-900'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Flow Dropdown / Filter & Manual Refresh */}
-          <div className="flex items-center gap-1.5">
-            <select
-              value={flowFilter}
-              onChange={(e) => setFlowFilter(e.target.value as FlowFilter)}
-              className="rounded-lg border border-sky-100 bg-white/90 px-2.5 py-1 text-xs font-medium text-sky-950 shadow-sm focus:outline-none focus:ring-1 focus:ring-sky-300"
-            >
-              <option value="all">ทุกกระบวนงาน (Flows)</option>
-              {FLOW_OPTIONS.map((f) => (
-                <option key={f.key} value={f.key}>
-                  {f.label}
-                </option>
+        {/* Status Filter Bar — Only shown in Wide/Full 4-Column Board Mode */}
+        {!isQueueMode && (
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center rounded-lg bg-sky-100/50 p-0.5">
+              {STATUS_TABS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setStatusFilter(t.key)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-all ${
+                    statusFilter === t.key
+                      ? 'bg-white text-sky-950 shadow-sm'
+                      : 'text-slate-500 hover:text-sky-900'
+                  }`}
+                >
+                  {t.label}
+                </button>
               ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => refresh().catch(() => {})}
-              title="รีเฟรชข้อมูลบอร์ดงาน"
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-sky-100 bg-white text-xs text-sky-700 shadow-sm hover:bg-sky-50 transition-colors"
-            >
-              🔄
-            </button>
+            </div>
+            <span className="text-[11px] font-medium text-slate-500">
+              แสดงการ์ดทั้งหมดในบอร์ด ({cards.length})
+            </span>
           </div>
-        </div>
+        )}
       </div>
 
       {notice && (
         <div
-          className={`mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 ${
+          className={`mx-3 mt-2 rounded-xl border border-amber-200 bg-amber-50/95 px-3 py-1.5 text-xs font-medium text-amber-800 ${
             noticeLeaving ? 'animate-notice-out' : 'animate-notice-in'
           }`}
         >
@@ -531,154 +640,160 @@ export default function ManagerKanbanView({
         </div>
       )}
       {error && (
-        <div className="mx-3 mt-2 animate-notice-in rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+        <div className="mx-3 mt-2 animate-notice-in rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700">
           {error}
         </div>
       )}
 
-      {/* Main Board Container */}
+      {/* Main Board / Queue Container */}
       <div className="flex-1 min-h-0 overflow-hidden relative">
-        {layoutMode === 'compact' ? (
-          /* COMPACT MODE: 1 Column at a time with quick Swimlane tabs or full-screen card drawer */
-          selectedCard ? (
-            <div className="flex h-full min-h-0 flex-col overflow-hidden">
-              <div className="flex shrink-0 items-center justify-between border-b border-sky-100 bg-sky-50/70 px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCardId(null)}
-                  className="flex items-center gap-1 text-xs font-semibold text-sky-800 hover:text-sky-950 transition-colors"
-                >
-                  <span>←</span>
-                  <span>กลับไปที่บอร์ด</span>
-                </button>
-                <span className="font-mono text-[11px] text-slate-500">#AG-{selectedCard.display_seq}</span>
-              </div>
-              <div className="flex-1 min-h-0 h-full flex flex-col overflow-hidden">
-                <KanbanDetailDrawer
-                  card={selectedCard}
-                  embedded={true}
-                  onClose={() => setSelectedCardId(null)}
-                  onCardTransition={refresh}
-                  onDispatchCard={(c, flow) => dispatchCard(c, flow)}
-                  onAskAi={handleAskAi}
-                  onWatchPipeline={onWatchPipeline}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="flex h-full min-h-0 flex-col p-2.5 overflow-hidden">
-              {/* Compact Column Tab Selectors */}
-              <div className="mb-2 flex shrink-0 items-center justify-between gap-1 overflow-x-auto rounded-xl bg-sky-100/40 p-1">
-                {visibleColumns.map((col) => {
-                  const count = cardsForColumn(col.key).length
-                  const isActive = compactActiveTab === col.key
-                  return (
-                    <button
-                      key={col.key}
-                      type="button"
-                      onClick={() => setCompactActiveTab(col.key)}
-                      className={`flex flex-1 min-w-[70px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs sm:text-[13px] font-semibold transition-all ${
-                        isActive
-                          ? 'bg-white text-sky-950 shadow-sm'
-                          : 'text-slate-600 hover:text-sky-900'
-                      }`}
-                    >
-                      <span>{col.icon}</span>
-                      <span className="truncate">{col.label}</span>
-                      <span className="rounded-full bg-sky-200/60 px-1.5 py-0.5 text-[11px] font-mono font-bold">
-                        {count}
+        {isQueueMode ? (
+          /* SPLIT DESK MODE: Linear-style Grouped Priority Queue (all 4 statuses visible at once!) */
+          <div className="custom-scrollbar h-full overflow-y-auto p-3 space-y-4" data-testid="kanban-priority-queue">
+            {QUEUE_PRIORITY_ORDER.map((colKey) => {
+              const groupCards = cardsForColumn(colKey)
+              const meta = QUEUE_GROUP_META[colKey]!
+              // Always keep Request Approve & Executing visible when non-empty; hide empty approval/executing/done to stay calm
+              if (groupCards.length === 0 && colKey !== 'backlog') {
+                return null
+              }
+              const isCollapsed = Boolean(collapsedGroups[colKey])
+              return (
+                <section key={colKey} className="space-y-2" aria-label={meta.label}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGroups((prev) => ({ ...prev, [colKey]: !prev[colKey] }))
+                    }
+                    className="flex w-full items-center justify-between rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-sky-50/70"
+                  >
+                    <span className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      <span className={`h-2 w-2 rounded-full ${meta.dotClass}`} />
+                      {renderGroupIcon(colKey)}
+                      <span>{meta.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] font-bold ${meta.badgeClass}`}>
+                        {groupCards.length}
                       </span>
-                    </button>
-                  )
-                })}
-              </div>
+                      <span className="text-[11px] text-slate-400">{isCollapsed ? '▸' : '▾'}</span>
+                    </span>
+                  </button>
 
-              {/* Render Active Column in Compact Mode */}
-              <div className="flex-1 min-h-0 h-full flex flex-col overflow-hidden">
-                {visibleColumns
-                  .filter((col) => col.key === compactActiveTab)
-                  .map((col) => (
-                    <KanbanColumn
-                      key={col.key}
-                      column={col}
-                      cards={cardsForColumn(col.key)}
-                      isBacklogColumn={col.key === 'backlog'}
-                      isApprovalColumn={col.key === 'approval'}
-                      removingIds={removingIds}
-                      selectedCardId={selectedCardId}
-                      workspacePreviewFor={workspacePreviewFor}
-                      staggerCards={!hasLoadedOnceRef.current}
-                      dispatchDisabled={dispatching}
-                      approvalActionDisabled={dispatching}
-                      onDeleteCard={deleteCard}
-                      onCardClick={(c) => setSelectedCardId(c.card_id)}
-                      onEditCard={openEditModal}
-                      onDispatchCard={(c) => {
-                        setError(null)
-                        dispatchCard(c, c.flow ?? 'manager')
-                      }}
-                      onApproveCard={col.key === 'approval' ? handleApproveCard : undefined}
-                      onRejectCard={col.key === 'approval' ? handleRejectCard : undefined}
-                      onAskAiCard={handleAskAi}
-                    />
-                  ))}
-              </div>
-            </div>
-          )
-        ) : (
-          /* WIDE & FULL MODE: 4 Columns side-by-side with optional Right-Hand Drawer */
-          <div className="flex h-full w-full min-h-0 overflow-hidden">
-            {/* Columns Area */}
-            <div className="flex-1 min-h-0 min-w-0 overflow-x-auto p-3">
-              <div
-                className="grid h-full min-h-0 gap-3 pb-2"
-                style={{
-                  gridTemplateColumns: `repeat(${visibleColumns.length}, minmax(240px, 1fr))`,
-                }}
-              >
-                {visibleColumns.map((col) => (
-                  <KanbanColumn
-                    key={col.key}
-                    column={col}
-                    cards={cardsForColumn(col.key)}
-                    isBacklogColumn={col.key === 'backlog'}
-                    isApprovalColumn={col.key === 'approval'}
-                    removingIds={removingIds}
-                    selectedCardId={selectedCardId}
-                    workspacePreviewFor={workspacePreviewFor}
-                    staggerCards={!hasLoadedOnceRef.current}
-                    dispatchDisabled={dispatching}
-                    approvalActionDisabled={dispatching}
-                    onDeleteCard={deleteCard}
-                    onCardClick={(c) => setSelectedCardId(c.card_id)}
-                    onEditCard={openEditModal}
-                    onDispatchCard={(c) => {
-                      setError(null)
-                      dispatchCard(c, c.flow ?? 'manager')
-                    }}
-                    onApproveCard={col.key === 'approval' ? handleApproveCard : undefined}
-                    onRejectCard={col.key === 'approval' ? handleRejectCard : undefined}
-                    onAskAiCard={handleAskAi}
-                  />
-                ))}
-              </div>
-            </div>
-
-            {/* Split Drawer in Wide/Full Mode */}
-            {selectedCard && (
-              <div className="w-[380px] shrink-0 h-full min-h-0 flex flex-col border-l border-sky-100 bg-white overflow-hidden">
-                <KanbanDetailDrawer
-                  card={selectedCard}
-                  embedded={true}
-                  onClose={() => setSelectedCardId(null)}
-                  onCardTransition={refresh}
-                  onDispatchCard={(c, flow) => dispatchCard(c, flow)}
-                  onAskAi={handleAskAi}
-                  onWatchPipeline={onWatchPipeline}
-                />
-              </div>
-            )}
+                  {!isCollapsed && (
+                    groupCards.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-sky-200/80 bg-white/60 px-3.5 py-4 text-center text-xs text-slate-500">
+                        {meta.emptyHint || 'ไม่มีรายการในกลุ่มนี้'}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {groupCards.map((c) => (
+                          <KanbanCard
+                            key={c.card_id}
+                            card={c}
+                            removing={removingIds.has(c.card_id)}
+                            selected={c.card_id === selectedCardId}
+                            highlighted={Boolean(highlightedJobId && c.job_id === highlightedJobId)}
+                            isDone={colKey === 'done'}
+                            workspacePreview={workspacePreviewFor(c)}
+                            onDelete={() => deleteCard(c.card_id)}
+                            onClick={() => openCardInspector(c, 'summary')}
+                            editable={colKey === 'backlog'}
+                            awaitingApproval={colKey === 'approval'}
+                            approvalActionDisabled={dispatching}
+                            dispatchDisabled={dispatching}
+                            onEdit={colKey === 'backlog' ? () => openEditModal(c) : undefined}
+                            onDispatch={
+                              colKey === 'backlog'
+                                ? () => {
+                                    setError(null)
+                                    dispatchCard(c, c.flow ?? 'manager')
+                                  }
+                                : undefined
+                            }
+                            onApprove={colKey === 'approval' ? () => handleApproveCard(c) : undefined}
+                            onReject={colKey === 'approval' ? () => handleRejectCard(c) : undefined}
+                            onAskAi={() => handleAskAi(c)}
+                            onWatchLog={c.job_id ? () => openCardInspector(c, 'log') : undefined}
+                          />
+                        ))}
+                      </div>
+                    )
+                  )}
+                </section>
+              )
+            })}
           </div>
+        ) : (
+          /* BOARD FOCUS / WIDE MODE: 4 Columns side-by-side (never squeezed by drawer!) */
+          <div className="h-full w-full min-h-0 overflow-x-auto p-3 custom-scrollbar">
+            <div
+              className="grid h-full min-h-0 gap-2.5 pb-2"
+              style={{
+                gridTemplateColumns: `repeat(${visibleColumns.length}, minmax(205px, 1fr))`,
+              }}
+            >
+              {visibleColumns.map((col) => (
+                <KanbanColumn
+                  key={col.key}
+                  column={col}
+                  cards={cardsForColumn(col.key)}
+                  isBacklogColumn={col.key === 'backlog'}
+                  isApprovalColumn={col.key === 'approval'}
+                  removingIds={removingIds}
+                  selectedCardId={selectedCardId}
+                  highlightedJobId={highlightedJobId}
+                  workspacePreviewFor={workspacePreviewFor}
+                  staggerCards={!hasLoadedOnceRef.current}
+                  dispatchDisabled={dispatching}
+                  approvalActionDisabled={dispatching}
+                  onDeleteCard={deleteCard}
+                  onCardClick={(c) => openCardInspector(c, 'summary')}
+                  onEditCard={openEditModal}
+                  onDispatchCard={(c) => {
+                    setError(null)
+                    dispatchCard(c, c.flow ?? 'manager')
+                  }}
+                  onApproveCard={col.key === 'approval' ? handleApproveCard : undefined}
+                  onRejectCard={col.key === 'approval' ? handleRejectCard : undefined}
+                  onAskAiCard={handleAskAi}
+                  onWatchLogCard={(c) => openCardInspector(c, 'log')}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Non-Cramping Glass Slide-Over Card Inspector (works seamlessly in BOTH Queue and 4-Column Board!) */}
+        {selectedCard && (
+          <>
+            <div
+              className="absolute inset-0 z-20 bg-slate-900/12 backdrop-blur-[2px] transition-opacity"
+              onClick={handleCloseInspector}
+              aria-hidden="true"
+            />
+            <div
+              data-testid="kanban-slideover-inspector"
+              className="absolute inset-y-2 right-2 z-30 flex w-[min(440px,calc(100%-16px))] flex-col overflow-hidden rounded-2xl border border-sky-200/90 bg-white/95 shadow-[-12px_12px_36px_rgba(15,23,42,0.14)] backdrop-blur-xl animate-card-in"
+            >
+              <KanbanDetailDrawer
+                card={selectedCard}
+                embedded={true}
+                initialTab={inspectorTab}
+                onClose={handleCloseInspector}
+                onCardTransition={refresh}
+                onDispatchCard={(c, flow) => dispatchCard(c, flow)}
+                onAskAi={(c) => {
+                  handleCloseInspector()
+                  handleAskAi(c)
+                }}
+                onWatchPipeline={(jobId) => {
+                  setInspectorTab('log')
+                  onWatchPipeline?.(jobId)
+                }}
+              />
+            </div>
+          </>
         )}
       </div>
 

@@ -221,7 +221,7 @@ def fetch_news_for_pitching(
                 try:
                     content = md_file.read_text(encoding="utf-8")
                     entity_type = extract_yaml_frontmatter_value(content, "entity_type")
-                    if entity_type and entity_type != "youtube_insight":
+                    if entity_type and entity_type not in {"youtube_insight", "youtube_summary"}:
                         continue
 
                     date_str = extract_yaml_frontmatter_value(content, "date")

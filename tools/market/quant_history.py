@@ -84,7 +84,7 @@ def save_equity_quant_snapshot(signals: QuantSignals, *, note_writer: KnowledgeN
         note_writer.write_note(
             metadata={
                 "title": f"{ticker_upper} Quant Signals {date_str}",
-                "entity_type": "equity_quant_snapshot",
+                "entity_type": "quant_snapshot",
                 "ticker": ticker_upper,
                 "market": signals.market,
                 "date": date_str,

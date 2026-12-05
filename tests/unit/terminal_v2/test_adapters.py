@@ -224,6 +224,60 @@ def test_treasury_yield_curve_parses_xml():
     assert yc.spread_10y_3m_bps == 93.0
 
 
+def test_treasury_yield_curve_parses_official_csv():
+    sample_csv = (
+        'Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"\n'
+        "12/02/2026,4.29,4.31,4.30,4.33,4.45,4.52,4.72,4.86,4.88,4.91,4.98,5.07,5.46,5.42\n"
+        "11/30/2026,4.25,4.27,,4.31,4.40,4.50,4.70,4.82,4.85,4.89,4.95,5.01,5.40,5.38\n"
+    )
+    cache = ThreadSafeTTLCache(default_ttl_seconds=10800.0)
+    adapter = TreasuryAdapter(cache=cache)
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.text = sample_csv
+
+    with patch("requests.get", return_value=mock_resp):
+        latest = adapter.get_yield_curve()
+        nov = adapter.get_yield_curve("202611")
+
+    assert latest.observation_date == "2026-12-02"
+    latest_tenors = {p.maturity: p.yield_percent for p in latest.yields}
+    assert latest_tenors["1 Mo"] == 4.29
+    assert latest_tenors["3 Mo"] == 4.33
+    assert latest_tenors["2 Yr"] == 4.86
+    assert latest_tenors["10 Yr"] == 5.07
+    assert latest_tenors["30 Yr"] == 5.42
+    assert latest.spread_10y_2y_bps == 21.0
+    assert latest.spread_10y_3m_bps == 74.0
+
+    # Month filtering picks latest November row and preserves missing tenor as None (not 0.0)
+    assert nov.observation_date == "2026-11-30"
+    nov_tenors = {p.maturity: p.yield_percent for p in nov.yields}
+    assert nov_tenors["2 Mo"] is None
+    assert nov_tenors["10 Yr"] == 5.01
+    assert nov.spread_10y_2y_bps == 19.0
+
+
+def test_treasury_yield_curve_falls_back_to_current_month_csv_on_404():
+    sample_csv = (
+        'Date,"1 Mo","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"\n'
+        "12/02/2026,4.29,4.30,4.33,4.45,4.52,4.72,4.86,4.88,4.91,4.98,5.07,5.46,5.42\n"
+    )
+    cache = ThreadSafeTTLCache(default_ttl_seconds=10800.0)
+    adapter = TreasuryAdapter(cache=cache)
+
+    resp_404 = MagicMock(status_code=404, text="Not Found")
+    resp_200 = MagicMock(status_code=200, text=sample_csv)
+
+    with patch("requests.get", side_effect=[resp_404, resp_200]) as mock_get:
+        yc = adapter.get_yield_curve()
+
+    assert mock_get.call_count == 2
+    assert yc.observation_date == "2026-12-02"
+    assert yc.spread_10y_2y_bps == 21.0
+
+
 def test_treasury_auctions_parses_json():
     fixture_json = json.loads(_read_fixture("treasury_auctions.json"))
     cache = ThreadSafeTTLCache(default_ttl_seconds=10800.0)

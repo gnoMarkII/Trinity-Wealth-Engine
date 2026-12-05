@@ -133,6 +133,9 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
     Args:
         ticker (str): Ticker symbol เช่น 'AAPL', 'PTT' (ห้ามมี .BK suffix — ระบบจะเติมให้)
         market (Literal["TH","US"]): 'TH' สำหรับหุ้นไทย (SET) หรือ 'US' สำหรับหุ้นอเมริกา (default)
+
+    Returns:
+        str: JSON string ของ EquityQuantSignals ที่คำนวณแบบ deterministic หรือข้อความ Error.
     """
     try:
         resolved = resolve_asset(ticker, market_hint=market)

@@ -45,68 +45,81 @@ export default function PortfolioPerformanceCard({
   const chartWidth = width - padLeft - padRight
   const chartHeight = height - padTop - padBottom
 
-  let navLinePath = ''
-  let navAreaPath = ''
-  let costLinePath = ''
-  let points: {
-    x: number
-    yNav: number
-    yCost: number
-    date: string
-    nav: number
-    cost: number
-    pnl: number
-  }[] = []
-  let gridLines: { y: number; val: number }[] = []
+  const { navLinePath, navAreaPath, costLinePath, points, gridLines } = useMemo(() => {
+    let navLine = ''
+    let navArea = ''
+    let costLine = ''
+    let pts: {
+      x: number
+      yNav: number
+      yCost: number
+      date: string
+      nav: number
+      cost: number
+      pnl: number
+    }[] = []
+    let grids: { y: number; val: number }[] = []
 
-  if (sortedRows.length >= 2) {
-    const allVals = sortedRows.flatMap((r) => [r.Total_NAV, r.Total_Cost])
-    const minVal = Math.min(...allVals)
-    const maxVal = Math.max(...allVals)
-    const padding = (maxVal - minVal) * 0.08 || minVal * 0.05 || 1000
-    const minY = Math.max(0, minVal - padding)
-    const maxY = maxVal + padding
-    const range = maxY - minY || 1
+      if (sortedRows.length >= 2) {
+        const allVals = sortedRows.flatMap((r) => [r.Total_NAV, r.Total_Cost])
+        const minVal = Math.min(...allVals)
+        const maxVal = Math.max(...allVals)
+        const padding = (maxVal - minVal) * 0.08 || minVal * 0.05 || 1000
+        const minY = Math.max(0, minVal - padding)
+        const maxY = maxVal + padding
+        const range = maxY - minY || 1
 
-    points = sortedRows.map((r, idx) => {
-      const x = padLeft + (idx / (sortedRows.length - 1)) * chartWidth
-      const yNav = height - padBottom - ((r.Total_NAV - minY) / range) * chartHeight
-      const yCost = height - padBottom - ((r.Total_Cost - minY) / range) * chartHeight
-      return {
-        x,
-        yNav,
-        yCost,
-        date: r.Date,
-        nav: r.Total_NAV,
-        cost: r.Total_Cost,
-        pnl: r.Unrealized_PnL,
-      }
-    })
+        pts = sortedRows.map((r, idx) => {
+          const x = padLeft + (idx / (sortedRows.length - 1)) * chartWidth
+          const yNav = height - padBottom - ((r.Total_NAV - minY) / range) * chartHeight
+          const yCost = height - padBottom - ((r.Total_Cost - minY) / range) * chartHeight
+          return {
+            x,
+            yNav,
+            yCost,
+            date: r.Date,
+            nav: r.Total_NAV,
+            cost: r.Total_Cost,
+            pnl: r.Unrealized_PnL,
+          }
+        })
 
-    navLinePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yNav.toFixed(1)}`).join(' ')
-    navAreaPath = `${navLinePath} L ${points[points.length - 1]!.x.toFixed(1)} ${height - padBottom} L ${padLeft} ${height - padBottom} Z`
-    costLinePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yCost.toFixed(1)}`).join(' ')
+        navLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yNav.toFixed(1)}`).join(' ')
+        navArea = `${navLine} L ${pts[pts.length - 1]!.x.toFixed(1)} ${height - padBottom} L ${padLeft} ${height - padBottom} Z`
+        costLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yCost.toFixed(1)}`).join(' ')
 
-    // 4 horizontal grid lines
-    gridLines = [0, 0.33, 0.66, 1].map((pct) => ({
-      y: height - padBottom - pct * chartHeight,
-      val: minY + pct * range,
-    }))
-  }
+      // 4 horizontal grid lines
+      grids = [0, 0.33, 0.66, 1].map((pct) => ({
+        y: height - padBottom - pct * chartHeight,
+        val: minY + pct * range,
+      }))
+    }
 
-  const activePoint =
-    hoverIndex !== null && points[hoverIndex]
-      ? points[hoverIndex]
-      : points.length > 0
-        ? points[points.length - 1]
-        : sortedRows.length > 0
-          ? {
+    return {
+      navLinePath: navLine,
+      navAreaPath: navArea,
+      costLinePath: costLine,
+      points: pts,
+      gridLines: grids,
+    }
+  }, [sortedRows, chartWidth, chartHeight, height, padBottom, padLeft])
+
+  const activePoint = useMemo(
+    () =>
+      hoverIndex !== null && points[hoverIndex]
+        ? points[hoverIndex]
+        : points.length > 0
+          ? points[points.length - 1]
+          : sortedRows.length > 0
+            ? {
               date: sortedRows[sortedRows.length - 1]!.Date,
               nav: sortedRows[sortedRows.length - 1]!.Total_NAV,
               cost: sortedRows[sortedRows.length - 1]!.Total_Cost,
               pnl: sortedRows[sortedRows.length - 1]!.Unrealized_PnL,
             }
-          : null
+            : null,
+    [hoverIndex, points, sortedRows]
+  )
 
   const handleMouseMove = (e: React.MouseEvent<SVGRectElement, MouseEvent>) => {
     if (points.length < 2) return
@@ -160,11 +173,10 @@ export default function PortfolioPerformanceCard({
                 key={opt.label}
                 type="button"
                 onClick={() => onChangeDaysRange(opt.val)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                  daysRange === opt.val
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${daysRange === opt.val
                     ? 'bg-flow-blue text-white shadow-sm font-bold'
                     : 'text-slate-500 hover:bg-sky-50'
-                }`}
+                  }`}
               >
                 {opt.label}
               </button>
@@ -173,11 +185,10 @@ export default function PortfolioPerformanceCard({
 
           {/* Snapshot Status Indicator */}
           <div
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-              hasSnapshotToday
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${hasSnapshotToday
                 ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700'
                 : 'border-slate-200 bg-slate-50 text-slate-500'
-            }`}
+              }`}
             title={
               hasSnapshotToday
                 ? `บันทึก Snapshot ประจำวันนี้ (${todayStr}) แล้ว`
@@ -230,14 +241,12 @@ export default function PortfolioPerformanceCard({
         <div>
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Unrealized PnL</span>
           <div
-            className={`text-xs font-mono font-bold tabular-nums mt-0.5 ${
-              activePoint && activePoint.pnl >= 0 ? 'text-emerald-600' : 'text-rose-600'
-            }`}
+            className={`text-xs font-mono font-bold tabular-nums mt-0.5 ${activePoint && activePoint.pnl >= 0 ? 'text-emerald-600' : 'text-rose-600'
+              }`}
           >
             {activePoint
-              ? `${activePoint.pnl >= 0 ? '+' : ''}${formatTHB(activePoint.pnl)}${
-                  latestReturnPct !== null ? ` (${latestReturnPct >= 0 ? '+' : ''}${latestReturnPct.toFixed(1)}%)` : ''
-                }`
+              ? `${activePoint.pnl >= 0 ? '+' : ''}${formatTHB(activePoint.pnl)}${latestReturnPct !== null ? ` (${latestReturnPct >= 0 ? '+' : ''}${latestReturnPct.toFixed(1)}%)` : ''
+              }`
               : '—'}
           </div>
         </div>

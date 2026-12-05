@@ -69,7 +69,7 @@ def test_batch_reassign_holding_buckets_invalid_bucket(authed_client, isolated_a
         ]
     }
     r = authed_client.put("/api/portfolio/actual/holdings/batch-bucket-map", json=payload)
-    assert r.status_code == 400
+    assert r.status_code == 422
     assert "ไม่พบ bucket_id" in r.json()["detail"]
 
 

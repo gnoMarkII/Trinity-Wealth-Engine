@@ -17,11 +17,14 @@ import {
 } from '../../ui/AppIcons'
 import type {
   ActualPortfolioStateDTO,
+  DimeBatchScanCompleteEvent,
+  DimeBatchScanProgressEvent,
   DimeBatchScanWarningEvent,
   DimeEmailMetadataDTO,
   DimeScanResponseDTO,
   DimeStagedItemDTO,
 } from '../../../api/types'
+import { getErrorMessage } from '../../../utils/errorUtils'
 
 interface Props {
   portfolioId: string
@@ -122,7 +125,13 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
         }
       } else if (activeSource === 'arr_gold') {
         const res = await api.getArrGoldEmails(emailQuery.trim() || undefined, 20)
-        setEmails((res.emails as any) || [])
+        setEmails(
+          (res.emails || []).map((em) => ({
+            ...em,
+            attachment_id: em.attachment_id ?? '',
+            filename: em.filename ?? '',
+          }))
+        )
         if (res.emails.length === 0) {
           setError('ไม่พบอีเมลยืนยันการซื้อขายทองคำจาก ARR (noreply@arrgoldtrading.com) ในกล่องข้อความ')
         }
@@ -133,8 +142,8 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
           setError('ไม่พบอีเมล Trade Confirmation จาก Dime ในกล่องข้อความ')
         }
       }
-    } catch (err: any) {
-      setError(err?.message || 'ไม่สามารถค้นหาอีเมลได้ กรุณาตรวจสอบการตั้งค่า Gmail IMAP')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'ไม่สามารถค้นหาอีเมลได้ กรุณาตรวจสอบการตั้งค่า Gmail IMAP'))
     } finally {
       setLoadingEmails(false)
     }
@@ -154,8 +163,8 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
         ? await api.scanWealthXUpload(file, password.trim() || undefined)
         : await api.scanDimeUpload(file, password.trim() || undefined)
       setStagedResult(res)
-    } catch (err: any) {
-      setError(err?.message || 'ไม่สามารถวิเคราะห์ไฟล์ PDF ได้')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'ไม่สามารถวิเคราะห์ไฟล์ PDF ได้'))
     } finally {
       setAnalyzing(false)
     }
@@ -175,9 +184,13 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
         : activeSource === 'arr_gold'
         ? await api.scanArrGoldEmail(em.message_id, em.attachment_id || undefined, em.subject)
         : await api.scanDimeEmail(em.message_id, em.attachment_id, password.trim() || undefined)
-      setStagedResult(res as any)
-    } catch (err: any) {
-      setError(err?.message || 'ไม่สามารถดาวน์โหลดและวิเคราะห์ไฟล์แนบจากอีเมลได้')
+      setStagedResult({
+        scan_id: res.scan_id,
+        item_count: res.item_count,
+        items: res.items as DimeStagedItemDTO[],
+      })
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'ไม่สามารถดาวน์โหลดและวิเคราะห์ไฟล์แนบจากอีเมลได้'))
     } finally {
       setAnalyzing(false)
     }
@@ -191,14 +204,31 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
     setSuccessMessage(null)
     setBatchProgress({ current: 0, total: 0, percent: 0, items_found: 0, subject: 'กำลังเชื่อมต่อ Gmail...' })
 
+    type BatchCompletePayload = Partial<DimeBatchScanCompleteEvent> & {
+      imported?: number
+      already_in_portfolio_count?: number
+    }
+
     const callbacks = {
-      onProgress: (data: any) => {
-        setBatchProgress(data)
+      onProgress: (data: Partial<DimeBatchScanProgressEvent> & { message?: string }) => {
+        setBatchProgress({
+          current: data.current ?? 0,
+          total: data.total ?? 0,
+          percent: data.percent ?? 0,
+          items_found: data.items_found ?? 0,
+          subject: data.subject ?? data.message,
+        })
       },
-      onWarning: (data: any) => {
-        setWarnings((prev) => [...prev, data])
+      onWarning: (data: Partial<DimeBatchScanWarningEvent> & { message?: string; type?: string }) => {
+        setWarnings((prev) => [
+          ...prev,
+          {
+            ...data,
+            reason: data.reason ?? data.message ?? data.type ?? 'คำเตือนระหว่างซิงก์ข้อมูล',
+          },
+        ])
       },
-      onComplete: (data: any) => {
+      onComplete: (data: BatchCompletePayload) => {
         if (data.items && data.items.length > 0) {
           setStagedResult({
             scan_id: data.scan_id || '',
@@ -219,15 +249,15 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
           api.getActualPortfolioState(false, false, portfolioId).then((st) => onSuccess(st)).catch(() => {})
         } else if ((!data.items || data.items.length === 0) && alreadyInPort > 0) {
           setSuccessMessage(`ซิงค์ข้อมูลเรียบร้อยแล้ว: รายการทั้งหมด (${alreadyInPort} รายการ) ได้รับการบันทึกลงสมุดบัญชีแล้ว (ไม่มีรายการใหม่)`)
-        } else if (data.item_count > 0) {
+        } else if ((data.item_count ?? 0) > 0) {
           const inPortMsg = alreadyInPort > 0 ? ` (ข้าม ${alreadyInPort} รายการเดิมในพอร์ต)` : ''
           setSuccessMessage(`พบ ${data.item_count} รายการใหม่/กู้คืนที่พร้อมนำเข้า${inPortMsg}`)
         } else if (data.message) {
           setSuccessMessage(data.message)
         }
       },
-      onError: (err: any) => {
-        setError(err.message || 'เกิดข้อผิดพลาดขณะทำการซิงค์')
+      onError: (err: unknown) => {
+        setError(getErrorMessage(err, 'เกิดข้อผิดพลาดขณะทำการซิงค์'))
       },
     }
 
@@ -266,8 +296,8 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
           callbacks
         )
       }
-    } catch (err: any) {
-      setError(err?.message || 'ไม่สามารถเริ่มการซิงค์ได้')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'ไม่สามารถเริ่มการซิงค์ได้'))
     } finally {
       setBatchSyncing(false)
     }
@@ -290,8 +320,8 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
         onSuccess(res.state)
         onClose()
       }, 1200)
-    } catch (err: any) {
-      setError(err?.message || 'การบันทึกรายการเทรดลงสมุดบัญชีไม่สำเร็จ')
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'การบันทึกรายการเทรดลงสมุดบัญชีไม่สำเร็จ'))
     } finally {
       setCommitting(false)
     }
@@ -614,18 +644,32 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
                               {activeSource === 'scb' ? '📧 ดูอีเมล' : '📄 ดูเอกสาร PDF'}
                             </button>
                             {activeSource !== 'scb' && activeSource !== 'arr_gold' && w.message_id && w.attachment_id && (
-                              <a
-                                href={
-                                  activeSource === 'wealthx'
-                                    ? api.getWealthXPdfUrl(w.message_id, w.attachment_id, password.trim() || undefined, false)
-                                    : api.getDimePdfUrl(w.message_id, w.attachment_id, password.trim() || undefined, false)
-                                }
-                                download={w.filename || 'confirmation.pdf'}
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!w.message_id || !w.attachment_id) return
+                                  try {
+                                    const blob =
+                                      activeSource === 'wealthx'
+                                        ? await api.fetchWealthXPdfBlob(w.message_id, w.attachment_id, password.trim() || undefined, false)
+                                        : await api.fetchDimePdfBlob(w.message_id, w.attachment_id, password.trim() || undefined, false)
+                                    const url = URL.createObjectURL(blob)
+                                    const a = document.createElement('a')
+                                    a.href = url
+                                    a.download = w.filename || 'confirmation.pdf'
+                                    document.body.appendChild(a)
+                                    a.click()
+                                    document.body.removeChild(a)
+                                    URL.revokeObjectURL(url)
+                                  } catch {
+                                    // Error surfaced if user inspects modal
+                                  }
+                                }}
                                 className="inline-flex items-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 text-xs transition-colors cursor-pointer border border-slate-200 shadow-sm"
                                 title="ดาวน์โหลด PDF ต้นฉบับ"
                               >
                                 📥
-                              </a>
+                              </button>
                             )}
                           </div>
                         )}

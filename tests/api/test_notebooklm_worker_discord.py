@@ -24,6 +24,7 @@ def mock_db(tmp_path, monkeypatch):
         return c
 
     monkeypatch.setattr("api.state_db.get_connection", _get_conn)
+    monkeypatch.setattr("api.db.connection.get_connection", _get_conn)
     return db_path
 
 

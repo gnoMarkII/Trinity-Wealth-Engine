@@ -168,20 +168,6 @@ class PromiseExtractorPort(Protocol):
         ...
 
 
-
-
-    def load_transcript(self, ticker: str, quarter: str) -> Optional[str]:
-        ...
-
-    def list_cached(self, ticker: str) -> list[str]:
-        ...
-
-    def save_ledger(self, ticker: str, ledger: dict) -> str:
-        ...
-
-    def load_ledger(self, ticker: str) -> Optional[dict]:
-        ...
-
 class TranscriptScraperPort(Protocol):
     """Abstract port for discovering and fetching earnings call transcripts."""
 

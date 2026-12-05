@@ -8,13 +8,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-import json
 import logging
-import os
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from application.institutional.ports import InstitutionalLedgerPort
+from application.storage.ports import JsonStateStorePort
 from core.resilience.routine_ledger import (
     RoutineCadence,
     RoutineExecutionRecord,
@@ -27,31 +25,18 @@ from core.resilience.routine_ledger import (
 log = logging.getLogger(__name__)
 
 
-def _atomic_save_json(path: Path, data: Any) -> None:
-    """Atomically persists JSON data using temp file swap to avoid corrupted writes."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(f".tmp_{os.getpid()}")
-    try:
-        content = json.dumps(data, indent=2, ensure_ascii=False)
-        tmp_path.write_text(content, encoding="utf-8")
-        tmp_path.replace(path)
-    except Exception as exc:
-        tmp_path.unlink(missing_ok=True)
-        log.warning("Failed to atomically save state to %s: %s", path, exc)
-
-
 class RoutineMonitorApplicationService:
     """Monitors scheduled routines, records heartbeats, and flags late/missed runs."""
 
     def __init__(
         self,
         schedules: Optional[Sequence[RoutineSchedule]] = None,
-        storage_path: Optional[Path] = None,
+        state_store: Optional[JsonStateStorePort] = None,
         ledger_repository: Optional[InstitutionalLedgerPort] = None,
     ) -> None:
         self._schedules: Dict[str, RoutineSchedule] = {}
         self._execution_history: List[RoutineExecutionRecord] = []
-        self._storage_path = Path(storage_path) if storage_path else None
+        self._state_store = state_store
         self._ledger_repository = ledger_repository
 
         if schedules:
@@ -62,7 +47,7 @@ class RoutineMonitorApplicationService:
 
         if self._ledger_repository is not None:
             self._refresh_repository_history()
-        elif self._storage_path and self._storage_path.exists():
+        elif self._state_store is not None and self._state_store.exists():
             self._load_from_storage()
 
     @staticmethod
@@ -93,11 +78,11 @@ class RoutineMonitorApplicationService:
         ]
 
     def _load_from_storage(self) -> None:
-        """Loads historical routine executions from durable storage."""
-        if not self._storage_path or not self._storage_path.exists():
+        """Loads historical routine executions via JsonStateStorePort."""
+        if self._state_store is None or not self._state_store.exists():
             return
         try:
-            raw = json.loads(self._storage_path.read_text(encoding="utf-8"))
+            raw = self._state_store.load()
             if isinstance(raw, list):
                 loaded = []
                 for row in raw:
@@ -121,14 +106,14 @@ class RoutineMonitorApplicationService:
                         )
                 self._execution_history = loaded
         except Exception as exc:
-            log.warning("Could not load routine history from %s: %s", self._storage_path, exc)
+            log.warning("Could not load routine history from state store: %s", exc)
 
     def _persist_to_storage(self) -> None:
-        """Flushes execution history to durable storage."""
-        if self._ledger_repository is not None or not self._storage_path:
+        """Flushes execution history via JsonStateStorePort."""
+        if self._ledger_repository is not None or self._state_store is None:
             return
         data = [r.to_dict() for r in self._execution_history]
-        _atomic_save_json(self._storage_path, data)
+        self._state_store.save(data)
 
     def _seed_default_schedules(self) -> None:
         """Seed default daily routines for the Trinity hedge fund engine."""

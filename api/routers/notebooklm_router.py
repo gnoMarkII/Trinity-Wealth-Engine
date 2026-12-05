@@ -1,5 +1,5 @@
 """Inbound HTTP adapter for NotebookLM source and generation workflows."""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from api.auth import require_session
 from api.dependencies import get_notebooklm_service
@@ -16,7 +16,11 @@ def list_available_sources(
     return service.list_available_sources()
 
 
-@router.post("/api/notebooklm/generate", response_model=NotebookLMGenerateResponse)
+@router.post(
+    "/api/notebooklm/generate",
+    response_model=NotebookLMGenerateResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 def generate_notebooklm_audio(
     payload: NotebookLMGenerateRequest,
     service: NotebookLMApplicationService = Depends(get_notebooklm_service),
@@ -24,11 +28,11 @@ def generate_notebooklm_audio(
     try:
         result = service.generate(payload.card_id, payload.briefing_file_path)
     except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except NotebookLMPreflightError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return NotebookLMGenerateResponse(**result)
 
 

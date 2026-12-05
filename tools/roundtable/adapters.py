@@ -59,6 +59,7 @@ class CallableContextDataProvidersAdapter(ContextDataProvidersPort):
         insider_db_summary_reader: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
         portfolio_advisory_reader: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
         investor_essence_reader: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+        live_macro_reader: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,
     ) -> None:
         self._instrument_resolver = instrument_resolver
         self._equity_detail_reader = equity_detail_reader
@@ -81,6 +82,7 @@ class CallableContextDataProvidersAdapter(ContextDataProvidersPort):
         self._insider_db_summary_reader = insider_db_summary_reader
         self._portfolio_advisory_reader = portfolio_advisory_reader
         self._investor_essence_reader = investor_essence_reader
+        self._live_macro_reader = live_macro_reader
 
     def resolve_instrument(self, ticker: str) -> Dict[str, Any]:
         try:
@@ -135,6 +137,15 @@ class CallableContextDataProvidersAdapter(ContextDataProvidersPort):
             return self._macro_dashboard_reader()
         except Exception as exc:
             log.debug("get_macro_dashboard error: %s", exc)
+            return None
+
+    def get_live_macro_observables(self) -> Optional[Dict[str, Any]]:
+        if self._live_macro_reader is None:
+            return None
+        try:
+            return self._live_macro_reader()
+        except Exception as exc:
+            log.debug("get_live_macro_observables error: %s", exc)
             return None
 
     def get_daily_digest(self) -> Optional[Dict[str, Any]]:
@@ -784,7 +795,7 @@ class ObsidianRoundtableVaultWriterAdapter(VaultNoteWriterPort):
                 "content": markdown_content,
                 "folder_path": folder,
                 "tags": list(tags),
-                "entity_type": "advisor_note",
+                "entity_type": "concept",
             }
         )
         return {"ok": True, "vault_path": str(res)}

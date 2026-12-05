@@ -106,15 +106,19 @@ export const EventStudyTab: React.FC<EventStudyTabProps> = ({ ticker, market = '
     [ticker, selectedPreset, customDatesInput, customEventName]
   )
 
+  const executeAnalysisRef = useRef(executeAnalysis)
+  executeAnalysisRef.current = executeAnalysis
+
   useEffect(() => {
+    const reqRef = activeRequestIdRef
     return () => {
-      activeRequestIdRef.current++
+      reqRef.current++
     }
   }, [ticker])
 
   useEffect(() => {
     if (selectedPreset) {
-      executeAnalysis(selectedPreset)
+      executeAnalysisRef.current(selectedPreset)
     }
   }, [ticker, selectedPreset])
 
@@ -331,6 +335,8 @@ export const EventStudyTab: React.FC<EventStudyTabProps> = ({ ticker, market = '
               return (
                 <button
                   key={h}
+                  type="button"
+                  aria-label={`ขอบเขต ${h} วันทำการ`}
                   onClick={() => setActiveHorizon(h)}
                   className={`text-left p-4 rounded-xl border transition-all ${
                     isSelected

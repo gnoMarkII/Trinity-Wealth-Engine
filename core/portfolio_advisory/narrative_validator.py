@@ -16,7 +16,6 @@ from core.news_digest.entity_matcher import (
 )
 from core.portfolio_advisory.models import (
     AdvisoryActionCode,
-    PortfolioAdvisoryNarrative,
     PortfolioAdvisoryQuantReport,
 )
 

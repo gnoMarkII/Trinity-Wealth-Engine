@@ -7,9 +7,9 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const webDir = path.resolve(__dirname, '..');
+const currentFilename = fileURLToPath(import.meta.url);
+const currentDirname = path.dirname(currentFilename);
+const webDir = path.resolve(currentDirname, '..');
 
 const openapiPath = path.join(webDir, 'openapi.json');
 const currentTypesPath = path.join(webDir, 'src', 'api', 'types.generated.ts');

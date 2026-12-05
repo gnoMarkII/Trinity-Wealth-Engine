@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, Union, runtime_checkable
 
 
 class EquityExportBlockedError(Exception):
@@ -38,7 +38,31 @@ class EquityCorpusSnapshot:
     valuation_targets: Optional[Dict[str, Any]] = None
     ohlcv_summary: Optional[Dict[str, Any]] = None
     notes: List[Dict[str, Any]] = field(default_factory=list)
+    analysis_note_content: Optional[Dict[str, Any]] = None
     portfolio_holding: Optional[Dict[str, Any]] = None
+    holding_advisory: Optional[Dict[str, Any]] = None
+    watchlist_item: Optional[Dict[str, Any]] = None
+    youtube_mentions: List[Dict[str, Any]] = field(default_factory=list)
+    insider_db: Optional[Dict[str, Any]] = None
+    active_thesis: Optional[Dict[str, Any]] = None
+    thesis_pending_exceptions: List[Dict[str, Any]] = field(default_factory=list)
+    position_review: Optional[Dict[str, Any]] = None
+    promise_scores: Optional[Dict[str, Any]] = None
+    put_call_ratios: Optional[Dict[str, Any]] = None
+    portfolio_overview: Optional[Dict[str, Any]] = None
+    investor_essence_context: Optional[Dict[str, Any]] = None
+    macro_context: Optional[Dict[str, Any]] = None
+    daily_digest: Optional[Dict[str, Any]] = None
+    weekly_digest: Optional[Dict[str, Any]] = None
+    thesis_history: List[Dict[str, Any]] = field(default_factory=list)
+    pit_ledger: Optional[Union[List[Dict[str, Any]], Dict[str, Any]]] = field(default_factory=list)
+    dcf_evaluations: List[Dict[str, Any]] = field(default_factory=list)
+    estimate_records: List[Dict[str, Any]] = field(default_factory=list)
+    catalyst_ledger: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]] = field(default_factory=list)
+    roundtable_sessions: List[Dict[str, Any]] = field(default_factory=list)
+    earnings_call_runs: List[Dict[str, Any]] = field(default_factory=list)
+    raw_transcripts: Union[Dict[str, Any], List[Dict[str, Any]]] = field(default_factory=list)
+    finra_shortvol: Optional[Dict[str, Any]] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -85,6 +109,20 @@ class EquityExportBundlePort(Protocol):
         """Construct deterministic markdown source parts and return (bundle_path, content_hash, inventory)."""
         ...
 
+    def cleanup_bundle(
+        self, bundle_dir: Path, keep_manifest_path: Optional[str] = None
+    ) -> None:
+        """Delete a duplicate provisional bundle directory unless it matches keep_manifest_path."""
+        ...
+
+    def read_manifest(self, manifest_path: str) -> Optional[Dict[str, Any]]:
+        """Read and parse manifest.json from disk, returning None if unavailable."""
+        ...
+
+    def resolve_bundle_dir(self, manifest_path: Optional[str]) -> Optional[Path]:
+        """Verify and return the bundle directory for manifest_path, or None if missing."""
+        ...
+
 
 @runtime_checkable
 class EquityExportRepositoryPort(Protocol):
@@ -105,6 +143,12 @@ class EquityExportRepositoryPort(Protocol):
         ...
 
     def get_latest(self, ticker: str, market: str = "US") -> Optional[EquityExportRecord]:
+        ...
+
+    def claim_for_execution(
+        self, export_id: str, job_id: str
+    ) -> Optional[EquityExportRecord]:
+        """Atomically transition an eligible export to uploading for job_id (optimistic CAS fence)."""
         ...
 
     def update_state(

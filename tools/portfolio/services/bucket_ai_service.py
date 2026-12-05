@@ -11,13 +11,26 @@ from pydantic import BaseModel, Field
 
 from core.logger import get_logger
 import core.llm_factory as llm_factory
+from core.model_registry import get_model_name
 from tools.portfolio.domain.models import PortfolioState
-from api.schemas.portfolio import (
-    HoldingBucketRecommendationItemDTO,
-    HoldingsBucketRecommendationResponseDTO,
-)
 
 logger = get_logger(__name__)
+
+
+class HoldingBucketRecommendationItem(BaseModel):
+    symbol: str
+    asset_type: str = "Stock"
+    current_bucket_id: Optional[str] = None
+    recommended_bucket_id: str
+    is_changed: bool = False
+    reason: str = ""
+
+
+class HoldingsBucketRecommendationResult(BaseModel):
+    recommendations: List[HoldingBucketRecommendationItem] = Field(default_factory=list)
+    summary: str = ""
+    total_unassigned: int = 0
+    total_mismatched: int = 0
 
 
 class HoldingRecommendationLLMItem(BaseModel):
@@ -31,10 +44,10 @@ class HoldingBucketRecommendationLLMResult(BaseModel):
     summary: str = ""
 
 
-def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommendationResponseDTO:
+def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommendationResult:
     """Analyze all holdings in the portfolio state and generate AI bucket recommendations."""
     if not state.holdings:
-        return HoldingsBucketRecommendationResponseDTO(
+        return HoldingsBucketRecommendationResult(
             recommendations=[],
             summary="ไม่มีสินทรัพย์ในพอร์ตการลงทุน",
             total_unassigned=0,
@@ -42,7 +55,7 @@ def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommenda
         )
 
     if not state.allocation_targets:
-        return HoldingsBucketRecommendationResponseDTO(
+        return HoldingsBucketRecommendationResult(
             recommendations=[],
             summary="ยังไม่ได้กำหนดกลุ่ม Strategy Buckets ในพอร์ต",
             total_unassigned=0,
@@ -104,7 +117,7 @@ def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommenda
             model_env="BUCKET_AUTO_ASSIGN_MODEL",
             prompt_lines=prompt_lines,
             purpose="bucket_auto_assign",
-            default_model="gemini-3.1-flash-lite-preview",
+            default_model=get_model_name("extractor"),
             provider="google",
         )
     except Exception as exc:
@@ -115,7 +128,7 @@ def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommenda
         item.symbol.strip().upper(): item for item in llm_result.recommendations
     }
 
-    results: List[HoldingBucketRecommendationItemDTO] = []
+    results: List[HoldingBucketRecommendationItem] = []
     total_unassigned = 0
     total_mismatched = 0
 
@@ -145,7 +158,7 @@ def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommenda
             total_mismatched += 1
 
         results.append(
-            HoldingBucketRecommendationItemDTO(
+            HoldingBucketRecommendationItem(
                 symbol=h.symbol,
                 asset_type=h.asset_type,
                 current_bucket_id=current_b,
@@ -155,7 +168,7 @@ def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommenda
             )
         )
 
-    return HoldingsBucketRecommendationResponseDTO(
+    return HoldingsBucketRecommendationResult(
         recommendations=results,
         summary=llm_result.summary or f"วิเคราะห์สินทรัพย์ครบ {len(results)} รายการ",
         total_unassigned=total_unassigned,

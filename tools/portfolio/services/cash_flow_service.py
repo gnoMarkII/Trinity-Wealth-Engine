@@ -1,6 +1,6 @@
 """PortfolioCashFlowService — Deposit/Withdraw, Record Income, FX, Dividends."""
 from datetime import date as date_type, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import math
 import json
@@ -325,19 +325,22 @@ class PortfolioCashFlowService:
                 if not h:
                     raise ValueError(f"ไม่พบสินทรัพย์ '{source_symbol}' ในพอร์ต")
 
+            amount_d = Decimal(str(amount_thb))
             cash = _require_cash(state, "THB")
-            cash.units += amount_thb
+            cash.units = float((Decimal(str(cash.units)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
-            state.summary.passive_income_ytd = round(state.summary.passive_income_ytd + amount_thb, _MONEY_DP)
+            state.summary.passive_income_ytd = float(
+                (Decimal(str(state.summary.passive_income_ytd)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            )
             if income_type == "Dividend":
-                state.summary.total_accumulated_dividend = round(
-                    state.summary.total_accumulated_dividend + amount_thb, _MONEY_DP
+                state.summary.total_accumulated_dividend = float(
+                    (Decimal(str(state.summary.total_accumulated_dividend)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 )
                 if clean_src:
                     h = _find_holding(state, clean_src)
                     if h:
-                        h.accumulated_dividend_thb = round(
-                            (h.accumulated_dividend_thb or 0.0) + amount_thb, _MONEY_DP
+                        h.accumulated_dividend_thb = float(
+                            (Decimal(str(h.accumulated_dividend_thb or 0)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                         )
 
             tag_map = {"Dividend": "DIV", "Interest": "INT", "Rental": "RENT", "Other": "INCOME"}
@@ -425,7 +428,10 @@ class PortfolioCashFlowService:
             fallback_fx = state.fx_rates.get("USDTHB", 36.5)
             details: Dict[str, List[Dict]] = {}
             total_rounds = total_received_rounds = total_upcoming_rounds = 0
-            total_received_thb = total_upcoming_thb = 0.0
+            total_received_thb_d = Decimal("0")
+            total_upcoming_thb_d = Decimal("0")
+            _Q2 = Decimal("0.01")
+            _Q4 = Decimal("0.0001")
 
             for holding in targets:
                 currency = "USD" if holding.avg_cost_usd is not None else "THB"
@@ -434,52 +440,62 @@ class PortfolioCashFlowService:
                     ex_date = self._dividend_date(record.get("ex_date") or record.get("date"))
                     if ex_date is None:
                         continue
-                    dps = float(record.get("dps", record.get("amount", 0.0)) or 0.0)
-                    if dps <= 0:
+                    try:
+                        dps_d = Decimal(str(record.get("dps", record.get("amount", 0)) or 0))
+                    except (InvalidOperation, ValueError, TypeError):
+                        continue
+                    if dps_d <= Decimal("0"):
                         continue
                     units_held = self._units_held_before(trade_rows, holding.symbol, ex_date)
                     if units_held <= _FLOAT_EPS:
                         continue
+                    units_d = Decimal(str(units_held))
 
                     pay_date = self._dividend_date(record.get("pay_date")) or (ex_date + timedelta(days=21))
                     status = "received" if pay_date <= date_type.today() and ex_date <= date_type.today() else "upcoming"
                     record_currency = str(record.get("currency") or currency).upper()
-                    tax_rate = 0.10 if record_currency == "THB" else 0.15 if record_currency == "USD" else 0.0
-                    fx_rate = 1.0
+                    tax_rate_d = Decimal("0.10") if record_currency == "THB" else Decimal("0.15") if record_currency == "USD" else Decimal("0")
+                    fx_rate_d = Decimal("1")
                     if record_currency == "USD":
                         try:
-                            fx_rate, _ = self.price_provider.fetch_fx_rate(
+                            fx_raw, _ = self.price_provider.fetch_fx_rate(
                                 date_str=ex_date.isoformat(), fallback_rate=fallback_fx
                             )
+                            fx_rate_d = Decimal(str(fx_raw))
                         except Exception:
-                            fx_rate = fallback_fx
-                    gross_native = round(units_held * dps, 4)
-                    net_native = round(gross_native * (1.0 - tax_rate), 4)
-                    net_thb = round(net_native * fx_rate, _MONEY_DP)
+                            fx_rate_d = Decimal(str(fallback_fx))
+                    gross_native_d = (units_d * dps_d).quantize(_Q4, rounding=ROUND_HALF_UP)
+                    net_native_d = (gross_native_d * (Decimal("1") - tax_rate_d)).quantize(_Q4, rounding=ROUND_HALF_UP)
+                    gross_thb_d = (gross_native_d * fx_rate_d).quantize(_Q2, rounding=ROUND_HALF_UP)
+                    net_thb_d = (net_native_d * fx_rate_d).quantize(_Q2, rounding=ROUND_HALF_UP)
                     round_data = {
                         "symbol": holding.symbol,
                         "ex_date": ex_date.isoformat(),
                         "pay_date": pay_date.isoformat(),
-                        "dps": round(dps, 4),
+                        "dps": float(dps_d.quantize(_Q4, rounding=ROUND_HALF_UP)),
                         "currency": record_currency,
                         "units_held": units_held,
                         "status": status,
-                        "gross_native": gross_native,
-                        "net_native": net_native,
-                        "gross_thb": round(gross_native * fx_rate, _MONEY_DP),
-                        "tax_rate": tax_rate,
-                        "net_thb": net_thb,
-                        "fx_rate": round(fx_rate, 4),
+                        "gross_native": float(gross_native_d),
+                        "net_native": float(net_native_d),
+                        "gross_thb": float(gross_thb_d),
+                        "tax_rate": float(tax_rate_d),
+                        "net_thb": float(net_thb_d),
+                        "fx_rate": float(fx_rate_d.quantize(_Q4, rounding=ROUND_HALF_UP)),
                     }
                     rounds.append(round_data)
 
                 rounds.sort(key=lambda item: item["ex_date"], reverse=True)
                 received = [item for item in rounds if item["status"] == "received"]
                 upcoming = [item for item in rounds if item["status"] == "upcoming"]
-                holding.accumulated_dividend_thb = round(sum(item["net_thb"] for item in received), _MONEY_DP)
-                holding.accumulated_dividend_native = round(sum(item["net_native"] for item in received), 4)
-                holding.upcoming_dividend_thb = round(sum(item["net_thb"] for item in upcoming), _MONEY_DP)
-                holding.upcoming_dividend_native = round(sum(item["net_native"] for item in upcoming), 4)
+                rec_thb_sum = sum((Decimal(str(item["net_thb"])) for item in received), Decimal("0")).quantize(_Q2, rounding=ROUND_HALF_UP)
+                rec_nat_sum = sum((Decimal(str(item["net_native"])) for item in received), Decimal("0")).quantize(_Q4, rounding=ROUND_HALF_UP)
+                upc_thb_sum = sum((Decimal(str(item["net_thb"])) for item in upcoming), Decimal("0")).quantize(_Q2, rounding=ROUND_HALF_UP)
+                upc_nat_sum = sum((Decimal(str(item["net_native"])) for item in upcoming), Decimal("0")).quantize(_Q4, rounding=ROUND_HALF_UP)
+                holding.accumulated_dividend_thb = float(rec_thb_sum)
+                holding.accumulated_dividend_native = float(rec_nat_sum)
+                holding.upcoming_dividend_thb = float(upc_thb_sum)
+                holding.upcoming_dividend_native = float(upc_nat_sum)
                 holding.dividend_rounds = [DividendRound(**item) for item in rounds]
                 holding.dividend_source = "synced"
                 if rounds:
@@ -487,11 +503,13 @@ class PortfolioCashFlowService:
                 total_rounds += len(rounds)
                 total_received_rounds += len(received)
                 total_upcoming_rounds += len(upcoming)
-                total_received_thb += sum(item["net_thb"] for item in received)
-                total_upcoming_thb += sum(item["net_thb"] for item in upcoming)
+                total_received_thb_d += rec_thb_sum
+                total_upcoming_thb_d += upc_thb_sum
 
-            state.summary.total_accumulated_dividend = round(
-                sum(holding.accumulated_dividend_thb or 0.0 for holding in state.holdings), _MONEY_DP
+            total_received_thb = float(total_received_thb_d.quantize(_Q2, rounding=ROUND_HALF_UP))
+            total_upcoming_thb = float(total_upcoming_thb_d.quantize(_Q2, rounding=ROUND_HALF_UP))
+            state.summary.total_accumulated_dividend = float(
+                sum((Decimal(str(holding.accumulated_dividend_thb or 0)) for holding in state.holdings), Decimal("0")).quantize(_Q2, rounding=ROUND_HALF_UP)
             )
             recalc_all(state)
             uow.commit(state, LedgerChange(kind="unchanged"))

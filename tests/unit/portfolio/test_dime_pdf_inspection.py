@@ -154,8 +154,11 @@ def test_api_dime_pdf_endpoints():
     try:
         client = TestClient(app)
 
-        # Test GET /api/portfolio/dime/pdf
-        res_pdf = client.get("/api/portfolio/dime/pdf?message_id=msg_123&attachment_id=att_456&password=password123")
+        # Test POST /api/portfolio/dime/pdf (password sent in JSON body, never URL query)
+        res_pdf = client.post(
+            "/api/portfolio/dime/pdf",
+            json={"message_id": "msg_123", "attachment_id": "att_456", "password": "password123", "decrypt": True},
+        )
         assert res_pdf.status_code == 200
         assert res_pdf.headers["content-type"] == "application/pdf"
         assert "inline" in res_pdf.headers["content-disposition"]
@@ -165,8 +168,11 @@ def test_api_dime_pdf_endpoints():
         reader = pypdf.PdfReader(io.BytesIO(res_pdf.content))
         assert not reader.is_encrypted
 
-        # Test GET /api/portfolio/dime/pdf-text
-        res_text = client.get("/api/portfolio/dime/pdf-text?message_id=msg_123&attachment_id=att_456&password=password123")
+        # Test POST /api/portfolio/dime/pdf-text
+        res_text = client.post(
+            "/api/portfolio/dime/pdf-text",
+            json={"message_id": "msg_123", "attachment_id": "att_456", "password": "password123"},
+        )
         assert res_text.status_code == 200
         data = res_text.json()
         assert data["message_id"] == "msg_123"

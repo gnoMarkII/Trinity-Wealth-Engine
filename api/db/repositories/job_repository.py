@@ -73,11 +73,13 @@ def claim_job_resume(
                     now,
                 ),
             )
-        conn.execute(
+        cur = conn.execute(
             "UPDATE jobs SET status = 'queued', resume_value = ?, interrupt_payload = NULL, updated_at = ? "
             "WHERE job_id = ? AND status = 'awaiting_approval'",
             (resume_value_json, now, job_id),
         )
+        if cur.rowcount == 0:
+            raise ValueError("approval_already_claimed")
     except sqlite3.IntegrityError as exc:
         raise ValueError("eligibility_token_already_used") from exc
 
@@ -112,6 +114,19 @@ def find_job_by_idempotency_key(conn: sqlite3.Connection, idempotency_key: str) 
     cur = conn.execute(
         "SELECT * FROM jobs WHERE idempotency_key = ?",
         (idempotency_key,),
+    )
+    return cur.fetchone()
+
+
+def find_active_job_by_idempotency_base(conn: sqlite3.Connection, base_key: str) -> sqlite3.Row | None:
+    """Find any in-flight job matching either the exact base key or a suffixed rerun key (`base_key:<job_id>`)."""
+    escaped = base_key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    cur = conn.execute(
+        "SELECT * FROM jobs "
+        "WHERE status IN ('queued', 'running', 'awaiting_approval') "
+        "AND (idempotency_key = ? OR idempotency_key LIKE ? ESCAPE '\\') "
+        "ORDER BY created_at DESC LIMIT 1",
+        (base_key, f"{escaped}:%"),
     )
     return cur.fetchone()
 

@@ -24,6 +24,7 @@ from application.investor_essence.ports import (
     ClockPort,
     IdGeneratorPort,
     InvestorRuntimeUowFactory,
+    KnowledgePublicationPort,
     KnowledgeWritePort,
 )
 
@@ -44,11 +45,13 @@ class ConfirmationService:
         clock: ClockPort,
         id_gen: IdGeneratorPort,
         knowledge_write: Optional[KnowledgeWritePort] = None,
+        knowledge_publisher: Optional[KnowledgePublicationPort] = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._knowledge_write = knowledge_write
+        self._knowledge_publisher = knowledge_publisher
 
     def confirm_essence(
         self,
@@ -203,31 +206,13 @@ class ConfirmationService:
                     actual_ref=actual_pointer,
                 )
 
-            # 6. Optional Knowledge Write Broker call
-            if self._knowledge_write is not None:
-                try:
-                    from tools.investor_essence.adapters.knowledge_publication_adapter import (
-                        KnowledgePublicationAdapter,
-                    )
-                    pub_adapter = KnowledgePublicationAdapter(self._knowledge_write)
-                    pub_ref = pub_adapter.publish_essence(
-                        confirmation_id=confirmation_id,
-                        snapshot_dict=snapshot_dict,
-                        idempotency_key=idempotency_key,
-                    )
-                    if pub_ref:
-                        artifact_ref_dict = pub_ref
-                except Exception as e:
-                    logger.warning("Optional knowledge write broker submission failed: %s", e)
-
-            # 7. Update Session Status
+            # 6. Update Session Status & Commit SQLite BEFORE external Vault publication
             session = uow.sessions.get(session_id)
             if session:
                 session.status = SessionStatus.CONFIRMED
                 session.updated_at_iso = now_iso
                 uow.sessions.save(session)
 
-            # 8. Create View & Record Idempotency Receipt
             view = ConfirmationView(
                 confirmation_id=confirmation_id,
                 status="committed",
@@ -246,7 +231,47 @@ class ConfirmationService:
                 )
 
             uow.commit()
-            return view
+
+        # 7. External Knowledge Publication runs strictly AFTER SQLite commit
+        publisher = self._knowledge_publisher
+        if publisher is None and self._knowledge_write is not None and hasattr(self._knowledge_write, "publish_essence"):
+            publisher = self._knowledge_write  # type: ignore[assignment]
+        if publisher is not None:
+            try:
+                pub_ref = publisher.publish_essence(
+                    confirmation_id=confirmation_id,
+                    snapshot_dict=snapshot_dict,
+                    idempotency_key=idempotency_key,
+                )
+                if pub_ref:
+                    view = ConfirmationView(
+                        confirmation_id=confirmation_id,
+                        status="committed",
+                        accepted_claims_count=len(snapshot.accepted_claims),
+                        artifact_ref=pub_ref,
+                        message="Investor essence confirmed and published successfully",
+                    )
+                    if idempotency_key:
+                        with self._uow_factory.open() as post_uow:
+                            post_uow.intents.save_command_receipt(
+                                scope="workspace",
+                                use_case="confirm_essence",
+                                idempotency_key=idempotency_key,
+                                request_hash=req_hash,
+                                result=asdict(view),
+                            )
+                            post_uow.commit()
+            except Exception as e:
+                logger.warning("Post-commit knowledge publication failed for %s: %s", confirmation_id, e)
+                view = ConfirmationView(
+                    confirmation_id=confirmation_id,
+                    status="committed",
+                    accepted_claims_count=len(snapshot.accepted_claims),
+                    artifact_ref=artifact_ref_dict,
+                    message=f"Investor essence committed; Vault publication deferred: {e}",
+                )
+
+        return view
 
     def get_current_confirmed_essence(self) -> Optional[Dict[str, Any]]:
         with self._uow_factory.open() as uow:

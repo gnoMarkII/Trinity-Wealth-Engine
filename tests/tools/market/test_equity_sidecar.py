@@ -48,7 +48,7 @@ def test_write_equity_sidecar_invalid_date(mock_output, tmp_vault, monkeypatch):
 def test_write_equity_sidecar_invalid_ticker(mock_output, tmp_vault, monkeypatch):
     mock_output.ticker = "AAPL/../secret"
     
-    with pytest.raises(ValueError, match="Invalid ticker format"):
+    with pytest.raises(ValueError, match="Invalid ticker"):
         write_equity_sidecar(mock_output)
 
 def test_write_equity_sidecar_overwrite(mock_output, tmp_vault, monkeypatch):

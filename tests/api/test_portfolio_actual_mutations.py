@@ -66,7 +66,7 @@ def test_assign_holding_bucket(authed_client, isolated_mutation_portfolio):
 
 def test_assign_holding_bucket_invalid_raises_400(authed_client, isolated_mutation_portfolio):
     r = authed_client.put("/api/portfolio/actual/holdings/PTT/bucket", json={"bucket_id": "non_existent_bucket"})
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
 def test_batch_assign_holding_buckets(authed_client, isolated_mutation_portfolio):
@@ -188,7 +188,7 @@ def test_mutation_value_error_mapping(authed_client, isolated_mutation_portfolio
     r = authed_client.post("/api/portfolio/actual/trade", json={
         "symbol": "AAPL", "asset_type": "Stock", "action": "buy", "units": -5.0, "price": 100.0
     })
-    assert r.status_code == 400
+    assert r.status_code == 422
     assert "units ต้องมากกว่า 0" in r.json()["detail"]
 
 

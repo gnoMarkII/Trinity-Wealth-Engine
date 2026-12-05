@@ -15,6 +15,8 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from filelock import FileLock
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_TELEMETRY_DIR = Path(os.getenv("TELEMETRY_DIR", "data/telemetry"))
@@ -73,8 +75,12 @@ def record_probe_event(
 
     try:
         line = json.dumps(event_payload, ensure_ascii=False)
-        with open(target, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        lock_path = target.with_suffix(target.suffix + ".lock")
+        with FileLock(str(lock_path), timeout=10):
+            with open(target, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+                f.flush()
+                os.fsync(f.fileno())
     except Exception as exc:
         logger.warning(f"Failed to record probe event to {target}: {exc}")
 
@@ -149,4 +155,12 @@ def aggregate_probe_statistics(
         "issue_counts": issue_freq,
         "top_recurring_issues": sorted_issues,
     }
+
+
+try:
+    from validators.telemetry_hook import register_probe_recorder as _register_probe_recorder
+
+    _register_probe_recorder(record_probe_event)
+except Exception:
+    pass
 

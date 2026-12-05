@@ -1,4 +1,11 @@
 import type {
+  FinancialStressResponseDTO,
+  MetalsCotResponseDTO,
+  GlobalPolicyRatesResponseDTO,
+  NasdaqConsensusResponseDTO,
+  ThaiYieldCurveResponseDTO,
+  ThaiPublicDebtResponseDTO,
+  HarnessTelemetryDTO,
   DigestCandidatesResponseDTO,
   DailyDigestResponseDTO,
   DailyDigestSynthesizeRequestDTO,
@@ -354,6 +361,20 @@ export const api = {
       `/api/macro/indicators/${encodeURIComponent(indicatorId)}/series?range=${range}`
     ),
 
+  getThaiHardData: () =>
+    request<import('./types').ThaiHardDataSnapshotDTO>('/api/macro/thailand/hard-data'),
+
+  syncThaiHardData: () =>
+    request<import('./types').ThaiHardDataSnapshotDTO>('/api/macro/thailand/hard-data/sync', {
+      method: 'POST',
+    }),
+
+  recordThaiHardData: (payload: import('./types').ThaiHardDataRecordRequestDTO) =>
+    request<import('./types').ThaiHardDataSnapshotDTO>('/api/macro/thailand/hard-data/record', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getNewsFunnelPending: () => request<import('./types').NewsFunnelPendingItem[]>('/api/macro/news_funnel/pending'),
 
   getNewsFunnelFiltered: () => request<import('./types').NewsFunnelFilteredItem[]>('/api/macro/news_funnel/filtered'),
@@ -411,6 +432,9 @@ export const api = {
     }),
 
   getJobStatus: (jobId: string) => request<JobStatusDTO>(`/api/agents/jobs/${jobId}`),
+
+  openAgentJobStream: (jobId: string): EventSource =>
+    new EventSource(`/api/agents/stream/${encodeURIComponent(jobId)}`),
 
   getJobOutputs: (jobId: string) => request<JobOutputsDTO>(`/api/agents/jobs/${jobId}/outputs`),
 
@@ -752,22 +776,24 @@ export const api = {
       body: JSON.stringify({ portfolio_id: portfolioId, selected_item_ids: selectedItemIds }),
     }),
 
-  getDimePdfUrl: (messageId: string, attachmentId: string, password?: string, decrypt: boolean = true) => {
-    const params = new URLSearchParams()
-    params.set('message_id', messageId)
-    params.set('attachment_id', attachmentId)
-    if (password) params.set('password', password)
-    if (!decrypt) params.set('decrypt', 'false')
-    return `/api/portfolio/dime/pdf?${params.toString()}`
+  fetchDimePdfBlob: async (messageId: string, attachmentId: string, password?: string, decrypt: boolean = true): Promise<Blob> => {
+    const res = await fetch('/api/portfolio/dime/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_id: messageId, attachment_id: attachmentId, password: password || null, decrypt }),
+      credentials: 'same-origin',
+    })
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: Failed to load PDF`)
+    }
+    return res.blob()
   },
 
-  getDimePdfText: (messageId: string, attachmentId: string, password?: string) => {
-    const params = new URLSearchParams()
-    params.set('message_id', messageId)
-    params.set('attachment_id', attachmentId)
-    if (password) params.set('password', password)
-    return request<import('./types').DimePdfTextResponseDTO>(`/api/portfolio/dime/pdf-text?${params.toString()}`)
-  },
+  getDimePdfText: (messageId: string, attachmentId: string, password?: string) =>
+    request<import('./types').DimePdfTextResponseDTO>('/api/portfolio/dime/pdf-text', {
+      method: 'POST',
+      body: JSON.stringify({ message_id: messageId, attachment_id: attachmentId, password: password || null }),
+    }),
 
   streamBatchDimeSync: async (
     payload: { password?: string; force_rescan?: boolean; portfolio_id?: string },
@@ -895,22 +921,24 @@ export const api = {
       body: JSON.stringify({ portfolio_id: portfolioId, selected_item_ids: selectedItemIds }),
     }),
 
-  getWealthXPdfUrl: (messageId: string, attachmentId: string, password?: string, decrypt: boolean = true) => {
-    const params = new URLSearchParams()
-    params.set('message_id', messageId)
-    params.set('attachment_id', attachmentId)
-    if (password) params.set('password', password)
-    if (!decrypt) params.set('decrypt', 'false')
-    return `/api/portfolio/wealthx/pdf?${params.toString()}`
+  fetchWealthXPdfBlob: async (messageId: string, attachmentId: string, password?: string, decrypt: boolean = true): Promise<Blob> => {
+    const res = await fetch('/api/portfolio/wealthx/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_id: messageId, attachment_id: attachmentId, password: password || null, decrypt }),
+      credentials: 'same-origin',
+    })
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: Failed to load PDF`)
+    }
+    return res.blob()
   },
 
-  getWealthXPdfText: (messageId: string, attachmentId: string, password?: string) => {
-    const params = new URLSearchParams()
-    params.set('message_id', messageId)
-    params.set('attachment_id', attachmentId)
-    if (password) params.set('password', password)
-    return request<import('./types').WealthXPdfTextResponseDTO>(`/api/portfolio/wealthx/pdf-text?${params.toString()}`)
-  },
+  getWealthXPdfText: (messageId: string, attachmentId: string, password?: string) =>
+    request<import('./types').WealthXPdfTextResponseDTO>('/api/portfolio/wealthx/pdf-text', {
+      method: 'POST',
+      body: JSON.stringify({ message_id: messageId, attachment_id: attachmentId, password: password || null }),
+    }),
 
   streamBatchWealthXSync: async (
     payload: { password?: string; force_rescan?: boolean; portfolio_id?: string },
@@ -1237,16 +1265,16 @@ export const api = {
   // Terminal V2 Institutional Market Intelligence (Phase 1, 2, 3)
   // ---------------------------------------------------------
   getFinancialStress: () =>
-    cachedGet<any>('/api/v2/market/macro/financial-stress', 60_000),
+    cachedGet<FinancialStressResponseDTO>('/api/v2/market/macro/financial-stress', 60_000),
 
   getMetalsCot: (commodity: string = 'gold') =>
-    cachedGet<any>(`/api/v2/market/commodities/metals/cot?commodity=${encodeURIComponent(commodity)}`, 60_000),
+    cachedGet<MetalsCotResponseDTO>(`/api/v2/market/commodities/metals/cot?commodity=${encodeURIComponent(commodity)}`, 60_000),
 
   getGlobalPolicyRates: () =>
-    cachedGet<any>('/api/v2/market/macro/global-policy-rates', 60_000),
+    cachedGet<GlobalPolicyRatesResponseDTO>('/api/v2/market/macro/global-policy-rates', 60_000),
 
   getNasdaqConsensus: (symbol: string) =>
-    cachedGet<any>(`/api/v2/market/equity/consensus/${encodeURIComponent(symbol)}`, 60_000),
+    cachedGet<NasdaqConsensusResponseDTO>(`/api/v2/market/equity/consensus/${encodeURIComponent(symbol)}`, 60_000),
 
   getOptionsChain: (symbol: string, expiry?: string) => {
     const params = expiry ? `?expiry=${encodeURIComponent(expiry)}` : ''
@@ -1616,6 +1644,18 @@ export const api = {
       { method: 'POST' }
     ),
 
+  pinSandboxSkill: (skillName: string, pinned: boolean = true) =>
+    request<{ success: boolean; pinned: boolean; message: string }>(
+      `/api/manager/sandbox/skills/${encodeURIComponent(skillName)}/pin`,
+      { method: 'POST', body: JSON.stringify({ pinned }) }
+    ),
+
+  restoreSandboxSkill: (skillName: string) =>
+    request<{ success: boolean; message: string }>(
+      `/api/manager/sandbox/skills/${encodeURIComponent(skillName)}/restore`,
+      { method: 'POST' }
+    ),
+
   getMorningReviewToday: (portfolioId: string = 'default') =>
     request<MorningReviewPacketDTO>(`/api/manager/pm-review/today?portfolio_id=${encodeURIComponent(portfolioId)}`, { cache: 'no-store' }),
 
@@ -1674,13 +1714,13 @@ export const api = {
   getThesisAsOf: (ticker: string, asOfUtc: string) =>
     request<ThesisClaimDTO | null>(`/api/thesis/${encodeURIComponent(ticker)}/as-of?as_of_utc=${encodeURIComponent(asOfUtc)}`, { cache: 'no-store' }),
   getHarnessTelemetry: () =>
-    request<any>('/api/health/harness-telemetry', { cache: 'no-store' }),
+    request<HarnessTelemetryDTO>('/api/health/harness-telemetry', { cache: 'no-store' }),
 
   getThaiYieldCurve: () =>
-    request<any>('/api/macro/thai-yield-curve', { cache: 'no-store' }),
+    request<ThaiYieldCurveResponseDTO>('/api/v2/market/thailand/yield-curve', { cache: 'no-store' }),
 
   getThaiPublicDebt: () =>
-    request<any>('/api/macro/thai-public-debt', { cache: 'no-store' }),
+    request<ThaiPublicDebtResponseDTO>('/api/v2/market/thailand/public-debt', { cache: 'no-store' }),
 
   getDigestCandidates: (days: number = 1, forceRefresh: boolean = false, maxAgeHours?: number) =>
     request<DigestCandidatesResponseDTO>(
@@ -1845,10 +1885,12 @@ export async function streamAdvisorChat(
   onError: (err: string) => void,
   signal?: AbortSignal,
   onJobDispatched?: (job: { job_id: string; ticker: string; job_type: string }) => void,
+  onEvolutionNotice?: (evo: { event: string; target: string; summary: string }) => void,
+  onToolActivity?: (activity: { tool: string; status: string; detail?: string }) => void,
 ): Promise<void> {
   let doneCalled = false
-  let lastDonePayload: any = undefined
-  const notifyDone = (payload?: any) => {
+  let lastDonePayload: { message_id?: string; citations?: string[] } | undefined = undefined
+  const notifyDone = (payload?: { message_id?: string; citations?: string[] }) => {
     if (!doneCalled) {
       doneCalled = true
       onDone(payload || lastDonePayload)
@@ -1890,6 +1932,16 @@ export async function streamAdvisorChat(
             const parsed = JSON.parse(dataStr)
             if (parsed.delta) onDelta(parsed.delta)
           } catch {}
+        } else if (eventType === 'tool_activity') {
+          try {
+            const parsed = JSON.parse(dataStr)
+            onToolActivity?.(parsed)
+          } catch {}
+        } else if (eventType === 'evolution_notice') {
+          try {
+            const parsed = JSON.parse(dataStr)
+            onEvolutionNotice?.(parsed)
+          } catch {}
         } else if (eventType === 'job_dispatched') {
           try {
             const parsed = JSON.parse(dataStr)
@@ -1911,9 +1963,9 @@ export async function streamAdvisorChat(
       }
     }
     notifyDone()
-  } catch (err: any) {
-    if (err.name !== 'AbortError') {
-      onError(err.message || 'Network error')
+  } catch (err: unknown) {
+    if (!(err instanceof Error && err.name === 'AbortError')) {
+      onError(err instanceof Error ? err.message : 'Network error')
     }
   }
 }
@@ -1990,32 +2042,33 @@ export async function streamRoundtableDebate(
       const eventType = eventMatch?.[1]?.trim() ?? ''
       const dataStr = dataLines.join('\n').trim()
       if (!dataStr) return
-      let parsed: any
+      let parsed: unknown
       try {
         parsed = JSON.parse(dataStr)
       } catch {
         return
       }
       if (eventType === 'session_meta') {
-        callbacks.onSessionMeta?.(parsed)
+        callbacks.onSessionMeta?.(parsed as Parameters<NonNullable<RoundtableStreamCallbacks['onSessionMeta']>>[0])
       } else if (eventType === 'speaker_started') {
-        callbacks.onSpeakerStarted?.(parsed)
+        callbacks.onSpeakerStarted?.(parsed as Parameters<NonNullable<RoundtableStreamCallbacks['onSpeakerStarted']>>[0])
       } else if (eventType === 'turn_completed') {
-        callbacks.onTurnCompleted?.(parsed)
+        callbacks.onTurnCompleted?.(parsed as RoundtableTurnDTO)
       } else if (eventType === 'audio_ready') {
-        callbacks.onAudioReady?.(parsed)
+        callbacks.onAudioReady?.(parsed as Parameters<NonNullable<RoundtableStreamCallbacks['onAudioReady']>>[0])
       } else if (eventType === 'playbook_updated') {
-        callbacks.onPlaybookUpdated?.(parsed)
+        callbacks.onPlaybookUpdated?.(parsed as DistilledDecisionPlaybookDTO)
       } else if (eventType === 'pillar_coverage') {
-        callbacks.onPillarCoverage?.(parsed)
+        callbacks.onPillarCoverage?.(parsed as Parameters<NonNullable<RoundtableStreamCallbacks['onPillarCoverage']>>[0])
       } else if (eventType === 'paused') {
         doneCalled = true
-        callbacks.onPaused?.(parsed)
+        callbacks.onPaused?.(parsed as Parameters<NonNullable<RoundtableStreamCallbacks['onPaused']>>[0])
       } else if (eventType === 'done') {
-        notifyDone(parsed)
+        notifyDone(parsed as { session_id: string; status: string })
       } else if (eventType === 'error') {
         doneCalled = true
-        callbacks.onError?.(parsed?.error || 'Roundtable stream error')
+        const errObj = parsed && typeof parsed === 'object' ? (parsed as { error?: string }) : null
+        callbacks.onError?.(errObj?.error || 'Roundtable stream error')
       }
     }
 
@@ -2031,9 +2084,9 @@ export async function streamRoundtableDebate(
     }
     if (buffer.trim()) handleBlock(buffer)
     notifyDone()
-  } catch (err: any) {
-    if (err?.name !== 'AbortError') {
-      callbacks.onError?.(err?.message || 'Network error')
+  } catch (err: unknown) {
+    if (!(err instanceof Error && err.name === 'AbortError')) {
+      callbacks.onError?.(err instanceof Error ? err.message : 'Network error')
     }
   }
 }

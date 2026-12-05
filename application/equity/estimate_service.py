@@ -7,13 +7,11 @@ Zero direct third-party network frameworks or database transaction commits.
 from __future__ import annotations
 
 from decimal import Decimal
-import json
 import logging
-import os
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from application.institutional.ports import InstitutionalLedgerPort
+from application.storage.ports import JsonStateStorePort
 from core.equity_analytics.estimate_ledger import (
     EstimateRecord,
     EstimateType,
@@ -27,30 +25,17 @@ from core.equity_analytics.estimate_ledger import (
 log = logging.getLogger(__name__)
 
 
-def _atomic_save_json(path: Path, data: Any) -> None:
-    """Atomically persists JSON data using temp file swap to avoid corrupted writes."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(f".tmp_{os.getpid()}")
-    try:
-        content = json.dumps(data, indent=2, ensure_ascii=False)
-        tmp_path.write_text(content, encoding="utf-8")
-        tmp_path.replace(path)
-    except Exception as exc:
-        tmp_path.unlink(missing_ok=True)
-        log.warning("Failed to atomically save state to %s: %s", path, exc)
-
-
 class EstimateLedgerApplicationService:
     """Manages frozen baseline and revision rows across Street consensus and internal fund estimates."""
 
     def __init__(
         self,
         initial_ledger: Optional[Sequence[EstimateRecord]] = None,
-        storage_path: Optional[Path] = None,
+        state_store: Optional[JsonStateStorePort] = None,
         ledger_repository: Optional[InstitutionalLedgerPort] = None,
     ) -> None:
         self._ledger: List[EstimateRecord] = []
-        self._storage_path = Path(storage_path) if storage_path else None
+        self._state_store = state_store
         self._ledger_repository = ledger_repository
 
         if initial_ledger:
@@ -65,7 +50,7 @@ class EstimateLedgerApplicationService:
             else:
                 for record in self._ledger:
                     self._ledger_repository.save_estimate_record(record.to_dict())
-        elif self._storage_path and self._storage_path.exists():
+        elif self._state_store is not None and self._state_store.exists():
             self._load_from_storage()
 
     @staticmethod
@@ -81,11 +66,11 @@ class EstimateLedgerApplicationService:
         )
 
     def _load_from_storage(self) -> None:
-        """Loads estimates from durable storage."""
-        if not self._storage_path or not self._storage_path.exists():
+        """Loads estimates from durable storage via JsonStateStorePort."""
+        if self._state_store is None or not self._state_store.exists():
             return
         try:
-            raw = json.loads(self._storage_path.read_text(encoding="utf-8"))
+            raw = self._state_store.load()
             if isinstance(raw, list):
                 loaded = []
                 for row in raw:
@@ -111,14 +96,14 @@ class EstimateLedgerApplicationService:
                 remaining_defaults = [r for r in self._ledger if r.estimate_id not in loaded_ids]
                 self._ledger = remaining_defaults + loaded
         except Exception as exc:
-            log.warning("Could not load estimate ledger from %s: %s", self._storage_path, exc)
+            log.warning("Could not load estimate ledger from state store: %s", exc)
 
     def _persist_to_storage(self) -> None:
-        """Flushes estimate ledger to durable storage."""
-        if self._ledger_repository is not None or not self._storage_path:
+        """Flushes estimate ledger to durable storage via JsonStateStorePort."""
+        if self._ledger_repository is not None or self._state_store is None:
             return
         data = [r.to_dict() for r in self._ledger]
-        _atomic_save_json(self._storage_path, data)
+        self._state_store.save(data)
 
     def _seed_default_ledger(self) -> None:
         """Seed representative consensus and fund thesis estimates."""

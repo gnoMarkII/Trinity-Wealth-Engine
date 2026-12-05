@@ -265,8 +265,20 @@ class InterviewService:
                 raise ValidationFailedError("Cannot exceed 10 base interview questions")
 
             evidence = build_evidence_snapshot_from_session(session)
+            loaded_revision = session.revision
 
-            proposal = self._generator.generate_next_question(evidence, prompt_version=prompt_version)
+        # Invoke external LLM outside the SQLite UoW transaction
+        proposal = self._generator.generate_next_question(evidence, prompt_version=prompt_version)
+
+        with self._uow_factory.open() as uow:
+            session = uow.sessions.get(session_id)
+            if not session:
+                raise ResourceNotFoundError(f"Interview session {session_id} not found")
+            if session.revision != loaded_revision:
+                raise RevisionConflictError(
+                    f"Revision mismatch during question generation: expected {loaded_revision}, current {session.revision}",
+                    latest_revision=session.revision,
+                )
             options = [
                 ContentOption(
                     option_id=f"opt_{next_seq}_{p.key.lower()}",

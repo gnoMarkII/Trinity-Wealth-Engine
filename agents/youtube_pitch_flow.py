@@ -91,8 +91,6 @@ def fetch_topics_node(state: YouTubePitchState) -> dict:
     }
 
 
-from langchain_core.runnables import RunnableConfig
-
 def generate_pitches_node(state: YouTubePitchState, config: RunnableConfig) -> dict:
     candidates = state.get("news_candidates", [])
     instruction = state.get("instruction", "")
@@ -483,8 +481,15 @@ def persist_parking_lot_node(state: YouTubePitchState, config: RunnableConfig = 
     messages = []
 
     job_id = "unknown"
-    if config and isinstance(config, dict) and "configurable" in config:
-        job_id = config["configurable"].get("job_id", "unknown")
+    if config and isinstance(config, dict):
+        meta = config.get("metadata") or {}
+        configurable = config.get("configurable") or {}
+        job_id = (
+            meta.get("job_id")
+            or configurable.get("job_id")
+            or configurable.get("thread_id")
+            or "unknown"
+        )
 
     for p_dict in pitches:
         if not isinstance(p_dict, dict):

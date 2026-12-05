@@ -147,3 +147,90 @@ def append_message(
         created_at=str(now),
     )
 
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_messages(
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int = 8,
+    exclude_session_id: Optional[str] = None,
+) -> list[dict[str, str]]:
+    """Search past advisor session transcripts for matching messages without altering schema."""
+    tokens = [tok for tok in (query or "").strip().split()[:5] if tok]
+    if not tokens:
+        return []
+
+    clauses = [
+        "m.role IN ('user', 'assistant')",
+        "m.content NOT LIKE '[System Skill Scaffold]%'",
+    ]
+    params: list[object] = []
+    if exclude_session_id:
+        clauses.append("m.session_id != ?")
+        params.append(exclude_session_id)
+
+    for tok in tokens:
+        clauses.append("LOWER(m.content) LIKE LOWER(?) ESCAPE '\\'")
+        params.append(f"%{_escape_like(tok)}%")
+
+    safe_limit = max(1, min(int(limit), 25))
+    params.append(safe_limit)
+    sql = (
+        "SELECT m.session_id, COALESCE(s.title, m.session_id) AS session_title, "
+        "m.role, m.content, m.created_at "
+        "FROM advisor_messages m "
+        "LEFT JOIN advisor_sessions s ON s.session_id = m.session_id "
+        f"WHERE {' AND '.join(clauses)} "
+        "ORDER BY m.created_at DESC LIMIT ?"
+    )
+    rows = conn.execute(sql, tuple(params)).fetchall()
+    results: list[dict[str, str]] = []
+    first_tok = tokens[0].lower()
+    for r in rows:
+        content = str(r["content"] or "")
+        pos = content.lower().find(first_tok)
+        start = max(0, pos - 80) if pos >= 0 else 0
+        snippet = content[start : start + 260].strip()
+        if start > 0:
+            snippet = "..." + snippet
+        if start + 260 < len(content):
+            snippet = snippet + "..."
+        results.append(
+            {
+                "session_id": str(r["session_id"]),
+                "session_title": str(r["session_title"]),
+                "role": str(r["role"]),
+                "snippet": snippet,
+                "created_at": str(r["created_at"]),
+            }
+        )
+    return results
+
+
+def delete_last_turn(conn: sqlite3.Connection, session_id: str) -> int:
+    """Remove the most recent conversation turn (assistant reply + preceding user prompt) for /undo."""
+    rows = conn.execute(
+        "SELECT id, role FROM advisor_messages WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 2",
+        (session_id,),
+    ).fetchall()
+    if not rows:
+        return 0
+
+    ids_to_delete: list[str] = [str(rows[0]["id"])]
+    if len(rows) == 2 and str(rows[0]["role"]) == "assistant" and str(rows[1]["role"]) == "user":
+        ids_to_delete.append(str(rows[1]["id"]))
+
+    placeholders = ",".join("?" for _ in ids_to_delete)
+    conn.execute(
+        f"DELETE FROM advisor_messages WHERE session_id = ? AND id IN ({placeholders})",
+        (session_id, *ids_to_delete),
+    )
+    conn.execute(
+        "UPDATE advisor_sessions SET updated_at = ? WHERE session_id = ?",
+        (time.time(), session_id),
+    )
+    return len(ids_to_delete)
+

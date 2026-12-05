@@ -168,90 +168,120 @@ def set_goal(
     flexibility: Literal["none", "timeline_flexible", "amount_flexible", "fully_flexible"] = "none",
     monthly_savings_thb: float = 0.0,
 ) -> str:
-    """บันทึกหรืออัปเดตเป้าหมายทางการเงิน (Financial Goals)"""
-    nm = name.strip()
-    if not nm:
-        return validation_error("name ต้องไม่ว่าง")
-    if target_amount_thb <= 0:
-        return validation_error("target_amount_thb ต้องมากกว่า 0")
-    if years_from_now is not None:
-        if years_from_now <= 0:
-            return validation_error("years_from_now ต้องมากกว่า 0")
-        if deadline is not None:
-            return validation_error("ห้ามระบุทั้ง deadline และ years_from_now พร้อมกัน")
-        target_year = datetime.now().year + years_from_now
-        deadline = f"{target_year}-12-31"
+    """บันทึกหรืออัปเดตเป้าหมายทางการเงิน (Financial Goals).
 
-    if deadline is not None:
-        try:
-            datetime.strptime(deadline, "%Y-%m-%d")
-        except ValueError:
-            return validation_error(f"deadline ต้องอยู่ในรูปแบบ 'YYYY-MM-DD' (got '{deadline}')")
+    Args:
+        name (str): ชื่อเป้าหมายทางการเงิน (ไม่ซ้ำกัน).
+        goal_type (str): ประเภทเป้าหมาย ('nav_target', 'cash_target', 'passive_income_ytd', 'bucket_target').
+        target_amount_thb (float): มูลค่าเป้าหมายในหน่วยบาท (> 0).
+        deadline (str | None): วันครบกำหนดรูปแบบ 'YYYY-MM-DD'.
+        years_from_now (int | None): จำนวนปีข้างหน้า (ใช้แทน deadline).
+        notes (str | None): หมายเหตุเพิ่มเติม.
+        portfolio_id (str): รหัสพอร์ตการลงทุน (ค่าเริ่มต้น 'default').
+        bucket_id (str | None): รหัส Strategy Bucket ที่ผูกกับเป้าหมาย.
+        priority_tier (str): ระดับความสำคัญ ('needs', 'wants', 'wishes').
+        flexibility (str): ความยืดหยุ่นของเป้าหมาย.
+        monthly_savings_thb (float): เงินออมรายเดือนต่อเป้าหมาย (บาท).
 
+    Returns:
+        str: สถานะการบันทึกหรือข้อความ 'Error: ...' หากข้อมูลไม่ถูกต้อง.
+    """
     try:
-        with _goals_lock:
-            post, state = _load_or_init_goals()
-            today = datetime.now().strftime("%Y-%m-%d")
+        nm = name.strip()
+        if not nm:
+            return validation_error("name ต้องไม่ว่าง")
+        if target_amount_thb <= 0:
+            return validation_error("target_amount_thb ต้องมากกว่า 0")
+        if years_from_now is not None:
+            if years_from_now <= 0:
+                return validation_error("years_from_now ต้องมากกว่า 0")
+            if deadline is not None:
+                return validation_error("ห้ามระบุทั้ง deadline และ years_from_now พร้อมกัน")
+            target_year = datetime.now().year + years_from_now
+            deadline = f"{target_year}-12-31"
 
-            existing_idx = next(
-                (i for i, g in enumerate(state.goals) if g.name == nm), None
-            )
-            preserved_date = (
-                state.goals[existing_idx].created_date if existing_idx is not None else today
-            )
-            new_goal = GoalItem(
-                name=nm,
-                goal_type=goal_type,
-                target_amount_thb=target_amount_thb,
-                deadline=deadline,
-                notes=notes,
-                created_date=preserved_date,
-                portfolio_id=portfolio_id,
-                bucket_id=bucket_id,
-                priority_tier=priority_tier,
-                flexibility=flexibility,
-                monthly_savings_thb=monthly_savings_thb,
-            )
-            if existing_idx is not None:
-                state.goals[existing_idx] = new_goal
-                action = "[GOAL UPD]"
-            else:
-                state.goals.append(new_goal)
-                action = "[GOAL SET]"
-            _save_goals(post, state)
-            total = len(state.goals)
-    except Timeout:
-        return LOCK_TIMEOUT.format(detail=f"goals lock {_LOCK_TIMEOUT}s")
-    except ValueError as e:
-        return f"Error: {e}"
+        if deadline is not None:
+            try:
+                datetime.strptime(deadline, "%Y-%m-%d")
+            except ValueError:
+                return validation_error(f"deadline ต้องอยู่ในรูปแบบ 'YYYY-MM-DD' (got '{deadline}')")
 
-    dl_note = f" | deadline: {deadline}" if deadline else ""
-    return f"{action} {nm} ({goal_type}) target: {target_amount_thb:,.2f} THB{dl_note} | total: {total}"
+        try:
+            with _goals_lock:
+                post, state = _load_or_init_goals()
+                today = datetime.now().strftime("%Y-%m-%d")
+
+                existing_idx = next(
+                    (i for i, g in enumerate(state.goals) if g.name == nm), None
+                )
+                preserved_date = (
+                    state.goals[existing_idx].created_date if existing_idx is not None else today
+                )
+                new_goal = GoalItem(
+                    name=nm,
+                    goal_type=goal_type,
+                    target_amount_thb=target_amount_thb,
+                    deadline=deadline,
+                    notes=notes,
+                    created_date=preserved_date,
+                    portfolio_id=portfolio_id,
+                    bucket_id=bucket_id,
+                    priority_tier=priority_tier,
+                    flexibility=flexibility,
+                    monthly_savings_thb=monthly_savings_thb,
+                )
+                if existing_idx is not None:
+                    state.goals[existing_idx] = new_goal
+                    action = "[GOAL UPD]"
+                else:
+                    state.goals.append(new_goal)
+                    action = "[GOAL SET]"
+                _save_goals(post, state)
+                total = len(state.goals)
+        except Timeout:
+            return LOCK_TIMEOUT.format(detail=f"goals lock {_LOCK_TIMEOUT}s")
+        except ValueError as e:
+            return f"Error: {e}"
+
+        dl_note = f" | deadline: {deadline}" if deadline else ""
+        return f"{action} {nm} ({goal_type}) target: {target_amount_thb:,.2f} THB{dl_note} | total: {total}"
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 
 @tool
 def remove_goal(name: str) -> str:
-    """ลบเป้าหมายทางการเงินออกจากระบบ"""
-    nm = name.strip()
-    if not nm:
-        return validation_error("name ต้องไม่ว่าง")
+    """ลบเป้าหมายทางการเงินออกจากระบบ.
 
+    Args:
+        name (str): ชื่อเป้าหมายที่ต้องการลบ.
+
+    Returns:
+        str: สถานะการลบและจำนวนเป้าหมายที่เหลือ หรือข้อความ 'Error: ...'.
+    """
     try:
-        with _goals_lock:
-            post, state = _load_or_init_goals()
-            existing = next((g for g in state.goals if g.name == nm), None)
-            if existing is None:
-                return validation_error(f"ไม่พบเป้าหมาย '{nm}'")
-            state.goals.remove(existing)
-            _save_goals(post, state)
-            remaining = len(state.goals)
-    except Timeout:
-        return LOCK_TIMEOUT.format(detail=f"goals lock {_LOCK_TIMEOUT}s")
-    except ValueError as e:
-        return f"Error: {e}"
+        nm = name.strip()
+        if not nm:
+            return validation_error("name ต้องไม่ว่าง")
 
-    return f"[GOAL DEL] {nm} | remaining: {remaining}"
+        try:
+            with _goals_lock:
+                post, state = _load_or_init_goals()
+                existing = next((g for g in state.goals if g.name == nm), None)
+                if existing is None:
+                    return validation_error(f"ไม่พบเป้าหมาย '{nm}'")
+                state.goals.remove(existing)
+                _save_goals(post, state)
+                remaining = len(state.goals)
+        except Timeout:
+            return LOCK_TIMEOUT.format(detail=f"goals lock {_LOCK_TIMEOUT}s")
+        except ValueError as e:
+            return f"Error: {e}"
+
+        return f"[GOAL DEL] {nm} | remaining: {remaining}"
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 def _compute_structured_goals(
@@ -274,7 +304,12 @@ def _compute_structured_goals(
                     _, p_state = _load_or_init(portfolio_id=pid)
                     _recalc_all(p_state)
                     port_states[pid] = p_state
-            except Exception:
+            except Timeout:
+                # Never silently return 0 THB on transient lock contention; propagate so
+                # callers surface 503/retry and preserve last known goal progress in UI.
+                raise
+            except Exception as exc:
+                log.warning("Failed to load portfolio state for goal progress (portfolio_id=%s): %s", pid, exc)
                 p_state = PortfolioState(last_updated=_now_iso())
                 port_states[pid] = p_state
         else:
@@ -371,24 +406,34 @@ def get_structured_goals(
 
 @tool
 def get_goals_progress(portfolio_id: str | None = None) -> str:
-    """เรียกดูความคืบหน้าของเป้าหมายทั้งหมด"""
-    try:
-        results = get_structured_goals(portfolio_id=portfolio_id)
-    except Timeout:
-        return json.dumps(
-            {"error": f"lock timeout ({_LOCK_TIMEOUT}s) — มี operation อื่นทำงาน"},
-            ensure_ascii=False,
-        )
+    """เรียกดูความคืบหน้าของเป้าหมายทั้งหมด.
 
-    return json.dumps(
-        {
-            "n_goals": len(results),
-            "goals": results,
-            "generated_at": _now_iso(),
-        },
-        ensure_ascii=False,
-        indent=2,
-    )
+    Args:
+        portfolio_id (str | None): รหัสพอร์ตที่ต้องการกรอง (None เพื่อดึงทั้งหมด).
+
+    Returns:
+        str: JSON สรุปจำนวนและความคืบหน้าของเป้าหมายทางการเงิน.
+    """
+    try:
+        try:
+            results = get_structured_goals(portfolio_id=portfolio_id)
+        except Timeout:
+            return json.dumps(
+                {"error": f"lock timeout ({_LOCK_TIMEOUT}s) — มี operation อื่นทำงาน"},
+                ensure_ascii=False,
+            )
+
+        return json.dumps(
+            {
+                "n_goals": len(results),
+                "goals": results,
+                "generated_at": _now_iso(),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    except Exception as exc:
+        return f"Error: {exc}"
 
 
 def structured_upsert_goal(

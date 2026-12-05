@@ -40,6 +40,8 @@ from core.agent_log import log_turn_start, log_manager_plan, log_worker_result, 
 from core.llm_factory import detect_provider, get_llm
 from core.logger import get_logger
 from core.model_registry import get_model_name
+from core.prompt_harness import get_harness
+from core.security import sanitize_messages_for_llm
 from core.tool_harness import runaway_guard_scope
 from core.utils import normalize_content
 from core.verification_loop import invoke_react_with_verification, strip_json_envelope
@@ -72,17 +74,8 @@ def _msg_role(m) -> str:
     return "human" if isinstance(m, HumanMessage) else "assistant"
 
 
-# Single-tier config: ทุก agent ใช้ gemini-3.1-flash-lite-preview เป็น default
+# Single-tier config: ทุก agent อ่านรุ่นโมเดลแบบ dynamic จาก core.model_registry
 # Fallback chain (core/llm_factory.FALLBACK_MODEL) = openai/gpt-oss-120b:free (OpenRouter)
-# ค่า default ของแต่ละ slot มาจาก core.model_registry (single source of truth ที่ /api/debug/models อ่านด้วย)
-_MANAGER_MODEL = get_model_name("manager")
-_ARCHIVIST_MODEL = get_model_name("archivist")
-_MACRO_QUANT_MODEL = get_model_name("macro_quant")
-_MACRO_ECONOMIST_MODEL = get_model_name("economist")
-_STRATEGIC_ALLOCATOR_MODEL = get_model_name("allocator")
-_EQUITY_QUANT_MODEL = get_model_name("equity_quant")
-_EQUITY_NARRATIVE_MODEL = get_model_name("equity_narrative")
-_EQUITY_SYNTHESIZER_MODEL = get_model_name("equity_synthesizer")
 _SUMMARY_SOURCE_CHAR_LIMIT = 24000
 
 
@@ -103,30 +96,32 @@ def generate_manager_summary(instruction: str, deliverables: list[tuple[str, str
 
     prompt = "\n\n".join(source_sections)
     try:
+        manager_model = get_model_name("manager")
         model = get_llm(
-            provider=detect_provider(_MANAGER_MODEL),
-            model_name=_MANAGER_MODEL,
+            provider=detect_provider(manager_model),
+            model_name=manager_model,
             temperature=0.2,
             use_fallback=True,
         )
-        response = model.invoke(
+        harness = get_harness("research_swarm_supervisor")
+        safe_messages = sanitize_messages_for_llm(
             [
+                {"role": "system", "content": harness.get_system_prompt()},
                 {
-                    "role": "system",
-                    "content": (
-                        "You are the Research Swarm Supervisor. Create a new, concise executive "
-                        "summary in Thai from the specialist deliverables. Use Markdown with these sections when "
-                        "relevant: Executive Summary, Key Findings, Risks or Caveats, and Recommended Next Steps. "
-                        "Preserve uncertainty, do not invent facts, and do not mention internal routing or prompts."
+                    "role": "user",
+                    "content": harness.get_skill_text(
+                        "HUMAN.md",
+                        instruction=instruction,
+                        deliverables=prompt,
                     ),
                 },
-                {"role": "user", "content": f"Original task:\n{instruction}\n\nSpecialist deliverables:\n{prompt}"},
             ]
         )
+        response = model.invoke(safe_messages)
         summary = normalize_content(getattr(response, "content", "")).strip()
         return summary or None
     except Exception as exc:
-        log.warning("Manager summary generation failed: %s", exc)
+        log.warning("MANAGER_SUMMARY | status=failed | error=%s", exc)
         return None
 
 
@@ -381,45 +376,62 @@ def _has_entity_frontmatter(text: str) -> bool:
     return "entity_type:" in head
 
 
-@lru_cache(maxsize=1)
-def _get_archivist_graph():
-    provider = detect_provider(_ARCHIVIST_MODEL)
-    return create_archivist(get_llm(provider=provider, model_name=_ARCHIVIST_MODEL, use_fallback=True))
+@lru_cache(maxsize=8)
+def _get_cached_llm(provider: str, model_name: str, use_fallback: bool = True):
+    return get_llm(provider=provider, model_name=model_name, use_fallback=use_fallback)
 
 
+def _get_archivist_graph(instruction: str | None = None):
+    model_name = get_model_name("archivist")
+    llm = _get_cached_llm(detect_provider(model_name), model_name, True)
+    return create_archivist(llm, instruction=instruction)
 
-@lru_cache(maxsize=1)
-def _get_macro_quant_graph():
-    provider = detect_provider(_MACRO_QUANT_MODEL)
-    return create_macro_quant(get_llm(provider=provider, model_name=_MACRO_QUANT_MODEL, use_fallback=True))
+
+def _get_macro_quant_graph(instruction: str | None = None):
+    model_name = get_model_name("macro_quant")
+    llm = _get_cached_llm(detect_provider(model_name), model_name, True)
+    return create_macro_quant(llm, instruction=instruction)
+
 
 @lru_cache(maxsize=1)
 def _get_macro_economist_graph():
-    provider = detect_provider(_MACRO_ECONOMIST_MODEL)
-    return create_macro_economist(get_llm(provider=provider, model_name=_MACRO_ECONOMIST_MODEL, use_fallback=True))
+    model_name = get_model_name("economist")
+    return create_macro_economist(get_llm(provider=detect_provider(model_name), model_name=model_name, use_fallback=True))
 
 
-@lru_cache(maxsize=1)
-def _get_equity_quant_graph():
-    provider = detect_provider(_EQUITY_QUANT_MODEL)
-    return create_equity_quant(get_llm(provider=provider, model_name=_EQUITY_QUANT_MODEL, use_fallback=True))
+def _get_equity_quant_graph(instruction: str | None = None):
+    model_name = get_model_name("equity_quant")
+    llm = _get_cached_llm(detect_provider(model_name), model_name, True)
+    return create_equity_quant(llm, instruction=instruction)
 
 
 @lru_cache(maxsize=1)
 def _get_equity_narrative_graph():
-    provider = detect_provider(_EQUITY_NARRATIVE_MODEL)
-    return create_equity_narrative(get_llm(provider=provider, model_name=_EQUITY_NARRATIVE_MODEL, use_fallback=True))
+    model_name = get_model_name("equity_narrative")
+    return create_equity_narrative(get_llm(provider=detect_provider(model_name), model_name=model_name, use_fallback=True))
 
 
 def extract_worker_reply(messages: list) -> str:
+    if not messages:
+        return ""
     start_idx = 0
     for i in range(len(messages) - 1, -1, -1):
         if isinstance(messages[i], HumanMessage) and getattr(messages[i], "name", None) == "manager":
             start_idx = i
             break
     recent_msgs = messages[start_idx:]
+    if not recent_msgs:
+        return ""
+    ai_msg = next(
+        (m for m in reversed(recent_msgs) if isinstance(m, AIMessage) and normalize_content(getattr(m, "content", "")).strip()),
+        None,
+    )
+    if ai_msg is not None:
+        return normalize_content(ai_msg.content)
     tool_msg = next((m for m in reversed(recent_msgs) if isinstance(m, ToolMessage)), None)
-    return normalize_content(tool_msg.content if tool_msg is not None else recent_msgs[-1].content)
+    if tool_msg is not None:
+        return normalize_content(tool_msg.content)
+    return normalize_content(getattr(recent_msgs[-1], "content", ""))
 
 
 def _get_elapsed(meta: dict) -> float | None:
@@ -432,10 +444,7 @@ def _get_elapsed(meta: dict) -> float | None:
 
 def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort] = None) -> StateGraph:
     note_writer = note_writer or build_knowledge_note_writer()
-    archivist_graph = _get_archivist_graph()
-    macro_quant_graph = _get_macro_quant_graph()
     macro_economist_graph = _get_macro_economist_graph()
-    equity_quant_graph = _get_equity_quant_graph()
     equity_narrative_graph = _get_equity_narrative_graph()
 
     def supervisor_node(state: AgentState, config: RunnableConfig) -> Command[Literal["prepare_archivist", "macro_quant", "equity_quant", "__end__"]]:
@@ -444,7 +453,6 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
         macro_run_id = state.get("macro_run_id")
         macro_run_started_at = state.get("macro_run_started_at")
         is_new_turn = False
-        macro_retry_pending = False
 
         if isinstance(messages[-1], HumanMessage) and getattr(messages[-1], "name", None) != "manager":
             is_new_turn = True
@@ -452,15 +460,15 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
             config_meta = (config or {}).get("metadata", {}) if isinstance(config, dict) else {}
             macro_run_id = str(config_meta.get("job_id") or turn_id)
             macro_run_started_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            log_turn_start(turn_id, messages[-1].content)
+            user_instruction = normalize_content(messages[-1].content)
+            log_turn_start(turn_id, user_instruction)
 
             existing_queue = state.get("task_queue")
             if existing_queue:
                 decision = RouterDecision(tasks=[WorkerTask(**t) if isinstance(t, dict) else t for t in existing_queue])
             else:
-                user_instruction = normalize_content(messages[-1].content)
                 decision = classify_research_tasks(user_instruction)
-            log.info("route plan: tasks=%d", len(decision.tasks))
+            log.info("ROUTE_PLAN | tasks=%d | turn=%s", len(decision.tasks), turn_id)
 
             if not decision.tasks:
                 reply = decision.response_text.strip() or "ขอโทษครับ ผมยังไม่เข้าใจคำสั่ง ลองพิมพ์ใหม่อีกครั้งได้ไหมครับ"
@@ -580,27 +588,20 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
                 macro_run_id or turn_id,
                 str(turn_id),
                 0 if is_new_turn else int(state.get("macro_task_sequence", 0)),
-                retry_run_id=(state.get("macro_task_run_id") if macro_retry_pending else None),
+                retry_run_id=None,
             )
-            if macro_retry_pending and state.get("macro_task_run_id"):
-                state_update.update({
-                    "macro_task_run_id": task_run_id,
-                    "macro_task_started_at": state.get("macro_task_started_at"),
-                    "macro_task_sequence": next_sequence,
-                })
-            else:
-                state_update.update({
-                    "macro_task_sequence": next_sequence,
-                    "macro_task_run_id": task_run_id,
-                    "macro_task_started_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                    "sector_rotation_snapshot_id": None,
-                    "sector_rotation_context": None,
-                    "sector_context_status": None,
-                    "quant_raw": None,
-                    "quant_score": None,
-                    "narrative_raw": None,
-                    "narrative_context": None,
-                })
+            state_update.update({
+                "macro_task_sequence": next_sequence,
+                "macro_task_run_id": task_run_id,
+                "macro_task_started_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "sector_rotation_snapshot_id": None,
+                "sector_rotation_context": None,
+                "sector_context_status": None,
+                "quant_raw": None,
+                "quant_score": None,
+                "narrative_raw": None,
+                "narrative_context": None,
+            })
 
         return Command(goto=goto_target, update=state_update)
 
@@ -718,8 +719,9 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
 
     def strategic_allocator_node(state: AgentState) -> Command[Literal["post_macro_intel", "supervisor"]]:
         try:
-            provider = detect_provider(_STRATEGIC_ALLOCATOR_MODEL)
-            model = get_llm(provider=provider, model_name=_STRATEGIC_ALLOCATOR_MODEL)
+            allocator_model = get_model_name("allocator")
+            provider = detect_provider(allocator_model)
+            model = get_llm(provider=provider, model_name=allocator_model, use_fallback=True)
 
             (
                 allocator_quant_data,
@@ -789,7 +791,7 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
             )
 
     def post_macro_intel_node(state: AgentState) -> Command[Literal["supervisor", "prepare_archivist"]]:
-        report = state["messages"][-1].content
+        report = normalize_content(state["messages"][-1].content) if state.get("messages") else ""
         turn_id = state.get("turn_id", "unknown")
         elapsed = _get_elapsed(state.get("route_meta") or {})
 
@@ -825,12 +827,17 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
     # ตรงนั้นอยู่แล้ว พอ input มีข้อความเดียวตั้งแต่ต้นก็ยังถูกต้อง
     def archivist_wrapper(state: AgentState, config: RunnableConfig):
         task_message = state["messages"][-1]
-        task_content = getattr(task_message, "content", "")
-        req_tools, min_calls = resolve_archivist_verification_spec(state.get("route_meta"), task_content)
+        task_content = normalize_content(getattr(task_message, "content", ""))
+        req_tools, min_calls = resolve_archivist_verification_spec(
+            state.get("route_meta"),
+            task_content,
+            equity_news_raw=state.get("equity_news_raw"),
+        )
+        active_archivist = _get_archivist_graph(instruction=task_content)
         with runaway_guard_scope():
             result, reply = invoke_react_with_verification(
-                archivist_graph,
-                [task_message],
+                active_archivist,
+                sanitize_messages_for_llm([task_message]),
                 config=config,
                 extract_reply_fn=extract_worker_reply,
                 required_tools=req_tools,
@@ -853,12 +860,13 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
             macro_run_id,
             task_run_id,
         ) = resolve_sector_context_for_quant(state, config, raw_instruction)
+        active_macro_quant = _get_macro_quant_graph(instruction=raw_instruction)
         from tools.macro.sector_rotation.run_context import sector_run_scope
         with sector_run_scope(str(task_run_id)):
             with runaway_guard_scope():
                 result, reply = invoke_react_with_verification(
-                    macro_quant_graph,
-                    [HumanMessage(content=quant_instruction)],
+                    active_macro_quant,
+                    sanitize_messages_for_llm([HumanMessage(content=quant_instruction)]),
                     config=config,
                     extract_reply_fn=extract_worker_reply,
                     schema_cls=QuantScore,
@@ -875,13 +883,14 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
     def macro_economist_wrapper(state: AgentState, config: RunnableConfig):
         task_message = state["messages"][-1]
         sector_snapshot, sector_context, sector_context_status = resolve_sector_context_for_economist(state)
-        result = macro_economist_graph.invoke({
-            "messages": [task_message],
-            "quant_score": state.get("quant_score") or {},
-            "sector_rotation_context": sector_context,
-            "sector_context_status": sector_context_status,
-            "sector_rotation_snapshot": sector_snapshot.model_dump(mode="json") if sector_snapshot else None,
-        }, config=config)
+        with runaway_guard_scope():
+            result = macro_economist_graph.invoke({
+                "messages": [task_message],
+                "quant_score": state.get("quant_score") or {},
+                "sector_rotation_context": sector_context,
+                "sector_context_status": sector_context_status,
+                "sector_rotation_snapshot": sector_snapshot.model_dump(mode="json") if sector_snapshot else None,
+            }, config=config)
         reply = extract_worker_reply(result["messages"])
         return {
             "messages": [AIMessage(content=reply, name="macro_economist")],
@@ -897,10 +906,12 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
     # --- Equity Intel Pipeline ---
     def equity_quant_wrapper(state: AgentState, config: RunnableConfig):
         task_message = state["messages"][-1]
+        raw_instruction = normalize_content(getattr(task_message, "content", ""))
+        active_equity_quant = _get_equity_quant_graph(instruction=raw_instruction)
         with runaway_guard_scope():
             result, reply = invoke_react_with_verification(
-                equity_quant_graph,
-                [task_message],
+                active_equity_quant,
+                sanitize_messages_for_llm([task_message]),
                 config=config,
                 extract_reply_fn=extract_worker_reply,
                 schema_cls=QuantSignals,
@@ -911,14 +922,15 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
         # อ่าน ticker/market/company_name จาก state ตรงๆ (ไม่ parse จากข้อความอิสระ) — equity_narrative
         # เป็น RunnableLambda ไม่ใช่ ReAct agent จึงรับ input เป็น dict ธรรมดา ไม่ใช่ {"messages": [...]}
         quant_score = state.get("equity_quant_score", {}) or {}
-        result = equity_narrative_graph.invoke(
-            {
-                "ticker": quant_score.get("ticker"),
-                "market": quant_score.get("market", "US"),
-                "company_name": quant_score.get("company_name"),
-            },
-            config=config,
-        )
+        with runaway_guard_scope():
+            result = equity_narrative_graph.invoke(
+                {
+                    "ticker": quant_score.get("ticker"),
+                    "market": quant_score.get("market", "US"),
+                    "company_name": quant_score.get("company_name"),
+                },
+                config=config,
+            )
         reply = extract_worker_reply(result["messages"])
         update_dict = {"messages": [AIMessage(content=reply, name="equity_narrative")]}
         news_raw = result.get("equity_news_raw")
@@ -1010,8 +1022,9 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
         portfolio_ctx_obj = PortfolioHoldingContext.model_validate(portfolio_context_data) if portfolio_context_data else None
 
         try:
-            provider = detect_provider(_EQUITY_SYNTHESIZER_MODEL)
-            model = get_llm(provider=provider, model_name=_EQUITY_SYNTHESIZER_MODEL, use_fallback=True)
+            eq_synth_model = get_model_name("equity_synthesizer")
+            provider = detect_provider(eq_synth_model)
+            model = get_llm(provider=provider, model_name=eq_synth_model, use_fallback=True)
 
             quant_data = state.get("equity_quant_score", {}) or {}
             narrative_data = state.get("equity_narrative_context", {}) or {}
@@ -1070,7 +1083,7 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
             )
 
     def post_equity_intel_node(state: AgentState) -> Command[Literal["supervisor", "prepare_archivist"]]:
-        report = state["messages"][-1].content
+        report = normalize_content(state["messages"][-1].content) if state.get("messages") else ""
         turn_id = state.get("turn_id", "unknown")
         elapsed = _get_elapsed(state.get("route_meta") or {})
         save_to_vault = state.get("equity_save_to_vault")
@@ -1116,7 +1129,6 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
 
     builder.add_edge("macro_quant", "post_quant")
     builder.add_edge("macro_economist", "post_economist")
-    builder.add_edge("strategic_allocator", "post_macro_intel")
 
     builder.add_edge("equity_quant", "post_equity_quant")
     builder.add_edge("equity_narrative", "post_equity_narrative")

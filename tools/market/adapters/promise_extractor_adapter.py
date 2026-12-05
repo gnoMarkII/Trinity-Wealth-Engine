@@ -83,58 +83,22 @@ class PromiseExtractorAdapter:
                     f"Due: {p.get('due')}, Target: {tgt_desc}\n"
                 )
 
-        prompt = f"""You are extracting management commitments from the {company} ({ticker}) {fiscal_quarter} earnings call held on {call_date}. The company's fiscal year ends in {fy_end_month}.
+        from core.prompt_harness import get_harness
+        from core.security import redact_for_egress
 
-Read prepared remarks AND the Q&A. Extract statements that are ALL of:
- 1. forward-looking (a future outcome or action, not a recap),
- 2. spoken by a named company executive (an analyst's framing counts only if the executive confirms it),
- 3. about the company's own results or actions (not macro, industry, customers or competitors),
- 4. checkable: a number or explicit direction with a period (Type A), or a deliverable with a deadline (Type B).
-
-Do NOT extract: "over time / long term / eventually / multi-year" statements; buybacks, dividends, M&A; vague intent ("continue to invest in", "focus on"); safe-harbour boilerplate; operator/IR host remarks.
-
-Cap: at most 12 promises. Prioritise (1) company-level next-quarter and full-year guidance, (2) segment guidance, (3) milestones named in prepared remarks, (4) commitments made under analyst pressure in Q&A, (5) the rest.
-
-If a target here merely repeats one already in the ledger unchanged, do not create a new row — report it under "reiterations" with the existing id.
-If a target here CHANGES one already in the ledger, report it under "restatements" with the existing id, the new target and direction (raised/lowered); a new row will be opened for the new target.
-
-Timing → due quarter: explicit date/quarter → that quarter [explicit]; "this year / by year-end / full year" → Q4 of that FY [explicit]; "second half / H2" → Q4 [inferred]; "soon / shortly / coming weeks" → +1 quarter [inferred]; "coming quarters / near term / next few months" → +2 quarters [inferred]; "next year" spoken in Q1–Q3 → Q4 of following FY [inferred].
-
-{open_context}
-
-TRANSCRIPT TEXT:
-{_sanitize_transcript_for_llm(transcript_text)[:90000]}
-
-Return JSON only with this schema:
-{{
-  "promises": [
-    {{
-      "speaker": "Name, Title",
-      "section": "prepared" | "qa",
-      "type": "A_numeric" | "B_milestone",
-      "category": "revenue|eps|margin|opex|capex|fcf|units|growth|product|capacity|regulatory|org|other",
-      "scope": "company" | "segment" | "n/a",
-      "quote": "verbatim, max 40 words",
-      "metric": "e.g. Q3 FY27 revenue" | "deliverable description",
-      "metric_th": "the same short description in natural Thai — headline for Thai retail reader under 12 words",
-      "target_kind": "range|point|floor|ceiling|direction|milestone",
-      "target_low": number|null,
-      "target_high": number|null,
-      "target_point": number|null,
-      "direction": "up|down|flat"|null,
-      "unit": "USD bn|%|pts|units|..."|null,
-      "basis": "GAAP|non-GAAP|constant currency|organic|n/a",
-      "due": "FYyyyyQn",
-      "due_precision": "explicit" | "inferred",
-      "notes": ""
-    }}
-  ],
-  "reiterations": [ {{ "existing_id": "P-...", "quote": "..." }} ],
-  "restatements": [ {{ "existing_id": "P-...", "quote": "...", "new_target_low": null, "new_target_high": null, "new_target_point": null, "direction": "raised|lowered", "new_due": "FYyyyyQn" }} ]
-}}
-"""
+        prompt = get_harness("promise_extractor").get_skill_text(
+            "EXTRACT.md",
+            company=company,
+            ticker=ticker,
+            fiscal_quarter=fiscal_quarter,
+            call_date=call_date,
+            fy_end_month=fy_end_month,
+            open_context=open_context,
+            transcript_text=_sanitize_transcript_for_llm(transcript_text)[:90000],
+        )
+        safe_prompt, _ = redact_for_egress(prompt)
         llm = self._get_llm_client()
-        resp = llm.invoke(prompt)
+        resp = llm.invoke(safe_prompt)
         content = resp.content if hasattr(resp, "content") else str(resp)
         data = _extract_json_block(content)
         if not data or not isinstance(data, dict):
@@ -155,37 +119,27 @@ Return JSON only with this schema:
             else f"Range: {promise.get('target_low')} - {promise.get('target_high')}" if promise.get("target_low") is not None
             else promise.get("target_kind") or ""
         )
-        prompt = f"""Promise {promise.get('id')} was made by {promise.get('speaker')} on the {promise.get('made_in')} call:
-  "{promise.get('quote')}"
-  Metric: {promise.get('metric')}. Target: {target_desc} {promise.get('unit') or ''}. Due: {promise.get('due')}. Basis: {promise.get('basis')}.
+        from core.prompt_harness import get_harness
+        from core.security import redact_for_egress
 
-Search the {resolving_quarter} transcript (and grace quarter {grace_quarter or 'n/a'}) for what actually happened. Look for the metric name, product name, synonyms, and analyst questions about it.
-
-Decide the status using this order, first match wins:
- - Restated: management explicitly changed the target before it was due → direction raised/lowered, new target.
- - Delivered: range → actual within or above; floor → actual >= low; ceiling → actual <= high; point → within tolerance (USD metrics +-1%, margins +-0.5 pt, EPS +-3%, counts/growth +-3%) or better; direction → held; milestone → confirmed on/before due.
- - Partial: numeric shortfall up to 5% (1 pt for margins) beyond tolerance; milestone <= 1 quarter late or delivered in reduced scope.
- - Missed: worse than Partial, and management acknowledged it.
- - Quietly dropped: due + 1 quarter passed, nothing delivered, never mentioned again, never restated.
- - Unverifiable: due passed, but transcript does not provide sufficient data to judge.
-
-TRANSCRIPT TEXT:
-{_sanitize_transcript_for_llm(transcript_text)[:90000]}
-
-Return JSON only:
-{{
-  "status": "Delivered" | "Partial" | "Missed" | "Restated" | "Quietly dropped" | "Unverifiable",
-  "restated_direction": "raised" | "lowered" | null,
-  "resolved_in": "{resolving_quarter}",
-  "evidence_quote": "verbatim from the resolving transcript, max 40 words",
-  "outcome_value": number | null,
-  "notes": "basis mismatches, ambiguity, why this status",
-  "notes_th": "the same note in natural Thai"
-}}
-If nothing in the transcript speaks to this promise, return status Unverifiable with an empty evidence_quote — never invent a quote.
-"""
+        prompt = get_harness("promise_extractor").get_skill_text(
+            "RESOLVE.md",
+            promise_id=promise.get("id") or "",
+            speaker=promise.get("speaker") or "",
+            made_in=promise.get("made_in") or "",
+            quote=promise.get("quote") or "",
+            metric=promise.get("metric") or "",
+            target_desc=target_desc,
+            unit=promise.get("unit") or "",
+            due=promise.get("due") or "",
+            basis=promise.get("basis") or "",
+            resolving_quarter=resolving_quarter,
+            grace_quarter=grace_quarter or "n/a",
+            transcript_text=_sanitize_transcript_for_llm(transcript_text)[:90000],
+        )
+        safe_prompt, _ = redact_for_egress(prompt)
         llm = self._get_llm_client()
-        resp = llm.invoke(prompt)
+        resp = llm.invoke(safe_prompt)
         content = resp.content if hasattr(resp, "content") else str(resp)
         data = _extract_json_block(content)
         if not data or not isinstance(data, dict):

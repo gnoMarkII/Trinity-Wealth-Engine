@@ -14,9 +14,9 @@ from application.notebooklm.post_production import (
     NotebookLMPostProductionApplicationService,
     extract_briefing_metadata,
 )
-from api.db.legacy_adapter import (
-    LegacyNotebookLMWorkerStateAdapter,
-    LegacyNotebookLMNotificationOutboxAdapter,
+from api.db.adapters import (
+    SqliteNotebookLMWorkerStateAdapter,
+    SqliteNotificationOutboxAdapter,
 )
 from tools.content.notebooklm.adapters.filesystem import FilesystemBriefingContentAdapter
 from tools.content.notebooklm.pipeline import run_notebooklm_post_production_pipeline
@@ -31,12 +31,14 @@ def _extract_briefing_metadata(briefing_path: Path, raw_text: str) -> tuple[str,
 class _DiscordNotifierAdapter:
     def send(self, *, audio_path: Any, title: str, summary: str, source_ref: str) -> Any:
         from core.discord_notifier import send_notebooklm_audio_discord
+        from tools.content.notebooklm.audio_utils import compress_audio_for_discord
 
         return send_notebooklm_audio_discord(
             audio_path=audio_path,
             title=title,
             summary=summary,
             source_ref=source_ref,
+            audio_compressor=compress_audio_for_discord,
         )
 
 
@@ -53,19 +55,19 @@ def notebooklm_run_fn(
 
     if flow == "notebooklm":
         service = NotebookLMPostProductionApplicationService(
-            state=LegacyNotebookLMWorkerStateAdapter(),
+            state=SqliteNotebookLMWorkerStateAdapter(),
             content=FilesystemBriefingContentAdapter(),
             pipeline_runner=run_notebooklm_post_production_pipeline,
             prompt_extractor=extract_notebooklm_prompts,
             notifier=_DiscordNotifierAdapter(),
-            outbox=LegacyNotebookLMNotificationOutboxAdapter(),
+            outbox=SqliteNotificationOutboxAdapter(),
         )
         service.execute(job_id=job_id, instruction=instruction)
     elif flow == "macro_notebooklm":
         from api.dependencies import build_macro_notebooklm_export_service
 
         macro_export_service = build_macro_notebooklm_export_service()
-        state_adapter = LegacyNotebookLMWorkerStateAdapter()
+        state_adapter = SqliteNotebookLMWorkerStateAdapter()
         macro_export_service.execute_sync(
             job_id=job_id,
             instruction=instruction,
@@ -75,7 +77,7 @@ def notebooklm_run_fn(
         from api.dependencies import build_equity_notebooklm_export_service
 
         equity_export_service = build_equity_notebooklm_export_service()
-        state_adapter = LegacyNotebookLMWorkerStateAdapter()
+        state_adapter = SqliteNotebookLMWorkerStateAdapter()
         equity_export_service.execute_sync(
             job_id=job_id,
             instruction=instruction,

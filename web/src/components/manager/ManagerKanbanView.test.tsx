@@ -457,5 +457,140 @@ describe('ManagerKanbanView Component', () => {
     // Should stay stable and not error
     expect(screen.getAllByText('Finished Macro Research').length).toBeGreaterThanOrEqual(1)
   })
+
+  it('renders Linear-style Grouped Priority Queue in compact mode with approvals above backlog', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const backlogCard = {
+      card_id: 'c-q-backlog',
+      title: 'Backlog Research Item',
+      prompt: 'Check sector weights',
+      flow: 'manager',
+      scope: 'both',
+      column_name: 'backlog',
+      display_seq: 1,
+      discord_notify: false,
+      is_verified: false,
+      created_at: nowSec - 500,
+      updated_at: nowSec - 500,
+      job_id: null,
+    }
+    const approvalCard = {
+      card_id: 'c-q-approval',
+      title: 'Urgent Approval Item',
+      prompt: 'Approve macro update',
+      flow: 'macro',
+      scope: 'both',
+      column_name: 'approval',
+      display_seq: 2,
+      discord_notify: false,
+      is_verified: true,
+      created_at: nowSec - 200,
+      updated_at: nowSec - 200,
+      job_id: 'job-q-approval',
+    }
+
+    vi.mocked(api.listKanbanCards).mockResolvedValue([backlogCard, approvalCard])
+
+    render(<ManagerKanbanView layoutMode="compact" />)
+
+    const queue = await screen.findByTestId('kanban-priority-queue')
+    expect(queue).toBeInTheDocument()
+    expect(screen.getByText('รออนุมัติ (Request Approve)')).toBeInTheDocument()
+    expect(screen.getByText('คิวงาน (Backlog)')).toBeInTheDocument()
+
+    // Approval card renders above Backlog card in priority order without tab switching
+    const renderedTitles = screen
+      .getAllByText(/(Urgent Approval Item|Backlog Research Item)/)
+      .map((el) => el.textContent)
+    expect(renderedTitles).toEqual(['Urgent Approval Item', 'Backlog Research Item'])
+  })
+
+  it('opens Glass Slide-Over Inspector on card click, closes on Escape, and routes Ask AI to onPinCardToChat', async () => {
+    const onPinCardToChat = vi.fn()
+    const card = {
+      card_id: 'c-pin-77',
+      title: 'Pin To Chat Test Card',
+      prompt: 'Inspect yield curve impact',
+      flow: 'macro',
+      scope: 'both',
+      column_name: 'backlog',
+      display_seq: 77,
+      discord_notify: false,
+      is_verified: false,
+      created_at: 1700000000,
+      updated_at: 1700000000,
+      job_id: null,
+    }
+
+    vi.mocked(api.listKanbanCards).mockResolvedValue([card])
+
+    render(<ManagerKanbanView layoutMode="compact" onPinCardToChat={onPinCardToChat} />)
+
+    const titleEl = await screen.findByText('Pin To Chat Test Card')
+
+    // Clicking "แนบแชท" routes directly to onPinCardToChat
+    fireEvent.click(screen.getByTitle('ส่งหัวข้อนี้เข้าแชทเพื่อปรึกษา AI Advisor'))
+    expect(onPinCardToChat).toHaveBeenCalledTimes(1)
+    expect(onPinCardToChat).toHaveBeenCalledWith(expect.objectContaining({ card_id: 'c-pin-77' }))
+
+    // Clicking the card opens Glass Slide-Over Inspector
+    fireEvent.click(titleEl)
+    expect(await screen.findByTestId('kanban-slideover-inspector')).toBeInTheDocument()
+
+    // Pressing Escape dismisses the Slide-Over Inspector
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByTestId('kanban-slideover-inspector')).not.toBeInTheDocument()
+    })
+  })
+
+  it('filters cards by #AG sequence number and prompt text as well as title', async () => {
+    const cards = [
+      {
+        card_id: 'c-search-1',
+        title: 'Macro Regime Check',
+        prompt: 'Analyze US Treasury term premium',
+        flow: 'macro',
+        scope: 'both',
+        column_name: 'backlog',
+        display_seq: 42,
+        discord_notify: false,
+        is_verified: false,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+        job_id: null,
+      },
+      {
+        card_id: 'c-search-2',
+        title: 'Semiconductor Watchlist',
+        prompt: 'Check TSMC foundry utilization',
+        flow: 'equity',
+        scope: 'both',
+        column_name: 'backlog',
+        display_seq: 88,
+        discord_notify: false,
+        is_verified: false,
+        created_at: 1700000000,
+        updated_at: 1700000000,
+        job_id: null,
+      },
+    ]
+
+    vi.mocked(api.listKanbanCards).mockResolvedValue(cards)
+    render(<ManagerKanbanView layoutMode="compact" />)
+
+    await screen.findByText('Macro Regime Check')
+    const searchInput = screen.getByPlaceholderText(/ค้นหาชื่องาน/i)
+
+    // Search by #AG sequence
+    fireEvent.change(searchInput, { target: { value: '#AG-42' } })
+    expect(screen.getByText('Macro Regime Check')).toBeInTheDocument()
+    expect(screen.queryByText('Semiconductor Watchlist')).not.toBeInTheDocument()
+
+    // Search by prompt keyword
+    fireEvent.change(searchInput, { target: { value: 'foundry' } })
+    expect(screen.getByText('Semiconductor Watchlist')).toBeInTheDocument()
+    expect(screen.queryByText('Macro Regime Check')).not.toBeInTheDocument()
+  })
 })
 

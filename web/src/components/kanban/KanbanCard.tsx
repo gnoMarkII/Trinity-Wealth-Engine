@@ -9,6 +9,8 @@ interface Props {
   card: KanbanCardDTO
   removing: boolean
   selected?: boolean
+  highlighted?: boolean
+  isDone?: boolean
   workspacePreview?: WorkspacePreview
   onDelete: () => void
   onClick: () => void
@@ -21,6 +23,7 @@ interface Props {
   onApprove?: () => void
   onReject?: () => void
   onAskAi?: () => void
+  onWatchLog?: () => void
   style?: CSSProperties
 }
 
@@ -40,6 +43,8 @@ export default function KanbanCard({
   card,
   removing,
   selected,
+  highlighted,
+  isDone,
   workspacePreview,
   onDelete,
   onClick,
@@ -52,8 +57,18 @@ export default function KanbanCard({
   onApprove,
   onReject,
   onAskAi,
+  onWatchLog,
   style,
 }: Props) {
+  const isAccentState = Boolean(selected || workspacePreview || highlighted)
+  const cardBorderClass = highlighted
+    ? 'border-2 border-sky-400 ring-2 ring-sky-300/40 bg-sky-50/40'
+    : isAccentState
+      ? 'border-2 border-flow-sky bg-white/95'
+      : awaitingApproval
+        ? 'border-amber-200/90 bg-gradient-to-b from-amber-50/40 to-white'
+        : 'border-sky-100/90 bg-white/95'
+
   return (
     <div
       onClick={onClick}
@@ -61,9 +76,10 @@ export default function KanbanCard({
       role="button"
       tabIndex={0}
       style={style}
-      className={`group relative cursor-pointer rounded-xl border bg-panel p-2.5 text-xs text-slate-800 shadow-[0_5px_18px_rgba(14,165,233,0.05)] transition-all duration-150 hover:-translate-y-0.5 hover:border-cyan-300 hover:shadow-[0_8px_24px_rgba(14,165,233,0.12)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-flow-cyan ${
-        selected || workspacePreview ? 'border-2 border-flow-sky' : 'border-sky-100'
-      } ${removing ? 'animate-card-out' : 'animate-card-in'}`}
+      data-card-id={card.card_id}
+      className={`group relative cursor-pointer rounded-xl border p-2.5 text-xs text-slate-800 shadow-[0_4px_16px_rgba(14,165,233,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-[0_8px_22px_rgba(14,165,233,0.11)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-flow-cyan ${cardBorderClass} ${
+        removing ? 'animate-card-out' : 'animate-card-in'
+      }`}
     >
       {editable && onEdit && (
         <button
@@ -120,6 +136,7 @@ export default function KanbanCard({
           )}
           {onAskAi && (
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation()
                 onAskAi()
@@ -127,10 +144,29 @@ export default function KanbanCard({
               onKeyDown={(e) => e.stopPropagation()}
               title="ส่งหัวข้อนี้เข้าแชทเพื่อปรึกษา AI Advisor"
               aria-label="ปรึกษา AI"
-              className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-700 shadow-sm transition-colors hover:border-sky-300 hover:bg-sky-100"
+              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold shadow-sm transition-colors ${
+                isDone
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-emerald-300 hover:bg-emerald-100'
+                  : 'border-sky-200 bg-sky-50 text-sky-700 hover:border-sky-300 hover:bg-sky-100'
+              }`}
             >
               <SparklesIcon className="h-3 w-3 shrink-0" />
-              <span>ปรึกษา AI</span>
+              <span>{isDone ? 'คุยผลลัพธ์ต่อ' : 'แนบแชท'}</span>
+            </button>
+          )}
+          {onWatchLog && card.job_id && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onWatchLog()
+              }}
+              onKeyDown={(e) => e.stopPropagation()}
+              title="เปิด Live Pipeline Log"
+              aria-label="เปิด Live Pipeline Log"
+              className="inline-flex items-center gap-0.5 rounded-md border border-slate-200/90 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition-colors hover:border-sky-200 hover:bg-sky-50 hover:text-sky-800"
+            >
+              <span>Log</span>
             </button>
           )}
         </div>

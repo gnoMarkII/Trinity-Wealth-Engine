@@ -65,6 +65,12 @@ class JobQueue:
         """
         idempotency_key = f"{flow}:{card_id or 'nocard'}:{instruction.strip()}:{scope}"
         with DbUnitOfWork(db_path=self._db_path) as uow:
+            # Check BOTH exact key and suffixed rerun keys (`{base}:{job_id}`) for any in-flight job
+            from api.db.repositories import job_repository as _job_dao
+            active_existing = _job_dao.find_active_job_by_idempotency_base(uow.conn, idempotency_key)
+            if active_existing is not None:
+                return active_existing["job_id"]
+
             existing = uow.jobs.find_job_by_idempotency_key(idempotency_key)
             if existing is not None and existing["status"] in ("queued", "running", "awaiting_approval"):
                 return existing["job_id"]
@@ -231,8 +237,9 @@ class JobQueue:
         else:
             try:
                 self._queue.put_nowait(job_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning("Failed to enqueue job %s into in-process queue: %s", job_id, exc)
 
     async def _worker_loop(self) -> None:
         while True:

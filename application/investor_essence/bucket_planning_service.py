@@ -226,14 +226,16 @@ class BucketPlanningService:
                 "holdings": holdings_payload,
             }
 
-            proposal = self._bucket_generator.generate_buckets(
-                confirmed_axis=confirmed_axis_dict,
-                prompt_version=prompt_version,
-                portfolio_goals=goals,
-                portfolio_snapshot=portfolio_snapshot_dict,
-                accepted_claims=accepted_claims,
-            )
+        # Invoke external LLM outside the SQLite UoW transaction to avoid lock contention
+        proposal = self._bucket_generator.generate_buckets(
+            confirmed_axis=confirmed_axis_dict,
+            prompt_version=prompt_version,
+            portfolio_goals=goals,
+            portfolio_snapshot=portfolio_snapshot_dict,
+            accepted_claims=accepted_claims,
+        )
 
+        with self._uow_factory.open() as uow:
             # Build purpose bucket domain objects
             purpose_buckets = [
                 PurposeBucketDraft(
@@ -769,47 +771,50 @@ class BucketPlanningService:
                     request_hash=req_hash,
                     payload={"draft_id": draft.draft_id, "command_id": cmd_id, "revision": draft.revision},
                 )
+            # Commit durable intent BEFORE mutating external Portfolio store so crash recovery can reconcile
+            uow.commit()
 
-            cmd = ApplyAllocationCommand(
-                command_id=cmd_id,
-                request_hash=req_hash,
-                portfolio_id=draft.portfolio_id,
-                expected_checkpoint_sequence=expected_checkpoint_sequence if expected_checkpoint_sequence is not None else draft.portfolio_checkpoint.get("sequence", 0),
-                expected_checkpoint_state_hash=expected_checkpoint_state_hash if expected_checkpoint_state_hash is not None else draft.portfolio_checkpoint.get("state_hash", ""),
-                target_rows=target_rows,
-                mapping_weights=mapping_weights,
-                remapping=remapping_rows,
-                accepted_policy_snapshot={
-                    "draft_id": draft.draft_id,
-                    "allocation_basis": draft.allocation_basis.value,
-                    "purpose_buckets": [
-                        {
-                            "bucket_id": b.bucket_id,
-                            "name": b.name,
-                            "role": b.role,
-                            "target_percent": str(b.target_percent),
-                            "color": b.color,
-                            "eligible_assets": b.eligible_assets,
-                            "action_rules": b.action_rules,
-                            "cash_inflow_routing_pct": b.cash_inflow_routing_pct,
-                        }
-                        for b in draft.purpose_buckets
-                    ],
-                },
-                source_refs={
-                    "essence_ref": draft.essence_ref.document_key,
-                    "axis_ref": draft.axis_ref.document_key,
-                    "draft_id": draft.draft_id,
-                    "draft_revision": str(draft.revision),
-                },
-                expected_draft_revision=expected_draft_revision,
-                preview_id=preview_id,
-                idempotency_key=idempotency_key,
-            )
+        cmd = ApplyAllocationCommand(
+            command_id=cmd_id,
+            request_hash=req_hash,
+            portfolio_id=draft.portfolio_id,
+            expected_checkpoint_sequence=expected_checkpoint_sequence if expected_checkpoint_sequence is not None else draft.portfolio_checkpoint.get("sequence", 0),
+            expected_checkpoint_state_hash=expected_checkpoint_state_hash if expected_checkpoint_state_hash is not None else draft.portfolio_checkpoint.get("state_hash", ""),
+            target_rows=target_rows,
+            mapping_weights=mapping_weights,
+            remapping=remapping_rows,
+            accepted_policy_snapshot={
+                "draft_id": draft.draft_id,
+                "allocation_basis": draft.allocation_basis.value,
+                "purpose_buckets": [
+                    {
+                        "bucket_id": b.bucket_id,
+                        "name": b.name,
+                        "role": b.role,
+                        "target_percent": str(b.target_percent),
+                        "color": b.color,
+                        "eligible_assets": b.eligible_assets,
+                        "action_rules": b.action_rules,
+                        "cash_inflow_routing_pct": b.cash_inflow_routing_pct,
+                    }
+                    for b in draft.purpose_buckets
+                ],
+            },
+            source_refs={
+                "essence_ref": draft.essence_ref.document_key,
+                "axis_ref": draft.axis_ref.document_key,
+                "draft_id": draft.draft_id,
+                "draft_revision": str(draft.revision),
+            },
+            expected_draft_revision=expected_draft_revision,
+            preview_id=preview_id,
+            idempotency_key=idempotency_key,
+        )
 
-            receipt = self._portfolio_port.apply(cmd)
+        receipt = self._portfolio_port.apply(cmd)
 
-            # 6. Mark draft as applied
+        # 6. Persist applied draft & idempotency receipt in a fresh UoW after external mutation succeeds
+        with self._uow_factory.open() as uow:
             applied_draft = BucketPlanDraft(
                 draft_id=draft.draft_id,
                 portfolio_id=draft.portfolio_id,

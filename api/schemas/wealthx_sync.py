@@ -87,6 +87,19 @@ class WealthXWarningItemDTO(BaseModel):
     can_preview: bool = False
 
 
+class WealthXPdfRequestDTO(BaseModel):
+    message_id: str
+    attachment_id: str
+    password: Optional[str] = None
+    decrypt: bool = True
+
+
+class WealthXPdfTextRequestDTO(BaseModel):
+    message_id: str
+    attachment_id: str
+    password: Optional[str] = None
+
+
 class WealthXPdfTextPageDTO(BaseModel):
     page_number: int
     text: str

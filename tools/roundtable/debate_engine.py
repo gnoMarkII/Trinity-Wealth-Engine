@@ -903,6 +903,9 @@ class GeminiRoundtableEngine(RoundtableDebateEnginePort):
         temperature_override: Optional[float] = None,
     ) -> TModel:
         """Try native structured output first; cleanly fall back to JSON/text parsing on errors."""
+        from core.security import sanitize_messages_for_llm
+
+        safe_messages = sanitize_messages_for_llm(messages)
         llm = self._build_llm(max_output_tokens=max_output_tokens, temperature_override=temperature_override)
 
         # 1. Try structured output (with include_raw=True telemetry when supported by provider)
@@ -911,7 +914,7 @@ class GeminiRoundtableEngine(RoundtableDebateEnginePort):
                 structured_llm = llm.with_structured_output(schema, include_raw=True)
             except TypeError:
                 structured_llm = llm.with_structured_output(schema)
-            result = await asyncio.to_thread(structured_llm.invoke, messages)
+            result = await asyncio.to_thread(structured_llm.invoke, safe_messages)
             if isinstance(result, dict) and ("raw" in result or "parsed" in result):
                 _log_llm_usage(schema.__name__, result.get("raw"), model_name=self._model_name)
                 parsed_obj = result.get("parsed")
@@ -931,7 +934,7 @@ class GeminiRoundtableEngine(RoundtableDebateEnginePort):
 
         # 2. Try free-text invocation + JSON extraction fallback
         try:
-            raw_resp = await asyncio.to_thread(llm.invoke, messages)
+            raw_resp = await asyncio.to_thread(llm.invoke, safe_messages)
             _log_llm_usage(f"{schema.__name__}[freetext]", raw_resp, model_name=self._model_name)
             raw_text = _coerce_content_text(raw_resp)
             parsed = _extract_json_object(raw_text)
@@ -1572,13 +1575,16 @@ class GeminiRoundtableEngine(RoundtableDebateEnginePort):
             "บอกให้ชัดว่ามุมมองไหนแม่นยำและจุดไหนควรปรับปรุงในรอบถัดไป (ไม่ต้องใส่ Markdown)"
         )
         try:
+            from core.security import sanitize_messages_for_llm
             llm = self._build_llm()
             resp = await asyncio.to_thread(
                 llm.invoke,
-                [
-                    SystemMessage(content="คุณคือ Hermes Quantitative Reviewer สรุปบทเรียนสั้นคม 2 ประโยค"),
-                    HumanMessage(content=prompt),
-                ],
+                sanitize_messages_for_llm(
+                    [
+                        SystemMessage(content="คุณคือ Hermes Quantitative Reviewer สรุปบทเรียนสั้นคม 2 ประโยค"),
+                        HumanMessage(content=prompt),
+                    ]
+                ),
             )
             _log_llm_usage("reflection_lesson", resp, model_name=self._model_name)
             cleaned = sanitize_spoken_dialogue_for_tts(_coerce_content_text(resp))

@@ -217,18 +217,106 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
     except Exception as exc:
         log.warning(f"Could not refresh live ThaiBMA yield curve in sync_thai_macro_data: {exc}")
 
-    # 4. Persist updated records
+    # 4. Sync live Thailand Headline CPI YoY from BIS SDMX (Keyless)
     try:
-        target_path.parent.mkdir(parents=True, exist_ok=True)
+        from tools.macro.adapters.bis_th_cpi_adapter import BisThailandCpiHttpAdapter
+        bis_cpi = BisThailandCpiHttpAdapter()
+        cpi_snap = bis_cpi.fetch_thailand_cpi_yoy()
+        records["TH_CPI_YOY"] = ThaiHardDataRecord(
+            series_id="TH_CPI_YOY",
+            indicator_name=cpi_snap.indicator_name,
+            source_authority=cpi_snap.source_authority,
+            frequency=cpi_snap.frequency,
+            unit=cpi_snap.unit,
+            value=cpi_snap.value,
+            prev=cpi_snap.prev,
+            ma=cpi_snap.ma,
+            period=cpi_snap.period,
+            observed_at=cpi_snap.observed_at,
+            published_at=cpi_snap.observed_at,
+            is_verified=True,
+            status="verified",
+            gap_reason="",
+        )
+    except Exception as exc:
+        log.warning(f"Could not refresh live Thailand CPI YoY from BIS SDMX in sync_thai_macro_data: {exc}")
+
+    # 5. Persist updated records atomically
+    try:
+        from tools._atomic_io import _atomic_write_to
+
         dump_data = {
             "records": {k: v.__dict__ for k, v in records.items()},
             "last_refreshed_at": datetime.now().isoformat(),
         }
-        target_path.write_text(json.dumps(dump_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_to(target_path, json.dumps(dump_data, ensure_ascii=False, indent=2))
     except Exception as exc:
         log.warning(f"Could not save synced Thai hard data to {target_path}: {exc}")
 
     return records
+
+
+class ThaiHardDataStoreAdapter:
+    """Infrastructure adapter implementing ThaiHardDataPort over official_hard_data.json."""
+
+    def __init__(self, store_path: Optional[Path] = None) -> None:
+        self._store_path = store_path or DEFAULT_HARD_DATA_PATH
+
+    def load_snapshot_raw(self) -> dict[str, Any]:
+        if not self._store_path.exists():
+            return {"records": {}, "last_refreshed_at": None}
+        try:
+            data = json.loads(self._store_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("records"), dict):
+                return {
+                    "records": dict(data["records"]),
+                    "last_refreshed_at": data.get("last_refreshed_at"),
+                }
+            if isinstance(data, dict):
+                return {"records": dict(data), "last_refreshed_at": None}
+        except Exception as exc:
+            log.warning(f"Failed to read Thai hard data store {self._store_path}: {exc}")
+        return {"records": {}, "last_refreshed_at": None}
+
+    def _persist_raw(self, records_map: dict[str, Any]) -> dict[str, Any]:
+        from tools._atomic_io import _atomic_write_to
+
+        refreshed_at = datetime.now().isoformat()
+        payload = {
+            "records": records_map,
+            "last_refreshed_at": refreshed_at,
+        }
+        _atomic_write_to(self._store_path, json.dumps(payload, ensure_ascii=False, indent=2))
+        return payload
+
+    def sync_keyless(self) -> dict[str, Any]:
+        sync_thai_macro_data(store_path=self._store_path)
+        return self.load_snapshot_raw()
+
+    def save_record(self, series_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        snapshot = self.load_snapshot_raw()
+        records_map = dict(snapshot.get("records") or {})
+        records_map[series_id] = record
+        return self._persist_raw(records_map)
+
+    def import_csv(
+        self, series_id: str, csv_text: str, default_authority: str
+    ) -> dict[str, Any]:
+        snapshot = self.load_snapshot_raw()
+        records_map = dict(snapshot.get("records") or {})
+        adapter = ThaiHardDataAdapter(load_defaults=False)
+        parsed = adapter.import_official_csv(
+            csv_text=csv_text,
+            series_id=series_id,
+            default_authority=default_authority,
+        )
+        if parsed.is_verified and parsed.value is not None:
+            records_map[series_id] = parsed.__dict__
+            return self._persist_raw(records_map)
+        return {
+            "records": {**records_map, series_id: parsed.__dict__},
+            "last_refreshed_at": snapshot.get("last_refreshed_at"),
+        }
 
 
 class ThaiHardDataAdapter:

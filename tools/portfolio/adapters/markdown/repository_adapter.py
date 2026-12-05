@@ -317,13 +317,14 @@ def _read_and_migrate_trade_log_locked(fpath: Path) -> List[Dict[str, str]]:
             migrated_rows.append(canonical_row)
 
     if needs_rewrite:
-        with fpath.open("w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=_TRADES_LOG_HEADER, lineterminator="\n")
-            writer.writeheader()
-            for r in migrated_rows:
-                writer.writerow(r)
-            f.flush()
-            os.fsync(f.fileno())
+        import io
+
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=_TRADES_LOG_HEADER, lineterminator="\n")
+        writer.writeheader()
+        for r in migrated_rows:
+            writer.writerow(r)
+        _atomic_write_to(fpath, buf.getvalue())
 
     return migrated_rows
 
@@ -806,10 +807,7 @@ class MarkdownVaultRepositoryAdapter(PortfolioRepositoryPort):
             "staged_journal_sha256": staged_journal_sha,
             "sidecars_dirty": True,
         }
-        with manifest_path.open("w", encoding="utf-8") as f:
-            json.dump(manifest_data, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
+        _atomic_write_to(manifest_path, json.dumps(manifest_data, indent=2))
 
         # 5. Atomic Master Replace (Master Commit Point)
         os.replace(staged_master, master_file)

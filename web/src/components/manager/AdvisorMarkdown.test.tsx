@@ -1,10 +1,11 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import AdvisorMarkdown, {
+import AdvisorMarkdown from './AdvisorMarkdown'
+import {
   allocateDeterministicIntegerWeights,
   extractTableMetrics,
   splitMarkdownAndTables,
-} from './AdvisorMarkdown'
+} from './advisorMarkdownHelpers'
 
 describe('AdvisorMarkdown Component', () => {
   it('correctly splits markdown text and markdown tables', () => {

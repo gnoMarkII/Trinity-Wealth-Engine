@@ -9,6 +9,7 @@ from core.roundtable.models import (
     FrozenContextPacket,
     RoundtableSession,
     RoundtableTurn,
+    RoundtableVerificationResult,
 )
 from schemas.roundtable_schemas import (
     DistilledDecisionPlaybook,
@@ -22,13 +23,6 @@ class AudioSynthesisResult:
     audio_status: str  # "ready" | "cached" | "fallback_web_speech" | "disabled"
     mime_type: str = "audio/wav"
     error_message: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class RoundtableVerificationResult:
-    is_valid: bool
-    issues: Tuple[str, ...] = ()
-    retry_feedback: str = ""
 
 
 class RoundtableSessionRepoPort(Protocol):
@@ -219,6 +213,8 @@ class ContextDataProvidersPort(Protocol):
     def read_equity_note(self, relative_path: str) -> Optional[Dict[str, Any]]: ...
 
     def get_macro_dashboard(self) -> Optional[Dict[str, Any]]: ...
+
+    def get_live_macro_observables(self) -> Optional[Dict[str, Any]]: ...
 
     def get_daily_digest(self) -> Optional[Dict[str, Any]]: ...
 

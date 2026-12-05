@@ -12,23 +12,23 @@ interface MacroRegionTabsProps {
 const TABS: { key: MacroRegionTab; label: string; subtitle: string }[] = [
   {
     key: 'ai',
-    label: 'บทวิเคราะห์ AI (AI Analysis)',
-    subtitle: 'Regime Scenarios, 5D Evidence, Allocation & Trades',
+    label: 'สรุปแผนลงทุนวันนี้ (AI)',
+    subtitle: 'สภาพอากาศ ตัวเลขหัวใจ 6 ตัว แบ่งเงิน 100 บาท',
   },
   {
     key: 'us',
     label: 'สหรัฐอเมริกา (US)',
-    subtitle: 'Sector Rotation, Yield Curve, Financial Stress & Debt',
+    subtitle: 'เส้นดอกเบี้ย ความเครียดระบบการเงิน กลุ่มหุ้นนำตลาด',
   },
   {
     key: 'th',
     label: 'ประเทศไทย (TH)',
-    subtitle: 'SET Investor Flow, Breadth, Valuation & Retail Gold',
+    subtitle: 'เงินเฟ้อ/GDP ไทย ต่างชาติซื้อ-ขาย SET พันธบัตร และทอง',
   },
   {
     key: 'cross-border',
     label: 'ความเชื่อมโยง US–TH',
-    subtitle: 'Fed vs BoT Policy Rates, Spreads & Transmission',
+    subtitle: 'ดอกเบี้ย Fed–กนง. ค่าเงินบาท และกลไกทองคำไทย',
   },
 ]
 
@@ -68,35 +68,37 @@ export const MacroRegionTabs: React.FC<MacroRegionTabsProps> = ({
 }) => {
   return (
     <div className={`space-y-2 ${className}`}>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-surface-1 border border-edge backdrop-blur-md shadow-inner">
-        {TABS.map((tab) => {
-          const isActive = activeTab === tab.key
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => onChange(tab.key)}
-              aria-pressed={isActive}
-              className={`relative overflow-hidden flex flex-col items-start justify-center rounded-xl px-4 py-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
-                isActive
-                  ? 'bg-white text-slate-900 shadow-sm ring-1 ring-blue-900/10'
-                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
-              }`}
-            >
-              {isActive && (
-                <span className="absolute inset-x-0 top-0 h-0.5 bg-section-accent" aria-hidden="true" />
-              )}
-              <div className="flex items-center gap-2 font-semibold text-sm tracking-tight w-full">
-                {renderTabMarker(tab.key)}
-                <span className="truncate">{tab.label}</span>
+      <div className="overflow-x-auto pb-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-surface-1 border border-edge backdrop-blur-md shadow-inner">
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.key
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => onChange(tab.key)}
+                aria-pressed={isActive}
+                className={`relative overflow-hidden flex flex-col items-start justify-center rounded-xl px-4 py-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
+                  isActive
+                    ? 'bg-white text-slate-900 shadow-sm ring-1 ring-blue-900/10'
+                    : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                }`}
+              >
                 {isActive && (
-                  <span className="ml-auto inline-block h-2 w-2 shrink-0 rounded-full bg-section-accent" />
+                  <span className="absolute inset-x-0 top-0 h-0.5 bg-section-accent" aria-hidden="true" />
                 )}
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500 line-clamp-1">{tab.subtitle}</p>
-            </button>
-          )
-        })}
+                <div className="flex items-center gap-2 font-semibold text-sm tracking-tight w-full">
+                  {renderTabMarker(tab.key)}
+                  <span className="truncate">{tab.label}</span>
+                  {isActive && (
+                    <span className="ml-auto inline-block h-2 w-2 shrink-0 rounded-full bg-section-accent" />
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-slate-500 line-clamp-2 leading-snug">{tab.subtitle}</p>
+              </button>
+            )
+          })}
+        </div>
       </div>
     </div>
   )

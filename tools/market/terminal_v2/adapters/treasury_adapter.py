@@ -1,10 +1,13 @@
 """US Treasury Keyless Adapter for Yield Curve, Auctions, and Debt to the Penny.
 
-Parses official Treasury.gov XML feed for par yield curves and Fiscal Data API
-for completed auctions and daily close national debt accounting.
+Parses official Treasury.gov par yield curve CSV archives (with legacy XML
+fallback) and Fiscal Data API for completed auctions and daily close national
+debt accounting.
 Strict Rule: Missing tenors are None, not 0.0. Debt to Penny is daily, not real-time.
 """
-from datetime import datetime, timedelta
+import csv
+from datetime import datetime, timedelta, timezone
+import io
 import logging
 from pathlib import Path
 import time
@@ -28,6 +31,15 @@ logger = logging.getLogger(__name__)
 TREASURY_TTL_SECONDS = 10800.0         # 3 hours
 TREASURY_MAX_STALE_SECONDS = 4 * 86400.0  # 4 days ceiling
 
+YIELD_CURVE_CSV_ARCHIVE_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+    "daily-treasury-rate-archives/par-yield-curve-rates-{year}.csv"
+)
+YIELD_CURVE_CSV_CURRENT_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+    "current-month/par-yield-curve/csv/current-month.csv"
+)
+# Legacy XML endpoint (deprecated by home.treasury.gov; retained as fallback & test compatibility)
 YIELD_CURVE_URL = (
     "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?"
     "data=daily_treasury_yield_curve&field_tdr_date_value_month={yyyymm}"
@@ -76,32 +88,86 @@ class TreasuryAdapter(TreasuryDataPort, AuctionHistoryPort):
         self._cache = cache or ThreadSafeTTLCache(default_ttl_seconds=TREASURY_TTL_SECONDS)
         self._fixture_dir = fixture_dir
 
-    def _fetch_yield_curve(self, month_yyyymm: Optional[str] = None) -> TreasuryYieldCurveSnapshot:
-        now = datetime.utcnow()
-        months_to_try = []
-        if month_yyyymm:
-            months_to_try.append(month_yyyymm)
-        else:
-            months_to_try.append(now.strftime("%Y%m"))
-            # Fallback to previous month if early in current month
-            prev_month = (now.replace(day=1) - timedelta(days=1)).strftime("%Y%m")
-            months_to_try.append(prev_month)
-
-        xml_text = None
-        for m in months_to_try:
-            url = YIELD_CURVE_URL.format(yyyymm=m)
+    @staticmethod
+    def _parse_mmddyyyy_to_iso(raw_date: str) -> str:
+        cleaned = (raw_date or "").strip()
+        if not cleaned:
+            return ""
+        for fmt in ("%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y"):
             try:
-                resp = requests.get(url, headers=BROWSER_HEADERS, timeout=15)
-                if resp.status_code == 200 and "<entry>" in resp.text:
-                    xml_text = resp.text
-                    break
-            except Exception as exc:
-                logger.debug("Failed to fetch Treasury yield curve for %s: %s", m, exc)
+                return datetime.strptime(cleaned, fmt).strftime("%Y-%m-%d")
+            except ValueError:
                 continue
+        return cleaned[:10] if len(cleaned) >= 10 else cleaned
 
-        if not xml_text:
-            raise DataUnavailableError("US Treasury yield curve unavailable", capability="yield-curve", source="US Treasury")
+    def _build_yield_curve_snapshot(
+        self, obs_date: str, yields_by_tenor: Dict[str, float]
+    ) -> TreasuryYieldCurveSnapshot:
+        yield_points: List[TreasuryYieldPoint] = [
+            TreasuryYieldPoint(maturity=label, yield_percent=yields_by_tenor.get(label))
+            for label, _tag in TENOR_MAP
+        ]
 
+        spread_10y_2y = None
+        if "10 Yr" in yields_by_tenor and "2 Yr" in yields_by_tenor:
+            spread_10y_2y = calculate_rate_spread_bps(yields_by_tenor["10 Yr"], yields_by_tenor["2 Yr"])
+
+        spread_10y_3m = None
+        if "10 Yr" in yields_by_tenor and "3 Mo" in yields_by_tenor:
+            spread_10y_3m = calculate_rate_spread_bps(yields_by_tenor["10 Yr"], yields_by_tenor["3 Mo"])
+
+        return TreasuryYieldCurveSnapshot(
+            observation_date=obs_date,
+            yields=tuple(yield_points),
+            spread_10y_2y_bps=spread_10y_2y,
+            spread_10y_3m_bps=spread_10y_3m,
+            fetched_at=time.time(),
+            source="US Treasury",
+        )
+
+    def _parse_yield_curve_csv(
+        self, csv_text: str, month_yyyymm: Optional[str] = None
+    ) -> TreasuryYieldCurveSnapshot:
+        reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+        best_obs_date = ""
+        best_row: Optional[Dict[str, str]] = None
+
+        for raw_row in reader:
+            if not raw_row:
+                continue
+            normalized = {
+                (k or "").strip(): (v or "").strip()
+                for k, v in raw_row.items()
+                if k is not None
+            }
+            obs_date = self._parse_mmddyyyy_to_iso(normalized.get("Date", ""))
+            if not obs_date or len(obs_date) != 10:
+                continue
+            if month_yyyymm and obs_date.replace("-", "")[:6] != month_yyyymm:
+                continue
+            if obs_date > best_obs_date:
+                best_obs_date = obs_date
+                best_row = normalized
+
+        if not best_row or not best_obs_date:
+            raise DataUnavailableError(
+                "No matching rows found in US Treasury yield curve CSV",
+                capability="yield-curve",
+                source="US Treasury",
+            )
+
+        yields_by_tenor: Dict[str, float] = {}
+        for label, _tag in TENOR_MAP:
+            raw_val = best_row.get(label, "")
+            if raw_val:
+                try:
+                    yields_by_tenor[label] = float(raw_val)
+                except ValueError:
+                    pass
+
+        return self._build_yield_curve_snapshot(best_obs_date, yields_by_tenor)
+
+    def _parse_yield_curve_xml(self, xml_text: str) -> TreasuryYieldCurveSnapshot:
         try:
             root = ET.fromstring(xml_text)
         except Exception as exc:
@@ -120,36 +186,54 @@ class TreasuryAdapter(TreasuryDataPort, AuctionHistoryPort):
         raw_date = date_elem.text if date_elem is not None and date_elem.text else ""
         obs_date = raw_date[:10] if len(raw_date) >= 10 else raw_date
 
-        yield_points: List[TreasuryYieldPoint] = []
         yields_by_tenor: Dict[str, float] = {}
-
         for label, tag in TENOR_MAP:
             elem = props.find(f"d:{tag}", NS)
-            val: Optional[float] = None
             if elem is not None and elem.text and elem.text.strip():
                 try:
-                    val = float(elem.text.strip())
-                    yields_by_tenor[label] = val
+                    yields_by_tenor[label] = float(elem.text.strip())
                 except ValueError:
-                    val = None
-            yield_points.append(TreasuryYieldPoint(maturity=label, yield_percent=val))
+                    pass
 
-        spread_10y_2y = None
-        if "10 Yr" in yields_by_tenor and "2 Yr" in yields_by_tenor:
-            spread_10y_2y = calculate_rate_spread_bps(yields_by_tenor["10 Yr"], yields_by_tenor["2 Yr"])
+        return self._build_yield_curve_snapshot(obs_date, yields_by_tenor)
 
-        spread_10y_3m = None
-        if "10 Yr" in yields_by_tenor and "3 Mo" in yields_by_tenor:
-            spread_10y_3m = calculate_rate_spread_bps(yields_by_tenor["10 Yr"], yields_by_tenor["3 Mo"])
+    def _fetch_yield_curve(self, month_yyyymm: Optional[str] = None) -> TreasuryYieldCurveSnapshot:
+        now = datetime.now(timezone.utc)
+        candidate_urls: List[str] = []
 
-        return TreasuryYieldCurveSnapshot(
-            observation_date=obs_date,
-            yields=tuple(yield_points),
-            spread_10y_2y_bps=spread_10y_2y,
-            spread_10y_3m_bps=spread_10y_3m,
-            fetched_at=time.time(),
-            source="US Treasury",
-        )
+        if month_yyyymm:
+            year_str = month_yyyymm[:4]
+            if year_str.isdigit() and len(year_str) == 4:
+                candidate_urls.append(YIELD_CURVE_CSV_ARCHIVE_URL.format(year=year_str))
+            candidate_urls.append(YIELD_CURVE_URL.format(yyyymm=month_yyyymm))
+        else:
+            candidate_urls.append(YIELD_CURVE_CSV_ARCHIVE_URL.format(year=now.year))
+            candidate_urls.append(YIELD_CURVE_CSV_CURRENT_URL)
+            if now.month == 1:
+                candidate_urls.append(YIELD_CURVE_CSV_ARCHIVE_URL.format(year=now.year - 1))
+            curr_month = now.strftime("%Y%m")
+            prev_month = (now.replace(day=1) - timedelta(days=1)).strftime("%Y%m")
+            candidate_urls.append(YIELD_CURVE_URL.format(yyyymm=curr_month))
+            candidate_urls.append(YIELD_CURVE_URL.format(yyyymm=prev_month))
+
+        for url in candidate_urls:
+            try:
+                resp = requests.get(url, headers=BROWSER_HEADERS, timeout=15)
+                if resp.status_code != 200 or not resp.text:
+                    continue
+                body = resp.text.lstrip("\ufeff").strip()
+                if "<entry>" in body:
+                    return self._parse_yield_curve_xml(body)
+                if body.startswith("Date,") and ('"10 Yr"' in body or "10 Yr" in body):
+                    try:
+                        return self._parse_yield_curve_csv(body, month_yyyymm=month_yyyymm)
+                    except DataUnavailableError:
+                        continue
+            except Exception as exc:
+                logger.debug("Failed to fetch Treasury yield curve from %s: %s", url, exc)
+                continue
+
+        raise DataUnavailableError("US Treasury yield curve unavailable", capability="yield-curve", source="US Treasury")
 
     def get_yield_curve(self, month_yyyymm: Optional[str] = None) -> TreasuryYieldCurveSnapshot:
         cache_key = f"treasury:yield_curve:{month_yyyymm or 'latest'}"

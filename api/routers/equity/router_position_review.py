@@ -1,6 +1,6 @@
 """Inbound HTTP adapter for Equity Position Review & Decision Framework."""
 import logging
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from api.dependencies import get_equity_query_service, get_position_review_service
 from api.schemas.position_review import (
@@ -31,7 +31,7 @@ def get_position_review(
     try:
         clean_ticker = validate_ticker(ticker)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     try:
         report = service.run_position_review(ticker=clean_ticker, market=market, portfolio_id=portfolio_id)
@@ -39,7 +39,10 @@ def get_position_review(
         report = service.run_position_review(ticker=clean_ticker, market=market)
     except Exception as exc:
         log.exception("Position review execution failed for %s: %s", clean_ticker, exc)
-        raise HTTPException(status_code=500, detail=f"Failed to execute position review: {exc}") from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to execute position review due to an internal error.",
+        ) from exc
 
     # Map domain decompositions
     decomps_dto = [
@@ -112,7 +115,11 @@ def get_position_review(
         added_direction=hs.get("added_direction"),
     )
 
-    curr_p = decomps_dto[0].end_price if decomps_dto else 100.0
+    curr_p = (
+        decomps_dto[0].end_price
+        if decomps_dto
+        else (then_vs_now_dto.now_price if then_vs_now_dto else 0.0)
+    )
 
     company_name = getattr(report, "company_name", None) or clean_ticker
     action_stance = getattr(report, "action_stance", None) or "HOLD_WAIT"

@@ -1,9 +1,15 @@
 import React from 'react'
 import type { MarketBreadthDTO } from '../../../api/types'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
+import { ContextTooltip } from '../explainer/ContextTooltip'
+import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
+import { formatBreadthPlain } from '../explainer/macroFormatters'
 
 interface BreadthStackedBarProps {
   breadth: MarketBreadthDTO | null
+  fallbackAdRatio?: number | null
+  fallbackSentiment?: string | null
+  fallbackAsOf?: string | null
   loading?: boolean
   error?: string | null
   className?: string
@@ -11,6 +17,9 @@ interface BreadthStackedBarProps {
 
 export const BreadthStackedBar: React.FC<BreadthStackedBarProps> = ({
   breadth,
+  fallbackAdRatio = null,
+  fallbackSentiment = null,
+  fallbackAsOf = null,
   loading = false,
   error = null,
   className = '',
@@ -25,6 +34,82 @@ export const BreadthStackedBar: React.FC<BreadthStackedBarProps> = ({
   }
 
   if (error || !breadth) {
+    if (fallbackAdRatio != null && Number.isFinite(fallbackAdRatio)) {
+      const isBullish = fallbackAdRatio >= 1.2 || fallbackSentiment?.toLowerCase() === 'bullish'
+      const isBearish = fallbackAdRatio <= 0.8 || fallbackSentiment?.toLowerCase() === 'bearish'
+      const status = isBullish ? 'positive' : isBearish ? 'warning' : 'neutral'
+      const ratioText = `${fallbackAdRatio.toFixed(2)}x`
+      const plainLabel = isBullish
+        ? `หุ้นส่วนใหญ่ปรับขึ้น (${ratioText}): แรงซื้อกระจายตัวดีทั่วตลาด`
+        : isBearish
+          ? `หุ้นส่วนใหญ่ปรับลง (${ratioText}): แรงขายกดดันกระจายหลายกลุ่ม`
+          : `ตลาดแกว่งตัวสมดุล (${ratioText}): หุ้นขึ้นและลงใกล้เคียงกัน`
+
+      return (
+        <div className={`min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
+          <div className="space-y-2 border-b border-sky-100/70 pb-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
+                <h3 className="font-bold text-slate-900 text-sm tracking-tight flex flex-wrap items-center gap-2">
+                  <span>SET Market Breadth (ความกว้างตลาด)</span>
+                  <span className="font-mono text-[11px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
+                    SET
+                  </span>
+                </h3>
+                <ContextTooltip
+                  title="ความกว้างตลาดหุ้นไทย (Market Breadth / A/D Ratio)"
+                  whatIsIt="อัตราส่วนจำนวนหุ้นที่ราคาขึ้นเทียบกับหุ้นที่ราคาลงทั้งกระดาน (Advance / Decline)"
+                  howToRead="เกิน 1.2x = หุ้นส่วนใหญ่ขึ้นกระจายตัวดี, ต่ำกว่า 0.8x = หุ้นส่วนใหญ่ถูกขายกดดัน"
+                  impactOnMoney="ช่วยเช็กว่าดัชนีขึ้นจริงทั้งตลาด หรือแค่ลากหุ้นใหญ่ไม่กี่ตัว"
+                />
+              </div>
+
+              <SourceProvenanceBadge
+                origin="provider"
+                sourceName="Settrade (อ้างอิงรายงาน)"
+                observedAt={fallbackAsOf || undefined}
+                compact
+              />
+            </div>
+
+            <p className="text-xs text-slate-500">
+              สัดส่วนจำนวนหุ้นที่ราคาขึ้น เสมอตัว และปรับลงทั้งตลาด
+            </p>
+
+            <TrafficLightSubtitle status={status} text={plainLabel} />
+          </div>
+
+          <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+            อ้างอิงจากรายงานล่าสุด ณ <span className="font-mono font-semibold">{fallbackAsOf || 'ล่าสุด'}</span>{' '}
+            (Settrade สดขัดข้องชั่วคราว — แสดงค่า A/D Ratio ที่ยืนยันแล้ว)
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
+            <div className="text-xs text-slate-600">สัดส่วนหุ้นขึ้นต่อหุ้นลง (A/D Ratio):</div>
+            <div className="flex items-baseline gap-1.5 font-mono">
+              <span className="text-xl font-extrabold text-slate-900">{ratioText}</span>
+              <span
+                className={`text-[11px] font-bold uppercase rounded px-1.5 py-0.5 ${
+                  isBullish
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : isBearish
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {isBullish ? 'Bullish Breadth' : isBearish ? 'Bearish Breadth' : 'Neutral'}
+              </span>
+            </div>
+          </div>
+
+          <p className="mt-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-600 leading-relaxed">
+            จำนวนหุ้นขึ้น / เสมอ / ลง รายตัว (Gainers / Unchanged / Losers) จะกลับมาแสดงอัตโนมัติเมื่อฟีดสด Settrade
+            กลับมาเชื่อมต่อได้ปกติ (ระบบไม่จำลองจำนวนหุ้นรายตัว)
+          </p>
+        </div>
+      )
+    }
+
     return (
       <div className={`rounded-2xl border border-amber-200 bg-amber-50/60 p-5 text-xs text-amber-900 ${className}`}>
         <div className="font-bold flex items-center gap-1.5">
@@ -58,39 +143,54 @@ export const BreadthStackedBar: React.FC<BreadthStackedBarProps> = ({
   const gainPct = (gainers / total) * 100
   const unchPct = (unchanged / total) * 100
   const lossPct = (losers / total) * 100
-  const adRatio = losers > 0 ? (gainers / losers).toFixed(2) : '—'
+  const breadthInfo = formatBreadthPlain(gainers, losers)
+  const adRatio = breadthInfo.ratioText
 
   return (
-    <div className={`rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
+    <div className={`min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm ${className}`}>
       {/* Header & Provenance */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-sky-100/70 pb-3">
-        <div>
-          <h3 className="font-bold text-slate-900 text-sm tracking-tight flex items-center gap-2">
-            <span>SET Market Breadth (100% Stacked Distribution)</span>
-            <span className="font-mono text-[11px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
-              {breadth.market || 'SET'}
-            </span>
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            สัดส่วนการกระจายตัวของหุ้นที่ราคาปรับขึ้น เสมอตัว และปรับลงทั้งตลาด
-          </p>
+      <div className="space-y-2 border-b border-sky-100/70 pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
+            <h3 className="font-bold text-slate-900 text-sm tracking-tight flex flex-wrap items-center gap-2">
+              <span>SET Market Breadth (ความกว้างตลาด)</span>
+              <span className="font-mono text-[11px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
+                {breadth.market || 'SET'}
+              </span>
+            </h3>
+            <ContextTooltip
+              title="ความกว้างตลาดหุ้นไทย (Market Breadth / A/D Ratio)"
+              whatIsIt="อัตราส่วนจำนวนหุ้นที่ราคาขึ้นเทียบกับหุ้นที่ราคาลงทั้งกระดาน (Advance / Decline)"
+              howToRead="เกิน 1.2x = หุ้นส่วนใหญ่ขึ้นกระจายตัวดี, ต่ำกว่า 0.8x = หุ้นส่วนใหญ่ถูกขายกดดัน"
+              impactOnMoney="ช่วยเช็กว่าดัชนีขึ้นจริงทั้งตลาด หรือแค่ลากหุ้นใหญ่ไม่กี่ตัว"
+            />
+          </div>
+
+          <SourceProvenanceBadge
+            origin="provider"
+            sourceName="Settrade"
+            observedAt={breadth.as_of}
+            compact
+          />
         </div>
 
-        <SourceProvenanceBadge
-          origin="provider"
-          sourceName="Settrade"
-          observedAt={breadth.as_of}
-          compact
+        <p className="text-xs text-slate-500">
+          สัดส่วนจำนวนหุ้นที่ราคาขึ้น เสมอตัว และปรับลงทั้งตลาด
+        </p>
+
+        <TrafficLightSubtitle
+          status={breadthInfo.status}
+          text={breadthInfo.plainLabel}
         />
       </div>
 
       {/* A/D Ratio metric */}
-      <div className="mt-3 flex items-baseline justify-between">
+      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
         <div className="text-xs text-slate-600">
-          Advance/Decline Ratio (A/D):
+          สัดส่วนหุ้นขึ้นต่อหุ้นลง (A/D Ratio):
         </div>
         <div className="flex items-baseline gap-1.5 font-mono">
-          <span className="text-xl font-extrabold text-slate-900">{adRatio}x</span>
+          <span className="text-xl font-extrabold text-slate-900">{adRatio}</span>
           <span className={`text-[11px] font-bold uppercase rounded px-1.5 py-0.5 ${
             losers > 0 && gainers / losers >= 1.2
               ? 'bg-emerald-100 text-emerald-800'

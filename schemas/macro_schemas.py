@@ -315,6 +315,7 @@ def _has_hard_data_numbers(data_list: list[str]) -> bool:
         r'(?:%|bps|pts?|points?|score|level|target|usd|thb|eur|jpy|index|yield|rate|cpi|ppi|pmi|'
         r'vix|dxy|spx|sp500|s&p|nasdaq|gold|oil|brent|wti|spread|ratio|curve|inversion|y|years?|ปี|p/e|eps|gdp|nfp|bn|mn|mb|gb|mil|bil|million|billion|'
         r'ล้าน|พันล้าน|บาท|baht|contracts?|สัญญา|shares?|หุ้น|oz|ออนซ์|barrels?|บาร์เรล|จุด|ดัชนี|ผลตอบแทน|อัตรา|\$|€|£|¥|'
+        r'claims?|persons?|icsa|ccsa|ราย|'
         r'nfci|momentum|rsi|macd|leading|lagging|quadrant|sector|etf|qqq|spy|xlk|xle|xlf|xlv|xli|xlp|xlu|xlb|xlre|xly|xrt|soxx|smh|tips|fscore|roe|roa|roic|ebitda|fcf|p/b|p/s|ev/ebitda|drawdown|volatility)',
         re.IGNORECASE
     )
@@ -1244,8 +1245,12 @@ class MacroStrategyDirection(BaseModel):
                 if was_single and a.confidence == "medium" and not _asset_has_downgrade_warning(a):
                     a.confidence = "high"
 
-        # AG-215: Check whether valid policy rate spread observable exists in registry
-        if self.observable_registry is not None:
+        # AG-215: Check whether valid policy rate spread observable exists in registry.
+        # Only enforce once an observable_registry has actually been supplied (non-empty or
+        # explicitly passed via model_validate/revalidate_with_registry), so initial LLM
+        # structured-output parsing (where excluded observable_registry defaults to {}) never
+        # destructively strips verified spreads before revalidate_with_registry() runs.
+        if self.observable_registry or "observable_registry" in self.model_fields_set:
             has_valid_us_th_spread = False
             for oid, obs in self.observable_registry.items():
                 if getattr(obs, "is_valid", False):
@@ -1372,8 +1377,8 @@ class MacroStrategyDirection(BaseModel):
                     _add_warning_idempotent(a.validation_warnings, msg)
                     _add_warning_idempotent(self.validation_warnings, msg)
 
-        from validators.contradiction_rules import validate_all_contradictions
-        validate_all_contradictions(self)
+        from schemas.contradiction_hook import run_contradiction_validators
+        run_contradiction_validators(self)
 
         if self.asset_allocation is not None:
             core_buckets = {"equities", "fixed_income", "commodities", "fx", "cash"}

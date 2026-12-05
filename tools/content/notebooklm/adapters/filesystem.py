@@ -17,8 +17,10 @@ class FilesystemSourceCatalogAdapter:
             return []
         result = []
         for path in self._sources_dir.rglob("*.md"):
-            # Exclude hidden files, temp files, revisions, outbox, quarantine, inbox
-            if any(p.startswith(".") or p in ("Inbox", "Revisions", "quarantine", "outbox") for p in path.parts):
+            # Exclude navigation index files, hidden files, temp files, revisions, outbox, quarantine, inbox
+            if path.name.lower() == "index.md" or any(
+                p.startswith(".") or p in ("Inbox", "Revisions", "quarantine", "outbox") for p in path.parts
+            ):
                 continue
             title, date_part, is_verified = parse_source_filename(path.stem)
             result.append({

@@ -381,6 +381,20 @@ def get_filtered_or_rejected_events(store_path: Optional[str] = None) -> List[Di
     return filtered
 
 
+def get_synthesized_events(store_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """ดึงรายการเหตุการณ์ข่าวที่สังเคราะห์รายงานเสร็จแล้ว (status == 'synthesized')."""
+    state = load_store(store_path=store_path)
+    synthesized: List[Dict[str, Any]] = []
+    for ev in state.get("pending_events", []):
+        if isinstance(ev, dict) and ev.get("status") == "synthesized":
+            synthesized.append(ev)
+    synthesized.sort(
+        key=lambda ev: str(ev.get("synthesized_at") or ev.get("ingested_at") or ""),
+        reverse=True,
+    )
+    return synthesized
+
+
 def save_raw_candidates(items: List[Dict[str, Any]], store_path: Optional[str] = None) -> None:
     """บันทึกสะสมรายการข่าวใหม่ลงใน raw_candidates โดยประทับเวลา fetched_at ภายใต้ FileLock"""
     if not items:

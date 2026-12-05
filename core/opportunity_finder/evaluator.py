@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import logging
 from typing import Any, Dict, List, Optional, Tuple
+
+_log = logging.getLogger(__name__)
 
 from core.opportunity_finder.capacity import calculate_candidate_capacity
 from core.opportunity_finder.models import (
@@ -114,8 +117,9 @@ def _resolve_candidate_adtv_thb(
             dt = datetime.strptime(adtv_as_of[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
             if (datetime.now(timezone.utc) - dt).days > 365:
                 is_adtv_stale = True
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("Malformed ADTV date '%s' for %s; failing closed as stale: %s", adtv_as_of, candidate.symbol, exc)
+            is_adtv_stale = True
 
     if is_adtv_stale:
         return None, "unverified_stale_adtv", f"20d ADTV data is stale ({adtv_as_of or 'unknown date'}); liquidity capacity unverified.", None
@@ -192,12 +196,12 @@ class OpportunityEvaluator:
             if not isinstance(narrative, dict):
                 narrative = {}
 
-            raw_score = quant.get("composite_score") or sidecar_data.get("composite_score")
-            if raw_score is not None:
-                try:
-                    composite_score = round(float(raw_score), 1)
-                except (ValueError, TypeError):
-                    composite_score = None
+            raw_score = quant.get("composite_score")
+            if raw_score is None:
+                raw_score = sidecar_data.get("composite_score")
+            score_dec = _to_decimal(raw_score)
+            if score_dec is not None:
+                composite_score = float(score_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
             reverse_dcf = quant.get("reverse_dcf_result") if isinstance(quant.get("reverse_dcf_result"), dict) else {}
             dcf_res = quant.get("dcf_result") if isinstance(quant.get("dcf_result"), dict) else {}
@@ -248,16 +252,21 @@ class OpportunityEvaluator:
                 or "stale" in str(quant.get("data_quality_flags", [])).lower()
             )
             if analysis_date:
-                # Check date age if valid ISO/date string
+                # Check date age if valid ISO/date string; fail closed on malformed date
                 is_outdated = False
                 try:
-                    from datetime import datetime, timezone
                     dt = datetime.strptime(analysis_date[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
                     now_utc = datetime.now(timezone.utc)
                     if (now_utc - dt).days > 365:
                         is_outdated = True
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _log.warning(
+                        "Malformed analysis_date '%s' for %s; failing closed as stale: %s",
+                        analysis_date,
+                        candidate.symbol,
+                        exc,
+                    )
+                    is_outdated = True
 
                 if is_stale_flag or is_outdated:
                     evidence_readiness = "stale"

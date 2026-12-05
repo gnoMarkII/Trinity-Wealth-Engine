@@ -1,8 +1,10 @@
-import json
-from unittest.mock import MagicMock, patch
-import pytest
+from unittest.mock import MagicMock
 
-from application.equity.refresh_workflow import EquityRefreshPayload, execute_equity_refresh_workflow
+from application.equity.refresh_ports import EquityRefreshPorts
+from application.equity.refresh_workflow import (
+    EquityRefreshPayload,
+    execute_equity_refresh_workflow,
+)
 from schemas.micro_quant_schemas import (
     AtomicMarketSnapshot,
     EquityNarrativeOutput,
@@ -33,27 +35,56 @@ def _make_mock_signals():
     )
 
 
+def _build_ports(
+    *,
+    quant_output,
+    preflight=(True, "Ready"),
+    narrative=None,
+    news_text="Mock news text",
+    vault_text="Historical note",
+):
+    quant = MagicMock()
+    quant.compute_signals.return_value = quant_output
+
+    news = MagicMock()
+    news.fetch_news.return_value = news_text
+
+    vault = MagicMock()
+    vault.compute_thesis_delta.return_value = None
+    vault.load_portfolio_holding_context.return_value = None
+    vault.search_memories.return_value = vault_text
+
+    synthesizer = MagicMock()
+    synthesizer.check_preflight.return_value = preflight
+    synthesizer.synthesize_narrative.return_value = narrative
+    synthesizer.classify_exception.side_effect = lambda exc: ("LLM_ERROR", str(exc))
+
+    return EquityRefreshPorts(quant=quant, news=news, vault=vault, synthesizer=synthesizer)
+
+
 def test_equity_refresh_workflow_llm_unavailable_yields_done_with_warnings():
     job_repo = MagicMock()
     mock_signals = _make_mock_signals()
+    ports = _build_ports(
+        quant_output=mock_signals.model_dump_json(),
+        preflight=(False, "Connection refused"),
+    )
 
-    with patch("application.equity.refresh_workflow.compute_equity_quant_signals", return_value=mock_signals.model_dump_json()), \
-         patch("application.equity.refresh_workflow.check_llm_preflight", return_value=(False, "Connection refused")), \
-         patch("application.equity.refresh_workflow._fetch_stock_news", return_value="Mock news text"), \
-         patch("application.equity.refresh_workflow.write_equity_sidecar") as mock_sidecar:
+    payload = EquityRefreshPayload(
+        ticker="FTNT", market="US", save_to_vault=True, narrative_requested=True
+    )
+    status, error_msg = execute_equity_refresh_workflow(
+        payload, job_repo, job_id="job-123", ports=ports
+    )
 
-        payload = EquityRefreshPayload(ticker="FTNT", market="US", save_to_vault=True, narrative_requested=True)
-        status, error_msg = execute_equity_refresh_workflow(payload, job_repo, job_id="job-123")
+    assert status == "done_with_warnings"
+    assert error_msg == "Numbers refreshed; narrative unavailable"
+    assert ports.vault.write_sidecar.call_count >= 1
 
-        assert status == "done_with_warnings"
-        assert error_msg == "Numbers refreshed; narrative unavailable"
-        assert mock_sidecar.call_count >= 1
-        
-        # Verify sidecar call received unavailable status
-        last_call_output = mock_sidecar.call_args[0][0]
-        assert last_call_output.narrative_status == "unavailable"
-        assert last_call_output.error_code == "LLM_UNAVAILABLE"
-        assert last_call_output.quant_signals.atomic_market_snapshot.analysis_price == 172.78
+    last_call_output = ports.vault.write_sidecar.call_args[0][0]
+    assert last_call_output.narrative_status == "unavailable"
+    assert last_call_output.error_code == "LLM_UNAVAILABLE"
+    assert last_call_output.quant_signals.atomic_market_snapshot.analysis_price == 172.78
 
 
 def test_equity_refresh_workflow_happy_path():
@@ -63,23 +94,25 @@ def test_equity_refresh_workflow_happy_path():
         narrative_analysis="Fortinet demonstrates strong SASE expansion.",
         base_case_summary="Target price $180 based on cash flow visibility.",
     )
+    ports = _build_ports(
+        quant_output=mock_signals.model_dump_json(),
+        preflight=(True, "Ready"),
+        narrative=mock_narrative,
+        news_text="Latest earnings beat",
+    )
 
-    with patch("application.equity.refresh_workflow.compute_equity_quant_signals", return_value=mock_signals.model_dump_json()), \
-         patch("application.equity.refresh_workflow.check_llm_preflight", return_value=(True, "Ready")), \
-         patch("application.equity.refresh_workflow.get_chat_model", return_value=MagicMock()), \
-         patch("agents.equity_synthesizer.invoke_equity_synthesizer", return_value=mock_narrative), \
-         patch("application.equity.refresh_workflow._search_vault_memories", return_value="Historical note"), \
-         patch("application.equity.refresh_workflow._fetch_stock_news", return_value="Latest earnings beat"), \
-         patch("application.equity.refresh_workflow.write_equity_sidecar") as mock_sidecar:
+    payload = EquityRefreshPayload(
+        ticker="FTNT", market="US", save_to_vault=True, narrative_requested=True
+    )
+    status, error_msg = execute_equity_refresh_workflow(
+        payload, job_repo, job_id="job-123", ports=ports
+    )
 
-        payload = EquityRefreshPayload(ticker="FTNT", market="US", save_to_vault=True, narrative_requested=True)
-        status, error_msg = execute_equity_refresh_workflow(payload, job_repo, job_id="job-123")
-
-        assert status == "done"
-        assert error_msg is None
-        last_call_output = mock_sidecar.call_args[0][0]
-        assert last_call_output.narrative_status == "available"
-        assert last_call_output.narrative_analysis == "Fortinet demonstrates strong SASE expansion."
+    assert status == "done"
+    assert error_msg is None
+    last_call_output = ports.vault.write_sidecar.call_args[0][0]
+    assert last_call_output.narrative_status == "available"
+    assert last_call_output.narrative_analysis == "Fortinet demonstrates strong SASE expansion."
 
 
 def test_equity_refresh_workflow_quant_failure_yields_error():
@@ -92,10 +125,12 @@ def test_equity_refresh_workflow_quant_failure_yields_error():
         error_message="Could not fetch quotes",
         evaluated_at="2026-08-27T10:00:00Z",
     )
+    ports = _build_ports(quant_output=failure_dto.model_dump_json())
 
-    with patch("application.equity.refresh_workflow.compute_equity_quant_signals", return_value=failure_dto.model_dump_json()):
-        payload = EquityRefreshPayload(ticker="BADTICKER", market="US", save_to_vault=True)
-        status, error_msg = execute_equity_refresh_workflow(payload, job_repo, job_id="job-123")
+    payload = EquityRefreshPayload(ticker="BADTICKER", market="US", save_to_vault=True)
+    status, error_msg = execute_equity_refresh_workflow(
+        payload, job_repo, job_id="job-123", ports=ports
+    )
 
-        assert status == "error"
-        assert "DATA_PROVIDER_UNAVAILABLE" in error_msg
+    assert status == "error"
+    assert "DATA_PROVIDER_UNAVAILABLE" in error_msg

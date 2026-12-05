@@ -6,33 +6,17 @@ from application.earnings_call.errors import EarningsCallProviderUnavailableErro
 from core.llm_factory import get_llm, detect_provider
 from core.logger import get_logger
 from core.model_registry import get_model_name
+from core.prompt_harness import get_harness
 from core.security import anonymize_pii
 
 log = get_logger(__name__)
 
-EARNINGS_CALL_SYSTEM_PROMPT = """คุณคือนักวิเคราะห์ปัจจัยพื้นฐานชั้นนำ (Senior Equity Research Analyst)
-ช่วยสรุป Earnings Call Transcript ของหุ้นที่ระบุอย่างกระชับ เจาะลึก และเน้นประเด็นสำคัญที่มีผลต่อมูลค่าบริษัท
 
-กรุณาสรุปโดยจัดโครงสร้างเป็น 5 หัวข้อหลักดังนี้ (ในรูปแบบ Markdown):
+def _get_earnings_call_system_prompt() -> str:
+    return get_harness("earnings_call").get_system_prompt()
 
-### 1. 📊 Key Financial Highlights & Operational Metrics
-- ผลประกอบการเปรียบเทียบกับความคาดหวังของตลาด (Beat / Miss / In-line ในแง่รายได้และกำไร)
-- รายได้, อัตรากำไร (Gross/Operating/Net Margins), EPS และตัวเลขชี้วัดเฉพาะธุรกิจ (เช่น Demand trends, Segment breakdown)
 
-### 2. 🔮 Forward Guidance & Strategic Outlook
-- เป้าหมายหรือประมาณการไตรมาสถัดไปและทั้งปี (Guidance Raise / Maintain / Lower)
-- แผนการลงทุน (CapEx), การขยายกำลังการผลิต หรือทิศทางผลิตภัณฑ์ใหม่
-
-### 3. 🎙️ Analyst Q&A Key Takeaways
-- ประเด็นสำคัญที่นักวิเคราะห์ซักถามมากที่สุด และคำชี้แจงของผู้บริหาร
-- จุดที่น่าสังเกตในการตอบคำถาม
-
-### 4. 🚩 Risks, Headwinds & Bottlenecks
-- ความเสี่ยงและอุปสรรคทั้งระยะสั้นและระยะยาว (เช่น สภาวะเศรษฐกิจมหภาค, Supply Chain, ต้นทุน, การแข่งขัน)
-
-### 5. 🎯 Executive Tone & Strategic Sentiment
-- น้ำเสียงและทัศนคติของผู้บริหาร (Bullish / Cautious / Defensive) พร้อมเหตุผลประกอบสั้นๆ
-"""
+EARNINGS_CALL_SYSTEM_PROMPT = _get_earnings_call_system_prompt()
 
 
 @lru_cache(maxsize=2)
@@ -59,8 +43,9 @@ class LlmEarningsCallSummarizerAdapter:
         self._slot_key = slot_key
 
     def summarize(self, ticker: str, period: str, transcript: str) -> str:
+        from core.security import redact_for_egress
         model_name = get_model_name(self._slot_key)
-        anonymized_transcript, _ = anonymize_pii(transcript)
+        anonymized_transcript, _ = redact_for_egress(transcript)
 
         log.info(
             "LLM Call | purpose=earnings_call_summarize | ticker=%s | period=%s | model=%s",
@@ -73,7 +58,7 @@ class LlmEarningsCallSummarizerAdapter:
             llm = _get_earnings_call_llm(model_name)
             response = llm.invoke(
                 [
-                    {"role": "system", "content": EARNINGS_CALL_SYSTEM_PROMPT},
+                    {"role": "system", "content": _get_earnings_call_system_prompt()},
                     {
                         "role": "user",
                         "content": f"Company Ticker: {ticker}\nEarnings Period: {period}\n\nFull Transcript:\n{anonymized_transcript}",

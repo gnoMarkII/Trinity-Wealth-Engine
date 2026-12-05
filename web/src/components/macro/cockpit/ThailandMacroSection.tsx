@@ -1,18 +1,23 @@
-import React from 'react'
+import React, { useState } from 'react'
 import type {
-  ThaiFundFlowDTO,
-  ThaiRetailGoldDTO,
-  MarketValuationDTO,
-  MarketBreadthDTO,
-  ThaiYieldCurveDTO,
-  ThaiPublicDebtDTO,
   MacroDashboardDTO,
+  MarketBreadthDTO,
+  MarketValuationDTO,
+  ThaiFundFlowDTO,
+  ThaiHardDataSnapshotDTO,
+  ThaiPublicDebtDTO,
+  ThaiRetailGoldDTO,
+  ThaiYieldCurveDTO,
 } from '../../../api/types'
 import { DivergingFlowBar } from './DivergingFlowBar'
 import { BreadthStackedBar } from './BreadthStackedBar'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
+import { StaleDataBanner } from './StaleDataBanner'
+import { ThaiHardDataUpdateModal } from './ThaiHardDataUpdateModal'
 import { ContextTooltip } from '../explainer/ContextTooltip'
 import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
+import { SectionGuideHeader } from '../explainer/SectionGuideHeader'
+import { formatCadenceLabel, formatSpreadDual } from '../explainer/macroFormatters'
 
 interface ThailandMacroSectionProps {
   flow: ThaiFundFlowDTO | null
@@ -21,6 +26,10 @@ interface ThailandMacroSectionProps {
   breadth: MarketBreadthDTO | null
   thaiYieldCurve?: ThaiYieldCurveDTO | null
   thaiPublicDebt?: ThaiPublicDebtDTO | null
+  thaiHardData?: ThaiHardDataSnapshotDTO | null
+  syncingHardData?: boolean
+  onSyncHardData?: () => void
+  onHardDataUpdated?: (snapshot: ThaiHardDataSnapshotDTO) => void
   aiData?: MacroDashboardDTO | null
   globalPolicyRates?: { as_of_date?: string; spreads_vs_bot_repo?: Record<string, number | null> } | null
   aiLoading?: boolean
@@ -34,80 +43,6 @@ function formatThb(val: number | null | undefined): string {
   return val.toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
 }
 
-function formatPolicySpreadBps(val: number | null | undefined): { text: string; hasValue: boolean } {
-  if (val === null || val === undefined || isNaN(val)) {
-    return { text: 'ไม่มีข้อมูลส่วนต่างดอกเบี้ย', hasValue: false }
-  }
-  const prefix = val > 0 ? '+' : val < 0 ? '−' : ''
-  const absVal = Math.abs(val)
-  const formattedVal = Number.isInteger(absVal) ? absVal.toString() : absVal.toFixed(1)
-  return { text: `${val < 0 ? '−' : prefix}${formattedVal} bps`, hasValue: true }
-}
-
-function parseGapDetails(gap: string): { authority: string; label: string; reason: string } {
-  const lower = gap.toLowerCase()
-  if (lower.includes('gdp') || lower.includes('สศช') || lower.includes('nesdc')) {
-    return {
-      authority: 'สศช. (NESDC)',
-      label: 'Real GDP YoY',
-      reason: 'รอรอบรายงานไตรมาส / เชื่อมต่อ API ทางการ',
-    }
-  }
-  if (lower.includes('mpi') || lower.includes('สศอ') || lower.includes('manufacturing')) {
-    return {
-      authority: 'สศอ. (OIE)',
-      label: 'Manufacturing Production Index (MPI)',
-      reason: 'ตัวชี้วัดเสริมภาคการผลิตภาคอุตสาหกรรม',
-    }
-  }
-  if (
-    lower.includes('monetary') ||
-    lower.includes('ดอกเบี้ย') ||
-    lower.includes('policy rate') ||
-    lower.includes('ธปท') ||
-    lower.includes('bot')
-  ) {
-    if (gap.includes('ขาด Headline CPI') || gap.includes('Headline CPI เพื่อคำนวณ')) {
-      return {
-        authority: 'ธนาคารแห่งประเทศไทย (BOT)',
-        label: 'Policy Rate & Real Rate Proxy',
-        reason: 'ดอกเบี้ยนโยบายพร้อม แต่ขาด Headline CPI เพื่อคำนวณ Real Rate',
-      }
-    }
-    return {
-      authority: 'ธนาคารแห่งประเทศไทย (BOT)',
-      label: 'Policy Rate & Yield Curve',
-      reason: 'รอข้อมูลอัตราดอกเบี้ยนโยบาย / เส้นผลตอบแทน',
-    }
-  }
-  if (lower.includes('core cpi')) {
-    return {
-      authority: 'สนค. พาณิชย์ (TPSO/MOC)',
-      label: 'Core CPI YoY',
-      reason: 'ข้อมูลเสริมเงินเฟ้อพื้นฐาน',
-    }
-  }
-  if (lower.includes('cpi') || lower.includes('สนค') || lower.includes('moc')) {
-    return {
-      authority: 'สนค. พาณิชย์ (TPSO/MOC)',
-      label: 'Headline CPI YoY',
-      reason: 'รอรอบรายงานประจำเดือน / เชื่อมต่อ API ทางการ',
-    }
-  }
-  if (lower.includes('debt') || lower.includes('หนี้') || lower.includes('mof')) {
-    return {
-      authority: 'กระทรวงการคลัง (MOF)',
-      label: 'Public Debt & Debt-to-GDP',
-      reason: 'รอข้อมูลหนี้สาธารณะคงค้าง',
-    }
-  }
-  return {
-    authority: 'ข้อมูลทางการ (Official Source)',
-    label: gap,
-    reason: 'รอข้อมูลที่ผ่านเกณฑ์ Dual-Track',
-  }
-}
-
 export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
   flow,
   gold,
@@ -115,627 +50,718 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
   breadth,
   thaiYieldCurve: liveThaiYieldCurve = null,
   thaiPublicDebt: liveThaiPublicDebt = null,
+  thaiHardData = null,
+  syncingHardData = false,
+  onSyncHardData,
+  onHardDataUpdated,
   aiData = null,
-  globalPolicyRates = null,
   loading = false,
   error = null,
 }) => {
-  const marketStance = aiData?.thailand_market_stance
-  const foreignRow = flow?.investors.find((row) =>
-    row.investor_type.toLowerCase().includes('foreign') || row.investor_type.includes('ต่างชาติ')
-  )
-  const foreignFlowMb = flow
-    ? foreignRow?.net_value != null ? foreignRow.net_value / 1e6 : null
-    : marketStance?.investor_flow?.foreign_net_mb ?? null
-  const adRatio = breadth
-    ? breadth.losers > 0 ? breadth.gainers / breadth.losers : null
-    : marketStance?.market_breadth?.advance_decline_ratio ?? null
-  const breadthSentiment = breadth ? null : marketStance?.market_breadth?.sentiment
-  const peRatio = valuation ? valuation.pe_ratio ?? null : marketStance?.valuation?.pe_ratio ?? null
-  const goldBarSell = gold ? gold.bar?.sell ?? null : marketStance?.physical_gold?.bar_sell_thb ?? null
-  const policySpreadBps = globalPolicyRates
-    ? globalPolicyRates.spreads_vs_bot_repo?.US ?? null
-    : marketStance?.policy_spread_bps ?? null
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const [selectedSeriesId, setSelectedSeriesId] = useState<string>('TH_REAL_GDP')
 
   const thAssessment = aiData?.regional_assessments?.Thailand
   const thState = thAssessment?.economic_state ?? thAssessment?.state ?? 'Unknown'
-  const thConfidence =
-    typeof thAssessment?.confidence === 'number'
-      ? `${(thAssessment.confidence * 100).toFixed(1)}%`
-      : '0.0%'
-  const thGaps =
-    thAssessment
-      ? thAssessment.data_gaps ?? []
-      : ['Real GDP YoY', 'Headline CPI YoY', 'Core CPI YoY']
-
   const fiscalHealth = thAssessment?.fiscal_health
   const registry = aiData?.observable_registry
-  const debtObs = registry?.['obs_th_debt_to_gdp_mof']?.is_valid === false ? null : registry?.['obs_th_debt_to_gdp_mof']
-  const debtTotalObs = registry?.['obs_th_public_debt_mof']?.is_valid === false ? null : registry?.['obs_th_public_debt_mof']
+
+  // Public Debt resolution (Live MOF -> AI fiscal_health -> registry)
+  const debtObs =
+    registry?.['obs_th_debt_to_gdp_mof']?.is_valid === false ? null : registry?.['obs_th_debt_to_gdp_mof']
+  const debtTotalObs =
+    registry?.['obs_th_public_debt_mof']?.is_valid === false ? null : registry?.['obs_th_public_debt_mof']
   const resolvedDebtToGdp =
     liveThaiPublicDebt?.debt_to_gdp_pct !== undefined && liveThaiPublicDebt?.debt_to_gdp_pct !== null
       ? liveThaiPublicDebt.debt_to_gdp_pct
       : fiscalHealth?.debt_to_gdp_pct !== undefined && fiscalHealth?.debt_to_gdp_pct !== null
-      ? fiscalHealth.debt_to_gdp_pct
-      : debtObs?.value
-      ? parseFloat(debtObs.value)
-      : null
+        ? fiscalHealth.debt_to_gdp_pct
+        : debtObs?.value != null
+          ? parseFloat(String(debtObs.value))
+          : null
   const resolvedPublicDebtMb =
     liveThaiPublicDebt?.total_debt_thb !== undefined && liveThaiPublicDebt?.total_debt_thb !== null
       ? liveThaiPublicDebt.total_debt_thb / 1e6
       : fiscalHealth?.public_debt_million_thb !== undefined && fiscalHealth?.public_debt_million_thb !== null
-      ? fiscalHealth.public_debt_million_thb
-      : debtTotalObs?.value
-      ? parseFloat(debtTotalObs.value.replace(/,/g, ''))
-      : null
+        ? fiscalHealth.public_debt_million_thb
+        : debtTotalObs?.value != null
+          ? parseFloat(String(debtTotalObs.value).replace(/,/g, ''))
+          : null
   const statLimit = fiscalHealth?.statutory_limit_pct ?? 70.0
   const debtObsDate = liveThaiPublicDebt?.reporting_month || debtObs?.observed_at || debtTotalObs?.observed_at
+  const isDebtSnapshotFallback =
+    liveThaiPublicDebt == null && (resolvedDebtToGdp !== null || resolvedPublicDebtMb !== null)
+  const isDebtStale = Boolean(liveThaiPublicDebt?.is_stale)
 
-  const aiYieldCurve = (thAssessment as any)?.thai_yield_curve
+  // ThaiBMA Yield Curve resolution
+  const aiYieldCurve = (thAssessment as { thai_yield_curve?: { yield_2y?: number; yield_10y?: number; spread_10y_2y_bps?: number } } | undefined)?.thai_yield_curve
   const y2Obs = registry?.['obs_th_gov_yield_2y']?.is_valid === false ? null : registry?.['obs_th_gov_yield_2y']
   const y10Obs = registry?.['obs_th_gov_yield_10y']?.is_valid === false ? null : registry?.['obs_th_gov_yield_10y']
-  const spreadObs = registry?.['obs_th_gov_10y_2y_spread']?.is_valid === false ? null : registry?.['obs_th_gov_10y_2y_spread']
+  const spreadObs =
+    registry?.['obs_th_gov_10y_2y_spread']?.is_valid === false ? null : registry?.['obs_th_gov_10y_2y_spread']
 
   const liveY2 = liveThaiYieldCurve?.yields?.find((y) => y.tenor === '2Y')?.yield_percent ?? null
   const liveY10 = liveThaiYieldCurve?.yields?.find((y) => y.tenor === '10Y')?.yield_percent ?? null
   const liveSpread = liveThaiYieldCurve?.spread_10y_2y_bps ?? null
 
   const resolvedY2 =
-    liveY2 !== null && liveY2 !== undefined
-      ? liveY2
-      : aiYieldCurve?.yield_2y !== undefined && aiYieldCurve?.yield_2y !== null
-      ? aiYieldCurve.yield_2y
-      : y2Obs?.value
-      ? parseFloat(y2Obs.value)
-      : null
-
+    liveY2 ?? aiYieldCurve?.yield_2y ?? (y2Obs?.value != null ? parseFloat(String(y2Obs.value)) : null)
   const resolvedY10 =
-    liveY10 !== null && liveY10 !== undefined
-      ? liveY10
-      : aiYieldCurve?.yield_10y !== undefined && aiYieldCurve?.yield_10y !== null
-      ? aiYieldCurve.yield_10y
-      : y10Obs?.value
-      ? parseFloat(y10Obs.value)
-      : null
-
+    liveY10 ?? aiYieldCurve?.yield_10y ?? (y10Obs?.value != null ? parseFloat(String(y10Obs.value)) : null)
   const resolvedSpread =
-    liveSpread !== null && liveSpread !== undefined
-      ? liveSpread
-      : aiYieldCurve?.spread_10y_2y_bps !== undefined && aiYieldCurve?.spread_10y_2y_bps !== null
-      ? aiYieldCurve.spread_10y_2y_bps
-      : spreadObs?.value
-      ? parseFloat(spreadObs.value)
+    liveSpread ??
+    aiYieldCurve?.spread_10y_2y_bps ??
+    (spreadObs?.value != null ? parseFloat(String(spreadObs.value)) : null)
+  const yieldCurveObsDate = liveThaiYieldCurve?.observation_date || spreadObs?.observed_at || y10Obs?.observed_at
+  const hasLiveThaiYield = liveY2 !== null || liveY10 !== null || liveSpread !== null
+  const isThaiYieldFallback =
+    !hasLiveThaiYield && (resolvedY2 !== null || resolvedY10 !== null || resolvedSpread !== null)
+  const isThaiYieldStale = Boolean(liveThaiYieldCurve?.is_stale)
+
+  // Primary 4 Hard Data cards (Real GDP, Headline CPI, Core CPI, MPI)
+  const coreHardRecords = (thaiHardData?.records ?? []).filter((r) =>
+    ['TH_REAL_GDP', 'TH_CPI_YOY', 'TH_CORE_CPI_YOY', 'TH_MPI_YOY'].includes(r.series_id)
+  )
+  const hardDataComplete = thaiHardData?.is_hard_data_complete === true
+
+  // Verified latest Settrade snapshot fallback (strictly secondary to live provider feeds!)
+  const thMarketStance = aiData?.thailand_market_stance
+  const setSnapshotDate =
+    aiData?.dashboard_indicators?.find((ind) => ind.indicator_id.startsWith('obs_set_'))?.observed_at ||
+    (aiData?.evaluated_at ? aiData.evaluated_at.slice(0, 10) : undefined)
+
+  const hasLiveFlow = Boolean(flow && flow.investors && flow.investors.length > 0)
+  const fallbackInvestors: ThaiFundFlowDTO['investors'] = []
+  if (!hasLiveFlow && thMarketStance?.investor_flow) {
+    const inv = thMarketStance.investor_flow
+    const entries: Array<[string, number | null | undefined]> = [
+      ['นักลงทุนต่างชาติ (Foreign)', inv.foreign_net_mb],
+      ['สถาบันในประเทศ (Institution)', inv.institution_net_mb],
+      ['บัญชีบริษัทหลักทรัพย์ (Proprietary)', inv.prop_net_mb],
+      ['นักลงทุนในประเทศ (Retail)', inv.retail_net_mb],
+    ]
+    for (const [label, mb] of entries) {
+      if (typeof mb === 'number' && Number.isFinite(mb)) {
+        fallbackInvestors.push({
+          investor_type: label,
+          buy_value: 0,
+          sell_value: 0,
+          net_value: mb * 1_000_000,
+        })
+      }
+    }
+  }
+  const isFlowFallback = !hasLiveFlow && fallbackInvestors.length > 0
+  const effectiveFlow: ThaiFundFlowDTO | null = hasLiveFlow
+    ? flow
+    : isFlowFallback
+      ? {
+          market: 'SET',
+          as_of: setSnapshotDate || '',
+          total_value: 0,
+          source: 'Settrade (อ้างอิงรายงาน)',
+          is_stale: true,
+          investors: fallbackInvestors,
+        }
       : null
 
-  const yieldCurveObsDate = liveThaiYieldCurve?.observation_date || spreadObs?.observed_at || y10Obs?.observed_at
+  const hasLiveValuation = Boolean(
+    valuation &&
+      ((valuation.pe_ratio != null && valuation.pe_ratio > 0) ||
+        (valuation.pbv_ratio != null && valuation.pbv_ratio > 0) ||
+        (valuation.dividend_yield != null && valuation.dividend_yield > 0))
+  )
+  const stanceVal = thMarketStance?.valuation
+  const hasSnapshotValuation = Boolean(
+    !hasLiveValuation &&
+      stanceVal &&
+      ((typeof stanceVal.pe_ratio === 'number' && stanceVal.pe_ratio > 0) ||
+        (typeof stanceVal.pbv_ratio === 'number' && stanceVal.pbv_ratio > 0) ||
+        (typeof stanceVal.dividend_yield === 'number' && stanceVal.dividend_yield > 0))
+  )
+  const isValuationFallback = hasSnapshotValuation
+  const effectiveValuation: MarketValuationDTO | null = hasLiveValuation
+    ? valuation
+    : isValuationFallback
+      ? {
+          market: 'SET',
+          as_of: setSnapshotDate || '',
+          pe_ratio: stanceVal?.pe_ratio ?? null,
+          pbv_ratio: stanceVal?.pbv_ratio ?? null,
+          dividend_yield: stanceVal?.dividend_yield ?? null,
+          turnover_ratio: null,
+          market_cap: null,
+          source: 'Settrade (อ้างอิงรายงาน)',
+          is_stale: true,
+        }
+      : valuation
+
+  const fallbackBreadthAdRatio = !breadth ? (thMarketStance?.market_breadth?.advance_decline_ratio ?? null) : null
+  const hasSettradeFallback =
+    isFlowFallback ||
+    isValuationFallback ||
+    (fallbackBreadthAdRatio != null && Number.isFinite(fallbackBreadthAdRatio))
+
+  const openUpdateFor = (seriesId: string) => {
+    setSelectedSeriesId(seriesId)
+    setUpdateModalOpen(true)
+  }
 
   return (
     <div className="space-y-6">
-      {/* 1. Real Economic State & Data Gaps Notice (Fail-Closed) */}
-      {thState === 'Unknown' ? (
-        <div className="rounded-2xl border border-amber-200/90 bg-amber-50/70 p-5 text-xs text-amber-900 shadow-sm">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-amber-200/70 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-amber-900">
-                สถานะเศรษฐกิจไทย: ยังประเมินไม่ได้ (Data Gaps)
-              </span>
-              <span className="font-semibold text-amber-800 text-xs">
-                ความเชื่อมั่น: {thConfidence} (Fail-Closed Policy)
-              </span>
-            </div>
-
-            <SourceProvenanceBadge
-              origin="deterministic"
-              sourceName="Dual-Track Policy"
-              compact
-            />
-          </div>
-
-          <div className="mt-3">
-            <div className="font-semibold text-amber-950 mb-1">
-              ช่องว่างข้อมูลฮาร์ดดาต้าที่อยู่ระหว่างเชื่อมต่อ API ทางการ:
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
-              {thGaps.map((gap, gIdx) => {
-                const parsed = parseGapDetails(gap)
-                return (
-                  <div key={gIdx} className="rounded-lg bg-amber-100/60 p-2.5 border border-amber-200/80">
-                    <span className="font-mono text-[11px] text-amber-800 block font-semibold">
-                      {parsed.authority}
-                    </span>
-                    <span className="font-bold text-amber-950 text-xs block mt-0.5">{parsed.label}</span>
-                    <span className="text-[11px] text-amber-700 block mt-1 leading-snug">{parsed.reason}</span>
-                  </div>
-                )
-              })}
-            </div>
-            <p className="mt-2.5 text-[11px] leading-relaxed text-amber-900/90">
-              ตามข้อกำหนด Dual-Track เพื่อป้องกันไม่ให้โมเดลสร้างค่าจำลอง (Hallucination) สภาวะเศรษฐกิจไทยจึงถูกระบุเป็น &ldquo;ยังประเมินไม่ได้&rdquo; อย่างตรงไปตรงมา และการประเมินสภาวะตลาดในประเทศจะอ้างอิงจาก Microstructure จริงของตลาดทุนไทยและข้อมูลความยั่งยืนทางการคลังด้านล่าง
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/70 p-5 text-xs text-emerald-900 shadow-sm">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-emerald-200/70 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="rounded-md border border-emerald-300 bg-emerald-100 px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-emerald-900">
-                สถานะเศรษฐกิจไทย: {thState}
-              </span>
-              <span className="font-semibold text-emerald-800 text-xs">
-                ความเชื่อมั่น: {thConfidence}
-              </span>
-            </div>
-
-            <SourceProvenanceBadge
-              origin="deterministic"
-              sourceName="NESDC / MOC Feeds"
-              compact
-            />
-          </div>
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">
-          ⚠️ {error}
-        </div>
-      )}
-
-      {/* 2. Thailand Sovereign Fiscal Health & Public Debt (MOF Data Services) */}
-      <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm space-y-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <span>🏛️ ความยั่งยืนทางการคลังและหนี้สาธารณะ (Thai Sovereign Fiscal Health)</span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              สถิติหนี้สาธารณะคงค้างและสัดส่วนต่อ GDP จากสำนักงานบริหารหนี้สาธารณะ กระทรวงการคลัง (MOF Data Services)
-            </p>
-            {liveThaiPublicDebt?.is_stale && (
-              <p className="text-[11px] text-amber-700 mt-1">
-                เซิร์ฟเวอร์ MOF อยู่ระหว่างบำรุงรักษา แสดงสถิติล่าสุดจากสำนักงานบริหารหนี้สาธารณะ (สบน.)
-              </p>
-            )}
-          </div>
-          <SourceProvenanceBadge
-            origin="provider"
-            sourceName={liveThaiPublicDebt?.source || "กระทรวงการคลัง (MOF)"}
-            observedAt={debtObsDate}
-            compact
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">สัดส่วนหนี้สาธารณะต่อ GDP</span>
-            <span className={`font-mono text-xl font-extrabold mt-0.5 block ${
-              resolvedDebtToGdp !== null && resolvedDebtToGdp <= statLimit
-                ? 'text-emerald-700'
-                : resolvedDebtToGdp !== null && resolvedDebtToGdp > statLimit
-                ? 'text-rose-700'
-                : 'text-slate-700'
-            }`}>
-              {resolvedDebtToGdp !== null ? `${resolvedDebtToGdp.toFixed(2)}%` : 'รอข้อมูล MOF'}
-            </span>
-            <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1">
-              <span>เพดาน พ.ร.บ. วินัยการคลัง</span>
-              <span className="font-mono font-semibold text-slate-600">≤ {statLimit.toFixed(0)}%</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">ยอดหนี้สาธารณะคงค้างรวม</span>
-            <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
-              {resolvedPublicDebtMb !== null
-                ? `${(resolvedPublicDebtMb / 1e6).toFixed(2)} ล้านล้านบาท`
-                : 'รอข้อมูล MOF'}
-            </span>
-            <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1">
-              <span>หน่วย: ล้านล้านบาท</span>
-              <span className="font-mono text-slate-500">
-                {resolvedPublicDebtMb !== null ? `${resolvedPublicDebtMb.toLocaleString('th-TH', { maximumFractionDigits: 2 })} ลบ.` : '—'}
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100 flex flex-col justify-between">
-            <div>
-              <span className="text-[11px] text-slate-500 block">สถานะวินัยการเงินการคลัง</span>
-              <div className="mt-1">
-                {resolvedDebtToGdp !== null ? (
-                  resolvedDebtToGdp <= statLimit ? (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800 border border-emerald-200">
-                      ✓ ปกติ (ต่ำกว่าเพดาน {statLimit}%)
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-1 text-xs font-semibold text-rose-800 border border-rose-200">
-                      ⚠️ เกินเพดานกฎหมาย ({resolvedDebtToGdp.toFixed(1)}% &gt; {statLimit}%)
-                    </span>
-                  )
-                ) : (
-                  <span className="inline-flex items-center rounded-md bg-slate-200 px-2 py-1 text-xs font-semibold text-slate-700">
-                    รอข้อมูล
-                  </span>
-                )}
-              </div>
-            </div>
-            <span className="text-[11px] text-slate-500 mt-2 block">
-              พ.ร.บ. วินัยการเงินการคลังของรัฐ พ.ศ. 2561
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Thai Government Bond Yield Curve (ThaiBMA) */}
-      <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm space-y-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <span>📈 เส้นผลตอบแทนพันธบัตรรัฐบาลไทย (Thai Government Bond Yield Curve)</span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              เส้นอัตราผลตอบแทนพันธบัตรรัฐบาลไทยแบบจำลอง (Model Yield Curve) จากสมาคมตลาดตราสารหนี้ไทย (ThaiBMA)
-            </p>
-          </div>
-          <SourceProvenanceBadge
-            origin="provider"
-            sourceName="สมาคมตลาดตราสารหนี้ไทย (ThaiBMA)"
-            observedAt={yieldCurveObsDate}
-            compact
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">อัตราผลตอบแทนพันธบัตร 2 ปี (2Y)</span>
-            <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
-              {resolvedY2 !== null ? `${resolvedY2.toFixed(2)}%` : 'รอข้อมูล ThaiBMA'}
-            </span>
-            <span className="text-[11px] text-slate-500 mt-1 block">ตัวแทนคาดการณ์ดอกเบี้ยระยะสั้น-กลาง</span>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">อัตราผลตอบแทนพันธบัตร 10 ปี (10Y)</span>
-            <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
-              {resolvedY10 !== null ? `${resolvedY10.toFixed(2)}%` : 'รอข้อมูล ThaiBMA'}
-            </span>
-            <span className="text-[11px] text-slate-500 mt-1 block">Benchmark ผลตอบแทนพันธบัตรระยะยาว</span>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100 flex flex-col justify-between">
-            <div>
-              <span className="text-[11px] text-slate-500 block">ส่วนต่างอัตราผลตอบแทน (10Y-2Y Spread)</span>
-              <div className="flex items-baseline gap-2 mt-0.5">
-                <span className={`font-mono text-xl font-extrabold ${
-                  resolvedSpread !== null && resolvedSpread > 0
-                    ? 'text-emerald-700'
-                    : resolvedSpread !== null && resolvedSpread < 0
-                    ? 'text-rose-700'
-                    : 'text-slate-700'
-                }`}>
-                  {resolvedSpread !== null ? `${resolvedSpread > 0 ? '+' : ''}${resolvedSpread.toFixed(1)} bps` : 'รอข้อมูล'}
-                </span>
-                {resolvedSpread !== null && (
-                  <span className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${
-                    resolvedSpread > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                  }`}>
-                    {resolvedSpread > 0 ? 'Normal (ชันขึ้น)' : 'Inverted (ผกผัน)'}
-                  </span>
-                )}
-              </div>
-            </div>
-            <span className="text-[11px] text-slate-500 mt-2 block">
-              {resolvedSpread !== null && resolvedSpread > 0
-                ? 'เส้นผลตอบแทนลาดชันปกติ สะท้อนคาดการณ์เศรษฐกิจขยายตัว'
-                : 'ส่วนต่างผลตอบแทน 10 ปี ลบ 2 ปี'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* 4. Thai Market Microstructure Panel (Provider / Deterministic Data) */}
-      <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm space-y-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <span>🇹🇭 สภาวะตลาดทุนและสภาพคล่องไทย (Thai Market Microstructure)</span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              ข้อมูลโครงสร้างตลาดสด: กระแสเงินทุนต่างชาติ ความกว้างตลาด อัตราส่วนมูลค่า และราคาทองคำแท่ง
-            </p>
-            {aiData && (!flow || !breadth || !valuation || !gold) && (
-              <p className="text-[11px] text-amber-700 mt-1">
-                รายการที่ยังดึงข้อมูลตลาดไม่ได้อ้างอิงค่า ณ รอบรายงาน {aiData.evaluated_at}
-              </p>
-            )}
-          </div>
-          <SourceProvenanceBadge
-            origin="provider"
-            sourceName="SET / GTA / BIS"
-            observedAt={flow?.as_of || breadth?.as_of}
-            compact
-          />
-        </div>
-
-        {/* Microstructure Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-          <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">Foreign Net Flow</span>
-            <span className={`font-mono text-base font-extrabold mt-0.5 block ${
-              foreignFlowMb !== null && foreignFlowMb > 0
-                ? 'text-emerald-700'
-                : foreignFlowMb !== null && foreignFlowMb < 0
-                ? 'text-rose-700'
-                : 'text-slate-700'
-            }`}>
-              {foreignFlowMb !== null && (foreignFlowMb !== 0 || (flow?.total_value ?? 0) > 0)
-                ? `${foreignFlowMb.toLocaleString('th-TH')} ลบ.`
-                : 'ไม่มีข้อมูล'}
-            </span>
-            <span className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
-              <span>{foreignFlowMb !== null && foreignFlowMb < 0 ? 'ต่างชาติขายสุทธิ' : foreignFlowMb !== null && foreignFlowMb > 0 ? 'ต่างชาติซื้อสุทธิ' : 'Settrade Data'}</span>
-              <span className="text-[11px] bg-slate-200/70 px-1 py-0.5 rounded font-mono text-slate-600">SET</span>
-            </span>
-            <span className="text-[11px] text-slate-500 block mt-1">{flow?.as_of || (foreignFlowMb !== null && aiData ? `ณ รอบรายงาน ${aiData.evaluated_at}` : '')}</span>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">Market Breadth (A/D)</span>
-            <span className="font-mono text-base font-extrabold text-slate-900 mt-0.5 block">
-              {adRatio !== null && adRatio > 0 ? `${adRatio.toFixed(2)}x` : 'ไม่มีข้อมูล'}
-            </span>
-            <span className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
-              <span className="capitalize">{breadthSentiment ? `Sentiment: ${breadthSentiment}` : 'สัดส่วนหุ้นขึ้น/ตก'}</span>
-              <span className="text-[11px] bg-slate-200/70 px-1 py-0.5 rounded font-mono text-slate-600">SET</span>
-            </span>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">SET Valuation P/E</span>
-            <span className="font-mono text-base font-extrabold text-slate-900 mt-0.5 block">
-              {peRatio !== null && peRatio > 0 ? `${peRatio.toFixed(2)}x` : 'ไม่มีข้อมูล'}
-            </span>
-            <span className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
-              <span>ราคาเทียบกำไรตลาด</span>
-              <span className="text-[11px] bg-slate-200/70 px-1 py-0.5 rounded font-mono text-slate-600">SET</span>
-            </span>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-            <span className="text-[11px] text-slate-500 block">GTA Gold (96.5%)</span>
-            <span className="font-mono text-base font-extrabold text-amber-800 mt-0.5 block">
-              {goldBarSell !== null ? `${goldBarSell.toLocaleString('th-TH')} ฿` : 'รอประกาศ'}
-            </span>
-            <span className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
-              <span>ทองคำแท่งขายออก</span>
-              <span className="text-[11px] bg-amber-200/70 px-1 py-0.5 rounded font-mono text-amber-800">GTA</span>
-            </span>
-          </div>
-
-          <div className="rounded-xl bg-slate-50 p-3 border border-slate-100 col-span-2 sm:col-span-1">
-            <span className="text-[11px] text-slate-500 block">US-TH Policy Spread</span>
-            {(() => {
-              const { text, hasValue } = formatPolicySpreadBps(policySpreadBps)
-              return (
-                <span
-                  className={
-                    hasValue
-                      ? 'font-mono text-base font-extrabold text-amber-700 mt-0.5 block'
-                      : 'text-xs text-slate-500 font-medium mt-1 block'
-                  }
-                >
-                  {text}
-                </span>
-              )
-            })()}
-            <span className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
-              <span>ส่วนต่าง Fed - BOT</span>
-              <span className="text-[11px] bg-blue-100 px-1 py-0.5 rounded font-mono text-blue-700">BIS</span>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Primary Market Observables: Flow & Breadth */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between border-b border-sky-100/70 pb-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
-                <span>ข้อมูลจุลภาคตลาดทุนและทองคำไทย (Thai Market Observables)</span>
+      {/* 1. Keyless Thailand Hard Data Panel (BIS CPI Auto-Sync + Official NESDC/MOC Release Updater) */}
+      <div className="rounded-2xl border border-sky-100 bg-white/95 p-5 shadow-sm space-y-4">
+        <div className="space-y-2 border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 basis-64 flex-1 min-w-0">
+              <h2 className="text-base font-bold text-slate-900 tracking-tight">
+                🇹🇭 ตัวชี้วัดเศรษฐกิจจริงของไทย (Thailand Hard Data)
               </h2>
+              {hardDataComplete ? (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  ✓ ข้อมูลหลักครบ (GDP + CPI สด)
+                </span>
+              ) : thState !== 'Unknown' ? (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  สถานะเศรษฐกิจไทย: {thState}
+                </span>
+              ) : (
+                <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                  รออัปเดตตัวเลขประกาศล่าสุด (ไม่ใช้ค่าจำลอง)
+                </span>
+              )}
               <ContextTooltip
-                title="กระแสเงินทุนและความกว้างตลาดหุ้นไทย (Fund Flow & Market Breadth)"
-                whatIsIt="ยอดซื้อขายสุทธิของ 4 กลุ่มผู้เล่น (ต่างชาติ, สถาบัน, บัญชีบล., รายย่อย) และอัตราส่วนหุ้นขึ้นต่อหุ้นลง"
-                howToRead="หากต่างชาติขายสุทธิต่อเนื่อง ดัชนี SET มักขึ้นได้ช้าและค่าเงินบาทจะเผชิญแรงกดดันอ่อนค่า"
-                impactOnMoney="บอกว่าตลาดขับเคลื่อนด้วยแรงซื้อจริงของสถาบันหรือเป็นแค่การเก็งกำไรระยะสั้น"
+                title="ตัวชี้วัดเศรษฐกิจจริงของไทย (Thailand Hard Data)"
+                whatIsIt="ตัวเลขเศรษฐกิจอย่างเป็นทางการของไทย ได้แก่ GDP (สศช.), เงินเฟ้อทั่วไป (ซิงก์อัตโนมัติจาก BIS), เงินเฟ้อพื้นฐาน (ก.พาณิชย์) และ MPI (สศอ.)"
+                howToRead="ป้ายสีเขียว = ข้อมูลยังอยู่ในกรอบความสด, ป้ายสีเหลือง = เกินรอบรายงาน กดซิงก์อัตโนมัติหรือบันทึกเลขประกาศล่าสุดได้ทันที"
+                impactOnMoney="ช่วยให้ AI และนักลงทุนประเมินเศรษฐกิจไทยจากข้อมูลทางการจริงโดยไม่เดาค่า"
               />
             </div>
-            <p className="text-xs text-slate-500">
-              ข้อมูลตรวจสอบได้รายวันจาก Settrade และสมาคมค้าทองคำ (GTA)
-            </p>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onSyncHardData && (
+                <button
+                  type="button"
+                  onClick={onSyncHardData}
+                  disabled={syncingHardData}
+                  className="rounded-xl border border-sky-200 bg-sky-50/80 px-3 py-1.5 text-xs font-semibold text-sky-900 shadow-sm hover:bg-sky-100 disabled:opacity-50 transition-colors"
+                >
+                  {syncingHardData ? 'กำลังซิงก์...' : 'ซิงก์อัตโนมัติ (Keyless)'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openUpdateFor('TH_REAL_GDP')}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
+              >
+                อัปเดตตัวเลขประกาศทางการ
+              </button>
+            </div>
           </div>
+
+          <p className="text-xs text-slate-500 leading-relaxed">
+            <span className="font-semibold text-slate-700">ดูเพื่ออะไร:</span> เช็กการเติบโต GDP และเงินเฟ้อจริงของไทย
+            <span className="mx-1.5 text-slate-300">•</span>
+            <span className="font-semibold text-slate-700">ซิงก์แบบ Keyless:</span> เงินเฟ้อทั่วไปดึงอัตโนมัติจาก BIS ส่วน GDP ไตรมาสละครั้งกดบันทึกเลขประกาศ สศช. ได้ใน 10 วินาที
+          </p>
+        </div>
+
+        {coreHardRecords.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            {coreHardRecords.map((rec) => {
+              const isVerified = rec.is_verified && rec.status === 'verified'
+              const isStale = rec.status === 'stale'
+              return (
+                <div
+                  key={rec.series_id}
+                  className="min-w-0 overflow-hidden rounded-xl border border-slate-200/80 bg-slate-50/75 p-3.5 flex flex-col justify-between space-y-2"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-1.5">
+                    <span className="font-semibold text-slate-800 leading-snug break-words min-w-0">{rec.thai_label}</span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold shrink-0 ${
+                        isVerified
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : isStale
+                            ? 'border-amber-200 bg-amber-50 text-amber-900'
+                            : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {isVerified ? 'สด' : isStale ? 'เกินรอบ' : 'รอข้อมูล'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                    <span className="font-mono text-xl font-extrabold tabular-nums text-slate-900">
+                      {rec.value !== null && rec.value !== undefined ? `${rec.value.toFixed(2)}%` : '—'}
+                    </span>
+                    {rec.prev !== null && rec.prev !== undefined && (
+                      <span className="text-[11px] font-mono text-slate-500">
+                        งวดก่อน {rec.prev.toFixed(2)}%
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="text-[11px] text-slate-500 space-y-1 border-t border-slate-200/70 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span>{formatCadenceLabel(rec.frequency)}</span>
+                      <span className="font-mono">
+                        {rec.period || rec.observed_at || 'ยังไม่มีข้อมูล'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="truncate">
+                        {rec.sync_mode === 'keyless_auto' ? 'ซิงก์อัตโนมัติ (BIS)' : 'ประกาศทางการ สศช./พณ.'}
+                      </span>
+                      {rec.editable && !isVerified && (
+                        <button
+                          type="button"
+                          onClick={() => openUpdateFor(rec.series_id)}
+                          className="font-semibold text-sky-700 hover:underline shrink-0"
+                        >
+                          อัปเดต
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 p-3.5 text-xs text-amber-950">
+            สถานะเศรษฐกิจไทย: ยังประเมินไม่ได้ (รอข้อมูล GDP จาก สศช. และ CPI จากกระทรวงพาณิชย์ — กด &ldquo;ซิงก์อัตโนมัติ (Keyless)&rdquo; หรือ &ldquo;อัปเดตตัวเลขประกาศทางการ&rdquo; ด้านบนได้ทันที)
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div
+          className={`rounded-xl border p-4 text-xs ${
+            hasSettradeFallback
+              ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          ⚠️ {error}
+          {hasSettradeFallback && (
+            <span>
+              {' '}
+              — ระบบแสดงตัวเลข Settrade ล่าสุดที่ยืนยันแล้วจากรายงาน ณ{' '}
+              <strong className="font-mono">{setSnapshotDate || 'ล่าสุด'}</strong> ทดแทนชั่วคราว
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* 2. Thai Stock Market & Physical Gold (Single Unified Set — ZERO Duplication!) */}
+      <div className="space-y-4">
+        <SectionGuideHeader
+          title="ชีพจรตลาดหุ้นไทยและทองคำรายวัน (SET & GTA)"
+          whatText="ดูแรงซื้อขายต่างชาติ ความกว้างตลาด ความถูกแพงของดัชนี SET และราคาทองคำแท่งไทยในชุดเดียว"
+          whyText="ช่วยตอบว่าวันนี้ตลาดไทยถูกหรือแพง ใครกำลังซื้อ-ขาย และราคาทองในประเทศอยู่ระดับไหน"
+        />
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          <DivergingFlowBar flow={effectiveFlow} isFallback={isFlowFallback} loading={loading} />
+          <BreadthStackedBar
+            breadth={breadth}
+            fallbackAdRatio={thMarketStance?.market_breadth?.advance_decline_ratio ?? null}
+            fallbackSentiment={thMarketStance?.market_breadth?.sentiment ?? null}
+            fallbackAsOf={setSnapshotDate ?? null}
+            loading={loading}
+          />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-          <DivergingFlowBar flow={flow} loading={loading} />
-          <BreadthStackedBar breadth={breadth} loading={loading} />
-        </div>
-      </div>
-
-      {/* 4. Secondary Market Observables: SET Valuation & Retail Gold */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        {/* SET Valuation Table Card */}
-        <div className="rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-sky-100/70 pb-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-slate-900 text-sm tracking-tight flex items-center gap-2">
-                  <span>SET Market Valuation</span>
-                  <span className="font-mono text-[11px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
-                    {valuation?.market || 'SET'}
-                  </span>
-                </h3>
-                <ContextTooltip
-                  title="ระดับการประเมินมูลค่าตลาดหุ้นไทย (SET Valuation)"
-                  whatIsIt="อัตราส่วนความถูกแพงของดัชนี SET ได้แก่ P/E (ราคาต่อกำไร) และ Dividend Yield (เงินปันผล)"
-                  howToRead="P/E ต่ำกว่า 15 เท่า และ Dividend Yield สูงกว่า 3.5% สะท้อนว่าตลาดอยู่ในโซนไม่แพงและมีส่วนเผื่อความปลอดภัย"
-                  impactOnMoney="เป็นจังหวะทยอยสะสมหุ้นไทยพื้นฐานดีที่ปันผลสม่ำเสมอสำหรับเงินลงทุนระยะยาว"
-                />
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                ระดับการประเมินมูลค่าตลาดหลักทรัพย์แห่งประเทศไทย (ไม่ใช้ Badge เกณฑ์สมมติ)
-              </p>
-              {valuation?.pe_ratio != null && valuation.pe_ratio > 0 && (
-                <div className="mt-2">
-                  <TrafficLightSubtitle
-                    status={valuation.pe_ratio <= 16 ? 'positive' : 'neutral'}
-                    text={
-                      valuation.pe_ratio <= 16
-                        ? `🟢 SET Valuation น่าสนใจ (P/E ${valuation.pe_ratio.toFixed(2)}x): ราคาหุ้นเทียบกับกำไรอยู่ในระดับสมเหตุสมผล มีปันผลรองรับ`
-                        : `⚪ SET P/E อยู่ที่ ${valuation.pe_ratio.toFixed(2)}x`
-                    }
+          {/* SET Market Valuation Card */}
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm">
+            <div className="space-y-2 border-b border-sky-100/70 pb-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
+                  <h3 className="font-bold text-slate-900 text-sm tracking-tight flex flex-wrap items-center gap-2">
+                    <span>SET Market Valuation (ความถูกแพงตลาดหุ้นไทย)</span>
+                    <span className="font-mono text-[11px] bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded">
+                      {effectiveValuation?.market || 'SET'}
+                    </span>
+                  </h3>
+                  <ContextTooltip
+                    title="ระดับการประเมินมูลค่าตลาดหุ้นไทย (SET Valuation)"
+                    whatIsIt="อัตราส่วนความถูกแพงของดัชนี SET ได้แก่ P/E (ราคาต่อกำไร) และ Dividend Yield (เงินปันผล)"
+                    howToRead="P/E ต่ำกว่า 15 เท่า และ Dividend Yield สูงกว่า 3.5% สะท้อนว่าตลาดอยู่ในโซนไม่แพงและมีส่วนเผื่อความปลอดภัย"
+                    impactOnMoney="เป็นจังหวะทยอยสะสมหุ้นไทยพื้นฐานดีที่ปันผลสม่ำเสมอสำหรับเงินลงทุนระยะยาว"
                   />
                 </div>
-              )}
-            </div>
-            <SourceProvenanceBadge
-              origin="provider"
-              sourceName="Settrade"
-              observedAt={valuation?.as_of}
-              compact
-            />
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-            <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-              <span className="text-[11px] text-slate-500 block">SET P/E Ratio</span>
-              <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
-                {valuation?.pe_ratio !== null && valuation?.pe_ratio !== undefined && valuation.pe_ratio > 0
-                  ? `${valuation.pe_ratio.toFixed(2)}x`
-                  : 'รอข้อมูล'}
-              </span>
-              <span className="text-[11px] text-slate-500 mt-1 block">ราคาต่อกำไรสุทธิ</span>
-            </div>
-
-            <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-              <span className="text-[11px] text-slate-500 block">SET P/BV Ratio</span>
-              <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
-                {valuation?.pbv_ratio !== null && valuation?.pbv_ratio !== undefined && valuation.pbv_ratio > 0
-                  ? `${valuation.pbv_ratio.toFixed(2)}x`
-                  : 'รอข้อมูล'}
-              </span>
-              <span className="text-[11px] text-slate-500 mt-1 block">ราคาต่อมูลค่าทางบัญชี</span>
-            </div>
-
-            <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-              <span className="text-[11px] text-slate-500 block">Dividend Yield</span>
-              <span className="font-mono text-xl font-extrabold text-emerald-700 mt-0.5 block">
-                {valuation?.dividend_yield !== null && valuation?.dividend_yield !== undefined && valuation.dividend_yield > 0
-                  ? `${valuation.dividend_yield.toFixed(2)}%`
-                  : 'รอข้อมูล'}
-              </span>
-              <span className="text-[11px] text-slate-500 mt-1 block">อัตราเงินปันผลตอบแทน</span>
-            </div>
-
-            <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-              <span className="text-[11px] text-slate-500 block">Turnover Ratio</span>
-              <span className="font-mono text-xl font-extrabold text-slate-700 mt-0.5 block">
-                {valuation?.turnover_ratio !== null && valuation?.turnover_ratio !== undefined && valuation.turnover_ratio > 0
-                  ? `${valuation.turnover_ratio.toFixed(2)}%`
-                  : 'รอข้อมูล'}
-              </span>
-              <span className="text-[11px] text-slate-500 mt-1 block">อัตราการหมุนเวียนซื้อขาย</span>
-            </div>
-          </div>
-
-          <div className="mt-3 flex justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-2 font-mono">
-            <span>Market Cap รวม:</span>
-            <span className="font-semibold text-slate-700">
-              {valuation?.market_cap && valuation.market_cap > 0 ? `${(valuation.market_cap / 1e12).toFixed(2)} ล้านล้านบาท` : 'รอข้อมูล'}
-            </span>
-          </div>
-        </div>
-
-        {/* GTA Retail Physical Gold Card */}
-        <div className="rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-sky-100/70 pb-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-slate-900 text-sm tracking-tight flex items-center gap-2">
-                  <span>ราคาทองคำแท่งและรูปพรรณ (GTA Physical Gold)</span>
-                  {gold?.revision && (
-                    <span className="font-mono text-[11px] bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded">
-                      รอบที่ {gold.revision}
-                    </span>
-                  )}
-                </h3>
-                <ContextTooltip
-                  title="ราคาทองคำแท่งสมาคมค้าทองคำ (GTA Physical Gold)"
-                  whatIsIt="ราคาประกาศทางการของทองคำแท่งแท้ 96.5% โดยสมาคมค้าทองคำแห่งประเทศไทย"
-                  howToRead="ราคาในไทยคำนวณจาก Gold Spot โลกคูณอัตราแลกเปลี่ยน USD/THB หากบาทอ่อนค่าจะช่วยพยุงราคาทองในประเทศ"
-                  impactOnMoney="คนไทยควรดูทั้งราคาทองโลกและค่าเงินบาทประกอบกัน หากบาทแข็งมาก ราคาทองในไทยอาจขึ้นช้ากว่าตลาดโลก"
+                <SourceProvenanceBadge
+                  origin="provider"
+                  sourceName={isValuationFallback ? 'Settrade (อ้างอิงรายงาน)' : (effectiveValuation?.source || 'Settrade')}
+                  observedAt={effectiveValuation?.as_of}
+                  compact
                 />
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500">
+                อัตราส่วนราคาต่อกำไร มูลค่าทางบัญชี และเงินปันผลเฉลี่ยของตลาดหุ้นไทย
+              </p>
+              {effectiveValuation?.pe_ratio != null && effectiveValuation.pe_ratio > 0 && (
+                <TrafficLightSubtitle
+                  status={effectiveValuation.pe_ratio <= 16 ? 'positive' : 'neutral'}
+                  text={
+                    effectiveValuation.pe_ratio <= 16
+                      ? `SET Valuation ไม่แพง (P/E ${effectiveValuation.pe_ratio.toFixed(2)}x): ราคาหุ้นเทียบกำไรอยู่ในระดับสมเหตุสมผล มีปันผลรองรับ`
+                      : `SET P/E อยู่ที่ ${effectiveValuation.pe_ratio.toFixed(2)}x: ควรเลือกคัดหุ้นรายตัวที่งบแข็งแรง`
+                  }
+                />
+              )}
+            </div>
+
+            {isValuationFallback && (
+              <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+                อ้างอิงจากรายงานล่าสุด ณ{' '}
+                <span className="font-mono font-semibold">{setSnapshotDate || 'ล่าสุด'}</span> (Settrade
+                สดขัดข้องชั่วคราว — แสดงค่า P/E, P/BV, Dividend Yield ที่ยืนยันแล้ว)
+              </div>
+            )}
+
+            <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
+                <span className="text-[11px] text-slate-500 block">SET P/E Ratio</span>
+                <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
+                  {effectiveValuation?.pe_ratio != null && effectiveValuation.pe_ratio > 0
+                    ? `${effectiveValuation.pe_ratio.toFixed(2)}x`
+                    : 'รอข้อมูล'}
+                </span>
+                <span className="text-[11px] text-slate-500 mt-1 block">ราคาต่อกำไรสุทธิ</span>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
+                <span className="text-[11px] text-slate-500 block">SET P/BV Ratio</span>
+                <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
+                  {effectiveValuation?.pbv_ratio != null && effectiveValuation.pbv_ratio > 0
+                    ? `${effectiveValuation.pbv_ratio.toFixed(2)}x`
+                    : 'รอข้อมูล'}
+                </span>
+                <span className="text-[11px] text-slate-500 mt-1 block">ราคาต่อมูลค่าทางบัญชี</span>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
+                <span className="text-[11px] text-slate-500 block">Dividend Yield</span>
+                <span className="font-mono text-xl font-extrabold text-emerald-700 mt-0.5 block">
+                  {effectiveValuation?.dividend_yield != null && effectiveValuation.dividend_yield > 0
+                    ? `${effectiveValuation.dividend_yield.toFixed(2)}%`
+                    : 'รอข้อมูล'}
+                </span>
+                <span className="text-[11px] text-slate-500 mt-1 block">อัตราเงินปันผลตอบแทน</span>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
+                <span className="text-[11px] text-slate-500 block">Turnover Ratio</span>
+                <span className="font-mono text-xl font-extrabold text-slate-700 mt-0.5 block">
+                  {effectiveValuation?.turnover_ratio != null && effectiveValuation.turnover_ratio > 0
+                    ? `${effectiveValuation.turnover_ratio.toFixed(2)}%`
+                    : 'รอข้อมูล'}
+                </span>
+                <span className="text-[11px] text-slate-500 mt-1 block">อัตราการหมุนเวียนซื้อขาย</span>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap justify-between gap-1.5 text-[11px] text-slate-500 border-t border-slate-100 pt-2 font-mono">
+              <span>Market Cap รวม:</span>
+              <span className="font-semibold text-slate-700">
+                {effectiveValuation?.market_cap && effectiveValuation.market_cap > 0
+                  ? `${(effectiveValuation.market_cap / 1e12).toFixed(2)} ล้านล้านบาท`
+                  : 'รอข้อมูล'}
+              </span>
+            </div>
+          </div>
+
+          {/* GTA Retail Physical Gold Card */}
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white/90 p-5 shadow-sm">
+            <div className="space-y-1.5 border-b border-sky-100/70 pb-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
+                  <h3 className="font-bold text-slate-900 text-sm tracking-tight flex flex-wrap items-center gap-2">
+                    <span>ราคาทองคำแท่งและรูปพรรณ (GTA Physical Gold)</span>
+                    {gold?.revision && (
+                      <span className="font-mono text-[11px] bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded">
+                        รอบที่ {gold.revision}
+                      </span>
+                    )}
+                  </h3>
+                  <ContextTooltip
+                    title="ราคาทองคำแท่งสมาคมค้าทองคำ (GTA Physical Gold)"
+                    whatIsIt="ราคาประกาศทางการของทองคำแท่งแท้ 96.5% โดยสมาคมค้าทองคำแห่งประเทศไทย"
+                    howToRead="ราคาในไทยคำนวณจาก Gold Spot โลกคูณค่าเงินบาท หากบาทอ่อนค่าจะช่วยพยุงราคาทองในประเทศ"
+                    impactOnMoney="ดูควบคู่กับค่าเงินบาทในแท็บความเชื่อมโยง US–TH เพื่อจับจังหวะสะสม"
+                  />
+                </div>
+                <SourceProvenanceBadge
+                  origin="provider"
+                  sourceName={gold?.is_stale ? 'GTA Thailand (ข้อมูลสำรอง)' : 'GTA Thailand'}
+                  observedAt={gold?.announced_at}
+                  compact
+                />
+              </div>
+              <p className="text-xs text-slate-500">
                 ราคาซื้อขายทองคำแท้ 96.5% ตามประกาศสมาคมค้าทองคำแห่งประเทศไทย
               </p>
             </div>
-            <SourceProvenanceBadge
-              origin="provider"
-              sourceName="GTA Thailand"
+
+            <StaleDataBanner
+              isStale={gold?.is_stale}
+              reason={gold?.stale_reason}
               observedAt={gold?.announced_at}
-              compact
+              sourceLabel="สมาคมค้าทองคำ (GTA)"
+              className="mt-3"
             />
-          </div>
 
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            {/* Gold Bar (96.5%) */}
-            <div className="rounded-xl bg-amber-50/70 p-3.5 border border-amber-200/80">
-              <span className="font-bold text-amber-900 text-xs block mb-1">ทองคำแท่ง (96.5%)</span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-slate-600">ขายออก:</span>
-                <span className="font-mono text-lg font-extrabold text-amber-800">
-                  {formatThb(gold?.bar?.sell)} <span className="text-xs font-normal text-slate-500">THB</span>
-                </span>
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl bg-amber-50/70 p-3.5 border border-amber-200/80">
+                <span className="font-bold text-amber-900 text-xs block mb-1">ทองคำแท่ง (96.5%)</span>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-slate-600">ขายออก:</span>
+                  <span className="font-mono text-lg font-extrabold text-amber-800">
+                    {formatThb(gold?.bar?.sell)} <span className="text-xs font-normal text-slate-500">THB</span>
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between mt-1 text-slate-600">
+                  <span>รับซื้อ:</span>
+                  <span className="font-mono font-bold text-slate-800">{formatThb(gold?.bar?.buy)} THB</span>
+                </div>
+                <div className="mt-2 text-[11px] text-amber-800/80 font-mono border-t border-amber-200/60 pt-1">
+                  ส่วนต่างซื้อขาย: {gold?.bar?.sell && gold?.bar?.buy ? `${gold.bar.sell - gold.bar.buy} THB/บาททอง` : '—'}
+                </div>
               </div>
-              <div className="flex items-baseline justify-between mt-1 text-slate-600">
-                <span>รับซื้อ:</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {formatThb(gold?.bar?.buy)} THB
-                </span>
-              </div>
-              <div className="mt-2 text-[11px] text-amber-800/80 font-mono border-t border-amber-200/60 pt-1">
-                ส่วนต่างซื้อขาย: {gold?.bar?.sell && gold?.bar?.buy ? `${gold.bar.sell - gold.bar.buy} THB/บาททอง` : '—'}
-              </div>
-            </div>
 
-            {/* Gold Ornament (96.5%) */}
-            <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
-              <span className="font-bold text-slate-800 text-xs block mb-1">ทองรูปพรรณ (96.5%)</span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-slate-600">ขายออก:</span>
-                <span className="font-mono text-lg font-extrabold text-slate-900">
-                  {formatThb(gold?.ornament?.sell)} <span className="text-xs font-normal text-slate-500">THB</span>
-                </span>
-              </div>
-              <div className="flex items-baseline justify-between mt-1 text-slate-600">
-                <span>รับซื้อ (ฐานภาษี):</span>
-                <span className="font-mono font-bold text-slate-700">
-                  {formatThb(gold?.ornament?.buy)} THB
-                </span>
-              </div>
-              <div className="mt-2 text-[11px] text-slate-500 font-mono border-t border-slate-200 pt-1">
-                หน่วย: บาททองคำ (15.244 กรัม)
+              <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
+                <span className="font-bold text-slate-800 text-xs block mb-1">ทองรูปพรรณ (96.5%)</span>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-slate-600">ขายออก:</span>
+                  <span className="font-mono text-lg font-extrabold text-slate-900">
+                    {formatThb(gold?.ornament?.sell)} <span className="text-xs font-normal text-slate-500">THB</span>
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between mt-1 text-slate-600">
+                  <span>ฐานภาษีรับซื้อ:</span>
+                  <span className="font-mono font-bold text-slate-800">{formatThb(gold?.ornament?.buy)} THB</span>
+                </div>
+                <div className="mt-2 text-[11px] text-slate-500 border-t border-slate-200/60 pt-1">
+                  รวมค่ากำเหน็จมาตรฐานสมาคมฯ
+                </div>
               </div>
             </div>
           </div>
-
-          <p className="mt-3 text-[11px] text-slate-500">
-            ℹ️ ราคาทองคำแท่งในประเทศแยกขาดจาก CME Gold Futures (USD/oz) และสะท้อนทั้งราคาทองคำโลกและอัตราแลกเปลี่ยน USD/THB
-          </p>
         </div>
       </div>
+
+      {/* 3. Thai Sovereign Fiscal Health & Bond Yield Curve (2-Col Clean Grouping) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+        {/* Thai Sovereign Fiscal Health */}
+        <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm space-y-4">
+          <div className="space-y-2 border-b border-slate-100 pb-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 tracking-tight">
+                  🏛️ ความยั่งยืนทางการคลังและหนี้สาธารณะ (MOF)
+                </h3>
+                <ContextTooltip
+                  title="หนี้สาธารณะต่อ GDP ของไทย"
+                  whatIsIt="สัดส่วนหนี้สินรวมของรัฐบาลไทยเทียบกับขนาดเศรษฐกิจ (GDP) เทียบกับเพดานกฎหมาย 70%"
+                  howToRead="ยิ่งต่ำกว่า 70% แปลว่ารัฐบาลยังมีพื้นที่ทางการคลังในการกระตุ้นเศรษฐกิจ"
+                  impactOnMoney="หากใกล้หรือทะลุเพดานอาจกดดันอันดับเครดิตประเทศและดอกเบี้ยพันธบัตรระยะยาว"
+                />
+              </div>
+              <SourceProvenanceBadge
+                origin="provider"
+                sourceName={
+                  isDebtSnapshotFallback
+                    ? 'MOF (อ้างอิงรายงาน)'
+                    : isDebtStale
+                      ? 'MOF (ข้อมูลสำรอง/ล้าสมัย)'
+                      : liveThaiPublicDebt?.source || 'กระทรวงการคลัง (MOF)'
+                }
+                observedAt={debtObsDate}
+                compact
+              />
+            </div>
+            <p className="text-xs text-slate-500">
+              ข้อมูลจากสำนักงานบริหารหนี้สาธารณะ กระทรวงการคลัง (สบน.)
+            </p>
+            {resolvedDebtToGdp !== null && (
+              <TrafficLightSubtitle
+                status={resolvedDebtToGdp <= statLimit ? 'positive' : 'danger'}
+                text={
+                  resolvedDebtToGdp <= statLimit
+                    ? `วินัยการคลังอยู่ในกรอบ (${resolvedDebtToGdp.toFixed(2)}% ≤ เพดาน ${statLimit.toFixed(0)}%)`
+                    : `หนี้สาธารณะเกินเพดานกฎหมาย (${resolvedDebtToGdp.toFixed(2)}% > ${statLimit.toFixed(0)}%)`
+                }
+              />
+            )}
+          </div>
+
+          {(isDebtSnapshotFallback || isDebtStale) && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200/80 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-900 leading-relaxed"
+            >
+              {isDebtSnapshotFallback ? (
+                <>
+                  อ้างอิงจากรายงานล่าสุด ณ <span className="font-mono font-semibold">{debtObsDate || 'ล่าสุด'}</span>{' '}
+                  (ฟีดสด สบน./MOF ขัดข้องชั่วคราว)
+                </>
+              ) : (
+                <>
+                  ข้อมูลสำรอง/เกินรอบความสด ณ <span className="font-mono font-semibold">{debtObsDate || 'ล่าสุด'}</span>
+                  {liveThaiPublicDebt?.stale_reason ? ` — ${liveThaiPublicDebt.stale_reason}` : ' (เว็บ สบน./MOF ขัดข้องชั่วคราวหรือยังไม่ประกาศงวดใหม่)'}
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
+              <span className="text-[11px] text-slate-500 block">หนี้สาธารณะต่อ GDP</span>
+              <span
+                className={`font-mono text-xl font-extrabold mt-0.5 block ${
+                  resolvedDebtToGdp !== null && resolvedDebtToGdp <= statLimit
+                    ? 'text-emerald-700'
+                    : resolvedDebtToGdp !== null
+                      ? 'text-rose-700'
+                      : 'text-slate-700'
+                }`}
+              >
+                {resolvedDebtToGdp !== null ? `${resolvedDebtToGdp.toFixed(2)}%` : 'รอข้อมูล MOF'}
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1 block">เพดานกฎหมาย ≤ {statLimit.toFixed(0)}%</span>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-100">
+              <span className="text-[11px] text-slate-500 block">ยอดหนี้คงค้างรวม</span>
+              <span className="font-mono text-xl font-extrabold text-slate-900 mt-0.5 block">
+                {resolvedPublicDebtMb !== null ? `${(resolvedPublicDebtMb / 1e6).toFixed(2)} ลล.` : 'รอข้อมูล MOF'}
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1 block">หน่วย: ล้านล้านบาท</span>
+            </div>
+          </div>
+
+          {debtObsDate && (
+            <div className="flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-2 font-mono">
+              <span>งวดข้อมูล สบน. (MOF):</span>
+              <span className="font-semibold text-slate-700">{debtObsDate}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Thai Government Bond Yield Curve (ThaiBMA) */}
+        <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm space-y-4">
+          <div className="space-y-2 border-b border-slate-100 pb-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 basis-52 flex-1 min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 tracking-tight">
+                  📈 เส้นผลตอบแทนพันธบัตรรัฐบาลไทย (ThaiBMA)
+                </h3>
+                <ContextTooltip
+                  title="ผลตอบแทนพันธบัตรรัฐบาลไทย (2Y vs 10Y)"
+                  whatIsIt="ดอกเบี้ยพันธบัตรรัฐบาลไทยระยะสั้น 2 ปี เทียบกับระยะยาว 10 ปี"
+                  howToRead="หาก 10Y สูงกว่า 2Y (Spread เป็นบวก) = เส้นชันปกติ ไม่มีสัญญาณถดถอย"
+                  impactOnMoney="ใช้เทียบกับดอกเบี้ยเงินฝากและกองทุนตราสารหนี้ไทย"
+                />
+              </div>
+              <SourceProvenanceBadge
+                origin="provider"
+                sourceName={
+                  isThaiYieldFallback
+                    ? 'ThaiBMA (อ้างอิงรายงาน)'
+                    : isThaiYieldStale
+                      ? 'ThaiBMA (ข้อมูลสำรอง)'
+                      : 'สมาคมตลาดตราสารหนี้ไทย (ThaiBMA)'
+                }
+                observedAt={yieldCurveObsDate}
+                compact
+              />
+            </div>
+            <p className="text-xs text-slate-500">
+              อัตราผลตอบแทนอ้างอิงจากสมาคมตลาดตราสารหนี้ไทย (ThaiBMA)
+            </p>
+            {resolvedSpread !== null && (
+              <TrafficLightSubtitle
+                status={resolvedSpread > 0 ? 'positive' : 'danger'}
+                text={
+                  resolvedSpread > 0
+                    ? `เส้นพันธบัตรไทยชันปกติ (${formatSpreadDual(resolvedSpread)}): ไม่เกิดสัญญาณกลับหัว`
+                    : `เส้นพันธบัตรไทยกลับหัว (${formatSpreadDual(resolvedSpread)}): สะท้อนตลาดกังวลเศรษฐกิจชะลอ`
+                }
+              />
+            )}
+          </div>
+
+          {(isThaiYieldFallback || isThaiYieldStale) && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200/80 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-900 leading-relaxed"
+            >
+              {isThaiYieldFallback ? (
+                <>
+                  อ้างอิงจากรายงานล่าสุด ณ <span className="font-mono font-semibold">{yieldCurveObsDate || 'ล่าสุด'}</span>{' '}
+                  (ฟีดสด ThaiBMA ขัดข้องชั่วคราว)
+                </>
+              ) : (
+                <>
+                  ข้อมูลสำรอง/เกินรอบความสด ณ{' '}
+                  <span className="font-mono font-semibold">{yieldCurveObsDate || 'ล่าสุด'}</span>
+                  {liveThaiYieldCurve?.stale_reason ? ` — ${liveThaiYieldCurve.stale_reason}` : ''}
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div className="rounded-xl bg-slate-50 p-3 border border-slate-100 min-w-0">
+              <span className="text-[11px] text-slate-500 block">พันธบัตร 2 ปี</span>
+              <span className="font-mono text-lg font-extrabold text-slate-900 mt-0.5 block">
+                {resolvedY2 !== null ? `${resolvedY2.toFixed(2)}%` : '—'}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-3 border border-slate-100 min-w-0">
+              <span className="text-[11px] text-slate-500 block">พันธบัตร 10 ปี</span>
+              <span className="font-mono text-lg font-extrabold text-slate-900 mt-0.5 block">
+                {resolvedY10 !== null ? `${resolvedY10.toFixed(2)}%` : '—'}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-3 border border-slate-100 min-w-0">
+              <span className="text-[11px] text-slate-500 block">ส่วนต่าง 10Y–2Y</span>
+              <span
+                className={`font-mono text-sm font-extrabold mt-0.5 block break-words ${
+                  resolvedSpread !== null && resolvedSpread > 0
+                    ? 'text-emerald-700'
+                    : resolvedSpread !== null && resolvedSpread < 0
+                      ? 'text-rose-700'
+                      : 'text-slate-700'
+                }`}
+              >
+                {formatSpreadDual(resolvedSpread)}
+              </span>
+            </div>
+          </div>
+
+          {yieldCurveObsDate && (
+            <div className="flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-2 font-mono">
+              <span>ข้อมูล ณ (ThaiBMA):</span>
+              <span className="font-semibold text-slate-700">{yieldCurveObsDate}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Official Release Updater Modal */}
+      <ThaiHardDataUpdateModal
+        isOpen={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        records={thaiHardData?.records ?? []}
+        initialSeriesId={selectedSeriesId}
+        onSaved={(snap) => onHardDataUpdated?.(snap)}
+      />
     </div>
   )
 }

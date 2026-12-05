@@ -8,6 +8,7 @@ Coordinates:
 """
 from datetime import datetime
 import logging
+import threading
 from typing import Any, Dict, List, Optional
 
 from core.promise_check.scoring import (
@@ -107,6 +108,18 @@ class PromiseApplicationService:
             from_cache=True,
         )
 
+    _ticker_locks_guard = threading.Lock()
+    _ticker_locks: Dict[str, threading.Lock] = {}
+
+    @classmethod
+    def _get_ticker_lock(cls, ticker: str) -> threading.Lock:
+        with cls._ticker_locks_guard:
+            lock = cls._ticker_locks.get(ticker)
+            if lock is None:
+                lock = threading.Lock()
+                cls._ticker_locks[ticker] = lock
+            return lock
+
     def sync_ledger(
         self,
         ticker: str,
@@ -115,6 +128,15 @@ class PromiseApplicationService:
     ) -> PromiseSyncResponseDTO:
         """Fetch transcripts, extract new commitments sequentially, resolve past promises, and persist ledger."""
         clean_ticker = ticker.strip().upper()
+        with self._get_ticker_lock(clean_ticker):
+            return self._sync_ledger_locked(clean_ticker, force_refresh=force_refresh, limit_calls=limit_calls)
+
+    def _sync_ledger_locked(
+        self,
+        clean_ticker: str,
+        force_refresh: bool = False,
+        limit_calls: int = 8,
+    ) -> PromiseSyncResponseDTO:
         
         # 1. Load existing ledger or initialize fresh one
         existing_raw = self._get_vault().load_ledger(clean_ticker) if not force_refresh else None
@@ -285,6 +307,9 @@ class PromiseApplicationService:
                             "แต่ไม่มีการเอ่ยถึงหรือแถลงเป้าหมายใหม่"
                         )
                         resolved_promises_count += 1
+
+            # Checkpoint ledger incrementally after each quarter so prior LLM results survive mid-loop errors
+            self._get_vault().save_ledger(clean_ticker, ledger)
 
         # 4. Atomic write of updated ledger
         self._get_vault().save_ledger(clean_ticker, ledger)

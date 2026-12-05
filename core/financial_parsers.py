@@ -34,21 +34,27 @@ _GENERIC_NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?|\.\d+")
 _NIL_STRINGS = frozenset({"", "-", "--", "n/a", "na", "null", "none", "nan"})
 
 
-def extract_valuation_metric(val: Any) -> Optional[float]:
-    """Deterministically extracts a valuation multiple or financial metric from text or numbers.
+def extract_valuation_decimal(val: Any) -> Optional[Decimal]:
+    """Deterministically extracts a valuation multiple or financial metric as Decimal.
 
     Rules:
-    - Passes existing numeric values (int/float) directly.
+    - Passes existing numeric values (Decimal/int/float) safely to finite Decimal.
     - Strips commas, whitespace, and indicator arrows (▲, ▼).
     - Ignores null-like placeholders ('-', 'N/A', 'null').
     - Anchors to valuation units (x, %, bps, บาท, THB, USD) and labels (PE, PBV, Target).
-    - Filters out calendar years (e.g. 'FY2026 Target PE is 15.5x' -> 15.5, not 2026).
+    - Filters out calendar years (e.g. 'FY2026 Target PE is 15.5x' -> Decimal('15.5'), not 2026).
     - Falls back to raw number extraction if the only token is numeric.
     """
-    if val is None:
+    if val is None or isinstance(val, bool):
         return None
+    if isinstance(val, Decimal):
+        return val if val.is_finite() else None
     if isinstance(val, (int, float)):
-        return float(val)
+        try:
+            d = Decimal(str(val))
+            return d if d.is_finite() else None
+        except (InvalidOperation, ValueError):
+            return None
 
     s = str(val).strip()
     if not s or s.lower() in _NIL_STRINGS:
@@ -58,45 +64,55 @@ def extract_valuation_metric(val: Any) -> Optional[float]:
     is_down_indicated = "▼" in s
     clean = s.replace(",", "").replace("▲", "").replace("▼", "").strip()
 
+    def _to_dec(token: str) -> Optional[Decimal]:
+        try:
+            num = Decimal(token)
+            if not num.is_finite():
+                return None
+            if is_down_indicated and num > Decimal("0") and "-" not in token:
+                return -abs(num)
+            return num
+        except (InvalidOperation, ValueError):
+            return None
+
     # 1. Check unit-anchored pattern (e.g., '15.5x', '2.50%', '32.47 THB')
     unit_match = _UNIT_ANCHORED_RE.search(clean)
     if unit_match:
-        try:
-            num = float(unit_match.group(1))
-            return -abs(num) if is_down_indicated and num > 0 and "-" not in unit_match.group(1) else num
-        except ValueError:
-            pass
+        res = _to_dec(unit_match.group(1))
+        if res is not None:
+            return res
 
     # 2. Check label-anchored pattern (e.g., 'Target: 45.0', 'PE 15.5')
     label_match = _LABEL_ANCHORED_RE.search(clean)
     if label_match:
-        try:
-            num = float(label_match.group(1))
-            return -abs(num) if is_down_indicated and num > 0 and "-" not in label_match.group(1) else num
-        except ValueError:
-            pass
+        res = _to_dec(label_match.group(1))
+        if res is not None:
+            return res
 
     # 3. Strip calendar years (FY2026, 2024, 2567) to prevent year collision
     text_without_years = _YEAR_TOKEN_RE.sub(" ", clean).strip()
     if text_without_years:
         num_match = _GENERIC_NUMBER_RE.search(text_without_years)
         if num_match:
-            try:
-                num = float(num_match.group(0))
-                return -abs(num) if is_down_indicated and num > 0 and "-" not in num_match.group(0) else num
-            except ValueError:
-                pass
+            res = _to_dec(num_match.group(0))
+            if res is not None:
+                return res
 
     # 4. Fallback to searching original string if it was a standalone year or plain number
     fallback_match = _GENERIC_NUMBER_RE.search(clean)
     if fallback_match:
-        try:
-            num = float(fallback_match.group(0))
-            return -abs(num) if is_down_indicated and num > 0 and "-" not in fallback_match.group(0) else num
-        except ValueError:
-            return None
+        return _to_dec(fallback_match.group(0))
 
     return None
+
+
+def extract_valuation_metric(val: Any) -> Optional[float]:
+    """Deterministically extracts a valuation multiple or financial metric as float.
+
+    Delegates to ``extract_valuation_decimal`` to guarantee identical deterministic parsing.
+    """
+    dec = extract_valuation_decimal(val)
+    return float(dec) if dec is not None else None
 
 
 def extract_financial_decimal(val: Any) -> Optional[Decimal]:
@@ -108,7 +124,7 @@ def extract_financial_decimal(val: Any) -> Optional[Decimal]:
     - Handles indicators '▲', '▼'
     - Ensures result is finite
     """
-    if val is None:
+    if val is None or isinstance(val, bool):
         return None
     if isinstance(val, Decimal):
         return val if val.is_finite() else None

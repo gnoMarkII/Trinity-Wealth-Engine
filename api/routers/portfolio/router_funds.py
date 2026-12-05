@@ -31,7 +31,7 @@ router = APIRouter(tags=["Portfolio Funds"])
     summary="Get single fund top holdings, sector breakdown, and asset allocation",
     dependencies=[Depends(require_session)],
 )
-async def get_fund_constituents_endpoint(
+def get_fund_constituents_endpoint(
     symbol: str,
     look_through_service: FundLookThroughService = Depends(get_fund_look_through_service),
 ) -> FundConstituentsDTO:
@@ -52,7 +52,7 @@ async def get_fund_constituents_endpoint(
     summary="Get portfolio-wide look-through overlap and true economic exposure",
     dependencies=[Depends(require_session)],
 )
-async def get_portfolio_look_through_endpoint(
+def get_portfolio_look_through_endpoint(
     portfolio_id: str,
     look_through_service: FundLookThroughService = Depends(get_fund_look_through_service),
 ) -> PortfolioLookThroughReportDTO:

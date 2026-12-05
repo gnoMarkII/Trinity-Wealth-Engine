@@ -12,7 +12,6 @@ from typing import Any, Dict, List, Optional
 from core.investor_essence.bucket_policy import BucketPolicy, InflowRoutingMode
 from core.investor_essence.models import (
     GoalAdjustmentLevers,
-    GoalPriorityTier,
     GoalTensionLevel,
     GoalTensionReport,
 )
@@ -264,48 +263,52 @@ def calculate_required_return(
     if pv_dec <= ZERO_MONEY and pmt_dec <= ZERO_MONEY:
         return None
 
-    # Case A: Lump-sum only (pmt == 0)
+    # Case A: Lump-sum only (pmt == 0) — pure Decimal logarithmic compounding
     if pmt_dec <= ZERO_MONEY:
         if pv_dec <= ZERO_MONEY:
             return None
-        ratio = float(fv_dec / pv_dec)
-        cagr_float = (ratio ** (12.0 / months) - 1.0) * 100.0
-        return Decimal(str(round(cagr_float, 2))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        ratio = fv_dec / pv_dec
+        exponent = Decimal("12") / Decimal(months)
+        cagr_dec = ((ratio.ln() * exponent).exp() - Decimal("1")) * Decimal("100")
+        return cagr_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-    # Case B: Future value of annuity with initial lump sum
-    pv_f = float(pv_dec)
-    fv_f = float(fv_dec)
-    pmt_f = float(pmt_dec)
+    # Case B: Future value of annuity with initial lump sum — pure Decimal bisection
+    months_dec = Decimal(months)
+    one = Decimal("1")
+    eps = Decimal("1e-12")
+    inf_cap = Decimal("Infinity")
 
-    def calc_fv(r_m: float) -> float:
-        if abs(r_m) < 1e-12:
-            return pv_f + pmt_f * months
+    def calc_fv(r_m: Decimal) -> Decimal:
+        if abs(r_m) < eps:
+            return pv_dec + pmt_dec * months_dec
         try:
-            if r_m > 0 and months * math.log1p(r_m) > 700:
-                return float("inf")
-            comp = (1.0 + r_m) ** months
-            return pv_f * comp + pmt_f * ((comp - 1.0) / r_m)
-        except OverflowError:
-            return float("inf")
+            growth_log = months_dec * (one + r_m).ln()
+            if growth_log > Decimal("700"):
+                return inf_cap
+            comp = (one + r_m) ** months
+            return pv_dec * comp + pmt_dec * ((comp - one) / r_m)
+        except Exception:
+            return inf_cap
 
-    low = 0.0
-    high = 0.5
-    while calc_fv(high) < fv_f and high < 5.0:
-        high *= 2.0
+    low = Decimal("0")
+    high = Decimal("0.5")
+    while calc_fv(high) < fv_dec and high < Decimal("5"):
+        high *= Decimal("2")
 
-    for _ in range(36):
-        mid = (low + high) / 2.0
-        if calc_fv(mid) < fv_f:
+    two = Decimal("2")
+    for _ in range(44):
+        mid = (low + high) / two
+        if calc_fv(mid) < fv_dec:
             low = mid
         else:
             high = mid
 
-    r_monthly = (low + high) / 2.0
+    r_monthly = (low + high) / two
     try:
-        annual_cagr = ((1.0 + r_monthly) ** 12.0 - 1.0) * 100.0
-    except OverflowError:
-        annual_cagr = 9999.0
-    return Decimal(str(round(annual_cagr, 2))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        annual_cagr = ((one + r_monthly) ** 12 - one) * Decimal("100")
+    except Exception:
+        annual_cagr = Decimal("9999.00")
+    return annual_cagr.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def calculate_goal_adjustment_levers(
@@ -316,7 +319,7 @@ def calculate_goal_adjustment_levers(
     expected_annual_return: Any = Decimal("7.00"),
     required_cagr: Optional[Decimal] = None,
 ) -> GoalAdjustmentLevers:
-    """Computes the 4 actionable adjustment levers to resolve funding tension."""
+    """Computes the 4 actionable adjustment levers to resolve funding tension using Decimal."""
     pv_dec = to_money(pv)
     fv_dec = to_money(fv)
     pmt_dec = to_money(pmt)
@@ -332,54 +335,54 @@ def calculate_goal_adjustment_levers(
             required_risk_cagr_pct=required_cagr,
         )
 
-    r_annual_float = float(exp_ret_dec) / 100.0
-    if r_annual_float <= 0.0:
-        r_m = 0.0
+    one = Decimal("1")
+    months_dec = Decimal(months)
+    r_annual = exp_ret_dec / Decimal("100")
+    if r_annual <= ZERO_MONEY:
+        r_m = ZERO_MONEY
     else:
-        r_m = (1.0 + r_annual_float) ** (1.0 / 12.0) - 1.0
+        r_m = ((one + r_annual).ln() / Decimal("12")).exp() - one
 
-    pv_f = float(pv_dec)
-    fv_f = float(fv_dec)
-    pmt_f = float(pmt_dec)
+    tiny = Decimal("1e-9")
 
     # 1. Lever 1: Save More Monthly (PMT needed)
-    if r_m > 1e-9:
-        comp_n = (1.0 + r_m) ** months
-        denom = (comp_n - 1.0) / r_m
-        if denom > 0:
-            pmt_needed_f = (fv_f - pv_f * comp_n) / denom
+    if r_m > tiny:
+        comp_n = (one + r_m) ** months
+        denom = (comp_n - one) / r_m
+        if denom > ZERO_MONEY:
+            pmt_needed_dec = (fv_dec - pv_dec * comp_n) / denom
         else:
-            pmt_needed_f = (fv_f - pv_f) / months
+            pmt_needed_dec = (fv_dec - pv_dec) / months_dec
     else:
-        pmt_needed_f = (fv_f - pv_f) / months
+        pmt_needed_dec = (fv_dec - pv_dec) / months_dec
 
-    pmt_needed = max(ZERO_MONEY, to_money(pmt_needed_f))
+    pmt_needed = max(ZERO_MONEY, to_money(pmt_needed_dec))
     save_more = max(ZERO_MONEY, pmt_needed - pmt_dec)
 
     # 2. Lever 2: Extend Timeline (Months needed at current PMT and expected return)
-    if r_m > 1e-9 and (pv_f * r_m + pmt_f) > 0 and (fv_f * r_m + pmt_f) > 0:
-        ratio = (fv_f * r_m + pmt_f) / (pv_f * r_m + pmt_f)
-        if ratio > 1.0:
-            months_needed_f = math.log(ratio) / math.log(1.0 + r_m)
-            total_months_needed = int(math.ceil(months_needed_f))
+    if r_m > tiny and (pv_dec * r_m + pmt_dec) > ZERO_MONEY and (fv_dec * r_m + pmt_dec) > ZERO_MONEY:
+        ratio = (fv_dec * r_m + pmt_dec) / (pv_dec * r_m + pmt_dec)
+        if ratio > one:
+            months_needed_dec = ratio.ln() / (one + r_m).ln()
+            total_months_needed = int(months_needed_dec.to_integral_value(rounding="ROUND_CEILING"))
         else:
             total_months_needed = months
     else:
-        if pmt_f > 0:
-            gap_f = max(0.0, fv_f - pv_f)
-            total_months_needed = int(math.ceil(gap_f / pmt_f))
+        if pmt_dec > ZERO_MONEY:
+            gap_dec = max(ZERO_MONEY, fv_dec - pv_dec)
+            total_months_needed = int((gap_dec / pmt_dec).to_integral_value(rounding="ROUND_CEILING"))
         else:
             total_months_needed = months
 
     extend_months = max(0, total_months_needed - months)
 
     # 3. Lever 3: Downsized Target (FV achievable at current PMT and expected return)
-    if r_m > 1e-9:
-        comp_n = (1.0 + r_m) ** months
-        achievable_f = pv_f * comp_n + pmt_f * ((comp_n - 1.0) / r_m)
+    if r_m > tiny:
+        comp_n = (one + r_m) ** months
+        achievable_dec = pv_dec * comp_n + pmt_dec * ((comp_n - one) / r_m)
     else:
-        achievable_f = pv_f + pmt_f * months
-    achievable_fv = max(pv_dec, to_money(achievable_f))
+        achievable_dec = pv_dec + pmt_dec * months_dec
+    achievable_fv = max(pv_dec, to_money(achievable_dec))
 
     return GoalAdjustmentLevers(
         save_more_monthly_thb=save_more,

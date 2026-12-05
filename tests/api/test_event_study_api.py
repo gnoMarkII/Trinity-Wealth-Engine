@@ -123,4 +123,4 @@ def test_execute_event_study_invalid_ticker():
     client = TestClient(app)
     payload = {"preset_id": "earnings"}
     response = client.post("/api/equity/INVALID..TICKER/event-study", json=payload)
-    assert response.status_code == 400
+    assert response.status_code == 422

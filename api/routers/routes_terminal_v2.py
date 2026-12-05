@@ -7,6 +7,8 @@ Completely decoupled from legacy V1 routes.
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from api.auth import require_session
+
 from api.schemas.terminal_v2_schemas import (
     FinraShortVolumeResponse,
     LivePerpsQuoteResponse,
@@ -75,7 +77,7 @@ from api.schemas.terminal_v2_schemas import (
     map_sec_financials_to_schema,
     map_sec_insider_trades_to_schema,
 )
-from tools.market.terminal_v2.bootstrap import (
+from api.dependencies import (
     get_terminal_data_service,
     get_terminal_service,
 )
@@ -85,12 +87,17 @@ from tools.market.terminal_v2.domain.errors import (
     ProviderError,
     SymbolMarketMismatchError,
 )
+from tools.market.terminal_v2.domain.models import OptionsChainSnapshot
 from tools.market.terminal_v2.ports.driving_ports import (
     MarketTerminalServicePort,
     TerminalDataServicePort,
 )
 
-router = APIRouter(prefix="/api/v2/market", tags=["Terminal V2 Market Data"])
+router = APIRouter(
+    prefix="/api/v2/market",
+    tags=["Terminal V2 Market Data"],
+    dependencies=[Depends(require_session)],
+)
 
 
 # ============================================================================
