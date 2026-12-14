@@ -398,3 +398,28 @@ def test_guard_pre_tool_hook():
     assert code == 2
     assert "manifest" in err
 
+
+@pytest.mark.asyncio
+async def test_harness_json_redaction_preserves_numeric_tokens_sync_and_async():
+    import json
+    from decimal import Decimal
+
+    raw = '{"projected_gross_profit":1123456789120.76,"email":"user@example.com"}'
+
+    @tool
+    def sync_financials(ticker: str) -> str:
+        """Return deterministic financial JSON."""
+        return raw
+
+    @tool
+    async def async_financials(ticker: str) -> str:
+        """Return deterministic financial JSON asynchronously."""
+        return raw
+
+    sync_tool, async_tool = wrap_tools_with_harness([sync_financials, async_financials])
+    results = [sync_tool.invoke({"ticker": "NVDA"}), await async_tool.ainvoke({"ticker": "NVDA"})]
+    for result in results:
+        payload = json.loads(result, parse_float=Decimal)
+        assert payload["projected_gross_profit"] == Decimal("1123456789120.76")
+        assert payload["email"] == "[REDACTED_EMAIL]"
+

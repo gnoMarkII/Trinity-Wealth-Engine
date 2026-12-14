@@ -210,3 +210,50 @@ def test_generate_manager_summary_uses_manager_model(monkeypatch):
 
     assert summary == "# สรุปจากผู้จัดการ"
     model.invoke.assert_called_once()
+
+
+def test_quant_reply_prefers_current_tool_payload_over_llm_rewrite():
+    from langchain_core.messages import ToolMessage
+    from agents.research_swarm_flow import extract_worker_reply
+
+    old_tool = ToolMessage(content='{"ticker":"OLD"}', name="compute_equity_quant_signals", tool_call_id="old")
+    quant_tool = ToolMessage(content='{"ticker":"NVDA","evaluated_at":"2026-12-05T10:00:00Z"}', name="compute_equity_quant_signals", tool_call_id="new")
+    messages = [old_tool, HumanMessage(content="Analyze NVDA", name="manager"), quant_tool, AIMessage(content='{"ticker":"NVDA"}')]
+    assert extract_worker_reply(messages, preferred_tool_name="compute_equity_quant_signals") == quant_tool.content
+    assert extract_worker_reply(messages) == messages[-1].content
+    assert extract_worker_reply(messages[:2] + [messages[-1]], preferred_tool_name="compute_equity_quant_signals") == messages[-1].content
+
+@pytest.mark.parametrize("description", ["Valuation", "VALUATION", "valuation", "Fundamentals", "Earnings", "Sentiment"])
+def test_equity_analysis_prompt_does_not_dispatch_financial_descriptions_as_stocks(description):
+    instruction = f"วิเคราะห์หุ้น NVDA (US) และดึงข่าวล่าสุดพร้อมประเมิน {description}"
+    decision = classify_research_tasks(instruction)
+    assert len(decision.tasks) == 1
+    assert decision.tasks[0].target == "equity_intel"
+    assert decision.tasks[0].instruction == instruction
+    assert decision.tasks[0].save_to_vault is True
+
+
+def test_lowercase_tickers_still_work_with_long_analysis_descriptions():
+    from agents.research_swarm_flow import _extract_ticker_candidates
+
+    assert _extract_ticker_candidates("วิเคราะห์หุ้น nvda (US) quantitative methodology valuation") == ["NVDA"]
+    assert _extract_ticker_candidates("วิเคราะห์หุ้น aapl และ nvda พร้อมประเมิน Valuation") == ["AAPL", "NVDA"]
+    assert _extract_ticker_candidates("วิเคราะห์หุ้น Microsoft พร้อมประเมิน Valuation") == ["MSFT"]
+
+
+def test_thai_alphanumeric_and_reit_tickers_extracted_without_period_false_positives():
+    from agents.research_swarm_flow import _extract_ticker_candidates
+
+    assert _extract_ticker_candidates("วิเคราะห์หุ้น COM7 และ ADVANC") == ["COM7", "ADVANC.BK"]
+    assert _extract_ticker_candidates("วิเคราะห์หุ้น COM7.BK") == ["COM7.BK"]
+    assert _extract_ticker_candidates("วิเคราะห์หุ้น BE8, PR9, 3BBIF, CPNREIT, LHHOTEL") == [
+        "BE8", "PR9", "3BBIF", "CPNREIT", "LHHOTEL",
+    ]
+    assert _extract_ticker_candidates("วิเคราะห์หุ้น com7 และ cpnreit.bk") == ["COM7", "CPNREIT.BK"]
+    assert _extract_ticker_candidates("สรุปงบ Q1 FY2026 และผลตอบแทน 10Y Treasury 5G B2B") == []
+
+    decision = classify_research_tasks("วิเคราะห์หุ้น COM7 และ ADVANC")
+    assert len(decision.tasks) == 2
+    assert all(t.target == "equity_intel" for t in decision.tasks)
+    assert "COM7" in decision.tasks[0].instruction
+    assert "ADVANC.BK" in decision.tasks[1].instruction

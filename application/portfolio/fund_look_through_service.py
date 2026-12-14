@@ -6,6 +6,7 @@ and deterministic portfolio-wide overlap & concentration calculations.
 """
 from __future__ import annotations
 
+import dataclasses
 from decimal import Decimal
 import logging
 from typing import Any, Dict, List, Optional
@@ -44,23 +45,106 @@ class FundLookThroughService:
         self._portfolio_reader = portfolio_reader
         self._fund_port = fund_port
 
-    def get_fund_constituents(self, symbol: str) -> Optional[Any]:
+    @staticmethod
+    def _build_pvd_proxy_map(state: Any) -> Dict[str, str]:
+        """Extract normalized {FUND_CODE: PROXY_SYMBOL} overrides from PortfolioState.pvd_plan_config."""
+        cfg = getattr(state, "pvd_plan_config", None)
+        funds = getattr(cfg, "funds", None)
+        if not isinstance(funds, (list, tuple)):
+            return {}
+        out: Dict[str, str] = {}
+        for item in funds:
+            raw_code = getattr(item, "fund_code", None)
+            raw_proxy = getattr(item, "proxy_symbol", None)
+            if isinstance(raw_code, str) and isinstance(raw_proxy, str):
+                clean_code = raw_code.strip().upper()
+                clean_proxy = raw_proxy.strip().upper()
+                if clean_code and clean_proxy:
+                    out[clean_code] = clean_proxy
+        return out
+
+    @staticmethod
+    def _with_requested_symbol(data: Any, requested_symbol: str) -> Any:
+        """Return a shallow copy of constituent payload stamped with the requested symbol."""
+        if hasattr(data, "model_copy"):
+            return data.model_copy(update={"symbol": requested_symbol})
+        if dataclasses.is_dataclass(data):
+            return dataclasses.replace(data, symbol=requested_symbol)
+        return data
+
+    def _resolve_proxy_override(self, symbol: str, portfolio_id: Optional[str] = None) -> Optional[str]:
+        """Resolve a PVD fund's user-configured proxy_symbol from pvd_plan_config (fail-open)."""
+        sym = str(symbol or "").strip().upper()
+        if not sym:
+            return None
+
+        if portfolio_id is not None:
+            try:
+                state = self._portfolio_reader.get_current_portfolio_state(portfolio_id=portfolio_id)
+            except Exception as e:
+                log.debug("Could not read portfolio state '%s' for proxy override: %s", portfolio_id, e)
+                return None
+            return self._build_pvd_proxy_map(state).get(sym)
+
+        portfolio_ids: List[str] = ["default"]
+        list_ids_fn = getattr(self._portfolio_reader, "list_portfolio_ids", None)
+        if callable(list_ids_fn):
+            try:
+                raw_ids = list_ids_fn()
+                if isinstance(raw_ids, (list, tuple)):
+                    clean_ids = [pid.strip() for pid in raw_ids if isinstance(pid, str) and pid.strip()]
+                    if clean_ids:
+                        portfolio_ids = clean_ids
+            except Exception as e:
+                log.debug("Could not enumerate portfolio IDs for proxy override: %s", e)
+
+        fallback_proxy: Optional[str] = None
+        for pid in portfolio_ids:
+            try:
+                state = self._portfolio_reader.get_current_portfolio_state(portfolio_id=pid)
+            except Exception as e:
+                log.debug("Could not read portfolio state '%s' during proxy lookup: %s", pid, e)
+                continue
+            proxy = self._build_pvd_proxy_map(state).get(sym)
+            if not proxy:
+                continue
+            holdings = getattr(state, "holdings", None)
+            if isinstance(holdings, (list, tuple)):
+                is_held = any(
+                    isinstance(getattr(h, "symbol", None), str)
+                    and getattr(h, "symbol").strip().upper() == sym
+                    for h in holdings
+                )
+                if is_held:
+                    return proxy
+            if fallback_proxy is None:
+                fallback_proxy = proxy
+        return fallback_proxy
+
+    def get_fund_constituents(self, symbol: str, portfolio_id: Optional[str] = None) -> Optional[Any]:
         """Fetch constituent holdings, sector breakdown, and asset allocation for a single fund."""
         try:
-            return self._fund_port.fetch_constituents(symbol)
+            proxy_override = self._resolve_proxy_override(symbol, portfolio_id=portfolio_id)
+            fetch_sym = proxy_override or symbol
+            data = self._fund_port.fetch_constituents(fetch_sym)
+            if data and proxy_override:
+                return self._with_requested_symbol(data, symbol)
+            return data
         except Exception as e:
             log.warning("Error fetching constituents for fund %s: %s", symbol, e)
             return None
 
-    def get_fund_constituents_dto(self, symbol: str) -> Optional[FundConstituentsDTO]:
+    def get_fund_constituents_dto(
+        self, symbol: str, portfolio_id: Optional[str] = None
+    ) -> Optional[FundConstituentsDTO]:
         """Fetch single fund constituents and convert to DTO."""
-        data = self.get_fund_constituents(symbol)
+        data = self.get_fund_constituents(symbol, portfolio_id=portfolio_id)
         if not data:
             return None
 
         return FundConstituentsDTO(
             fund_id=data.fund_id,
-            symbol=data.symbol,
+            symbol=symbol,
             as_of_date=data.as_of_date,
             master_fund_name=data.master_fund_name,
             master_fund_ticker=data.master_fund_ticker,
@@ -102,7 +186,8 @@ class FundLookThroughService:
         total_nav_thb = Decimal(str(total_nav_val)) if total_nav_val is not None else None
 
         # Identify all mutual funds / PVD holdings
-        fund_constituents_map: Dict[str, FundConstituentsData] = {}
+        proxy_overrides = self._build_pvd_proxy_map(state)
+        fund_constituents_map: Dict[str, FundConstituentsDomain] = {}
         for h in holdings:
             sym = str(getattr(h, "symbol", "")).strip().upper()
             asset_type = str(getattr(h, "asset_type", "")).strip().upper()
@@ -110,11 +195,12 @@ class FundLookThroughService:
 
             if is_fund and sym not in fund_constituents_map:
                 try:
-                    c_data = self._fund_port.fetch_constituents(sym)
+                    fetch_sym = proxy_overrides.get(sym, sym)
+                    c_data = self._fund_port.fetch_constituents(fetch_sym)
                     if c_data:
                         fund_constituents_map[sym] = FundConstituentsDomain(
                             fund_id=c_data.fund_id,
-                            symbol=c_data.symbol,
+                            symbol=sym,
                             as_of_date=c_data.as_of_date,
                             master_fund_name=c_data.master_fund_name,
                             master_fund_ticker=c_data.master_fund_ticker,

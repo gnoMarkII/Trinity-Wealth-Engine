@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from html import escape as _html_escape
 from html.parser import HTMLParser
+import json
 import re
 from typing import Any
 
@@ -87,7 +88,10 @@ def redact_secrets(raw_text: str) -> tuple[str, bool]:
     return redacted, found
 
 
-def redact_for_egress(text: str) -> tuple[str, bool]:
+_JSON_STRING_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+
+
+def redact_for_egress(text: str, *, _depth: int = 0) -> tuple[str, bool]:
     """Redact credentials, API keys, and PII before text leaves the system to external LLMs."""
     if text is None:
         return "", False
@@ -95,6 +99,31 @@ def redact_for_egress(text: str) -> tuple[str, bool]:
         text = str(text)
     if not text:
         return "", False
+    # Financial JSON numbers can resemble identifiers. Redact JSON string literals
+    # in place so numeric tokens and formatting remain byte-for-byte exact, while
+    # still redacting both dict keys and string values (including escaped strings).
+    if _depth < 20 and text.lstrip().startswith(("{", "[")):
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            any_changed = False
+
+            def _redact_token(match: re.Match[str]) -> str:
+                nonlocal any_changed
+                raw_token = match.group(0)
+                raw_str = json.loads(raw_token)
+                cleaned_str, changed = redact_for_egress(raw_str, _depth=_depth + 1)
+                if not changed:
+                    return raw_token
+                any_changed = True
+                return json.dumps(cleaned_str, ensure_ascii=False)
+
+            redacted_json = _JSON_STRING_TOKEN_RE.sub(_redact_token, text)
+            if not any_changed:
+                return text, False
+            return redacted_json, True
     redacted, had_secret = redact_secrets(text)
     redacted, had_pii = anonymize_pii(redacted)
     return redacted, (had_secret or had_pii)
@@ -103,13 +132,18 @@ def redact_for_egress(text: str) -> tuple[str, bool]:
 def redact_structured_for_egress(value: Any, *, _depth: int = 0) -> Any:
     """Recursively redact PII and secrets inside nested str/dict/list/tuple structures."""
     if _depth > 20:
+        if isinstance(value, str):
+            cleaned, _ = redact_for_egress(value, _depth=20)
+            return cleaned
         return value
     if isinstance(value, str):
-        cleaned, _ = redact_for_egress(value)
+        cleaned, _ = redact_for_egress(value, _depth=_depth + 1)
         return cleaned
     if isinstance(value, dict):
         return {
-            k: redact_structured_for_egress(v, _depth=_depth + 1)
+            (redact_for_egress(k, _depth=_depth + 1)[0] if isinstance(k, str) else k): redact_structured_for_egress(
+                v, _depth=_depth + 1
+            )
             for k, v in value.items()
         }
     if isinstance(value, list):

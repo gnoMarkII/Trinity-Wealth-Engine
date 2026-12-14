@@ -12,6 +12,7 @@ from core.investor_essence.models import (
 )
 from core.investor_essence.investment_axis import (
     build_confirmed_axis,
+    ensure_gold_allocation_row,
     validate_axis_completeness,
 )
 
@@ -320,4 +321,125 @@ def test_create_axis_draft_passes_portfolio_goals():
     assert len(axis_gen.call_history) == 1
     call = axis_gen.call_history[0]
     assert call["goals"] == goals_data
+    gold_rows = [
+        r for r in view.allocation_rows
+        if "ทอง" in r.get("category_name", "") or "GOLD" in r.get("category_name", "").upper()
+    ]
+    assert len(gold_rows) == 1
+    assert gold_rows[0]["allocation_id"] == "cat_gold"
+    assert gold_rows[0]["target_percent"] == "0.00"
+
+
+def test_ensure_gold_allocation_row_behavior_and_bucket_matrix_compatibility():
+    base_rows = [
+        AllocationPlanRow("cat_gold", "หุ้นโลก", Decimal("70.00"), "Growth"),
+        AllocationPlanRow("cat_bond", "ตราสารหนี้", Decimal("30.00"), "Safety"),
+    ]
+    with_gold = ensure_gold_allocation_row(base_rows)
+    assert len(with_gold) == 3
+    assert with_gold[-1].allocation_id == "cat_gold_2"
+    assert with_gold[-1].category_name == "ทองคำ (Gold)"
+    assert with_gold[-1].target_percent == Decimal("0.00")
+    assert sum((r.target_percent for r in with_gold), Decimal("0.00")) == Decimal("100.00")
+
+    # Does not duplicate when Gold row is already present
+    already_has_gold = [
+        AllocationPlanRow("cat_1", "หุ้นโลก", Decimal("90.00"), "Growth"),
+        AllocationPlanRow("cat_2", "Gold Bullion", Decimal("10.00"), "Inflation hedge"),
+    ]
+    assert ensure_gold_allocation_row(already_has_gold) == already_has_gold
+
+    # Matrix reconciliation & bucket validation accept 0.00% Gold row cleanly
+    from core.investor_essence.bucket_validation import reconcile_allocation_matrix, validate_bucket_plan_completeness
+    from core.investor_essence.models import BucketPlanDraft, PurposeBucketDraft
+
+    buckets = [
+        PurposeBucketDraft(
+            bucket_id="b_core",
+            name="Core Portfolio",
+            role="Global equities growth",
+            color="#2563eb",
+            target_percent=Decimal("70.00"),
+            eligible_assets=["ETF"],
+        ),
+        PurposeBucketDraft(
+            bucket_id="b_safety",
+            name="Safety Buffer",
+            role="Bond liquidity buffer",
+            color="#10b981",
+            target_percent=Decimal("30.00"),
+            eligible_assets=["Bonds"],
+        ),
+    ]
+    axis_row_dicts = [
+        {
+            "allocation_id": r.allocation_id,
+            "category_name": r.category_name,
+            "target_percent": str(r.target_percent),
+            "role_description": r.role_description,
+        }
+        for r in with_gold
+    ]
+    cells = reconcile_allocation_matrix(axis_rows=axis_row_dicts, purpose_buckets=buckets)
+    plan = BucketPlanDraft(
+        draft_id="bp_1",
+        portfolio_id="port_main",
+        essence_ref=ArtifactRef("ess-doc", "es1", "1", "h0", "h0"),
+        axis_ref=ArtifactRef("axis-doc", "ax1", "1", "h1", "h1"),
+        context_ref="ctx_1",
+        portfolio_checkpoint={},
+        purpose_buckets=buckets,
+        allocation_basis=AllocationBasis.ASSET_CLASS,
+        mapping_weights=cells,
+        constraints=[],
+        remapping=[],
+    )
+    assert validate_bucket_plan_completeness(
+        plan,
+        axis_allocation_targets={r.allocation_id: r.target_percent for r in with_gold},
+    ) == []
+
+
+def test_create_axis_draft_with_default_gold_can_confirm_when_context_ready():
+    from application.investor_essence.investment_axis_service import InvestmentAxisService
+    from application.investor_essence.testing.fakes import (
+        FakeAxisGenerator,
+        FakeClock,
+        FakeIdGenerator,
+        FakeInvestorRuntimeUowFactory,
+    )
+    from core.investor_essence.financial_context import update_readiness
+    from core.investor_essence.models import FinancialContextSnapshot
+
+    uow_factory = FakeInvestorRuntimeUowFactory()
+    with uow_factory.open() as uow:
+        uow.planning.set_confirmed_pointer("workspace", "investor_essence", "ref:v1:note1:hash1", None)
+        uow.planning.save_context_snapshot(
+            update_readiness(
+                FinancialContextSnapshot(
+                    snapshot_id="ctx_ready",
+                    portfolio_id="port_gold_zero",
+                    horizon_years=Decimal("10"),
+                    emergency_reserves_amount=Decimal("200000"),
+                    unknown_fields=[],
+                )
+            )
+        )
+        uow.commit()
+
+    service = InvestmentAxisService(
+        uow_factory=uow_factory,
+        axis_generator=FakeAxisGenerator(),
+        clock=FakeClock(),
+        id_gen=FakeIdGenerator(),
+    )
+    draft_view = service.create_axis_draft("port_gold_zero")
+    receipt = service.confirm_axis(
+        draft_id=draft_view.draft_id,
+        expected_draft_revision=draft_view.revision,
+    )
+    assert receipt.status == "committed"
+    confirmed = service.get_current_confirmed_axis("port_gold_zero")
+    assert confirmed is not None
+    assert any(r["category"] == "ทองคำ (Gold)" and r["target_percent"] == "0.00" for r in confirmed["allocation_rows"])
 

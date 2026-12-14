@@ -20,6 +20,8 @@ interface InvestmentAxisEditorProps {
   onRegenerateDraft?: () => Promise<any>
   loading: boolean
   statusText?: string | null
+  initialEditing?: boolean
+  onEditingChange?: (editing: boolean) => void
 }
 
 function parseRiskLimitValue(val: unknown, fallback: string): string {
@@ -67,11 +69,38 @@ export default function InvestmentAxisEditor({
   onRegenerateDraft,
   loading,
   statusText,
+  initialEditing = false,
+  onEditingChange,
 }: InvestmentAxisEditorProps) {
   const displayName = portfolioName || (portfolioId === 'default' ? 'พอร์ตลงทุนหลัก' : portfolioId)
   const isConfirmed = !!confirmedAxis
-  const [isEditing, setIsEditing] = useState(false)
+  const [isEditing, setIsEditing] = useState(Boolean(initialEditing))
   const isReadOnly = isConfirmed && !isEditing
+
+  useEffect(() => {
+    if (initialEditing) {
+      setIsEditing(true)
+    }
+  }, [initialEditing])
+
+  const hasPendingUnconfirmedDraft = useMemo(() => {
+    if (!isReadOnly || !axisDraft || !confirmedAxis) return false
+    if ((axisDraft.basic_policy || '').trim() !== (confirmedAxis.basic_policy || '').trim()) {
+      return true
+    }
+    const draftRows = axisDraft.allocation_rows || []
+    const confRows = confirmedAxis.allocation_rows || []
+    if (draftRows.length !== confRows.length) return true
+    return draftRows.some((dr, idx) => {
+      const cr = confRows[idx]
+      if (!cr) return true
+      const dName = (dr.category_name || dr.category || '').trim()
+      const cName = (cr.category_name || cr.category || '').trim()
+      const dPct = Number(dr.target_percent) || 0
+      const cPct = Number(cr.target_percent) || 0
+      return dName !== cName || Math.abs(dPct - cPct) > 0.01
+    })
+  }, [isReadOnly, axisDraft, confirmedAxis])
 
   const source = isReadOnly ? confirmedAxis : (axisDraft || confirmedAxis)
 
@@ -323,6 +352,7 @@ export default function InvestmentAxisEditor({
       const updated = await handleSaveDraft()
       await onConfirmAxis(proceedToBuckets, updated)
       setIsEditing(false)
+      onEditingChange?.(false)
     } catch {
       // Errors handled by parent hook
     }
@@ -363,7 +393,10 @@ export default function InvestmentAxisEditor({
             {isConfirmed && !isEditing ? (
               <button
                 type="button"
-                onClick={() => setIsEditing(true)}
+                onClick={() => {
+                  setIsEditing(true)
+                  onEditingChange?.(true)
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-white px-4 py-2 text-xs font-bold text-sky-700 shadow-sm hover:bg-sky-50 active:scale-98 transition-all"
               >
                 ✏️ แก้ไขแกนหลัก
@@ -373,6 +406,7 @@ export default function InvestmentAxisEditor({
                 type="button"
                 onClick={() => {
                   setIsEditing(false)
+                  onEditingChange?.(false)
                   if (confirmedAxis) {
                     setBasicPolicy(confirmedAxis.basic_policy || '')
                     setMddPercent(parseRiskLimitValue(confirmedAxis.risk_limits?.mdd_max_annual, '15'))
@@ -407,6 +441,25 @@ export default function InvestmentAxisEditor({
             )}
           </div>
         </div>
+
+        {/* Pending Unconfirmed Draft Callout Banner (shown only in Read-Only mode) */}
+        {hasPendingUnconfirmedDraft && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-900 shadow-sm">
+            <div className="font-semibold">
+              ✨ มีร่างแกนหลักฉบับใหม่ที่ยังไม่ได้ยืนยัน (ขณะนี้แสดงฉบับที่ใช้งานจริงอยู่)
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditing(true)
+                onEditingChange?.(true)
+              }}
+              className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 shadow-sm transition-colors"
+            >
+              ดูและยืนยันร่างใหม่
+            </button>
+          </div>
+        )}
 
         {/* Completeness Checklist Alert */}
         {(!isConfirmed || isEditing) && clientIssues.length > 0 && (

@@ -2449,11 +2449,10 @@ def get_fund_look_through_service():
     if _FUND_LOOK_THROUGH_SERVICE is None or _FUND_LOOK_THROUGH_CACHE_KEY != current_key:
         from application.portfolio.fund_look_through_service import FundLookThroughService
         from tools.portfolio.adapters.advisory_vault_adapter import PortfolioStateAdapter
-        from tools.portfolio.adapters.thai_fund.finnomena_adapter import FinnomenaFundAdapter
 
         _FUND_LOOK_THROUGH_SERVICE = FundLookThroughService(
             portfolio_reader=PortfolioStateAdapter(),
-            fund_port=FinnomenaFundAdapter(),
+            fund_port=_get_pvd_finnomena_adapter(),
         )
         _FUND_LOOK_THROUGH_CACHE_KEY = current_key
     return _FUND_LOOK_THROUGH_SERVICE
@@ -2590,6 +2589,108 @@ def get_portfolio_opportunity_service():
         )
         _PORTFOLIO_OPPORTUNITY_CACHE_KEY = current_key
     return _PORTFOLIO_OPPORTUNITY_SERVICE
+
+
+_PVD_FINNOMENA_CACHE_KEY: Optional[str] = None
+_PVD_FINNOMENA_ADAPTER: Optional[Any] = None
+
+
+def _get_pvd_finnomena_adapter():
+    """Return shared FinnomenaFundAdapter instance for PVD flows (reuses in-memory catalog & NAV cache)."""
+    global _PVD_FINNOMENA_ADAPTER, _PVD_FINNOMENA_CACHE_KEY
+    current_key = os.environ.get("FINNOMENA_CACHE_DIR", "")
+    if _PVD_FINNOMENA_ADAPTER is None or _PVD_FINNOMENA_CACHE_KEY != current_key:
+        from tools.portfolio.adapters.thai_fund.finnomena_adapter import FinnomenaFundAdapter
+
+        _PVD_FINNOMENA_ADAPTER = FinnomenaFundAdapter()
+        _PVD_FINNOMENA_CACHE_KEY = current_key
+    return _PVD_FINNOMENA_ADAPTER
+
+
+def get_pvd_allocation_service():
+    """Dependency provider for PvdAllocationService."""
+    from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
+    from application.portfolio.pvd_allocation_service import PvdAllocationService
+    from tools.portfolio.adapters.advisory_vault_adapter import MacroContextAdapter
+    from tools.portfolio.adapters.pvd_allocation_adapters import (
+        PvdAiSignalAnalystAdapter,
+        PvdMultiPortfolioReaderAdapter,
+        PvdResearchIntelAdapter,
+        PvdSidecarVaultAdapter,
+    )
+
+    vault_path = _get_vault_path()
+    uow_factory = None
+    try:
+        uow_factory = SqliteInvestorRuntimeUowFactory()
+    except Exception:
+        pass
+
+    portfolio_svc = get_portfolio_service()
+
+    class _PlanConfigPortAdapter:
+        def get_plan_config(self, portfolio_id: str = "default"):
+            return portfolio_svc.get_pvd_plan_config(portfolio_id=portfolio_id)
+
+        def save_plan_config(self, config, portfolio_id: str = "default"):
+            return portfolio_svc.save_pvd_plan_config(config=config, portfolio_id=portfolio_id)
+
+        def seed_plan_config(self, portfolio_id: str = "default", preset="both", overwrite: bool = False):
+            return portfolio_svc.seed_pvd_plan_config(
+                portfolio_id=portfolio_id,
+                preset=preset,
+                overwrite=overwrite,
+            )
+
+    return PvdAllocationService(
+        plan_config_port=_PlanConfigPortAdapter(),
+        portfolio_reader=PvdMultiPortfolioReaderAdapter(portfolio_svc),
+        fund_data_port=_get_pvd_finnomena_adapter(),
+        macro_reader=MacroContextAdapter(vault_path=vault_path),
+        axis_reader=ConfirmedPolicyAdapter(uow_factory=uow_factory),
+        intel_reader=PvdResearchIntelAdapter(vault_path=vault_path),
+        ai_analyst=PvdAiSignalAnalystAdapter(),
+        sidecar_port=PvdSidecarVaultAdapter(vault_path=vault_path),
+    )
+
+
+def get_pvd_notebooklm_export_service(
+    request: Request,
+) -> "PvdNotebookLMExportService":
+    """Dependency provider for PvdNotebookLMExportService."""
+    queue = getattr(request.app.state, "notebooklm_job_queue", None)
+    return build_pvd_notebooklm_export_service(queue=queue)
+
+
+def build_pvd_notebooklm_export_service(
+    queue: Any = None,
+) -> "PvdNotebookLMExportService":
+    from application.portfolio.pvd_notebooklm_export_service import PvdNotebookLMExportService
+    from tools.content.notebooklm.research_export_pipeline import (
+        NotebookLMPvdExportPipelineAdapter,
+    )
+    from tools.portfolio.adapters.pvd_allocation_adapters import (
+        PvdResearchIntelAdapter,
+        PvdSidecarVaultAdapter,
+    )
+    from tools.portfolio.adapters.pvd_notebooklm_adapter import (
+        JsonPvdExportRepositoryAdapter,
+        PvdCorpusReaderAdapter,
+        PvdExportBundleBuilder,
+    )
+
+    vault_path = _get_vault_path()
+    return PvdNotebookLMExportService(
+        corpus_reader=PvdCorpusReaderAdapter(
+            pvd_service=get_pvd_allocation_service(),
+            sidecar_port=PvdSidecarVaultAdapter(vault_path=vault_path),
+            intel_reader=PvdResearchIntelAdapter(vault_path=vault_path),
+        ),
+        bundle_builder=PvdExportBundleBuilder(),
+        repo=JsonPvdExportRepositoryAdapter(),
+        dispatcher=_JobQueueDispatchAdapter(queue),
+        pipeline=NotebookLMPvdExportPipelineAdapter(),
+    )
 
 
 def get_event_study_service():

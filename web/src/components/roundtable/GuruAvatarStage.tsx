@@ -1,7 +1,6 @@
 import { Suspense, lazy, useState } from 'react'
 import { motion } from 'motion/react'
 import type {
-  DebatePillarCoverageDTO,
   GuruPersonaDTO,
   RoundtableStanceType,
   RoundtableTurnDTO,
@@ -10,7 +9,6 @@ import {
   getOrderedSeatIds,
   getSpeakerMeta,
   parseAnalyticalRubricLines,
-  portfolioAttachmentLabel,
   stanceBadgeClass,
 } from './personas'
 import {
@@ -33,14 +31,14 @@ interface GuruAvatarStageProps {
   turns: RoundtableTurnDTO[]
   prioritizedSpeakers: string[]
   userRoleModels?: string[]
+  activeTurnId?: string | null
   activeSpeakerId: string | null
   thinkingSpeakerId: string | null
+  isStreaming?: boolean
   thinkingStage?: string | null
   mutedSpeakers: Set<string>
   primaryTicker?: string | null
-  portfolioAttachmentState?: string
   finalRating?: RoundtableStanceType | string | null
-  pillarCoverage?: DebatePillarCoverageDTO | null
   hasRecentSandboxMath?: boolean
   voiceEnabled?: boolean
   getVoiceEnergy?: () => number
@@ -58,14 +56,14 @@ export function GuruAvatarStage({
   turns,
   prioritizedSpeakers,
   userRoleModels = [],
+  activeTurnId,
   activeSpeakerId,
   thinkingSpeakerId,
+  isStreaming = false,
   thinkingStage,
   mutedSpeakers,
   primaryTicker,
-  portfolioAttachmentState,
   finalRating,
-  pillarCoverage,
   hasRecentSandboxMath = false,
   voiceEnabled = true,
   getVoiceEnergy,
@@ -455,18 +453,14 @@ export function GuruAvatarStage({
               personas={personas}
               turns={turns}
               prioritizedSpeakers={prioritizedSpeakers}
+              activeTurnId={activeTurnId}
               activeSpeakerId={activeSpeakerId}
               thinkingSpeakerId={thinkingSpeakerId}
+              isStreaming={isStreaming}
               thinkingStage={thinkingStage}
               mutedSpeakers={mutedSpeakers}
               primaryTicker={primaryTicker}
-              portfolioAttachmentLabel={
-                portfolioAttachmentState
-                  ? portfolioAttachmentLabel(portfolioAttachmentState).label
-                  : undefined
-              }
               finalRating={finalRating}
-              pillarCoverage={pillarCoverage}
               hasRecentSandboxMath={hasRecentSandboxMath}
               voiceEnabled={voiceEnabled}
               getVoiceEnergy={getVoiceEnergy}

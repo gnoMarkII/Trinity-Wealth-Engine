@@ -225,4 +225,53 @@ describe('Deliverable D1 (WP00 + WP01): State Isolation & Failure Propagation', 
     expect(hook.result.current.portfolioId).toBe('B')
     expect(hook.result.current.bucketPlan?.portfolio_id).toBe('B')
   })
+
+  it('WP01-08: surfaces pending unconfirmed draft banner in read-only mode and opens new draft when initialEditing=true', () => {
+    const newDraftWithGold: any = {
+      ...axisA,
+      basic_policy: 'NEW DRAFT WITH GOLD',
+      allocation_rows: [
+        { allocation_id: 'cat_1', category_name: 'หุ้นโลก', target_percent: '90.00', role_description: 'Growth' },
+        { allocation_id: 'cat_gold', category_name: 'ทองคำ (Gold)', target_percent: '10.00', role_description: 'Inflation hedge' },
+      ],
+    }
+
+    const { rerender } = render(
+      <InvestmentAxisEditor
+        axisDraft={newDraftWithGold}
+        confirmedAxis={axisA}
+        portfolioId="A"
+        onUpdateDraft={vi.fn()}
+        onConfirmAxis={vi.fn()}
+        onProceedToBuckets={vi.fn()}
+        loading={false}
+      />,
+    )
+
+    // In read-only mode, confirmed policy is shown alongside pending-draft notice
+    expect(screen.getByText('ใช้งานจริง')).toBeInTheDocument()
+    expect(screen.getByText(/มีร่างแกนหลักฉบับใหม่ที่ยังไม่ได้ยืนยัน/)).toBeInTheDocument()
+    expect(screen.queryByText(/NEW DRAFT WITH GOLD/)).not.toBeInTheDocument()
+
+    // Clicking "ดูและยืนยันร่างใหม่" switches into edit mode displaying the Gold row
+    fireEvent.click(screen.getByRole('button', { name: 'ดูและยืนยันร่างใหม่' }))
+    expect(screen.getByDisplayValue('ทองคำ (Gold)')).toBeInTheDocument()
+
+    // Re-mounting with initialEditing={true} (right after createAxisDraft) immediately shows draft in edit mode
+    rerender(
+      <InvestmentAxisEditor
+        key="remount-after-draft"
+        axisDraft={newDraftWithGold}
+        confirmedAxis={axisA}
+        portfolioId="A"
+        onUpdateDraft={vi.fn()}
+        onConfirmAxis={vi.fn()}
+        onProceedToBuckets={vi.fn()}
+        loading={false}
+        initialEditing={true}
+      />,
+    )
+    expect(screen.getByText('✏️ อยู่ในโหมดแก้ไข/ร่าง')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('ทองคำ (Gold)')).toBeInTheDocument()
+  })
 })

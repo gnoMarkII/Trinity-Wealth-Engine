@@ -210,6 +210,62 @@ _MASTER_FUND_CATALOG: list[MasterFundEntry] = [
             ("Real Estate", Decimal("2.0")),
         ],
     ),
+    # 8. Vanguard FTSE All-World High Dividend Yield UCITS ETF (VHYA / VHYL)
+    MasterFundEntry(
+        master_name="Vanguard FTSE All-World High Dividend Yield UCITS ETF",
+        master_ticker="VHYA",
+        top_holdings=[
+            ("JPM", "JPMorgan Chase & Co.", Decimal("2.05")),
+            ("005930.KS", "Samsung Electronics Co. Ltd.", Decimal("1.75")),
+            ("XOM", "Exxon Mobil Corp.", Decimal("1.65")),
+            ("JNJ", "Johnson & Johnson", Decimal("1.48")),
+            ("ABBV", "AbbVie Inc.", Decimal("1.12")),
+            ("CVX", "Chevron Corp.", Decimal("0.95")),
+            ("CSCO", "Cisco Systems Inc.", Decimal("0.95")),
+            ("MRK", "Merck & Co. Inc.", Decimal("0.83")),
+            ("PG", "Procter & Gamble Co.", Decimal("0.82")),
+            ("UNH", "UnitedHealth Group Inc.", Decimal("0.80")),
+        ],
+        sector_breakdown=[
+            ("Financials", Decimal("29.6")),
+            ("Health Care", Decimal("11.4")),
+            ("Industrials", Decimal("11.3")),
+            ("Information Technology", Decimal("10.1")),
+            ("Energy", Decimal("8.8")),
+            ("Consumer Staples", Decimal("8.1")),
+            ("Consumer Discretionary", Decimal("6.6")),
+            ("Utilities", Decimal("5.0")),
+            ("Materials", Decimal("4.9")),
+            ("Communication Services", Decimal("3.5")),
+            ("Real Estate", Decimal("0.7")),
+        ],
+    ),
+    # 9. Wellington Global Innovation Fund (B-GTO / PVD_SINSA_GTO)
+    MasterFundEntry(
+        master_name="Wellington Global Innovation Fund",
+        master_ticker="WELLINGTON-GI",
+        top_holdings=[
+            ("NVDA", "NVIDIA Corporation", Decimal("7.4")),
+            ("GOOGL", "Alphabet Inc.", Decimal("7.2")),
+            ("TSM", "Taiwan Semiconductor Manufacturing", Decimal("6.5")),
+            ("MSFT", "Microsoft Corporation", Decimal("6.2")),
+            ("AMZN", "Amazon.com Inc.", Decimal("5.0")),
+            ("ASML", "ASML Holding NV", Decimal("4.7")),
+            ("MA", "Mastercard Inc.", Decimal("4.3")),
+            ("LLY", "Eli Lilly and Co.", Decimal("3.2")),
+            ("AVGO", "Broadcom Inc.", Decimal("2.9")),
+            ("ABNB", "Airbnb Inc.", Decimal("2.8")),
+        ],
+        sector_breakdown=[
+            ("Information Technology", Decimal("50.5")),
+            ("Consumer Discretionary", Decimal("13.6")),
+            ("Communication Services", Decimal("12.0")),
+            ("Health Care", Decimal("10.9")),
+            ("Financials", Decimal("6.0")),
+            ("Industrials", Decimal("5.0")),
+            ("Real Estate", Decimal("2.1")),
+        ],
+    ),
 ]
 
 # Aliases and search terms mapping to catalog entries
@@ -241,6 +297,21 @@ _SEARCH_PATTERNS: list[tuple[list[str], MasterFundEntry]] = [
     (
         ["VANGUARD TOTAL INTL", "VXUS", "TLWORLDXUS"],
         _MASTER_FUND_CATALOG[6],
+    ),
+    (
+        [
+            "VANG FTSE HDY",
+            "VANGUARD FTSE ALL-WORLD HIGH DIVIDEND",
+            "FTSE ALL-WORLD HIGH DIVIDEND",
+            "VHYA",
+            "VHYL",
+            "TLWORLDHD",
+        ],
+        _MASTER_FUND_CATALOG[7],
+    ),
+    (
+        ["WELLINGTON GLOBAL INNOVATION", "WELLINGTON INNOVATION", "B-GTO", "PVD_SINSA_GTO"],
+        _MASTER_FUND_CATALOG[8],
     ),
 ]
 

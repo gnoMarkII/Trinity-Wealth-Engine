@@ -196,18 +196,48 @@ def _attempt_json_loads(text: str) -> Optional[Any]:
     return None
 
 
-def extract_json_block(text: Optional[str]) -> Optional[Any]:
-    """Extracts parsed JSON object from text containing Markdown fences or raw JSON.
+def _coerce_json_input_text(raw: Any) -> str:
+    """Normalize raw text or LangChain/Gemini list[dict] blocks into a plain string."""
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, list):
+        parts = []
+        for item in raw:
+            if isinstance(item, str):
+                if item.strip():
+                    parts.append(item)
+            elif isinstance(item, dict):
+                block_type = str(item.get("type") or "").strip().lower()
+                if block_type in ("thinking", "thought"):
+                    continue
+                txt = item.get("text")
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt)
+            else:
+                txt = getattr(item, "text", None)
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt)
+                elif item is not None:
+                    parts.append(str(item))
+        return "\n".join(parts)
+    return str(raw)
+
+
+def extract_json_block(text: Optional[Any]) -> Optional[Any]:
+    """Extracts parsed JSON object from text or content blocks containing Markdown fences or raw JSON.
 
     Robust against:
     - Code fences with or without 'json' tag anywhere in text
     - Prefixes or suffixes (e.g. conversational LLM preambles)
+    - LangChain/Gemini list[dict] multimodal/thinking content blocks
     - Nested balanced curly braces
     - LLM JSON quirks (trailing commas, // comments, single quotes)
     """
     if not text:
         return None
-    cleaned = str(text).strip()
+    cleaned = _coerce_json_input_text(text).strip()
+    if not cleaned:
+        return None
 
     # 1. Look for ```json ... ``` code fence
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, re.IGNORECASE)

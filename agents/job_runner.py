@@ -208,6 +208,10 @@ def run_job_workflow(
                         return
                     _log_manager_messages(state, job_id, event)
                     if flow == "manager":
+                        supervisor_event = event.get("supervisor")
+                        if isinstance(supervisor_event, dict) and supervisor_event.get("research_error"):
+                            terminal_status = "error"
+                            terminal_error = supervisor_event["research_error"]
                         synth_event = event.get("equity_synthesizer")
                         if isinstance(synth_event, dict):
                             synth_out = synth_event.get("equity_output") or {}
@@ -228,7 +232,8 @@ def run_job_workflow(
                                 warnings = node_update.get("synthesis_warnings") or []
                                 terminal_status = "done_with_warnings"
                                 terminal_error = "\n".join(str(item) for item in warnings) or "Completed with warnings (Unverified Drafts or Parking Lot partial notices)"
-            _append_manager_summary(state, job_id, safe_instruction, flow)
+            if terminal_status != "error":
+                _append_manager_summary(state, job_id, safe_instruction, flow)
 
         with_retry(_stream_and_log)
         if terminal_status:

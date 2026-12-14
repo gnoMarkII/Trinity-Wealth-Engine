@@ -3,7 +3,10 @@ import pytest
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
-from tools.portfolio.adapters.thai_fund.finnomena_adapter import FinnomenaFundAdapter
+from tools.portfolio.adapters.thai_fund.finnomena_adapter import (
+    FinnomenaFundAdapter,
+    _CONSTITUENTS_CACHE_VERSION,
+)
 
 
 @pytest.fixture
@@ -156,3 +159,144 @@ def test_fetch_constituents_caching(tmp_path, sample_catalog_json, btp_portfolio
         assert mock_get.call_count == 1
         assert data2.symbol == data1.symbol
         assert len(data2.top_holdings) == len(data1.top_holdings)
+
+
+def test_fetch_constituents_tlworldhd_resolves_vhya_and_disambiguates_staples_vs_utilities(tmp_path):
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    adapter._catalog = {"TLWORLDHD": "F00002KGQA"}
+    adapter._catalog_loaded_at = 9999999999.0
+
+    tlworldhd_payload = {
+        "status": True,
+        "data": {
+            "fund_id": "F00002KGQA",
+            "short_code": "TLWORLDHD",
+            "top_holdings": {
+                "data_date": "2026-10-30T00:00:00Z",
+                "elements": [
+                    {"name": "VANG FTSE HDY USDA", "percent": 99.75, "short_code": ""},
+                ],
+            },
+            "global_stock_sector": {
+                "data_date": "2026-09-30T00:00:00Z",
+                "elements": [
+                    {"name": "บริการด้านการเงิน", "percent": 29.58581},
+                    {"name": "สาธารณูปโภคพื้นฐาน", "percent": 8.12902},
+                    {"name": "อรรถประโยชน์", "percent": 4.9616},
+                ],
+            },
+            "asset_allocation": None,
+        },
+    }
+
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.return_value = None
+    mock_resp.json.return_value = tlworldhd_payload
+
+    with patch.object(adapter._session, "get", return_value=mock_resp):
+        data = adapter.fetch_constituents("TLWORLDHD")
+
+    assert data is not None
+    assert data.master_fund_ticker == "VHYA"
+    assert data.master_fund_name == "Vanguard FTSE All-World High Dividend Yield UCITS ETF"
+    assert len(data.top_holdings) == 10
+
+    tickers = {h.ticker: h for h in data.top_holdings}
+    assert "JPM" in tickers
+    assert "005930.KS" in tickers
+    assert "XOM" in tickers
+    assert tickers["JPM"].percent == Decimal("2.045")
+
+    sec_names = [s.sector_name_en for s in data.sector_breakdown]
+    assert len(sec_names) == len(set(sec_names))
+    sectors_by_en = {s.sector_name_en: s.percent for s in data.sector_breakdown}
+    assert sectors_by_en["Consumer Staples"] == Decimal("8.12902")
+    assert sectors_by_en["Utilities"] == Decimal("4.9616")
+
+
+def test_fetch_constituents_invalidates_unversioned_stale_cache(tmp_path, btp_portfolio_json):
+    import time as time_mod
+
+    cache_file = tmp_path / "finnomena_constituents_cache.json"
+    cache_file.write_text(
+        json.dumps(
+            {
+                "BTP": {
+                    "cached_at": time_mod.time(),
+                    "data": {
+                        "fund_id": "F000000BTP",
+                        "symbol": "BTP",
+                        "as_of_date": "2026-03-31",
+                        "master_fund_name": None,
+                        "master_fund_ticker": None,
+                        "top_holdings": [],
+                        "sector_breakdown": [],
+                        "asset_allocation": {},
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    adapter._catalog = {"BTP": "F000000BTP"}
+    adapter._catalog_loaded_at = 9999999999.0
+
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.return_value = None
+    mock_resp.json.return_value = btp_portfolio_json
+
+    with patch.object(adapter._session, "get", return_value=mock_resp) as mock_get:
+        data = adapter.fetch_constituents("BTP")
+
+    assert mock_get.call_count == 1
+    assert data is not None
+    assert len(data.top_holdings) == 2
+
+    persisted = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert persisted["BTP"]["version"] == _CONSTITUENTS_CACHE_VERSION
+
+
+def test_fetch_constituents_pvd_sinsa_gto_resolves_wellington_global_innovation(tmp_path):
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    adapter._catalog = {"B-GTO": "F00000BGTO"}
+    adapter._catalog_loaded_at = 9999999999.0
+
+    gto_payload = {
+        "status": True,
+        "data": {
+            "as_of_date": "2026-10-31T00:00:00Z",
+            "top_holdings": {
+                "data_date": "2026-10-31T00:00:00Z",
+                "elements": [
+                    {"name": "Wellington Global Innovation Fund", "percent": 99.63, "short_code": ""},
+                ],
+            },
+            "global_stock_sector": {
+                "data_date": "2026-09-30T00:00:00Z",
+                "elements": [
+                    {"name": "เทคโนโลยี", "percent": 50.5},
+                    {"name": "สินค้าฟุ่มเฟือย/ตามวัฏจักร", "percent": 13.6},
+                ],
+            },
+        },
+    }
+
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.return_value = None
+    mock_resp.json.return_value = gto_payload
+
+    with patch.object(adapter._session, "get", return_value=mock_resp):
+        data = adapter.fetch_constituents("PVD_SINSA_GTO")
+
+    assert data is not None
+    assert data.master_fund_ticker == "WELLINGTON-GI"
+    assert data.master_fund_name == "Wellington Global Innovation Fund"
+    assert len(data.top_holdings) == 10
+
+    tickers = {h.ticker: h for h in data.top_holdings}
+    assert "NVDA" in tickers
+    assert "GOOGL" in tickers
+    assert "TSM" in tickers
+    assert tickers["NVDA"].percent == (Decimal("7.4") * Decimal("0.9963")).quantize(Decimal("0.001"))

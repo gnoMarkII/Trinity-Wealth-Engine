@@ -205,6 +205,7 @@ class PortfolioState(BaseModel):
     price_refresh_info: Optional[Dict[str, str]] = None
     pvd_statements: List["PvdStatementMetadata"] = Field(default_factory=list)
     pvd_import_epoch: Optional[str] = None
+    pvd_plan_config: Optional["PvdPlanConfig"] = None
 
     @field_validator("last_updated", mode="before")
     @classmethod
@@ -321,6 +322,7 @@ class JournalEntry(BaseModel):
 # Late binding keeps the PVD value objects independent from the general
 # portfolio contracts while still giving persisted state typed metadata.
 from .pvd_models import PvdHoldingValuation, PvdStatementMetadata  # noqa: E402
+from .pvd_plan_models import PvdPlanConfig  # noqa: E402
 
 Holding.model_rebuild()
 PortfolioState.model_rebuild()

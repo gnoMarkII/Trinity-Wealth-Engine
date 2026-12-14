@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from decimal import Decimal
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Tuple
 from pydantic import BaseModel, Field
 
 
@@ -73,4 +73,12 @@ class ThaiFundPricePort(ABC):
     def get_fund_name(self, symbol: str) -> Optional[str]:
         """Look up full display/Thai name for a mutual fund symbol."""
         return None
+
+    def search_funds(self, query: str, limit: int = 20) -> List[Dict[str, str]]:
+        """Search mutual fund catalog by code or name. Returns list of {symbol, name, fund_id}."""
+        return []
+
+    def fetch_nav_series(self, symbol: str, lookback_days: int = 756) -> List[Tuple[str, Decimal]]:
+        """Fetch sorted ascending (YYYY-MM-DD, Decimal_nav) history series for a fund."""
+        return []
 

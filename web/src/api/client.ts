@@ -60,6 +60,9 @@ import type {
   EquityNotebookLMExportRequestDTO,
   EquityNotebookLMExportResponseDTO,
   EquityNotebookLMExportStatusDTO,
+  PvdNotebookLMExportRequestDTO,
+  PvdNotebookLMExportResponseDTO,
+  PvdNotebookLMExportStatusDTO,
   SessionResponseDTO,
   StartSessionRequestDTO,
   RecordAnswerRequestDTO,
@@ -113,6 +116,12 @@ import type {
   UpdateGuruPersonaInputDTO,
   VoicePreviewRequestDTO,
   VoicePreviewResponseDTO,
+  PvdPlanConfigDTO,
+  PvdFundSearchItemDTO,
+  PvdBulkParseResponseDTO,
+  PvdSeedRequestDTO,
+  PvdRecommendRequestDTO,
+  PvdRecommendationResponseDTO,
 } from './types'
 
 export class ApiError extends Error {
@@ -740,6 +749,47 @@ export const api = {
     const params = new URLSearchParams({ portfolio_id: portfolioId })
     return `/api/portfolio/pvd/documents/${encodeURIComponent(archiveId)}?${params.toString()}`
   },
+
+  searchPvdProxyFunds: (query: string, limit: number = 20) => {
+    const params = new URLSearchParams({ q: query, limit: String(limit) })
+    return request<PvdFundSearchItemDTO[]>(`/api/portfolio/pvd/funds/search?${params.toString()}`)
+  },
+
+  getPvdMenu: (portfolioId: string = 'default') =>
+    request<PvdPlanConfigDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/menu`),
+
+  savePvdMenu: (payload: PvdPlanConfigDTO, portfolioId: string = 'default') =>
+    request<PvdPlanConfigDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/menu`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  seedPvdMenu: (payload: PvdSeedRequestDTO = {}, portfolioId: string = 'default') =>
+    request<PvdPlanConfigDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/menu/seed`, {
+      method: 'POST',
+      body: JSON.stringify({ preset: 'both', overwrite: false, ...payload }),
+    }),
+
+  bulkParsePvdMenu: (rawText: string, portfolioId: string = 'default') =>
+    request<PvdBulkParseResponseDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/menu/bulk-parse`, {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: rawText }),
+    }),
+
+  recommendPvdQuant: (payload: PvdRecommendRequestDTO = {}, portfolioId: string = 'default') =>
+    request<PvdRecommendationResponseDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/recommend`, {
+      method: 'POST',
+      body: JSON.stringify({ force_refresh_ai: false, ...payload }),
+    }),
+
+  recommendPvdAiAssisted: (payload: PvdRecommendRequestDTO = {}, portfolioId: string = 'default') =>
+    request<PvdRecommendationResponseDTO>(
+      `/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/recommend/ai-assisted`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ force_refresh_ai: false, ...payload }),
+      },
+    ),
 
   scanDimeEmail: (messageId: string, attachmentId: string, password?: string) =>
     request<import('./types').DimeScanResponseDTO>('/api/portfolio/dime/scan/email', {
@@ -1419,6 +1469,31 @@ export const api = {
     request<EquityNotebookLMExportResponseDTO>(`/api/equity/notebooklm/exports/${encodeURIComponent(exportId)}/retry`, {
       method: 'POST',
     }),
+
+  // ---------------------------------------------------------
+  // PVD Allocation NotebookLM Research Companion Export
+  // ---------------------------------------------------------
+  exportPvdToNotebookLM: (portfolioId: string = 'default', payload?: PvdNotebookLMExportRequestDTO) =>
+    request<PvdNotebookLMExportResponseDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/notebooklm/exports`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getLatestPvdNotebookLMExport: (portfolioId: string = 'default') =>
+    request<PvdNotebookLMExportStatusDTO | null>(
+      `/api/portfolio/${encodeURIComponent(portfolioId)}/pvd/notebooklm/exports/latest`,
+    ),
+
+  getPvdNotebookLMExport: (exportId: string) =>
+    request<PvdNotebookLMExportStatusDTO>(`/api/portfolio/pvd/notebooklm/exports/${encodeURIComponent(exportId)}`),
+
+  retryPvdNotebookLMExport: (exportId: string) =>
+    request<PvdNotebookLMExportResponseDTO>(
+      `/api/portfolio/pvd/notebooklm/exports/${encodeURIComponent(exportId)}/retry`,
+      {
+        method: 'POST',
+      },
+    ),
 
   // ---------------------------------------------------------
   // Investor Essence & Investment Axis (Milestones 1-3)

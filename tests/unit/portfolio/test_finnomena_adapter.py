@@ -140,3 +140,34 @@ def test_get_fund_name_and_nav_includes_name_th(tmp_path, sample_catalog_json, s
     adapter2 = FinnomenaFundAdapter(cache_dir=str(tmp_path))
     with patch.object(adapter2._session, "get", side_effect=AssertionError("Should read from cache")):
         assert adapter2.get_fund_name("PRINCIPAL VNEQ-A") == "พรินซิเพิล เวียดนาม อิควิตี้"
+
+
+def test_get_fund_id_throttles_miss_refreshes_within_cooldown(tmp_path, sample_catalog_json):
+    import os
+    import time
+
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = sample_catalog_json
+    mock_resp.raise_for_status.return_value = None
+
+    # 1. Fresh catalog loaded from HTTP: multiple unknown symbols do 0 extra HTTP refreshes
+    with patch.object(adapter._session, "get", return_value=mock_resp) as mock_get:
+        assert adapter.get_fund_id("PRINCIPAL VNEQ-A") == "F00000ZMXD"
+        assert adapter.get_fund_id("GOLD-99.99") is None
+        assert adapter.get_fund_id("NVDA") is None
+        assert adapter.get_fund_id("UNKNOWN_PVD") is None
+        assert mock_get.call_count == 1
+
+    # 2. Disk cache older than 1 hour cooldown (still within 24h TTL):
+    #    at most 1 miss-triggered force refresh across multiple unknown symbols
+    cache_file = tmp_path / "finnomena_funds_catalog.json"
+    stale_mtime = time.time() - 7200  # 2 hours ago (> 1h miss cooldown, < 24h catalog TTL)
+    os.utime(cache_file, (stale_mtime, stale_mtime))
+
+    adapter_stale = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    with patch.object(adapter_stale._session, "get", return_value=mock_resp) as mock_get2:
+        assert adapter_stale.get_fund_id("GOLD-99.99") is None
+        assert adapter_stale.get_fund_id("NVDA") is None
+        assert adapter_stale.get_fund_id("UNKNOWN_PVD") is None
+        assert mock_get2.call_count == 1

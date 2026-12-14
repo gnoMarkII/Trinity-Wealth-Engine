@@ -2464,3 +2464,77 @@ async def test_tts_adapter_validates_trims_recovers_and_self_heals_poisoned_cach
 
 
 
+
+
+def test_live_tts_uses_bounded_transport_and_closes_client(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from tools.roundtable import tts_adapter as tts_mod
+
+    options = {}
+    class FakeClient:
+        def __init__(self, **kwargs):
+            options.update(kwargs)
+            self.models = self
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            options['closed'] = True
+        def generate_content(self, **_kwargs):
+            return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[
+                SimpleNamespace(inline_data=SimpleNamespace(data=b'pcm-data', mime_type='audio/L16;rate=24000'))
+            ]))])
+
+    monkeypatch.setenv('GOOGLE_API_KEY', 'test-only')
+    monkeypatch.setattr(tts_mod.genai, 'Client', FakeClient)
+    adapter = GeminiTTSAdapter(cache_dir=tmp_path)
+    assert adapter._default_tts_fetch('tts-model', 'Charon', 'hello') == b'pcm-data'
+    assert options['http_options'].timeout == 60000
+    assert options['http_options'].retry_options.attempts == 1
+    assert options['closed'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('error_kind', ['transport', 'gateway'])
+async def test_tts_timeout_retries_original_voice_before_later_turns(tmp_path, error_kind):
+    import asyncio
+    calls = []
+    voices = []
+    def fetch(_model, voice, text):
+        calls.append(text)
+        voices.append(voice)
+        if len(calls) == 1:
+            if error_kind == 'gateway':
+                class GatewayTimeout(Exception):
+                    code = 504
+                raise GatewayTimeout('Upstream deadline exceeded')
+            raise TimeoutError('TTS request stalled')
+        return _synth_tone_pcm_bytes(4.0)
+
+    adapter = GeminiTTSAdapter(cache_dir=tmp_path, tts_fetcher=fetch, max_concurrency=1)
+    results = await asyncio.gather(*[
+        adapter.synthesize_turn_audio(text=text, speaker_id='growth_guru', voice_name='Charon')
+        for text in ['first turn', 'second turn', 'third turn']
+    ])
+    assert calls == ['first turn', 'first turn', 'second turn', 'third turn']
+    assert voices == ['Charon'] * 4
+    assert all(result.audio_status == 'ready' for result in results)
+
+
+@pytest.mark.asyncio
+async def test_tts_repeated_timeout_finishes_and_releases_next_turn(tmp_path):
+    import asyncio
+    calls = []
+    def fetch(_model, _voice, text):
+        calls.append(text)
+        if text == 'stuck turn':
+            raise TimeoutError('TTS request stalled')
+        return _synth_tone_pcm_bytes(4.0)
+
+    adapter = GeminiTTSAdapter(cache_dir=tmp_path, tts_fetcher=fetch, max_concurrency=1)
+    first, second = await asyncio.wait_for(asyncio.gather(
+        adapter.synthesize_turn_audio(text='stuck turn', speaker_id='growth_guru'),
+        adapter.synthesize_turn_audio(text='next turn', speaker_id='value_guru'),
+    ), timeout=3)
+    assert calls == ['stuck turn', 'stuck turn', 'next turn']
+    assert first.audio_status == 'fallback_web_speech'
+    assert second.audio_status == 'ready'

@@ -11,6 +11,7 @@ from tools.portfolio.domain.models import (
     AllocationTarget,
     WatchlistState,
 )
+from tools.portfolio.domain.pvd_plan_models import PvdPlanConfig
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.watchlist_port import WatchlistRepositoryPort
 from tools.portfolio.ports.goals_port import GoalsRepositoryPort
@@ -83,6 +84,7 @@ class PortfolioService:
         self._wealthx_sync_service = self._app.wealthx_sync_service
         self._scbam_sync_service = self._app.scbam_sync_service
         self._arr_gold_sync_service = self._app.arr_gold_sync_service
+        self._pvd_plan_service = self._app.pvd_plan_service
 
     # =========================================================================
     # 0. Portfolio Lifecycle & Management
@@ -654,3 +656,29 @@ class PortfolioService:
     def sync_dividends_from_history(self, portfolio_id: str = "default") -> Dict:
         """Sync dividend payouts and history for holdings."""
         return self._cash_flow_service.sync_dividends_from_history(portfolio_id=portfolio_id)
+
+    # =========================================================================
+    # 10. PVD Plan & Selectable Fund Menu Operations
+    # =========================================================================
+
+    def _get_pvd_plan_service(self):
+        if self._pvd_plan_service is None:
+            from tools.portfolio.services.pvd_plan_service import PvdPlanService
+            self._pvd_plan_service = PvdPlanService(repo=self.repo)
+        return self._pvd_plan_service
+
+    def get_pvd_plan_config(self, portfolio_id: str = "default") -> PvdPlanConfig:
+        return self._get_pvd_plan_service().get_plan_config(portfolio_id=portfolio_id)
+
+    def save_pvd_plan_config(self, config: PvdPlanConfig, portfolio_id: str = "default") -> PvdPlanConfig:
+        return self._get_pvd_plan_service().save_plan_config(config=config, portfolio_id=portfolio_id)
+
+    def seed_pvd_plan_config(
+        self,
+        portfolio_id: str = "default",
+        preset: Literal["statement", "bblam_sinsa", "both"] = "both",
+        overwrite: bool = False,
+    ) -> PvdPlanConfig:
+        return self._get_pvd_plan_service().seed_plan_config(
+            portfolio_id=portfolio_id, preset=preset, overwrite=overwrite
+        )

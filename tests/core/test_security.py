@@ -127,3 +127,50 @@ class TestEgressSecurityHardening:
         assert _EgressRedactionFilter().filter(rec) is True
         assert "AIzaSy" not in rec.getMessage()
         assert "[REDACTED_API_KEY]" in rec.getMessage()
+
+
+def test_json_egress_preserves_financial_numbers_and_redacts_string_values():
+    import json
+    from decimal import Decimal
+    from langchain_core.messages import ToolMessage
+    from core.security import redact_for_egress, sanitize_messages_for_llm
+
+    raw = '{"projected_gross_profit":1123456789120.76,"revenue":4111111111111111,"email":"user@example.com","note":"เลขบัตร1123456789120"}'
+    cleaned, found = redact_for_egress(raw)
+    payload = json.loads(cleaned, parse_float=Decimal)
+    assert found
+    assert payload["projected_gross_profit"] == Decimal("1123456789120.76")
+    assert payload["revenue"] == 4111111111111111
+    assert payload["email"] == "[REDACTED_EMAIL]"
+    assert payload["note"] == "เลขบัตร[REDACTED_THAI_ID]"
+    message = ToolMessage(content=raw, name="compute_equity_quant_signals", tool_call_id="quant")
+    sanitized = sanitize_messages_for_llm([message])[0]
+    assert json.loads(sanitized.content, parse_float=Decimal) == payload
+    assert message.content == raw
+
+
+def test_json_without_sensitive_strings_is_preserved_byte_for_byte():
+    from core.security import redact_for_egress
+
+    raw = '{ "projected_gross_profit": 1123456789120.76, "revenue": 4111111111111111 }'
+    assert redact_for_egress(raw) == (raw, False)
+
+
+def test_json_egress_redacts_dict_keys_and_preserves_high_precision_numbers():
+    from core.security import redact_for_egress, redact_structured_for_egress
+
+    raw = '{"user@example.com": 100, "exact_val": 1234567890123456.78, "trailing": 12.50, "email": "a@b.com"}'
+    cleaned, found = redact_for_egress(raw)
+    assert found is True
+    assert '"[REDACTED_EMAIL]": 100' in cleaned
+    assert '"email": "[REDACTED_EMAIL]"' in cleaned
+    assert "1234567890123456.78" in cleaned
+    assert "12.50" in cleaned
+    assert "user@example.com" not in cleaned
+    assert "a@b.com" not in cleaned
+
+    escaped_cleaned, escaped_found = redact_for_egress('{"email": "user\\u0040example.com"}')
+    assert escaped_found is True
+    assert escaped_cleaned == '{"email": "[REDACTED_EMAIL]"}'
+
+    assert redact_structured_for_egress({"user@example.com": 100}) == {"[REDACTED_EMAIL]": 100}

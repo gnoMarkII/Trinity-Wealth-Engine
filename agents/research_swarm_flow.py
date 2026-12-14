@@ -151,6 +151,7 @@ class AgentState(MessagesState):
     task_queue: list[dict]
     replan_count: int
     turn_id: str
+    research_error: Optional[str]
 
     # Macro Pipeline State
     quant_raw: Optional[str]
@@ -213,8 +214,18 @@ class RouterDecision(BaseModel):
     )
 
 
+_EXCHANGE_SUFFIXES = r"(?:BK|US|HK|T|SI|SG|L|AX|TO|PA|DE|SW|KS|KQ|TW|TWO|SS|SZ|NS|BO|KL|JK|VN)"
 _TICKER_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9])([A-Z]{2,6}(?:[.-][A-Z0-9]{1,3})?|[0-9]{4,5}\.[A-Z]{1,3})(?![A-Za-z0-9])"
+    rf"(?<![A-Za-z0-9])("
+    rf"[A-Z0-9]{{2,10}}\.{_EXCHANGE_SUFFIXES}"
+    rf"|[0-9]{{4,5}}\.[A-Z]{{1,3}}"
+    rf"|(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{{3,6}}(?:[.-][A-Z0-9]{{1,3}})?"
+    rf"|[A-Z]{{2,6}}(?:REIT|HOTEL)"
+    rf"|[A-Z]{{2,6}}(?:[.-][A-Z0-9]{{1,3}})?"
+    rf")(?![A-Za-z0-9])"
+)
+_NON_TICKER_ALNUM_RE = re.compile(
+    r"^(?:Q[1-4]|H[12]|FY\d{2,4}|\d{1,2}[YMDW]|B2[BC]|P2P|WEB\d|[2-6]G|K\d{1,2}|S\d{1,2})$"
 )
 _EXPLICIT_EQUITY_PHRASE_RE = re.compile(
     r"(?:วิเคราะห์หุ้น|เจาะลึกหุ้น|หุ้น|วิเคราะห์ตัว|stock|ticker)\s+([^,\n\r]+)",
@@ -234,6 +245,7 @@ _NON_TICKER_UPPER_TOKENS = frozenset({
     # Financial Metrics
     "ETF", "SET", "MAI", "DCF", "PE", "PBV", "ROE", "ROA", "EPS", "YOY",
     "QOQ", "MOM", "YTD", "QTD", "MTD", "CAGR", "ERP", "WACC", "CAPEX", "OPEX", "FCF", "EBITDA", "EBIT",
+    "VALUATION", "FUNDAMENTALS", "EARNINGS", "REVENUE", "SENTIMENT",
     # System, Tech & Formats
     "AI", "IT", "EV", "ESG", "VAULT", "MACRO", "EQUITY", "SWARM", "NEWS",
     "API", "LLM", "JSON", "SQL", "PDF", "URL", "HTTP", "HTTPS", "WWW", "COM", "RSS", "CSV", "YOUTUBE",
@@ -258,22 +270,31 @@ _MACRO_MARKET_KEYWORDS = (
 _EQUITY_KEYWORDS = ("หุ้น", "equity", "stock", "ticker")
 
 
+def _is_valid_ticker_candidate(token: str) -> bool:
+    return bool(
+        token
+        and token not in _NON_TICKER_UPPER_TOKENS
+        and not token.isdigit()
+        and not _NON_TICKER_ALNUM_RE.fullmatch(token)
+    )
+
+
 def _extract_ticker_candidates(text: str) -> list[str]:
     """Extract candidate stock tickers from raw query with support for multi-ticker, foreign & hyphenated."""
     # 0. Strip URLs to prevent url path tokens (like youtube video IDs) from being misidentified as tickers
     clean_text = re.sub(r"https?://\S+", "", text)
     found: list[str] = []
 
-    # 1. Regex find in entire string (e.g. AAPL, BRK-B, PTT.BK, 7203.T)
+    # 1. Regex find in entire string (e.g. AAPL, BRK-B, PTT.BK, COM7.BK, 7203.T)
     for m in _TICKER_TOKEN_RE.finditer(clean_text):
         cand = m.group(1).strip()
-        if cand and cand not in _NON_TICKER_UPPER_TOKENS:
+        if _is_valid_ticker_candidate(cand):
             found.append(resolve_equity_ticker(cand))
 
     # 2. Check explicit single-letter tickers (e.g. "หุ้น V" or "ticker T")
     for m in _EXPLICIT_SINGLE_TICKER_RE.finditer(clean_text):
         cand = m.group(1).strip().upper()
-        if cand and cand not in _NON_TICKER_UPPER_TOKENS:
+        if _is_valid_ticker_candidate(cand):
             found.append(resolve_equity_ticker(cand))
 
     # 3. Check explicit equity phrase if none or case-insensitive (e.g. "วิเคราะห์หุ้น aapl และ nvda")
@@ -283,11 +304,12 @@ def _extract_ticker_candidates(text: str) -> list[str]:
         raw_words = re.split(r"[\s,;และ&/]+", phrase)
         for w in raw_words:
             w_clean = re.sub(r"^[^\w]+|[^\w]+$", "", w).upper()
-            if not w_clean or w_clean in _NON_TICKER_UPPER_TOKENS:
+            if not _is_valid_ticker_candidate(w_clean):
                 continue
-            if re.match(r"^[A-Z0-9]{2,12}(?:[.-][A-Z0-9]{1,3})?$", w_clean) or re.match(r"^[0-9]{4,5}\.[A-Z]{1,3}$", w_clean):
-                if not w_clean.isdigit():  # reject pure numeric without dot
-                    found.append(resolve_equity_ticker(w_clean))
+            # Use the same ticker shape as free-text extraction. Longer company
+            # names are resolved through curated aliases below, not guessed as symbols.
+            if _TICKER_TOKEN_RE.fullmatch(w_clean):
+                found.append(resolve_equity_ticker(w_clean))
 
     # 4. Also detect curated company names / aliases anywhere in text (e.g. INTEL -> INTC)
     for alias_ticker in find_company_alias_matches(clean_text):
@@ -411,7 +433,7 @@ def _get_equity_narrative_graph():
     return create_equity_narrative(get_llm(provider=detect_provider(model_name), model_name=model_name, use_fallback=True))
 
 
-def extract_worker_reply(messages: list) -> str:
+def extract_worker_reply(messages: list, *, preferred_tool_name: str | None = None) -> str:
     if not messages:
         return ""
     start_idx = 0
@@ -422,6 +444,10 @@ def extract_worker_reply(messages: list) -> str:
     recent_msgs = messages[start_idx:]
     if not recent_msgs:
         return ""
+    if preferred_tool_name:
+        for message in reversed(recent_msgs):
+            if isinstance(message, ToolMessage) and message.name == preferred_tool_name:
+                return normalize_content(message.content)
     ai_msg = next(
         (m for m in reversed(recent_msgs) if isinstance(m, AIMessage) and normalize_content(getattr(m, "content", "")).strip()),
         None,
@@ -476,6 +502,7 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
                 return Command(
                     goto=END,
                     update={
+                        "research_error": None,
                         "messages": [AIMessage(content=reply)],
                         "route_meta": {"source": "manager", "target": "user"},
                         "task_queue": [],
@@ -510,6 +537,7 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
                     goto=END,
                     update={
                         "messages": [AIMessage(content=f"ขออภัยครับ ระบบพยายามแก้ปัญหาแล้วแต่ยังไม่สำเร็จ: {error_msg}")],
+                        "research_error": error_msg,
                         "route_meta": {"source": "manager", "target": "user"},
                         "task_queue": [],
                         "replan_count": replan_count,
@@ -549,6 +577,7 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
         # post_equity_narrative/equity_synthesizer_node ทับ route_meta ใหม่ทั้งก้อนทุก hop ถ้าเก็บ
         # save_to_vault ไว้ใน route_meta อย่างเดียวจะหายก่อนถึง post_equity_intel_node ที่ปลายทาง
         state_update = {
+            "research_error": None,
             "messages": messages_update + [HumanMessage(content=instruction, name="manager")],
             "route_meta": meta,
             "task_queue": rest,
@@ -913,7 +942,9 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
                 active_equity_quant,
                 sanitize_messages_for_llm([task_message]),
                 config=config,
-                extract_reply_fn=extract_worker_reply,
+                extract_reply_fn=lambda messages: extract_worker_reply(
+                    messages, preferred_tool_name="compute_equity_quant_signals"
+                ),
                 schema_cls=QuantSignals,
             )
         return {"messages": [AIMessage(content=reply, name="equity_quant")]}

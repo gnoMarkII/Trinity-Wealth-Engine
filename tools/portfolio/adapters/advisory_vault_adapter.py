@@ -14,7 +14,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.llm_factory import get_chat_model
 from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
@@ -70,6 +70,16 @@ class PortfolioStateAdapter:
     def get_current_portfolio_state(self, refresh_prices: bool = False, portfolio_id: str = "default") -> Any:
         from tools.portfolio.core import get_structured_portfolio_state
         return get_structured_portfolio_state(refresh_prices=refresh_prices, portfolio_id=portfolio_id)
+
+    def list_portfolio_ids(self) -> List[str]:
+        """Return available portfolio IDs (fail-open fallback to ['default'])."""
+        try:
+            from tools.portfolio.core import list_portfolios
+            ids = [str(meta.id) for meta in list_portfolios() if getattr(meta, "id", None)]
+            return ids or ["default"]
+        except Exception as e:
+            log.debug("Could not list portfolio IDs: %s", e)
+            return ["default"]
 
 
 class MacroContextAdapter:

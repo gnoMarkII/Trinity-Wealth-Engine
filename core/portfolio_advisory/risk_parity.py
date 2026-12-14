@@ -153,25 +153,13 @@ def compute_bucket_active_share_pct(
     return active_share.quantize(_TWO_DP, rounding=ROUND_HALF_UP)
 
 
-def compute_risk_contributions_and_parity(
-    weights: Dict[str, Decimal],
-    volatilities: Dict[str, Decimal],
-    pairwise_correlations: Optional[Dict[Tuple[str, str], Decimal]] = None,
-    default_correlation: Decimal = Decimal("0.30"),
-    shrinkage_factor: Decimal = Decimal("0.10"),
-) -> RiskContributionSummary:
-    """Compute Euler risk decomposition and inverse-volatility weights for a portfolio.
-
-    Args:
-        weights: Asset weights (proportional or percent, e.g. {"PTT": Decimal("30"), "AAPL": Decimal("70")}).
-        volatilities: Annualized volatility in percent (e.g. {"PTT": Decimal("20.0"), "AAPL": Decimal("25.0")}).
-        pairwise_correlations: Optional map of ((asset_a, asset_b), corr) in [-1.0, 1.0].
-        default_correlation: Fallback correlation between different assets if not in pairwise_correlations.
-        shrinkage_factor: Linear shrinkage towards target constant correlation (0.0 to 1.0).
-
-    Returns:
-        RiskContributionSummary with total portfolio volatility, TRC% per asset, and inverse-vol weights.
-    """
+def _build_shrunk_correlation_matrix(
+    assets: List[str],
+    pairwise_correlations: Optional[Dict[Tuple[str, str], Decimal]],
+    default_correlation: Decimal,
+    shrinkage_factor: Decimal,
+) -> List[List[Decimal]]:
+    """Validate pairwise correlations and build an asset-aligned symmetric PSD correlation matrix."""
     const_corr = _to_finite_decimal(default_correlation, "default_correlation")
     if const_corr < Decimal("-1") or const_corr > _ONE:
         raise ValueError(f"default_correlation must be in [-1, 1], got {const_corr}")
@@ -180,7 +168,6 @@ def compute_risk_contributions_and_parity(
     if lamb < _ZERO or lamb > _ONE:
         raise ValueError(f"shrinkage_factor must be in [0, 1], got {lamb}")
 
-    # Validate pairwise correlation map once and build symmetric unordered lookup
     symmetric_corr: Dict[Tuple[str, str], Decimal] = {}
     if pairwise_correlations:
         for pair, raw_val in pairwise_correlations.items():
@@ -201,6 +188,55 @@ def compute_risk_contributions_and_parity(
                 )
             symmetric_corr[canon] = c_dec
 
+    n = len(assets)
+    corr_rows: List[List[Decimal]] = [[_ZERO for _ in range(n)] for _ in range(n)]
+    for i in range(n):
+        corr_rows[i][i] = _ONE
+        for j in range(i + 1, n):
+            a_i = assets[i]
+            a_j = assets[j]
+            canon = (a_i, a_j) if a_i < a_j else (a_j, a_i)
+            c_val = symmetric_corr[canon] if canon in symmetric_corr else const_corr
+            shrunk_c = (_ONE - lamb) * c_val + lamb * const_corr
+            if shrunk_c > _ONE:
+                shrunk_c = _ONE
+            elif shrunk_c < Decimal("-1"):
+                shrunk_c = Decimal("-1")
+            corr_rows[i][j] = shrunk_c
+            corr_rows[j][i] = shrunk_c
+
+    _assert_correlation_matrix_psd(corr_rows)
+    return corr_rows
+
+
+def compute_risk_contributions_and_parity(
+    weights: Dict[str, Decimal],
+    volatilities: Dict[str, Decimal],
+    pairwise_correlations: Optional[Dict[Tuple[str, str], Decimal]] = None,
+    default_correlation: Decimal = Decimal("0.30"),
+    shrinkage_factor: Decimal = Decimal("0.10"),
+) -> RiskContributionSummary:
+    """Compute Euler risk decomposition and inverse-volatility weights for a portfolio.
+
+    Args:
+        weights: Asset weights (proportional or percent, e.g. {"PTT": Decimal("30"), "AAPL": Decimal("70")}).
+        volatilities: Annualized volatility in percent (e.g. {"PTT": Decimal("20.0"), "AAPL": Decimal("25.0")}).
+        pairwise_correlations: Optional map of ((asset_a, asset_b), corr) in [-1.0, 1.0].
+        default_correlation: Fallback correlation between different assets if not in pairwise_correlations.
+        shrinkage_factor: Linear shrinkage towards target constant correlation (0.0 to 1.0).
+
+    Returns:
+        RiskContributionSummary with total portfolio volatility, TRC% per asset, and inverse-vol weights.
+    """
+    # Validate scalar params & pairwise correlation map once before asset filtering
+    const_corr = _to_finite_decimal(default_correlation, "default_correlation")
+    if const_corr < Decimal("-1") or const_corr > _ONE:
+        raise ValueError(f"default_correlation must be in [-1, 1], got {const_corr}")
+
+    lamb = _to_finite_decimal(shrinkage_factor, "shrinkage_factor")
+    if lamb < _ZERO or lamb > _ONE:
+        raise ValueError(f"shrinkage_factor must be in [0, 1], got {lamb}")
+
     # Sort assets canonically for permutation invariance
     assets: List[str] = []
     parsed_weights: Dict[str, Decimal] = {}
@@ -219,6 +255,7 @@ def compute_risk_contributions_and_parity(
             parsed_vols[k] = v_dec
 
     if not assets:
+        _build_shrunk_correlation_matrix([], pairwise_correlations, const_corr, lamb)
         return RiskContributionSummary(
             total_portfolio_variance=Decimal("0.0000"),
             total_portfolio_volatility_pct=Decimal("0.00"),
@@ -243,26 +280,8 @@ def compute_risk_contributions_and_parity(
 
     norm_w: Dict[str, Decimal] = {a: parsed_weights[a] / total_w for a in assets}
 
-    # 1. Build symmetric correlation matrix with explicit zero preservation
-    n = len(assets)
-    corr_rows: List[List[Decimal]] = [[_ZERO for _ in range(n)] for _ in range(n)]
-    for i in range(n):
-        corr_rows[i][i] = _ONE
-        for j in range(i + 1, n):
-            a_i = assets[i]
-            a_j = assets[j]
-            canon = (a_i, a_j) if a_i < a_j else (a_j, a_i)
-            c_val = symmetric_corr[canon] if canon in symmetric_corr else const_corr
-            shrunk_c = (_ONE - lamb) * c_val + lamb * const_corr
-            if shrunk_c > _ONE:
-                shrunk_c = _ONE
-            elif shrunk_c < Decimal("-1"):
-                shrunk_c = Decimal("-1")
-            corr_rows[i][j] = shrunk_c
-            corr_rows[j][i] = shrunk_c
-
-    # 2. Verify positive-semidefiniteness (allows valid zero-variance hedges, rejects invalid matrices)
-    _assert_correlation_matrix_psd(corr_rows)
+    # 1-2. Build shrunk symmetric correlation matrix and verify PSD
+    corr_rows = _build_shrunk_correlation_matrix(assets, pairwise_correlations, const_corr, lamb)
 
     # 3. Covariance matrix & Marginal contribution vector Cov * w
     cov_w: Dict[str, Decimal] = {a: _ZERO for a in assets}
@@ -314,3 +333,83 @@ def compute_risk_contributions_and_parity(
         risk_contribution_status="AVAILABLE",
         risk_contribution_reason=None,
     )
+
+
+def solve_equal_risk_contribution_weights(
+    volatilities: Dict[str, Decimal],
+    pairwise_correlations: Optional[Dict[Tuple[str, str], Decimal]] = None,
+    risk_budgets: Optional[Dict[str, Decimal]] = None,
+    default_correlation: Decimal = Decimal("0.30"),
+    shrinkage_factor: Decimal = Decimal("0.10"),
+    max_iterations: int = 60,
+    tolerance: Decimal = Decimal("0.0001"),
+) -> Dict[str, Decimal]:
+    """Solve Equal Risk Contribution (ERC) / Risk-Budgeting weights via covariance fixed-point iteration.
+
+    Uses damped Maillard-Roncalli-Teiletche multiplicative updates in pure Decimal arithmetic,
+    returning weights summing to exact 100.00%.
+    """
+    assets: List[str] = []
+    parsed_vols: Dict[str, Decimal] = {}
+    for k in sorted(volatilities.keys()):
+        v_dec = _to_finite_decimal(volatilities[k], f"volatilities[{k}]")
+        if v_dec < _ZERO:
+            raise ValueError(f"volatilities[{k}] must be non-negative, got {v_dec}")
+        if v_dec > _ZERO:
+            assets.append(k)
+            parsed_vols[k] = v_dec
+
+    n = len(assets)
+    if n == 0:
+        return {}
+    if n == 1:
+        return {assets[0]: Decimal("100.00")}
+
+    corr_rows = _build_shrunk_correlation_matrix(
+        assets=assets,
+        pairwise_correlations=pairwise_correlations,
+        default_correlation=default_correlation,
+        shrinkage_factor=shrinkage_factor,
+    )
+
+    cov_rows: List[List[Decimal]] = [[_ZERO for _ in range(n)] for _ in range(n)]
+    for i in range(n):
+        for j in range(n):
+            cov_rows[i][j] = parsed_vols[assets[i]] * parsed_vols[assets[j]] * corr_rows[i][j]
+
+    # Target risk budgets normalized to sum == 1
+    if risk_budgets:
+        raw_b = [max(Decimal("0.0001"), _to_finite_decimal(risk_budgets.get(a, _ONE), f"risk_budgets[{a}]")) for a in assets]
+    else:
+        raw_b = [_ONE for _ in range(n)]
+    b_sum = sum(raw_b, _ZERO)
+    budgets = [b / b_sum for b in raw_b]
+
+    # Start from inverse-volatility weighted by target budget
+    w = [budgets[i] / parsed_vols[assets[i]] for i in range(n)]
+    w_sum = sum(w, _ZERO)
+    w = [wi / w_sum for wi in w]
+
+    eps_rc = Decimal("1e-9")
+    for _ in range(max_iterations):
+        cw = [sum((cov_rows[i][j] * w[j] for j in range(n)), _ZERO) for i in range(n)]
+        port_var = sum((w[i] * cw[i] for i in range(n)), _ZERO)
+        if port_var <= _ZERO_VAR_EPS:
+            break
+
+        rc = [(w[i] * cw[i]) / port_var for i in range(n)]
+        max_err = max((abs(rc[i] - budgets[i]) for i in range(n)), default=_ZERO)
+        if max_err <= tolerance:
+            break
+
+        w_next: List[Decimal] = []
+        for i in range(n):
+            denom = rc[i] if rc[i] > eps_rc else eps_rc
+            ratio = budgets[i] / denom
+            damped_factor = ratio.sqrt() if ratio > _ZERO else _ONE
+            w_next.append(max(eps_rc, w[i] * damped_factor))
+        w_next_sum = sum(w_next, _ZERO)
+        w = [wi / w_next_sum for wi in w_next]
+
+    raw_pcts = {assets[i]: w[i] * _HUNDRED for i in range(n)}
+    return _close_to_hundred_percent(raw_pcts, assets)

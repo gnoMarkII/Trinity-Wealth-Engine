@@ -105,8 +105,6 @@ export const ROOM_LAYOUT = {
   duelRightPos: { x: 1.02, y: 0, z: 2.45 } as Vec3,
   hermesPodiumPos: { x: 0, y: 0, z: -6.05 } as Vec3,
   hermesStandPos: { x: 0, y: 0.14, z: -6.65 } as Vec3,
-  mainWallScreenPos: { x: 0.6, y: 3.35, z: -9.05 } as Vec3,
-  boardWallScreenPos: { x: 7.45, y: 2.9, z: -7.85 } as Vec3,
   ceoRoomCenter: { x: -9.6, y: 0, z: -6.3 } as Vec3,
   userCeoSeatPos: { x: -9.6, y: 0, z: -7.1 } as Vec3,
   userInterjectPos: { x: -2.65, y: 0, z: 1.35 } as Vec3,
@@ -297,8 +295,10 @@ export interface ChoreographyInput {
   metasById: Record<string, SpeakerVisualMeta>
   orderedPanelIds: string[]
   turns: RoundtableTurnDTO[]
+  activeTurnId?: string | null
   activeSpeakerId: string | null
   thinkingSpeakerId: string | null
+  isStreaming?: boolean
   roundStage: string | null
   hasActiveSandboxMath: boolean
   finalRating?: RoundtableStanceType | string | null
@@ -439,13 +439,27 @@ export function computeRoundtableChoreography(input: ChoreographyInput): Choreog
     latestTurnBySpeaker[t.speaker_id] = t
   }
 
+  // Saved turns describe history, not ongoing playback. Once live signals
+  // clear, return everyone to their original seats instead of replaying the finale.
+  const hasLiveActivity = Boolean(
+    input.activeSpeakerId || input.thinkingSpeakerId || input.isStreaming,
+  )
+  const matchedTurnById = input.activeTurnId
+    ? input.turns.find((t) => t.turn_id === input.activeTurnId)
+    : undefined
+  const playbackTurn =
+    matchedTurnById ??
+    (input.activeSpeakerId ? latestTurnBySpeaker[input.activeSpeakerId] : undefined) ??
+    null
   const effectiveStage = demoPreset
     ? demoPreset.stage
-    : mapRawStageToStepperId(
-        input.roundStage ?? latestTurn?.round_stage,
-        input.turns.length > 0,
-        Boolean(input.finalRating && input.finalRating !== 'REVIEW'),
-      )
+    : hasLiveActivity
+      ? mapRawStageToStepperId(
+          playbackTurn?.round_stage ?? input.roundStage ?? latestTurn?.round_stage,
+          input.turns.length > 0,
+          Boolean(input.finalRating && input.finalRating !== 'REVIEW'),
+        )
+      : 'idle'
 
   const activeStepIndex =
     effectiveStage === 'idle'
@@ -454,7 +468,7 @@ export function computeRoundtableChoreography(input: ChoreographyInput): Choreog
 
   const effectiveActiveSpeaker = demoPreset
     ? demoPreset.activeSpeakerId
-    : (input.activeSpeakerId ?? (effectiveStage !== 'idle' ? latestTurn?.speaker_id ?? null : null))
+    : input.activeSpeakerId
 
   const effectiveThinkingSpeaker = demoPreset
     ? (demoPreset.thinkingSpeakerId ?? null)
@@ -466,8 +480,9 @@ export function computeRoundtableChoreography(input: ChoreographyInput): Choreog
     duelPair = [demoPreset.activeSpeakerId, demoPreset.duelOpponentId]
   } else if (effectiveStage === 'crossfire') {
     const cfSpeaker = effectiveActiveSpeaker || latestTurn?.speaker_id || 'skeptic_guru'
+    const cfTurn = playbackTurn?.speaker_id === cfSpeaker ? playbackTurn : latestTurn
     const opponent =
-      (latestTurn?.speaker_id === cfSpeaker ? latestTurn.replying_to : null) ||
+      (cfTurn?.speaker_id === cfSpeaker ? cfTurn.replying_to : null) ||
       (cfSpeaker === 'growth_guru' ? 'skeptic_guru' : 'growth_guru')
     if (
       PANEL_GURU_IDS.includes(cfSpeaker as (typeof PANEL_GURU_IDS)[number]) &&
@@ -522,7 +537,8 @@ export function computeRoundtableChoreography(input: ChoreographyInput): Choreog
         stance: demoPreset.bubbles[sid]!.stance,
       }
     }
-    const speakerTurn = latestTurnBySpeaker[sid]
+    const speakerTurn =
+      playbackTurn && playbackTurn.speaker_id === sid ? playbackTurn : latestTurnBySpeaker[sid]
     if (!speakerTurn) {
       return { text: '', stance: latestStanceBySpeaker[sid] }
     }
@@ -627,7 +643,7 @@ export function computeRoundtableChoreography(input: ChoreographyInput): Choreog
       continue
     }
 
-    // Idle state before meeting starts -> sit at Zone C 2-monitor research desks
+    // Before or after playback -> return to the original Zone C research desks
     if (effectiveStage === 'idle') {
       const desk = WORKSTATION_SLOTS[sid]
       const targetPos = desk ? desk.chairPos : ROOM_LAYOUT.councilCenter
@@ -687,12 +703,7 @@ export function computeRoundtableChoreography(input: ChoreographyInput): Choreog
     // Standard Council Table seating around the Zone A Circular Holo-Console
     const seatIdx = Math.max(0, orderedEnabledPanelIds.indexOf(sid))
     const councilTransform = getCouncilSeatTransform(seatIdx)
-    const lookTarget =
-      effectiveStage === 'synthesis'
-        ? ROOM_LAYOUT.mainWallScreenPos
-        : ROOM_LAYOUT.councilCenter
-
-    const targetRotY = yawToward(councilTransform.pos, lookTarget)
+    const targetRotY = yawToward(councilTransform.pos, ROOM_LAYOUT.councilCenter)
 
     // Smoothly turn head toward whoever is currently presenting if seated neighbor is listening
     let headLookYaw = 0

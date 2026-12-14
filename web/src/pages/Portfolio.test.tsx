@@ -513,5 +513,63 @@ describe('Portfolio Page', () => {
     await waitFor(() => expect(api.getActualGoals).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.getAllByText('฿628,245.67').length).toBeGreaterThanOrEqual(2))
   })
+
+  it('shows จัดสรร PVD tab only for portfolios with PVD holdings/statements and redirects non-PVD tab=pvd', async () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/?tab=pvd&portfolio_id=default']}>
+        <Portfolio />
+        <CurrentQuery />
+      </MemoryRouter>
+    )
+
+    // Non-PVD portfolio hides จัดสรร PVD tab and redirects tab=pvd -> overview
+    await waitFor(() => expect(screen.queryByRole('button', { name: /จัดสรร PVD/i })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('current-query')).toHaveTextContent('tab=overview'))
+    unmount()
+
+    // PVD portfolio reveals จัดสรร PVD tab
+    vi.mocked(api.getActualPortfolioState).mockResolvedValueOnce({
+      last_updated: '2026-12-06T10:00:00Z',
+      fx_rates: { USD: 35.0 },
+      summary: { total_value_thb: 500000, total_cost_basis_thb: 450000, total_unrealized_profit: 50000, passive_income_ytd: 0 },
+      allocation_targets: [],
+      holdings: [
+        {
+          symbol: 'PVD_SINSA_GLOB',
+          asset_type: 'PVD',
+          units: 10000,
+          bucket_id: 'retirement_pvd',
+          avg_cost_usd: null,
+          avg_cost_thb: 45,
+          current_price_usd: null,
+          current_price_thb: 50,
+          market_value_thb: 500000,
+          unrealized_pnl_percent: 11.1,
+          unrealized_pnl_value: 50000,
+          market_cap_tier: null,
+          yield_on_cost: null,
+          company_name: 'B-GLOBAL',
+          pe_ratio: null,
+          eps: null,
+          payout_ratio: null,
+          market_cap_value: null,
+          dividend_per_share: null,
+          dividend_yield: null,
+          accumulated_dividend_thb: null,
+          fundamentals_updated_at: null,
+        },
+      ],
+      price_refresh_info: null,
+      pvd_statements: [],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/?portfolio_id=port_pvd']}>
+        <Portfolio />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByRole('button', { name: /จัดสรร PVD/i })).toBeInTheDocument()
+  })
 })
 

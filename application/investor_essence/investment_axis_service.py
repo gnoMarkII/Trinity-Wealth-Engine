@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from core.investor_essence.investment_axis import (
     build_confirmed_axis,
+    ensure_gold_allocation_row,
     validate_axis_completeness,
 )
 from core.investor_essence.financial_context import (
@@ -207,7 +208,7 @@ class InvestmentAxisService:
                     is_confirmed=rf.is_confirmed,
                 )
 
-            alloc_rows = [
+            alloc_rows = ensure_gold_allocation_row([
                 AllocationPlanRow(
                     allocation_id=r.allocation_id,
                     category_name=r.category_name,
@@ -215,7 +216,7 @@ class InvestmentAxisService:
                     role_description=r.role_description,
                 )
                 for r in proposal.allocation_rows
-            ]
+            ])
 
             draft_id = f"axis_draft_{portfolio_id}_{self._id_gen.new_id()}"
             now_iso = self._clock.now_utc()

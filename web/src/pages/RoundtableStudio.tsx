@@ -493,6 +493,8 @@ export default function RoundtableStudio() {
             )
           },
           onPaused: () => {
+            // Backend cancels in-flight TTS tasks when the stream pauses.
+            voicePlayer.clearQueue()
             setIsStreaming(false)
             setThinkingSpeakerId(null)
             showNotice('หยุดรอบการถกเถียงชั่วคราวเพื่อรับคำถามแทรกของคุณ', 'info')
@@ -502,6 +504,8 @@ export default function RoundtableStudio() {
             setThinkingSpeakerId(null)
           },
           onError: (msg) => {
+            // No audio_ready events can arrive after a failed stream.
+            voicePlayer.clearQueue()
             setIsStreaming(false)
             setThinkingSpeakerId(null)
             showNotice(msg, 'error')
@@ -1138,14 +1142,14 @@ export default function RoundtableStudio() {
       turns={visibleTurns}
       prioritizedSpeakers={activeDetail?.prioritized_speakers ?? []}
       userRoleModels={activeDetail?.user_role_models ?? []}
+      activeTurnId={voicePlayer.activeTurnId}
       activeSpeakerId={voicePlayer.activeSpeakerId}
       thinkingSpeakerId={visibleThinkingSpeakerId}
+      isStreaming={isStreaming}
       thinkingStage={thinkingStage}
       mutedSpeakers={voicePlayer.mutedSpeakers}
       primaryTicker={activeDetail?.session.primary_ticker}
-      portfolioAttachmentState={resolvedPortfolioAttachmentState}
       finalRating={visibleDecisionPlaybook?.final_rating ?? activeDetail?.session.final_rating}
-      pillarCoverage={visiblePillarCoverage}
       hasRecentSandboxMath={toolRecords.length > 0 || (isInterjecting && runSandboxMath)}
       voiceEnabled={voicePlayer.voiceEnabled}
       getVoiceEnergy={voicePlayer.getVoiceEnergy}

@@ -3,10 +3,10 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
 import requests
 
@@ -32,7 +32,9 @@ _NAV_HISTORY_URL_TEMPLATE = "https://www.finnomena.com/fn3/api/fund/v2/public/fu
 _PORTFOLIO_URL_TEMPLATE = "https://www.finnomena.com/fn3/api/fund/v2/public/funds/{fund_id}/portfolio"
 _DEFAULT_TIMEOUT = 8.0
 _CATALOG_TTL_SECONDS = 86400.0  # 24 hours
+_MISS_FORCE_REFRESH_COOLDOWN_SECONDS = 3600.0  # 1 hour cooldown between miss-triggered force refreshes
 _CONSTITUENTS_TTL_SECONDS = 7 * 86400.0  # 7 days
+_CONSTITUENTS_CACHE_VERSION = 3
 _USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 def _extract_elements(val: Any) -> tuple[Optional[str], list[dict]]:
     """Extract (data_date, elements_list) from either a dict with 'elements' or a raw list."""
@@ -69,12 +71,16 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         self._cache_file = self._cache_dir / "finnomena_funds_catalog.json"
         self._names_cache_file = self._cache_dir / "finnomena_funds_names.json"
         self._constituents_cache_file = self._cache_dir / "finnomena_constituents_cache.json"
+        self._nav_history_cache_file = self._cache_dir / "finnomena_nav_history_cache.json"
         
         self._lock = threading.RLock()
         self._catalog: Dict[str, str] = {}  # normalized_code -> fund_id
         self._fund_names: Dict[str, str] = {}  # normalized_code -> full fund name (Thai/English)
         self._catalog_loaded_at: float = 0.0
+        self._last_miss_refresh_at: float = 0.0
         self._nav_history_cache: Dict[str, Dict[str, float]] = {}  # fund_id -> {date_iso: nav_value}
+        self._nav_history_cached_at: Dict[str, float] = {}  # fund_id -> epoch seconds
+        self._nav_history_disk_loaded: bool = False
         self._constituents_cache: Dict[str, dict] = {}  # symbol -> cached dict
         self._constituents_loaded: bool = False
         self._session = requests.Session()
@@ -200,9 +206,16 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         if not fid:
             fid = self._catalog.get(norm.replace(" ", "-"))
         if not fid:
-            # Try reloading once in case of a newly listed fund
-            self.refresh_catalog(force=True)
-            fid = self._catalog.get(norm) or self._catalog.get(norm.replace(" ", "-"))
+            with self._lock:
+                fid = self._catalog.get(norm) or self._catalog.get(norm.replace(" ", "-"))
+                if not fid:
+                    cooldown = min(self._catalog_ttl, _MISS_FORCE_REFRESH_COOLDOWN_SECONDS)
+                    now = time.time()
+                    if (now - self._last_miss_refresh_at) >= cooldown and (now - self._catalog_loaded_at) >= cooldown:
+                        # Try reloading at most once per cooldown window in case of a newly listed fund
+                        self._last_miss_refresh_at = now
+                        self.refresh_catalog(force=True)
+                        fid = self._catalog.get(norm) or self._catalog.get(norm.replace(" ", "-"))
         return fid
 
     def _lookup_fund_name_cached(self, symbol: str) -> Optional[str]:
@@ -218,6 +231,39 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             self.refresh_catalog(force=True)
             name = self._lookup_fund_name_cached(symbol)
         return name
+
+    def search_funds(self, query: str, limit: int = 20) -> List[Dict[str, str]]:
+        """Search Thai mutual fund catalog by short code or Thai/English fund name."""
+        self._ensure_catalog()
+        clean_q = self._normalize_code(query or "")
+        if not clean_q or limit <= 0:
+            return []
+
+        if not self._fund_names and self._catalog:
+            self.refresh_catalog(force=True)
+
+        seen_fids: set[str] = set()
+        scored_matches: List[Tuple[int, str, Dict[str, str]]] = []
+        for sym, fid in self._catalog.items():
+            if fid in seen_fids:
+                continue
+            name = self._fund_names.get(sym, "")
+            upper_name = name.upper()
+            rank: Optional[int] = None
+            if sym == clean_q or sym.replace("-", " ") == clean_q:
+                rank = 0
+            elif sym.startswith(clean_q):
+                rank = 1
+            elif clean_q in sym:
+                rank = 2
+            elif clean_q in upper_name:
+                rank = 3
+            if rank is not None:
+                seen_fids.add(fid)
+                scored_matches.append((rank, sym, {"symbol": sym, "name": name or sym, "fund_id": fid}))
+
+        scored_matches.sort(key=lambda item: (item[0], len(item[1]), item[1]))
+        return [item[2] for item in scored_matches[:limit]]
 
     def fetch_nav(self, symbol: str) -> Optional[FundNavData]:
         """Fetch latest daily NAV for a Thai mutual fund."""
@@ -271,20 +317,72 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             log.warning("Failed to fetch NAV for %s (id=%s): %s", clean_sym, fund_id, e)
             return None
 
-    def fetch_historical_nav(self, symbol: str, target_date: str) -> Optional[float]:
-        """Fetch historical NAV for a Thai mutual fund on a specific date (YYYY-MM-DD).
-        
-        If exact date is not available (e.g. weekend/holiday), returns the latest
-        available NAV on or before target_date.
-        """
+    def _load_nav_history_disk_cache(self) -> None:
+        with self._lock:
+            if self._nav_history_disk_loaded:
+                return
+            if self._nav_history_cache_file.exists():
+                try:
+                    with open(self._nav_history_cache_file, "r", encoding="utf-8") as f:
+                        raw = json.load(f)
+                        if isinstance(raw, dict):
+                            for fid, entry in raw.items():
+                                if isinstance(entry, dict) and isinstance(entry.get("navs"), dict):
+                                    self._nav_history_cache[fid] = {
+                                        str(k): float(v) for k, v in entry["navs"].items()
+                                    }
+                                    self._nav_history_cached_at[fid] = float(entry.get("cached_at", 0.0))
+                except Exception as e:
+                    log.warning("Failed to load NAV history cache: %s", e)
+            self._nav_history_disk_loaded = True
+
+    def _save_nav_history_disk_cache(self) -> None:
+        try:
+            from tools.archivist.maintenance_guard import assert_write_allowed
+            assert_write_allowed(self._cache_dir)
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                fid: {
+                    "cached_at": self._nav_history_cached_at.get(fid, time.time()),
+                    "navs": navs,
+                }
+                for fid, navs in self._nav_history_cache.items()
+            }
+            _atomic_write_to(self._nav_history_cache_file, json.dumps(payload, ensure_ascii=False))
+        except Exception as e:
+            log.warning("Failed to save NAV history cache: %s", e)
+
+    def _resolve_fund_id_with_fallbacks(self, symbol: str) -> Optional[str]:
         clean_sym = symbol.strip()
-        fund_id = self.get_fund_id(clean_sym)
+        resolved_sym, _ = resolve_pvd_symbol(clean_sym)
+        fund_id = self.get_fund_id(resolved_sym)
+        if not fund_id:
+            candidate_base = re.sub(
+                r"(?:-(?:UH|X|A|D|E|SSF|RMF|P|I|B|\([A-Z0-9]+\)))+$",
+                "",
+                resolved_sym,
+                flags=re.IGNORECASE,
+            )
+            candidate_base = re.sub(r"\([A-Z0-9]+\)$", "", candidate_base).strip()
+            fund_id = self.get_fund_id(candidate_base)
+            if not fund_id and resolved_sym.endswith("E"):
+                fund_id = self.get_fund_id(resolved_sym[:-1] + "(E)") or self.get_fund_id(resolved_sym[:-1] + "-E")
+        return fund_id
+
+    def _ensure_nav_history(self, symbol: str) -> Optional[Dict[str, float]]:
+        clean_sym = symbol.strip()
+        fund_id = self._resolve_fund_id_with_fallbacks(clean_sym)
         if not fund_id:
             log.debug("Symbol '%s' not found for historical NAV query.", clean_sym)
             return None
 
-        # Check cache
-        if fund_id not in self._nav_history_cache:
+        self._load_nav_history_disk_cache()
+        now = time.time()
+        cached_at = self._nav_history_cached_at.get(fund_id, 0.0)
+        is_fresh = fund_id in self._nav_history_cache and (
+            cached_at == 0.0 or (now - cached_at) < self._catalog_ttl
+        )
+        if not is_fresh:
             url = _NAV_HISTORY_URL_TEMPLATE.format(fund_id=fund_id)
             try:
                 log.info("Fetching historical NAV series for %s (id=%s)...", clean_sym, fund_id)
@@ -308,12 +406,25 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                         d_str = str(raw_d)[:10]
                         history_dict[d_str] = float(raw_v)
 
-                self._nav_history_cache[fund_id] = history_dict
+                with self._lock:
+                    self._nav_history_cache[fund_id] = history_dict
+                    self._nav_history_cached_at[fund_id] = now
+                    self._save_nav_history_disk_cache()
             except Exception as e:
                 log.warning("Failed to fetch historical NAV for %s (id=%s): %s", clean_sym, fund_id, e)
-                return None
+                if fund_id not in self._nav_history_cache:
+                    return None
 
-        history = self._nav_history_cache.get(fund_id, {})
+        return self._nav_history_cache.get(fund_id, {})
+
+    def fetch_historical_nav(self, symbol: str, target_date: str) -> Optional[float]:
+        """Fetch historical NAV for a Thai mutual fund on a specific date (YYYY-MM-DD).
+
+        If exact date is not available (e.g. weekend/holiday), returns the latest
+        available NAV on or before target_date.
+        """
+        clean_sym = symbol.strip()
+        history = self._ensure_nav_history(clean_sym)
         if not history:
             return None
 
@@ -331,6 +442,33 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             return round(history[closest_date], 4)
 
         return None
+
+    def fetch_nav_series(self, symbol: str, lookback_days: int = 756) -> List[Tuple[str, Decimal]]:
+        """Fetch sorted ascending (YYYY-MM-DD, Decimal_nav) history series for a fund."""
+        history = self._ensure_nav_history(symbol)
+        if not history:
+            return []
+
+        sorted_dates = sorted(history.keys())
+        if not sorted_dates:
+            return []
+
+        cutoff_iso: Optional[str] = None
+        if lookback_days > 0:
+            try:
+                latest_d = datetime.strptime(sorted_dates[-1], "%Y-%m-%d").date()
+                cutoff_iso = (latest_d - timedelta(days=lookback_days)).isoformat()
+            except ValueError:
+                cutoff_iso = None
+
+        series: List[Tuple[str, Decimal]] = []
+        for d_str in sorted_dates:
+            if cutoff_iso and d_str < cutoff_iso:
+                continue
+            val = history[d_str]
+            if val is not None and val > 0:
+                series.append((d_str, Decimal(str(round(val, 4)))))
+        return series
 
     def _load_constituents_cache(self) -> None:
         """Load constituents from disk cache into memory."""
@@ -368,7 +506,10 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         cached_entry = self._constituents_cache.get(cache_key)
         if cached_entry:
             cached_at = cached_entry.get("cached_at", 0.0)
-            if now - cached_at < self._constituents_ttl:
+            if (
+                cached_entry.get("version") == _CONSTITUENTS_CACHE_VERSION
+                and now - cached_at < self._constituents_ttl
+            ):
                 try:
                     return FundConstituentsData.model_validate(cached_entry["data"])
                 except Exception as e:
@@ -474,13 +615,32 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                     )
 
             if not sector_breakdown and raw_sector:
+                raw_sector_names = {
+                    str(sec.get("name") or sec.get("sector_name") or "").strip()
+                    for sec in raw_sector
+                }
+                # Finnomena's Morningstar Thai feed labels Consumer Defensive/Staples as
+                # "สาธารณูปโภคพื้นฐาน" when "อรรถประโยชน์" (Utilities) is also present.
+                has_morningstar_staples_collision = (
+                    "สาธารณูปโภคพื้นฐาน" in raw_sector_names and "อรรถประโยชน์" in raw_sector_names
+                )
+                sector_totals: Dict[str, tuple[str, Decimal]] = {}
                 for sec in raw_sector:
                     sec_raw_name = str(sec.get("name") or sec.get("sector_name") or "").strip()
                     try:
                         sec_pct = Decimal(str(sec.get("percent") or 0))
                     except Exception:
                         sec_pct = Decimal("0")
-                    sec_en, sec_th = normalize_sector_name(sec_raw_name)
+                    if has_morningstar_staples_collision and sec_raw_name == "สาธารณูปโภคพื้นฐาน":
+                        sec_en, sec_th = normalize_sector_name("Consumer Staples")
+                    else:
+                        sec_en, sec_th = normalize_sector_name(sec_raw_name)
+                    if sec_en in sector_totals:
+                        prev_th, prev_pct = sector_totals[sec_en]
+                        sector_totals[sec_en] = (prev_th, prev_pct + sec_pct)
+                    else:
+                        sector_totals[sec_en] = (sec_th, sec_pct)
+                for sec_en, (sec_th, sec_pct) in sector_totals.items():
                     sector_breakdown.append(
                         FundSectorItem(
                             sector_name_th=sec_th,
@@ -559,6 +719,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
 
         with self._lock:
             self._constituents_cache[cache_key] = {
+                "version": _CONSTITUENTS_CACHE_VERSION,
                 "cached_at": now,
                 "data": json.loads(result.model_dump_json()),
             }

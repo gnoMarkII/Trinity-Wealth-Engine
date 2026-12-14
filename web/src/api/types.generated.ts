@@ -58,6 +58,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/pvd/funds/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Thai mutual funds from Finnomena catalog for Bank PVD mapping */
+        get: operations["search_pvd_proxy_funds_endpoint_api_portfolio_pvd_funds_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/{portfolio_id}/pvd/menu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Bank PVD selectable fund menu and constraints */
+        get: operations["get_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_get"];
+        /** Save Bank PVD selectable fund menu, Include/Lock/Exclude states, and plan rules */
+        put: operations["save_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/{portfolio_id}/pvd/menu/seed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Seed Bank PVD fund menu from current statement holdings and/or BBLAM SINSA preset */
+        post: operations["seed_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_seed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/{portfolio_id}/pvd/menu/bulk-parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Parse multi-line bank PVD fund list and auto-match Finnomena proxy symbols */
+        post: operations["bulk_parse_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_bulk_parse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/{portfolio_id}/pvd/recommend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compute deterministic Tier-1 PVD allocation recommendation or What-If simulation */
+        post: operations["recommend_pvd_quant_endpoint_api_portfolio__portfolio_id__pvd_recommend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/{portfolio_id}/pvd/recommend/ai-assisted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run AI Signal Analyst over system intel and compute bounded deterministic PVD weights */
+        post: operations["recommend_pvd_ai_assisted_endpoint_api_portfolio__portfolio_id__pvd_recommend_ai_assisted_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/pvd/notebooklm/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get PVD NotebookLM export status and source checklist by export ID */
+        get: operations["get_pvd_notebooklm_export_by_id_api_portfolio_pvd_notebooklm_exports__export_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/pvd/notebooklm/exports/{export_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a failed or partial PVD NotebookLM export using its frozen bundle */
+        post: operations["retry_pvd_notebooklm_export_api_portfolio_pvd_notebooklm_exports__export_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/{portfolio_id}/pvd/notebooklm/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Freeze PVD allocation corpus bundle and dispatch NotebookLM research export */
+        post: operations["export_pvd_to_notebooklm_api_portfolio__portfolio_id__pvd_notebooklm_exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/{portfolio_id}/pvd/notebooklm/exports/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the most recent PVD NotebookLM export status for a portfolio */
+        get: operations["get_latest_pvd_notebooklm_export_api_portfolio__portfolio_id__pvd_notebooklm_exports_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/list": {
         parameters: {
             query?: never;
@@ -4689,6 +4860,31 @@ export interface components {
             updated_at: string;
             /** Message Count */
             message_count: number;
+        };
+        /** AiFundSignalDTO */
+        AiFundSignalDTO: {
+            /** Fund Code */
+            fund_code: string;
+            /**
+             * Conviction Tilt Pct
+             * @default 0
+             */
+            conviction_tilt_pct: number;
+            /**
+             * Fx Alignment
+             * @default neutral
+             * @enum {string}
+             */
+            fx_alignment: "favorable" | "neutral" | "unfavorable";
+            /**
+             * Rationale
+             * @default
+             */
+            rationale: string;
+            /** Risk Flags */
+            risk_flags?: string[];
+            /** Evidence Refs */
+            evidence_refs?: string[];
         };
         /** AllocationApplyReceiptResponse */
         AllocationApplyReceiptResponse: {
@@ -11695,6 +11891,18 @@ export interface components {
             /** Archive Id */
             archive_id?: string | null;
         };
+        /** PvdBulkParseRequestDTO */
+        PvdBulkParseRequestDTO: {
+            /** Raw Text */
+            raw_text: string;
+        };
+        /** PvdBulkParseResponseDTO */
+        PvdBulkParseResponseDTO: {
+            /** Parsed Funds */
+            parsed_funds?: components["schemas"]["PvdSelectableFundDTO"][];
+            /** Unmatched Lines */
+            unmatched_lines?: string[];
+        };
         /** PvdCommitRequest */
         PvdCommitRequest: {
             /** Scan Id */
@@ -11726,6 +11934,165 @@ export interface components {
             state: {
                 [key: string]: unknown;
             };
+        };
+        /** PvdDataReadinessDTO */
+        PvdDataReadinessDTO: {
+            /**
+             * Has Investor Axis
+             * @default false
+             */
+            has_investor_axis: boolean;
+            /**
+             * Has Macro Strategy
+             * @default false
+             */
+            has_macro_strategy: boolean;
+            /** Macro Regime */
+            macro_regime?: string | null;
+            /**
+             * Has Sector Rotation
+             * @default false
+             */
+            has_sector_rotation: boolean;
+            /**
+             * External Portfolios Count
+             * @default 0
+             */
+            external_portfolios_count: number;
+            /**
+             * Funds With Look Through Count
+             * @default 0
+             */
+            funds_with_look_through_count: number;
+            /**
+             * Funds With Nav History Count
+             * @default 0
+             */
+            funds_with_nav_history_count: number;
+            /**
+             * Equity Sidecars Matched Count
+             * @default 0
+             */
+            equity_sidecars_matched_count: number;
+            /**
+             * Theses Matched Count
+             * @default 0
+             */
+            theses_matched_count: number;
+        };
+        /** PvdExposureSnapshotDTO */
+        PvdExposureSnapshotDTO: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "total_wealth" | "standalone";
+            /** Total Evaluated Nav Thb */
+            total_evaluated_nav_thb: number;
+            /** Pvd Volatility Pct */
+            pvd_volatility_pct: number;
+            /** Hhi */
+            hhi: number;
+            /** Effective Funds Count */
+            effective_funds_count: number;
+            /** Equity Pct */
+            equity_pct: number;
+            /** Fixed Income Pct */
+            fixed_income_pct: number;
+            /** Gold Pct */
+            gold_pct: number;
+            /** Sector Weights Pct */
+            sector_weights_pct?: {
+                [key: string]: number;
+            };
+            /** Top Stock Weights Pct */
+            top_stock_weights_pct?: {
+                [key: string]: number;
+            };
+            /** Crowded Sectors */
+            crowded_sectors?: string[];
+            /** Risk Contributions Pct */
+            risk_contributions_pct?: {
+                [key: string]: number;
+            };
+        };
+        /** PvdExternalPortfolioMetaDTO */
+        PvdExternalPortfolioMetaDTO: {
+            /** Portfolio Id */
+            portfolio_id: string;
+            /** Name */
+            name: string;
+            /** Nav Thb */
+            nav_thb: number;
+            /**
+             * Included
+             * @default true
+             */
+            included: boolean;
+        };
+        /** PvdFundRecommendationDTO */
+        PvdFundRecommendationDTO: {
+            /** Fund Code */
+            fund_code: string;
+            /** Display Name */
+            display_name: string;
+            /** Proxy Symbol */
+            proxy_symbol?: string | null;
+            /** Asset Class */
+            asset_class: string;
+            /** Region */
+            region: string;
+            /** Fx Hedged */
+            fx_hedged: string;
+            /**
+             * Selection Mode
+             * @enum {string}
+             */
+            selection_mode: "include" | "lock" | "exclude";
+            /** Current Weight Pct */
+            current_weight_pct: number;
+            /** Current Value Thb */
+            current_value_thb: number;
+            /** Recommended Weight Pct */
+            recommended_weight_pct: number;
+            /** Monthly Dca Weight Pct */
+            monthly_dca_weight_pct: number;
+            /** Delta Weight Pct */
+            delta_weight_pct: number;
+            /** Delta Value Thb */
+            delta_value_thb: number;
+            /** Monthly Dca Amount Thb */
+            monthly_dca_amount_thb: number;
+            /** Action Code */
+            action_code: string;
+            /** Annualized Vol Pct */
+            annualized_vol_pct: number;
+            /** Is Vol Estimated */
+            is_vol_estimated: boolean;
+            /** Risk Contribution Pct */
+            risk_contribution_pct?: number | null;
+            attribution: components["schemas"]["PvdWeightAttributionDTO"];
+            ai_signal?: components["schemas"]["AiFundSignalDTO"] | null;
+        };
+        /** PvdFundSearchItemDTO */
+        PvdFundSearchItemDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Fund Id */
+            fund_id: string;
+            /** Inferred Asset Class */
+            inferred_asset_class: string;
+            /** Inferred Region */
+            inferred_region: string;
+            /**
+             * Inferred Fx Hedged
+             * @enum {string}
+             */
+            inferred_fx_hedged: "hedged" | "unhedged" | "thb" | "unknown";
+            /** Inferred Equity Ratio */
+            inferred_equity_ratio?: number | null;
         };
         /** PvdHoldingValuationDTO */
         PvdHoldingValuationDTO: {
@@ -11760,6 +12127,358 @@ export interface components {
             statement_fingerprint: string;
             /** Archive Id */
             archive_id: string;
+        };
+        /** PvdNotebookLMCoverageDTO */
+        PvdNotebookLMCoverageDTO: {
+            /**
+             * Total Funds
+             * @default 0
+             */
+            total_funds: number;
+            /**
+             * Active Quant Funds
+             * @default 0
+             */
+            active_quant_funds: number;
+            /**
+             * Has Ai Overlay
+             * @default false
+             */
+            has_ai_overlay: boolean;
+            /**
+             * External Portfolios Included
+             * @default 0
+             */
+            external_portfolios_included: number;
+            /**
+             * Look Through Funds
+             * @default 0
+             */
+            look_through_funds: number;
+            /**
+             * Nav History Funds
+             * @default 0
+             */
+            nav_history_funds: number;
+            /**
+             * Strategy Modes Simulated
+             * @default 0
+             */
+            strategy_modes_simulated: number;
+        };
+        /** PvdNotebookLMExportRequestDTO */
+        PvdNotebookLMExportRequestDTO: {
+            /**
+             * Mode
+             * @default all_retained
+             * @constant
+             */
+            mode: "all_retained";
+        };
+        /** PvdNotebookLMExportResponseDTO */
+        PvdNotebookLMExportResponseDTO: {
+            /** Export Id */
+            export_id: string;
+            /** Portfolio Id */
+            portfolio_id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** State */
+            state: string;
+            /** Stage */
+            stage: string;
+            /** Message */
+            message: string;
+        };
+        /** PvdNotebookLMExportStatusDTO */
+        PvdNotebookLMExportStatusDTO: {
+            /** Export Id */
+            export_id: string;
+            /** Portfolio Id */
+            portfolio_id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /**
+             * Mode
+             * @default all_retained
+             */
+            mode: string;
+            /** State */
+            state: string;
+            /** Stage */
+            stage: string;
+            /** Snapshot At */
+            snapshot_at: string;
+            /** Bundle Hash */
+            bundle_hash: string;
+            /** Notebooks */
+            notebooks?: components["schemas"]["PvdNotebookLMNotebookDTO"][];
+            /** Counts */
+            counts?: {
+                [key: string]: unknown;
+            };
+            /** Source Results */
+            source_results?: components["schemas"]["PvdNotebookLMSourceResultDTO"][];
+            coverage: components["schemas"]["PvdNotebookLMCoverageDTO"];
+            /** Warnings */
+            warnings?: string[];
+            /** Error Code */
+            error_code?: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Can Retry
+             * @default false
+             */
+            can_retry: boolean;
+        };
+        /** PvdNotebookLMNotebookDTO */
+        PvdNotebookLMNotebookDTO: {
+            /** Notebook Id */
+            notebook_id: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Status */
+            status: string;
+            /**
+             * Source Count
+             * @default 0
+             */
+            source_count: number;
+        };
+        /** PvdNotebookLMSourceResultDTO */
+        PvdNotebookLMSourceResultDTO: {
+            /** File Name */
+            file_name: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: string;
+            /** Source Id */
+            source_id?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** PvdPlanConfigDTO */
+        PvdPlanConfigDTO: {
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version: number;
+            /**
+             * Plan Name
+             * @default
+             */
+            plan_name: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Funds */
+            funds?: components["schemas"]["PvdSelectableFundDTO"][];
+            constraints?: components["schemas"]["PvdPlanConstraintsDTO"];
+        };
+        /** PvdPlanConstraintsDTO */
+        PvdPlanConstraintsDTO: {
+            /**
+             * Step Size Pct
+             * @default 1
+             */
+            step_size_pct: number;
+            /**
+             * Default Scope
+             * @default total_wealth
+             * @enum {string}
+             */
+            default_scope: "total_wealth" | "standalone";
+            /**
+             * Default Strategy
+             * @default macro_tilted
+             * @enum {string}
+             */
+            default_strategy: "macro_tilted" | "strategic_core" | "risk_parity";
+            /**
+             * Risk Profile
+             * @default axis
+             * @enum {string}
+             */
+            risk_profile: "axis" | "conservative" | "balanced" | "growth" | "aggressive";
+            /** Included Portfolio Ids */
+            included_portfolio_ids?: string[] | null;
+            /**
+             * Min Active Weight Pct
+             * @default 5
+             */
+            min_active_weight_pct: number;
+            /**
+             * Max Active Funds
+             * @default 5
+             */
+            max_active_funds: number | null;
+            /**
+             * Use Macro Tilt
+             * @default true
+             */
+            use_macro_tilt: boolean;
+            /** Switch Quota Per Year */
+            switch_quota_per_year?: number | null;
+            /**
+             * Min Switch Drift Pct
+             * @default 5
+             */
+            min_switch_drift_pct: number;
+            /**
+             * Monthly Contribution Thb
+             * @default 0
+             */
+            monthly_contribution_thb: number;
+        };
+        /** PvdRecommendRequestDTO */
+        PvdRecommendRequestDTO: {
+            /** Scope */
+            scope?: ("total_wealth" | "standalone") | null;
+            /** Strategy */
+            strategy?: ("macro_tilted" | "strategic_core" | "risk_parity") | null;
+            /** Risk Profile */
+            risk_profile?: ("axis" | "conservative" | "balanced" | "growth" | "aggressive") | null;
+            /** Included Portfolio Ids */
+            included_portfolio_ids?: string[] | null;
+            /** Step Size Pct */
+            step_size_pct?: number | null;
+            /** Min Active Weight Pct */
+            min_active_weight_pct?: number | null;
+            /** Max Active Funds */
+            max_active_funds?: number | null;
+            /** Use Macro Tilt */
+            use_macro_tilt?: boolean | null;
+            /** Monthly Contribution Thb */
+            monthly_contribution_thb?: number | null;
+            /** Custom Weights Pct */
+            custom_weights_pct?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Force Refresh Ai
+             * @default false
+             */
+            force_refresh_ai: boolean;
+        };
+        /** PvdRecommendationResponseDTO */
+        PvdRecommendationResponseDTO: {
+            /** Portfolio Id */
+            portfolio_id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "quant" | "ai_assisted" | "what_if";
+            /** Evaluated At */
+            evaluated_at: string;
+            /** State Hash */
+            state_hash: string;
+            /** Is Valid */
+            is_valid: boolean;
+            /** Blocking Errors */
+            blocking_errors?: string[];
+            /** Warnings */
+            warnings?: string[];
+            data_readiness: components["schemas"]["PvdDataReadinessDTO"];
+            /** Available External Portfolios */
+            available_external_portfolios?: components["schemas"]["PvdExternalPortfolioMetaDTO"][];
+            /** Active Share Pct */
+            active_share_pct: number;
+            /** Switch Recommended */
+            switch_recommended: boolean;
+            /** Switch Reason */
+            switch_reason: string;
+            /** Recommendations */
+            recommendations?: components["schemas"]["PvdFundRecommendationDTO"][];
+            /** Existing Weights Pct */
+            existing_weights_pct?: {
+                [key: string]: number;
+            };
+            /** Monthly Dca Weights Pct */
+            monthly_dca_weights_pct?: {
+                [key: string]: number;
+            };
+            /** Quant Baseline Weights Pct */
+            quant_baseline_weights_pct?: {
+                [key: string]: number;
+            } | null;
+            before_exposure: components["schemas"]["PvdExposureSnapshotDTO"];
+            after_exposure: components["schemas"]["PvdExposureSnapshotDTO"];
+            /** Ai Signals */
+            ai_signals?: {
+                [key: string]: components["schemas"]["AiFundSignalDTO"];
+            };
+            /** Ai Summary */
+            ai_summary?: string | null;
+        };
+        /** PvdSeedRequestDTO */
+        PvdSeedRequestDTO: {
+            /**
+             * Preset
+             * @default both
+             * @enum {string}
+             */
+            preset: "statement" | "bblam_sinsa" | "both";
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+        };
+        /** PvdSelectableFundDTO */
+        PvdSelectableFundDTO: {
+            /** Fund Code */
+            fund_code: string;
+            /** Display Name */
+            display_name: string;
+            /** Proxy Symbol */
+            proxy_symbol?: string | null;
+            /**
+             * Asset Class
+             * @default EQUITY_GLOBAL
+             */
+            asset_class: string;
+            /**
+             * Region
+             * @default Global
+             */
+            region: string;
+            /**
+             * Fx Hedged
+             * @default unknown
+             * @enum {string}
+             */
+            fx_hedged: "hedged" | "unhedged" | "thb" | "unknown";
+            /**
+             * Selection Mode
+             * @default include
+             * @enum {string}
+             */
+            selection_mode: "include" | "lock" | "exclude";
+            /** Locked Weight Pct */
+            locked_weight_pct?: number | null;
+            /**
+             * Min Weight Pct
+             * @default 0
+             */
+            min_weight_pct: number;
+            /**
+             * Max Weight Pct
+             * @default 100
+             */
+            max_weight_pct: number;
+            /** Exclude Reason */
+            exclude_reason?: string | null;
+            /** Expense Ratio Pct */
+            expense_ratio_pct?: number | null;
+            /** Risk Level */
+            risk_level?: number | null;
+            /** Equity Ratio Override */
+            equity_ratio_override?: number | null;
         };
         /** PvdStatementMetadataDTO */
         PvdStatementMetadataDTO: {
@@ -11813,6 +12532,23 @@ export interface components {
              * @default 0.00
              */
             reconciliation_adjustment: string;
+        };
+        /** PvdWeightAttributionDTO */
+        PvdWeightAttributionDTO: {
+            /** Saa Base Pct */
+            saa_base_pct: number;
+            /** Macro Tilt Pct */
+            macro_tilt_pct: number;
+            /** Ai Tilt Pct */
+            ai_tilt_pct: number;
+            /** Overlap Adjustment Pct */
+            overlap_adjustment_pct: number;
+            /** Risk Parity Adjustment Pct */
+            risk_parity_adjustment_pct: number;
+            /** Final Weight Pct */
+            final_weight_pct: number;
+            /** Summary Reason */
+            summary_reason: string;
         };
         /** QAItemSchema */
         QAItemSchema: {
@@ -14888,6 +15624,373 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    search_pvd_proxy_funds_endpoint_api_portfolio_pvd_funds_search_get: {
+        parameters: {
+            query?: {
+                /** @description Search keyword or fund short code */
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdFundSearchItemDTO"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdPlanConfigDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PvdPlanConfigDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdPlanConfigDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    seed_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_seed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PvdSeedRequestDTO"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdPlanConfigDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_parse_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_bulk_parse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PvdBulkParseRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdBulkParseResponseDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recommend_pvd_quant_endpoint_api_portfolio__portfolio_id__pvd_recommend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PvdRecommendRequestDTO"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdRecommendationResponseDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recommend_pvd_ai_assisted_endpoint_api_portfolio__portfolio_id__pvd_recommend_ai_assisted_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PvdRecommendRequestDTO"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdRecommendationResponseDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pvd_notebooklm_export_by_id_api_portfolio_pvd_notebooklm_exports__export_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdNotebookLMExportStatusDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_pvd_notebooklm_export_api_portfolio_pvd_notebooklm_exports__export_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdNotebookLMExportResponseDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_pvd_to_notebooklm_api_portfolio__portfolio_id__pvd_notebooklm_exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PvdNotebookLMExportRequestDTO"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdNotebookLMExportResponseDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_latest_pvd_notebooklm_export_api_portfolio__portfolio_id__pvd_notebooklm_exports_latest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                portfolio_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PvdNotebookLMExportStatusDTO"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

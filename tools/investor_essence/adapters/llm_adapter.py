@@ -45,12 +45,52 @@ def _read_prompt(filename: str) -> str:
     return get_harness("investor_essence").get_skill_text(filename, strict=False)
 
 
-def _safe_json_loads(text: str) -> Dict[str, Any]:
+def _extract_llm_text(content: Any) -> str:
+    """Normalize LangChain/Gemini response content (str or list[dict]) into a single string."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: List[str] = []
+        for item in content:
+            if isinstance(item, str):
+                if item.strip():
+                    parts.append(item)
+            elif isinstance(item, dict):
+                block_type = str(item.get("type") or "").strip().lower()
+                if block_type in ("thinking", "thought"):
+                    continue
+                txt = item.get("text")
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt)
+            else:
+                txt = getattr(item, "text", None)
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt)
+                elif item is not None:
+                    s = str(item).strip()
+                    if s:
+                        parts.append(s)
+        return "\n".join(parts).strip()
+    return str(content)
+
+
+def _clean_numeric_str(val: Any) -> str:
+    """Strip whitespace and trailing percent signs from LLM numeric fields."""
+    return str(val).replace("%", "").strip()
+
+
+def _safe_json_loads(raw_content: Any) -> Dict[str, Any]:
+    text = _extract_llm_text(raw_content)
     parsed = extract_json_block(text)
     if isinstance(parsed, dict):
         return parsed
     # Fallback to json.loads to trigger standard JSONDecodeError if unparseable
-    return json.loads(text)
+    loaded = json.loads(text)
+    if isinstance(loaded, dict):
+        return loaded
+    raise json.JSONDecodeError("Expected JSON object from LLM response", text, 0)
 
 
 class LlmInvestorEssenceAdapter(
@@ -85,8 +125,8 @@ class LlmInvestorEssenceAdapter(
                     HumanMessage(content=prompt_text),
                 ])
                 response = llm.invoke(messages)
-                content = response.content if hasattr(response, "content") else str(response)
-                return _safe_json_loads(content)
+                raw_content = response.content if hasattr(response, "content") else str(response)
+                return _safe_json_loads(_extract_llm_text(raw_content))
             except json.JSONDecodeError as exc:
                 last_exc = exc
                 logger.warning("LLM output JSON decode error (attempt %d/3): %s", attempt + 1, exc)
@@ -223,7 +263,7 @@ class LlmInvestorEssenceAdapter(
         raw_limits = parsed.get("risk_limits", {})
         risk_limits = {}
         for k, v in raw_limits.items():
-            val = str(v["value"]) if v.get("value") is not None else None
+            val = _clean_numeric_str(v["value"]) if v.get("value") is not None else None
             risk_limits[k] = NumericPolicyFieldProposal(
                 field_id=v.get("field_id", k),
                 value=val,
@@ -237,7 +277,7 @@ class LlmInvestorEssenceAdapter(
             AllocationPlanRowProposal(
                 allocation_id=r.get("allocation_id", f"alloc_{idx}"),
                 category_name=r.get("category_name", ""),
-                target_percent=str(r.get("target_percent", "0")),
+                target_percent=_clean_numeric_str(r.get("target_percent")) if r.get("target_percent") is not None else "0",
                 role_description=r.get("role_description", ""),
             )
             for idx, r in enumerate(raw_rows)

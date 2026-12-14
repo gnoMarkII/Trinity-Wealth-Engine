@@ -86,6 +86,581 @@
         }
       }
     },
+    "/api/portfolio/pvd/funds/search": {
+      "get": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Search Thai mutual funds from Finnomena catalog for Bank PVD mapping",
+        "operationId": "search_pvd_proxy_funds_endpoint_api_portfolio_pvd_funds_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Search keyword or fund short code",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Search keyword or fund short code"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PvdFundSearchItemDTO"
+                  },
+                  "title": "Response Search Pvd Proxy Funds Endpoint Api Portfolio Pvd Funds Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/menu": {
+      "get": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Get Bank PVD selectable fund menu and constraints",
+        "operationId": "get_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdPlanConfigDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Save Bank PVD selectable fund menu, Include/Lock/Exclude states, and plan rules",
+        "operationId": "save_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_put",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PvdPlanConfigDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdPlanConfigDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/menu/seed": {
+      "post": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Seed Bank PVD fund menu from current statement holdings and/or BBLAM SINSA preset",
+        "operationId": "seed_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_seed_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PvdSeedRequestDTO"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdPlanConfigDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/menu/bulk-parse": {
+      "post": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Parse multi-line bank PVD fund list and auto-match Finnomena proxy symbols",
+        "operationId": "bulk_parse_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_bulk_parse_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PvdBulkParseRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdBulkParseResponseDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/recommend": {
+      "post": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Compute deterministic Tier-1 PVD allocation recommendation or What-If simulation",
+        "operationId": "recommend_pvd_quant_endpoint_api_portfolio__portfolio_id__pvd_recommend_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PvdRecommendRequestDTO"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdRecommendationResponseDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/recommend/ai-assisted": {
+      "post": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Run AI Signal Analyst over system intel and compute bounded deterministic PVD weights",
+        "operationId": "recommend_pvd_ai_assisted_endpoint_api_portfolio__portfolio_id__pvd_recommend_ai_assisted_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PvdRecommendRequestDTO"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdRecommendationResponseDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/pvd/notebooklm/exports/{export_id}": {
+      "get": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Get PVD NotebookLM export status and source checklist by export ID",
+        "operationId": "get_pvd_notebooklm_export_by_id_api_portfolio_pvd_notebooklm_exports__export_id__get",
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdNotebookLMExportStatusDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/pvd/notebooklm/exports/{export_id}/retry": {
+      "post": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Retry a failed or partial PVD NotebookLM export using its frozen bundle",
+        "operationId": "retry_pvd_notebooklm_export_api_portfolio_pvd_notebooklm_exports__export_id__retry_post",
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdNotebookLMExportResponseDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/notebooklm/exports": {
+      "post": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Freeze PVD allocation corpus bundle and dispatch NotebookLM research export",
+        "operationId": "export_pvd_to_notebooklm_api_portfolio__portfolio_id__pvd_notebooklm_exports_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PvdNotebookLMExportRequestDTO"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PvdNotebookLMExportResponseDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/notebooklm/exports/latest": {
+      "get": {
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Get the most recent PVD NotebookLM export status for a portfolio",
+        "operationId": "get_latest_pvd_notebooklm_export_api_portfolio__portfolio_id__pvd_notebooklm_exports_latest_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PvdNotebookLMExportStatusDTO"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Latest Pvd Notebooklm Export Api Portfolio  Portfolio Id  Pvd Notebooklm Exports Latest Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/list": {
       "get": {
         "summary": "List Portfolios Endpoint",
@@ -12148,6 +12723,55 @@
           "message_count"
         ],
         "title": "AdvisorSessionDTO"
+      },
+      "AiFundSignalDTO": {
+        "properties": {
+          "fund_code": {
+            "type": "string",
+            "title": "Fund Code"
+          },
+          "conviction_tilt_pct": {
+            "type": "number",
+            "maximum": 5.0,
+            "minimum": -5.0,
+            "title": "Conviction Tilt Pct",
+            "default": 0.0
+          },
+          "fx_alignment": {
+            "type": "string",
+            "enum": [
+              "favorable",
+              "neutral",
+              "unfavorable"
+            ],
+            "title": "Fx Alignment",
+            "default": "neutral"
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale",
+            "default": ""
+          },
+          "risk_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Risk Flags"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence Refs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fund_code"
+        ],
+        "title": "AiFundSignalDTO"
       },
       "AllocationApplyReceiptResponse": {
         "properties": {
@@ -28445,6 +29069,41 @@
         ],
         "title": "PvdAnalyzeResponse"
       },
+      "PvdBulkParseRequestDTO": {
+        "properties": {
+          "raw_text": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Raw Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "raw_text"
+        ],
+        "title": "PvdBulkParseRequestDTO"
+      },
+      "PvdBulkParseResponseDTO": {
+        "properties": {
+          "parsed_funds": {
+            "items": {
+              "$ref": "#/components/schemas/PvdSelectableFundDTO"
+            },
+            "type": "array",
+            "title": "Parsed Funds"
+          },
+          "unmatched_lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unmatched Lines"
+          }
+        },
+        "type": "object",
+        "title": "PvdBulkParseResponseDTO"
+      },
       "PvdCommitRequest": {
         "properties": {
           "scan_id": {
@@ -28530,6 +29189,355 @@
         ],
         "title": "PvdCommitResponse"
       },
+      "PvdDataReadinessDTO": {
+        "properties": {
+          "has_investor_axis": {
+            "type": "boolean",
+            "title": "Has Investor Axis",
+            "default": false
+          },
+          "has_macro_strategy": {
+            "type": "boolean",
+            "title": "Has Macro Strategy",
+            "default": false
+          },
+          "macro_regime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macro Regime"
+          },
+          "has_sector_rotation": {
+            "type": "boolean",
+            "title": "Has Sector Rotation",
+            "default": false
+          },
+          "external_portfolios_count": {
+            "type": "integer",
+            "title": "External Portfolios Count",
+            "default": 0
+          },
+          "funds_with_look_through_count": {
+            "type": "integer",
+            "title": "Funds With Look Through Count",
+            "default": 0
+          },
+          "funds_with_nav_history_count": {
+            "type": "integer",
+            "title": "Funds With Nav History Count",
+            "default": 0
+          },
+          "equity_sidecars_matched_count": {
+            "type": "integer",
+            "title": "Equity Sidecars Matched Count",
+            "default": 0
+          },
+          "theses_matched_count": {
+            "type": "integer",
+            "title": "Theses Matched Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "PvdDataReadinessDTO"
+      },
+      "PvdExposureSnapshotDTO": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "total_wealth",
+              "standalone"
+            ],
+            "title": "Scope"
+          },
+          "total_evaluated_nav_thb": {
+            "type": "number",
+            "title": "Total Evaluated Nav Thb"
+          },
+          "pvd_volatility_pct": {
+            "type": "number",
+            "title": "Pvd Volatility Pct"
+          },
+          "hhi": {
+            "type": "number",
+            "title": "Hhi"
+          },
+          "effective_funds_count": {
+            "type": "number",
+            "title": "Effective Funds Count"
+          },
+          "equity_pct": {
+            "type": "number",
+            "title": "Equity Pct"
+          },
+          "fixed_income_pct": {
+            "type": "number",
+            "title": "Fixed Income Pct"
+          },
+          "gold_pct": {
+            "type": "number",
+            "title": "Gold Pct"
+          },
+          "sector_weights_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Sector Weights Pct"
+          },
+          "top_stock_weights_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Top Stock Weights Pct"
+          },
+          "crowded_sectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Crowded Sectors"
+          },
+          "risk_contributions_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Risk Contributions Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "total_evaluated_nav_thb",
+          "pvd_volatility_pct",
+          "hhi",
+          "effective_funds_count",
+          "equity_pct",
+          "fixed_income_pct",
+          "gold_pct"
+        ],
+        "title": "PvdExposureSnapshotDTO"
+      },
+      "PvdExternalPortfolioMetaDTO": {
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "title": "Portfolio Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "nav_thb": {
+            "type": "number",
+            "title": "Nav Thb"
+          },
+          "included": {
+            "type": "boolean",
+            "title": "Included",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio_id",
+          "name",
+          "nav_thb"
+        ],
+        "title": "PvdExternalPortfolioMetaDTO"
+      },
+      "PvdFundRecommendationDTO": {
+        "properties": {
+          "fund_code": {
+            "type": "string",
+            "title": "Fund Code"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "proxy_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Symbol"
+          },
+          "asset_class": {
+            "type": "string",
+            "title": "Asset Class"
+          },
+          "region": {
+            "type": "string",
+            "title": "Region"
+          },
+          "fx_hedged": {
+            "type": "string",
+            "title": "Fx Hedged"
+          },
+          "selection_mode": {
+            "type": "string",
+            "enum": [
+              "include",
+              "lock",
+              "exclude"
+            ],
+            "title": "Selection Mode"
+          },
+          "current_weight_pct": {
+            "type": "number",
+            "title": "Current Weight Pct"
+          },
+          "current_value_thb": {
+            "type": "number",
+            "title": "Current Value Thb"
+          },
+          "recommended_weight_pct": {
+            "type": "number",
+            "title": "Recommended Weight Pct"
+          },
+          "monthly_dca_weight_pct": {
+            "type": "number",
+            "title": "Monthly Dca Weight Pct"
+          },
+          "delta_weight_pct": {
+            "type": "number",
+            "title": "Delta Weight Pct"
+          },
+          "delta_value_thb": {
+            "type": "number",
+            "title": "Delta Value Thb"
+          },
+          "monthly_dca_amount_thb": {
+            "type": "number",
+            "title": "Monthly Dca Amount Thb"
+          },
+          "action_code": {
+            "type": "string",
+            "title": "Action Code"
+          },
+          "annualized_vol_pct": {
+            "type": "number",
+            "title": "Annualized Vol Pct"
+          },
+          "is_vol_estimated": {
+            "type": "boolean",
+            "title": "Is Vol Estimated"
+          },
+          "risk_contribution_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Contribution Pct"
+          },
+          "attribution": {
+            "$ref": "#/components/schemas/PvdWeightAttributionDTO"
+          },
+          "ai_signal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiFundSignalDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "fund_code",
+          "display_name",
+          "asset_class",
+          "region",
+          "fx_hedged",
+          "selection_mode",
+          "current_weight_pct",
+          "current_value_thb",
+          "recommended_weight_pct",
+          "monthly_dca_weight_pct",
+          "delta_weight_pct",
+          "delta_value_thb",
+          "monthly_dca_amount_thb",
+          "action_code",
+          "annualized_vol_pct",
+          "is_vol_estimated",
+          "attribution"
+        ],
+        "title": "PvdFundRecommendationDTO"
+      },
+      "PvdFundSearchItemDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fund_id": {
+            "type": "string",
+            "title": "Fund Id"
+          },
+          "inferred_asset_class": {
+            "type": "string",
+            "title": "Inferred Asset Class"
+          },
+          "inferred_region": {
+            "type": "string",
+            "title": "Inferred Region"
+          },
+          "inferred_fx_hedged": {
+            "type": "string",
+            "enum": [
+              "hedged",
+              "unhedged",
+              "thb",
+              "unknown"
+            ],
+            "title": "Inferred Fx Hedged"
+          },
+          "inferred_equity_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inferred Equity Ratio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "fund_id",
+          "inferred_asset_class",
+          "inferred_region",
+          "inferred_fx_hedged"
+        ],
+        "title": "PvdFundSearchItemDTO"
+      },
       "PvdHoldingValuationDTO": {
         "properties": {
           "payload_version": {
@@ -28598,6 +29606,886 @@
           "archive_id"
         ],
         "title": "PvdHoldingValuationDTO"
+      },
+      "PvdNotebookLMCoverageDTO": {
+        "properties": {
+          "total_funds": {
+            "type": "integer",
+            "title": "Total Funds",
+            "default": 0
+          },
+          "active_quant_funds": {
+            "type": "integer",
+            "title": "Active Quant Funds",
+            "default": 0
+          },
+          "has_ai_overlay": {
+            "type": "boolean",
+            "title": "Has Ai Overlay",
+            "default": false
+          },
+          "external_portfolios_included": {
+            "type": "integer",
+            "title": "External Portfolios Included",
+            "default": 0
+          },
+          "look_through_funds": {
+            "type": "integer",
+            "title": "Look Through Funds",
+            "default": 0
+          },
+          "nav_history_funds": {
+            "type": "integer",
+            "title": "Nav History Funds",
+            "default": 0
+          },
+          "strategy_modes_simulated": {
+            "type": "integer",
+            "title": "Strategy Modes Simulated",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "PvdNotebookLMCoverageDTO"
+      },
+      "PvdNotebookLMExportRequestDTO": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "all_retained",
+            "title": "Mode",
+            "default": "all_retained"
+          }
+        },
+        "type": "object",
+        "title": "PvdNotebookLMExportRequestDTO"
+      },
+      "PvdNotebookLMExportResponseDTO": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "title": "Export Id"
+          },
+          "portfolio_id": {
+            "type": "string",
+            "title": "Portfolio Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "portfolio_id",
+          "state",
+          "stage",
+          "message"
+        ],
+        "title": "PvdNotebookLMExportResponseDTO"
+      },
+      "PvdNotebookLMExportStatusDTO": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "title": "Export Id"
+          },
+          "portfolio_id": {
+            "type": "string",
+            "title": "Portfolio Id"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "default": "all_retained"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "snapshot_at": {
+            "type": "string",
+            "title": "Snapshot At"
+          },
+          "bundle_hash": {
+            "type": "string",
+            "title": "Bundle Hash"
+          },
+          "notebooks": {
+            "items": {
+              "$ref": "#/components/schemas/PvdNotebookLMNotebookDTO"
+            },
+            "type": "array",
+            "title": "Notebooks"
+          },
+          "counts": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Counts"
+          },
+          "source_results": {
+            "items": {
+              "$ref": "#/components/schemas/PvdNotebookLMSourceResultDTO"
+            },
+            "type": "array",
+            "title": "Source Results"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/PvdNotebookLMCoverageDTO"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "can_retry": {
+            "type": "boolean",
+            "title": "Can Retry",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "portfolio_id",
+          "state",
+          "stage",
+          "snapshot_at",
+          "bundle_hash",
+          "coverage"
+        ],
+        "title": "PvdNotebookLMExportStatusDTO"
+      },
+      "PvdNotebookLMNotebookDTO": {
+        "properties": {
+          "notebook_id": {
+            "type": "string",
+            "title": "Notebook Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "source_count": {
+            "type": "integer",
+            "title": "Source Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "notebook_id",
+          "title",
+          "url",
+          "status"
+        ],
+        "title": "PvdNotebookLMNotebookDTO"
+      },
+      "PvdNotebookLMSourceResultDTO": {
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_name",
+          "title",
+          "status"
+        ],
+        "title": "PvdNotebookLMSourceResultDTO"
+      },
+      "PvdPlanConfigDTO": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 1
+          },
+          "plan_name": {
+            "type": "string",
+            "title": "Plan Name",
+            "default": ""
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "funds": {
+            "items": {
+              "$ref": "#/components/schemas/PvdSelectableFundDTO"
+            },
+            "type": "array",
+            "title": "Funds"
+          },
+          "constraints": {
+            "$ref": "#/components/schemas/PvdPlanConstraintsDTO"
+          }
+        },
+        "type": "object",
+        "title": "PvdPlanConfigDTO"
+      },
+      "PvdPlanConstraintsDTO": {
+        "properties": {
+          "step_size_pct": {
+            "type": "number",
+            "maximum": 50.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Step Size Pct",
+            "default": 1.0
+          },
+          "default_scope": {
+            "type": "string",
+            "enum": [
+              "total_wealth",
+              "standalone"
+            ],
+            "title": "Default Scope",
+            "default": "total_wealth"
+          },
+          "default_strategy": {
+            "type": "string",
+            "enum": [
+              "macro_tilted",
+              "strategic_core",
+              "risk_parity"
+            ],
+            "title": "Default Strategy",
+            "default": "macro_tilted"
+          },
+          "risk_profile": {
+            "type": "string",
+            "enum": [
+              "axis",
+              "conservative",
+              "balanced",
+              "growth",
+              "aggressive"
+            ],
+            "title": "Risk Profile",
+            "default": "axis"
+          },
+          "included_portfolio_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Included Portfolio Ids"
+          },
+          "min_active_weight_pct": {
+            "type": "number",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Min Active Weight Pct",
+            "default": 5.0
+          },
+          "max_active_funds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Active Funds",
+            "default": 5
+          },
+          "use_macro_tilt": {
+            "type": "boolean",
+            "title": "Use Macro Tilt",
+            "default": true
+          },
+          "switch_quota_per_year": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Quota Per Year"
+          },
+          "min_switch_drift_pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Min Switch Drift Pct",
+            "default": 5.0
+          },
+          "monthly_contribution_thb": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Monthly Contribution Thb",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "title": "PvdPlanConstraintsDTO"
+      },
+      "PvdRecommendRequestDTO": {
+        "properties": {
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "total_wealth",
+                  "standalone"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "macro_tilted",
+                  "strategic_core",
+                  "risk_parity"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
+          },
+          "risk_profile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "axis",
+                  "conservative",
+                  "balanced",
+                  "growth",
+                  "aggressive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Profile"
+          },
+          "included_portfolio_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Included Portfolio Ids"
+          },
+          "step_size_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 50.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Size Pct"
+          },
+          "min_active_weight_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 50.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Active Weight Pct"
+          },
+          "max_active_funds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Active Funds"
+          },
+          "use_macro_tilt": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Macro Tilt"
+          },
+          "monthly_contribution_thb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Contribution Thb"
+          },
+          "custom_weights_pct": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Weights Pct"
+          },
+          "force_refresh_ai": {
+            "type": "boolean",
+            "title": "Force Refresh Ai",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PvdRecommendRequestDTO"
+      },
+      "PvdRecommendationResponseDTO": {
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "title": "Portfolio Id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "quant",
+              "ai_assisted",
+              "what_if"
+            ],
+            "title": "Mode"
+          },
+          "evaluated_at": {
+            "type": "string",
+            "title": "Evaluated At"
+          },
+          "state_hash": {
+            "type": "string",
+            "title": "State Hash"
+          },
+          "is_valid": {
+            "type": "boolean",
+            "title": "Is Valid"
+          },
+          "blocking_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blocking Errors"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "data_readiness": {
+            "$ref": "#/components/schemas/PvdDataReadinessDTO"
+          },
+          "available_external_portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/PvdExternalPortfolioMetaDTO"
+            },
+            "type": "array",
+            "title": "Available External Portfolios"
+          },
+          "active_share_pct": {
+            "type": "number",
+            "title": "Active Share Pct"
+          },
+          "switch_recommended": {
+            "type": "boolean",
+            "title": "Switch Recommended"
+          },
+          "switch_reason": {
+            "type": "string",
+            "title": "Switch Reason"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/PvdFundRecommendationDTO"
+            },
+            "type": "array",
+            "title": "Recommendations"
+          },
+          "existing_weights_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Existing Weights Pct"
+          },
+          "monthly_dca_weights_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Monthly Dca Weights Pct"
+          },
+          "quant_baseline_weights_pct": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quant Baseline Weights Pct"
+          },
+          "before_exposure": {
+            "$ref": "#/components/schemas/PvdExposureSnapshotDTO"
+          },
+          "after_exposure": {
+            "$ref": "#/components/schemas/PvdExposureSnapshotDTO"
+          },
+          "ai_signals": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AiFundSignalDTO"
+            },
+            "type": "object",
+            "title": "Ai Signals"
+          },
+          "ai_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio_id",
+          "mode",
+          "evaluated_at",
+          "state_hash",
+          "is_valid",
+          "data_readiness",
+          "active_share_pct",
+          "switch_recommended",
+          "switch_reason",
+          "before_exposure",
+          "after_exposure"
+        ],
+        "title": "PvdRecommendationResponseDTO"
+      },
+      "PvdSeedRequestDTO": {
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "statement",
+              "bblam_sinsa",
+              "both"
+            ],
+            "title": "Preset",
+            "default": "both"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "title": "Overwrite",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PvdSeedRequestDTO"
+      },
+      "PvdSelectableFundDTO": {
+        "properties": {
+          "fund_code": {
+            "type": "string",
+            "title": "Fund Code"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "proxy_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Symbol"
+          },
+          "asset_class": {
+            "type": "string",
+            "title": "Asset Class",
+            "default": "EQUITY_GLOBAL"
+          },
+          "region": {
+            "type": "string",
+            "title": "Region",
+            "default": "Global"
+          },
+          "fx_hedged": {
+            "type": "string",
+            "enum": [
+              "hedged",
+              "unhedged",
+              "thb",
+              "unknown"
+            ],
+            "title": "Fx Hedged",
+            "default": "unknown"
+          },
+          "selection_mode": {
+            "type": "string",
+            "enum": [
+              "include",
+              "lock",
+              "exclude"
+            ],
+            "title": "Selection Mode",
+            "default": "include"
+          },
+          "locked_weight_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Weight Pct"
+          },
+          "min_weight_pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Min Weight Pct",
+            "default": 0.0
+          },
+          "max_weight_pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Max Weight Pct",
+            "default": 100.0
+          },
+          "exclude_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Reason"
+          },
+          "expense_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expense Ratio Pct"
+          },
+          "risk_level": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 8.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Level"
+          },
+          "equity_ratio_override": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Ratio Override"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fund_code",
+          "display_name"
+        ],
+        "title": "PvdSelectableFundDTO"
       },
       "PvdStatementMetadataDTO": {
         "properties": {
@@ -28726,6 +30614,49 @@
           "archive_id"
         ],
         "title": "PvdStatementMetadataDTO"
+      },
+      "PvdWeightAttributionDTO": {
+        "properties": {
+          "saa_base_pct": {
+            "type": "number",
+            "title": "Saa Base Pct"
+          },
+          "macro_tilt_pct": {
+            "type": "number",
+            "title": "Macro Tilt Pct"
+          },
+          "ai_tilt_pct": {
+            "type": "number",
+            "title": "Ai Tilt Pct"
+          },
+          "overlap_adjustment_pct": {
+            "type": "number",
+            "title": "Overlap Adjustment Pct"
+          },
+          "risk_parity_adjustment_pct": {
+            "type": "number",
+            "title": "Risk Parity Adjustment Pct"
+          },
+          "final_weight_pct": {
+            "type": "number",
+            "title": "Final Weight Pct"
+          },
+          "summary_reason": {
+            "type": "string",
+            "title": "Summary Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "saa_base_pct",
+          "macro_tilt_pct",
+          "ai_tilt_pct",
+          "overlap_adjustment_pct",
+          "risk_parity_adjustment_pct",
+          "final_weight_pct",
+          "summary_reason"
+        ],
+        "title": "PvdWeightAttributionDTO"
       },
       "QAItemSchema": {
         "properties": {

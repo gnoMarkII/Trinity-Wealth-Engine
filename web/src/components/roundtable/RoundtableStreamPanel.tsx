@@ -211,7 +211,7 @@ export function RoundtableStreamPanel({
 
           {isAwaitingTts && (
             <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 animate-pulse">
-              ⏳ กำลังสังเคราะห์เสียง Gemini...
+              ⏳ กำลังรอเสียงกูรู...
             </span>
           )}
 

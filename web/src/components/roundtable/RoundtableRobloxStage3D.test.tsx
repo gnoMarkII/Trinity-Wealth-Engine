@@ -77,6 +77,142 @@ describe('Roundtable Roblox 3D Choreography & View Switcher', () => {
     expect(disabledTarget.showBubble).toBe(false)
   })
 
+  it.each(['opening', 'crossfire', 'user_interjection', 'synthesis'])(
+    'returns all characters home after %s playback ends while retaining meeting history',
+    (stage) => {
+      const input = {
+        metasById: buildMetas(['macro_tactical_guru']),
+        orderedPanelIds: PANEL_GURU_IDS.filter((id) => id !== 'macro_tactical_guru'),
+        turns: [makeTurn({
+          speaker_id: stage === 'synthesis' ? 'hermes_moderator' : 'growth_guru',
+          round_stage: stage,
+          replying_to: 'skeptic_guru',
+          stance_tag: 'OVERWEIGHT',
+        })],
+        roundStage: stage,
+        hasActiveSandboxMath: true,
+        finalRating: 'OVERWEIGHT',
+      }
+      const playing = computeRoundtableChoreography({
+        ...input,
+        activeSpeakerId: input.turns[0]!.speaker_id,
+        thinkingSpeakerId: null,
+      })
+      expect(playing.effectiveStage).not.toBe('idle')
+
+      const ended = computeRoundtableChoreography({
+        ...input,
+        activeSpeakerId: null,
+        thinkingSpeakerId: null,
+      })
+      expect(ended.effectiveStage).toBe('idle')
+      expect(ended.spotlightSpeakerId).toBeNull()
+      for (const sid of input.orderedPanelIds) {
+        expect(ended.targetsById[sid]?.targetPos).toEqual(WORKSTATION_SLOTS[sid]!.chairPos)
+        expect(ended.targetsById[sid]?.pose).toBe('sit_desk')
+        // Exercise the same walk steps used by the animation loop through to arrival.
+        let pos = { ...playing.targetsById[sid]!.targetPos }
+        const home = ended.targetsById[sid]!.targetPos
+        for (let frame = 0; frame < 600; frame += 1) {
+          pos = computeObstacleAwareStep(pos, home, 0.075)
+        }
+        expect(Math.hypot(pos.x - home.x, pos.z - home.z)).toBeLessThan(0.08)
+      }
+      expect(ended.targetsById.hermes_moderator?.targetPos).toEqual(ROOM_LAYOUT.hermesStandPos)
+      expect(ended.targetsById.user?.targetPos).toEqual(ROOM_LAYOUT.userCeoSeatPos)
+      expect(ended.targetsById.macro_tactical_guru?.pose).toBe('lounge')
+      expect(ended.targetsById.growth_guru?.stanceTag).toBe(
+        stage === 'synthesis' ? undefined : 'OVERWEIGHT',
+      )
+      for (const target of Object.values(ended.targetsById)) {
+        expect(target.isSpeaking).toBe(false)
+        expect(target.isThinking).toBe(false)
+        expect(target.showBubble).toBe(false)
+      }
+    },
+  )
+
+  it('uses the replayed speaker stage even when saved history already contains the finale', () => {
+    const input = {
+      metasById: buildMetas(),
+      orderedPanelIds: [...PANEL_GURU_IDS],
+      turns: [
+        makeTurn({ speaker_id: 'growth_guru', round_stage: 'opening' }),
+        makeTurn({ turn_id: 'finale', speaker_id: 'hermes_moderator', round_stage: 'synthesis' }),
+      ],
+      roundStage: 'synthesis',
+      hasActiveSandboxMath: false,
+      finalRating: 'OVERWEIGHT',
+    }
+    const playing = computeRoundtableChoreography({
+      ...input, activeSpeakerId: 'growth_guru', thinkingSpeakerId: null,
+    })
+    expect(playing.effectiveStage).toBe('opening')
+    expect(playing.targetsById.growth_guru?.isSpeaking).toBe(true)
+    expect(playing.targetsById.hermes_moderator?.isSpeaking).toBe(false)
+
+    const waiting = computeRoundtableChoreography({
+      ...input, activeSpeakerId: null, thinkingSpeakerId: 'quality_guru',
+    })
+    expect(waiting.effectiveStage).toBe('synthesis')
+    expect(waiting.spotlightSpeakerId).toBe('quality_guru')
+    expect(waiting.targetsById.quality_guru?.isThinking).toBe(true)
+    expect(Object.values(waiting.targetsById).some((target) => target.isSpeaking)).toBe(false)
+  })
+
+  it('uses activeTurnId stage and dialogue when replaying an earlier turn of the same speaker', () => {
+    const openingTurn = makeTurn({
+      turn_id: 'turn_open',
+      speaker_id: 'growth_guru',
+      round_stage: 'opening',
+      spoken_dialogue: 'มุมมองรอบเปิด: รายได้โตต่อเนื่อง',
+      stance_tag: 'BUY',
+    })
+    const crossfireTurn = makeTurn({
+      turn_id: 'turn_cf',
+      seq: 2,
+      speaker_id: 'growth_guru',
+      round_stage: 'crossfire',
+      replying_to: 'skeptic_guru',
+      spoken_dialogue: 'โต้กลับประเด็นมาร์จิ้นในรอบซักค้าน',
+      stance_tag: 'OVERWEIGHT',
+    })
+    const choreo = computeRoundtableChoreography({
+      metasById: buildMetas(),
+      orderedPanelIds: [...PANEL_GURU_IDS],
+      turns: [openingTurn, crossfireTurn],
+      activeTurnId: 'turn_open',
+      activeSpeakerId: 'growth_guru',
+      thinkingSpeakerId: null,
+      roundStage: 'synthesis',
+      hasActiveSandboxMath: false,
+    })
+    expect(choreo.effectiveStage).toBe('opening')
+    expect(choreo.targetsById.growth_guru?.bubbleText).toContain('มุมมองรอบเปิด')
+    expect(choreo.targetsById.growth_guru?.stanceTag).toBe('BUY')
+    expect(choreo.targetsById.growth_guru?.pose).toBe('holo_point')
+  })
+
+  it('keeps gurus at the council table during silent streaming gaps and returns home once streaming stops', () => {
+    const input = {
+      metasById: buildMetas(),
+      orderedPanelIds: [...PANEL_GURU_IDS],
+      turns: [makeTurn({ speaker_id: 'value_guru', round_stage: 'opening' })],
+      activeSpeakerId: null,
+      thinkingSpeakerId: null,
+      roundStage: 'opening',
+      hasActiveSandboxMath: false,
+    }
+    const betweenTurns = computeRoundtableChoreography({ ...input, isStreaming: true })
+    expect(betweenTurns.effectiveStage).toBe('opening')
+    expect(betweenTurns.targetsById.value_guru?.pose).toBe('sit_table')
+
+    const finished = computeRoundtableChoreography({ ...input, isStreaming: false })
+    expect(finished.effectiveStage).toBe('idle')
+    expect(finished.targetsById.value_guru?.targetPos).toEqual(WORKSTATION_SLOTS.value_guru!.chairPos)
+    expect(finished.targetsById.value_guru?.pose).toBe('sit_desk')
+  })
+
   it('moves crossfire opponent pair to Duel Pad and enforces max 2 simultaneous speech bubbles', () => {
     const metasById = buildMetas()
     const turns = [

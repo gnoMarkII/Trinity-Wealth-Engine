@@ -87,7 +87,7 @@ describe('InvestorPrinciplesTab', () => {
     })
   })
 
-  it('scrolls main to top smoothly when Milestone 3 is clicked', async () => {
+  it('preserves viewport scroll position without jumping main to top when Milestone stepper tabs are clicked', async () => {
     const scrollToMock = vi.fn()
     const main = document.createElement('main')
     main.scrollTo = scrollToMock
@@ -103,8 +103,13 @@ describe('InvestorPrinciplesTab', () => {
     fireEvent.click(bucketsTabBtn)
 
     await waitFor(() => {
-      expect(scrollToMock).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' })
+      expect(screen.getByText(/ต้องยืนยันแกนหลักการลงทุนของพอร์ตนี้ก่อน/i)).toBeInTheDocument()
     })
+
+    const axisTabBtn = screen.getByText('สร้างแกนหลัก (Axis)').closest('button')!
+    fireEvent.click(axisTabBtn)
+
+    expect(scrollToMock).not.toHaveBeenCalled()
 
     document.body.removeChild(main)
   })

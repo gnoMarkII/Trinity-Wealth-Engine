@@ -114,3 +114,28 @@ def test_resolve_stream_input_resumes_from_checkpoint(tmp_path):
 
         final_state = resumed_graph.get_state(config)
         assert final_state.values["data"] == "all_done"
+
+
+def test_research_failure_is_error_and_does_not_generate_success_summary(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from langchain_core.messages import AIMessage
+    from agents.job_runner import run_job_workflow
+
+    failure = "Error: (Equity Quant) invalid financial payload"
+
+    class FailedResearchGraph:
+        def get_state(self, config):
+            return SimpleNamespace(next=(), values={})
+
+        def stream(self, *args, **kwargs):
+            yield {"supervisor": {"messages": [AIMessage(content=failure)], "research_error": failure}}
+
+    monkeypatch.setenv("CHECKPOINT_DB_PATH", str(tmp_path / "checkpoint.sqlite"))
+    monkeypatch.setattr("agents.research_swarm_flow.build_graph", lambda **kwargs: FailedResearchGraph())
+    summary = MagicMock()
+    monkeypatch.setattr("agents.job_runner._append_manager_summary", summary)
+    repository = MagicMock()
+    run_job_workflow(state=repository, job_id="failed-equity", thread_id="failed-thread", instruction="Analyze NVDA")
+    repository.update_job_status.assert_called_once_with("failed-equity", "error", error_message=failure)
+    summary.assert_not_called()

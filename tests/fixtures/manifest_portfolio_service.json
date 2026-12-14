@@ -790,6 +790,25 @@
       ],
       "return_annotation": "str"
     },
+    "get_pvd_plan_config": {
+      "name": "get_pvd_plan_config",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "portfolio_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "default",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "PvdPlanConfig"
+    },
     "get_structured_bucket_allocation": {
       "name": "get_structured_bucket_allocation",
       "docstring": null,
@@ -1207,6 +1226,62 @@
         }
       ],
       "return_annotation": "str"
+    },
+    "save_pvd_plan_config": {
+      "name": "save_pvd_plan_config",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "config",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "PvdPlanConfig"
+        },
+        {
+          "name": "portfolio_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "default",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "PvdPlanConfig"
+    },
+    "seed_pvd_plan_config": {
+      "name": "seed_pvd_plan_config",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "portfolio_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "default",
+          "annotation": "str"
+        },
+        {
+          "name": "preset",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "both",
+          "annotation": "Literal"
+        },
+        {
+          "name": "overwrite",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": false,
+          "annotation": "bool"
+        }
+      ],
+      "return_annotation": "PvdPlanConfig"
     },
     "set_goal": {
       "name": "set_goal",

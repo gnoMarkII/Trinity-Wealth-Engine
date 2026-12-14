@@ -11,6 +11,9 @@ import { getSpeakerMeta } from './personas'
 
 export type PlaybackSpeed = 1 | 1.25 | 1.5
 export const TTS_PENDING_WAIT_TIMEOUT_MS = 15000
+export const TTS_RECOVERY_POLL_MS = 5000
+export const TTS_RECOVERY_MAX_ATTEMPTS = 24
+export const AUDIO_STALL_TIMEOUT_MS = 15000
 
 export function getTtsPendingWaitMs(textLength: number): number {
   return Math.max(TTS_PENDING_WAIT_TIMEOUT_MS, Math.min(28000, 14000 + textLength * 18))
@@ -143,6 +146,7 @@ function pickNaturalSpeechVoice(langPrefix: string): SpeechSynthesisVoice | null
 }
 
 interface QueueItem {
+  sessionId?: string
   turnId: string
   speakerId: string
   text: string
@@ -244,7 +248,7 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
   }, [])
 
   const getVoiceEnergy = useCallback((): number => {
-    if (pausedRef.current) {
+    if (pausedRef.current || currentItemRef.current?.awaitingTts) {
       smoothedEnergyRef.current = 0
       return 0
     }
@@ -458,10 +462,13 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
         }
         let settled = false
         let createdAudio: HTMLAudioElement | null = null
+        let watchdog = 0
         const finish = (ok: boolean) => {
           if (settled) return
           settled = true
+          window.clearInterval(watchdog)
           if (createdAudio) {
+            createdAudio.pause()
             createdAudio.onloadedmetadata = null
             createdAudio.ontimeupdate = null
             createdAudio.onended = null
@@ -508,6 +515,22 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
           audio.onended = () => finish(true)
           audio.onerror = () => finish(false)
           attachAudioMeter(audio)
+          let lastProgressAt = Date.now()
+          let lastTime = 0
+          watchdog = window.setInterval(() => {
+            if (pausedRef.current) {
+              lastProgressAt = Date.now()
+            } else if (audio.ended) {
+              finish(true)
+            } else if (audio.currentTime > lastTime) {
+              lastTime = audio.currentTime
+              lastProgressAt = Date.now()
+            } else if (Date.now() - lastProgressAt >= AUDIO_STALL_TIMEOUT_MS) {
+              // Browsers can stall without firing either ended or error.
+              // Release this attempt so the same clip can be retried.
+              abortIfCorrupt()
+            }
+          }, 1000)
           const p = audio.play()
           if (p && typeof p.catch === 'function') {
             p.catch(() => finish(false))
@@ -564,6 +587,14 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
           await waitForTtsIfPending(next)
         }
         if (playbackEpochRef.current !== myEpoch) break
+        // A wait timeout is not a TTS failure. Park the turn until audio_ready
+        // arrives instead of silently switching to a different browser voice.
+        if (next.awaitingTts) {
+          queueRef.current.unshift(next)
+          syncQueueCount()
+          currentItemRef.current = null
+          break
+        }
         if (!voiceEnabledRef.current || pausedRef.current) {
           queueRef.current.unshift(next)
           syncQueueCount()
@@ -579,7 +610,11 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
           (next.audioStatus === 'ready' || next.audioStatus === 'cached') &&
           next.audioCacheKey
         ) {
-          const ok = await playWavUrl(next)
+          let ok = await playWavUrl(next)
+          if (playbackEpochRef.current !== myEpoch) break
+          if (!ok && voiceEnabledRef.current && !pausedRef.current) {
+            ok = await playWavUrl(next)
+          }
           if (playbackEpochRef.current !== myEpoch) break
           if (!ok && voiceEnabledRef.current && !pausedRef.current) {
             await speakWebSpeech(next)
@@ -600,8 +635,9 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
       if (playbackEpochRef.current === myEpoch) {
         currentItemRef.current = null
         playingRef.current = false
-        setIsAwaitingTts(false)
-        if (!pausedRef.current) {
+        const awaitingAudio = !pausedRef.current && Boolean(queueRef.current[0]?.awaitingTts)
+        setIsAwaitingTts(awaitingAudio)
+        if (!pausedRef.current && !awaitingAudio) {
           setActiveTurnId(null)
           setActiveSpeakerId(null)
         }
@@ -616,6 +652,7 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
       if (turn.audio_status === 'disabled' && !awaitingTts) return
 
       queueRef.current.push({
+        sessionId: turn.session_id,
         turnId: turn.turn_id,
         speakerId: turn.speaker_id,
         text: turn.spoken_dialogue,
@@ -648,9 +685,58 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
       }
       const waiter = ttsWaitersRef.current.get(ev.turn_id)
       waiter?.()
+      // A slow first clip may arrive after its wait timer parked the queue.
+      // Resume the same WAV queue, preserving order and the selected guru voice.
+      if (queued && !playingRef.current) {
+        void pumpQueue()
+      }
     },
-    [],
+    [pumpQueue],
   )
+
+  useEffect(() => {
+    if (!isAwaitingTts || !activeTurnId) return
+    const item = currentItemRef.current ?? queueRef.current[0]
+    if (!item?.awaitingTts || !item.sessionId || item.turnId !== activeTurnId) return
+    const controller = new AbortController()
+    let timer = 0
+    let attempts = 0
+    const recoverAudio = async () => {
+      attempts += 1
+      try {
+        const detail = await api.getRoundtableSession(item.sessionId!, {
+          checkDrift: false, signal: controller.signal,
+        })
+        if (controller.signal.aborted) return
+        const saved = detail.turns.find((turn) => turn.turn_id === item.turnId)
+        // A persisted key is definitive even if its SSE notification was lost.
+        // A key-less DTO is still pending; do not replace it with Web Speech.
+        if (saved?.audio_cache_key) {
+          notifyAudioReady({
+            turn_id: saved.turn_id, audio_status: 'ready', audio_cache_key: saved.audio_cache_key,
+          })
+          return
+        }
+      } catch {
+        // A transient poll failure must not discard the turn or change its voice.
+      }
+      if (!controller.signal.aborted) {
+        if (attempts >= TTS_RECOVERY_MAX_ATTEMPTS) {
+          // Bound recovery polling so a lost failure event cannot spin forever.
+          notifyAudioReady({
+            turn_id: item.turnId, audio_status: 'disabled', audio_cache_key: null,
+          })
+          return
+        }
+        timer = window.setTimeout(() => { void recoverAudio() }, TTS_RECOVERY_POLL_MS)
+      }
+    }
+    timer = window.setTimeout(() => { void recoverAudio() }, getTtsPendingWaitMs(item.text.length))
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [activeTurnId, isAwaitingTts, notifyAudioReady])
 
   const playTurnNow = useCallback(
     (turn: RoundtableTurnDTO) => {
@@ -663,6 +749,7 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
       voiceEnabledRef.current = true
       setVoiceEnabledState(true)
       queueRef.current.push({
+        sessionId: turn.session_id,
         turnId: turn.turn_id,
         speakerId: turn.speaker_id,
         text: turn.spoken_dialogue,
@@ -704,8 +791,23 @@ export function useRoundtableVoicePlayer(personas?: GuruPersonaDTO[]) {
   const skipCurrent = useCallback(() => {
     pausedRef.current = false
     setIsPaused(false)
+    const current = currentItemRef.current
+    if (current?.awaitingTts) {
+      current.awaitingTts = false
+      current.audioStatus = 'disabled'
+      ttsWaitersRef.current.get(current.turnId)?.()
+    } else if (!playingRef.current && queueRef.current[0]?.awaitingTts) {
+      queueRef.current.shift()
+      syncQueueCount()
+      setIsAwaitingTts(false)
+      setActiveTurnId(null)
+      setActiveSpeakerId(null)
+    }
     stopActivePlaybackOnly()
-  }, [stopActivePlaybackOnly])
+    if (!playingRef.current) {
+      void pumpQueue()
+    }
+  }, [pumpQueue, stopActivePlaybackOnly, syncQueueCount])
 
   const previewVoice = useCallback(
     async (req: VoicePreviewRequestDTO): Promise<VoicePreviewResponseDTO> => {

@@ -17,6 +17,7 @@ from tools.portfolio.services.dime_sync_service import DimeSyncService
 from tools.portfolio.services.wealthx_sync_service import WealthXSyncService
 from tools.portfolio.services.scbam_sync_service import SCBAMSyncService
 from tools.portfolio.services.arr_gold_sync_service import ArrGoldSyncService
+from tools.portfolio.services.pvd_plan_service import PvdPlanService
 
 
 class PortfolioApplication:
@@ -37,6 +38,7 @@ class PortfolioApplication:
         wealthx_sync_service: Optional[WealthXSyncService] = None,
         scbam_sync_service: Optional[SCBAMSyncService] = None,
         arr_gold_sync_service: Optional[ArrGoldSyncService] = None,
+        pvd_plan_service: Optional[PvdPlanService] = None,
     ) -> None:
         self.state_service = state_service
         self.trading_service = trading_service
@@ -51,3 +53,4 @@ class PortfolioApplication:
         self.wealthx_sync_service = wealthx_sync_service
         self.scbam_sync_service = scbam_sync_service
         self.arr_gold_sync_service = arr_gold_sync_service
+        self.pvd_plan_service = pvd_plan_service

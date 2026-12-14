@@ -1,7 +1,9 @@
-import type { FundConstituentsDTO } from '../../api/types'
+import { useEffect, useState } from 'react'
+import type { FundConstituentsDTO, PvdFundSearchItemDTO } from '../../api/types'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { BriefcasePortfolioIcon, ChartTrendIcon, CloseIcon, GlobeMacroIcon, SearchIcon, StarIcon } from '../ui/AppIcons'
 import type { WatchlistDraft } from './Modals/WatchlistModal'
+import PvdProxySearchInput from './pvd/PvdProxySearchInput'
 
 export interface AvailableFundItem {
   symbol: string
@@ -20,6 +22,14 @@ interface FundLookThroughDrawerProps {
   onQuickAddToWatchlist?: (draft: WatchlistDraft) => void
   directHoldingsSymbols?: string[]
   watchlistedSymbols?: string[]
+  isPvdFund?: boolean
+  currentProxySymbol?: string | null
+  onSaveProxyMapping?: (
+    fundCode: string,
+    nextProxy: string | null,
+    pickedItem?: PvdFundSearchItemDTO,
+  ) => Promise<void>
+  savingProxy?: boolean
 }
 
 export default function FundLookThroughDrawer({
@@ -33,10 +43,41 @@ export default function FundLookThroughDrawer({
   onQuickAddToWatchlist,
   directHoldingsSymbols,
   watchlistedSymbols,
+  isPvdFund = false,
+  currentProxySymbol = null,
+  onSaveProxyMapping,
+  savingProxy = false,
 }: FundLookThroughDrawerProps) {
   const panelRef = useFocusTrap<HTMLDivElement>(isOpen, onClose)
+  const [isEditingProxy, setIsEditingProxy] = useState(false)
+  const [proxyFeedback, setProxyFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  useEffect(() => {
+    setIsEditingProxy(false)
+    setProxyFeedback(null)
+  }, [selectedFundSymbol, isOpen])
 
   if (!isOpen) return null
+
+  const handleSaveProxy = async (nextProxy: string | null, pickedItem?: PvdFundSearchItemDTO) => {
+    if (!selectedFundSymbol || !onSaveProxyMapping) return
+    setProxyFeedback(null)
+    try {
+      await onSaveProxyMapping(selectedFundSymbol, nextProxy, pickedItem)
+      setIsEditingProxy(false)
+      setProxyFeedback({
+        type: 'success',
+        text: nextProxy
+          ? `บันทึก Proxy เป็น ${nextProxy} และโหลดไส้ในใหม่แล้ว`
+          : 'คืนค่า Proxy เป็นค่าเริ่มต้นระบบแล้ว',
+      })
+    } catch (err: unknown) {
+      setProxyFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'บันทึก Proxy Mapping ไม่สำเร็จ',
+      })
+    }
+  }
 
   const topHoldings = constituentsData?.top_holdings || []
   const sectors = constituentsData?.sector_breakdown || []
@@ -117,6 +158,59 @@ export default function FundLookThroughDrawer({
 
           {/* 3. Drawer Body (Scrollable) */}
           <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-5 text-left bg-white">
+            {isPvdFund && selectedFundSymbol && onSaveProxyMapping && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-bold text-slate-700">Proxy Mapping:</span>
+                    {currentProxySymbol ? (
+                      <span className="rounded bg-sky-50 px-2 py-0.5 font-mono text-xs font-bold text-sky-800 border border-sky-200">
+                        {currentProxySymbol}
+                      </span>
+                    ) : (
+                      <span className="rounded bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 border border-slate-200">
+                        ค่าเริ่มต้นระบบ (Auto)
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProxyFeedback(null)
+                      setIsEditingProxy((prev) => !prev)
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    {isEditingProxy ? 'ปิดตัวแก้' : 'แก้ Mapping'}
+                  </button>
+                </div>
+
+                {proxyFeedback && (
+                  <div
+                    role="status"
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${
+                      proxyFeedback.type === 'success'
+                        ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border border-rose-200 bg-rose-50 text-rose-800'
+                    }`}
+                  >
+                    {proxyFeedback.text}
+                  </div>
+                )}
+
+                {isEditingProxy && (
+                  <PvdProxySearchInput
+                    value={currentProxySymbol ?? ''}
+                    fundCode={selectedFundSymbol}
+                    disabled={savingProxy || loading}
+                    saving={savingProxy}
+                    onSave={handleSaveProxy}
+                    onCancel={() => setIsEditingProxy(false)}
+                  />
+                )}
+              </div>
+            )}
+
             {loading ? (
               <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500">
                 <div className="w-6 h-6 border-2 border-section-accent border-t-transparent rounded-full animate-spin" />
@@ -289,6 +383,15 @@ export default function FundLookThroughDrawer({
                 <p className="text-[11px] text-slate-500">
                   อาจเป็นกองทุนใหม่ หรือยังไม่มีรายงานพอร์ตล่าสุดจาก Finnomena API
                 </p>
+                {isPvdFund && onSaveProxyMapping && !isEditingProxy && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingProxy(true)}
+                    className="mt-2 inline-flex items-center rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                  >
+                    ตั้งค่า Proxy Finnomena สำหรับกองทุนนี้
+                  </button>
+                )}
               </div>
             )}
           </div>

@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Optional
 
 from application.macro.notebooklm_export_ports import MacroExportPipelinePort
 from application.equity.notebooklm_export_ports import EquityExportPipelinePort
+from application.portfolio.pvd_notebooklm_export_ports import PvdExportPipelinePort
 from core.logger import get_logger
 from tools.content.notebooklm import adapter
 from tools.content.notebooklm.research_export_manifest import (
@@ -366,5 +367,24 @@ class NotebookLMEquityExportPipelineAdapter(EquityExportPipelinePort):
             export_id=export_id,
             title=title,
             subject_label="Equity",
+            on_step=on_step,
+        )
+
+
+class NotebookLMPvdExportPipelineAdapter(PvdExportPipelinePort):
+    """Adapter implementing PvdExportPipelinePort using the local MCP runner."""
+
+    async def execute_export(
+        self,
+        export_id: str,
+        bundle_dir: Path,
+        title: Optional[str] = None,
+        on_step: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        return await run_research_export_pipeline(
+            bundle_dir=bundle_dir,
+            export_id=export_id,
+            title=title,
+            subject_label="PVD",
             on_step=on_step,
         )

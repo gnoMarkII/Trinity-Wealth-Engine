@@ -25,6 +25,16 @@ from .router_opportunities import (
     router as opportunities_router,
     get_portfolio_opportunities,
 )
+from .router_pvd_allocation import (
+    router as pvd_allocation_router,
+    search_pvd_proxy_funds_endpoint,
+    get_pvd_menu_endpoint,
+    save_pvd_menu_endpoint,
+    seed_pvd_menu_endpoint,
+    bulk_parse_pvd_menu_endpoint,
+    recommend_pvd_quant_endpoint,
+    recommend_pvd_ai_assisted_endpoint,
+)
 from .router_macro import (
     router as macro_router,
     get_latest_portfolio,
@@ -84,6 +94,7 @@ from .router_extensions import (
 router = APIRouter(dependencies=[Depends(require_session)])
 
 # Include sub-routers in explicit order
+router.include_router(pvd_allocation_router)
 router.include_router(state_router)
 router.include_router(trading_router)
 router.include_router(ledger_router)
@@ -99,6 +110,13 @@ __all__ = [
     "get_portfolio_opportunities",
     "get_portfolio_advisory_endpoint",
     "synthesize_advisory_playbook_endpoint",
+    "search_pvd_proxy_funds_endpoint",
+    "get_pvd_menu_endpoint",
+    "save_pvd_menu_endpoint",
+    "seed_pvd_menu_endpoint",
+    "bulk_parse_pvd_menu_endpoint",
+    "recommend_pvd_quant_endpoint",
+    "recommend_pvd_ai_assisted_endpoint",
     "list_portfolios_endpoint",
     "create_portfolio_endpoint",
     "delete_portfolio_endpoint",

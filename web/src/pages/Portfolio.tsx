@@ -44,6 +44,7 @@ const PortfolioTransactionsTab = lazy(() => import('../components/portfolio/Port
 const PortfolioIncomesTab = lazy(() => import('../components/portfolio/PortfolioIncomesTab'))
 const PortfolioAnalyticsTab = lazy(() => import('../components/portfolio/PortfolioAnalyticsTab'))
 const InvestorPrinciplesTab = lazy(() => import('../components/portfolio/essence/InvestorPrinciplesTab'))
+const PvdAllocationStudio = lazy(() => import('../components/portfolio/pvd/PvdAllocationStudio'))
 import {
   TradeIcon,
   CashFlowIcon,
@@ -62,7 +63,6 @@ const TABS = [
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <ChartBarIcon className="w-4 h-4 text-flow-blue shrink-0" />
         <span>Strategy Buckets</span>
-        <span className="hidden 2xl:inline">& Allocation</span>
       </span>
     ),
   },
@@ -72,7 +72,6 @@ const TABS = [
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <CompassIcon className="w-4 h-4 text-section-accent shrink-0" />
         <span>หลักการลงทุน</span>
-        <span className="hidden 2xl:inline"> (Principles)</span>
       </span>
     ),
   },
@@ -82,7 +81,6 @@ const TABS = [
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <BriefcaseIcon className="w-4 h-4 text-emerald-600 shrink-0" />
         <span>Holdings</span>
-        <span className="hidden 2xl:inline"> & Trading Journal</span>
       </span>
     ),
   },
@@ -100,7 +98,7 @@ const TABS = [
     label: (
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <IncomeIcon className="w-4 h-4 text-emerald-500 shrink-0" />
-        <span>Dividends & Income</span>
+        <span>Dividends</span>
       </span>
     ),
   },
@@ -110,7 +108,6 @@ const TABS = [
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <ChartTrendIcon className="w-4 h-4 text-section-accent shrink-0" />
         <span>Analytics</span>
-        <span className="hidden 2xl:inline"> & History</span>
       </span>
     ),
   },
@@ -129,6 +126,15 @@ const TABS = [
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <CalendarIcon className="w-4 h-4 text-section-accent shrink-0" />
         <span>Calendar</span>
+      </span>
+    ),
+  },
+  {
+    key: 'pvd',
+    label: (
+      <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
+        <BoltStrategyIcon className="w-4 h-4 shrink-0" />
+        <span>จัดสรร PVD</span>
       </span>
     ),
   },
@@ -196,9 +202,17 @@ export default function Portfolio() {
 
   // Portfolio details state
   const [portfolioState, setPortfolioState] = useState<ActualPortfolioStateDTO | null>(null)
+  const [portfolioStateOwnerId, setPortfolioStateOwnerId] = useState<string | null>(null)
+  const [holdingsPvdSyncVersion, setHoldingsPvdSyncVersion] = useState(0)
+  const [pvdStudioSyncVersion, setPvdStudioSyncVersion] = useState(0)
+  const isPortfolioStateSynced = portfolioState !== null && portfolioStateOwnerId === selectedPortfolioId
   const currentPortfolioMeta = portfolios.find((p) => p.id === selectedPortfolioId)
   const currentPortfolioName = currentPortfolioMeta?.name || portfolioState?.name || (selectedPortfolioId === 'default' ? 'พอร์ตลงทุนหลัก' : selectedPortfolioId)
   const pvdContext = getPvdValuationContext(portfolioState?.holdings ?? [], portfolioState?.pvd_statements ?? [])
+  const visibleTabs = useMemo(
+    () => (pvdContext.hasPvd ? TABS : TABS.filter((tab) => tab.key !== 'pvd')),
+    [pvdContext.hasPvd],
+  )
   const [allocationsResponse, setAllocationsResponse] = useState<BucketAllocationResponseDTO | null>(null)
   const [watchlistState, setWatchlistState] = useState<ActualWatchlistStateDTO | null>(null)
   const [goalsResponse, setGoalsResponse] = useState<ActualGoalsResponseDTO | null>(null)
@@ -220,6 +234,7 @@ export default function Portfolio() {
 
   const handlePortfolioStateSuccess = (newState: ActualPortfolioStateDTO) => {
     setPortfolioState(newState)
+    setPortfolioStateOwnerId(selectedPortfolioId)
     const myFetchId = ++fetchIdRef.current
     api.listPortfolios().then((ports) => {
       if (fetchIdRef.current === myFetchId) setPortfolios(ports)
@@ -258,6 +273,7 @@ export default function Portfolio() {
           const pState = await api.getActualPortfolioState(true, true, selectedPortfolioId)
           if (fetchIdRef.current !== myFetchId) return
           setPortfolioState(pState)
+          setPortfolioStateOwnerId(selectedPortfolioId)
         } catch (err: any) {
           if (fetchIdRef.current === myFetchId) {
             setError(err?.message || 'ไม่สามารถโหลดข้อมูล Actual Portfolio ได้')
@@ -295,6 +311,7 @@ export default function Portfolio() {
         .then((pState) => {
           if (fetchIdRef.current === myFetchId) {
             setPortfolioState(pState)
+            setPortfolioStateOwnerId(selectedPortfolioId)
             setLoading(false)
           }
         })
@@ -370,14 +387,17 @@ export default function Portfolio() {
     }
   }, [journalKeyword, selectedPortfolioId])
 
-  // Auto-redirect legacy tabs to overview or holdings
+  // Auto-redirect legacy or unavailable PVD tab to overview
   useEffect(() => {
-    if (activeTab === 'goals') {
+    if (
+      activeTab === 'goals' ||
+      (!loading && isPortfolioStateSynced && !pvdContext.hasPvd && activeTab === 'pvd')
+    ) {
       const nextParams = new URLSearchParams(searchParams)
       nextParams.set('tab', 'overview')
       setSearchParams(nextParams, { replace: true })
     }
-  }, [activeTab, searchParams, setSearchParams])
+  }, [activeTab, isPortfolioStateSynced, loading, pvdContext.hasPvd, searchParams, setSearchParams])
 
   const handleTabChange = (key: string) => {
     const nextParams = new URLSearchParams(searchParams)
@@ -920,7 +940,7 @@ export default function Portfolio() {
 
       {/* Tabs Control */}
       <div className="pt-2">
-        <SegmentedControl options={TABS} value={activeTab} onChange={handleTabChange} wrap={false} />
+        <SegmentedControl options={visibleTabs} value={activeTab} onChange={handleTabChange} wrap={true} />
       </div>
 
       {/* Tab Panels with Keep-Alive */}
@@ -1018,6 +1038,8 @@ export default function Portfolio() {
                 onViewTransactions={handleViewTransactionsForSymbol}
                 watchlistedSymbols={watchlistedSymbols}
                 onWatchlistChanged={refreshWatchlist}
+                pvdMenuSyncVersion={holdingsPvdSyncVersion}
+                onPvdMenuUpdated={() => setPvdStudioSyncVersion((v) => v + 1)}
               />
             </div>
           )}
@@ -1076,6 +1098,17 @@ export default function Portfolio() {
           {mountedTabs['calendar'] && (
             <div className={activeTab === 'calendar' ? 'block' : 'hidden'}>
               <PortfolioCalendarTab selectedPortfolioId={selectedPortfolioId} />
+            </div>
+          )}
+
+          {isPortfolioStateSynced && pvdContext.hasPvd && mountedTabs['pvd'] && (
+            <div className={activeTab === 'pvd' ? 'block' : 'hidden'}>
+              <PvdAllocationStudio
+                key={selectedPortfolioId}
+                portfolioId={selectedPortfolioId}
+                externalSyncVersion={pvdStudioSyncVersion}
+                onMenuPersisted={() => setHoldingsPvdSyncVersion((v) => v + 1)}
+              />
             </div>
           )}
         </Suspense>

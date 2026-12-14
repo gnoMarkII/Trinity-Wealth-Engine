@@ -45,6 +45,7 @@ PCM_SAMPLE_WIDTH = 2  # 16-bit little-endian
 DEFAULT_TTS_RPM_LIMIT = 8  # Stay under Tier-1 10 RPM cap to avoid 429 Web Speech fallback
 DEFAULT_TTS_MAX_CONCURRENCY = 2
 DEFAULT_TTS_MAX_429_RETRIES = 3
+DEFAULT_TTS_REQUEST_TIMEOUT_MS = 60000
 _RPM_WINDOW_SECONDS = 61.0
 _MIN_VALIDATED_AUDIO_SEC = 3.0
 _RMS_WINDOW_SEC = 0.20
@@ -514,19 +515,27 @@ class GeminiTTSAdapter(RoundtableTTSPort):
         if not api_key:
             raise RuntimeError("Missing GOOGLE_API_KEY / GEMINI_API_KEY for Gemini TTS")
         safe_tts_text, _ = redact_for_egress(cleaned_text)
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model_name,
-            contents=safe_tts_text,
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
-                    )
-                ),
+        # An unbounded SDK request used to hold a playback slot for several
+        # minutes. Own retries here so they also obey our pacing policy.
+        with genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=DEFAULT_TTS_REQUEST_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(attempts=1),
             ),
-        )
+        ) as client:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=safe_tts_text,
+                config=types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(
+                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
+                        )
+                    ),
+                ),
+            )
         candidates = getattr(response, "candidates", None) or []
         for cand in candidates:
             content = getattr(cand, "content", None)
@@ -549,16 +558,22 @@ class GeminiTTSAdapter(RoundtableTTSPort):
         resolved_voice: str,
         cleaned: str,
     ) -> bytes:
-        _, sem = self._get_loop_guards()
         attempt = 0
+        timeout_retries = 0
         while True:
             await self._acquire_rate_slot()
             try:
-                if sem is not None:
-                    async with sem:
-                        return await asyncio.to_thread(fetcher, self._model_name, resolved_voice, cleaned)
                 return await asyncio.to_thread(fetcher, self._model_name, resolved_voice, cleaned)
             except Exception as exc:
+                is_timeout = (
+                    isinstance(exc, TimeoutError)
+                    or "timeout" in type(exc).__name__.lower()
+                    or getattr(exc, "code", None) in (408, 504)
+                )
+                if is_timeout and timeout_retries < 1:
+                    timeout_retries += 1
+                    log.warning("Gemini TTS request timed out; retrying once with the same voice=%s", resolved_voice)
+                    continue
                 if _is_rate_limit_error(exc) and attempt < self._max_429_retries:
                     delay_s = max(0.0, float(self._retry_delay_fn(exc, attempt)))
                     attempt += 1
@@ -671,10 +686,19 @@ class GeminiTTSAdapter(RoundtableTTSPort):
                 pass
 
         fetcher = self._tts_fetcher or self._default_tts_fetch
+        started_at = time.monotonic()
         try:
-            wav_bytes = await self._synthesize_validated_wav(fetcher, resolved_voice, cleaned, speaker_id)
+            # Reserve capacity for the whole turn, including recovery and retries.
+            # Otherwise later turns can overtake the clip blocking live playback.
+            _, sem = self._get_loop_guards()
+            if sem is not None:
+                async with sem:
+                    wav_bytes = await self._synthesize_validated_wav(fetcher, resolved_voice, cleaned, speaker_id)
+            else:
+                wav_bytes = await self._synthesize_validated_wav(fetcher, resolved_voice, cleaned, speaker_id)
             await asyncio.to_thread(_atomic_write_bytes, cache_path, wav_bytes)
             await asyncio.to_thread(self._prune_cache_lru, cache_path)
+            log.info("Gemini TTS ready: speaker=%s key=%s elapsed=%.2fs", speaker_id, cache_key, time.monotonic() - started_at)
             return AudioSynthesisResult(audio_cache_key=cache_key, audio_status="ready")
         except Exception as exc:
             log.warning("Gemini TTS failed for speaker=%s (falling back to Web Speech): %s", speaker_id, exc)

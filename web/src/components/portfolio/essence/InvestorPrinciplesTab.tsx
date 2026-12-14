@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useInvestorPrinciples } from '../../../hooks/useInvestorPrinciples'
 import EssenceInterview from './EssenceInterview'
 import EssenceResult from './EssenceResult'
@@ -68,17 +68,22 @@ export default function InvestorPrinciplesTab({
 
   const [bucketSubStep, setBucketSubStep] = useState<'editor' | 'review'>('editor')
   const [axisSubStep, setAxisSubStep] = useState<'context' | 'axis'>('axis')
+  const [axisStartInEdit, setAxisStartInEdit] = useState(false)
+  const stepperRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setBucketSubStep('editor')
     setAxisSubStep('axis')
+    setAxisStartInEdit(false)
   }, [portfolioId])
 
-  const handleSelectMilestone = (m: 'essence' | 'axis' | 'buckets') => {
+  const handleSelectMilestone = (
+    m: 'essence' | 'axis' | 'buckets',
+    options?: { scrollToStepper?: boolean },
+  ) => {
     setActiveMilestone(m)
-    const mainEl = document.querySelector('main')
-    if (mainEl) {
-      mainEl.scrollTo({ top: 0, behavior: 'smooth' })
+    if (options?.scrollToStepper) {
+      stepperRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     }
   }
 
@@ -135,7 +140,7 @@ export default function InvestorPrinciplesTab({
       )}
 
       {/* Milestone Stepper Bar */}
-      <div className="rounded-2xl border border-sky-100 bg-white p-2.5 shadow-sm">
+      <div ref={stepperRef} className="rounded-2xl border border-sky-100 bg-white p-2.5 shadow-sm">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           {/* Milestone 1 */}
           <button
@@ -329,6 +334,7 @@ export default function InvestorPrinciplesTab({
                 onProceedToDraft={async () => {
                   try {
                     await generateAxisDraft()
+                    setAxisStartInEdit(true)
                     setAxisSubStep('axis')
                   } catch {
                     // Stay on context if generation fails
@@ -342,7 +348,10 @@ export default function InvestorPrinciplesTab({
                 <div className="flex justify-end max-w-4xl mx-auto">
                   <button
                     type="button"
-                    onClick={() => setAxisSubStep('context')}
+                    onClick={() => {
+                      setAxisStartInEdit(false)
+                      setAxisSubStep('context')
+                    }}
                     className="text-xs font-semibold text-sky-600 hover:text-sky-800 underline"
                   >
                     ✏️ ทบทวนบริบททางการเงินของพอร์ตนี้
@@ -356,10 +365,14 @@ export default function InvestorPrinciplesTab({
                   portfolioGoals={portfolioGoals}
                   onUpdateDraft={updateAxis}
                   onConfirmAxis={confirmAxis}
-                  onProceedToBuckets={() => handleSelectMilestone('buckets')}
+                  onProceedToBuckets={() => handleSelectMilestone('buckets', { scrollToStepper: true })}
                   onRegenerateDraft={generateAxisDraft}
                   loading={actionLoading}
                   statusText={actionStatusText}
+                  initialEditing={axisStartInEdit}
+                  onEditingChange={(editing) => {
+                    if (!editing) setAxisStartInEdit(false)
+                  }}
                 />
               </div>
             )}

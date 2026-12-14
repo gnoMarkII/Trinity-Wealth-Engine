@@ -46,8 +46,12 @@ flowchart TD
 ### ✅ Always
 1. **Atomic File Writes:** Use atomic swap (`_atomic_io.py`) for all file modifications to prevent corruption.
 2. **Deterministic Financial Math:** Compute all financial numbers, yields, and allocation weights using Python tools with `Decimal` (never let LLM calculate mentally).
-3. **Green Test Gate:** Verify that both relevant backend pytest suites and frontend vitest/typecheck pass before finishing any task.
-4. **Wrap Agent Tools:** ReAct agents must use `ProgressiveToolRegistry` and `wrap_tools_with_harness()` from `core/tool_harness.py`.
+3. **Pre-Edit Architecture & Impact Study:** Before writing or editing code on any non-trivial change, always:
+   - **Check Principles & Boundaries:** Read relevant nested `AGENTS.md` files and verify the change obeys Hexagonal layer isolation (16 AST rules), domain invariants (`Decimal` precision, atomic I/O, PII/secret redaction, `UnitOfWork` transactions), and existing contracts.
+   - **Audit Callers & Blast Radius:** Search for all callers, consumers, DTO/SSE/DB contracts, and tests referencing the symbols/files being changed—including cross-layer backend ↔ frontend assumptions—so new behavior does not silently break existing paths or leave dead props/constants behind.
+   - **Check Edge-Case Regressions:** Explicitly verify existing edge cases (e.g., Thai/global ticker formats, dict keys & numeric precision, retry/polling bounds, checkpoint/state resets) before editing, and add regression tests for both the new behavior and preserved existing behavior.
+4. **Green Test Gate:** Before finishing any task, verify architecture AST tests (`tests/architecture/test_dependency_rules.py`), relevant backend pytest suites, frontend `typecheck`/`lint`/Vitest (`check:types` when API schemas change), and `git diff --check` all pass.
+5. **Wrap Agent Tools:** ReAct agents must use `ProgressiveToolRegistry` and `wrap_tools_with_harness()` from `core/tool_harness.py`.
 
 ### ⚠️ Ask First
 1. **Database Schema Changes:** Always ask before altering SQLite tables, migrations, or database layouts.

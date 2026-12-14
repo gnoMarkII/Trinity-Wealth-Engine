@@ -20,9 +20,37 @@ from typing import Any, Dict, List
 from core.investor_essence.models import (
     HUNDRED_PERCENT,
     PERCENT_TOLERANCE,
+    AllocationPlanRow,
     ConfirmedInvestmentAxis,
     InvestmentAxisDraft,
 )
+
+_GOLD_CATEGORY_KEYWORDS = ("GOLD", "ทอง", "COMMODIT", "ALTERNATIVE")
+
+
+def ensure_gold_allocation_row(rows: List[AllocationPlanRow]) -> List[AllocationPlanRow]:
+    """Ensure AI-generated allocation rows always include a Gold category (defaulting to 0.00% if absent)."""
+    for row in rows:
+        text = f"{row.category_name} {row.role_description}".upper()
+        if any(kw in text for kw in _GOLD_CATEGORY_KEYWORDS):
+            return list(rows)
+
+    existing_ids = {row.allocation_id for row in rows}
+    gold_id = "cat_gold"
+    suffix = 2
+    while gold_id in existing_ids:
+        gold_id = f"cat_gold_{suffix}"
+        suffix += 1
+
+    return [
+        *rows,
+        AllocationPlanRow(
+            allocation_id=gold_id,
+            category_name="ทองคำ (Gold)",
+            target_percent=Decimal("0.00"),
+            role_description="สินทรัพย์ป้องกันความเสี่ยงเงินเฟ้อและลดความผันผวนของพอร์ต (ปรับสัดส่วนได้ตามต้องการ)",
+        ),
+    ]
 
 
 def validate_axis_completeness(draft: InvestmentAxisDraft) -> List[str]:

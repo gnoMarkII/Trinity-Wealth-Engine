@@ -31,6 +31,7 @@ from tools.portfolio.services.dime_sync_service import DimeSyncService
 from tools.portfolio.services.wealthx_sync_service import WealthXSyncService
 from tools.portfolio.services.scbam_sync_service import SCBAMSyncService
 from tools.portfolio.services.arr_gold_sync_service import ArrGoldSyncService
+from tools.portfolio.services.pvd_plan_service import PvdPlanService
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort
 from tools.portfolio.ports.arr_gold_port import ArrGoldParserPort
 from tools.portfolio.application import PortfolioApplication
@@ -244,6 +245,9 @@ def build_portfolio_application(
     journal_service = PortfolioJournalService(
         journal_provider=resolved_deps.journal_provider,
     )
+    pvd_plan_service = PvdPlanService(
+        repo=resolved_deps.repo,
+    )
 
     batch_import_service = BatchTradeImportService(
         repo=resolved_deps.repo,
@@ -305,6 +309,7 @@ def build_portfolio_application(
         wealthx_sync_service=wealthx_sync_service,
         scbam_sync_service=scbam_sync_service,
         arr_gold_sync_service=arr_gold_sync_service,
+        pvd_plan_service=pvd_plan_service,
     )
 
 

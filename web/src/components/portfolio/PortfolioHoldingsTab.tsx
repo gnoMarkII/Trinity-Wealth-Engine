@@ -1,10 +1,13 @@
-import { useState, useMemo, Fragment, useEffect } from 'react'
+import { useState, useMemo, Fragment, useEffect, useCallback } from 'react'
 import type {
   ActualHoldingDTO,
   AllocationTargetDTO,
   ActualPortfolioStateDTO,
   JournalEntryDTO,
   FundConstituentsDTO,
+  PvdFundSearchItemDTO,
+  PvdPlanConfigDTO,
+  PvdSelectableFundDTO,
 } from '../../api/types'
 import { formatTHB } from '../../utils/formatters'
 import { api } from '../../api/client'
@@ -36,6 +39,8 @@ interface Props {
   onViewTransactions?: (symbol: string) => void
   watchlistedSymbols?: string[]
   onWatchlistChanged?: () => void
+  pvdMenuSyncVersion?: number
+  onPvdMenuUpdated?: () => void
 }
 
 type SortField = 'symbol' | 'asset_type' | 'bucket_id' | 'units' | 'market_value_thb' | 'unrealized_pnl_percent' | 'pe_ratio' | 'yield_on_cost'
@@ -57,6 +62,8 @@ export default function PortfolioHoldingsTab({
   onViewTransactions,
   watchlistedSymbols,
   onWatchlistChanged,
+  pvdMenuSyncVersion = 0,
+  onPvdMenuUpdated,
 }: Props) {
   const [sortField, setSortField] = useState<SortField>('market_value_thb')
   const [sortAsc, setSortAsc] = useState<boolean>(false)
@@ -67,25 +74,137 @@ export default function PortfolioHoldingsTab({
   const [drawerFundSymbol, setDrawerFundSymbol] = useState<string | null>(null)
   const [fundConstituentsCache, setFundConstituentsCache] = useState<Record<string, FundConstituentsDTO>>({})
   const [fundLoadingMap, setFundLoadingMap] = useState<Record<string, boolean>>({})
+  const [pvdMenu, setPvdMenu] = useState<PvdPlanConfigDTO | null>(null)
+  const [savingProxyMapping, setSavingProxyMapping] = useState(false)
   const [watchlistDraft, setWatchlistDraft] = useState<WatchlistDraft | null>(null)
   const [reviewHolding, setReviewHolding] = useState<ActualHoldingDTO | null>(null)
 
   const directHoldingsSymbols = useMemo(() => holdings.map((h) => h.symbol), [holdings])
 
+  const isPvdFundSymbol = useCallback(
+    (sym: string): boolean => {
+      const upper = sym.trim().toUpperCase()
+      if (upper.startsWith('PVD_')) return true
+      const matched = holdings.find((h) => h.symbol.trim().toUpperCase() === upper)
+      return matched ? isPvdHolding(matched) : false
+    },
+    [holdings],
+  )
+
+  useEffect(() => {
+    if (pvdMenuSyncVersion > 0) {
+      setFundConstituentsCache({})
+      setPvdMenu(null)
+    }
+  }, [pvdMenuSyncVersion])
+
   const openLookThroughDrawer = async (symbol: string) => {
     setDrawerFundSymbol(symbol)
+    let activeMenu = pvdMenu
+    const isPvd = isPvdFundSymbol(symbol)
+    if (isPvd && !activeMenu && typeof api.getPvdMenu === 'function') {
+      try {
+        activeMenu = await api.getPvdMenu(portfolioId)
+        setPvdMenu(activeMenu)
+      } catch (err) {
+        console.warn('Could not load PVD menu for proxy lookup:', err)
+      }
+    }
+
     if (!fundConstituentsCache[symbol] && !fundLoadingMap[symbol]) {
       setFundLoadingMap((prev) => ({ ...prev, [symbol]: true }))
       try {
-        const res = await api.getFundConstituents(symbol)
+        const matchedFund = activeMenu?.funds?.find(
+          (f) => f.fund_code.trim().toUpperCase() === symbol.trim().toUpperCase(),
+        )
+        const proxyOverride = matchedFund?.proxy_symbol?.trim() || null
+        const res = await api.getFundConstituents(proxyOverride || symbol)
         if (res) {
-          setFundConstituentsCache((prev) => ({ ...prev, [symbol]: res }))
+          setFundConstituentsCache((prev) => ({ ...prev, [symbol]: { ...res, symbol } }))
         }
       } catch (err) {
         console.warn('Could not fetch fund constituents:', err)
       } finally {
         setFundLoadingMap((prev) => ({ ...prev, [symbol]: false }))
       }
+    }
+  }
+
+  const handleSaveProxyMapping = async (
+    fundCode: string,
+    nextProxy: string | null,
+    pickedItem?: PvdFundSearchItemDTO,
+  ) => {
+    setSavingProxyMapping(true)
+    try {
+      const baseMenu: PvdPlanConfigDTO =
+        pvdMenu ??
+        (typeof api.getPvdMenu === 'function'
+          ? await api.getPvdMenu(portfolioId)
+          : { schema_version: 1, plan_name: '', funds: [] })
+
+      const upperCode = fundCode.trim().toUpperCase()
+      const existingFunds = baseMenu.funds ?? []
+      const hasExisting = existingFunds.some((f) => f.fund_code.trim().toUpperCase() === upperCode)
+      const matchingHolding = holdings.find((h) => h.symbol.trim().toUpperCase() === upperCode)
+
+      const nextFunds: PvdSelectableFundDTO[] = hasExisting
+        ? existingFunds.map((f) =>
+            f.fund_code.trim().toUpperCase() === upperCode
+              ? {
+                  ...f,
+                  proxy_symbol: nextProxy,
+                  ...(pickedItem
+                    ? {
+                        asset_class: pickedItem.inferred_asset_class,
+                        region: pickedItem.inferred_region,
+                        fx_hedged: pickedItem.inferred_fx_hedged,
+                        ...(pickedItem.inferred_equity_ratio != null
+                          ? { equity_ratio_override: pickedItem.inferred_equity_ratio }
+                          : {}),
+                      }
+                    : {}),
+                }
+              : f,
+          )
+        : [
+            ...existingFunds,
+            {
+              fund_code: upperCode,
+              display_name: matchingHolding?.company_name || pickedItem?.name || upperCode,
+              proxy_symbol: nextProxy,
+              asset_class: pickedItem?.inferred_asset_class ?? 'EQUITY_GLOBAL',
+              region: pickedItem?.inferred_region ?? 'Global',
+              fx_hedged: pickedItem?.inferred_fx_hedged ?? 'unknown',
+              selection_mode: 'include',
+              min_weight_pct: 0,
+              max_weight_pct: 100,
+              equity_ratio_override: pickedItem?.inferred_equity_ratio ?? null,
+            },
+          ]
+
+      const saved = await api.savePvdMenu({ ...baseMenu, funds: nextFunds }, portfolioId)
+      setPvdMenu(saved)
+      onPvdMenuUpdated?.()
+
+      setFundConstituentsCache((prev) => {
+        const next = { ...prev }
+        delete next[fundCode]
+        return next
+      })
+      setFundLoadingMap((prev) => ({ ...prev, [fundCode]: true }))
+      try {
+        const refreshed = await api.getFundConstituents(nextProxy || fundCode)
+        if (refreshed) {
+          setFundConstituentsCache((prev) => ({ ...prev, [fundCode]: { ...refreshed, symbol: fundCode } }))
+        }
+      } catch (err) {
+        console.warn('Could not refresh fund constituents after mapping change:', err)
+      } finally {
+        setFundLoadingMap((prev) => ({ ...prev, [fundCode]: false }))
+      }
+    } finally {
+      setSavingProxyMapping(false)
     }
   }
 
@@ -1119,6 +1238,16 @@ export default function PortfolioHoldingsTab({
         directHoldingsSymbols={directHoldingsSymbols}
         watchlistedSymbols={watchlistedSymbols}
         onQuickAddToWatchlist={(draft) => setWatchlistDraft(draft)}
+        isPvdFund={drawerFundSymbol ? isPvdFundSymbol(drawerFundSymbol) : false}
+        currentProxySymbol={
+          drawerFundSymbol
+            ? pvdMenu?.funds?.find(
+                (f) => f.fund_code.trim().toUpperCase() === drawerFundSymbol.trim().toUpperCase(),
+              )?.proxy_symbol ?? null
+            : null
+        }
+        onSaveProxyMapping={handleSaveProxyMapping}
+        savingProxy={savingProxyMapping}
       />
 
       {/* Quick Add Watchlist Modal from Look-Through Constituent */}

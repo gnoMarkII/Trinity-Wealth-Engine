@@ -4291,6 +4291,95 @@
         ]
       }
     },
+    "/api/portfolio/pvd/funds/search": {
+      "get": {
+        "operationId": "search_pvd_proxy_funds_endpoint_api_portfolio_pvd_funds_search_get",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Search Thai mutual funds from Finnomena catalog for Bank PVD mapping",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Search keyword or fund short code",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/pvd/notebooklm/exports/{export_id}": {
+      "get": {
+        "operationId": "get_pvd_notebooklm_export_by_id_api_portfolio_pvd_notebooklm_exports__export_id__get",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Get PVD NotebookLM export status and source checklist by export ID",
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/pvd/notebooklm/exports/{export_id}/retry": {
+      "post": {
+        "operationId": "retry_pvd_notebooklm_export_api_portfolio_pvd_notebooklm_exports__export_id__retry_post",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Retry a failed or partial PVD NotebookLM export using its frozen bundle",
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Export Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "202",
+          "422"
+        ]
+      }
+    },
     "/api/portfolio/scb/commit/{scan_id}": {
       "post": {
         "operationId": "commit_staged_endpoint_api_portfolio_scb_commit__scan_id__post",
@@ -4673,6 +4762,204 @@
           }
         ],
         "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/menu": {
+      "get": {
+        "operationId": "get_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_get",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Get Bank PVD selectable fund menu and constraints",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      },
+      "put": {
+        "operationId": "save_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_put",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Save Bank PVD selectable fund menu, Include/Lock/Exclude states, and plan rules",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/menu/bulk-parse": {
+      "post": {
+        "operationId": "bulk_parse_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_bulk_parse_post",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Parse multi-line bank PVD fund list and auto-match Finnomena proxy symbols",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/menu/seed": {
+      "post": {
+        "operationId": "seed_pvd_menu_endpoint_api_portfolio__portfolio_id__pvd_menu_seed_post",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Seed Bank PVD fund menu from current statement holdings and/or BBLAM SINSA preset",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/notebooklm/exports": {
+      "post": {
+        "operationId": "export_pvd_to_notebooklm_api_portfolio__portfolio_id__pvd_notebooklm_exports_post",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Freeze PVD allocation corpus bundle and dispatch NotebookLM research export",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "202",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/notebooklm/exports/latest": {
+      "get": {
+        "operationId": "get_latest_pvd_notebooklm_export_api_portfolio__portfolio_id__pvd_notebooklm_exports_latest_get",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Get the most recent PVD NotebookLM export status for a portfolio",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/recommend": {
+      "post": {
+        "operationId": "recommend_pvd_quant_endpoint_api_portfolio__portfolio_id__pvd_recommend_post",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Compute deterministic Tier-1 PVD allocation recommendation or What-If simulation",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/{portfolio_id}/pvd/recommend/ai-assisted": {
+      "post": {
+        "operationId": "recommend_pvd_ai_assisted_endpoint_api_portfolio__portfolio_id__pvd_recommend_ai_assisted_post",
+        "tags": [
+          "Portfolio PVD Allocation"
+        ],
+        "summary": "Run AI Signal Analyst over system intel and compute bounded deterministic PVD weights",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
         "responses": [
           "200",
           "422"

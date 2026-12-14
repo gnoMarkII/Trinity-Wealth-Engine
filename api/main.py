@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
 
     app.state.notebooklm_job_queue = jobs.JobQueue(
         run_fn=notebooklm_worker.notebooklm_run_fn,
-        flows={"notebooklm", "macro_notebooklm", "equity_notebooklm"},
+        flows={"notebooklm", "macro_notebooklm", "equity_notebooklm", "pvd_notebooklm"},
     )
     from api.dependencies import set_global_app_job_queue
     set_global_app_job_queue(app.state.job_queue)

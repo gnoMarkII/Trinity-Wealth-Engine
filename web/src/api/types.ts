@@ -3004,6 +3004,81 @@ export interface EquityNotebookLMExportStatusDTO {
   can_retry: boolean
 }
 
+// ---------------------------------------------------------
+// PVD Allocation NotebookLM Research Companion Export Types
+// ---------------------------------------------------------
+
+export type PvdNotebookLMExportState =
+  | 'queued'
+  | 'preparing'
+  | 'uploading'
+  | 'verifying'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'blocked'
+  | 'partial'
+  | 'ready'
+  | 'ready_with_warnings'
+
+export interface PvdNotebookLMNotebookDTO {
+  notebook_id: string
+  title: string
+  url: string
+  status: string
+  source_count: number
+}
+
+export interface PvdNotebookLMSourceResultDTO {
+  file_name: string
+  title: string
+  status: string
+  source_id?: string | null
+  error?: string | null
+}
+
+export interface PvdNotebookLMCoverageDTO {
+  total_funds: number
+  active_quant_funds: number
+  has_ai_overlay: boolean
+  external_portfolios_included: number
+  look_through_funds: number
+  nav_history_funds: number
+  strategy_modes_simulated: number
+}
+
+export interface PvdNotebookLMExportRequestDTO {
+  mode?: 'all_retained'
+}
+
+export interface PvdNotebookLMExportResponseDTO {
+  export_id: string
+  portfolio_id: string
+  job_id?: string | null
+  state: string
+  stage: string
+  message: string
+}
+
+export interface PvdNotebookLMExportStatusDTO {
+  export_id: string
+  portfolio_id: string
+  job_id?: string | null
+  mode: string
+  state: PvdNotebookLMExportState | string
+  stage: string
+  snapshot_at: string
+  bundle_hash: string
+  notebooks: PvdNotebookLMNotebookDTO[]
+  counts: Record<string, unknown>
+  source_results: PvdNotebookLMSourceResultDTO[]
+  coverage: PvdNotebookLMCoverageDTO
+  warnings: string[]
+  error_code?: string | null
+  error?: string | null
+  can_retry: boolean
+}
+
 // ============================================================================
 // Investor Essence, Investment Axis, and Purpose Buckets (Milestones 1-3)
 // ============================================================================
@@ -4708,3 +4783,20 @@ export interface RoundtableDispatchPrerequisiteResponseDTO {
   job_id?: string | null
   message: string
 }
+
+// === PVD Allocation Advisor DTOs ===
+export type PvdSelectableFundDTO = components['schemas']['PvdSelectableFundDTO']
+export type PvdPlanConstraintsDTO = components['schemas']['PvdPlanConstraintsDTO']
+export type PvdPlanConfigDTO = components['schemas']['PvdPlanConfigDTO']
+export type PvdFundSearchItemDTO = components['schemas']['PvdFundSearchItemDTO']
+export type PvdBulkParseRequestDTO = components['schemas']['PvdBulkParseRequestDTO']
+export type PvdBulkParseResponseDTO = components['schemas']['PvdBulkParseResponseDTO']
+export type PvdSeedRequestDTO = Partial<components['schemas']['PvdSeedRequestDTO']>
+export type PvdRecommendRequestDTO = Partial<components['schemas']['PvdRecommendRequestDTO']>
+export type AiFundSignalDTO = components['schemas']['AiFundSignalDTO']
+export type PvdWeightAttributionDTO = components['schemas']['PvdWeightAttributionDTO']
+export type PvdFundRecommendationDTO = components['schemas']['PvdFundRecommendationDTO']
+export type PvdExposureSnapshotDTO = components['schemas']['PvdExposureSnapshotDTO']
+export type PvdDataReadinessDTO = components['schemas']['PvdDataReadinessDTO']
+export type PvdExternalPortfolioMetaDTO = components['schemas']['PvdExternalPortfolioMetaDTO']
+export type PvdRecommendationResponseDTO = components['schemas']['PvdRecommendationResponseDTO']

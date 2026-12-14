@@ -6,6 +6,9 @@ import { api } from '../../api/client'
 vi.mock('../../api/client', () => ({
   api: {
     getFundConstituents: vi.fn(),
+    getPvdMenu: vi.fn(),
+    savePvdMenu: vi.fn(),
+    searchPvdProxyFunds: vi.fn(),
     batchRemoveHoldings: vi.fn(),
     removeHolding: vi.fn(),
     getPositionReview: vi.fn(),
@@ -426,6 +429,10 @@ describe('PortfolioHoldingsTab', () => {
       expect(screen.getByText(/Glass-Box Look-Through: ไส้ในกองทุน \[SCBS&P500E\]/i)).toBeInTheDocument()
     })
 
+    // Non-PVD fund does not show PVD Proxy Mapping editor
+    expect(screen.queryByText(/Proxy Mapping:/i)).not.toBeInTheDocument()
+    expect(api.getPvdMenu).not.toHaveBeenCalled()
+
     // Press Escape to dismiss drawer via useFocusTrap
     fireEvent.keyDown(window, { key: 'Escape' })
 
@@ -488,6 +495,111 @@ describe('PortfolioHoldingsTab', () => {
       expect(api.getPositionReview).toHaveBeenCalledWith('AAPL', 'US', 'default')
       expect(screen.getByText('AAPL Position Review')).toBeInTheDocument()
     })
+  })
+
+  it('allows editing PVD proxy mapping inside Look-Through Drawer, saves pvd_plan_config, and reloads constituents', async () => {
+    const pvdHolding = {
+      ...holdings[0]!,
+      symbol: 'PVD_SINSA_NEW',
+      asset_type: 'PVD',
+      company_name: 'แผนหุ้นอาเซียน',
+      market_value_thb: 120000,
+    }
+    const onPvdMenuUpdated = vi.fn()
+
+    vi.mocked(api.getPvdMenu).mockResolvedValue({
+      schema_version: 1,
+      plan_name: 'BBLAM SINSA',
+      funds: [
+        {
+          fund_code: 'PVD_SINSA_NEW',
+          display_name: 'แผนหุ้นอาเซียน',
+          proxy_symbol: 'OLD-PROXY',
+          asset_class: 'EQUITY_GLOBAL',
+          region: 'Global',
+          fx_hedged: 'unknown',
+          selection_mode: 'include',
+          min_weight_pct: 0,
+          max_weight_pct: 100,
+        },
+      ],
+    })
+    vi.mocked(api.searchPvdProxyFunds).mockResolvedValue([
+      {
+        symbol: 'B-ASEAN',
+        name: 'บัวหลวง หุ้นอาเซียน',
+        fund_id: 'F_BASEAN',
+        inferred_asset_class: 'EQUITY_ASIA_EM',
+        inferred_region: 'Asia',
+        inferred_fx_hedged: 'hedged',
+        inferred_equity_ratio: null,
+      },
+    ])
+    vi.mocked(api.savePvdMenu).mockImplementation(async (cfg) => cfg)
+    vi.mocked(api.getFundConstituents)
+      .mockResolvedValueOnce({
+        fund_id: 'F_OLD',
+        symbol: 'OLD-PROXY',
+        as_of_date: '2026-11-30',
+        master_fund_name: 'Old Master Fund',
+        master_fund_ticker: 'OLD',
+        top_holdings: [{ ticker: 'OLDT', name: 'Old Co', percent: 5.0 }],
+        sector_breakdown: [],
+        asset_allocation: { equity: 100 },
+      })
+      .mockResolvedValueOnce({
+        fund_id: 'F_BASEAN',
+        symbol: 'B-ASEAN',
+        as_of_date: '2026-12-01',
+        master_fund_name: 'Bualuang ASEAN Equity',
+        master_fund_ticker: 'B-ASEAN',
+        top_holdings: [{ ticker: 'SE', name: 'Sea Limited', percent: 8.5 }],
+        sector_breakdown: [],
+        asset_allocation: { equity: 98.2 },
+      })
+
+    render(
+      <PortfolioHoldingsTab
+        portfolioId="port_pvd"
+        holdings={[pvdHolding]}
+        selectedBucket={null}
+        onClearBucketFilter={vi.fn()}
+        onPvdMenuUpdated={onPvdMenuUpdated}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /เปิดลิ้นชักส่องไส้ใน PVD_SINSA_NEW/i }))
+
+    await waitFor(() => {
+      expect(api.getPvdMenu).toHaveBeenCalledWith('port_pvd')
+      expect(api.getFundConstituents).toHaveBeenCalledWith('OLD-PROXY')
+      expect(screen.getByText('OLD-PROXY')).toBeInTheDocument()
+      expect(screen.getByText('Old Co')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'แก้ Mapping' }))
+
+    const proxyInput = screen.getByLabelText('Proxy Finnomena PVD_SINSA_NEW')
+    fireEvent.change(proxyInput, { target: { value: 'ASEAN' } })
+
+    await waitFor(() => {
+      expect(api.searchPvdProxyFunds).toHaveBeenCalledWith('ASEAN', 12)
+      expect(screen.getByText(/บัวหลวง หุ้นอาเซียน/)).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /B-ASEAN/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึก Mapping' }))
+
+    await waitFor(() => {
+      expect(api.savePvdMenu).toHaveBeenCalledTimes(1)
+      expect(api.getFundConstituents).toHaveBeenCalledWith('B-ASEAN')
+      expect(screen.getByText('Sea Limited')).toBeInTheDocument()
+      expect(onPvdMenuUpdated).toHaveBeenCalledTimes(1)
+    })
+
+    const savedPayload = vi.mocked(api.savePvdMenu).mock.calls[0]?.[0]
+    expect(savedPayload?.funds?.[0]?.proxy_symbol).toBe('B-ASEAN')
+    expect(savedPayload?.funds?.[0]?.asset_class).toBe('EQUITY_ASIA_EM')
   })
 })
 

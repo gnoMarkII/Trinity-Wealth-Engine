@@ -3,7 +3,6 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { api } from '../../api/client'
 import type {
-  DebatePillarCoverageDTO,
   OHLCVCandleDTO,
   RoundtableStanceType,
   RoundtableTurnDTO,
@@ -43,14 +42,14 @@ export interface RoundtableRobloxStage3DProps {
   personas?: GuruPersonaDTO[]
   turns: RoundtableTurnDTO[]
   prioritizedSpeakers: string[]
+  activeTurnId?: string | null
   activeSpeakerId: string | null
   thinkingSpeakerId: string | null
+  isStreaming?: boolean
   thinkingStage?: string | null
   mutedSpeakers: Set<string>
   primaryTicker?: string | null
-  portfolioAttachmentLabel?: string
   finalRating?: RoundtableStanceType | string | null
-  pillarCoverage?: DebatePillarCoverageDTO | null
   hasRecentSandboxMath?: boolean
   voiceEnabled?: boolean
   getVoiceEnergy?: () => number
@@ -126,14 +125,14 @@ export default function RoundtableRobloxStage3D({
   personas,
   turns,
   prioritizedSpeakers,
+  activeTurnId,
   activeSpeakerId,
   thinkingSpeakerId,
+  isStreaming = false,
   thinkingStage,
   mutedSpeakers,
   primaryTicker,
-  portfolioAttachmentLabel,
   finalRating,
-  pillarCoverage,
   hasRecentSandboxMath = false,
   voiceEnabled = true,
   getVoiceEnergy,
@@ -233,8 +232,10 @@ export default function RoundtableRobloxStage3D({
         metasById,
         orderedPanelIds,
         turns,
+        activeTurnId,
         activeSpeakerId,
         thinkingSpeakerId,
+        isStreaming,
         roundStage: thinkingStage ?? null,
         hasActiveSandboxMath: hasRecentSandboxMath,
         finalRating,
@@ -244,8 +245,10 @@ export default function RoundtableRobloxStage3D({
       metasById,
       orderedPanelIds,
       turns,
+      activeTurnId,
       activeSpeakerId,
       thinkingSpeakerId,
+      isStreaming,
       thinkingStage,
       hasRecentSandboxMath,
       finalRating,
@@ -294,29 +297,19 @@ export default function RoundtableRobloxStage3D({
     }
     return {
       primaryTicker,
-      portfolioLabel: portfolioAttachmentLabel,
       finalRating:
         choreography.isDemoActive && choreography.effectiveStage === 'synthesis'
           ? 'OVERWEIGHT'
           : finalRating,
       activeStageLabel: activeStep?.fullLabel ?? 'รอเปิดวาระประชุมสภากูรู',
-      metas: ALL_STAGE_CHARACTER_IDS.filter((sid) => sid !== 'user').map((sid) => metasById[sid]!),
       stancesBySpeaker: demoStances,
-      pillarCoverage,
-      hasSandboxMathActive:
-        hasRecentSandboxMath ||
-        (choreography.isDemoActive && choreography.effectiveStage === 'user_interjection'),
       candles: ohlcvCandles,
     }
   }, [
     primaryTicker,
-    portfolioAttachmentLabel,
     finalRating,
     choreography,
     latestStancesBySpeaker,
-    metasById,
-    pillarCoverage,
-    hasRecentSandboxMath,
     ohlcvCandles,
   ])
   const wallboardPayloadRef = useRef(wallboardPayload)

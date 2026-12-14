@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import type {
-  DebatePillarCoverageDTO,
   OHLCVCandleDTO,
   RoundtableStanceType,
 } from '../../api/types'
@@ -16,13 +15,9 @@ export type LightingThemeMode = 'twilight' | 'day'
 
 export interface WallboardState {
   primaryTicker?: string | null
-  portfolioLabel?: string
   finalRating?: RoundtableStanceType | string | null
   activeStageLabel?: string
-  metas: SpeakerVisualMeta[]
   stancesBySpeaker: Record<string, RoundtableStanceType>
-  pillarCoverage?: DebatePillarCoverageDTO | null
-  hasSandboxMathActive: boolean
   candles?: OHLCVCandleDTO[] | null
 }
 
@@ -674,219 +669,6 @@ function createDualMonitorTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace
   tex.needsUpdate = true
   return tex
-}
-
-function stanceColorsForCanvas(stance?: string | null): { bg: string; fg: string } {
-  switch (stance) {
-    case 'BUY':
-      return { bg: '#065F46', fg: '#6EE7B7' }
-    case 'OVERWEIGHT':
-      return { bg: '#115E59', fg: '#5EEAD4' }
-    case 'HOLD':
-      return { bg: '#78350F', fg: '#FCD34D' }
-    case 'UNDERWEIGHT':
-      return { bg: '#7C2D12', fg: '#FDBA74' }
-    case 'SELL':
-      return { bg: '#7F1D1D', fg: '#FCA5A5' }
-    default:
-      return { bg: '#1E293B', fg: '#94A3B8' }
-  }
-}
-
-function drawMainWallCanvas(ctx: CanvasRenderingContext2D, state: WallboardState): void {
-  const W = 1024
-  const H = 448
-  const grad = ctx.createLinearGradient(0, 0, W, H)
-  grad.addColorStop(0, '#071422')
-  grad.addColorStop(1, '#0F2A44')
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, W, H)
-
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.48)'
-  ctx.lineWidth = 4
-  ctx.strokeRect(10, 10, W - 20, H - 20)
-
-  ctx.fillStyle = '#22D3EE'
-  ctx.font = 'bold 24px "Segoe UI", Tahoma, sans-serif'
-  ctx.fillText('TRINITY METROPOLITAN HUB · GURU COUNCIL', 42, 62)
-
-  const tickerText = state.primaryTicker ? `$${state.primaryTicker.toUpperCase()}` : 'PORTFOLIO WAR ROOM'
-  ctx.fillStyle = '#FFFFFF'
-  ctx.font = '900 60px "Segoe UI", Tahoma, sans-serif'
-  ctx.fillText(tickerText, 42, 144)
-
-  const stageText = state.activeStageLabel || 'พร้อมเปิดวาระประชุม'
-  ctx.fillStyle = 'rgba(14, 165, 233, 0.22)'
-  ctx.fillRect(580, 36, 404, 48)
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)'
-  ctx.lineWidth = 2
-  ctx.strokeRect(580, 36, 404, 48)
-  ctx.fillStyle = '#E0F2FE'
-  ctx.font = 'bold 22px "Segoe UI", Tahoma, sans-serif'
-  ctx.fillText(stageText.slice(0, 32), 600, 68)
-
-  if (state.portfolioLabel) {
-    ctx.fillStyle = '#BAE6FD'
-    ctx.font = '600 22px "Segoe UI", Tahoma, sans-serif'
-    ctx.fillText(state.portfolioLabel, 580, 128)
-  }
-
-  ctx.fillStyle = 'rgba(34, 211, 238, 0.25)'
-  ctx.fillRect(42, 178, W - 84, 2)
-
-  const panelMetas = state.metas.slice(0, 6)
-  const colW = (W - 84 - 5 * 14) / Math.max(1, panelMetas.length)
-  panelMetas.forEach((m, idx) => {
-    const x = 42 + idx * (colW + 14)
-    const y = 204
-    const h = 202
-    const stance = state.stancesBySpeaker[m.speakerId]
-    const sc = stanceColorsForCanvas(stance)
-
-    ctx.fillStyle = m.enabled ? 'rgba(15, 23, 42, 0.84)' : 'rgba(15, 23, 42, 0.35)'
-    ctx.fillRect(x, y, colW, h)
-    ctx.strokeStyle = m.enabled ? m.accentColor : '#334155'
-    ctx.lineWidth = 3
-    ctx.strokeRect(x, y, colW, h)
-
-    ctx.fillStyle = m.enabled ? m.accentColor : '#475569'
-    ctx.fillRect(x, y, colW, 8)
-
-    ctx.fillStyle = m.enabled ? '#F8FAFC' : '#64748B'
-    ctx.font = 'bold 24px "Segoe UI", Tahoma, sans-serif'
-    ctx.fillText(m.shortName, x + 14, y + 48)
-
-    ctx.fillStyle = '#94A3B8'
-    ctx.font = '600 16px "Segoe UI", Tahoma, sans-serif'
-    ctx.fillText(m.roleLensLabel.slice(0, 18), x + 14, y + 78)
-
-    ctx.fillStyle = sc.bg
-    ctx.fillRect(x + 14, y + 128, colW - 28, 46)
-    ctx.fillStyle = sc.fg
-    ctx.font = '900 22px "Segoe UI", Tahoma, sans-serif'
-    ctx.fillText(m.enabled ? stance || 'WAITING' : 'MUTED', x + 26, y + 158)
-  })
-}
-
-function drawBoardWallCanvas(ctx: CanvasRenderingContext2D, state: WallboardState): void {
-  const W = 640
-  const H = 384
-  ctx.fillStyle = '#071422'
-  ctx.fillRect(0, 0, W, H)
-
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)'
-  ctx.lineWidth = 4
-  ctx.strokeRect(8, 8, W - 16, H - 16)
-
-  ctx.fillStyle = '#22D3EE'
-  ctx.font = 'bold 20px "Segoe UI", Tahoma, sans-serif'
-  ctx.fillText('LIVE MARKET PULSE & 5-PILLAR COVERAGE', 26, 42)
-
-  // Left half: Stylized Mountain / Trend Area Chart (inspired by right display in reference)
-  const chartX = 26
-  const chartY = 62
-  const chartW = 250
-  const chartH = 212
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)'
-  ctx.fillRect(chartX, chartY, chartW, chartH)
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)'
-  ctx.lineWidth = 1.5
-  ctx.strokeRect(chartX, chartY, chartW, chartH)
-
-  // Green rising trend area
-  const pts = [
-    [chartX + 12, chartY + 178],
-    [chartX + 52, chartY + 145],
-    [chartX + 92, chartY + 158],
-    [chartX + 135, chartY + 102],
-    [chartX + 178, chartY + 114],
-    [chartX + 215, chartY + 52],
-    [chartX + 240, chartY + 34],
-  ] as const
-  const areaGrad = ctx.createLinearGradient(0, chartY + 30, 0, chartY + chartH)
-  areaGrad.addColorStop(0, 'rgba(34, 197, 94, 0.55)')
-  areaGrad.addColorStop(1, 'rgba(16, 185, 129, 0.05)')
-  ctx.fillStyle = areaGrad
-  ctx.beginPath()
-  ctx.moveTo(pts[0][0], chartY + chartH - 8)
-  for (const [px, py] of pts) ctx.lineTo(px, py)
-  ctx.lineTo(pts[pts.length - 1]![0], chartY + chartH - 8)
-  ctx.closePath()
-  ctx.fill()
-
-  ctx.strokeStyle = '#4ADE80'
-  ctx.lineWidth = 3.5
-  ctx.beginPath()
-  pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)))
-  ctx.stroke()
-
-  // Contrasting amber/crimson resistance line
-  ctx.strokeStyle = '#F87171'
-  ctx.lineWidth = 2.5
-  ctx.beginPath()
-  ctx.moveTo(chartX + 12, chartY + 136)
-  ctx.lineTo(chartX + 75, chartY + 118)
-  ctx.lineTo(chartX + 145, chartY + 142)
-  ctx.lineTo(chartX + 238, chartY + 86)
-  ctx.stroke()
-
-  ctx.fillStyle = '#BAE6FD'
-  ctx.font = 'bold 15px "Segoe UI", Tahoma, sans-serif'
-  ctx.fillText(
-    state.primaryTicker ? `$${state.primaryTicker.toUpperCase()} TREND` : 'HUB INDEX',
-    chartX + 12,
-    chartY + 24,
-  )
-
-  // Right half: 5-Pillar Coverage Bars
-  const defaultPillars = [
-    { pillar: 'Valuation & MoS', is_challenged: false, raised_by: [] as string[] },
-    { pillar: 'Quality & Moat', is_challenged: false, raised_by: [] as string[] },
-    { pillar: 'Growth & Guidance', is_challenged: false, raised_by: [] as string[] },
-    { pillar: 'Macro & Flow', is_challenged: false, raised_by: [] as string[] },
-    { pillar: 'Risk & Kill-Switch', is_challenged: false, raised_by: [] as string[] },
-  ]
-  const pillars = state.pillarCoverage?.pillars?.length
-    ? state.pillarCoverage.pillars.slice(0, 5)
-    : defaultPillars
-
-  pillars.forEach((p, idx) => {
-    const px = 294
-    const pw = W - 26 - px
-    const py = 62 + idx * 43
-    const isCovered = p.raised_by.length > 0
-
-    ctx.fillStyle = 'rgba(30, 58, 95, 0.55)'
-    ctx.fillRect(px, py, pw, 34)
-
-    ctx.fillStyle = p.is_challenged ? '#10B981' : isCovered ? '#0EA5E9' : '#334155'
-    ctx.fillRect(px, py, p.is_challenged ? pw : isCovered ? pw * 0.65 : 22, 34)
-
-    ctx.fillStyle = '#F8FAFC'
-    ctx.font = 'bold 15px "Segoe UI", Tahoma, sans-serif'
-    ctx.fillText(p.pillar.slice(0, 19), px + 10, py + 22)
-
-    ctx.fillStyle = '#E2E8F0'
-    ctx.font = 'bold 13px "Segoe UI", Tahoma, sans-serif'
-    const tag = p.is_challenged ? 'OK' : isCovered ? 'ACTIVE' : 'WAIT'
-    ctx.fillText(tag, px + pw - 58, py + 22)
-  })
-
-  // Bottom Verdict Card
-  const verdict = state.finalRating || 'REVIEW'
-  const vc = stanceColorsForCanvas(verdict)
-  ctx.fillStyle = vc.bg
-  ctx.fillRect(26, 294, W - 52, 64)
-  ctx.strokeStyle = vc.fg
-  ctx.lineWidth = 3
-  ctx.strokeRect(26, 294, W - 52, 64)
-
-  ctx.fillStyle = '#E2E8F0'
-  ctx.font = 'bold 20px "Segoe UI", Tahoma, sans-serif'
-  ctx.fillText('FINAL CIO RATING:', 48, 333)
-  ctx.fillStyle = vc.fg
-  ctx.font = '900 30px "Segoe UI", Tahoma, sans-serif'
-  ctx.fillText(String(verdict), 280, 337)
 }
 
 function buildOfficeChair(seatColor: string, accentHex?: string): THREE.Group {
@@ -1808,58 +1590,8 @@ export function buildRobloxTycoonRoom(
   )
   group.add(dais, podium, podiumTrim)
 
-  // Main Screen Frame + Texture (floating slim bezel on back wall trusses)
-  const mainScreenCanvas = document.createElement('canvas')
-  mainScreenCanvas.width = 1024
-  mainScreenCanvas.height = 448
-  const mainScreenTex = new THREE.CanvasTexture(mainScreenCanvas)
-  mainScreenTex.colorSpace = THREE.SRGBColorSpace
-  const mainFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(8.8, 3.7, 0.18),
-    darkMetalMat,
-  )
-  mainFrame.position.set(
-    ROOM_LAYOUT.mainWallScreenPos.x,
-    ROOM_LAYOUT.mainWallScreenPos.y,
-    ROOM_LAYOUT.mainWallScreenPos.z,
-  )
-  const mainScreenFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.45, 3.4),
-    new THREE.MeshBasicMaterial({ map: mainScreenTex }),
-  )
-  mainScreenFace.position.set(
-    ROOM_LAYOUT.mainWallScreenPos.x,
-    ROOM_LAYOUT.mainWallScreenPos.y,
-    ROOM_LAYOUT.mainWallScreenPos.z + 0.105,
-  )
-  group.add(mainFrame, mainScreenFace)
-
-  // Right Wallboard Screen (angled prominently toward council camera, featuring Mountain Chart + Pillars)
-  const boardScreenCanvas = document.createElement('canvas')
-  boardScreenCanvas.width = 640
-  boardScreenCanvas.height = 384
-  const boardScreenTex = new THREE.CanvasTexture(boardScreenCanvas)
-  boardScreenTex.colorSpace = THREE.SRGBColorSpace
-  const boardGroup = new THREE.Group()
-  boardGroup.position.set(
-    ROOM_LAYOUT.boardWallScreenPos.x,
-    ROOM_LAYOUT.boardWallScreenPos.y,
-    ROOM_LAYOUT.boardWallScreenPos.z,
-  )
-  boardGroup.rotation.y = -0.34
-  const boardFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(5.2, 3.15, 0.18),
-    darkMetalMat,
-  )
-  const boardFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.92, 2.88),
-    new THREE.MeshBasicMaterial({ map: boardScreenTex }),
-  )
-  boardFace.position.z = 0.105
-  boardGroup.add(boardFrame, boardFace)
-  group.add(boardGroup)
-
-  // Illuminated Tactile Arcade Control Consoles (Right counter under Chart Board & Left foreground)
+  // Keep the space behind the council open for unobstructed camera orbits.
+  // Illuminated Tactile Arcade Control Consoles (Right counter & Left foreground)
   const rightArcadeConsole = buildArcadeButtonConsole(4.6, 8, darkMetalMat, arcadeButtonMeshes)
   rightArcadeConsole.position.set(7.2, 0, -6.9)
   rightArcadeConsole.rotation.y = -0.34
@@ -2060,7 +1792,6 @@ export function buildRobloxTycoonRoom(
     group.add(p)
   }
 
-  let lastScreenSignature = ''
   let activeLightingMode: LightingThemeMode = 'day'
 
   const applyLightingTheme = (mode: LightingThemeMode) => {
@@ -2148,29 +1879,6 @@ export function buildRobloxTycoonRoom(
       stancesBySpeaker: state.stancesBySpeaker,
       candles: state.candles,
     })
-
-    const sig = JSON.stringify({
-      t: state.primaryTicker,
-      p: state.portfolioLabel,
-      r: state.finalRating,
-      s: state.activeStageLabel,
-      st: state.stancesBySpeaker,
-      en: state.metas.map((m) => `${m.speakerId}:${m.enabled}:${m.shortName}`),
-      pc: state.pillarCoverage?.pillars?.map((x) => `${x.pillar}:${x.is_challenged}:${x.raised_by.length}`),
-    })
-    if (sig === lastScreenSignature) return
-    lastScreenSignature = sig
-
-    const mainCtx = mainScreenCanvas.getContext('2d')
-    if (mainCtx) {
-      drawMainWallCanvas(mainCtx, state)
-      mainScreenTex.needsUpdate = true
-    }
-    const boardCtx = boardScreenCanvas.getContext('2d')
-    if (boardCtx) {
-      drawBoardWallCanvas(boardCtx, state)
-      boardScreenTex.needsUpdate = true
-    }
   }
 
   const animateRoomEffects = (
@@ -2312,8 +2020,6 @@ export function buildRobloxTycoonRoom(
     daySkyscraperTex.dispose()
     nightSkyscraperTex.dispose()
     monitorTex.dispose()
-    mainScreenTex.dispose()
-    boardScreenTex.dispose()
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh
       if (mesh.geometry) mesh.geometry.dispose()

@@ -4,7 +4,7 @@
 from unittest.mock import patch, MagicMock
 
 from langgraph.checkpoint.memory import MemorySaver
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from agents.research_swarm_flow import build_graph, RouterDecision, WorkerTask
 from schemas.micro_quant_schemas import EquityNarrativeOutput
@@ -42,7 +42,11 @@ def test_equity_intel_flow_mocked_router(mock_llm, mock_eq_quant, mock_eq_narrat
         '"upside_pct": 10.0, "downside_pct": -5.0, "evaluated_at": "2026-07-20T10:00:00+00:00", '
         '"data_quality_flags": []}'
     )
-    mock_eq_quant.return_value = MockGraph({"messages": [AIMessage(content=quant_valid, name="equity_quant")]})
+    # A model can rewrite or omit metrics; persist the actual compute tool result.
+    mock_eq_quant.return_value = MockGraph({"messages": [
+        ToolMessage(content=quant_valid, name="compute_equity_quant_signals", tool_call_id="quant-aapl"),
+        AIMessage(content=quant_valid.replace('"value_score": 70.0', '"value_score": 1.0'), name="equity_quant"),
+    ]})
 
     narrative_valid = (
         '{"evaluated_at": "2026-07-20T10:00:00+00:00", "market_sentiment": "bullish", '
@@ -68,14 +72,15 @@ def test_equity_intel_flow_mocked_router(mock_llm, mock_eq_quant, mock_eq_narrat
     graph = build_graph(checkpointer=memory)
     config = {"configurable": {"thread_id": "test-equity-intel-1"}, "recursion_limit": 40}
 
-    inputs = {"messages": [("user", "วิเคราะห์หุ้น AAPL แบบเชิงลึก")]}
+    inputs = {"messages": [("user", "วิเคราะห์หุ้น AAPL (US) และดึงข่าวล่าสุดพร้อมประเมิน Valuation")]}
     nodes_visited = []
     for event in graph.stream(inputs, config=config, stream_mode="updates"):
         for node_name, _state in event.items():
             nodes_visited.append(node_name)
 
     assert "supervisor" in nodes_visited
-    assert "equity_quant" in nodes_visited
+    assert nodes_visited.count("equity_quant") == 1
+    assert nodes_visited.count("archivist") == 1
     assert "equity_narrative" in nodes_visited
     assert "equity_synthesizer" in nodes_visited
     assert "post_equity_intel" in nodes_visited
@@ -83,9 +88,17 @@ def test_equity_intel_flow_mocked_router(mock_llm, mock_eq_quant, mock_eq_narrat
     assert "archivist" in nodes_visited
 
     final_state = graph.get_state(config).values
+    assert not final_state.get("research_error")
     assert final_state["equity_quant_score"]["ticker"] == "AAPL"
     assert final_state["equity_quant_score"]["value_score"] == 70.0
     assert final_state["equity_narrative_context"]["market_sentiment"] == "bullish"
+    import json
+    sidecars = list(equity_tmp_vault.rglob("AAPL Equity Analysis latest.json"))
+    assert sidecars
+    saved = json.loads(sidecars[0].read_text(encoding="utf-8"))
+    assert saved["quant_signals"]["value_score"] == 70.0
+    assert saved["quant_signals"]["evaluated_at"] == "2026-07-20T10:00:00+00:00"
+
 
 
 @patch("agents.research_swarm_flow._get_archivist_graph")
@@ -285,6 +298,7 @@ def test_equity_intel_flow_quant_error_short_circuits_to_supervisor(
     assert "equity_quant" in nodes_visited
     assert "equity_narrative" not in nodes_visited
     assert "equity_synthesizer" not in nodes_visited
+    assert graph.get_state(config).values["research_error"].startswith("Error: (Equity Quant)")
 
 
 @patch("agents.research_swarm_flow._get_archivist_graph")
