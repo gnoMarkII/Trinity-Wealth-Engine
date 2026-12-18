@@ -27,6 +27,9 @@ _CANONICAL_REGION_MAPPING: dict[str, str] = {
 }
 
 
+_CORE_REGIONS = ("United States", "Thailand", "Euro Area")
+
+
 def _get_global_risk_sentiment(global_md: str = "", observables: list[Any] | None = None) -> float:
     """Calculate global market risk sentiment from VIX volatility observable.
 
@@ -330,7 +333,7 @@ def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[st
         by_region.setdefault(reg, []).append(o)
 
     # Always ensure canonical regions are evaluated even if data is completely missing (fail-closed)
-    for canonical in ["United States", "Thailand", "Euro Area"]:
+    for canonical in _CORE_REGIONS:
         if canonical not in by_region:
             by_region[canonical] = []
 
@@ -339,11 +342,13 @@ def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[st
         if region in ("Global", "Unknown"):
             continue
 
-        def find_metric(*key_fragments: str) -> dict | None:
+        def find_metric(*key_fragments: str, exclude: tuple[str, ...] = ()) -> dict | None:
             for o in obs_list:
                 ind = getattr(o, "indicator", "").lower()
                 obs_id = getattr(o, "observable_id", "").lower()
                 text = f"{ind} {obs_id}"
+                if any(ex in text for ex in exclude):
+                    continue
                 if all(kf.lower() in text for kf in key_fragments):
                     val = _parse_float_from_str(str(getattr(o, "value", "")))
                     if val is None:
@@ -383,7 +388,8 @@ def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[st
 
         if region == "Thailand":
             # 1. Thai Growth Pillar (Real GDP YoY required, corroborated by OIE MPI YoY if present)
-            gdp = find_metric("real gdp") or find_metric("gdp")
+            # "Debt to GDP" is a fiscal ratio, never a growth reading.
+            gdp = find_metric("real gdp") or find_metric("gdp", exclude=("debt",))
             mpi = find_metric("manufacturing production") or find_metric("mpi") or find_metric("indpro")
 
             m_gdp = score_momentum(gdp) if gdp else None
@@ -457,7 +463,7 @@ def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[st
         else:
             # 1. Growth Pillar (United States / Euro Area / General)
             indpro = find_metric("industrial production") or find_metric("indpro") or find_metric("pmi")
-            gdp = find_metric("real gdp") or find_metric("gdp")
+            gdp = find_metric("real gdp") or find_metric("gdp", exclude=("debt",))
             retail = find_metric("retail") or find_metric("rsafs")
             unemp = find_metric("unemployment")
 
@@ -579,6 +585,12 @@ def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[st
         if thai_yield_curve is not None:
             result_entry["thai_yield_curve"] = thai_yield_curve
 
+        # Non-core regions that only carry e.g. a BIS policy rate yield no pillar
+        # at all; emitting them adds empty "Unknown" rows. Core regions always stay.
+        if region not in _CORE_REGIONS and all(
+            result_entry[k] is None for k in ("growth", "inflation", "monetary")
+        ):
+            continue
         results[region] = result_entry
     return results
 

@@ -120,6 +120,7 @@ def build_derived_pair_observables(
                 unit="ratio",
                 observed_at=today_str,
                 source_file="derived_ratios.py",
+                provider="Derived (Yahoo Finance)",
                 is_valid=False,
                 stale_reason=f"Missing price for leg: {'long ('+long_sym+')' if long_price is None else ''} {'short ('+short_sym+')' if short_price is None else ''}".strip(),
                 metadata={
@@ -151,6 +152,7 @@ def build_derived_pair_observables(
                 unit="ratio",
                 observed_at=today_str,
                 source_file="derived_ratios.py",
+                provider="Derived (Yahoo Finance)",
                 is_valid=False,
                 stale_reason="Missing real market historical price series to calculate Z-score",
                 metadata={
@@ -184,6 +186,7 @@ def build_derived_pair_observables(
             unit="ratio",
             observed_at=today_str,
             source_file="derived_ratios.py",
+            provider="Derived (Yahoo Finance)",
             is_valid=True,
             metadata=metadata
         ))

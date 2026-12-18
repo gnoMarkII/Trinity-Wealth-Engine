@@ -124,6 +124,7 @@ def build_risk_correlation_observables(
             unit="correlation",
             observed_at=today_str,
             source_file="risk_analytics.py",
+            provider="Derived (Yahoo Finance)",
             is_valid=is_valid,
             stale_reason=stale_reason if not is_valid else "",
             metadata=metadata

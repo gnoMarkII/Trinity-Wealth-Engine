@@ -87,7 +87,9 @@ def parse_bis_th_cpi_csv(csv_text: str) -> BisThailandCpiSnapshot:
 
     latest_period, latest_dec = ordered[-1]
     prev_dec = ordered[-2][1] if len(ordered) >= 2 else None
-    window = [val for _, val in ordered[-3:]]
+    # 12-month MA, matching the monthly US series in ingest.py so momentum
+    # scores compare the same horizon across countries.
+    window = [val for _, val in ordered[-12:]]
     ma_dec = (sum(window, Decimal("0")) / Decimal(len(window))).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )

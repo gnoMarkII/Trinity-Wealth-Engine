@@ -1527,6 +1527,8 @@ def _extract_macro_structured_country_data(
             if matched:
                 if mark_consumed:
                     consumed_indic_idx.add(idx)
+                if item.get("is_valid") is False:
+                    continue  # same rule as the registry: a stale reading is not a current value
                 val = _parse_dec_value(item.get("value") if item.get("value") is not None else item.get("display_value"))
                 if val is not None:
                     return val

@@ -128,6 +128,21 @@ def select_macro_as_of_vintage(
                 f"Mixed series or observation dates in single vintage group: "
                 f"expected ({series_id}, {obs_date}), got ({obs.series_id}, {obs.observation_date})"
             )
+        # A revision is only meaningful between like-for-like disclosures.
+        if obs.unit != unit or obs.seasonal_adjustment != seasonal_adj:
+            raise ValueError(
+                f"Mixed unit or seasonal adjustment in vintage group ({series_id}, {obs_date}): "
+                f"expected ({unit}, {seasonal_adj}), got ({obs.unit}, {obs.seasonal_adjustment})"
+            )
+
+    values_by_vintage: Dict[str, Decimal] = {}
+    for obs in observations:
+        seen = values_by_vintage.setdefault(obs.vintage_date, obs.value)
+        if seen != obs.value:
+            raise ValueError(
+                f"Conflicting values for vintage {obs.vintage_date} in ({series_id}, {obs_date}): "
+                f"{seen} vs {obs.value}"
+            )
 
     # 1. Eligible rows on or before cutoff date
     eligible_rows = [r for r in observations if r.vintage_date <= cutoff_date]

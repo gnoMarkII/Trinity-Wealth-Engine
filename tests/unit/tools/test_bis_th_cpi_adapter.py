@@ -15,15 +15,15 @@ M,TH,771,F,2026-10,3.9
 """
 
 
-def test_parse_bis_th_cpi_csv_uses_decimal_and_computes_3m_ma():
+def test_parse_bis_th_cpi_csv_uses_decimal_and_computes_12m_ma():
     snap = parse_bis_th_cpi_csv(SAMPLE_BIS_CSV)
     assert snap.series_id == "TH_CPI_YOY"
     assert snap.period == "2026-10"
     assert snap.observed_at == "2026-10-31"
     assert snap.value == 3.9
     assert snap.prev == 2.82
-    # (2.50599 + 2.816901 + 3.9) / 3 = 3.074297 -> 3.07
-    assert snap.ma == 3.07
+    # 12-month window; only 4 months available: (1.95 + 2.50599 + 2.816901 + 3.9) / 4 = 2.793223 -> 2.79
+    assert snap.ma == 2.79
     assert snap.observation_count == 4
 
 

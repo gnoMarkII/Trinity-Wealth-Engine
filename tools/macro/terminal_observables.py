@@ -138,21 +138,24 @@ def build_thai_market_observables(
         losers = int(getattr(breadth, "losers", 0))
         unchanged = int(getattr(breadth, "unchanged", 0))
 
-        ad_ratio = round(gainers / losers, 2) if losers > 0 else 1.0
+        # Zero decliners leaves the ratio undefined; never report it as a neutral 1.0.
+        ad_ratio = round(gainers / losers, 2) if losers > 0 else None
+        ad_valid = is_valid and ad_ratio is not None
 
         observables.append(MarketObservable(
             observable_id="obs_set_advance_decline_ratio",
             asset_bucket="equities",
             region="Thailand",
             indicator="SET Advance/Decline Ratio",
-            value=f"{ad_ratio:.2f}",
+            value=f"{ad_ratio:.2f}" if ad_ratio is not None else "N/A",
             unit="ratio",
             observed_at=obs_date,
             source_file="Terminal_V2_Settrade",
             provider="Terminal V2 (Settrade)",
-            confidence="high" if is_valid else "low",
-            is_valid=is_valid,
-            status="verified" if is_valid else "stale",
+            confidence="high" if ad_valid else "low",
+            is_valid=ad_valid,
+            status="verified" if ad_valid else ("stale" if ad_ratio is not None else "unverified"),
+            stale_reason="" if ad_valid else ("Ratio undefined: zero declining issues" if ad_ratio is None else ""),
             metadata={"gainers": gainers, "losers": losers, "unchanged": unchanged},
         ))
     except Exception as e:
@@ -438,7 +441,7 @@ def build_rates_observables(
             today_str,
         )
         is_valid = not getattr(stress, "is_stale", False)
-        fsi_val = float(getattr(stress, "fsi_value", 0.0))
+        fsi_val = float(stress.fsi_value)  # a missing reading must not become a valid 0.0
 
         observables.append(MarketObservable(
             observable_id="obs_ofr_financial_stress",
@@ -525,7 +528,7 @@ def build_rates_observables(
     try:
         cot = terminal_data_service.get_metals_cot(commodity="gold")
         c_date = normalize_observed_date(getattr(cot, "as_of_date", today_str), today_str)
-        c_val = int(getattr(cot, "net_managed_money", 0))
+        c_val = int(cot.net_managed_money)  # a missing reading must not become a valid 0
         c_valid = not getattr(cot, "is_stale", False)
 
         observables.append(MarketObservable(
