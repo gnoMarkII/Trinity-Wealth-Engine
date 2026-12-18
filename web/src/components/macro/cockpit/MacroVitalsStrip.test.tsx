@@ -268,4 +268,39 @@ describe('MacroVitalsStrip', () => {
 
     expect(screen.getAllByText('อ้างอิงรายงาน')).toHaveLength(2)
   })
+
+  it('flags a stale report indicator as overdue with its reason and never shows the report date as the data date', async () => {
+    vi.spyOn(api, 'getMacroIndicatorSeries').mockRejectedValue(new Error('no series'))
+    const staleAiData = {
+      evaluated_at: '2026-12-13T16:02:29',
+      overall_regime: 'Reflation',
+      dashboard_indicators: [
+        {
+          indicator_id: 'vix',
+          label: 'VIX Fear Index',
+          display_value: '23.25',
+          observed_at: '2026-11-20',
+          series_key: '^VIX',
+          is_valid: false,
+          status: 'stale',
+          stale_reason: 'Exceeded indicator-specific stale cutoff (23 days > 7 days)',
+        },
+        { indicator_id: 'fx', label: 'USD/THB', display_value: '34.07', observed_at: '', series_key: 'THB=X' },
+      ],
+    } as unknown as MacroDashboardDTO
+
+    render(<MacroVitalsStrip aiData={staleAiData} yieldCurve={null} globalPolicyRates={null} viewMode="easy" />)
+
+    expect(screen.getByText('เกินรอบ')).toBeInTheDocument()
+    expect(screen.getByText('ไม่ทราบวันที่ข้อมูล')).toBeInTheDocument()
+    expect(screen.queryByText(/As of 2026-12-13/)).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByText('เกินรอบ').closest('button') as HTMLElement)
+    expect(await screen.findByText(/23 days > 7 days/)).toBeInTheDocument()
+  })
+
+  it('does not flag fresh indicators', () => {
+    render(<MacroVitalsStrip aiData={mockAiData} yieldCurve={mockYieldCurve} globalPolicyRates={mockPolicyRates} viewMode="pro" />)
+    expect(screen.queryByText('เกินรอบ')).not.toBeInTheDocument()
+  })
 })

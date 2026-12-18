@@ -10,6 +10,7 @@ import type {
 } from '../../../api/types'
 import { SafetyShieldBanner } from '../explainer/SafetyShieldBanner'
 import { SectionGuideHeader } from '../explainer/SectionGuideHeader'
+import { isIndicatorStale } from '../../../lib/macroFreshness'
 import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
 import { formatSpreadDual } from '../explainer/macroFormatters'
 
@@ -31,6 +32,7 @@ function findIndicatorEntry(
   for (const p of patterns) {
     const needle = p.toLowerCase()
     for (const ind of inds) {
+      if (isIndicatorStale(ind)) continue // never feed a stale reading into cross-border math
       const hay = `${ind.indicator_id} ${ind.label} ${ind.series_key || ''}`.toLowerCase()
       if (hay.includes(needle)) {
         const m = String(ind.display_value || '').replace(/,/g, '').match(/-?\d+(\.\d+)?/)
@@ -47,7 +49,7 @@ function findIndicatorEntry(
     for (const p of patterns) {
       const needle = p.toLowerCase()
       for (const [k, item] of entries) {
-        if (!item || item.is_valid === false) continue
+        if (!item || isIndicatorStale(item)) continue
         const hay = `${k} ${item.observable_id || ''} ${item.canonical_name || ''}`.toLowerCase()
         if (hay.includes(needle)) {
           const m = String(item.value ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/)

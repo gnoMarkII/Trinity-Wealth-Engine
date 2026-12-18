@@ -13,6 +13,7 @@ import { DivergingFlowBar } from './DivergingFlowBar'
 import { BreadthStackedBar } from './BreadthStackedBar'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
 import { StaleDataBanner } from './StaleDataBanner'
+import { isSyncedAfterEvaluation } from '../../../lib/macroFreshness'
 import { ThaiHardDataUpdateModal } from './ThaiHardDataUpdateModal'
 import { ContextTooltip } from '../explainer/ContextTooltip'
 import { TrafficLightSubtitle } from '../explainer/TrafficLightSubtitle'
@@ -123,6 +124,10 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
     ['TH_REAL_GDP', 'TH_CPI_YOY', 'TH_CORE_CPI_YOY', 'TH_MPI_YOY'].includes(r.series_id)
   )
   const hardDataComplete = thaiHardData?.is_hard_data_complete === true
+  // The regime comes from the last macro evaluation; the hard-data cards below may be newer.
+  const stateEvaluatedDate = aiData?.evaluated_at ? aiData.evaluated_at.slice(0, 10) : null
+  const stateOutdated = isSyncedAfterEvaluation(thaiHardData?.last_synced_at, aiData?.evaluated_at)
+  const thDataGaps = (thAssessment?.data_gaps ?? []).filter((g) => typeof g === 'string' && g.trim().length > 0)
 
   // Verified latest Settrade snapshot fallback (strictly secondary to live provider feeds!)
   const thMarketStance = aiData?.thailand_market_stance
@@ -221,13 +226,22 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
                 <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
                   ✓ ข้อมูลหลักครบ (GDP + CPI สด)
                 </span>
-              ) : thState !== 'Unknown' ? (
-                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                  สถานะเศรษฐกิจไทย: {thState}
-                </span>
-              ) : (
+              ) : thState === 'Unknown' ? (
                 <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
                   รออัปเดตตัวเลขประกาศล่าสุด (ไม่ใช้ค่าจำลอง)
+                </span>
+              ) : null}
+              {thState !== 'Unknown' && (
+                <span
+                  data-testid="thai-regime-badge"
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                    stateOutdated
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  สถานะเศรษฐกิจไทย: {thState}
+                  {stateEvaluatedDate ? ` (ประเมิน ${stateEvaluatedDate})` : ''}
                 </span>
               )}
               <ContextTooltip
@@ -258,6 +272,17 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
               </button>
             </div>
           </div>
+
+          {stateOutdated && thState !== 'Unknown' && (
+            <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+              สถานะเศรษฐกิจนี้มาจากรายงานก่อนซิงก์ข้อมูลไทยรอบล่าสุด — รันประเมิน Macro ใหม่เพื่อให้สถานะตรงกับตัวเลขด้านล่าง
+            </p>
+          )}
+          {thDataGaps.length > 0 && (
+            <p className="text-[11px] text-amber-900">
+              <span className="font-semibold">ข้อมูลที่ขาดในการให้คะแนน:</span> {thDataGaps.join(', ')}
+            </p>
+          )}
 
           <p className="text-xs text-slate-500 leading-relaxed">
             <span className="font-semibold text-slate-700">ดูเพื่ออะไร:</span> เช็กการเติบโต GDP และเงินเฟ้อจริงของไทย

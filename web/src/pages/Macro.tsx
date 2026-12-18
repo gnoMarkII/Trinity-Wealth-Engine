@@ -20,6 +20,7 @@ import type {
   UsNationalDebtDTO,
 } from '../api/types'
 import MacroReferenceDrawer from '../components/MacroReferenceDrawer'
+import { countStaleObservables } from '../lib/macroFreshness'
 import { MacroGlossaryDrawer } from '../components/macro/explainer/MacroGlossaryDrawer'
 import Toast from '../components/common/Toast'
 import { MacroRegionTabs, type MacroRegionTab } from '../components/macro/cockpit/MacroRegionTabs'
@@ -147,6 +148,7 @@ export default function Macro() {
   const [lastMarketFetched, setLastMarketFetched] = useState<string | null>(null)
   const [isRefreshingMarket, setIsRefreshingMarket] = useState(false)
   const [isRefDrawerOpen, setIsRefDrawerOpen] = useState(false)
+  const [refDrawerView, setRefDrawerView] = useState<'default' | 'stale'>('default')
   const [isGlossaryOpen, setIsGlossaryOpen] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [toastState, setToastState] = useState<{
@@ -485,6 +487,11 @@ export default function Macro() {
   const referenceCount =
     (aiData?.dashboard_indicators?.length ?? 0) +
     Object.keys(aiData?.observable_registry ?? {}).length
+  const staleObservableCount = countStaleObservables(aiData?.observable_registry)
+  const openRefDrawer = (view: 'default' | 'stale') => {
+    setRefDrawerView(view)
+    setIsRefDrawerOpen(true)
+  }
 
   return (
     <div className="animate-page-in space-y-5 pb-12">
@@ -600,7 +607,7 @@ export default function Macro() {
 
           <button
             type="button"
-            onClick={() => setIsRefDrawerOpen(true)}
+            onClick={() => openRefDrawer('default')}
             className="flex items-center gap-1.5 rounded-lg border border-edge bg-panel px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-sm transition-all hover:bg-surface-strong hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
             title="เปิดเอกสารอ้างอิงและตัวชี้วัดทั้งหมด"
           >
@@ -612,6 +619,19 @@ export default function Macro() {
               </span>
             )}
           </button>
+
+          {staleObservableCount > 0 && (
+            <button
+              type="button"
+              data-testid="stale-observables-chip"
+              onClick={() => openRefDrawer('stale')}
+              className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 shadow-sm transition-all hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50"
+              title="ดูรายการตัวชี้วัดที่ขาดการอัปเดตเกินรอบ พร้อมเหตุผล"
+            >
+              <span aria-hidden="true">⚠</span>
+              <span>ข้อมูลเกินรอบ {staleObservableCount} รายการ</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -740,7 +760,9 @@ export default function Macro() {
         {/* Slide-over Reference Drawer Panel */}
         {aiData && (
           <MacroReferenceDrawer
+            key={refDrawerView}
             data={aiData}
+            initialView={refDrawerView}
             isOpen={isRefDrawerOpen}
             onClose={() => setIsRefDrawerOpen(false)}
           />

@@ -11,6 +11,7 @@ import { stanceCategory, type StanceCategory } from '../../../lib/stance'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
 import { SectorAiPanel } from './SectorAiPanel'
 import { MacroVitalsStrip } from './MacroVitalsStrip'
+import { RegionCoverageList } from './RegionCoverageList'
 import { ContextTooltip } from '../explainer/ContextTooltip'
 import { TrafficLightSubtitle, type TrafficStatus } from '../explainer/TrafficLightSubtitle'
 import { SafetyShieldBanner } from '../explainer/SafetyShieldBanner'
@@ -597,6 +598,7 @@ export const AiAnalysisSection: React.FC<AiAnalysisSectionProps> = ({
             }}
           />
           <RegimeProbabilityChart probabilities={aiData.regime_probabilities} />
+          <RegionCoverageList assessments={aiData.regional_assessments} evaluatedAt={aiData.evaluated_at} />
         </div>
 
         <div className="rounded-xl border border-sky-100 bg-panel p-4 shadow-sm lg:col-span-6 space-y-3">

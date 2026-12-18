@@ -19,6 +19,8 @@ interface Props {
   data: MacroDashboardDTO
   isOpen: boolean
   onClose: () => void
+  /** 'stale' opens straight on the registry, filtered to stale observables. */
+  initialView?: 'default' | 'stale'
 }
 
 type TabKey = 'observables' | 'registry' | 'source_files' | 'items'
@@ -72,10 +74,10 @@ interface NormalizedObservable {
   description?: string
 }
 
-export default function MacroReferenceDrawer({ data, isOpen, onClose }: Props) {
-  const [activeTab, setActiveTab] = useState<TabKey>('observables')
+export default function MacroReferenceDrawer({ data, isOpen, onClose, initialView = 'default' }: Props) {
+  const [activeTab, setActiveTab] = useState<TabKey>(initialView === 'stale' ? 'registry' : 'observables')
   const [regionFilter, setRegionFilter] = useState<string>('All')
-  const [statusFilter, setStatusFilter] = useState<string>('All')
+  const [statusFilter, setStatusFilter] = useState<string>(initialView === 'stale' ? 'stale' : 'All')
   // focus trap ร่วมกับ Modal — เดิม drawer มีแค่ Escape + โฟกัสปุ่มปิด แต่ Tab ยังหลุด
   // ออกไปหน้า background ที่ถูก backdrop บังอยู่ได้
   const panelRef = useFocusTrap<HTMLDivElement>(isOpen, onClose)
@@ -117,7 +119,7 @@ export default function MacroReferenceDrawer({ data, isOpen, onClose }: Props) {
         region: item.region || 'Global',
         provider: item.provider || '—',
         source_type: item.source_type || 'derived',
-        status: item.status || 'verified',
+        status: item.status || (item.is_valid === false ? 'stale' : 'verified'),
         value: item.value !== undefined && item.value !== null ? String(item.value) : '—',
         unit: item.unit || '',
         observed_at: item.observed_at || '—',

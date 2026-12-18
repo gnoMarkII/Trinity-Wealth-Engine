@@ -8,6 +8,7 @@ import type {
   TreasuryYieldCurveDTO,
 } from '../../../api/types'
 import { formatCadenceLabel, formatSpreadDual } from '../explainer/macroFormatters'
+import { isIndicatorStale, staleReasonOf } from '../../../lib/macroFreshness'
 
 export interface MacroVitalsStripProps {
   aiData: MacroDashboardDTO | null
@@ -35,6 +36,9 @@ interface VitalCardData {
   howToRead: string
   impactOnMoney: string
   fallbackBadge?: string | null
+  /** Report indicator the displayed value came from (null when live/registry). */
+  sourceIndicator?: MacroIndicatorDTO | null
+  staleReason?: string | null
 }
 
 function parseNumeric(val: unknown): number | null {
@@ -63,6 +67,11 @@ function findIndicator(
   return null
 }
 
+/** The indicator itself when its value was parsed and used, otherwise null. */
+function indicatorUsed(ind: MacroIndicatorDTO | null): MacroIndicatorDTO | null {
+  return ind && parseNumeric(ind.display_value) !== null ? ind : null
+}
+
 function findRegistryValue(
   registry: MacroDashboardDTO['observable_registry'],
   patterns: string[]
@@ -72,7 +81,7 @@ function findRegistryValue(
   for (const pattern of patterns) {
     const needle = pattern.toLowerCase()
     for (const [k, item] of entries) {
-      if (!item || item.is_valid === false) continue
+      if (!item || isIndicatorStale(item)) continue
       const hay = `${k} ${item.observable_id || ''} ${item.canonical_name || ''}`.toLowerCase()
       if (hay.includes(needle)) {
         const num = parseNumeric(item.value)
@@ -238,7 +247,8 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
           cpiVal <= 2.4
             ? 'ราคาสินค้าเริ่มนิ่ง เปิดทางให้ Fed ผ่อนคลายดอกเบี้ย'
             : 'ของยังแพงกว่าเป้าหมาย Fed ทำให้ดอกเบี้ยอาจลงช้า',
-        observedAt: cpiInd?.observed_at || cpiReg.observedAt || aiData?.evaluated_at || null,
+        observedAt: cpiInd?.observed_at || cpiReg.observedAt || null,
+        sourceIndicator: indicatorUsed(cpiInd),
         cadence: formatCadenceLabel('Monthly'),
         indicatorId: cpiInd?.indicator_id || null,
         unit: '%',
@@ -267,7 +277,8 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
             : gdpVal >= 0.5
               ? 'การเติบโตชะลอลง ควรเน้นหุ้นคุณภาพงบแกร่ง'
               : 'เศรษฐกิจอ่อนแอมาก ควรเน้นพันธบัตรและเงินสดตั้งรับ',
-        observedAt: gdpInd?.observed_at || gdpReg.observedAt || aiData?.evaluated_at || null,
+        observedAt: gdpInd?.observed_at || gdpReg.observedAt || null,
+        sourceIndicator: indicatorUsed(gdpInd),
         cadence: formatCadenceLabel('Quarterly'),
         indicatorId: gdpInd?.indicator_id || null,
         unit: '%',
@@ -315,6 +326,7 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
             ? 'ดอกเบี้ยสหรัฐฯ สูงกว่าไทยมาก กดดันค่าเงินบาทและเงินทุนไหลออก'
             : 'ส่วนต่างดอกเบี้ยอยู่ในกรอบที่ตลาดรับมือได้',
         observedAt: globalPolicyRates?.as_of_date || fedInd?.observed_at || null,
+        sourceIndicator: typeof usRateItem?.rate_value === 'number' ? null : indicatorUsed(fedInd),
         cadence: formatCadenceLabel('Event'),
         indicatorId: fedInd?.indicator_id || null,
         unit: '%',
@@ -348,6 +360,7 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
               ? 'ดอกเบี้ยพันธบัตรน่าสนใจ แต่ยังคอยกดดันหุ้นราคาแพง'
               : 'ต้นทุนการเงินโลกผ่อนคลาย เป็นมิตรกับหุ้นและพันธบัตร',
         observedAt: yieldCurve?.observation_date || tnxInd?.observed_at || tnxReg.observedAt || null,
+        sourceIndicator: liveUs10y !== null ? null : indicatorUsed(tnxInd),
         cadence: formatCadenceLabel('Daily'),
         indicatorId: tnxInd?.indicator_id || null,
         unit: '%',
@@ -377,7 +390,8 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
             : vixVal >= 20
               ? 'ความผันผวนเริ่มขยับขึ้น ควรแบ่งไม้ทยอยลงทุน'
               : 'ตลาดหุ้นโลกอยู่ในภาวะสงบปกติ ทยอยลงทุนตามแผนได้',
-        observedAt: vixInd?.observed_at || vixReg.observedAt || aiData?.evaluated_at || null,
+        observedAt: vixInd?.observed_at || vixReg.observedAt || null,
+        sourceIndicator: indicatorUsed(vixInd),
         cadence: formatCadenceLabel('Daily'),
         indicatorId: vixInd?.indicator_id || null,
         unit: 'จุด',
@@ -406,7 +420,8 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
             : fxVal <= 32.5
               ? 'บาทแข็งช่วยซื้อสินทรัพย์นอกถูกลง แต่ทองไทยอาจขึ้นช้ากว่าทองโลก'
               : 'ค่าเงินบาทเคลื่อนไหวในกรอบปกติ ควรเช็กนโยบาย Hedge กองทุนนอก',
-        observedAt: fxInd?.observed_at || fxReg.observedAt || aiData?.evaluated_at || null,
+        observedAt: fxInd?.observed_at || fxReg.observedAt || null,
+        sourceIndicator: indicatorUsed(fxInd),
         cadence: formatCadenceLabel('Daily'),
         indicatorId: fxInd?.indicator_id || null,
         unit: '฿',
@@ -435,7 +450,8 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
           hyVal >= 5.0
             ? 'ตลาดหุ้นกู้เอกชนเริ่มกังวลความเสี่ยงผิดนัดชำระหนี้ — สัญญาณเตือนแรงกว่า VIX'
             : 'ตลาดสินเชื่อภาคเอกชนยังแข็งแรง ไม่พบสัญญาณตึงตัวผิดปกติ',
-        observedAt: hyInd?.observed_at || hyReg.observedAt || aiData?.evaluated_at || null,
+        observedAt: hyInd?.observed_at || hyReg.observedAt || null,
+        sourceIndicator: indicatorUsed(hyInd),
         cadence: formatCadenceLabel('Daily'),
         indicatorId: hyInd?.indicator_id || null,
         unit: '%',
@@ -462,7 +478,8 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
           tipsVal >= 2.0
             ? 'พันธบัตรรัฐบาลให้ผลตอบแทนชนะเงินเฟ้อคุ้มค่า แต่กดดันทองคำและหุ้นเทคฯ ราคาแพง'
             : 'ต้นทุนดอกเบี้ยแท้จริงไม่ตึงเกินไป หนุนสินทรัพย์เติบโตและทองคำ',
-        observedAt: tipsInd?.observed_at || tipsReg.observedAt || aiData?.evaluated_at || null,
+        observedAt: tipsInd?.observed_at || tipsReg.observedAt || null,
+        sourceIndicator: indicatorUsed(tipsInd),
         cadence: formatCadenceLabel('Daily'),
         indicatorId: tipsInd?.indicator_id || null,
         unit: '%',
@@ -489,7 +506,8 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
           erpVal < 0.5
             ? 'ผลตอบแทนคาดหวังของ S&P 500 แทบไม่สูงกว่าพันธบัตร — เน้นคัดตัวคุณภาพ ไม่ไล่ซื้อทั้งดัชนี'
             : 'หุ้นสหรัฐฯ ยังให้ส่วนชดเชยความเสี่ยงเหนือพันธบัตรอย่างเหมาะสม',
-        observedAt: erpInd?.observed_at || erpReg.observedAt || aiData?.evaluated_at || null,
+        observedAt: erpInd?.observed_at || erpReg.observedAt || null,
+        sourceIndicator: indicatorUsed(erpInd),
         cadence: formatCadenceLabel('Daily'),
         indicatorId: erpInd?.indicator_id || null,
         unit: '%',
@@ -499,7 +517,18 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
       })
     }
 
-    return result
+    // A value read from a stale report indicator keeps its number but loses its
+    // good/bad colour and says why, instead of looking current.
+    return result.map((card) =>
+      isIndicatorStale(card.sourceIndicator)
+        ? {
+            ...card,
+            status: 'info' as VitalStatus,
+            fallbackBadge: 'เกินรอบ',
+            staleReason: staleReasonOf(card.sourceIndicator),
+          }
+        : card
+    )
   }, [aiData, yieldCurve, globalPolicyRates])
 
   const visibleCards = useMemo(
@@ -624,7 +653,7 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
                       </span>
                     )}
                     <span className="font-mono tabular-nums">
-                      {card.observedAt ? `As of ${card.observedAt}` : 'ข้อมูลล่าสุด'}
+                      {card.observedAt ? `As of ${card.observedAt}` : 'ไม่ทราบวันที่ข้อมูล'}
                     </span>
                   </div>
                 </div>
@@ -632,6 +661,11 @@ export const MacroVitalsStrip: React.FC<MacroVitalsStripProps> = ({
 
               {isOpen && (
                 <div className="px-3.5 pb-3.5 pt-2 border-t border-sky-100 bg-sky-50/35 rounded-b-xl space-y-2.5 text-xs">
+                  {card.staleReason && (
+                    <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                      <span className="font-semibold">ข้อมูลเกินรอบอัปเดต:</span> {card.staleReason}
+                    </p>
+                  )}
                   {/* Lazy Sparkline + Period Delta */}
                   {card.indicatorId && (
                     <div className="rounded-lg border border-sky-100 bg-white/90 p-2.5 space-y-2">

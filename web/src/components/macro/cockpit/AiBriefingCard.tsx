@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import type { MacroDashboardDTO, TreasuryYieldCurveDTO } from '../../../api/types'
 import { getReportAgeInfo } from '../../../lib/reportAge'
+import { isIndicatorStale } from '../../../lib/macroFreshness'
 import { ContextTooltip } from '../explainer/ContextTooltip'
 import { SafetyShieldBanner } from '../explainer/SafetyShieldBanner'
 import {
@@ -133,6 +134,7 @@ function getConvictionExplanation(level: string): { label: string; dotClass: str
 function extractNumericIndicator(aiData: MacroDashboardDTO | null, patterns: string[]): number | null {
   const inds = aiData?.dashboard_indicators ?? []
   for (const ind of inds) {
+    if (isIndicatorStale(ind)) continue // a stale reading must not drive the briefing
     const hay = `${ind.indicator_id} ${ind.label} ${ind.series_key || ''}`.toLowerCase()
     if (patterns.some((p) => hay.includes(p))) {
       const m = String(ind.display_value || '').replace(/,/g, '').match(/-?\d+(\.\d+)?/)
