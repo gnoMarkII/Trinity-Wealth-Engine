@@ -544,8 +544,10 @@ def evaluate_macro_matrix() -> str:
 
             # Build & merge Thai Hard Data Status Adapter (Fail-closed official feeds)
             try:
-                from .adapters.thai_hard_data_adapter import ThaiHardDataAdapter
+                from .adapters.thai_hard_data_adapter import ThaiHardDataAdapter, ThaiHardDataStoreAdapter
                 from tools.market.terminal_v2.adapters.thaibma_adapter import ThaiBmaPublicAdapter
+                # Refresh-on-use: score with fresh official feeds when the last sync is >24h old.
+                ThaiHardDataStoreAdapter().sync_if_stale()
                 thai_adapter = ThaiHardDataAdapter(thaibma_adapter=ThaiBmaPublicAdapter())
                 for th_obs in thai_adapter.as_observables(as_of_date=today_str):
                     if not any(o.observable_id == th_obs.observable_id for o in market_observables):

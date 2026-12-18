@@ -1,6 +1,6 @@
 """Inbound HTTP adapter for Macro and Portfolio Calendar queries."""
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from datetime import datetime, timezone
 
 from api.auth import require_session
@@ -471,15 +471,19 @@ def get_macro_vintage_walk_endpoint(
     summary="Get Thailand macroeconomic hard data status & verified values",
 )
 def get_thai_hard_data(
+    background_tasks: BackgroundTasks,
     service: ThaiHardDataApplicationService = Depends(get_thai_hard_data_service),
 ) -> ThaiHardDataSnapshotDTO:
+    # Refresh-on-use: answer with the stored snapshot now; a stale store (>24h since
+    # the last feed sync) is refreshed in the background for the next request.
+    background_tasks.add_task(service.ensure_fresh)
     return ThaiHardDataSnapshotDTO.model_validate(service.get_snapshot())
 
 
 @router.post(
     "/api/macro/thailand/hard-data/sync",
     response_model=ThaiHardDataSnapshotDTO,
-    summary="Sync keyless official Thailand hard data (BIS CPI, Policy Rate, MOF Debt, ThaiBMA)",
+    summary="Sync keyless official Thailand hard data (MOC CPI, OIE MPI, NESDC GDP, Policy Rate, MOF Debt, ThaiBMA)",
 )
 def sync_thai_hard_data_keyless(
     service: ThaiHardDataApplicationService = Depends(get_thai_hard_data_service),

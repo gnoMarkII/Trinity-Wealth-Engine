@@ -1239,7 +1239,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sync keyless official Thailand hard data (BIS CPI, Policy Rate, MOF Debt, ThaiBMA) */
+        /** Sync keyless official Thailand hard data (MOC CPI, OIE MPI, NESDC GDP, Policy Rate, MOF Debt, ThaiBMA) */
         post: operations["sync_thai_hard_data_keyless_api_macro_thailand_hard_data_sync_post"];
         delete?: never;
         options?: never;
@@ -14421,6 +14421,8 @@ export interface components {
             as_of_date: string;
             /** Last Refreshed At */
             last_refreshed_at?: string | null;
+            /** Last Synced At */
+            last_synced_at?: string | null;
             /** Records */
             records?: components["schemas"]["ThaiHardDataRecordDTO"][];
             /**

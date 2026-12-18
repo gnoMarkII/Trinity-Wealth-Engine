@@ -209,7 +209,7 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* 1. Keyless Thailand Hard Data Panel (BIS CPI Auto-Sync + Official NESDC/MOC Release Updater) */}
+      {/* 1. Keyless Thailand Hard Data Panel (Official MOC/OIE/NESDC Auto-Sync + Release Updater) */}
       <div className="rounded-2xl border border-sky-100 bg-white/95 p-5 shadow-sm space-y-4">
         <div className="space-y-2 border-b border-slate-100 pb-3">
           <div className="flex flex-wrap items-start justify-between gap-2.5">
@@ -232,7 +232,7 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
               )}
               <ContextTooltip
                 title="ตัวชี้วัดเศรษฐกิจจริงของไทย (Thailand Hard Data)"
-                whatIsIt="ตัวเลขเศรษฐกิจอย่างเป็นทางการของไทย ได้แก่ GDP (สศช.), เงินเฟ้อทั่วไป (ซิงก์อัตโนมัติจาก BIS), เงินเฟ้อพื้นฐาน (ก.พาณิชย์) และ MPI (สศอ.)"
+                whatIsIt="ตัวเลขเศรษฐกิจอย่างเป็นทางการของไทย ได้แก่ GDP (สศช.), เงินเฟ้อทั่วไปและเงินเฟ้อพื้นฐาน (ก.พาณิชย์ สำรองด้วย BIS) และ MPI (สศอ.) ซิงก์อัตโนมัติจากหน่วยงานต้นทาง"
                 howToRead="ป้ายสีเขียว = ข้อมูลยังอยู่ในกรอบความสด, ป้ายสีเหลือง = เกินรอบรายงาน กดซิงก์อัตโนมัติหรือบันทึกเลขประกาศล่าสุดได้ทันที"
                 impactOnMoney="ช่วยให้ AI และนักลงทุนประเมินเศรษฐกิจไทยจากข้อมูลทางการจริงโดยไม่เดาค่า"
               />
@@ -262,7 +262,10 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
           <p className="text-xs text-slate-500 leading-relaxed">
             <span className="font-semibold text-slate-700">ดูเพื่ออะไร:</span> เช็กการเติบโต GDP และเงินเฟ้อจริงของไทย
             <span className="mx-1.5 text-slate-300">•</span>
-            <span className="font-semibold text-slate-700">ซิงก์แบบ Keyless:</span> เงินเฟ้อทั่วไปดึงอัตโนมัติจาก BIS ส่วน GDP ไตรมาสละครั้งกดบันทึกเลขประกาศ สศช. ได้ใน 10 วินาที
+            <span className="font-semibold text-slate-700">ซิงก์แบบ Keyless:</span> ระบบดึงจากหน่วยงานต้นทางเองเมื่อข้อมูลเก่ากว่า 24 ชม. ถ้าแหล่งใดล่มจะคงค่าเดิมไว้ และบันทึกเลขประกาศเองได้
+            <span className="mx-1.5 text-slate-300">•</span>
+            <span className="font-semibold text-slate-700">ซิงก์ล่าสุด:</span>{' '}
+            {thaiHardData?.last_synced_at ? new Date(thaiHardData.last_synced_at).toLocaleString('th-TH') : 'ยังไม่เคยซิงก์'}
           </p>
         </div>
 
@@ -311,7 +314,7 @@ export const ThailandMacroSection: React.FC<ThailandMacroSectionProps> = ({
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="truncate">
-                        {rec.sync_mode === 'keyless_auto' ? 'ซิงก์อัตโนมัติ (BIS)' : 'ประกาศทางการ สศช./พณ.'}
+                        {rec.sync_mode === 'keyless_auto' ? 'ซิงก์อัตโนมัติ (แหล่งทางการ)' : 'ประกาศทางการ สศช./พณ.'}
                       </span>
                       {rec.editable && !isVerified && (
                         <button

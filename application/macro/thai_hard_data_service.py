@@ -7,12 +7,18 @@ All persistence and external keyless sync calls flow through ThaiHardDataPort.
 from __future__ import annotations
 
 import calendar
+import logging
 import re
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
 from application.macro.ports import ThaiHardDataPort
+
+log = logging.getLogger(__name__)
+
+# Refresh-on-use threshold for keyless feeds (see ThaiHardDataPort.sync_if_stale).
+AUTO_SYNC_MAX_AGE_HOURS = 24.0
 
 _QUARTER_RE = re.compile(r"^(20\d{2})-Q([1-4])$")
 _MONTH_RE = re.compile(r"^(20\d{2})-(0[1-9]|1[0-2])$")
@@ -28,12 +34,12 @@ _SERIES_CATALOG: Dict[str, Dict[str, Any]] = {
         "cutoff_days": 180,
         "min_val": Decimal("-30"),
         "max_val": Decimal("30"),
-        "sync_mode": "manual_official",
+        "sync_mode": "keyless_auto",
     },
     "TH_CPI_YOY": {
         "indicator_name": "Thailand CPI Inflation YoY",
         "thai_label": "เงินเฟ้อทั่วไปไทย (Headline CPI YoY)",
-        "source_authority": "BIS Consolidated National Statistics (MOC / BOT Thailand)",
+        "source_authority": "สำนักงานนโยบายและยุทธศาสตร์การค้า กระทรวงพาณิชย์ (สนค. / MOC; สำรอง: BIS)",
         "frequency": "Monthly",
         "unit": "% YoY",
         "cutoff_days": 90,
@@ -50,7 +56,7 @@ _SERIES_CATALOG: Dict[str, Dict[str, Any]] = {
         "cutoff_days": 90,
         "min_val": Decimal("-10"),
         "max_val": Decimal("30"),
-        "sync_mode": "manual_official",
+        "sync_mode": "keyless_auto",
     },
     "TH_MPI_YOY": {
         "indicator_name": "Thailand Manufacturing Production Index YoY (MPI)",
@@ -61,7 +67,7 @@ _SERIES_CATALOG: Dict[str, Dict[str, Any]] = {
         "cutoff_days": 90,
         "min_val": Decimal("-50"),
         "max_val": Decimal("50"),
-        "sync_mode": "manual_official",
+        "sync_mode": "keyless_auto",
     },
     "TH_POLICY_RATE": {
         "indicator_name": "Bank of Thailand Policy Rate",
@@ -80,7 +86,7 @@ _SERIES_CATALOG: Dict[str, Dict[str, Any]] = {
         "source_authority": "สำนักงานบริหารหนี้สาธารณะ กระทรวงการคลัง (สบน. / MOF)",
         "frequency": "Monthly",
         "unit": "%",
-        "cutoff_days": 90,
+        "cutoff_days": 150,  # MOF publishes ~3 months after the reference month
         "min_val": Decimal("0"),
         "max_val": Decimal("200"),
         "sync_mode": "keyless_auto",
@@ -91,7 +97,7 @@ _SERIES_CATALOG: Dict[str, Dict[str, Any]] = {
         "source_authority": "สำนักงานบริหารหนี้สาธารณะ กระทรวงการคลัง (สบน. / MOF)",
         "frequency": "Monthly",
         "unit": "Million THB",
-        "cutoff_days": 90,
+        "cutoff_days": 150,  # MOF publishes ~3 months after the reference month
         "min_val": Decimal("0"),
         "max_val": Decimal("100000000"),
         "sync_mode": "keyless_auto",
@@ -190,6 +196,18 @@ class ThaiHardDataApplicationService:
     def sync_keyless(self, as_of_date: Optional[str] = None) -> Dict[str, Any]:
         raw = self._store.sync_keyless()
         return self._build_snapshot(raw, as_of_date=as_of_date)
+
+    def ensure_fresh(self, max_age_hours: float = AUTO_SYNC_MAX_AGE_HOURS) -> bool:
+        """Refresh-on-use: sync the keyless feeds when the last sync is too old.
+
+        Safe to call from request handlers and background tasks: it never raises,
+        and returns True only when a new sync was recorded.
+        """
+        try:
+            return bool(self._store.sync_if_stale(max_age_hours))
+        except Exception as exc:  # pragma: no cover - adapter already swallows errors
+            log.warning("[THAI SYNC] | ensure_fresh failed | %s", exc)
+            return False
 
     def record_official_release(
         self,
@@ -332,6 +350,7 @@ class ThaiHardDataApplicationService:
         return {
             "as_of_date": today_str,
             "last_refreshed_at": raw.get("last_refreshed_at") if isinstance(raw, dict) else None,
+            "last_synced_at": raw.get("last_synced_at") if isinstance(raw, dict) else None,
             "records": items,
             "verified_count": verified_count,
             "total_count": len(items),

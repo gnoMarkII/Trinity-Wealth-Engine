@@ -408,7 +408,7 @@ export default function Macro() {
     }
   }
 
-  // Keyless auto-sync handler for Thailand Hard Data (BIS CPI + BIS Policy Rate + MOF + ThaiBMA)
+  // Keyless auto-sync handler for Thailand Hard Data (MOC CPI + OIE MPI + NESDC GDP + BIS Policy Rate + MOF + ThaiBMA)
   const handleSyncThaiHardData = async () => {
     if (syncingHardData || !api.syncThaiHardData) return
     setSyncingHardData(true)
@@ -416,7 +416,7 @@ export default function Macro() {
       const updated = await api.syncThaiHardData()
       setThaiHardData(updated)
       setToastState({
-        message: 'ซิงก์ข้อมูลเศรษฐกิจไทยแบบ Keyless สำเร็จแล้ว (BIS CPI / กนง. / MOF / ThaiBMA)',
+        message: 'ซิงก์ข้อมูลเศรษฐกิจไทยแบบ Keyless สำเร็จแล้ว (ก.พาณิชย์ / สศอ. / สศช. / กนง. / MOF / ThaiBMA)',
         type: 'success',
       })
     } catch (err) {

@@ -13,8 +13,10 @@ When automated official feeds are unavailable, the adapter emits structured data
 rather than generating synthetic or mock numbers.
 """
 import json
+import os
+import threading
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import re
 from typing import Any, Optional
@@ -79,16 +81,110 @@ def load_default_thai_records(path: Optional[Path] = None) -> dict[str, ThaiHard
         return {}
 
 
+# A revision of the previous period larger than this (percentage points) is logged.
+REVISION_WARN_THRESHOLD = 0.3
+
+# Per-series freshness overrides (days). MOF publishes public debt roughly three
+# months after the reference month, so the generic 90-day monthly window would
+# mark it stale almost permanently. Keep in sync with application _SERIES_CATALOG.
+SERIES_FRESHNESS_DAYS: dict[str, int] = {
+    "TH_PUBLIC_DEBT_TOTAL": 150,
+    "TH_DEBT_TO_GDP_PCT": 150,
+}
+
+
+def freshness_cutoff_days(series_id: str, frequency: Optional[str]) -> int:
+    """Freshness window for a Thai series: explicit override, else by frequency."""
+    if series_id in SERIES_FRESHNESS_DAYS:
+        return SERIES_FRESHNESS_DAYS[series_id]
+    freq = (frequency or "").lower()
+    if "quarter" in freq or "event" in freq:
+        return 180
+    return 90 if "month" in freq else 7
+
+
+# Refresh-on-use: sync when the last feed sync is older than this.
+AUTO_SYNC_MAX_AGE_HOURS = 24.0
+# One sync at a time per process (single uvicorn worker); a multi-worker
+# deployment would need a file lock instead.
+_SYNC_LOCK = threading.Lock()
+
+
+def auto_sync_enabled() -> bool:
+    return os.getenv("THAI_AUTO_SYNC_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _read_last_synced_at(path: Path) -> Optional[str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data.get("last_synced_at") if isinstance(data, dict) else None
+
+
+def _is_sync_stale(last_synced_at: Optional[str], max_age_hours: float) -> bool:
+    if not last_synced_at:
+        return True
+    try:
+        synced = datetime.fromisoformat(str(last_synced_at))
+    except ValueError:
+        return True
+    if synced.tzinfo is not None:
+        synced = synced.astimezone().replace(tzinfo=None)
+    return datetime.now() - synced > timedelta(hours=max_age_hours)
+
+
+def _record_from_snapshot(snap: Any) -> ThaiHardDataRecord:
+    """Map a validated official-series snapshot onto a verified store record."""
+    return ThaiHardDataRecord(
+        series_id=snap.series_id,
+        indicator_name=snap.indicator_name,
+        source_authority=snap.source_authority,
+        frequency=snap.frequency,
+        unit=snap.unit,
+        value=snap.value,
+        prev=snap.prev,
+        ma=snap.ma,
+        period=snap.period,
+        observed_at=snap.observed_at,
+        published_at=snap.observed_at,
+        is_verified=True,
+        status="verified",
+        gap_reason="",
+    )
+
+
+def _period_index(period: Optional[str]) -> Optional[tuple[str, int]]:
+    """'2026-10' -> ('M', months); '2026-Q3' -> ('Q', quarters); otherwise None."""
+    text = (period or "").strip()
+    match = re.match(r"^(\d{4})-Q([1-4])$", text)
+    if match:
+        return "Q", int(match.group(1)) * 4 + int(match.group(2)) - 1
+    match = re.match(r"^(\d{4})-(\d{2})$", text)
+    if match:
+        return "M", int(match.group(1)) * 12 + int(match.group(2)) - 1
+    return None
+
+
+def _is_previous_period(old_period: Optional[str], new_period: Optional[str]) -> bool:
+    old_idx, new_idx = _period_index(old_period), _period_index(new_period)
+    return bool(old_idx and new_idx and old_idx[0] == new_idx[0] and new_idx[1] - old_idx[1] == 1)
+
+
 def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHardDataRecord]:
     """Refresh and synchronize Thai macroeconomic indicators from official and live feeds.
 
     1. Loads current official ground truth records from disk.
     2. Pulls live MOF Public Debt and Debt-to-GDP from dataservices.mof.go.th (Keyless Open CSV).
-    3. Pulls live BoT Policy Rate from BIS SDMX REST API.
-    4. Persists the synchronized snapshot to disk and returns the updated record map.
+    3. Pulls live BoT Policy Rate from BIS SDMX REST API and the ThaiBMA yield curve.
+    4. Pulls headline/core CPI from MOC (TPSO), falling back to BIS for headline CPI.
+    5. Pulls MPI from OIE and Real GDP from NESDC (both keyless workbooks).
+    6. Keeps any stored record that is newer than its feed, then persists atomically.
+    Each feed fails independently: a failure keeps the stored record for that series.
     """
     target_path = store_path or DEFAULT_HARD_DATA_PATH
     records = load_default_thai_records(target_path)
+    previous_records = dict(records)
 
     # 1. Sync live MOF Public Debt
     try:
@@ -217,37 +313,81 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
     except Exception as exc:
         log.warning(f"Could not refresh live ThaiBMA yield curve in sync_thai_macro_data: {exc}")
 
-    # 4. Sync live Thailand Headline CPI YoY from BIS SDMX (Keyless)
+    # 4. Headline + Core CPI YoY from MOC/TPSO (fresher than BIS; undocumented site API)
+    tpso_payload = None
     try:
-        from tools.macro.adapters.bis_th_cpi_adapter import BisThailandCpiHttpAdapter
-        bis_cpi = BisThailandCpiHttpAdapter()
-        cpi_snap = bis_cpi.fetch_thailand_cpi_yoy()
-        records["TH_CPI_YOY"] = ThaiHardDataRecord(
-            series_id="TH_CPI_YOY",
-            indicator_name=cpi_snap.indicator_name,
-            source_authority=cpi_snap.source_authority,
-            frequency=cpi_snap.frequency,
-            unit=cpi_snap.unit,
-            value=cpi_snap.value,
-            prev=cpi_snap.prev,
-            ma=cpi_snap.ma,
-            period=cpi_snap.period,
-            observed_at=cpi_snap.observed_at,
-            published_at=cpi_snap.observed_at,
-            is_verified=True,
-            status="verified",
-            gap_reason="",
-        )
+        from tools.macro.adapters.tpso_cpi_adapter import TpsoCpiHttpAdapter
+        tpso_payload = TpsoCpiHttpAdapter().fetch_payload()
     except Exception as exc:
-        log.warning(f"Could not refresh live Thailand CPI YoY from BIS SDMX in sync_thai_macro_data: {exc}")
+        log.warning("[THAI SYNC] | skip TPSO CPI | %s", exc)
 
-    # 5. Persist updated records atomically
+    headline_from_tpso = False
+    if tpso_payload is not None:
+        from tools.macro.adapters.tpso_cpi_adapter import parse_tpso_cpi
+        for series_id in ("TH_CPI_YOY", "TH_CORE_CPI_YOY"):
+            try:
+                records[series_id] = _record_from_snapshot(parse_tpso_cpi(tpso_payload, series_id))
+                headline_from_tpso = headline_from_tpso or series_id == "TH_CPI_YOY"
+            except Exception as exc:
+                log.warning("[THAI SYNC] | skip %s from TPSO | %s", series_id, exc)
+
+    # 5. Headline CPI fallback: BIS SDMX (Keyless) when TPSO is unavailable
+    if not headline_from_tpso:
+        try:
+            from tools.macro.adapters.bis_th_cpi_adapter import BisThailandCpiHttpAdapter
+            records["TH_CPI_YOY"] = _record_from_snapshot(BisThailandCpiHttpAdapter().fetch_thailand_cpi_yoy())
+        except Exception as exc:
+            log.warning(f"Could not refresh live Thailand CPI YoY from BIS SDMX in sync_thai_macro_data: {exc}")
+
+    # 6. MPI YoY from OIE workbook (Keyless)
+    try:
+        from tools.macro.adapters.oie_mpi_adapter import OieMpiHttpAdapter
+        records["TH_MPI_YOY"] = _record_from_snapshot(OieMpiHttpAdapter().fetch_mpi_yoy())
+    except Exception as exc:
+        log.warning("[THAI SYNC] | skip TH_MPI_YOY from OIE | %s", exc)
+
+    # 7. Real GDP YoY from NESDC QGDP workbook (Keyless, discovered via RSS)
+    try:
+        from tools.macro.adapters.nesdc_qgdp_adapter import NesdcQgdpHttpAdapter
+        records["TH_REAL_GDP"] = _record_from_snapshot(NesdcQgdpHttpAdapter().fetch_real_gdp_yoy())
+    except Exception as exc:
+        log.warning("[THAI SYNC] | skip TH_REAL_GDP from NESDC | %s", exc)
+
+    # Every successful feed builds a new record object; if none did (offline,
+    # all upstreams down) this was not a sync and last_synced_at must not move.
+    fed_any = any(records.get(k) is not previous_records.get(k) for k in records)
+
+    # A live feed can lag the stored record (e.g. MOF CSV still on an older month);
+    # never replace a newer observation with an older one.
+    for series_id, old in previous_records.items():
+        new = records.get(series_id)
+        if new is None or new is old:
+            continue
+        if _to_iso_date(new.observed_at, "") < _to_iso_date(old.observed_at, ""):
+            log.warning(
+                "[THAI SYNC] | keep %s | feed %s older than stored %s",
+                series_id, new.observed_at, old.observed_at,
+            )
+            records[series_id] = old
+        elif _is_previous_period(old.period, new.period) and old.value is not None and new.prev is not None:
+            # Official statistics get revised; record it, but trust the newer release.
+            if abs(new.prev - old.value) > REVISION_WARN_THRESHOLD:
+                log.warning(
+                    "[THAI SYNC] | revision %s | %s %.2f -> %.2f",
+                    series_id, old.period, old.value, new.prev,
+                )
+
+    # 8. Persist updated records atomically
     try:
         from tools._atomic_io import _atomic_write_to
 
+        now_iso = datetime.now().isoformat()
+        if not fed_any:
+            log.warning("[THAI SYNC] | no feed succeeded | last_synced_at unchanged")
         dump_data = {
             "records": {k: v.__dict__ for k, v in records.items()},
-            "last_refreshed_at": datetime.now().isoformat(),
+            "last_refreshed_at": now_iso,
+            "last_synced_at": now_iso if fed_any else _read_last_synced_at(target_path),
         }
         _atomic_write_to(target_path, json.dumps(dump_data, ensure_ascii=False, indent=2))
     except Exception as exc:
@@ -263,43 +403,87 @@ class ThaiHardDataStoreAdapter:
         self._store_path = store_path or DEFAULT_HARD_DATA_PATH
 
     def load_snapshot_raw(self) -> dict[str, Any]:
+        empty = {"records": {}, "last_refreshed_at": None, "last_synced_at": None}
         if not self._store_path.exists():
-            return {"records": {}, "last_refreshed_at": None}
+            return empty
         try:
             data = json.loads(self._store_path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("records"), dict):
                 return {
                     "records": dict(data["records"]),
                     "last_refreshed_at": data.get("last_refreshed_at"),
+                    "last_synced_at": data.get("last_synced_at"),
                 }
             if isinstance(data, dict):
-                return {"records": dict(data), "last_refreshed_at": None}
+                return {**empty, "records": dict(data)}
         except Exception as exc:
             log.warning(f"Failed to read Thai hard data store {self._store_path}: {exc}")
-        return {"records": {}, "last_refreshed_at": None}
+        return empty
 
     def _persist_raw(self, records_map: dict[str, Any]) -> dict[str, Any]:
         from tools._atomic_io import _atomic_write_to
 
+        # Manual edits refresh the store but are not a feed sync: keep last_synced_at.
+        last_synced_at = self.load_snapshot_raw().get("last_synced_at")
         refreshed_at = datetime.now().isoformat()
         payload = {
             "records": records_map,
             "last_refreshed_at": refreshed_at,
+            "last_synced_at": last_synced_at,
         }
         _atomic_write_to(self._store_path, json.dumps(payload, ensure_ascii=False, indent=2))
         return payload
 
     def sync_keyless(self) -> dict[str, Any]:
-        sync_thai_macro_data(store_path=self._store_path)
+        with _SYNC_LOCK:
+            sync_thai_macro_data(store_path=self._store_path)
         return self.load_snapshot_raw()
 
+    def sync_if_stale(self, max_age_hours: float = AUTO_SYNC_MAX_AGE_HOURS) -> bool:
+        """Sync only when the last feed sync is missing or older than ``max_age_hours``.
+
+        Never raises and never blocks behind another sync: if one is already running it
+        returns False immediately. Disabled entirely when THAI_AUTO_SYNC_ENABLED is false.
+        Returns True only when a sync ran and recorded a new ``last_synced_at``.
+        """
+        if not auto_sync_enabled():
+            return False
+        if not _is_sync_stale(self.load_snapshot_raw().get("last_synced_at"), max_age_hours):
+            return False
+        if not _SYNC_LOCK.acquire(blocking=False):
+            log.info("[THAI SYNC] | auto-refresh skipped | another sync is running")
+            return False
+        try:
+            before = self.load_snapshot_raw().get("last_synced_at")
+            if not _is_sync_stale(before, max_age_hours):
+                return False
+            sync_thai_macro_data(store_path=self._store_path)
+            after = self.load_snapshot_raw().get("last_synced_at")
+            refreshed = bool(after) and after != before
+            log.info("[THAI SYNC] | auto-refresh | synced=%s | last_synced_at %s -> %s", refreshed, before, after)
+            return refreshed
+        except Exception as exc:
+            log.warning("[THAI SYNC] | auto-refresh failed | %s", exc)
+            return False
+        finally:
+            _SYNC_LOCK.release()
+
     def save_record(self, series_id: str, record: dict[str, Any]) -> dict[str, Any]:
-        snapshot = self.load_snapshot_raw()
-        records_map = dict(snapshot.get("records") or {})
-        records_map[series_id] = record
-        return self._persist_raw(records_map)
+        # Wait for any in-flight feed sync: it rewrites the whole store and would
+        # otherwise overwrite this manual edit when it persists.
+        with _SYNC_LOCK:
+            snapshot = self.load_snapshot_raw()
+            records_map = dict(snapshot.get("records") or {})
+            records_map[series_id] = record
+            return self._persist_raw(records_map)
 
     def import_csv(
+        self, series_id: str, csv_text: str, default_authority: str
+    ) -> dict[str, Any]:
+        with _SYNC_LOCK:
+            return self._import_csv_locked(series_id, csv_text, default_authority)
+
+    def _import_csv_locked(
         self, series_id: str, csv_text: str, default_authority: str
     ) -> dict[str, Any]:
         snapshot = self.load_snapshot_raw()
@@ -316,6 +500,7 @@ class ThaiHardDataStoreAdapter:
         return {
             "records": {**records_map, series_id: parsed.__dict__},
             "last_refreshed_at": snapshot.get("last_refreshed_at"),
+            "last_synced_at": snapshot.get("last_synced_at"),
         }
 
 
@@ -994,8 +1179,7 @@ class ThaiHardDataAdapter:
             observable.metadata["frequency"] = record.frequency
             try:
                 age = (datetime.strptime(today_str, "%Y-%m-%d") - datetime.strptime(observed_at, "%Y-%m-%d")).days
-                frequency = record.frequency.lower()
-                cutoff = 180 if "quarter" in frequency or "event" in frequency else 90 if "month" in frequency else 7
+                cutoff = freshness_cutoff_days(record.series_id, record.frequency)
                 reason = "Missing real observation date" if observed_at == "1970-01-01" else "Observation date is in the future" if age < 0 else f"Observation exceeds {cutoff}-day freshness window ({age} days)" if age > cutoff else ""
             except ValueError:
                 reason = "Invalid observation date"

@@ -515,6 +515,7 @@ class ThaiHardDataRecordDTO(BaseModel):
 class ThaiHardDataSnapshotDTO(BaseModel):
     as_of_date: str
     last_refreshed_at: Optional[str] = None
+    last_synced_at: Optional[str] = None
     records: list[ThaiHardDataRecordDTO] = Field(default_factory=list)
     verified_count: int = 0
     total_count: int = 0

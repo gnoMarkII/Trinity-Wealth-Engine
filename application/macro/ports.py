@@ -76,6 +76,10 @@ class ThaiHardDataPort(Protocol):
     def sync_keyless(self) -> Dict[str, Any]:
         ...
 
+    def sync_if_stale(self, max_age_hours: float = 24.0) -> bool:
+        """Sync only when the last feed sync is older than ``max_age_hours``; never raises."""
+        ...
+
     def save_record(self, series_id: str, record: Dict[str, Any]) -> Dict[str, Any]:
         ...
 

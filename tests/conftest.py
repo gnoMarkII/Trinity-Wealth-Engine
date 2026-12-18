@@ -31,6 +31,8 @@ os.environ["ENABLE_BACKGROUND_WORKERS"] = "false"
 # SSE completion; the Earnings Call outbox worker remains disabled above.
 os.environ["ENABLE_JOB_WORKERS"] = "true"
 os.environ["SCHEDULER_ENABLED"] = "false"
+# Refresh-on-use Thai hard data sync must never hit the network or real store in tests.
+os.environ["THAI_AUTO_SYNC_ENABLED"] = "false"
 
 # ทำให้ทุก test resolve absolute imports ได้ (agents/, tools/, core/, schemas/)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
