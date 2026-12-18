@@ -139,7 +139,8 @@ def render_briefing_book(
     if bundle.macro_snapshot and bundle.macro_snapshot.observations:
         lines.append("### Macro Snapshot")
         for obs in bundle.macro_snapshot.observations:
-            lines.append(f"- **{obs.category}**: {obs.value} {obs.unit} (Change: {obs.change_pct}%)")
+            change = f"{obs.change_pct}%" if obs.change_pct is not None else "N/A"
+            lines.append(f"- **{obs.category}**: {obs.value} {obs.unit} (Change: {change})")
 
     if bundle.financial_snapshots:
         lines.append("### Financial Snapshots")

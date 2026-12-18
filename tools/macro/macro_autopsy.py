@@ -411,6 +411,25 @@ def _fred_get_json(endpoint: str, *, api_key: str, params: Dict[str, Any]) -> Di
     return payload
 
 
+def _yoy_by_date(values: List[tuple[str, float]], index: int) -> Optional[float]:
+    """YoY % for values[index] against the observation dated exactly one year earlier.
+
+    Returns None when that year-ago observation is missing or zero; never substitutes
+    a neighbouring month.
+    """
+    if index >= len(values):
+        return None
+    obs_date, current = values[index]
+    try:
+        year_ago_date = f"{int(obs_date[:4]) - 1:04d}{obs_date[4:10]}"
+    except ValueError:
+        return None
+    base = dict(values).get(year_ago_date)
+    if not base:
+        return None
+    return ((current - base) / base) * 100.0
+
+
 def _fetch_single_fred_series(item: Dict[str, str], api_key: str) -> Optional[MacroObservation]:
     sid = item["series_id"]
     try:
@@ -448,18 +467,23 @@ def _fetch_single_fred_series(item: Dict[str, str], api_key: str) -> Optional[Ma
         # CPI/PCE are levels.  Their decision-useful comparison is inflation
         # versus the equivalent release a year ago, not a fictitious daily move.
         is_yoy_series = sid in {"CPIAUCSL", "PCEPI", "PCEPILFE"}
-        if is_yoy_series and len(values) >= 13:
-            year_ago = values[12][1]
-            prior_year_ago = values[13][1] if len(values) >= 14 else year_ago
-            latest_val = ((latest_val - year_ago) / year_ago) * 100.0 if year_ago else 0.0
-            prev_val = ((prev_val - prior_year_ago) / prior_year_ago) * 100.0 if prior_year_ago else latest_val
+        latest_yoy = _yoy_by_date(values, 0) if is_yoy_series else None
+        prev_yoy: Optional[float] = None
+        if latest_yoy is not None:
+            # Match the same month a year earlier by date: FRED drops unpublished
+            # months (e.g. CPI 2025-10), so counting list positions shifts the base.
+            prev_yoy = _yoy_by_date(values, 1)
+            latest_val = latest_yoy
+            prev_val = prev_yoy
             unit = "% YoY"
-            returns: Dict[str, Optional[float]] = {"release_change": round(latest_val - prev_val, 2)}
+            returns: Dict[str, Optional[float]] = {
+                "release_change": round(latest_yoy - prev_yoy, 2) if prev_yoy is not None else None
+            }
+            chg: Optional[float] = float(latest_yoy - prev_yoy) if prev_yoy is not None else None
         else:
             unit = item["unit"]
             returns = {"period_change": round(((latest_val - prev_val) / prev_val) * 100.0, 2) if prev_val else None}
-
-        chg = float(latest_val - prev_val) if is_yoy_series else float(((latest_val - prev_val) / prev_val) * 100.0) if prev_val else 0.0
+            chg = float(((latest_val - prev_val) / prev_val) * 100.0) if prev_val else 0.0
         is_stale, freshness_reason = _fred_freshness(
             observed_at=obs_date,
             provider_updated_at=provider_updated_at,
@@ -475,8 +499,8 @@ def _fetch_single_fred_series(item: Dict[str, str], api_key: str) -> Optional[Ma
             observed_at=obs_date,
             provider="FRED (Federal Reserve)",
             source_url=f"https://fred.stlouisfed.org/series/{sid}",
-            previous_value=round(prev_val, 2),
-            change_pct=round(chg, 2),
+            previous_value=round(prev_val, 2) if prev_val is not None else None,
+            change_pct=round(chg, 2) if chg is not None else None,
             returns=returns,
             is_stale=is_stale,
             confidence="high" if not is_stale else "medium",

@@ -286,3 +286,36 @@ def test_save_verifies_persisted_content_and_quality_hash(tmp_path, monkeypatch)
     saved_report = json.loads(sidecar.read_text(encoding="utf-8"))
     import hashlib
     assert saved_report["content_sha256"] == hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def test_renderer_shows_na_when_macro_change_is_unavailable():
+    """A FRED YoY without a year-ago base has change_pct=None; render N/A, not 'None%'."""
+    from schemas.briefing_book_schemas import MacroAutopsySnapshot
+    from schemas.market_data_schemas import MacroObservation
+
+    draft = InvestigativeBriefingBookDraft(
+        title="Macro Change Test",
+        executive_summary="Summary",
+        causality_scenarios=[
+            {"scenario_id": "S1", "name": "Base", "description": "Base", "probability_pct": 50, "trigger_conditions": [], "falsification_triggers": [], "evidence_ids": [], "threshold_basis": ""}
+        ],
+        asset_impacts=[
+            {"symbol_or_name": "AAPL", "impact_type": "direct_upside", "reasoning": "Good", "risk_factors": [], "invalidation_conditions": [], "evidence_ids": []}
+        ],
+        bull_case="Bull", bear_case="Bear", falsification_triggers=["F1"],
+        act1_script="A1", act2_script="A2", act3_script="A3",
+        visual_directives=[], notebooklm_prompts=[],
+    )
+    observations = [
+        MacroObservation(series_id="CPIAUCSL", category="inflation", label="CPI", value=3.73, unit="% YoY",
+                         observed_at="2026-11-01", provider="FRED (Federal Reserve)", change_pct=None),
+        MacroObservation(series_id="PCEPILFE", category="inflation", label="Core PCE", value=3.26, unit="% YoY",
+                         observed_at="2026-10-01", provider="FRED (Federal Reserve)", change_pct=0.12),
+    ]
+    bundle = BriefingEvidenceBundle(pitch_id="macro-na", macro_snapshot=MacroAutopsySnapshot(observations=observations))
+
+    content = render_briefing_book(draft, bundle).content
+
+    assert "3.73 % YoY (Change: N/A)" in content
+    assert "3.26 % YoY (Change: 0.12%)" in content
+    assert "None%" not in content
