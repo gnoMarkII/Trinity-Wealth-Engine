@@ -39,6 +39,8 @@ def _get_global_risk_sentiment(global_md: str = "", observables: list[Any] | Non
     vix = None
     if observables:
         for o in observables:
+            if not _is_eligible_observable(o):
+                continue  # a stale or unverified VIX must not drive sentiment
             id_str = getattr(o, "observable_id", "").lower()
             ind_str = getattr(o, "indicator", "").lower()
             if "vix" in id_str or "vix" in ind_str:
@@ -47,7 +49,8 @@ def _get_global_risk_sentiment(global_md: str = "", observables: list[Any] | Non
                     break
                 except (ValueError, TypeError):
                     pass
-    if vix is None and global_md:
+    if vix is None and global_md and not observables:
+        # Markdown is a legacy path only; with observables, an ineligible VIX stays missing.
         rows = _parse_markdown_with_context(global_md)
         for r in rows:
             idx = r.get("ดัชนี", "").replace("**", "").strip()
@@ -70,17 +73,21 @@ def _determine_economic_state(growth_score: Optional[float], inflation_score: Op
 
     Fail-closed policy: If either growth or inflation score is missing (None),
     the state is strictly UNKNOWN.
-    Growth > 0 => Expansion, Growth <= 0 => Contraction
-    Inflation Score >= 0 => Low inflation, Inflation Score < 0 => High inflation
+    Growth == 0 or Inflation Score == 0 => TRANSITION (mixed signals pick no quadrant)
+    Growth > 0 => Expansion, Growth < 0 => Contraction
+    Inflation Score > 0 => Low inflation, Inflation Score < 0 => High inflation
     """
     if growth_score is None or inflation_score is None:
         return EconomicState.UNKNOWN.value
 
-    if growth_score > 0 and inflation_score >= 0:
+    # Weighted blends can land a float hair off zero.
+    if abs(growth_score) < 1e-9 or abs(inflation_score) < 1e-9:
+        return EconomicState.TRANSITION.value
+    if growth_score > 0 and inflation_score > 0:
         return EconomicState.GOLDILOCKS.value
-    elif growth_score > 0 and inflation_score < 0:
+    elif growth_score > 0:
         return EconomicState.REFLATION.value
-    elif growth_score <= 0 and inflation_score < 0:
+    elif inflation_score < 0:
         return EconomicState.STAGFLATION.value
     else:
         return EconomicState.RECESSION.value
@@ -662,11 +669,10 @@ def _calculate_us_recession_risk(
     return max(0.0, min(1.0, (raw + 1.0) / 2.0))
 
 
-def _calculate_recession_probability(matrices: dict, geo_score: float) -> float:
-    """Legacy wrapper for backward compatibility: returns US recession risk or 0.5 default."""
+def _calculate_recession_probability(matrices: dict, geo_score: float) -> Optional[float]:
+    """Legacy wrapper: US recession risk, or None when US data is missing (fail closed)."""
     us = matrices.get("United States")
     if us and us.get("growth") is not None and us.get("monetary") is not None:
-        risk = _calculate_us_recession_risk(us["growth"], us["monetary"], geo_score)
-        return risk if risk is not None else 0.5
-    return 0.5
+        return _calculate_us_recession_risk(us["growth"], us["monetary"], geo_score)
+    return None
 

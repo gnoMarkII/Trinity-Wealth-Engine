@@ -53,7 +53,7 @@ def test_us_recession_risk_does_not_blend_other_countries():
         "Euro Area": {"growth": -0.8, "monetary": -0.8},
     }
     prob = _calculate_recession_probability(matrices, 1.0)
-    assert prob == 0.5  # Neutral default rather than blending non-US countries
+    assert prob is None  # Fail closed rather than blending non-US countries or inventing 0.5
 
 
 def test_real_rate_calculation_rejects_raw_index():
@@ -166,7 +166,9 @@ def test_relative_observables_policy_rate_differential():
     assert diff_obs.is_valid is True
     assert diff_obs.status == "verified"
     assert diff_obs.metadata.get("diff_bps") == 275.0
-    assert float(diff_obs.value) == 2.75
+    # Same unit as obs_diff_us_th_policy_rate_bis: every consumer reads this id as bps.
+    assert diff_obs.unit == "bps"
+    assert float(diff_obs.value) == 275.0
 
 
 def test_quant_score_backward_and_forward_compatibility():
@@ -476,6 +478,7 @@ def test_r04_allocator_prompt_contract_aligns_with_economic_state_and_scoring():
     assert _determine_economic_state(growth_score=-0.4, inflation_score=-0.5) == EconomicState.STAGFLATION.value
     assert _determine_economic_state(growth_score=-0.4, inflation_score=0.4) == EconomicState.RECESSION.value
     assert _determine_economic_state(growth_score=None, inflation_score=0.4) == EconomicState.UNKNOWN.value
+    assert _determine_economic_state(growth_score=0.0, inflation_score=-0.5) == EconomicState.TRANSITION.value
     assert "ห้ามสั่งตัดหรือละเว้นตัวชี้วัด `CPI`" in system_prompt or "ห้ามละเว้นข้อมูลจริง" in human_prompt
 
 

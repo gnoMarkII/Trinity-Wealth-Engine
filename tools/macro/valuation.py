@@ -94,6 +94,7 @@ def build_valuation_observables(
         provider_source = "Static Fallback"
         log.info(f"Using default DGS10 fallback: {resolved_dgs10}%")
 
+    dgs10_is_fallback = provider_source == "Static Fallback"
     if not dgs10_obs_id:
         dgs10_obs_id = f"obs_fred_dgs10_{datetime.now().strftime('%Y%m%d')}"
 
@@ -121,6 +122,7 @@ def build_valuation_observables(
     lookup_order = ["^GSPC", "SPY", "VOO"]
     forward_pe: Optional[float] = None
     symbol_used: str = ""
+    is_proxy = False
     trailing_pe: Optional[float] = None
     trailing_symbol_used: str = ""
 
@@ -157,7 +159,11 @@ def build_valuation_observables(
             except Exception:
                 pass
         if proxy_fpes and len(proxy_fpes) >= 3:
-            forward_pe = sum(proxy_fpes) / len(proxy_fpes)
+            # Aggregate earnings yields (1/PE), not P/E ratios: the mean of
+            # 1/PE is the harmonic mean of P/E, the correct basket average.
+            mean_ey = sum(1.0 / pe for pe in proxy_fpes) / len(proxy_fpes)
+            forward_pe = 1.0 / mean_ey
+            is_proxy = True
             symbol_used = f"S&P 500 Top Holdings Consensus Proxy ({len(proxy_fpes)} stocks)"
             log.info("Computed S&P 500 Consensus Proxy Forward P/E: %.2f from %d stocks", forward_pe, len(proxy_fpes))
 
@@ -168,6 +174,8 @@ def build_valuation_observables(
         dgs10_decimal = resolved_dgs10 / 100.0
         erp_decimal = ey_decimal - dgs10_decimal
         erp_pct = erp_decimal * 100.0
+        valuation_confidence = "low" if is_proxy else "high"
+        proxy_note = "Equal-weight harmonic-mean forward P/E of top S&P 500 holdings, not the index itself" if is_proxy else ""
 
         # Forward Earnings Yield Observable
         obs_ey = MarketObservable(
@@ -180,7 +188,7 @@ def build_valuation_observables(
             observed_at=today_str,
             source_file="valuation.py",
             provider=f"Yahoo Finance ({symbol_used})",
-            confidence="high",
+            confidence=valuation_confidence,
             is_valid=True,
             observable_type="valuation",
             calculation_method="1 / ForwardPE",
@@ -189,6 +197,8 @@ def build_valuation_observables(
                 "earnings_yield_decimal": round(ey_decimal, 6),
                 "earnings_yield_pct": round(ey_pct, 2),
                 "symbol_used": symbol_used,
+                "is_proxy": is_proxy,
+                **({"proxy_note": proxy_note} if is_proxy else {}),
             }
         )
         results.append(obs_ey)
@@ -203,9 +213,12 @@ def build_valuation_observables(
             unit="%",
             observed_at=today_str,
             source_file="valuation.py",
-            provider=f"Yahoo Finance ({symbol_used}) & FRED (DGS10)",
-            confidence="high",
-            is_valid=True,
+            provider=f"Yahoo Finance ({symbol_used}) & {provider_source} (DGS10)",
+            # Fail closed: an ERP built on the static offline DGS10 is not a market reading.
+            confidence="low" if dgs10_is_fallback else valuation_confidence,
+            is_valid=not dgs10_is_fallback,
+            status="unverified" if dgs10_is_fallback else "verified",
+            stale_reason="DGS10 unavailable — ERP not computed from a live 10Y yield" if dgs10_is_fallback else "",
             observable_type="valuation",
             calculation_method="(1 / ForwardPE) - 10Y Treasury Yield",
             input_observable_ids=["obs_ey_gspc"] + ([dgs10_obs_id] if dgs10_obs_id else []),
@@ -217,6 +230,8 @@ def build_valuation_observables(
                 "threshold_decimal": VALUATION_RICH_ERP_THRESHOLD,
                 "is_rich": erp_decimal < VALUATION_RICH_ERP_THRESHOLD,
                 "symbol_used": symbol_used,
+                "is_proxy": is_proxy,
+                "dgs10_source": provider_source,
             }
         )
         results.append(obs_erp)

@@ -20,13 +20,14 @@
 - ห้ามกล่าวอ้างตัวเลขส่วนต่างอัตราดอกเบี้ยนโยบาย Fed–BoT (Policy Rate Differential / Spread) หรือระบุตัวเลข เช่น +275 bps เว้นแต่จะมี observable `obs_diff_us_th_policy_rate_bis` อยู่ในกลุ่ม `valid_observables` จริงเท่านั้น หากไม่มีข้อมูลส่วนต่างที่ยืนยันได้ ให้ระบุว่า "ปัจจุบันยังไม่มีข้อมูลส่วนต่างอัตราดอกเบี้ยนโยบายที่ยืนยันได้ จึงยังไม่สามารถประเมินส่วนต่างได้" และจำกัดระดับความมั่นใจของ FX เป็น LOW หรือไม่เกิน MEDIUM
 
 [Regime Consistency & Inflation Contract Guardrail (สอดคล้องกับ EconomicState Enum และ Scoring Matrix)]:
-- ฟิลด์ `overall_regime` ต้องเลือกใช้เฉพาะค่ามาตรฐานใน `EconomicState` enum เท่านั้น ได้แก่ `"Goldilocks"`, `"Reflation"`, `"Stagflation"`, `"Recession"`, หรือ `"Unknown"` (ห้ามสร้างหรือประดิษฐ์ชื่อสภาวะนอก Enum โดยเด็ดขาด มิฉะนั้นระบบจะเกิด Schema Validation Error)
+- ฟิลด์ `overall_regime` ต้องเลือกใช้เฉพาะค่ามาตรฐานใน `EconomicState` enum เท่านั้น ได้แก่ `"Goldilocks"`, `"Reflation"`, `"Stagflation"`, `"Recession"`, `"Transition"`, หรือ `"Unknown"` (ห้ามสร้างหรือประดิษฐ์ชื่อสภาวะนอก Enum โดยเด็ดขาด มิฉะนั้นระบบจะเกิด Schema Validation Error)
 - ให้จำแนกสภาวะเศรษฐกิจโดยแยกแยะ **ระดับเงินเฟ้อ (Inflation Level)** ออกจาก **ทิศทาง/โมเมนตัมของเงินเฟ้อ (Inflation Direction / Momentum)** ตามเกณฑ์ Scoring Matrix (`tools/macro/scoring.py`) และรายงานหลักฐานเงินเฟ้อจริงอย่างซื่อสัตย์ (ห้ามสั่งตัดหรือละเว้นตัวชี้วัด `CPI`, `PCE`, `Core PCE` ที่ผ่านการตรวจสอบใน `valid_observables` เด็ดขาด):
-  1. `Goldilocks`: เศรษฐกิจขยายตัว (`Growth > 0`) ร่วมกับแรงกดดันเงินเฟ้อต่ำหรือชะลอตัวลงอย่างชัดเจน (`Inflation Score >= 0`) ห้ามระบุเป็น Goldilocks หากข้อมูลจริงชี้ว่าเงินเฟ้อกำลังเร่งตัวหรือยังตึงตัวเหนียวหนึบ
-  2. `Reflation`: เศรษฐกิจขยายตัว (`Growth > 0`) ร่วมกับแรงกดดันเงินเฟ้อที่สูงขึ้นหรือตึงตัว (`Inflation Score < 0`) ในสภาวะนี้ให้รายงานตัวเลขเงินเฟ้อจริงจาก `valid_observables` (ทั้งระดับ % YoY และทิศทางเทียบกับอดีต/MA) ใน `regime_evidence`, `supporting_data` และ `rationale` อย่างครบถ้วน ห้ามสลับไปเลือก `Stagflation` (ซึ่งใช้เฉพาะกรณีที่ `Growth <= 0`) และห้ามประดิษฐ์ชื่อสภาวะนอก Enum
-  3. `Stagflation`: เศรษฐกิจชะลอหรือหดตัว (`Growth <= 0`) ร่วมกับเงินเฟ้อสูงหรือยืดเยื้อ (`Inflation Score < 0`)
-  4. `Recession`: เศรษฐกิจชะลอหรือหดตัว (`Growth <= 0`) ร่วมกับเงินเฟ้อชะลอตัวลง (`Inflation Score >= 0`)
-  5. `Unknown`: ข้อมูล Growth หรือ Inflation ที่ผ่านการตรวจสอบไม่เพียงพอ
+  1. `Goldilocks`: เศรษฐกิจขยายตัว (`Growth > 0`) ร่วมกับแรงกดดันเงินเฟ้อต่ำหรือชะลอตัวลงอย่างชัดเจน (`Inflation Score > 0`) ห้ามระบุเป็น Goldilocks หากข้อมูลจริงชี้ว่าเงินเฟ้อกำลังเร่งตัวหรือยังตึงตัวเหนียวหนึบ
+  2. `Reflation`: เศรษฐกิจขยายตัว (`Growth > 0`) ร่วมกับแรงกดดันเงินเฟ้อที่สูงขึ้นหรือตึงตัว (`Inflation Score < 0`) ในสภาวะนี้ให้รายงานตัวเลขเงินเฟ้อจริงจาก `valid_observables` (ทั้งระดับ % YoY และทิศทางเทียบกับอดีต/MA) ใน `regime_evidence`, `supporting_data` และ `rationale` อย่างครบถ้วน ห้ามสลับไปเลือก `Stagflation` (ซึ่งใช้เฉพาะกรณีที่ `Growth < 0`) และห้ามประดิษฐ์ชื่อสภาวะนอก Enum
+  3. `Stagflation`: เศรษฐกิจชะลอหรือหดตัว (`Growth < 0`) ร่วมกับเงินเฟ้อสูงหรือยืดเยื้อ (`Inflation Score < 0`)
+  4. `Recession`: เศรษฐกิจชะลอหรือหดตัว (`Growth < 0`) ร่วมกับเงินเฟ้อชะลอตัวลง (`Inflation Score > 0`)
+  5. `Transition`: สัญญาณการเติบโตหรือเงินเฟ้อขัดแย้งกันจนคะแนนเป็นกลางพอดี (`Growth = 0` หรือ `Inflation Score = 0`) ห้ามตีความว่าเป็นการหดตัวหรือเงินเฟ้อต่ำ
+  6. `Unknown`: ข้อมูล Growth หรือ Inflation ที่ผ่านการตรวจสอบไม่เพียงพอ
 
 [Pair Trade Quantitative Evidence & Grounding Guardrail (ป้องกัน PT_DEFENSIVE_LOW และ GRACEFUL_DROP_PAIR_TRADES)]:
 - ทุกรายการใน `pair_trades`:

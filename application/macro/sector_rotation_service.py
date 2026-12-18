@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from application.macro.sector_rotation_ports import SectorEvidencePort, SectorHistoryPort, SectorRunBindingPort, SectorSnapshotStorePort
-from application.macro.sector_rotation_domain import (
+from tools.macro.sector_rotation.domain.calculations import (
     CALENDAR_VERSION,
     FORMULA_VERSION,
     FORMULA_CONFIG,

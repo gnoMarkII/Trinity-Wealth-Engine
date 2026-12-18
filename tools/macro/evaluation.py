@@ -386,11 +386,12 @@ def _add_relative_observables(observables: list[MarketObservable], today_str: st
         if fed_val is not None and thai_val is not None:
             diff_pct = fed_val - thai_val
             diff_bps = diff_pct * 100.0
+            # Emit bps like obs_diff_us_th_policy_rate_bis: every consumer reads this id as bps.
             append_relative(
                 "obs_diff_us_th_policy_rate",
                 "US-Thailand Policy Rate Differential",
-                diff_pct,
-                "% pts",
+                diff_bps,
+                "bps",
                 [fed, thai_policy],
                 metadata={"diff_pct": round(diff_pct, 4), "diff_bps": round(diff_bps, 2)},
             )
@@ -566,7 +567,8 @@ def evaluate_macro_matrix() -> str:
             us_growth = us_metrics.get("growth")
             us_monetary = us_metrics.get("monetary")
             us_recession_risk = _calculate_us_recession_risk(us_growth, us_monetary, geo_score)
-            recession_prob = us_recession_risk if us_recession_risk is not None else 0.5
+            # Fail closed: no US growth/monetary data means no risk score, never a neutral 0.5.
+            recession_prob = us_recession_risk
 
             regions_dict = {}
             for region, m in matrices.items():

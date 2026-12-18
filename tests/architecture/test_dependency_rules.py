@@ -170,6 +170,7 @@ def test_domain_layer_isolation():
         "curl_cffi",
         "sentence_transformers",
         "api",
+        "application",
         "tools.portfolio.adapters",
         "tools.market.financials.adapters",
         "tools.market.ohlcv.adapters",

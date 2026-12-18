@@ -86,6 +86,7 @@ class EconomicState(str, Enum):
     REFLATION = "Reflation"
     STAGFLATION = "Stagflation"
     RECESSION = "Recession"
+    TRANSITION = "Transition"
     UNKNOWN = "Unknown"
 
 class TrendDirection(str, Enum):
