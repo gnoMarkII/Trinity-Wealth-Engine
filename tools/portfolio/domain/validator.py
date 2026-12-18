@@ -1,7 +1,7 @@
 import re
 from typing import Literal, Optional
-from .constants import _CASH_SYMBOLS, CASH_THB_SYMBOL, CASH_USD_SYMBOL, _FLOAT_EPS
-from .models import PortfolioState, Holding
+from .constants import _CASH_SYMBOLS, CASH_THB_SYMBOL, CASH_USD_SYMBOL, _DEC_EPS, _FLOAT_EPS
+from .models import PortfolioState, Holding, to_decimal
 from .errors import InvalidTradeError, InsufficientCashError, HoldingNotFoundError
 
 _PORTFOLIO_ID_RE = re.compile(r"^[a-z0-9_\-]+$")
@@ -47,9 +47,10 @@ def validate_cash_availability(
     """ตรวจว่ามีเงินสดในสกุลเงินนั้นเพียงพอหรือไม่."""
     cash_sym = CASH_THB_SYMBOL if currency == "THB" else CASH_USD_SYMBOL
     cash_holding = next((h for h in state.holdings if h.symbol == cash_sym), None)
-    current_cash = cash_holding.units if cash_holding else 0.0
+    current_cash = to_decimal(cash_holding.units if cash_holding else 0)
+    amount_needed = to_decimal(amount_needed)
 
-    if current_cash < amount_needed - _FLOAT_EPS:
+    if current_cash < amount_needed - _DEC_EPS:
         raise InsufficientCashError(
             f"เงินสด {currency} ไม่พอสำหรับการทำรายการ: ต้องการ {amount_needed:,.2f} {currency} "
             f"แต่มีอยู่ {current_cash:,.2f} {currency} (ขาด {amount_needed - current_cash:,.2f} {currency})"
@@ -60,7 +61,7 @@ def validate_holding_for_sell(holding: Optional[Holding], sell_units: float) -> 
     """ตรวจว่ามีสินทรัพย์ที่จะขายเพียงพอหรือไม่."""
     if holding is None or holding.status == "archived" or holding.units <= _FLOAT_EPS:
         raise HoldingNotFoundError("ไม่พบสินทรัพย์นี้ในพอร์ต หรือจำนวนหน่วยเป็น 0")
-    if sell_units > holding.units + _FLOAT_EPS:
+    if to_decimal(sell_units) > holding.units + _DEC_EPS:
         raise InvalidTradeError(
             f"จำนวนหน่วยที่จะขาย ({sell_units:,.4f}) มากกว่าที่ถืออยู่ ({holding.units:,.4f})"
         )

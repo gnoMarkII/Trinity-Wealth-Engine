@@ -8,11 +8,28 @@ import uuid
 from typing import Dict, List, Optional, Literal, Tuple
 
 from tools.portfolio.domain.constants import _FLOAT_EPS, _MONEY_DP, CASH_THB_SYMBOL, CASH_USD_SYMBOL, _CASH_SYMBOLS
-from tools.portfolio.domain.models import PortfolioState, Holding, DividendRound, _now_iso
+from tools.portfolio.domain.models import PortfolioState, Holding, DividendRound, IncomeRecord, _now_iso
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.events import SystemJournalEvent
 from tools.portfolio.domain.mutation import PortfolioMutation
-from tools.portfolio.domain.calculations import recalc_all
+from tools.portfolio.domain.calculations import (
+    active_trade_rows,
+    add_passive_income,
+    apply_cash_delta,
+    calc_holding_currency,
+    is_listed_security,
+    is_recorded_dividend,
+    MARKET_CURRENCY,
+    match_recorded_dividends,
+    recalc_all,
+    remove_passive_income,
+    resolve_dividend_withholding_rate,
+    resolve_listing_market,
+    resum_holding_dividends,
+    resum_portfolio_dividends,
+    seed_fx_if_missing,
+)
+from tools.portfolio.domain.errors import IncomeRecordNotFoundError, InsufficientCashError
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.price_port import MarketPricePort
@@ -196,16 +213,18 @@ class PortfolioCashFlowService:
                     if prior.get("request_digest") != request_digest:
                         raise ValueError("idempotency_key was reused for a different cash-flow request")
                     return "[CASH FLOW] Duplicate request already committed.", state
+            if currency == "USD" and fx_rate_decimal is not None:
+                seed_fx_if_missing(state, fx_rate_decimal)
             cash = _require_cash(state, currency)
 
             if action == "withdraw":
-                if cash.units < amount_float - _FLOAT_EPS:
+                if apply_cash_delta(cash.units, 0) < amount_decimal:
                     raise ValueError(
                         f"Insufficient cash in CASH_{currency} (requested: {amount_float:,.2f}, available: {cash.units:,.2f})"
                     )
-                cash.units -= amount_float
+                cash.units = apply_cash_delta(cash.units, -amount_decimal)
             else:
-                cash.units += amount_float
+                cash.units = apply_cash_delta(cash.units, amount_decimal)
 
             res_str = (
                 f"[{action.upper()}] {currency} | "
@@ -316,6 +335,9 @@ class PortfolioCashFlowService:
         clean_src = source_symbol.strip().upper() if source_symbol else None
         if clean_src and clean_src in _CASH_SYMBOLS:
             raise ValueError(f"source_symbol ห้ามเป็น cash sentinel ({source_symbol})")
+        if income_type == "Dividend" and not clean_src:
+            # A dividend is stored as a payout round on its holding so a later sync keeps it.
+            raise ValueError("เงินปันผลต้องระบุหุ้นที่จ่าย (source_symbol)")
 
         pid = validate_portfolio_id(portfolio_id)
         with self.repo.unit_of_work(pid) as uow:
@@ -327,21 +349,31 @@ class PortfolioCashFlowService:
 
             amount_d = Decimal(str(amount_thb))
             cash = _require_cash(state, "THB")
-            cash.units = float((Decimal(str(cash.units)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            cash.units = (Decimal(str(cash.units)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-            state.summary.passive_income_ytd = float(
-                (Decimal(str(state.summary.passive_income_ytd)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            )
+            today = _now_iso()
+            income_date = (date or today)[:10]
+            add_passive_income(state.summary, amount_d, income_date, today)
+            income_id = f"inc_{uuid.uuid4().hex[:12]}"
+            state.income_records = [
+                *(state.income_records or []),
+                IncomeRecord(
+                    income_id=income_id,
+                    income_type=income_type,
+                    amount_thb=amount_d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+                    date=income_date,
+                    source_symbol=clean_src,
+                    notes=(notes or "").strip(),
+                    recorded_at=today,
+                ),
+            ]
             if income_type == "Dividend":
-                state.summary.total_accumulated_dividend = float(
-                    (Decimal(str(state.summary.total_accumulated_dividend)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                h = _find_holding(state, clean_src)
+                # Net cash actually received; sync keeps it and drops the round it settles.
+                self._replace_recorded_round(
+                    h, income_id, self._recorded_dividend_round(state, h, income_id, amount_d, income_date)
                 )
-                if clean_src:
-                    h = _find_holding(state, clean_src)
-                    if h:
-                        h.accumulated_dividend_thb = float(
-                            (Decimal(str(h.accumulated_dividend_thb or 0)) + amount_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-                        )
+                resum_portfolio_dividends(state)
 
             tag_map = {"Dividend": "DIV", "Interest": "INT", "Rental": "RENT", "Other": "INCOME"}
             tag = tag_map.get(income_type, "INCOME")
@@ -367,7 +399,7 @@ class PortfolioCashFlowService:
                             event_type="income_recorded",
                             message=content,
                             date_str=date,
-                            metadata={"income_type": income_type, "source_symbol": clean_src},
+                            metadata={"income_type": income_type, "source_symbol": clean_src, "income_id": income_id},
                         )
                     ],
                 ),
@@ -377,9 +409,230 @@ class PortfolioCashFlowService:
 
             return res_str, state
 
+    def edit_income(
+        self,
+        income_id: str,
+        amount_thb: Optional[float] = None,
+        date: Optional[str] = None,
+        notes: Optional[str] = None,
+        portfolio_id: str = "default",
+    ) -> PortfolioState:
+        """Correct a recorded income in place (same income_id): amount, date and/or notes.
+
+        Equivalent to reversing the old entry and recording the new one in one transaction:
+        cash moves by the difference, this year's total and the dividend round are rebuilt.
+        Type and paying symbol cannot change — delete and record again for that.
+        """
+        if amount_thb is None and date is None and notes is None:
+            raise ValueError("ต้องระบุอย่างน้อยหนึ่งค่าที่จะแก้ (amount_thb, date, notes)")
+        if amount_thb is not None and amount_thb <= 0:
+            raise ValueError("amount_thb ต้องมากกว่า 0")
+        clean_id = (income_id or "").strip()
+        pid = validate_portfolio_id(portfolio_id)
+        with self.repo.unit_of_work(pid) as uow:
+            state = uow.load_state()
+            record = next((r for r in (state.income_records or []) if r.income_id == clean_id), None)
+            if record is None:
+                raise IncomeRecordNotFoundError(f"ไม่พบรายการรายได้ '{income_id}'")
+
+            old_amount = Decimal(str(record.amount_thb))
+            new_amount = (Decimal(str(amount_thb)) if amount_thb is not None else old_amount).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            new_date = date[:10] if date else record.date
+            new_notes = notes.strip() if notes is not None else record.notes
+            today = _now_iso()
+
+            changes = []
+            if new_amount != old_amount:
+                changes.append(f"amount {old_amount:,.2f} → {new_amount:,.2f}")
+            if new_date != record.date:
+                changes.append(f"date {record.date} → {new_date}")
+            if new_notes != record.notes:
+                changes.append("notes")
+            if not changes:
+                raise ValueError("ไม่มีการเปลี่ยนแปลง")
+
+            cash = _require_cash(state, "THB")
+            delta = new_amount - old_amount
+            if delta < 0 and apply_cash_delta(cash.units, 0) < -delta:
+                raise InsufficientCashError(
+                    f"เงินสด THB ไม่พอสำหรับลดยอดรายได้นี้ (ต้องหักคืน {-delta:,.2f}, มี {Decimal(str(cash.units)):,.2f})"
+                    " — ฝากเงินหรือปรับยอดเงินสดก่อน"
+                )
+            cash_before = Decimal(str(cash.units))
+            # Nothing is persisted unless commit_mutation runs, so a bad date aborts cleanly.
+            remove_passive_income(state.summary, old_amount, record.date, today)
+            add_passive_income(state.summary, new_amount, new_date, today)
+            cash.units = apply_cash_delta(cash.units, delta)
+
+
+            updated = record.model_copy(update={"amount_thb": new_amount, "date": new_date, "notes": new_notes})
+            state.income_records = [updated if r.income_id == clean_id else r for r in state.income_records]
+
+            if record.income_type == "Dividend" and record.source_symbol:
+                h = _find_holding(state, record.source_symbol)
+                if h is not None:
+                    self._replace_recorded_round(
+                        h, clean_id, self._recorded_dividend_round(state, h, clean_id, new_amount, new_date)
+                    )
+                resum_portfolio_dividends(state)
+
+            src_note = f" ({record.source_symbol})" if record.source_symbol else ""
+            message = (
+                f"**[INCOME EDITED - {record.income_type}{src_note}]** {' | '.join(changes)}"
+                f" | cash {cash_before:,.2f} -> {Decimal(str(cash.units)):,.2f}"
+            )
+            recalc_all(state)
+            commit_mutation(
+                uow,
+                state,
+                PortfolioMutation(
+                    ledger_change=LedgerChange(kind="unchanged"),
+                    system_journal_events=[
+                        SystemJournalEvent.from_entry(
+                            event_type="income_edited",
+                            message=message,
+                            date_str=None,
+                            metadata={"income_id": clean_id, "income_type": record.income_type,
+                                      "source_symbol": record.source_symbol},
+                        )
+                    ],
+                ),
+                journal_provider=self.journal_provider,
+                portfolio_id=pid,
+            )
+            return state
+
+    def delete_income(self, income_id: str, portfolio_id: str = "default") -> PortfolioState:
+        """Reverse one recorded income: take its cash back, its YTD share and its dividend round.
+
+        Raises IncomeRecordNotFoundError when the id is unknown and InsufficientCashError when THB cash can no longer
+        cover the reversal (the money was spent), so cash never goes negative.
+        """
+        clean_id = (income_id or "").strip()
+        pid = validate_portfolio_id(portfolio_id)
+        with self.repo.unit_of_work(pid) as uow:
+            state = uow.load_state()
+            record = next((r for r in (state.income_records or []) if r.income_id == clean_id), None)
+            if record is None:
+                raise IncomeRecordNotFoundError(f"ไม่พบรายการรายได้ '{income_id}'")
+
+            amount_d = Decimal(str(record.amount_thb))
+            cash = _require_cash(state, "THB")
+            if apply_cash_delta(cash.units, 0) < amount_d:
+                raise InsufficientCashError(
+                    f"เงินสด THB ไม่พอสำหรับหักคืนรายได้นี้ (ต้องการ {amount_d:,.2f}, มี {Decimal(str(cash.units)):,.2f})"
+                    " — ฝากเงินหรือปรับยอดเงินสดก่อน"
+                )
+            cash_before = Decimal(str(cash.units))
+            cash.units = apply_cash_delta(cash.units, -amount_d)
+
+            today = _now_iso()
+            remove_passive_income(state.summary, amount_d, record.date, today)
+            state.income_records = [r for r in state.income_records if r.income_id != clean_id]
+
+            if record.income_type == "Dividend" and record.source_symbol:
+                h = _find_holding(state, record.source_symbol)
+                if h is not None:
+                    self._replace_recorded_round(h, clean_id, None)
+                resum_portfolio_dividends(state)
+
+            src_note = f" ({record.source_symbol})" if record.source_symbol else ""
+            message = (
+                f"**[INCOME DELETED - {record.income_type}{src_note}]** -{amount_d:,.2f} THB"
+                f" | date {record.date} | cash {cash_before:,.2f} -> {Decimal(str(cash.units)):,.2f}"
+            )
+            recalc_all(state)
+            commit_mutation(
+                uow,
+                state,
+                PortfolioMutation(
+                    ledger_change=LedgerChange(kind="unchanged"),
+                    system_journal_events=[
+                        SystemJournalEvent.from_entry(
+                            event_type="income_deleted",
+                            message=message,
+                            date_str=None,
+                            metadata={
+                                "income_id": clean_id,
+                                "income_type": record.income_type,
+                                "source_symbol": record.source_symbol,
+                            },
+                        )
+                    ],
+                ),
+                journal_provider=self.journal_provider,
+                portfolio_id=pid,
+            )
+            return state
+
     # ------------------------------------------------------------------
     # FX & Dividends
     # ------------------------------------------------------------------
+
+    def _dated_usd_fx(self, date_iso: str, fallback_fx) -> Tuple[Optional[Decimal], str]:
+        """USDTHB for a dividend date: dated market rate, else the portfolio rate (flagged).
+
+        Returns (None, "unavailable") when neither exists, so callers fail closed.
+        """
+        try:
+            fx_raw, fx_source = self.price_provider.fetch_fx_rate(date_str=date_iso, fallback_rate=None)
+            if fx_source in ("historical", "live") and fx_raw and fx_raw > 0:
+                return Decimal(str(fx_raw)), fx_source
+        except Exception:
+            pass
+        if fallback_fx is not None and Decimal(str(fallback_fx)) > 0:
+            return Decimal(str(fallback_fx)), "portfolio_current"
+        return None, "unavailable"
+
+    def _recorded_dividend_round(
+        self, state: PortfolioState, h: Holding, income_id: str, amount_d: Decimal, income_date: str
+    ) -> DividendRound:
+        """Build the round for a recorded dividend: THB actually received, plus its USD
+        equivalent at the payment date's FX for USD holdings (fail-closed without FX)."""
+        units_d = Decimal(str(h.units or 0))
+        amount_q = amount_d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        currency, fx_d, fx_source, native_d = "THB", Decimal("1"), "native", amount_q
+        if calc_holding_currency(h) == "USD":
+            portfolio_fx = state.fx_rates.get("USDTHB")
+            fx_d, fx_source = self._dated_usd_fx(income_date, portfolio_fx if portfolio_fx and portfolio_fx > 0 else None)
+            if fx_d is None:
+                raise ValueError(
+                    f"ไม่มีอัตรา USDTHB ของวันที่ {income_date} และพอร์ตไม่มี fx_rates.USDTHB ที่ valid"
+                    f" — บันทึกปันผล {h.symbol} (หุ้น USD) ไม่ได้จนกว่าจะอัปเดต FX"
+                )
+            currency = "USD"
+            native_d = (amount_q / fx_d).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        return DividendRound(
+            symbol=h.symbol,
+            ex_date=income_date,
+            pay_date=income_date,
+            dps=float((native_d / units_d).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)) if units_d > 0 else 0.0,
+            currency=currency,
+            units_held=float(units_d),
+            status="received",
+            gross_native=float(native_d),
+            net_native=float(native_d),
+            gross_thb=float(amount_q),
+            tax_rate=0.0,
+            net_thb=float(amount_q),
+            fx_rate=float(fx_d),
+            fx_source=fx_source,
+            origin="recorded",
+            income_id=income_id,
+        )
+
+    @staticmethod
+    def _replace_recorded_round(h: Holding, income_id: str, new_round: Optional[DividendRound]) -> None:
+        """Swap (or drop, when new_round is None) the round linked to income_id, then re-sum."""
+        rounds = [r for r in (h.dividend_rounds or []) if r.income_id != income_id]
+        if new_round is not None:
+            rounds.append(new_round)
+        h.dividend_rounds = sorted(rounds, key=lambda r: r.ex_date, reverse=True)
+        # A manual total is the user's own figure; leave it alone.
+        if h.dividend_source != "manual":
+            resum_holding_dividends(h)
 
     def fetch_fx_rate(
         self, date_str: Optional[str] = None, fallback_rate: Optional[float] = None
@@ -397,15 +650,18 @@ class PortfolioCashFlowService:
         pid = validate_portfolio_id(portfolio_id)
         with self.repo.unit_of_work(pid) as uow:
             state = uow.load_state()
-            targets = [
+            # Only exchange-listed securities have a market dividend feed; funds, gold,
+            # cash and PVD are never looked up by ticker.
+            candidates = [
                 holding
                 for holding in state.holdings
-                if holding.asset_type != "Cash"
-                and holding.asset_type != "PVD"
-                and not holding.symbol.upper().startswith("PVD_")
+                if is_listed_security(holding)
                 and holding.status == "active"
                 and holding.dividend_source != "manual"
             ]
+            markets = {h.symbol: resolve_listing_market(h) for h in candidates}
+            targets = [h for h in candidates if markets[h.symbol] is not None]
+            skipped_no_market = [h.symbol for h in candidates if markets[h.symbol] is None]
             skipped_manual = [
                 holding.symbol
                 for holding in state.holdings
@@ -420,21 +676,31 @@ class PortfolioCashFlowService:
                     "total_dividend_thb": 0.0,
                     "total_upcoming_thb": 0.0,
                     "skipped_manual": skipped_manual,
+                    "skipped_no_market": skipped_no_market,
+                    "fx_estimated_rounds": [],
+                    "replaced_by_recorded": [],
                     "details": {},
                 }
 
-            histories = self.dividend_provider.fetch_dividend_history([h.symbol for h in targets])
+            histories = self.dividend_provider.fetch_dividend_history(
+                [h.symbol for h in targets], markets={h.symbol: markets[h.symbol] for h in targets}
+            )
             trade_rows = uow.read_trade_log_locked()
-            fallback_fx = state.fx_rates.get("USDTHB", 36.5)
+            portfolio_fx = state.fx_rates.get("USDTHB")
+            fallback_fx = portfolio_fx if portfolio_fx and portfolio_fx > 0 else None
             details: Dict[str, List[Dict]] = {}
             total_rounds = total_received_rounds = total_upcoming_rounds = 0
             total_received_thb_d = Decimal("0")
             total_upcoming_thb_d = Decimal("0")
+            # USD rounds valued at the portfolio's current rate (no dated market FX found).
+            fx_estimated_rounds: List[str] = []
+            # "SYMBOL ex-date" of synced rounds settled by a payout the user recorded.
+            replaced_by_recorded: List[str] = []
             _Q2 = Decimal("0.01")
             _Q4 = Decimal("0.0001")
 
             for holding in targets:
-                currency = "USD" if holding.avg_cost_usd is not None else "THB"
+                currency = MARKET_CURRENCY[markets[holding.symbol]]
                 rounds: List[Dict] = []
                 for record in histories.get(holding.symbol, []) or []:
                     ex_date = self._dividend_date(record.get("ex_date") or record.get("date"))
@@ -454,16 +720,18 @@ class PortfolioCashFlowService:
                     pay_date = self._dividend_date(record.get("pay_date")) or (ex_date + timedelta(days=21))
                     status = "received" if pay_date <= date_type.today() and ex_date <= date_type.today() else "upcoming"
                     record_currency = str(record.get("currency") or currency).upper()
-                    tax_rate_d = Decimal("0.10") if record_currency == "THB" else Decimal("0.15") if record_currency == "USD" else Decimal("0")
+                    tax_rate_d = resolve_dividend_withholding_rate(holding.dividend_withholding_rate, record_currency)
                     fx_rate_d = Decimal("1")
+                    fx_source = "native"
                     if record_currency == "USD":
-                        try:
-                            fx_raw, _ = self.price_provider.fetch_fx_rate(
-                                date_str=ex_date.isoformat(), fallback_rate=fallback_fx
+                        fx_rate_d, fx_source = self._dated_usd_fx(ex_date.isoformat(), fallback_fx)
+                        if fx_rate_d is None:
+                            raise ValueError(
+                                f"ไม่มีอัตรา USDTHB สำหรับปันผล {holding.symbol} ex-date {ex_date.isoformat()} "
+                                "และพอร์ตไม่มี fx_rates.USDTHB ที่ valid — กรุณาอัปเดต FX ก่อน sync"
                             )
-                            fx_rate_d = Decimal(str(fx_raw))
-                        except Exception:
-                            fx_rate_d = Decimal(str(fallback_fx))
+                        if fx_source == "portfolio_current":
+                            fx_estimated_rounds.append(f"{holding.symbol} {ex_date.isoformat()}")
                     gross_native_d = (units_d * dps_d).quantize(_Q4, rounding=ROUND_HALF_UP)
                     net_native_d = (gross_native_d * (Decimal("1") - tax_rate_d)).quantize(_Q4, rounding=ROUND_HALF_UP)
                     gross_thb_d = (gross_native_d * fx_rate_d).quantize(_Q2, rounding=ROUND_HALF_UP)
@@ -482,35 +750,40 @@ class PortfolioCashFlowService:
                         "tax_rate": float(tax_rate_d),
                         "net_thb": float(net_thb_d),
                         "fx_rate": float(fx_rate_d.quantize(_Q4, rounding=ROUND_HALF_UP)),
+                        "fx_source": fx_source,
                     }
                     rounds.append(round_data)
 
+                # Payouts the user recorded (cash actually received) survive the sync and
+                # replace the synced round they settle, so nothing is counted twice.
+                recorded = [r for r in (holding.dividend_rounds or []) if is_recorded_dividend(r)]
+                replaced = match_recorded_dividends(rounds, recorded)
+                for idx in sorted(replaced):
+                    replaced_by_recorded.append(f"{holding.symbol} {rounds[idx]['ex_date']}")
+                rounds = [item for idx, item in enumerate(rounds) if idx not in replaced]
+                for item in rounds:
+                    item["origin"] = "synced"
                 rounds.sort(key=lambda item: item["ex_date"], reverse=True)
-                received = [item for item in rounds if item["status"] == "received"]
-                upcoming = [item for item in rounds if item["status"] == "upcoming"]
-                rec_thb_sum = sum((Decimal(str(item["net_thb"])) for item in received), Decimal("0")).quantize(_Q2, rounding=ROUND_HALF_UP)
-                rec_nat_sum = sum((Decimal(str(item["net_native"])) for item in received), Decimal("0")).quantize(_Q4, rounding=ROUND_HALF_UP)
-                upc_thb_sum = sum((Decimal(str(item["net_thb"])) for item in upcoming), Decimal("0")).quantize(_Q2, rounding=ROUND_HALF_UP)
-                upc_nat_sum = sum((Decimal(str(item["net_native"])) for item in upcoming), Decimal("0")).quantize(_Q4, rounding=ROUND_HALF_UP)
-                holding.accumulated_dividend_thb = float(rec_thb_sum)
-                holding.accumulated_dividend_native = float(rec_nat_sum)
-                holding.upcoming_dividend_thb = float(upc_thb_sum)
-                holding.upcoming_dividend_native = float(upc_nat_sum)
-                holding.dividend_rounds = [DividendRound(**item) for item in rounds]
+                holding.dividend_rounds = sorted(
+                    [*recorded, *(DividendRound(**item) for item in rounds)],
+                    key=lambda r: r.ex_date,
+                    reverse=True,
+                )
+                resum_holding_dividends(holding)
                 holding.dividend_source = "synced"
+                received = [r for r in holding.dividend_rounds if r.status == "received"]
+                upcoming = [r for r in holding.dividend_rounds if r.status == "upcoming"]
                 if rounds:
                     details[holding.symbol] = rounds
-                total_rounds += len(rounds)
+                total_rounds += len(holding.dividend_rounds)
                 total_received_rounds += len(received)
                 total_upcoming_rounds += len(upcoming)
-                total_received_thb_d += rec_thb_sum
-                total_upcoming_thb_d += upc_thb_sum
+                total_received_thb_d += Decimal(str(holding.accumulated_dividend_thb or 0))
+                total_upcoming_thb_d += Decimal(str(holding.upcoming_dividend_thb or 0))
 
             total_received_thb = float(total_received_thb_d.quantize(_Q2, rounding=ROUND_HALF_UP))
             total_upcoming_thb = float(total_upcoming_thb_d.quantize(_Q2, rounding=ROUND_HALF_UP))
-            state.summary.total_accumulated_dividend = float(
-                sum((Decimal(str(holding.accumulated_dividend_thb or 0)) for holding in state.holdings), Decimal("0")).quantize(_Q2, rounding=ROUND_HALF_UP)
-            )
+            resum_portfolio_dividends(state)
             recalc_all(state)
             uow.commit(state, LedgerChange(kind="unchanged"))
 
@@ -522,6 +795,9 @@ class PortfolioCashFlowService:
             "total_dividend_thb": round(total_received_thb, _MONEY_DP),
             "total_upcoming_thb": round(total_upcoming_thb, _MONEY_DP),
             "skipped_manual": skipped_manual,
+            "skipped_no_market": skipped_no_market,
+            "fx_estimated_rounds": fx_estimated_rounds,
+            "replaced_by_recorded": replaced_by_recorded,
             "details": details,
         }
 
@@ -540,10 +816,11 @@ class PortfolioCashFlowService:
 
     @classmethod
     def _units_held_before(cls, rows: List[Dict], symbol: str, before: date_type) -> float:
-        units = 0.0
+        """Units held at the start of ``before`` (ex-date), ignoring voided rows and reversals."""
+        units = Decimal("0")
         clean_symbol = symbol.strip().upper()
         timeline = []
-        for row in rows:
+        for row in active_trade_rows(rows):
             row_symbol = str(row.get("Symbol", row.get("symbol", ""))).strip().upper()
             if row_symbol != clean_symbol:
                 continue
@@ -551,8 +828,10 @@ class PortfolioCashFlowService:
             if trade_date is None or trade_date >= before:
                 continue
             try:
-                quantity = float(row.get("Units", row.get("units", 0.0)) or 0.0)
-            except (TypeError, ValueError):
+                quantity = Decimal(str(row.get("Units", row.get("units", 0)) or 0))
+            except (TypeError, ValueError, InvalidOperation):
+                continue
+            if not quantity.is_finite():
                 continue
             timeline.append((trade_date, str(row.get("Action", row.get("action", ""))).upper(), quantity))
         for _, action, quantity in sorted(timeline, key=lambda item: item[0]):
@@ -561,5 +840,5 @@ class PortfolioCashFlowService:
             if action == "BUY":
                 units += quantity
             elif action == "SELL":
-                units = max(0.0, units - quantity)
-        return round(units, 8)
+                units = max(Decimal("0"), units - quantity)
+        return float(units.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP))

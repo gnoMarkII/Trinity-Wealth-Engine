@@ -252,6 +252,7 @@ def build_portfolio_application(
     batch_import_service = BatchTradeImportService(
         repo=resolved_deps.repo,
         journal_provider=resolved_deps.journal_provider,
+        price_provider=resolved_deps.price_provider,
     )
 
     dime_sync_service = None

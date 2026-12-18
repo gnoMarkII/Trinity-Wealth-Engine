@@ -197,3 +197,30 @@ def test_actual_transactions_keeps_pvd_rows_without_changing_buy_sell_summary(au
     assert pvd["cash_adjusted"] == "NO"
     assert pvd["reconciliation_adjustment"] == "0.01"
     assert next(row for row in data["transactions"] if row["transaction_id"] == "stock-buy")["reconciliation_adjustment"] is None
+
+
+@pytest.mark.parametrize("source", ["historical", "live"])
+def test_fx_rate_route_returns_real_rate(authed_client, source):
+    fake_service = MagicMock()
+    fake_service.fetch_fx_rate.return_value = (34.1234, source)
+    app.dependency_overrides[get_portfolio_service] = lambda: fake_service
+    try:
+        r = authed_client.get("/api/portfolio/actual/fx-rate?date=2026-08-14&portfolio_id=default")
+        assert r.status_code == 200
+        assert r.json() == {"date": "2026-08-14", "currency_pair": "USDTHB", "rate": 34.1234, "source": source}
+        fake_service.fetch_fx_rate.assert_called_once_with(date_str="2026-08-14")
+    finally:
+        app.dependency_overrides.pop(get_portfolio_service, None)
+
+
+def test_fx_rate_route_fails_closed_on_fallback(authed_client):
+    """A placeholder rate must never reach a form as if it were a market rate."""
+    fake_service = MagicMock()
+    fake_service.fetch_fx_rate.return_value = (36.5, "fallback")
+    app.dependency_overrides[get_portfolio_service] = lambda: fake_service
+    try:
+        r = authed_client.get("/api/portfolio/actual/fx-rate?date=2026-08-14")
+        assert r.status_code == 503
+        assert "36.5" not in r.text
+    finally:
+        app.dependency_overrides.pop(get_portfolio_service, None)

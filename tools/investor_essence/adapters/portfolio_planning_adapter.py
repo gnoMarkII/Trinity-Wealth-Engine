@@ -22,6 +22,7 @@ from application.investor_essence.errors import (
 )
 from application.investor_essence.ports import PortfolioPlanningPort
 from tools.portfolio.bootstrap import build_default_portfolio_dependencies
+from tools.portfolio.domain.constants import ALLOCATION_SUM_TOLERANCE_PCT
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.models import AllocationTarget
 
@@ -141,7 +142,7 @@ class PortfolioPlanningAdapter(PortfolioPlanningPort):
 
         total_pct = sum(float(t.get("target_percent", 0.0)) for t in command.target_rows)
         issues = []
-        if abs(total_pct - 100.0) > 0.01:
+        if abs(total_pct - 100.0) > ALLOCATION_SUM_TOLERANCE_PCT:
             issues.append(f"ผลรวมสัดส่วนเป้าหมาย ({total_pct:.2f}%) ต้องเท่ากับ 100%")
 
         before_targets = {t.bucket_id: t.target_percent for t in state.allocation_targets}

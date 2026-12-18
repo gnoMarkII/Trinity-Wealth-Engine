@@ -105,6 +105,20 @@ def structured_record_income(
         portfolio_id=portfolio_id,
     )
 
+def edit_income(
+    income_id: str,
+    amount_thb: Optional[float] = None,
+    date: Optional[str] = None,
+    notes: Optional[str] = None,
+    portfolio_id: str = "default",
+) -> PortfolioState:
+    return get_default_service().edit_income(
+        income_id=income_id, amount_thb=amount_thb, date=date, notes=notes, portfolio_id=portfolio_id
+    )
+
+def delete_income(income_id: str, portfolio_id: str = "default") -> PortfolioState:
+    return get_default_service().delete_income(income_id=income_id, portfolio_id=portfolio_id)
+
 def structured_edit_holding(
     symbol: str,
     units: Optional[float] = None,
@@ -114,6 +128,11 @@ def structured_edit_holding(
     reason: str = "",
     bucket_id: Optional[str] = None,
     portfolio_id: str = "default",
+    dividend_withholding_rate: Optional[float] = None,
+    reset_dividend_withholding_rate: bool = False,
+    market: Optional[str] = None,
+    reset_market: bool = False,
+    resume_dividend_sync: bool = False,
 ) -> PortfolioState:
     return get_default_service().structured_edit_holding(
         symbol=symbol,
@@ -124,6 +143,11 @@ def structured_edit_holding(
         reason=reason,
         bucket_id=bucket_id,
         portfolio_id=portfolio_id,
+        dividend_withholding_rate=dividend_withholding_rate,
+        reset_dividend_withholding_rate=reset_dividend_withholding_rate,
+        market=market,
+        reset_market=reset_market,
+        resume_dividend_sync=resume_dividend_sync,
     )
 
 def structured_remove_holding(symbol: str, portfolio_id: str = "default") -> PortfolioState:
@@ -200,13 +224,14 @@ def _update_fx_rate_locked(rate=None, portfolio_id="default"):
 
     with get_default_service().repo.unit_of_work(portfolio_id) as uow:
         state = uow.load_state()
-        old_rate = state.fx_rates.get("USDTHB", 36.5)
+        old_rate = state.fx_rates.get("USDTHB")
+        old_text = f"{old_rate:.4f}" if old_rate else "N/A"
         state.fx_rates["USDTHB"] = new_rate
         from tools.portfolio.domain.calculations import recalc_all
         from tools.portfolio.domain.ledger_change import LedgerChange
         recalc_all(state)
         uow.commit(state, LedgerChange(kind="unchanged"))
-        return f"[FX {source}] USDTHB: {old_rate:.4f} → {new_rate:.4f}"
+        return f"[FX {source}] USDTHB: {old_text} → {new_rate:.4f}"
 
 def _edit_holding_locked(symbol, units=None, avg_cost=None, accumulated_dividend_thb=None, asset_type=None, reason="", portfolio_id="default"):
     res_str, _ = get_default_service()._edit_holding_internal(

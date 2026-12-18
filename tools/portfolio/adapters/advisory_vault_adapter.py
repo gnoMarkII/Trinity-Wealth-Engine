@@ -23,6 +23,7 @@ from schemas.portfolio_advisory_schemas import (
     PortfolioAdvisoryNarrativeDTO,
 )
 from tools._atomic_io import _atomic_write_to
+from core.portfolio.security_identity import is_thai_listing_symbol, symbol_lookup_variants, with_thai_suffix
 
 log = logging.getLogger(__name__)
 
@@ -135,11 +136,8 @@ class EquitySidecarAdapter:
                 ticker = str(item.get("ticker", "")).strip().upper()
                 market = str(item.get("market", "")).strip().upper()
                 if ticker:
-                    sidecars[ticker] = item
-                    clean_t = ticker.replace(".BK", "")
-                    sidecars[clean_t] = item
-                    if (market == "TH" or ticker.endswith(".BK")) and not ticker.endswith(".BK"):
-                        sidecars[f"{ticker}.BK"] = item
+                    for key in symbol_lookup_variants(ticker, market):
+                        sidecars[key] = item
         except Exception as e:
             log.debug("EquityVaultQueryAdapter scan fallback: %s", e)
 
@@ -165,8 +163,8 @@ class EquitySidecarAdapter:
                     data = json.loads(latest_f.read_text(encoding="utf-8"))
                     market = str(data.get("market", "")).strip().upper()
                     sidecars[ticker] = data
-                    if (market == "TH" or ticker.endswith(".BK")) and not ticker.endswith(".BK"):
-                        sidecars[f"{ticker}.BK"] = data
+                    if market == "TH" and not is_thai_listing_symbol(ticker):
+                        sidecars[with_thai_suffix(ticker)] = data
                 except Exception:
                     continue
         return sidecars

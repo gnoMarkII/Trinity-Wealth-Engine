@@ -81,7 +81,8 @@ class TestGetPortfolioState:
         result = pt.get_portfolio_state.invoke({"refresh_prices": False})
         data = json.loads(result)
         assert data["doc_type"] == "portfolio_master"
-        assert data["fx_rates"]["USDTHB"] == 36.5
+        # A new portfolio has no invented USD/THB default; it waits for a real rate.
+        assert "USDTHB" not in data["fx_rates"]
         cash = next(h for h in data["holdings"] if h["symbol"] == "CASH_THB")
         assert cash["units"] == 100_000.0
 
@@ -149,6 +150,7 @@ class TestComputeAllocationBreakdown:
 
     def test_group_by_currency(self, isolated_portfolio):
         pt = isolated_portfolio
+        pt._update_fx_rate_locked(36.5)
         pt._manage_cash_flow_locked(73_000.0, "deposit", "THB")
         pt._manage_cash_flow_locked(2_000.0, "deposit", "USD")
         # NAV = 73,000 + 2000*36.5 = 73,000 + 73,000 = 146,000 → THB 50%, USD 50%
@@ -286,17 +288,14 @@ class TestHoldingSidecars:
             cl.structured_reset_clean_slate()
 
 class TestRecalcEdgeCases:
-    def test_recalc_fx_missing(self, isolated_portfolio, caplog):
+    def test_recalc_fx_missing(self, isolated_portfolio):
+        # Fail closed (review 2026-12-16 A8): USD exposure without FX must not be valued at 0.
         pt = isolated_portfolio
         pt._manage_cash_flow_locked(1_000.0, "deposit", "USD")
         _, state = pt._load_or_init()
         state.fx_rates = {} # Empty
-        with caplog.at_level("WARNING"):
+        with pytest.raises(ValueError, match="fx_rates.USDTHB missing"):
             pt._recalc_all(state)
-        cash_usd = pt._find_holding(state, "CASH_USD")
-        assert cash_usd is not None
-        assert cash_usd.market_value_thb == 0.0
-        assert "fx_rates.USDTHB missing" in caplog.text
         
     def test_require_cash_lazy_creation(self, isolated_portfolio):
         pt = isolated_portfolio
@@ -307,12 +306,17 @@ class TestRecalcEdgeCases:
         assert cash.symbol == core.CASH_USD_SYMBOL
         assert len(state.holdings) == 2
 
-    def test_require_fx_missing_raises(self, isolated_portfolio):
+    def test_valuation_fx_missing_raises_only_with_usd_exposure(self, isolated_portfolio):
+        from tools.portfolio.domain.calculations import valuation_fx
+
         pt = isolated_portfolio
         post, state = pt._load_or_init()
         state.fx_rates = {}
-        with pytest.raises(ValueError):
-            core._require_fx(state)
+        assert valuation_fx(state) == 0.0  # THB-only portfolio needs no rate
+        cash_usd = core._require_cash(state, "USD")
+        cash_usd.units = 10.0
+        with pytest.raises(ValueError, match="fx_rates.USDTHB missing"):
+            valuation_fx(state)
 class TestGetPortfolioStateRefresh:
     def test_get_portfolio_state_refresh_prices(self, isolated_portfolio, monkeypatch):
         pt = isolated_portfolio

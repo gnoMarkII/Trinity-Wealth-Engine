@@ -1,7 +1,7 @@
 """FastAPI Sub-router for Trades, Cash Flows, Incomes, FX Rates, and Holding Edits."""
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from api.auth import require_session
 from api.dependencies import get_portfolio_application, get_portfolio_service
@@ -11,6 +11,7 @@ from api.schemas import (
     ActualPortfolioStateDTO,
     TradeRequestDTO,
     CashFlowRequestDTO,
+    EditIncomeRequestDTO,
     IncomeRequestDTO,
     EditHoldingRequestDTO,
     FXRateResponseDTO,
@@ -82,6 +83,37 @@ def record_income_endpoint(
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
 
 
+@router.put("/api/portfolio/actual/income/{income_id}", response_model=ActualPortfolioStateDTO)
+def edit_income_endpoint(
+    income_id: str,
+    payload: EditIncomeRequestDTO,
+    portfolio_id: str = "default",
+    service: PortfolioService = Depends(get_portfolio_service),
+) -> ActualPortfolioStateDTO:
+    """Correct a recorded income in place: cash moves by the difference, totals are rebuilt."""
+    with handle_portfolio_exceptions():
+        state = service.edit_income(
+            income_id=income_id,
+            amount_thb=payload.amount_thb,
+            date=payload.date,
+            notes=payload.notes,
+            portfolio_id=portfolio_id,
+        )
+        return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
+
+
+@router.delete("/api/portfolio/actual/income/{income_id}", response_model=ActualPortfolioStateDTO)
+def delete_income_endpoint(
+    income_id: str,
+    portfolio_id: str = "default",
+    service: PortfolioService = Depends(get_portfolio_service),
+) -> ActualPortfolioStateDTO:
+    """Reverse a recorded income: cash, this year's passive income and its dividend round."""
+    with handle_portfolio_exceptions():
+        state = service.delete_income(income_id=income_id, portfolio_id=portfolio_id)
+        return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
+
+
 @router.put("/api/portfolio/actual/holdings/{symbol}/edit", response_model=ActualPortfolioStateDTO)
 def edit_holding_endpoint(
     symbol: str,
@@ -99,6 +131,11 @@ def edit_holding_endpoint(
             reason=payload.reason,
             bucket_id=payload.bucket_id,
             portfolio_id=portfolio_id,
+            dividend_withholding_rate=payload.dividend_withholding_rate,
+            reset_dividend_withholding_rate=payload.reset_dividend_withholding_rate,
+            market=payload.market,
+            reset_market=payload.reset_market,
+            resume_dividend_sync=payload.resume_dividend_sync,
         )
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
 
@@ -117,11 +154,17 @@ def remove_holding_endpoint(
 @router.get("/api/portfolio/actual/fx-rate", response_model=FXRateResponseDTO)
 def get_fx_rate_endpoint(
     date: Optional[str] = None,
-    portfolio_id: str = "default",
     service: PortfolioService = Depends(get_portfolio_service),
 ) -> FXRateResponseDTO:
     with handle_portfolio_exceptions(f"Get FX rate for date '{date}'"):
-        rate, source = service.fetch_fx_rate(date_str=date, portfolio_id=portfolio_id)
+        rate, source = service.fetch_fx_rate(date_str=date)
+        if source == "fallback":
+            # Fail closed: a placeholder rate must never be pre-filled into a trade
+            # form and come back as if the user had typed it.
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ดึงอัตรา USDTHB จากผู้ให้บริการไม่ได้ — กรุณากรอกอัตราแลกเปลี่ยนเอง",
+            )
         return FXRateResponseDTO(
             date=date or datetime.now(timezone.utc).isoformat()[:10],
             currency_pair="USDTHB",

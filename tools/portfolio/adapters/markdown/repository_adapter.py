@@ -112,7 +112,7 @@ def _initial_state() -> PortfolioState:
     return PortfolioState(
         last_updated=_now_iso(),
         summary=Summary(),
-        fx_rates={"USDTHB": 36.5},
+        fx_rates={},
         holdings=[
             Holding(symbol=CASH_THB_SYMBOL, asset_type="Cash", units=0.0, market_value_thb=0.0),
             Holding(symbol=CASH_USD_SYMBOL, asset_type="Cash", units=0.0, market_value_thb=0.0),
@@ -152,16 +152,16 @@ def _holding_to_md(h: Holding, portfolio_id: str, vault_root: Path) -> str:
     if h.archived_at is not None:
         lines.append(f'archived_at: "{h.archived_at}"')
     lines.append(f"currency: {currency}")
-    lines.append(f"units: {h.units}")
+    lines.append(f"units: {float(h.units)}")
     if avg_cost is not None:
-        lines.append(f"avg_cost: {avg_cost}")
+        lines.append(f"avg_cost: {float(avg_cost)}")
     if current_price is not None:
-        lines.append(f"current_price: {current_price}")
-    lines.append(f"market_value_thb: {h.market_value_thb}")
+        lines.append(f"current_price: {float(current_price)}")
+    lines.append(f"market_value_thb: {float(h.market_value_thb)}")
     if h.unrealized_pnl_percent is not None:
         lines.append(f"unrealized_pnl_pct: {h.unrealized_pnl_percent}")
     if h.accumulated_dividend_thb is not None:
-        lines.append(f"dividend_thb: {h.accumulated_dividend_thb}")
+        lines.append(f"dividend_thb: {float(h.accumulated_dividend_thb)}")
     lines.append("---")
     lines.append("")
     lines.append(f"# {h.symbol}")
@@ -408,7 +408,7 @@ class MarkdownVaultRepositoryAdapter(PortfolioRepositoryPort):
                 last_updated=_now_iso(),
                 summary=Summary(),
                 allocation_targets=default_allocation_targets(),
-                fx_rates=state.fx_rates or {"USDTHB": 36.5},
+                fx_rates=dict(state.fx_rates or {}),
                 holdings=[
                     Holding(symbol=CASH_THB_SYMBOL, asset_type="Cash", units=0.0, market_value_thb=0.0),
                     Holding(symbol=CASH_USD_SYMBOL, asset_type="Cash", units=0.0, market_value_thb=0.0),

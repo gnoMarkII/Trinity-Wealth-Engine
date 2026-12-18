@@ -141,12 +141,6 @@ def _require_cash(state: PortfolioState, currency: Literal["THB", "USD"] = "THB"
         state.holdings.append(cash)
     return cash
 
-def _require_fx(state: PortfolioState) -> float:
-    fx = state.fx_rates.get("USDTHB")
-    if fx is None or fx <= 0:
-        raise ValueError("ไม่พบ fx_rates.USDTHB ที่ valid ใน portfolio")
-    return fx
-
 def _get_portfolios_dir():
     return PORTFOLIOS_DIR
 

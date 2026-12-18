@@ -61,8 +61,9 @@ class TestSyncMarketPrices:
 class TestUpdateFxRate:
     def test_manual_rate_updates_fx_and_recalcs(self, isolated_portfolio):
         pt = isolated_portfolio
+        pt._update_fx_rate_locked(36.5)
         pt._manage_cash_flow_locked(1_000.0, "deposit", "USD")
-        # default fx = 36.5 → CASH_USD market_value = 36,500
+        # fx = 36.5 → CASH_USD market_value = 36,500
 
         result = pt._update_fx_rate_locked(35.0)
         assert "[FX manual]" in result
@@ -107,11 +108,14 @@ class TestUpdateFxRate:
         assert "rate ต้องมากกว่า 0" in result
     def test_fx_change_affects_usd_holding_market_value(self, isolated_portfolio):
         """FX ขึ้น → market_value USD holding ใน THB เพิ่ม + unrealized P/L (THB) เพิ่ม"""
+        import tools.portfolio.trading as trading_mod
+
         pt = isolated_portfolio
+        pt._update_fx_rate_locked(36.5)
         pt._manage_cash_flow_locked(50_000.0, "deposit", "USD")
-        pt._execute_trade_locked(
+        trading_mod.get_default_service()._execute_trade_internal(
             symbol="AAPL", asset_type="Stock", action="buy",
-            units=10, price=200.0, currency="USD",
+            units=10, price=200.0, currency="USD", exchange_rate=36.5,
         )
         # simulate ราคาขึ้น 200 → 250
         post, state = pt._load_or_init()
@@ -123,10 +127,13 @@ class TestUpdateFxRate:
         unrealized_at_365 = state.summary.total_unrealized_profit
         # unrealized = (250 - 200) × 10 × 36.5 = 18,250
 
-        # FX ขึ้นเป็น 37.0 → unrealized = (250-200) × 10 × 37 = 18,500
+        assert unrealized_at_365 == pytest.approx(18_250.0)
+
+        # FX ขึ้นเป็น 37.0 → ต้นทุนยังเป็น THB ตาม FX วันซื้อ (C2):
+        # unrealized = 250 × 10 × 37 − 200 × 10 × 36.5 = 92,500 − 73,000 = 19,500
         pt._update_fx_rate_locked(37.0)
         _, state2 = pt._load_or_init()
-        assert state2.summary.total_unrealized_profit == pytest.approx(18_500.0)
+        assert state2.summary.total_unrealized_profit == pytest.approx(19_500.0)
         assert state2.summary.total_unrealized_profit > unrealized_at_365
 
 

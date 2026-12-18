@@ -13,6 +13,7 @@ from tools.portfolio.domain.constants import (
     _FLOAT_EPS,
     FUNDAMENTALS_TTL_SECONDS,
 )
+from tools.portfolio.domain.calculations import resolve_refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.ports.price_port import MarketPricePort
 
@@ -157,9 +158,11 @@ class PriceYFinanceAdapter(MarketPricePort):
             return pvd_results
 
         results: Dict[str, str] = dict(pvd_results)
-        fx_rate, fx_source = self.fetch_fx_rate()
-        state.fx_rates["USDTHB"] = fx_rate
-        results["USDTHB"] = f"{fx_rate:.4f} ({fx_source})"
+        fetched_fx, fx_source = self.fetch_fx_rate()
+        fx_rate, fx_label = resolve_refresh_fx(state.fx_rates.get("USDTHB"), fetched_fx, fx_source)
+        if fx_rate is not None:
+            state.fx_rates["USDTHB"] = fx_rate
+        results["USDTHB"] = fx_label
 
         def _fetch_one(t: Tuple[Holding, str, str]) -> Tuple[Holding, Optional[float], str]:
             holding, symbol, ccy = t
@@ -177,11 +180,14 @@ class PriceYFinanceAdapter(MarketPricePort):
                     if price is not None and price > 0:
                         if ccy == "USD":
                             holding.current_price_usd = price
-                            holding.current_price_thb = round(price * fx_rate, 2)
+                            if fx_rate:
+                                holding.current_price_thb = round(price * fx_rate, 2)
                         else:
                             holding.current_price_thb = price
-                            holding.current_price_usd = round(price / fx_rate, 2)
-                        holding.fx_rate = fx_rate
+                            if fx_rate:
+                                holding.current_price_usd = round(price / fx_rate, 2)
+                        if fx_rate:
+                            holding.fx_rate = fx_rate
                         results[holding.symbol] = f"{price:.2f} {ccy}"
                     else:
                         results[holding.symbol] = "fetch failed (kept previous)"

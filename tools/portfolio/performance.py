@@ -15,7 +15,8 @@ from tools._atomic_io import _atomic_write_to
 from tools.archivist.maintenance_guard import assert_write_allowed
 from tools.tool_errors import LOCK_TIMEOUT, validation_error
 from .models import _now_iso, PortfolioState, Holding, Summary
-from .core import _load_or_init, _save, _recalc_all, _compute_total_cost, _require_fx, _get_portfolio_lock
+from .core import _load_or_init, _save, _recalc_all, _compute_total_cost, _get_portfolio_lock
+from tools.portfolio.domain.calculations import valuation_fx
 from .prices import _refresh_prices
 from .constants import (
     _MONEY_DP,
@@ -63,7 +64,7 @@ def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str =
                         raise ValueError("portfolio performance values must be finite")
                     return result
 
-                current_fx = _require_fx(state)
+                current_fx = valuation_fx(state)
                 fx_dec = decimal_value(current_fx)
                 total_nav = decimal_value(state.summary.total_value_thb)
                 total_cost = decimal_value(_compute_total_cost(state, current_fx))
@@ -72,19 +73,27 @@ def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str =
                     (decimal_value(h.market_value_thb) for h in state.holdings if h.asset_type == "Cash"),
                     Decimal("0"),
                 )
-                realized_ytd = decimal_value(state.summary.total_realized_profit_ytd)
-                passive_ytd = decimal_value(state.summary.passive_income_ytd)
                 cutoff = datetime.now(timezone.utc)
                 cutoff_utc = cutoff.isoformat().replace("+00:00", "Z")
+                # Snapshot date / YTD year follow local time like the ledger timestamps and
+                # the state service (_now_iso): the UTC date lags 7h on 1 January in Bangkok.
+                # One value for Date, accrual and YTD keeps the upserted row self-consistent.
+                as_of = cutoff.astimezone().date().isoformat()
+                from tools.portfolio.domain.calculations import passive_income_ytd_as_of
+
+                passive_ytd = decimal_value(passive_income_ytd_as_of(state.summary, as_of))
                 from tools.portfolio.adapters.markdown.paths import get_trades_log_filepath
                 from tools.portfolio.adapters.markdown.repository_adapter import _read_and_migrate_trade_log_locked
                 from tools.portfolio.services.performance_service import build_accrued_dividend_context
 
                 trade_rows = _read_and_migrate_trade_log_locked(get_trades_log_filepath(portfolio_id))
+                from tools.portfolio.domain.calculations import compute_realized_pnl_ytd
+
+                realized_ytd = decimal_value(compute_realized_pnl_ytd(trade_rows, as_of))
                 accrual_ctx = build_accrued_dividend_context(
                     state=state,
                     trade_rows=trade_rows,
-                    as_of_date=cutoff.date().isoformat(),
+                    as_of_date=as_of,
                     fx_dec=fx_dec,
                 )
                 accrued_receivable = accrual_ctx["accrued_receivable_thb"]
@@ -95,7 +104,7 @@ def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str =
                     value = decimal_value(holding.market_value_thb).quantize(Decimal("0.01"))
                     asset_class_values[asset_type] = asset_class_values.get(asset_type, Decimal("0")) + value
                 row = {
-                    "Date": cutoff.date().isoformat(),
+                    "Date": as_of,
                     "Total_NAV_THB": str(total_nav.quantize(Decimal("0.01"))),
                     "Accrued_Dividend_Receivable_THB": str(accrued_receivable.quantize(Decimal("0.01"))),
                     "Economic_NAV_THB": str(economic_nav.quantize(Decimal("0.01"))),

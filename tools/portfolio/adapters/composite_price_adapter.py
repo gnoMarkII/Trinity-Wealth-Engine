@@ -2,6 +2,7 @@ import concurrent.futures
 from typing import Optional, Tuple, Literal, Dict
 
 from core.logger import get_logger
+from tools.portfolio.domain.calculations import resolve_refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort, FundNavData
@@ -77,9 +78,11 @@ class CompositeMarketPriceAdapter(MarketPricePort):
             state.price_refresh_info = results
             return results
 
-        fx_rate, fx_source = self.fetch_fx_rate()
-        state.fx_rates["USDTHB"] = fx_rate
-        results["USDTHB"] = f"{fx_rate:.4f} ({fx_source})"
+        fetched_fx, fx_source = self.fetch_fx_rate()
+        fx_rate, fx_label = resolve_refresh_fx(state.fx_rates.get("USDTHB"), fetched_fx, fx_source)
+        if fx_rate is not None:
+            state.fx_rates["USDTHB"] = fx_rate
+        results["USDTHB"] = fx_label
 
         def _fetch_one(t: Tuple[Holding, str, str, bool]) -> Tuple[Holding, Optional[float], str, bool, Optional[str], Optional[str]]:
             holding, symbol, ccy, is_fund = t
@@ -113,11 +116,14 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                     if price is not None and price > 0:
                         if ccy == "USD":
                             holding.current_price_usd = price
-                            holding.current_price_thb = round(price * fx_rate, 2)
+                            if fx_rate:
+                                holding.current_price_thb = round(price * fx_rate, 2)
                         else:
                             holding.current_price_thb = price
-                            holding.current_price_usd = round(price / fx_rate, 4 if is_fund else 2)
-                        holding.fx_rate = fx_rate
+                            if fx_rate:
+                                holding.current_price_usd = round(price / fx_rate, 4 if is_fund else 2)
+                        if fx_rate:
+                            holding.fx_rate = fx_rate
                         
                         if is_fund and extra_info:
                             results[holding.symbol] = f"{price:.4f} THB (NAV {extra_info})"

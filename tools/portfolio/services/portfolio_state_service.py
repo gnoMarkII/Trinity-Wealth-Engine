@@ -1,18 +1,22 @@
 """PortfolioStateService — CRUD Portfolio, Bucket Allocation, Reset."""
 import json
+from decimal import Decimal
 from typing import Optional, List, Dict, Literal, Tuple
 
-from tools.portfolio.domain.constants import _FLOAT_EPS
+from tools.portfolio.domain.constants import ALLOCATION_SUM_TOLERANCE_PCT, _FLOAT_EPS
 from tools.portfolio.domain.models import (
     PortfolioState,
     PortfolioMeta,
     AllocationTarget,
     _now_iso,
+    to_decimal,
     default_allocation_targets,
 )
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.calculations import (
+    compute_realized_pnl_ytd,
     compute_target_allocation_variance,
+    passive_income_ytd_as_of,
     compute_allocation_breakdown,
     recalc_all,
 )
@@ -100,6 +104,21 @@ class PortfolioStateService:
     # State Queries
     # ------------------------------------------------------------------
 
+    def _with_live_realized_ytd(self, state: PortfolioState, portfolio_id: str) -> PortfolioState:
+        """Re-derive year-to-date figures at read time.
+
+        Stored YTD figures are only rewritten on mutations, so without this they would keep
+        showing last year's totals after 1 January until the first mutation of the new year:
+        realized P/L is re-summed from the ledger, passive income drops to 0 once its year ended.
+        Read-only: the next mutation persists the same values.
+        """
+        now = _now_iso()
+        state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(
+            self.repo.read_trade_log(portfolio_id), now
+        )
+        state.summary.passive_income_ytd = passive_income_ytd_as_of(state.summary, now)
+        return state
+
     def get_structured_portfolio_state(
         self, refresh_prices: bool = False, fetch_fundamentals: bool = False, portfolio_id: str = "default"
     ) -> PortfolioState:
@@ -124,8 +143,8 @@ class PortfolioStateService:
                 )
                 recalc_all(state)
                 uow.commit(state, LedgerChange(kind="unchanged"))
-                return state
-        return self.repo.load_state(pid)
+            return self._with_live_realized_ytd(state, pid)
+        return self._with_live_realized_ytd(self.repo.load_state(pid), pid)
 
     def get_portfolio_state(self, refresh_prices: bool = True, portfolio_id: str = "default") -> str:
         from filelock import Timeout
@@ -152,6 +171,7 @@ class PortfolioStateService:
         except Timeout:
             return json.dumps({"error": f"portfolio lock timeout for '{portfolio_id}'"}, ensure_ascii=False)
 
+        self._with_live_realized_ytd(state, pid)
         dump = state.model_dump(mode="json", exclude_none=True)
         if refresh_info or getattr(state, "price_refresh_info", None):
             dump["_price_refresh"] = refresh_info or getattr(state, "price_refresh_info", {})
@@ -259,9 +279,11 @@ class PortfolioStateService:
         pid = validate_portfolio_id(portfolio_id)
         with self.repo.unit_of_work(pid) as uow:
             state = uow.load_state()
-            total_pct = sum(t.target_percent for t in targets)
-            if abs(total_pct - 100.0) > 0.01:
-                raise ValueError(f"ผลรวม target_percent ({total_pct:.1f}%) ต้องเท่ากับ 100%")
+            # Decimal sum: a float sum of e.g. 1 + 0.01 + 99 drifts to 100.01000000000001
+            # and would reject input the UI and the advisory guardrail both accept (C5).
+            total_pct = sum((to_decimal(t.target_percent) for t in targets), Decimal("0"))
+            if abs(total_pct - Decimal("100")) > to_decimal(ALLOCATION_SUM_TOLERANCE_PCT):
+                raise ValueError(f"ผลรวม target_percent ({total_pct:.2f}%) ต้องเท่ากับ 100%")
             state.allocation_targets = list(targets)
             if state.allocation_plan_origin:
                 origin = dict(state.allocation_plan_origin)
@@ -279,7 +301,7 @@ class PortfolioStateService:
         try:
             state = self.repo.load_state(pid)
             breakdown = compute_allocation_breakdown(state, group_by=group_by)
-            total_nav = state.summary.total_value_thb
+            total_nav = float(state.summary.total_value_thb)
             return json.dumps(
                 {
                     "group_by": group_by,

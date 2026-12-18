@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
+from core.portfolio.security_identity import split_listing_suffix
 
 _TWO_DP = Decimal("0.01")
 _HUNDRED = Decimal("100")
@@ -72,7 +73,7 @@ def _infer_market(
     obj: Any = None,
 ) -> str:
     clean_tick = ticker.strip().upper()
-    if clean_tick.endswith(".BK"):
+    if split_listing_suffix(clean_tick)[1] == "TH":
         return "TH"
     if market is not None and str(market).strip():
         m = str(market).strip().upper()
@@ -104,8 +105,9 @@ def _security_identity(ticker: str, market: Optional[str] = None) -> Tuple[str, 
     clean_tick = str(ticker or "").strip().upper()
     if not clean_tick:
         return ("", "")
-    if clean_tick.endswith(".BK"):
-        return (clean_tick[:-3], "TH")
+    base, suffix_market = split_listing_suffix(clean_tick)
+    if suffix_market == "TH":
+        return (base, "TH")
     clean_market = str(market or "").strip().upper()
     if clean_market in ("TH", "US"):
         return (clean_tick, clean_market)
@@ -531,7 +533,7 @@ def compute_accrued_dividend_receivable(
     holdings: List[Any],
     dividend_schedules: List[Any],
     as_of_date: str,
-    usd_thb_fx_rate: Any = Decimal("35.50"),
+    usd_thb_fx_rate: Any = None,
     *,
     trade_history: Optional[Sequence[Any]] = None,
     entitlement_snapshots: Optional[Sequence[Any]] = None,
@@ -556,7 +558,18 @@ def compute_accrued_dividend_receivable(
          ``entitlement_basis="holdings_fallback_unverified"`` plus explicit warnings.
     """
     clean_as_of = _normalize_iso_date(as_of_date, "as_of_date")
-    fx_rate = _parse_finite_decimal(usd_thb_fx_rate, "usd_thb_fx_rate", allow_zero=False)
+    # Fail closed: no default USD/THB. THB schedules never need a rate; a USD schedule
+    # without one raises instead of being valued at an invented rate.
+    fx_rate = (
+        _parse_finite_decimal(usd_thb_fx_rate, "usd_thb_fx_rate", allow_zero=False)
+        if usd_thb_fx_rate is not None
+        else None
+    )
+
+    def _require_fx(ticker: str) -> Decimal:
+        if fx_rate is None:
+            raise ValueError(f"usd_thb_fx_rate is required to accrue USD dividend {ticker}")
+        return fx_rate
 
     exact_holdings, base_holdings = _aggregate_holdings(holdings)
     snapshot_map = _extract_entitlement_snapshots(entitlement_snapshots)
@@ -666,7 +679,7 @@ def compute_accrued_dividend_receivable(
                 settled_native += sr.settled_amount_native
             elif sr.settled_amount_thb is not None:
                 if sched.currency == "USD":
-                    settled_native += (sr.settled_amount_thb / fx_rate).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+                    settled_native += (sr.settled_amount_thb / _require_fx(sched.ticker)).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
                 else:
                     settled_native += sr.settled_amount_thb
             elif sr_status in ("settled", "received", "paid", "completed"):
@@ -680,9 +693,10 @@ def compute_accrued_dividend_receivable(
             settlement_status = "PARTIALLY_SETTLED"
 
         if sched.currency == "USD":
-            gross_thb = (gross_native * fx_rate).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
-            tax_thb = (tax_native * fx_rate).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
-            net_thb = (net_native * fx_rate).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+            fx_rate_usd = _require_fx(sched.ticker)
+            gross_thb = (gross_native * fx_rate_usd).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+            tax_thb = (tax_native * fx_rate_usd).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+            net_thb = (net_native * fx_rate_usd).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
             total_usd += net_native
             total_thb += net_thb
         else:

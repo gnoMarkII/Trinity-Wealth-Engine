@@ -103,17 +103,26 @@ class TestExecuteTrade:
 
 
 class TestRecordIncome:
-    def test_dividend_increments_cash_and_passive_income(self, isolated_portfolio):
+    def test_income_increments_cash_and_passive_income(self, isolated_portfolio):
         pt = isolated_portfolio
         # Call public wrapper to cover line 272
-        result = pt.record_income.func(income_type="Dividend", amount_thb=5_000.0)
-        assert "[DIV]" in result
+        result = pt.record_income.func(income_type="Interest", amount_thb=5_000.0)
+        assert "[INT]" in result
         assert "5,000.00" in result
 
         _, state = pt._load_or_init()
         cash = pt._find_holding(state, "CASH_THB")
         assert cash.units == 5_000.0
         assert state.summary.passive_income_ytd == 5_000.0
+
+    def test_dividend_without_source_symbol_is_rejected(self, isolated_portfolio):
+        """A dividend is stored as a payout round on its holding; it needs the paying symbol."""
+        pt = isolated_portfolio
+        result = pt.record_income.func(income_type="Dividend", amount_thb=5_000.0)
+        assert result.startswith("Error:") and "source_symbol" in result
+        _, state = pt._load_or_init()
+        cash = pt._find_holding(state, "CASH_THB")
+        assert cash is None or (cash.units or 0) == 0
 
     def test_dividend_with_source(self, isolated_portfolio):
         pt = isolated_portfolio
@@ -156,13 +165,14 @@ class TestManageCashFlow:
 
     def test_deposit_usd_creates_cash_usd_holding(self, isolated_portfolio):
         pt = isolated_portfolio
+        pt._update_fx_rate_locked(36.5)
         result = pt._manage_cash_flow_locked(1_500.0, "deposit", "USD")
         assert "CASH_USD" in result and "USD" in result
         _, state = pt._load_or_init()
         cash_usd = pt._find_holding(state, "CASH_USD")
         assert cash_usd is not None
         assert cash_usd.units == 1_500.0
-        # market_value_thb = 1500 × 36.5 (default fx) = 54,750
+        # market_value_thb = 1500 × 36.5 = 54,750
         assert cash_usd.market_value_thb == pytest.approx(54_750.0)
 
     def test_withdraw_decreases_cash(self, isolated_portfolio):
@@ -222,7 +232,7 @@ class TestManageCashFlow:
         pt._manage_cash_flow_locked(100_000.0, "deposit", "THB")
         _, state2 = pt._load_or_init()
         cost_after = pt._compute_total_cost(state2, current_fx=36.5)
-        assert state2.summary.total_value_thb == pytest.approx(nav_before + 100_000.0)
+        assert state2.summary.total_value_thb == pytest.approx(float(nav_before) + 100_000.0)
         assert cost_after == pytest.approx(cost_before + 100_000.0)
         assert state2.summary.total_unrealized_profit == pytest.approx(unrealized_before)
 
@@ -686,7 +696,7 @@ class TestTradingExceptions:
             raise Timeout("mock")
         monkeypatch.setattr(tools.portfolio.trading._get_portfolio_lock("default"), "acquire", mock_lock)
         
-        result = pt.record_income.func(income_type="Dividend", amount_thb=1000.0)
+        result = pt.record_income.func(income_type="Interest", amount_thb=1000.0)
             
         assert isinstance(result, str) and result.startswith("Error:")
         assert "portfolio lock" in result

@@ -120,6 +120,7 @@ def test_replay_with_net_amount_includes_fees():
             "Units": "10",
             "Price": "150.00",
             "Currency": "USD",
+            "FX_Rate": "35.00",
             "Gross_Amount": "1500.00",
             "Net_Amount": "1515.00",
         }

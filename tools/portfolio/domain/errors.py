@@ -18,6 +18,11 @@ class HoldingNotFoundError(PortfolioDomainError):
     pass
 
 
+class IncomeRecordNotFoundError(PortfolioDomainError):
+    """Raised when a recorded income id does not exist in the portfolio."""
+    pass
+
+
 class PortfolioNotFoundError(PortfolioDomainError):
     """Raised when the specified portfolio ID does not exist."""
     pass

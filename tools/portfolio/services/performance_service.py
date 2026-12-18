@@ -20,19 +20,20 @@ from core.portfolio.dividend_accrual import (
     compute_accrued_dividend_receivable,
     normalize_dividend_schedule_entry,
 )
-from tools.portfolio.domain.calculations import compute_total_cost, recalc_all
+from tools.portfolio.domain.calculations import (
+    compute_realized_pnl_ytd,
+    compute_total_cost,
+    passive_income_ytd_as_of,
+    recalc_all,
+    resolve_listing_market,
+    valuation_fx,
+)
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.dividend_port import DividendHistoryPort
 from tools.portfolio.ports.performance_port import PerformanceRepositoryPort
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
-
-
-def _require_fx(state) -> float:
-    fx = state.fx_rates.get("USDTHB")
-    if fx is None or fx <= 0:
-        raise ValueError("ไม่พบ fx_rates.USDTHB ที่ valid ใน portfolio")
-    return fx
+from core.portfolio.security_identity import bare_symbol
 
 
 def _decimal(value) -> Decimal:
@@ -65,26 +66,29 @@ def build_accrued_dividend_context(
     derived_settlements: List[Any] = list(settlement_records or ())
 
     traded_symbols = {
-        str(
-            r.get("Symbol", r.get("symbol", r.get("ticker", "")))
-            if isinstance(r, dict)
-            else getattr(r, "symbol", "")
+        bare_symbol(
+            str(
+                r.get("Symbol", r.get("symbol", r.get("ticker", "")))
+                if isinstance(r, dict)
+                else getattr(r, "symbol", "")
+            )
         )
-        .strip()
-        .upper()
-        .removesuffix(".BK")
         for r in (trade_rows or ())
     }
     traded_symbols.discard("")
 
     active_equity_symbols: List[str] = []
+    equity_markets: Dict[str, str] = {}
     for holding in getattr(state, "holdings", ()) or ():
         asset_type = str(getattr(holding, "asset_type", "") or "").strip()
         sym = str(getattr(holding, "symbol", "") or "").strip().upper()
         if not sym or asset_type in ("Cash", "PVD") or sym.startswith("PVD_"):
             continue
         if getattr(holding, "status", "active") == "active" and getattr(holding, "units", 0) > 0:
-            active_equity_symbols.append(sym)
+            market = resolve_listing_market(holding)
+            if market is not None:
+                active_equity_symbols.append(sym)
+                equity_markets[sym] = market
 
         for rnd in getattr(holding, "dividend_rounds", ()) or ():
             rnd_status = str(getattr(rnd, "status", "") or "").strip().lower()
@@ -120,7 +124,7 @@ def build_accrued_dividend_context(
                         )
                     )
                 units_held = getattr(rnd, "units_held", 0) or 0
-                base_sym = sym.removesuffix(".BK")
+                base_sym = bare_symbol(sym)
                 if units_held > 0 and base_sym not in traded_symbols and entitlement_snapshots is None:
                     derived_snapshots.append(
                         DividendEntitlementSnapshot(
@@ -139,7 +143,7 @@ def build_accrued_dividend_context(
         and (refresh_prices or not getattr(dividend_provider, "requires_network", False))
     ):
         try:
-            fetched = dividend_provider.fetch_dividend_history(active_equity_symbols) or {}
+            fetched = dividend_provider.fetch_dividend_history(active_equity_symbols, markets=equity_markets) or {}
             for sym, records in fetched.items():
                 for rec in records or ():
                     if isinstance(rec, DividendScheduleEntry):
@@ -242,7 +246,7 @@ class PortfolioPerformanceService:
                 recalc_all(state)
                 uow.commit(state, LedgerChange(kind="unchanged"))
 
-            fx_raw = _require_fx(state)
+            fx_raw = valuation_fx(state)
             fx_dec = _decimal(fx_raw)
             fx_float = float(fx_dec)
             total_nav = _decimal(state.summary.total_value_thb)
@@ -332,8 +336,12 @@ class PortfolioPerformanceService:
                 "Total_Cost": str(total_cost.quantize(Decimal("0.01"))),
                 "Unrealized_PnL": str(unrealized.quantize(Decimal("0.01"))),
                 "Cash_Balance": str(cash_balance.quantize(Decimal("0.01"))),
-                "Realized_PnL_YTD": str(_decimal(state.summary.total_realized_profit_ytd).quantize(Decimal("0.01"))),
-                "Passive_Income_YTD": str(_decimal(state.summary.passive_income_ytd).quantize(Decimal("0.01"))),
+                "Realized_PnL_YTD": str(
+                    _decimal(compute_realized_pnl_ytd(resolved_trades, snapshot_date)).quantize(Decimal("0.01"))
+                ),
+                "Passive_Income_YTD": str(
+                    _decimal(passive_income_ytd_as_of(state.summary, snapshot_date)).quantize(Decimal("0.01"))
+                ),
                 "Asset_Class_Values_THB": asset_class_values,
                 "Snapshot_ID": f"PERF-{uuid4().hex}",
                 "Cutoff_UTC": cutoff_utc,
@@ -481,12 +489,16 @@ class PortfolioPerformanceService:
         portfolio_cost_rate: Decimal | float | str = Decimal("0"),
         benchmark_cost_rate: Decimal | float | str = Decimal("0"),
     ) -> Dict[str, Any]:
-        """Compute single-period Brinson-Fachler attribution from current portfolio buckets."""
+        """Compute single-period Brinson-Fachler attribution from current portfolio buckets.
+
+        Weights come from current holdings; per-bucket period returns must be supplied for BOTH
+        portfolio and benchmark. Since-inception holding return is not a period return and a
+        missing benchmark return is not 0, so neither is substituted (C3) — missing -> ValueError.
+        """
         pid = validate_portfolio_id(portfolio_id)
         with self.repo.unit_of_work(pid) as uow:
             state = uow.load_state()
         recalc_all(state)
-        fx_dec = _decimal(_require_fx(state))
 
         target_names: Dict[str, str] = {}
         target_weights_raw: Dict[str, Decimal] = {}
@@ -498,7 +510,6 @@ class PortfolioPerformanceService:
             target_weights_raw[bid] = _decimal(getattr(tgt, "target_percent", 0) or 0) / Decimal("100")
 
         bucket_values: Dict[str, Decimal] = {}
-        bucket_cost: Dict[str, Decimal] = {}
         for holding in getattr(state, "holdings", ()) or ():
             if getattr(holding, "status", "active") != "active" or (getattr(holding, "units", 0) or 0) <= 0:
                 continue
@@ -506,21 +517,21 @@ class PortfolioPerformanceService:
             if not bid:
                 bid = "cash" if str(getattr(holding, "asset_type", "") or "").strip() == "Cash" else "unassigned"
             mv = _decimal(getattr(holding, "market_value_thb", 0) or 0)
-            units_dec = _decimal(getattr(holding, "units", 0) or 0)
-            avg_thb = getattr(holding, "avg_cost_thb", None)
-            avg_usd = getattr(holding, "avg_cost_usd", None)
-            if avg_thb is not None and avg_thb > 0:
-                cost = units_dec * _decimal(avg_thb)
-            elif avg_usd is not None and avg_usd > 0:
-                cost = units_dec * _decimal(avg_usd) * fx_dec
-            else:
-                cost = mv
             bucket_values[bid] = bucket_values.get(bid, Decimal("0")) + mv
-            bucket_cost[bid] = bucket_cost.get(bid, Decimal("0")) + cost
 
         all_bucket_ids = sorted(set(bucket_values.keys()) | set(target_weights_raw.keys()) | set((benchmark_weights or {}).keys()))
         if not all_bucket_ids:
             raise ValueError(f"Portfolio '{pid}' has no buckets or holdings for attribution.")
+
+        missing_portfolio = [bid for bid in all_bucket_ids if not portfolio_returns or bid not in portfolio_returns]
+        missing_benchmark = [bid for bid in all_bucket_ids if not benchmark_returns or bid not in benchmark_returns]
+        if missing_portfolio or missing_benchmark:
+            parts = []
+            if missing_portfolio:
+                parts.append(f"portfolio_returns missing for {', '.join(missing_portfolio)}")
+            if missing_benchmark:
+                parts.append(f"benchmark_returns missing for {', '.join(missing_benchmark)}")
+            raise ValueError("Brinson attribution needs period returns for every bucket: " + "; ".join(parts))
 
         total_mv = sum(bucket_values.values(), Decimal("0"))
         if total_mv <= Decimal("0"):
@@ -544,13 +555,8 @@ class PortfolioPerformanceService:
         for bid in all_bucket_ids:
             wp = (bucket_values.get(bid, Decimal("0")) / total_mv)
             wb = (raw_bench[bid] / bench_sum)
-            if portfolio_returns and bid in portfolio_returns:
-                rp = _decimal(portfolio_returns[bid])
-            else:
-                c_val = bucket_cost.get(bid, Decimal("0"))
-                mv_val = bucket_values.get(bid, Decimal("0"))
-                rp = ((mv_val - c_val) / c_val) if c_val > Decimal("0") else Decimal("0")
-            rb = _decimal(benchmark_returns[bid]) if (benchmark_returns and bid in benchmark_returns) else Decimal("0")
+            rp = _decimal(portfolio_returns[bid])
+            rb = _decimal(benchmark_returns[bid])
             inputs.append(
                 BucketAttributionInput(
                     bucket_id=bid,

@@ -90,7 +90,7 @@ def recommend_holding_buckets(state: PortfolioState) -> HoldingsBucketRecommenda
             "company_name": h.company_name or h.symbol,
             "asset_type": h.asset_type,
             "current_bucket_id": h.bucket_id,
-            "market_value_thb": h.market_value_thb,
+            "market_value_thb": float(h.market_value_thb),
             "pe_ratio": h.pe_ratio,
             "dividend_yield": h.dividend_yield,
             "market_cap_tier": h.market_cap_tier,

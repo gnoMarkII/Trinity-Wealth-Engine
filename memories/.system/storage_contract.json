@@ -748,6 +748,24 @@
       "expires_on": "2027-09-30"
     },
     {
+      "source": "tools/portfolio/adapters/pvd_sidecar_cache_adapter.py",
+      "profile": "external_runtime",
+      "owner": "portfolio-adapter",
+      "reason": "atomic PVD AI sidecar cache JSON in vault-scoped runtime root (advisory_cache), never in the Vault",
+      "target_pattern": "data/vault_runtime/**/advisory_cache/pvd/**",
+      "test_id": "test_pvd_sidecar_runtime_cache",
+      "expires_on": "2027-09-30"
+    },
+    {
+      "source": "tools/portfolio/adapters/pvd_notebooklm_adapter.py",
+      "profile": "external_runtime",
+      "owner": "notebooklm",
+      "reason": "atomic PVD NotebookLM export bundles and records in external export directory",
+      "target_pattern": "data/notebooklm_pvd_exports/**",
+      "test_id": "test_pvd_notebooklm_export",
+      "expires_on": "2027-09-30"
+    },
+    {
       "source": "tools/macro/adapters/thai_hard_data_adapter.py",
       "profile": "external_runtime",
       "owner": "macro-adapter",

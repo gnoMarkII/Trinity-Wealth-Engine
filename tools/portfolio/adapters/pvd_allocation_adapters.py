@@ -2,7 +2,6 @@
 
 Architecture Layer: tools/portfolio/adapters/ (Infrastructure / Driven Adapters)
 Implements:
-- PvdSidecarVaultAdapter (Atomic JSON cache in Obsidian Vault)
 - PvdMultiPortfolioReaderAdapter (PortfolioService multi-portfolio reader)
 - PvdResearchIntelAdapter (Equity Sidecars, Theses, Daily News Digest)
 - PvdAiSignalAnalystAdapter (Structured LLM bounded signal extraction)
@@ -24,8 +23,6 @@ from core.llm_factory import invoke_structured_llm
 from core.model_registry import REGISTRY
 from core.portfolio_advisory.pvd_models import AiFundSignal
 from core.security import validate_ticker
-from schemas.pvd_allocation_schemas import PvdAiSidecarRecord
-from tools._atomic_io import _atomic_write_to
 from tools.portfolio.adapters.advisory_vault_adapter import EquitySidecarAdapter
 
 log = logging.getLogger(__name__)
@@ -43,34 +40,6 @@ class _LlmFundSignalItem(BaseModel):
 class _LlmSignalAnalysisResponse(BaseModel):
     ai_summary: str = Field(default="", description="Short Thai executive summary of key adjustments and evidence")
     signals: List[_LlmFundSignalItem] = Field(default_factory=list)
-
-
-class PvdSidecarVaultAdapter:
-    """Persists and retrieves PVD AI Signal sidecar caches atomically."""
-
-    def __init__(self, vault_path: Optional[Path] = None) -> None:
-        self.vault_path = vault_path or Path(os.getenv("OBSIDIAN_VAULT_PATH", "memories"))
-        self.advisory_dir = self.vault_path / "30_Knowledge_Base" / "Portfolio" / "Advisory"
-
-    def _sidecar_path(self, portfolio_id: str) -> Path:
-        suffix = "" if portfolio_id == "default" else f"_{portfolio_id}"
-        return self.advisory_dir / f"PVD_Allocation{suffix}_latest.json"
-
-    def load_latest_ai_cache(self, portfolio_id: str = "default") -> Optional[PvdAiSidecarRecord]:
-        path = self._sidecar_path(portfolio_id)
-        if not path.exists():
-            return None
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            return PvdAiSidecarRecord.model_validate(raw)
-        except Exception as e:
-            log.warning("Failed to load PVD AI sidecar cache: %s", e)
-            return None
-
-    def save_ai_cache(self, record: PvdAiSidecarRecord, portfolio_id: str = "default") -> None:
-        self.advisory_dir.mkdir(parents=True, exist_ok=True)
-        path = self._sidecar_path(portfolio_id)
-        _atomic_write_to(path, record.model_dump_json(indent=2))
 
 
 class PvdMultiPortfolioReaderAdapter:

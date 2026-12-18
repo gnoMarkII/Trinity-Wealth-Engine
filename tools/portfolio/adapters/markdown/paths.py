@@ -62,6 +62,8 @@ _TRADES_LOG_HEADER = [
     "Bucket_ID",
     "PVD_Metadata_JSON",
     "Reconciliation_Adjustment",
+    # C1: currency part of Realized_PnL_THB for USD SELL rows (appended last for positional readers).
+    "Realized_FX_PnL_THB",
 ]
 
 _LOCK_TIMEOUT = 15.0  # seconds

@@ -66,7 +66,7 @@ class _StaticDividendPort(DividendHistoryPort):
     def __init__(self, schedules_by_sym: dict[str, list[dict]] | None = None) -> None:
         self._data = schedules_by_sym or {}
 
-    def fetch_dividend_history(self, symbols: list[str]) -> dict[str, list[dict]]:
+    def fetch_dividend_history(self, symbols: list[str], markets=None) -> dict[str, list[dict]]:
         return {sym: self._data.get(sym, []) for sym in symbols}
 
 

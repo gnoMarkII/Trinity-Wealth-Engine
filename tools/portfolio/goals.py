@@ -22,7 +22,9 @@ from tools.portfolio.adapters.markdown.identity import portfolio_note_identity
 from tools.portfolio.adapters.markdown.paths import get_vault_path
 from tools.tool_errors import LOCK_TIMEOUT, validation_error
 from .core import _load_or_init, _recalc_all, _get_portfolio_lock
+from tools.portfolio.domain.calculations import passive_income_ytd_as_of
 from .models import _now_iso, GoalItem, GoalsState, PortfolioState
+from tools.portfolio.domain.models import MONEY_QUANTUM, quantize_decimal, to_decimal
 from .constants import (
     CASH_THB_SYMBOL,
     CASH_USD_SYMBOL,
@@ -315,36 +317,37 @@ def _compute_structured_goals(
         else:
             p_state = port_states[pid]
 
-        current_fx = p_state.fx_rates.get("USDTHB", 0.0) or 0.0
-        cash_thb = next(
-            (h.units for h in p_state.holdings if h.symbol == CASH_THB_SYMBOL), 0.0
-        )
-        cash_usd = next(
-            (h.units for h in p_state.holdings if h.symbol == CASH_USD_SYMBOL), 0.0
-        )
-        total_cash_thb = round(cash_thb + cash_usd * current_fx, _MONEY_DP)
-        nav = p_state.summary.total_value_thb
-        passive_ytd = p_state.summary.passive_income_ytd
+        # Decimal math (B2 / §5.3); the goal entry dict is a read model, so it gets floats.
+        current_fx = to_decimal(p_state.fx_rates.get("USDTHB", 0.0) or 0.0)
+        cash_thb = to_decimal(next(
+            (h.units for h in p_state.holdings if h.symbol == CASH_THB_SYMBOL), 0
+        ))
+        cash_usd = to_decimal(next(
+            (h.units for h in p_state.holdings if h.symbol == CASH_USD_SYMBOL), 0
+        ))
+        total_cash_thb = cash_thb + cash_usd * current_fx
+        nav = to_decimal(p_state.summary.total_value_thb)
+        passive_ytd = to_decimal(passive_income_ytd_as_of(p_state.summary, _now_iso()))
 
         if g.goal_type == "nav_target":
-            current = nav
+            current_d = nav
         elif g.goal_type == "cash_target":
-            current = total_cash_thb
+            current_d = total_cash_thb
         elif g.goal_type == "bucket_target":
-            current = (
-                round(
-                    sum(h.market_value_thb for h in p_state.holdings if h.bucket_id == g.bucket_id),
-                    _MONEY_DP,
-                )
+            current_d = (
+                sum((to_decimal(h.market_value_thb) for h in p_state.holdings if h.bucket_id == g.bucket_id), Decimal("0"))
                 if g.bucket_id
-                else 0.0
+                else Decimal("0")
             )
         else:
-            current = passive_ytd
+            current_d = passive_ytd
 
-        pct = round(
-            (current / g.target_amount_thb * 100) if g.target_amount_thb > 0 else 0.0,
-            _PCT_DP,
+        target_d = to_decimal(g.target_amount_thb)
+        current = float(quantize_decimal(current_d, MONEY_QUANTUM))
+        pct = (
+            float(quantize_decimal(current_d / target_d * 100, Decimal(1).scaleb(-_PCT_DP)))
+            if target_d > 0
+            else 0.0
         )
 
         priority_tier = getattr(g, "priority_tier", "wants") or "wants"

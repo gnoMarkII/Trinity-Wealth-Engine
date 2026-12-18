@@ -7,7 +7,6 @@ from tools.portfolio.adapters.price_yfinance_adapter import (
     _USDTHB_TICKER,
     _yf_symbol,
     _fetch_last_price as _yf_fetch_last_price,
-    _fetch_fx_rate as _yf_fetch_fx_rate,
     _PRICE_FETCH_TIMEOUT as _DEFAULT_TIMEOUT,
 )
 from langchain_core.tools import tool

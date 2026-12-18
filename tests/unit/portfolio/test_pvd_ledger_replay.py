@@ -29,9 +29,9 @@ def test_recalc_uses_exact_statement_value_and_cost_basis_after_reload():
     )
     state = PortfolioState.model_validate(PortfolioState(last_updated=_now_iso(), holdings=[holding]).model_dump(mode="json"))
     recalc_all(state)
-    assert state.holdings[0].market_value_thb == 20.29
-    assert state.summary.total_cost_basis_thb == 17.11
-    assert state.summary.total_unrealized_profit == 3.18
+    assert state.holdings[0].market_value_thb == Decimal("20.29")
+    assert state.summary.total_cost_basis_thb == Decimal("17.11")
+    assert state.summary.total_unrealized_profit == Decimal("3.18")
     assert state.holdings[0].unrealized_pnl_value == 3.18
 
 
@@ -52,6 +52,9 @@ def test_recalc_preserves_custom_assigned_bucket_for_pvd():
 
 def test_apply_pvd_snapshot_rows_preserves_existing_holding_bucket():
     import json
+    # Import together with pvd_replay: conftest may purge tools.portfolio.* modules, and Holding
+    # validates assignments (B2), so a stale module-level Holding class would reject the new valuation.
+    from tools.portfolio.domain.models import Holding
     from tools.portfolio.domain.pvd_models import PvdStatementMetadata
     from tools.portfolio.domain.pvd_replay import apply_pvd_snapshot_rows
 

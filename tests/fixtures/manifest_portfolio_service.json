@@ -469,6 +469,31 @@
       ],
       "return_annotation": "PortfolioMeta"
     },
+    "delete_income": {
+      "name": "delete_income",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "income_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "str"
+        },
+        {
+          "name": "portfolio_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "default",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "PortfolioState"
+    },
     "delete_portfolio": {
       "name": "delete_portfolio",
       "docstring": null,
@@ -573,6 +598,49 @@
         }
       ],
       "return_annotation": "str"
+    },
+    "edit_income": {
+      "name": "edit_income",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "income_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "str"
+        },
+        {
+          "name": "amount_thb",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": null,
+          "annotation": "Optional"
+        },
+        {
+          "name": "date",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": null,
+          "annotation": "Optional"
+        },
+        {
+          "name": "notes",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": null,
+          "annotation": "Optional"
+        },
+        {
+          "name": "portfolio_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "default",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "PortfolioState"
     },
     "edit_transaction": {
       "name": "edit_transaction",
@@ -1538,6 +1606,36 @@
           "kind": "POSITIONAL_OR_KEYWORD",
           "default": "default",
           "annotation": "str"
+        },
+        {
+          "name": "dividend_withholding_rate",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": null,
+          "annotation": "Optional"
+        },
+        {
+          "name": "reset_dividend_withholding_rate",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": false,
+          "annotation": "bool"
+        },
+        {
+          "name": "market",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": null,
+          "annotation": "Optional"
+        },
+        {
+          "name": "reset_market",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": false,
+          "annotation": "bool"
+        },
+        {
+          "name": "resume_dividend_sync",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": false,
+          "annotation": "bool"
         }
       ],
       "return_annotation": "PortfolioState"

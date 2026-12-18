@@ -1,7 +1,8 @@
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal, Optional, List, Dict, Union, Tuple
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from typing_extensions import Annotated
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
 from .constants import CASH_THB_SYMBOL, CASH_USD_SYMBOL, CASH_SYMBOL
 
@@ -9,6 +10,18 @@ UNITS_QUANTUM = Decimal("0.000001")   # 6 decimal places for fractional shares
 PRICE_QUANTUM = Decimal("0.0001")     # 4 decimal places for share prices
 MONEY_QUANTUM = Decimal("0.01")       # 2 decimal places for gross, fees, net, cash
 FX_QUANTUM = Decimal("0.0001")        # 4 decimal places for FX rate
+
+
+# B2 (§5.3): financial quantities are Decimal inside the domain and become float only at the
+# JSON wire (state files, API), so persisted files and the OpenAPI contract stay unchanged.
+Money = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
+
+
+def to_decimal(val: Union[Decimal, float, str, int, None]) -> Decimal:
+    """Exact Decimal of a numeric value (floats go through ``str`` to avoid binary drift); None -> 0."""
+    if val is None:
+        return Decimal("0")
+    return val if isinstance(val, Decimal) else Decimal(str(val))
 
 
 def quantize_decimal(val: Union[Decimal, float, str, int], quantum: Decimal = MONEY_QUANTUM) -> Decimal:
@@ -120,32 +133,51 @@ class DividendRound(BaseModel):
     tax_rate: float = 0.0
     net_thb: float = 0.0
     fx_rate: float = 1.0
+    # Where fx_rate came from; "portfolio_current" = no dated market rate, current rate used.
+    fx_source: Optional[Literal["native", "historical", "live", "portfolio_current"]] = None
+    # "recorded" = cash actually received, entered by the user (record_income); it survives
+    # a sync and replaces the matching synced round. None (legacy) means "synced".
+    origin: Optional[Literal["synced", "recorded"]] = None
+    # Links a recorded round to its IncomeRecord so deleting the income removes the round.
+    income_id: Optional[str] = None
 
 
 class Holding(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", validate_assignment=True, validate_default=True)
 
     schema_version: int = 1
     symbol: str
     asset_type: str
-    units: float
+    units: Money
     status: Literal["active", "archived"] = "active"
     archived_at: Optional[str] = None
 
-    avg_cost_thb: Optional[float] = None
-    avg_cost_usd: Optional[float] = None
-    current_price_thb: Optional[float] = None
-    current_price_usd: Optional[float] = None
-    fx_rate: Optional[float] = None
+    avg_cost_thb: Optional[Money] = None
+    avg_cost_usd: Optional[Money] = None
+    current_price_thb: Optional[Money] = None
+    current_price_usd: Optional[Money] = None
+    fx_rate: Optional[Money] = None
+    # THB cost of the units still held, at each BUY's own FX (from ledger replay; C2).
+    # None for USD holdings not backed by ledger rows -> valued at current FX and flagged.
+    cost_basis_thb: Optional[Money] = None
+    cost_basis_source: Optional[Literal["CURRENT_FX"]] = None
 
-    market_value_thb: float = 0.0
+    market_value_thb: Money = 0.0
     unrealized_pnl_percent: Optional[float] = None
-    accumulated_dividend_thb: Optional[float] = None
-    accumulated_dividend_native: Optional[float] = None
-    upcoming_dividend_thb: Optional[float] = None
-    upcoming_dividend_native: Optional[float] = None
+    # Set by recalc_holding: "MISSING_PRICE" means market_value_thb is 0 only because no
+    # current price exists — the holding is NOT included in NAV/cost totals. None = valued.
+    valuation_status: Optional[Literal["MISSING_PRICE"]] = None
+    accumulated_dividend_thb: Optional[Money] = None
+    accumulated_dividend_native: Optional[Money] = None
+    upcoming_dividend_thb: Optional[Money] = None
+    upcoming_dividend_native: Optional[Money] = None
     dividend_rounds: List[DividendRound] = Field(default_factory=list)
     dividend_source: Optional[Literal["synced", "manual"]] = None
+    # Override of the default withholding tax (0..1) applied when syncing dividends; None = default by currency.
+    dividend_withholding_rate: Optional[float] = None
+    # Exchange the security is listed on. None = derive from cost currency (see
+    # resolve_listing_market); never inferred from ticker suffixes such as ".BK".
+    market: Optional[Literal["TH", "US"]] = None
     bucket_id: Optional[str] = None
     fundamentals_updated_at: Optional[float] = None
     pvd_valuation: Optional["PvdHoldingValuation"] = None
@@ -177,14 +209,32 @@ class Holding(BaseModel):
 
 
 class Summary(BaseModel):
+    model_config = ConfigDict(extra="allow", validate_assignment=True, validate_default=True)
+
+    total_value_thb: Money = 0.0
+    total_cost_basis_thb: Money = 0.0
+    total_unrealized_profit: Money = 0.0
+    total_realized_profit_ytd: Money = 0.0
+    # Symbols excluded from NAV / cost because they have no current price (see Holding.valuation_status).
+    missing_price_symbols: List[str] = Field(default_factory=list)
+    passive_income_ytd: Money = 0.0
+    # Calendar year passive_income_ytd belongs to; None = legacy state (treated as current year).
+    passive_income_year: Optional[int] = None
+    total_accumulated_dividend: Money = 0.0
+
+
+class IncomeRecord(BaseModel):
+    """One passive-income entry the user recorded (record_income); deletable by income_id."""
+
     model_config = ConfigDict(extra="allow")
 
-    total_value_thb: float = 0.0
-    total_cost_basis_thb: float = 0.0
-    total_unrealized_profit: float = 0.0
-    total_realized_profit_ytd: float = 0.0
-    passive_income_ytd: float = 0.0
-    total_accumulated_dividend: float = 0.0
+    income_id: str
+    income_type: Literal["Dividend", "Interest", "Rental", "Other"]
+    amount_thb: Money
+    date: str  # YYYY-MM-DD the cash was received
+    source_symbol: Optional[str] = None
+    notes: str = ""
+    recorded_at: Optional[str] = None
 
 
 class PortfolioState(BaseModel):
@@ -197,9 +247,12 @@ class PortfolioState(BaseModel):
 
     base_currency: str = "THB"
     summary: Summary = Field(default_factory=Summary)
-    fx_rates: Dict[str, float] = Field(default_factory=lambda: {"USDTHB": 36.5})
+    # No default FX: a USD/THB rate must come from the market or the user (fail-closed, see A1).
+    fx_rates: Dict[str, float] = Field(default_factory=dict)
     allocation_targets: List[AllocationTarget] = Field(default_factory=default_allocation_targets)
     holdings: List[Holding] = Field(default_factory=list)
+    # User-recorded passive income, newest last; cash and YTD totals already include them.
+    income_records: List[IncomeRecord] = Field(default_factory=list)
     allocation_policy: Optional[Dict[str, Any]] = None
     allocation_plan_origin: Optional[Dict[str, Any]] = None
     price_refresh_info: Optional[Dict[str, str]] = None

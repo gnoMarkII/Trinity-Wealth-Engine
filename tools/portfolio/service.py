@@ -284,6 +284,11 @@ class PortfolioService:
         reason: str = "",
         bucket_id: Optional[str] = None,
         portfolio_id: str = "default",
+        dividend_withholding_rate: Optional[float] = None,
+        reset_dividend_withholding_rate: bool = False,
+        market: Optional[str] = None,
+        reset_market: bool = False,
+        resume_dividend_sync: bool = False,
     ) -> PortfolioState:
         return self._trading_service.structured_edit_holding(
             symbol=symbol,
@@ -294,6 +299,11 @@ class PortfolioService:
             reason=reason,
             bucket_id=bucket_id,
             portfolio_id=portfolio_id,
+            dividend_withholding_rate=dividend_withholding_rate,
+            reset_dividend_withholding_rate=reset_dividend_withholding_rate,
+            market=market,
+            reset_market=reset_market,
+            resume_dividend_sync=resume_dividend_sync,
         )
 
     def _edit_holding_internal(
@@ -404,6 +414,21 @@ class PortfolioService:
             notes=notes,
             portfolio_id=portfolio_id,
         )
+
+    def edit_income(
+        self,
+        income_id: str,
+        amount_thb: Optional[float] = None,
+        date: Optional[str] = None,
+        notes: Optional[str] = None,
+        portfolio_id: str = "default",
+    ) -> PortfolioState:
+        return self._cash_flow_service.edit_income(
+            income_id=income_id, amount_thb=amount_thb, date=date, notes=notes, portfolio_id=portfolio_id
+        )
+
+    def delete_income(self, income_id: str, portfolio_id: str = "default") -> PortfolioState:
+        return self._cash_flow_service.delete_income(income_id=income_id, portfolio_id=portfolio_id)
 
     def _record_income_internal(
         self,

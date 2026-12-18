@@ -248,3 +248,26 @@ def test_r03_float_fx_and_invalid_fx_handling():
         compute_accrued_dividend_receivable(holdings, sched, as_of_date="2026-02-15", usd_thb_fx_rate=0)
     with pytest.raises(ValueError):
         compute_accrued_dividend_receivable(holdings, sched, as_of_date="2026-02-15", usd_thb_fx_rate=True)
+
+
+def test_usd_accrual_requires_real_fx_thb_does_not():
+    """No default USD/THB: a USD schedule without a rate fails closed; THB needs none."""
+    usd = [DividendScheduleEntry(
+        ticker="AAPL", ex_date="2026-03-05", pay_date="2026-03-25", dps_native=Decimal("0.25"),
+        market="US", currency="USD", withholding_tax_pct=Decimal("15.0"),
+    )]
+    with pytest.raises(ValueError, match="usd_thb_fx_rate"):
+        compute_accrued_dividend_receivable([{"symbol": "AAPL", "units": Decimal("100")}], usd, as_of_date="2026-03-10")
+
+    res = compute_accrued_dividend_receivable(
+        [{"symbol": "AAPL", "units": Decimal("100")}], usd, as_of_date="2026-03-10", usd_thb_fx_rate=Decimal("34")
+    )
+    # 100 * 0.25 = 25.00 gross, 21.25 net USD x 34 = 722.50 THB
+    assert res.accrued_receivable_thb == Decimal("722.50")
+
+    thb = [DividendScheduleEntry(
+        ticker="PTT", ex_date="2026-03-05", pay_date="2026-03-25", dps_native=Decimal("1.20"),
+        market="TH", currency="THB", withholding_tax_pct=Decimal("10.0"),
+    )]
+    res_thb = compute_accrued_dividend_receivable([{"symbol": "PTT", "units": Decimal("100")}], thb, as_of_date="2026-03-10")
+    assert res_thb.accrued_receivable_thb == Decimal("108.00")

@@ -57,7 +57,10 @@ def test_ledger_mutations_stage_audit_events_with_state_and_trade_log(temp_vault
         "Notes": "Initial note",
     }
     with repo.unit_of_work(pid) as uow:
-        uow.commit(uow.load_state(), LedgerChange(kind="append", row=ledger_row, tx_id=transaction_id))
+        state = uow.load_state()
+        # Holding consistent with the ledger (edit/void refuse ledger/holding mismatches).
+        state.holdings.append(Holding(symbol="PTT", asset_type="Stock", units=10.0, avg_cost_thb=100.0))
+        uow.commit(state, LedgerChange(kind="append", row=ledger_row, tx_id=transaction_id))
 
     service = PortfolioLedgerService(repo)
     service.update_trade_note(transaction_id, "Updated note", portfolio_id=pid)
@@ -91,6 +94,7 @@ def test_portfolio_mutation_commit_with_journal_and_ledger(temp_vault_portfolio)
 
     with repo.unit_of_work(pid) as uow:
         state = uow.load_state()
+        state.fx_rates["USDTHB"] = 35.0
         state.holdings.append(Holding(symbol="AAPL", asset_type="US_Equity", units=10.0, avg_cost_usd=150.0, current_price_usd=160.0))
 
         ledger_row = {
@@ -147,6 +151,7 @@ def test_crash_recovery_roll_forward_when_master_committed(temp_vault_portfolio)
     # Stage a new mutation
     with repo.unit_of_work(pid) as uow:
         state = uow.load_state()
+        state.fx_rates["USDTHB"] = 35.0
         state.holdings.append(Holding(symbol="NVDA", asset_type="US_Equity", units=5.0, avg_cost_usd=100.0))
 
         ledger_row = {

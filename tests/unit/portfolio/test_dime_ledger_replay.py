@@ -97,6 +97,7 @@ def test_void_transaction_strict_mirror_yes_even_if_caller_requests_false(temp_p
             "Units": "10",
             "Price": "150.00",
             "Currency": "USD",
+            "FX_Rate": "35.00",
             "Gross_Amount": "1500.00",
             "Net_Amount": "1500.00",
             "Cash_Adjusted": "YES",
@@ -145,6 +146,7 @@ def test_void_transaction_strict_mirror_no_even_if_caller_requests_true(temp_por
             "Units": "5",
             "Price": "100.00",
             "Currency": "USD",
+            "FX_Rate": "35.00",
             "Gross_Amount": "500.00",
             "Net_Amount": "500.00",
             "Cash_Adjusted": "NO",
@@ -179,6 +181,7 @@ def test_void_transaction_is_idempotent(temp_portfolio_repo):
             "Units": "2",
             "Price": "180.00",
             "Currency": "USD",
+            "FX_Rate": "35.00",
             "Gross_Amount": "360.00",
             "Net_Amount": "360.00",
             "Cash_Adjusted": "YES",
@@ -186,6 +189,8 @@ def test_void_transaction_is_idempotent(temp_portfolio_repo):
             "Related_Transaction_ID": "",
         }
         from tools.portfolio.domain.ledger_change import LedgerChange
+        # Holding consistent with the ledger (void refuses ledger/holding mismatches).
+        state.holdings.append(Holding(symbol="GOOG", asset_type="Stock", units=2.0, avg_cost_usd=180.00))
         uow.commit(state, LedgerChange(kind="replace_all", rows=[trade_row]))
 
     # First void
@@ -212,6 +217,7 @@ def test_cannot_void_a_reversal_row(temp_portfolio_repo):
             "Units": "1",
             "Price": "200.00",
             "Currency": "USD",
+            "FX_Rate": "35.00",
             "Gross_Amount": "200.00",
             "Net_Amount": "200.00",
             "Cash_Adjusted": "YES",
@@ -219,6 +225,8 @@ def test_cannot_void_a_reversal_row(temp_portfolio_repo):
             "Related_Transaction_ID": "",
         }
         from tools.portfolio.domain.ledger_change import LedgerChange
+        # Holding consistent with the ledger (void refuses ledger/holding mismatches).
+        state.holdings.append(Holding(symbol="TSLA", asset_type="Stock", units=1.0, avg_cost_usd=200.00))
         uow.commit(state, LedgerChange(kind="replace_all", rows=[trade_row]))
 
     # Void original
@@ -247,6 +255,7 @@ def test_dime_trade_economic_fields_immutable(temp_portfolio_repo):
             "Units": "5",
             "Price": "500.00",
             "Currency": "USD",
+            "FX_Rate": "35.00",
             "Gross_Amount": "2500.00",
             "Net_Amount": "2500.00",
             "Cash_Adjusted": "YES",

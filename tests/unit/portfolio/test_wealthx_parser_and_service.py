@@ -327,7 +327,7 @@ def test_wealthx_sync_service_stream_and_deduplication(monkeypatch):
         # Verify holding TLWORLD-X and CASH_THB reduction
         tlworld_holding = next((h for h in state.holdings if h.symbol == "TLWORLD-X"), None)
         assert tlworld_holding is not None
-        assert tlworld_holding.units == 898.3838
+        assert tlworld_holding.units == Decimal("898.3838")
         assert tlworld_holding.asset_type == "Fund"
 
         cash_holding = next((h for h in state.holdings if h.symbol == "CASH_THB"), None)

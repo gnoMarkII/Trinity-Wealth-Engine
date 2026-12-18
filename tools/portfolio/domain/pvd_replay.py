@@ -72,14 +72,14 @@ def apply_pvd_snapshot_rows(holdings: list, rows: list[dict]) -> None:
         holding = next((h for h in holdings if h.symbol.upper() == symbol), None)
         target_bucket = holding.bucket_id if (holding and holding.bucket_id) else (get("Bucket_ID") or None)
         if holding is None:
-            holding = Holding(symbol=symbol, asset_type="PVD", units=float(valuation.units), bucket_id=target_bucket)
+            holding = Holding(symbol=symbol, asset_type="PVD", units=valuation.units, bucket_id=target_bucket)
             holdings.append(holding)
         holding.asset_type = "PVD"
         holding.bucket_id = target_bucket
         holding.pvd_valuation = valuation
-        holding.units = float(valuation.units)
-        holding.avg_cost_thb = float(valuation.cost_basis / valuation.units) if valuation.units else 0.0
-        holding.current_price_thb = float(valuation.statement_nav)
+        holding.units = valuation.units
+        holding.avg_cost_thb = (valuation.cost_basis / valuation.units) if valuation.units else Decimal("0")
+        holding.current_price_thb = valuation.statement_nav
         holding.status = "active" if valuation.units or valuation.statement_market_value or valuation.cost_basis else "archived"
         if holding.status == "archived" and not holding.archived_at:
             holding.archived_at = result.as_of_date.isoformat()

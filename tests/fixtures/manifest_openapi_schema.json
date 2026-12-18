@@ -2879,16 +2879,6 @@
               ],
               "title": "Date"
             }
-          },
-          {
-            "name": "portfolio_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "default",
-              "title": "Portfolio Id"
-            }
           }
         ],
         "has_request_body": false,
@@ -3189,6 +3179,70 @@
         "tags": [],
         "summary": "Record Income Endpoint",
         "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/actual/income/{income_id}": {
+      "delete": {
+        "operationId": "delete_income_endpoint_api_portfolio_actual_income__income_id__delete",
+        "tags": [],
+        "summary": "Delete Income Endpoint",
+        "parameters": [
+          {
+            "name": "income_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Income Id"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      },
+      "put": {
+        "operationId": "edit_income_endpoint_api_portfolio_actual_income__income_id__put",
+        "tags": [],
+        "summary": "Edit Income Endpoint",
+        "parameters": [
+          {
+            "name": "income_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Income Id"
+            }
+          },
           {
             "name": "portfolio_id",
             "in": "query",

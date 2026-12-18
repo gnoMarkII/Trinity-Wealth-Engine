@@ -11,18 +11,23 @@ from typing import List, Optional, Set, Tuple
 
 from core.logger import get_logger
 from tools.portfolio.domain.calculations import (
-    _replay_symbol_trades,
+    replay_symbol_ledger,
+    apply_cash_delta,
+    assert_ledger_backs_holding,
+    compute_realized_pnl_ytd,
     extract_active_ledger_identities,
     recalc_all,
+    seed_fx_if_missing,
 )
 from tools.portfolio.domain.constants import _FLOAT_EPS, _MONEY_DP
 from tools.portfolio.domain.errors import TradeDuplicateError, TradeReconciliationError
 from tools.portfolio.domain.events import SystemJournalEvent
 from tools.portfolio.domain.ledger_change import LedgerChange
-from tools.portfolio.domain.models import PortfolioState, Holding, TradeImportItem
+from tools.portfolio.domain.models import PortfolioState, Holding, TradeImportItem, _now_iso
 from tools.portfolio.domain.mutation import PortfolioMutation
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.journal_port import TradeJournalPort
+from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from ._mutation_commit import commit_mutation
 
@@ -50,10 +55,40 @@ class BatchTradeImportService:
         repo: PortfolioRepositoryPort,
         journal: Optional[TradeJournalPort] = None,
         journal_provider: Optional[TradeJournalPort] = None,
+        price_provider: Optional[MarketPricePort] = None,
     ):
         self.repo = repo
         self.journal = journal or journal_provider
         self.journal_provider = self.journal
+        self.price_provider = price_provider
+
+    def _ensure_usd_exchange_rates(self, items: List[TradeImportItem]) -> None:
+        """Fail closed: every USD trade must carry a market USD/THB rate for its trade date.
+
+        Items without ``exchange_rate`` (e.g. ARR Gold confirmations) get the historical
+        rate from the price provider; a provider "fallback" rate is never accepted.
+        """
+        missing: List[str] = []
+        for item in items:
+            if item.currency.upper() != "USD" or (item.exchange_rate is not None and item.exchange_rate > 0):
+                continue
+            rate: Optional[Decimal] = None
+            if self.price_provider is not None:
+                try:
+                    raw, source = self.price_provider.fetch_fx_rate(date_str=item.trade_date[:10], fallback_rate=None)
+                    if source in ("historical", "live") and raw and raw > 0:
+                        rate = Decimal(str(raw))
+                except Exception as exc:
+                    log.warning("[FX FETCH FAILED] | %s %s | %s", item.symbol, item.trade_date[:10], exc)
+            if rate is None:
+                missing.append(f"{item.symbol} {item.action} {item.trade_date[:10]}")
+            else:
+                item.exchange_rate = rate
+        if missing:
+            raise ValueError(
+                "ไม่พบอัตรา USDTHB ย้อนหลังสำหรับรายการ USD: " + ", ".join(missing)
+                + " — ลองใหม่ภายหลังหรือระบุ exchange_rate ในรายการ"
+            )
 
 
 
@@ -190,6 +225,23 @@ class BatchTradeImportService:
                 log.info("All %d items in batch are duplicates or already imported.", len(items))
                 return state
 
+            self._ensure_usd_exchange_rates(valid_items)
+            usd_items = [it for it in valid_items if it.currency.upper() == "USD" and it.exchange_rate]
+            if usd_items:
+                # New portfolio: start from the most recent real trade rate (never a default).
+                latest = max(usd_items, key=lambda it: str(it.trade_date))
+                seed_fx_if_missing(state, latest.exchange_rate)
+
+            # Touched symbols are rebuilt purely from the ledger below: refuse when the
+            # existing ledger does not already explain the held units (manual holdings).
+            for (batch_sym, batch_ccy) in sorted({(it.symbol.strip().upper(), it.currency.upper()) for it in valid_items}):
+                assert_ledger_backs_holding(
+                    [r for r in existing_rows if (r.get("Symbol") or r.get("symbol")) == batch_sym],
+                    batch_sym,
+                    batch_ccy,
+                    _find_holding(state, batch_sym),
+                )
+
             new_ledger_rows = []
             touched_symbols: Set[str] = set()
 
@@ -231,11 +283,11 @@ class BatchTradeImportService:
                 # Cash adjustment by Net_Amount (incorporating fees)
                 if item.cash_adjusted:
                     cash = _require_cash(state, item.currency)
-                    net_cash = float(item.net_amount)
+                    net_cash = Decimal(str(item.net_amount))
                     if item.action.upper() == "BUY":
-                        cash.units -= net_cash
+                        cash.units = apply_cash_delta(cash.units, -net_cash)
                     elif item.action.upper() == "SELL":
-                        cash.units += net_cash
+                        cash.units = apply_cash_delta(cash.units, net_cash)
 
             all_ledger_rows = list(existing_rows) + new_ledger_rows
 
@@ -243,7 +295,7 @@ class BatchTradeImportService:
             for sym in touched_symbols:
                 sym_rows = [r for r in all_ledger_rows if (r.get("Symbol") or r.get("symbol")) == sym]
                 ccy = sym_rows[0].get("Currency") or sym_rows[0].get("currency") or "THB"
-                updated_sym_rows, final_units, final_avg, total_realized = _replay_symbol_trades(sym_rows, sym, ccy)
+                updated_sym_rows, final_units, final_avg, total_realized, final_cost_thb = replay_symbol_ledger(sym_rows, sym, ccy)
 
                 # Update row map
                 row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
@@ -267,16 +319,14 @@ class BatchTradeImportService:
                     h.archived_at = None
                     if ccy == "USD":
                         h.avg_cost_usd = final_avg
+                        h.cost_basis_thb = final_cost_thb
                     else:
                         h.avg_cost_thb = final_avg
                 else:
                     if h:
                         state.holdings = [item for item in state.holdings if item.symbol != sym]
 
-            state.summary.total_realized_profit_ytd = round(
-                sum(float(r.get("Realized_PnL_THB") or r.get("realized_pnl_thb") or 0.0) for r in all_ledger_rows),
-                _MONEY_DP,
-            )
+            state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(all_ledger_rows, _now_iso())
             recalc_all(state)
 
             commit_mutation(

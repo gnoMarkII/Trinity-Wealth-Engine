@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional
+from typing import Dict, List, Mapping, Optional
 
 
 class DividendHistoryPort(ABC):
@@ -8,14 +8,20 @@ class DividendHistoryPort(ABC):
     requires_network: bool = False
 
     @abstractmethod
-    def fetch_dividend_history(self, symbols: List[str]) -> Dict[str, List[Dict]]:
+    def fetch_dividend_history(
+        self, symbols: List[str], markets: Optional[Mapping[str, str]] = None
+    ) -> Dict[str, List[Dict]]:
         """Fetch dividend payout history for a list of ticker symbols.
 
         Args:
-            symbols: List of equity symbols (e.g. ['AAPL', 'MSFT', 'BDMS.BK'])
+            symbols: Portfolio symbols as stored on holdings (e.g. ['AAPL', 'PTT']).
+            markets: Symbol -> listing exchange ('TH' | 'US'), resolved by the domain.
+                Adapters map this to their own ticker convention and currency and must
+                not infer the market from the symbol; symbols without a market are not
+                looked up.
 
         Returns:
-            Dict mapping symbol -> list of dividend records, each containing:
+            Dict keyed by the given symbols -> list of dividend records, each containing
             {'date': 'YYYY-MM-DD', 'amount': float, 'currency': 'THB' | 'USD'}
         """
         ...

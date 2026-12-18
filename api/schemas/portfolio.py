@@ -18,6 +18,9 @@ class DividendRoundDTO(BaseModel):
     tax_rate: float = 0.0
     net_thb: float = 0.0
     fx_rate: float = 1.0
+    fx_source: Optional[Literal["native", "historical", "live", "portfolio_current"]] = None
+    origin: Optional[Literal["synced", "recorded"]] = None
+    income_id: Optional[str] = None
 
 
 class PvdHoldingValuationDTO(BaseModel):
@@ -69,8 +72,11 @@ class ActualHoldingDTO(BaseModel):
     current_price_usd: Optional[float] = None
     current_price_thb: Optional[float] = None
     fx_rate: Optional[float] = None
+    cost_basis_thb: Optional[float] = None
+    cost_basis_source: Optional[Literal["CURRENT_FX"]] = None
     market_value_thb: float = 0.0
     unrealized_pnl_percent: Optional[float] = None
+    valuation_status: Optional[Literal["MISSING_PRICE"]] = None
     unrealized_pnl_value: Optional[float] = None
     market_cap_tier: Optional[str] = None  # 'Mega', 'Large', 'Mid', 'Small', 'N/A'
     yield_on_cost: Optional[float] = None
@@ -87,6 +93,8 @@ class ActualHoldingDTO(BaseModel):
     upcoming_dividend_native: Optional[float] = None
     dividend_rounds: list[DividendRoundDTO] = Field(default_factory=list)
     dividend_source: Optional[Literal["synced", "manual"]] = None
+    dividend_withholding_rate: Optional[float] = None
+    market: Optional[Literal["TH", "US"]] = None
     fundamentals_updated_at: Optional[float] = None
     pvd_valuation: Optional[PvdHoldingValuationDTO] = None
 
@@ -98,6 +106,7 @@ class ActualSummaryDTO(BaseModel):
     total_realized_profit_ytd: float = 0.0
     passive_income_ytd: float = 0.0
     total_accumulated_dividend: float = 0.0
+    missing_price_symbols: list[str] = Field(default_factory=list)
 
 
 class AllocationTargetDTO(BaseModel):
@@ -107,6 +116,24 @@ class AllocationTargetDTO(BaseModel):
     color: Optional[str] = None
 
 
+class EditIncomeRequestDTO(BaseModel):
+    """Correct a recorded income; omitted fields keep their value."""
+
+    amount_thb: Optional[float] = Field(default=None, gt=0)
+    date: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class IncomeRecordDTO(BaseModel):
+    income_id: str
+    income_type: Literal["Dividend", "Interest", "Rental", "Other"]
+    amount_thb: float
+    date: str
+    source_symbol: Optional[str] = None
+    notes: str = ""
+    recorded_at: Optional[str] = None
+
+
 class ActualPortfolioStateDTO(BaseModel):
     name: Optional[str] = None
     last_updated: Optional[str] = None
@@ -114,6 +141,7 @@ class ActualPortfolioStateDTO(BaseModel):
     summary: ActualSummaryDTO
     allocation_targets: list[AllocationTargetDTO] = []
     holdings: list[ActualHoldingDTO] = []
+    income_records: list[IncomeRecordDTO] = []
     price_refresh_info: Optional[dict[str, str]] = None
     allocation_policy: Optional[dict[str, Any]] = None
     allocation_plan_origin: Optional[dict[str, Any]] = None
@@ -294,6 +322,8 @@ class TransactionItemDTO(BaseModel):
     fx_rate: Optional[float] = None
     cost_thb: float = 0.0
     realized_pnl_thb: Optional[float] = None
+    # Currency part of realized_pnl_thb for USD sells (buy-date vs sell-date FX).
+    realized_fx_pnl_thb: Optional[float] = None
     notes: str = ""
     gross_amount: Optional[str] = None
     commission: Optional[str] = None
@@ -328,7 +358,7 @@ class TransactionItemDTO(BaseModel):
             return v.upper()
         return v
 
-    @field_validator("fx_rate", "realized_pnl_thb", mode="before")
+    @field_validator("fx_rate", "realized_pnl_thb", "realized_fx_pnl_thb", mode="before")
     @classmethod
     def _coerce_opt_float(cls, v):
         if v is None or v == "":
@@ -393,6 +423,12 @@ class SyncDividendsResponseDTO(BaseModel):
     total_dividend_thb: float
     total_upcoming_thb: float = 0.0
     skipped_manual: list[str] = Field(default_factory=list)
+    # Listed holdings whose exchange could not be resolved (no market, no cost currency).
+    skipped_no_market: list[str] = Field(default_factory=list)
+    # "SYMBOL ex-date" of USD rounds valued at the portfolio's current FX (no dated rate).
+    fx_estimated_rounds: list[str] = Field(default_factory=list)
+    # "SYMBOL ex-date" of synced rounds replaced by a payout the user recorded.
+    replaced_by_recorded: list[str] = Field(default_factory=list)
     details: dict[str, list[DividendRoundDTO]]
 
 
@@ -421,6 +457,14 @@ class EditHoldingRequestDTO(BaseModel):
     asset_type: Optional[str] = None
     reason: str = ""
     bucket_id: Optional[str] = None
+    dividend_withholding_rate: Optional[float] = Field(default=None, ge=0, le=1)
+    # True clears a per-holding override back to the currency default (THB 10% / USD 15%).
+    reset_dividend_withholding_rate: bool = False
+    # Listing exchange override; reset_market=True returns to automatic (from cost currency).
+    market: Optional[Literal["TH", "US"]] = None
+    reset_market: bool = False
+    # Leave manual dividend mode: totals come from dividend rounds / sync again.
+    resume_dividend_sync: bool = False
 
 
 class UpsertWatchlistItemRequestDTO(BaseModel):

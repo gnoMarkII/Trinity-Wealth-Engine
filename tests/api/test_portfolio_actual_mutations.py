@@ -140,6 +140,48 @@ def test_record_income_endpoint(authed_client, isolated_mutation_portfolio):
     assert data["summary"]["passive_income_ytd"] == 2_500.0
 
 
+def test_delete_income_endpoint(authed_client, isolated_mutation_portfolio):
+    r = authed_client.post("/api/portfolio/actual/income", json={"income_type": "Interest", "amount_thb": 1_200.0})
+    assert r.status_code == 200
+    records = r.json()["income_records"]
+    assert [rec["amount_thb"] for rec in records] == [1_200.0]
+    cash_before = next(h for h in r.json()["holdings"] if h["symbol"] == "CASH_THB")["units"]
+
+    e = authed_client.put(f"/api/portfolio/actual/income/{records[0]['income_id']}", json={"amount_thb": 1_500.0})
+    assert e.status_code == 200
+    assert e.json()["income_records"][0]["amount_thb"] == 1_500.0
+    assert next(h for h in e.json()["holdings"] if h["symbol"] == "CASH_THB")["units"] == cash_before + 300.0
+    assert authed_client.put(f"/api/portfolio/actual/income/{records[0]['income_id']}", json={"amount_thb": 0}).status_code == 422
+    cash_before += 300.0
+
+    d = authed_client.delete(f"/api/portfolio/actual/income/{records[0]['income_id']}")
+    assert d.status_code == 200
+    data = d.json()
+    assert data["income_records"] == []
+    assert data["summary"]["passive_income_ytd"] == 0.0
+    assert next(h for h in data["holdings"] if h["symbol"] == "CASH_THB")["units"] == cash_before - 1_500.0
+
+
+def test_delete_income_endpoint_maps_errors(authed_client):
+    """Unknown id -> 404, cash no longer covering the reversal -> 422."""
+    # Use the error classes api.error_mapping holds (other fixtures reload tools.portfolio.*).
+    import api.error_mapping as em
+    from api.dependencies import get_portfolio_service
+    from api.main import app
+
+    svc = MagicMock()
+    app.dependency_overrides[get_portfolio_service] = lambda: svc
+    try:
+        svc.delete_income.side_effect = em.IncomeRecordNotFoundError("ไม่พบรายการรายได้ 'x'")
+        assert authed_client.delete("/api/portfolio/actual/income/x").status_code == 404
+        svc.delete_income.side_effect = em.InsufficientCashError("เงินสด THB ไม่พอ")
+        assert authed_client.delete("/api/portfolio/actual/income/x").status_code == 422
+        svc.edit_income.side_effect = em.IncomeRecordNotFoundError("ไม่พบรายการรายได้ 'x'")
+        assert authed_client.put("/api/portfolio/actual/income/x", json={"amount_thb": 5}).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_portfolio_service, None)
+
+
 def test_edit_holding_endpoint(authed_client, isolated_mutation_portfolio):
     r = authed_client.put("/api/portfolio/actual/holdings/PTT/edit", json={"units": 200.0, "reason": "Stock split correction"})
     assert r.status_code == 200

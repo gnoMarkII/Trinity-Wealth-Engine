@@ -41,7 +41,8 @@ from tools.content.notebooklm.source_bundle import (
     MAX_SOURCE_WORDS,
     partition_sources,
 )
-from tools.portfolio.adapters.pvd_allocation_adapters import PvdSidecarVaultAdapter
+from application.portfolio.pvd_ports import PvdSidecarPort
+from core.portfolio.security_identity import with_thai_suffix
 
 
 def _utc_now_iso() -> str:
@@ -66,7 +67,7 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
     def __init__(
         self,
         pvd_service: PvdAllocationService,
-        sidecar_port: Optional[PvdSidecarVaultAdapter] = None,
+        sidecar_port: Optional[PvdSidecarPort] = None,
         intel_reader: Optional[Any] = None,
     ) -> None:
         self._svc = pvd_service
@@ -256,11 +257,9 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
                 all_sc = self._intel_reader.get_equity_sidecars() or {}
                 for tk in top_tickers:
                     base_tk = tk.split("/", 1)[0].strip() if "/" in tk else tk
-                    sc = (
-                        all_sc.get(tk)
-                        or all_sc.get(base_tk)
-                        or all_sc.get(f"{base_tk}.BK")
-                        or all_sc.get(f"{tk}.BK")
+                    sc = next(
+                        (all_sc[k] for k in dict.fromkeys([tk, base_tk, with_thai_suffix(base_tk), with_thai_suffix(tk)]) if all_sc.get(k)),
+                        None,
                     )
                     if sc is not None:
                         matched_sidecars_summary[tk] = {

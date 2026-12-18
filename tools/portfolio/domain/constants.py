@@ -1,4 +1,5 @@
 """Pure domain constants for portfolio management (Zero IO / Zero filesystem paths)."""
+from decimal import Decimal
 
 CASH_THB_SYMBOL = "CASH_THB"
 CASH_USD_SYMBOL = "CASH_USD"
@@ -7,9 +8,18 @@ _CASH_SYMBOLS = (CASH_THB_SYMBOL, CASH_USD_SYMBOL)
 CASH_SYMBOL = CASH_THB_SYMBOL
 
 _FLOAT_EPS = 1e-6
+_DEC_EPS = Decimal(str(_FLOAT_EPS))  # same tolerance for Decimal quantities (B2)
 _MONEY_DP = 2
 _COST_DP = 6
 _PCT_DP = 2
+
+# Single tolerance for "allocation targets must sum to 100%" across backend and UI
+# (frontend mirror: web/src/lib/allocationTolerance.ts).
+ALLOCATION_SUM_TOLERANCE_PCT = 0.01
+
+# Default dividend withholding tax by payout currency (C4). A holding can override it with
+# Holding.dividend_withholding_rate (e.g. a fund that pays gross, or a treaty rate).
+DEFAULT_DIVIDEND_WITHHOLDING_RATES = {"THB": "0.10", "USD": "0.15"}
 
 FUNDAMENTALS_TTL_SECONDS = 86400  # 24 hours
 MARKET_CAP_MEGA_USD = 200_000_000_000

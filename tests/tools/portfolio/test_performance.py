@@ -14,9 +14,10 @@ class TestPerformanceSnapshotCashAggregation:
         """
         pt = isolated_portfolio
         # ฝาก THB และ USD ทั้ง 2 pot
+        pt._update_fx_rate_locked(36.5)
         pt._manage_cash_flow_locked(100_000.0, "deposit", "THB")
         pt._manage_cash_flow_locked(1_000.0, "deposit", "USD")
-        # default fx = 36.5 → 1000 USD = 36,500 THB
+        # fx = 36.5 → 1000 USD = 36,500 THB
 
         result = pt.record_performance_snapshot.invoke({"refresh_prices": False})
         assert "[PERF]" in result
@@ -163,7 +164,7 @@ class TestReadPerformanceHistoryAddons:
     def test_snapshot_7_columns(self, isolated_portfolio, tmp_vault):
         pt = isolated_portfolio
         pt._manage_cash_flow_locked(50_000.0, "deposit", "THB")
-        pt.record_income.invoke({"income_type": "Dividend", "amount_thb": 1500.0})
+        pt.record_income.invoke({"income_type": "Interest", "amount_thb": 1500.0})
 
         result = pt.record_performance_snapshot.invoke({"refresh_prices": False})
         assert "[PERF]" in result
@@ -179,6 +180,43 @@ class TestReadPerformanceHistoryAddons:
         data_row = rows[-1]
         assert len(data_row) == len(perf_mod._PERFORMANCE_LOG_HEADER)
         assert float(data_row[6]) == pytest.approx(1500.0)  # Passive_Income_YTD
+
+    def test_snapshot_date_and_ytd_share_local_date(self, isolated_portfolio, tmp_vault, monkeypatch):
+        """01:00 local on 1 Jan in Bangkok is still 31 Dec in UTC: Date and YTD must agree."""
+        from datetime import datetime as real_dt, timedelta, timezone as tz
+        import tools.portfolio.performance as perf_mod
+        import tools.portfolio.domain.calculations as calc_mod
+
+        bangkok = tz(timedelta(hours=7))
+
+        class FrozenDatetime(real_dt):
+            @classmethod
+            def now(cls, tzinfo=None):
+                utc = real_dt(2026, 12, 31, 18, 0, tzinfo=tz.utc)
+                return cls.fromtimestamp(utc.timestamp(), tzinfo) if tzinfo else utc.astimezone(bangkok)
+
+            def astimezone(self, tzinfo=None):
+                return real_dt.astimezone(self, tzinfo or bangkok)
+
+        seen = {}
+        real_ytd = calc_mod.compute_realized_pnl_ytd
+
+        def spy_ytd(rows, as_of_date):
+            seen["as_of"] = as_of_date
+            return real_ytd(rows, as_of_date)
+
+        monkeypatch.setattr(perf_mod, "datetime", FrozenDatetime)
+        monkeypatch.setattr(calc_mod, "compute_realized_pnl_ytd", spy_ytd)
+        pt = isolated_portfolio
+        pt._manage_cash_flow_locked(1_000.0, "deposit", "THB")
+        pt.record_performance_snapshot.invoke({"refresh_prices": False})
+
+        import csv
+        with perf_mod._get_performance_filepath("default").open("r", encoding="utf-8") as f:
+            row = list(csv.DictReader(f))[-1]
+        assert row["Date"] == "2027-01-01"
+        assert seen["as_of"] == "2027-01-01"
+        assert row["Cutoff_UTC"].startswith("2026-12-31T18:00")
 
     def test_snapshot_header_migration(self, isolated_portfolio, tmp_vault):
         pt = isolated_portfolio
@@ -343,3 +381,27 @@ class TestPortfolioAttributionServiceWiring:
         assert multi["is_reconciled"] is True
         assert multi["net_active_return"] > 0.0
 
+
+
+class TestBucketAttributionRequiresPeriodReturns:
+    def test_missing_returns_are_rejected_not_defaulted(self, isolated_portfolio):
+        """C3: since-inception return is not a period return and a missing benchmark is not 0%."""
+        from tools.portfolio.service import PortfolioService
+
+        pt = isolated_portfolio
+        pt._manage_cash_flow_locked(100_000.0, "deposit", "THB")
+        perf_service = PortfolioService()._perf_service
+
+        with pytest.raises(ValueError, match="benchmark_returns missing for .*defensive"):
+            perf_service.compute_portfolio_bucket_attribution(
+                portfolio_id="default",
+                benchmark_weights={"core_equities": 0.6, "defensive": 0.2, "cash": 0.2},
+                portfolio_returns={"core_equities": 0.0, "defensive": 0.0, "cash": 0.01},
+                benchmark_returns={"core_equities": 0.08, "cash": 0.01},
+            )
+        with pytest.raises(ValueError, match="portfolio_returns missing"):
+            perf_service.compute_portfolio_bucket_attribution(
+                portfolio_id="default",
+                benchmark_weights={"core_equities": 0.6, "defensive": 0.2, "cash": 0.2},
+                benchmark_returns={"core_equities": 0.08, "defensive": 0.02, "cash": 0.01},
+            )

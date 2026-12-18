@@ -1,7 +1,7 @@
+from decimal import Decimal
 import csv
 import io
 from datetime import datetime, date, timedelta
-from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -139,289 +139,429 @@ def test_fetch_fx_rate_source_reporting(clean_portfolio, monkeypatch):
     assert source == "live"
 
 
-def test_tz_aware_dividend_index_normalized(clean_portfolio, monkeypatch):
-    """Test timezone-aware index from yfinance dividends does not raise TypeError."""
-    pt = clean_portfolio
-    pid = "default"
-    post, state = pt._load_or_init(pid)
+def _ledger_buy(tx_id, timestamp, symbol, units, price, currency, fx_rate):
+    """Append a BUY row to the ledger the service reads (via its repository)."""
+    import tools.portfolio as tp
+    from tools.portfolio.domain.ledger_change import LedgerChange
 
-    # Add AAPL holding
-    aapl = Holding(
-        symbol="AAPL",
-        asset_type="Stock",
-        units=10.0,
-        avg_cost_usd=150.0,
-        current_price_usd=180.0,
-    )
-    state.holdings.append(aapl)
+    repo = tp.get_default_service()._cash_flow_service.repo
+    row = {
+        "Transaction_ID": tx_id, "Timestamp": timestamp, "Symbol": symbol, "Action": "BUY",
+        "Units": f"{units:g}", "Price": f"{price:.4f}", "Currency": currency,
+        "FX_Rate": f"{fx_rate:.4f}" if fx_rate is not None else "", "Cash_Adjusted": "NO",
+    }
+    with repo.unit_of_work("default") as uow:
+        uow.commit(uow.load_state(), LedgerChange(kind="append", row=row, tx_id=tx_id))
+
+
+class _FakeDividends:
+    """DividendHistoryPort stand-in: symbol -> list of {ex_date, pay_date, dps, currency}."""
+
+    def __init__(self, data):
+        self.data = data
+        self.queried = []
+        self.markets = {}
+
+    def fetch_dividend_history(self, symbols, markets=None):
+        self.queried.extend(symbols)
+        self.markets.update(markets or {})
+        return {s: list(self.data.get(s, [])) for s in symbols}
+
+
+class _FakeFx:
+    """MarketPricePort stand-in for fetch_fx_rate only."""
+
+    def __init__(self, rate=None):
+        self.rate = rate
+
+    def fetch_fx_rate(self, date_str=None, fallback_rate=None):
+        if self.rate is None:
+            return 36.5, "fallback"
+        return self.rate, "historical"
+
+
+def _wire(monkeypatch, dividends, fx_rate=None):
+    import tools.portfolio as tp
+
+    cash_flow = tp.get_default_service()._cash_flow_service
+    monkeypatch.setattr(cash_flow, "dividend_provider", _FakeDividends(dividends))
+    monkeypatch.setattr(cash_flow, "price_provider", _FakeFx(fx_rate))
+    return cash_flow.dividend_provider
+
+
+def _add_holding(pt, holding, pid="default"):
+    post, state = pt._load_or_init(pid)
+    state.holdings.append(holding)
     pt._save(post, state, pid)
 
-    # Append BUY trade on 2023-01-01 (prior to 2023-05-10 XD)
-    _write_trade_row(
-        pt=pt,
-        pid=pid,
-        tx_id="tx-test-01",
-        timestamp="2023-01-01T10:00:00Z",
-        symbol="AAPL",
-        action="BUY",
-        units=10.0,
-        price=150.0,
-        currency="USD",
-        fx_rate=35.0,
-        cost_thb=52500.0,
-    )
 
-    # Mock yfinance dividends with tz-aware America/New_York DatetimeIndex
-    tz_index = pd.date_range("2023-05-10", periods=2, freq="90D", tz="America/New_York")
-    mock_div_series = pd.Series([0.24, 0.24], index=tz_index)
+def test_usd_dividend_uses_dated_fx_and_15pct_withholding(clean_portfolio, monkeypatch):
+    pt = clean_portfolio
+    _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=10.0, avg_cost_usd=150.0, current_price_usd=180.0))
+    _ledger_buy("tx-test-01", "2023-01-01T10:00:00Z", "AAPL", 10.0, 150.0, "USD", 35.0)
+    _wire(monkeypatch, {"AAPL": [
+        {"ex_date": "2023-05-10", "pay_date": "2023-05-20", "dps": 0.24, "currency": "USD"},
+        {"ex_date": "2023-08-08", "pay_date": "2023-08-18", "dps": 0.24, "currency": "USD"},
+    ]}, fx_rate=35.0)
 
-    mock_ticker = MagicMock()
-    mock_ticker.dividends = mock_div_series
-    monkeypatch.setattr(pt.dividends.yf, "Ticker", lambda sym: mock_ticker)
-
-    # Mock batch FX download with tz-aware UTC DatetimeIndex
-    fx_index = pd.date_range("2023-01-01", "2024-01-01", freq="D", tz="UTC")
-    mock_fx_series = pd.Series(35.0, index=fx_index)
-    mock_fx_df = pd.DataFrame({"Close": mock_fx_series})
-    monkeypatch.setattr(pt.dividends.yf, "download", lambda *a, **k: mock_fx_df)
-
-    res = pt.sync_dividends_from_history(pid)
+    res = pt.sync_dividends_from_history("default")
     assert res["synced_symbols"] == 1
     assert res["total_rounds"] == 2
     # 10 units * 0.24 * 35.0 * (1 - 0.15) = 71.40 per round -> total 142.80
     assert res["total_dividend_thb"] == 142.80
-    assert len(res["details"]["AAPL"]) == 2
+    assert {r["fx_source"] for r in res["details"]["AAPL"]} == {"historical"}
+    assert res["fx_estimated_rounds"] == []
 
 
-def test_sync_narrow_lock_reprotects_concurrent_manual_edit(clean_portfolio, monkeypatch):
-    """Confirm TOCTOU re-check during Phase 3 prevents overwriting manual edits made during Phase 2."""
+def test_usd_dividend_without_dated_fx_is_flagged_as_estimated(clean_portfolio, monkeypatch):
+    """No dated market rate: the portfolio's current FX (37.0) is used and the round is flagged."""
     pt = clean_portfolio
-    pid = "default"
-    post, state = pt._load_or_init(pid)
+    _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=10.0, avg_cost_usd=150.0, current_price_usd=180.0))
+    _ledger_buy("tx-test-01", "2023-01-01T10:00:00Z", "AAPL", 10.0, 150.0, "USD", 35.0)
+    _wire(monkeypatch, {"AAPL": [{"ex_date": "2023-05-10", "pay_date": "2023-05-20", "dps": 1.0, "currency": "USD"}]})
 
-    aapl = Holding(
-        symbol="AAPL",
-        asset_type="Stock",
-        units=10.0,
-        avg_cost_usd=150.0,
-        accumulated_dividend_thb=0.0,
-        dividend_source=None,
-    )
-    state.holdings.append(aapl)
-    pt._save(post, state, pid)
+    res = pt.sync_dividends_from_history("default")
+    rnd = res["details"]["AAPL"][0]
+    assert rnd["fx_rate"] == 37.0  # never the 36.5 placeholder the provider returned
+    assert rnd["fx_source"] == "portfolio_current"
+    assert res["fx_estimated_rounds"] == ["AAPL 2023-05-10"]
+    # 10 * 1.0 * 37.0 * 0.85
+    assert res["total_dividend_thb"] == 314.50
 
-    _write_trade_row(
-        pt=pt,
-        pid=pid,
-        tx_id="tx-test-02",
-        timestamp="2023-01-01T10:00:00Z",
-        symbol="AAPL",
-        action="BUY",
-        units=10.0,
-        price=150.0,
-        currency="USD",
-        fx_rate=35.0,
-        cost_thb=52500.0,
-    )
 
-    tz_index = pd.date_range("2023-05-10", periods=1, freq="90D")
-    mock_div_series = pd.Series([1.0], index=tz_index)
-    mock_ticker = MagicMock()
-    mock_ticker.dividends = mock_div_series
-    monkeypatch.setattr(pt.dividends.yf, "Ticker", lambda sym: mock_ticker)
-    monkeypatch.setattr(pt.dividends, "_fetch_batch_fx", lambda *a, **k: None)
+def test_manual_dividend_holding_is_skipped(clean_portfolio, monkeypatch):
+    """A manually maintained dividend total is never overwritten by a sync."""
+    pt = clean_portfolio
+    _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=10.0, avg_cost_usd=150.0,
+                             accumulated_dividend_thb=999.0, dividend_source="manual"))
+    _ledger_buy("tx-test-02", "2023-01-01T10:00:00Z", "AAPL", 10.0, 150.0, "USD", 35.0)
+    provider = _wire(monkeypatch, {"AAPL": [{"ex_date": "2023-05-10", "dps": 1.0, "currency": "USD"}]}, fx_rate=35.0)
 
-    # Hook into Phase 2 calculation to simulate concurrent edit
-    original_calc = pt.dividends._calculate_symbol_dividends
-
-    def concurrent_edit_during_calc(*args, **kwargs):
-        # Simulate another request editing AAPL to manual
-        p, s = pt._load_or_init(pid)
-        target = pt._find_holding(s, "AAPL")
-        target.accumulated_dividend_thb = 999.0
-        target.dividend_source = "manual"
-        pt._save(p, s, pid)
-        return original_calc(*args, **kwargs)
-
-    monkeypatch.setattr(pt.dividends, "_calculate_symbol_dividends", concurrent_edit_during_calc)
-
-    res = pt.sync_dividends_from_history(pid)
-
-    # AAPL must be skipped and placed in skipped_manual
+    res = pt.sync_dividends_from_history("default")
     assert "AAPL" in res["skipped_manual"]
     assert res["synced_symbols"] == 0
-
-    # Holding must retain manual value 999.0
-    _, final_state = pt._load_or_init(pid)
+    assert provider.queried == []
+    _, final_state = pt._load_or_init("default")
     final_aapl = pt._find_holding(final_state, "AAPL")
     assert final_aapl.accumulated_dividend_thb == 999.0
     assert final_aapl.dividend_source == "manual"
 
 
-def test_batch_fx_lookup_and_asof(clean_portfolio):
-    """Verify _get_fx_at_date properly resolves dates using .asof() in memory."""
+def test_thb_dividend_uses_10pct_withholding_without_fx(clean_portfolio, monkeypatch):
     pt = clean_portfolio
-    fx_dates = pd.to_datetime(["2023-05-08", "2023-05-09", "2023-05-10", "2023-05-12"])
-    fx_series = pd.Series([34.1, 34.2, 34.3, 34.5], index=fx_dates)
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=1000.0, avg_cost_thb=35.0, current_price_thb=36.0))
+    _ledger_buy("tx-test-03", "2023-01-01T10:00:00Z", "PTT", 1000.0, 35.0, "THB", None)
+    _wire(monkeypatch, {"PTT": [{"ex_date": "2023-09-01", "pay_date": "2023-09-20", "dps": 2.0, "currency": "THB"}]})
 
-    # Exact date
-    rate1 = pt.dividends._get_fx_at_date(fx_series, date(2023, 5, 10), 36.0)
-    assert rate1 == 34.3
-
-    # Weekend date (May 11 -> asof May 10)
-    rate2 = pt.dividends._get_fx_at_date(fx_series, date(2023, 5, 11), 36.0)
-    assert rate2 == 34.3
-
-    # Before earliest -> fallback
-    rate3 = pt.dividends._get_fx_at_date(fx_series, date(2023, 5, 1), 36.0)
-    assert rate3 == 36.0
-
-
-def test_thai_stock_tax_and_symbol(clean_portfolio, monkeypatch):
-    """Verify Thai stocks (THB) use 10% tax rate and query with .BK."""
-    pt = clean_portfolio
-    pid = "default"
-    post, state = pt._load_or_init(pid)
-
-    ptt = Holding(
-        symbol="PTT",
-        asset_type="Stock",
-        units=1000.0,
-        avg_cost_thb=35.0,
-        current_price_thb=36.0,
-    )
-    state.holdings.append(ptt)
-    pt._save(post, state, pid)
-
-    _write_trade_row(
-        pt=pt,
-        pid=pid,
-        tx_id="tx-test-03",
-        timestamp="2023-01-01T10:00:00Z",
-        symbol="PTT",
-        action="BUY",
-        units=1000.0,
-        price=35.0,
-        currency="THB",
-        fx_rate=None,
-        cost_thb=35000.0,
-    )
-
-    tz_index = pd.date_range("2023-09-01", periods=1, freq="D")
-    mock_div_series = pd.Series([2.0], index=tz_index)
-
-    mock_ticker = MagicMock()
-    mock_ticker.dividends = mock_div_series
-    queried_symbols = []
-
-    def mock_ticker_call(sym):
-        queried_symbols.append(sym)
-        return mock_ticker
-
-    monkeypatch.setattr(pt.dividends.yf, "Ticker", mock_ticker_call)
-    monkeypatch.setattr(pt.dividends, "_fetch_batch_fx", lambda *a, **k: None)
-
-    res = pt.sync_dividends_from_history(pid)
-    assert "PTT.BK" in queried_symbols
+    res = pt.sync_dividends_from_history("default")
     assert res["synced_symbols"] == 1
     # 1000 units * 2.0 THB * (1 - 0.10 tax) = 1800.0 THB
     assert res["total_dividend_thb"] == 1800.0
-    assert res["details"]["PTT"][0]["tax_rate"] == 0.10
+    rnd = res["details"]["PTT"][0]
+    assert rnd["tax_rate"] == 0.10
+    assert rnd["fx_rate"] == 1.0 and rnd["fx_source"] == "native"
 
 
 def test_anti_drift_summary(clean_portfolio, monkeypatch):
-    """Verify state.summary.total_accumulated_dividend equals sum of holdings accumulated dividends."""
+    """state.summary.total_accumulated_dividend equals the sum of holdings' accumulated dividends."""
     pt = clean_portfolio
-    pid = "default"
-    post, state = pt._load_or_init(pid)
+    post, state = pt._load_or_init("default")
+    state.holdings = [
+        Holding(symbol="H1", asset_type="Stock", units=10.0, avg_cost_thb=100.0),
+        Holding(symbol="H2", asset_type="Stock", units=10.0, avg_cost_thb=100.0),
+    ]
+    pt._save(post, state, "default")
+    _ledger_buy("tx-h1", "2023-01-01T10:00:00Z", "H1", 10.0, 100.0, "THB", None)
+    _ledger_buy("tx-h2", "2023-01-01T10:00:00Z", "H2", 10.0, 100.0, "THB", None)
+    rec = [{"ex_date": "2023-09-01", "pay_date": "2023-09-20", "dps": 5.0, "currency": "THB"}]
+    _wire(monkeypatch, {"H1": rec, "H2": rec})
 
-    # Reset holdings to just H1 and H2 for clean isolated verification
-    h1 = Holding(symbol="H1", asset_type="Stock", units=10.0, avg_cost_thb=100.0)
-    h2 = Holding(symbol="H2", asset_type="Stock", units=10.0, avg_cost_thb=100.0)
-    state.holdings = [h1, h2]
-    pt._save(post, state, pid)
-
-    _write_trade_row(pt, pid, "tx-h1", "2023-01-01T10:00:00Z", "H1", "BUY", 10.0, 100.0, "THB", None, 1000.0)
-    _write_trade_row(pt, pid, "tx-h2", "2023-01-01T10:00:00Z", "H2", "BUY", 10.0, 100.0, "THB", None, 1000.0)
-
-    tz_index = pd.date_range("2023-09-01", periods=1, freq="D")
-    mock_div_series = pd.Series([5.0], index=tz_index)
-    mock_ticker = MagicMock()
-    mock_ticker.dividends = mock_div_series
-    monkeypatch.setattr(pt.dividends.yf, "Ticker", lambda sym: mock_ticker)
-    monkeypatch.setattr(pt.dividends, "_fetch_batch_fx", lambda *a, **k: None)
-
-    res = pt.sync_dividends_from_history(pid)
-    _, final_state = pt._load_or_init(pid)
-    expected_sum = sum(h.accumulated_dividend_thb or 0.0 for h in final_state.holdings)
+    res = pt.sync_dividends_from_history("default")
+    _, final_state = pt._load_or_init("default")
+    expected_sum = sum((h.accumulated_dividend_thb or 0) for h in final_state.holdings)
     assert final_state.summary.total_accumulated_dividend == expected_sum
-    assert final_state.summary.total_accumulated_dividend == res["total_dividend_thb"]
+    assert float(final_state.summary.total_accumulated_dividend) == res["total_dividend_thb"] == 90.0
 
 
 def test_received_vs_upcoming_partitioning(clean_portfolio, monkeypatch):
-    """Confirm rounds with future pay_date are categorized as upcoming and excluded from accumulated_dividend_thb."""
+    """Rounds with a future pay_date are upcoming and excluded from accumulated_dividend_thb."""
     pt = clean_portfolio
-    pid = "default"
-    post, state = pt._load_or_init(pid)
-
-    pg = Holding(
-        symbol="PG",
-        asset_type="Stock",
-        units=2.0,
-        avg_cost_usd=140.0,
-    )
-    state.holdings.append(pg)
-    pt._save(post, state, pid)
-
-    _write_trade_row(
-        pt=pt,
-        pid=pid,
-        tx_id="tx-pg-buy",
-        timestamp="2025-01-01T10:00:00Z",
-        symbol="PG",
-        action="BUY",
-        units=2.0,
-        price=140.0,
-        currency="USD",
-        fx_rate=35.0,
-        cost_thb=9800.0,
-    )
-
-    # 2 rounds:
-    # 1. 100 days ago (Ex-Date past, Pay Date past) -> Received
-    # 2. 10 days ago (Ex-Date past, Pay Date 5 days in future) -> Upcoming
+    _add_holding(pt, Holding(symbol="PG", asset_type="Stock", units=2.0, avg_cost_usd=140.0))
+    _ledger_buy("tx-pg-buy", "2025-01-01T10:00:00Z", "PG", 2.0, 140.0, "USD", 35.0)
     d1 = date.today() - timedelta(days=100)
     d2 = date.today() - timedelta(days=10)
-    future_pay_date = date.today() + timedelta(days=5)
+    _wire(monkeypatch, {"PG": [
+        {"ex_date": d1.isoformat(), "pay_date": (d1 + timedelta(days=14)).isoformat(), "dps": 1.0, "currency": "USD"},
+        {"ex_date": d2.isoformat(), "pay_date": (date.today() + timedelta(days=5)).isoformat(), "dps": 1.0, "currency": "USD"},
+    ]}, fx_rate=37.0)
 
-    dates = pd.to_datetime([d1.isoformat(), d2.isoformat()])
-    mock_div_series = pd.Series([1.0, 1.0], index=dates)
-
-    mock_ticker = MagicMock()
-    mock_ticker.dividends = mock_div_series
-    mock_ticker.calendar = {"Dividend Date": future_pay_date, "Ex-Dividend Date": d2}
-    monkeypatch.setattr(pt.dividends.yf, "Ticker", lambda sym: mock_ticker)
-    monkeypatch.setattr(pt.dividends, "_fetch_batch_fx", lambda *a, **k: None)
-
-    res = pt.sync_dividends_from_history(pid)
+    res = pt.sync_dividends_from_history("default")
     assert res["total_rounds"] == 2
     assert res["total_received_rounds"] == 1
     assert res["total_upcoming_rounds"] == 1
-
-    # Round 1: 2.0 units * 1.0 * 37.0 * 0.85 = 62.90 THB ($1.70 native)
+    # 2.0 units * 1.0 * 37.0 * 0.85 = 62.90 THB ($1.70 native) each
     assert res["total_dividend_thb"] == 62.90
     assert res["total_upcoming_thb"] == 62.90
 
-    _, final_state = pt._load_or_init(pid)
+    _, final_state = pt._load_or_init("default")
     final_pg = pt._find_holding(final_state, "PG")
-    assert final_pg.accumulated_dividend_thb == 62.90
-    assert final_pg.accumulated_dividend_native == 1.70
-    assert final_pg.upcoming_dividend_thb == 62.90
-    assert final_pg.upcoming_dividend_native == 1.70
+    assert final_pg.accumulated_dividend_thb == Decimal("62.90")
+    assert final_pg.accumulated_dividend_native == Decimal("1.70")
+    assert final_pg.upcoming_dividend_thb == Decimal("62.90")
+    assert final_pg.upcoming_dividend_native == Decimal("1.70")
     assert len(final_pg.dividend_rounds) == 2
     assert final_pg.dividend_rounds[0].status == "upcoming"  # latest first
     assert final_pg.dividend_rounds[1].status == "received"
+    assert final_state.summary.total_accumulated_dividend == Decimal("62.90")
 
-    # State summary total_accumulated_dividend must only include received 62.90
-    assert final_state.summary.total_accumulated_dividend == 62.90
 
+def test_market_comes_from_holding_not_ticker_suffix(clean_portfolio, monkeypatch):
+    """The service passes each holding's exchange; funds/gold are never looked up by ticker."""
+    pt = clean_portfolio
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=100.0, avg_cost_thb=35.0))
+    _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=1.0, avg_cost_usd=150.0))
+    _add_holding(pt, Holding(symbol="KOF", asset_type="Stock", units=1.0, avg_cost_thb=10.0, market="US"))
+    _add_holding(pt, Holding(symbol="SCBS&P500E", asset_type="Fund", units=10.0, avg_cost_thb=10.0))
+    _add_holding(pt, Holding(symbol="GOLD-99.99", asset_type="Gold", units=1.0, avg_cost_usd=2000.0))
+    _add_holding(pt, Holding(symbol="MYST", asset_type="Stock", units=1.0))
+    provider = _wire(monkeypatch, {}, fx_rate=35.0)
+
+    res = pt.sync_dividends_from_history("default")
+    assert provider.markets == {"PTT": "TH", "AAPL": "US", "KOF": "US"}
+    assert set(provider.queried) == {"PTT", "AAPL", "KOF"}
+    assert res["skipped_no_market"] == ["MYST"]
+
+
+def test_yfinance_adapter_maps_market_to_ticker_and_currency(monkeypatch):
+    """Only the adapter knows yfinance's '.BK' convention; currency follows the market."""
+    from tools.portfolio.adapters import dividend_yfinance_adapter as mod
+
+    asked = []
+
+    class _Ticker:
+        def __init__(self, sym):
+            asked.append(sym)
+            self.dividends = pd.Series([1.0], index=pd.to_datetime(["2024-03-01"]))
+
+    monkeypatch.setattr(mod.yf, "Ticker", _Ticker)
+    out = mod.DividendYFinanceAdapter().fetch_dividend_history(
+        ["PTT", "AAPL", "UNKNOWN"], markets={"PTT": "TH", "AAPL": "US"}
+    )
+    assert asked == ["PTT.BK", "AAPL"]
+    assert out["PTT"][0]["currency"] == "THB"
+    assert out["AAPL"][0]["currency"] == "USD"
+    assert out["UNKNOWN"] == []
+
+
+# --- Recorded payouts vs sync ------------------------------------------------------------
+
+def _record_dividend(pt, symbol, amount, on):
+    import tools.portfolio as tp
+
+    tp.get_default_service().structured_record_income(
+        income_type="Dividend", amount_thb=amount, source_symbol=symbol, date=on, portfolio_id="default"
+    )
+
+
+def test_recorded_dividend_survives_sync_and_replaces_matching_round(clean_portfolio, monkeypatch):
+    pt = clean_portfolio
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=1000.0, avg_cost_thb=35.0))
+    _ledger_buy("tx-ptt", "2023-01-01T10:00:00Z", "PTT", 1000.0, 35.0, "THB", None)
+    # Actual cash received for the Sept round (after the broker's own deductions)
+    _record_dividend(pt, "PTT", 1790.0, "2023-09-20")
+    _, st = pt._load_or_init("default")
+    assert pt._find_holding(st, "PTT").accumulated_dividend_thb == Decimal("1790.00")
+
+    _wire(monkeypatch, {"PTT": [
+        {"ex_date": "2023-09-01", "pay_date": "2023-09-18", "dps": 2.0, "currency": "THB"},  # settled by the record
+        {"ex_date": "2024-03-01", "pay_date": "2024-03-20", "dps": 1.0, "currency": "THB"},  # not recorded
+    ]})
+    res = pt.sync_dividends_from_history("default")
+
+    assert res["replaced_by_recorded"] == ["PTT 2023-09-01"]
+    _, st = pt._load_or_init("default")
+    ptt = pt._find_holding(st, "PTT")
+    origins = sorted((r.origin, r.ex_date) for r in ptt.dividend_rounds)
+    assert origins == [("recorded", "2023-09-20"), ("synced", "2024-03-01")]
+    # 1790 recorded + 1000 * 1.0 * 0.9 synced = 2690, never 1790 + 1800 + 900
+    assert ptt.accumulated_dividend_thb == Decimal("2690.00")
+    assert st.summary.total_accumulated_dividend == Decimal("2690.00")
+    assert res["total_dividend_thb"] == 2690.0
+
+    # A second sync is stable (the record keeps replacing the same round)
+    res2 = pt.sync_dividends_from_history("default")
+    _, st = pt._load_or_init("default")
+    assert pt._find_holding(st, "PTT").accumulated_dividend_thb == Decimal("2690.00")
+    assert res2["replaced_by_recorded"] == ["PTT 2023-09-01"]
+
+
+def test_unmatched_recorded_dividend_counts_on_top(clean_portfolio, monkeypatch):
+    pt = clean_portfolio
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=1000.0, avg_cost_thb=35.0))
+    _ledger_buy("tx-ptt", "2023-01-01T10:00:00Z", "PTT", 1000.0, 35.0, "THB", None)
+    _record_dividend(pt, "PTT", 500.0, "2023-06-15")  # special payout the feed doesn't list
+    _wire(monkeypatch, {"PTT": [{"ex_date": "2023-09-01", "pay_date": "2023-09-18", "dps": 2.0, "currency": "THB"}]})
+
+    res = pt.sync_dividends_from_history("default")
+    assert res["replaced_by_recorded"] == []
+    _, st = pt._load_or_init("default")
+    assert pt._find_holding(st, "PTT").accumulated_dividend_thb == Decimal("2300.00")  # 500 + 1800
+
+
+def test_manual_dividend_total_is_kept_until_sync_is_resumed(clean_portfolio, monkeypatch):
+    import tools.portfolio as tp
+
+    pt = clean_portfolio
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=1000.0, avg_cost_thb=35.0))
+    _ledger_buy("tx-ptt", "2023-01-01T10:00:00Z", "PTT", 1000.0, 35.0, "THB", None)
+    _wire(monkeypatch, {"PTT": [{"ex_date": "2023-09-01", "pay_date": "2023-09-18", "dps": 2.0, "currency": "THB"}]})
+    pt.sync_dividends_from_history("default")
+
+    svc = tp.get_default_service()
+    state = svc.structured_edit_holding("PTT", accumulated_dividend_thb=5000.0)
+    ptt = next(h for h in state.holdings if h.symbol == "PTT")
+    assert ptt.dividend_source == "manual" and ptt.accumulated_dividend_thb == Decimal("5000.00")
+    assert state.summary.total_accumulated_dividend == Decimal("5000.00")
+
+    res = pt.sync_dividends_from_history("default")
+    assert "PTT" in res["skipped_manual"]
+    _, st = pt._load_or_init("default")
+    assert pt._find_holding(st, "PTT").accumulated_dividend_thb == Decimal("5000.00")
+
+    state = svc.structured_edit_holding("PTT", resume_dividend_sync=True)
+    ptt = next(h for h in state.holdings if h.symbol == "PTT")
+    assert ptt.dividend_source is None
+    assert ptt.accumulated_dividend_thb == Decimal("1800.00")  # back to the synced rounds
+    assert state.summary.total_accumulated_dividend == Decimal("1800.00")
+
+
+# --- Deleting a recorded income ----------------------------------------------------------
+
+def test_delete_recorded_dividend_reverses_cash_ytd_and_round(clean_portfolio, monkeypatch):
+    import tools.portfolio as tp
+    from tools.portfolio.domain.models import _now_iso
+
+    pt = clean_portfolio
+    svc = tp.get_default_service()
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=1000.0, avg_cost_thb=35.0))
+    _ledger_buy("tx-ptt", "2023-01-01T10:00:00Z", "PTT", 1000.0, 35.0, "THB", None)
+    _wire(monkeypatch, {"PTT": [{"ex_date": "2023-09-01", "pay_date": "2023-09-18", "dps": 2.0, "currency": "THB"}]})
+    today = _now_iso()[:10]
+    svc.structured_record_income(income_type="Interest", amount_thb=10_000.0, date=today)  # cash buffer
+    state = svc.structured_record_income(income_type="Dividend", amount_thb=1790.0, source_symbol="PTT", date="2023-09-20")
+    pt.sync_dividends_from_history("default")
+    _, st = pt._load_or_init("default")
+    assert pt._find_holding(st, "PTT").accumulated_dividend_thb == Decimal("1790.00")  # replaced the synced round
+    cash_before = Decimal(str(pt._find_holding(st, "CASH_THB").units))
+    ytd_before = Decimal(str(st.summary.passive_income_ytd))
+    div_id = next(r.income_id for r in state.income_records if r.income_type == "Dividend")
+
+    state = svc.delete_income(div_id)
+    ptt = next(h for h in state.holdings if h.symbol == "PTT")
+    assert [r.origin for r in ptt.dividend_rounds] == ["synced"] * len(ptt.dividend_rounds)
+    assert Decimal(str(next(h for h in state.holdings if h.symbol == "CASH_THB").units)) == cash_before - Decimal("1790")
+    # Dated in 2023, so it never was in this year's total
+    assert Decimal(str(state.summary.passive_income_ytd)) == ytd_before
+    assert [r.income_type for r in state.income_records] == ["Interest"]
+
+    # The next sync counts the market round again (1000 * 2.0 * 0.9)
+    pt.sync_dividends_from_history("default")
+    _, st = pt._load_or_init("default")
+    assert pt._find_holding(st, "PTT").accumulated_dividend_thb == Decimal("1800.00")
+    assert st.summary.total_accumulated_dividend == Decimal("1800.00")
+
+
+def test_delete_income_this_year_and_guards(clean_portfolio):
+    import pytest as _pytest
+    import tools.portfolio as tp
+    from tools.portfolio.domain.errors import IncomeRecordNotFoundError, InsufficientCashError
+    from tools.portfolio.domain.models import _now_iso
+
+    pt = clean_portfolio
+    svc = tp.get_default_service()
+    state = svc.structured_record_income(income_type="Rental", amount_thb=3000.0, date=_now_iso()[:10])
+    assert Decimal(str(state.summary.passive_income_ytd)) == Decimal("3000")
+    inc_id = state.income_records[-1].income_id
+
+    # Spend the cash: the reversal must not push cash negative
+    pt._manage_cash_flow_locked(51_000.0, "withdraw", "THB")  # 53,000 -> 2,000 < 3,000
+    with _pytest.raises(InsufficientCashError):
+        svc.delete_income(inc_id)
+    pt._manage_cash_flow_locked(51_000.0, "deposit", "THB")
+
+    state = svc.delete_income(inc_id)
+    assert Decimal(str(state.summary.passive_income_ytd)) == Decimal("0")
+    assert state.income_records == []
+    with _pytest.raises(IncomeRecordNotFoundError):
+        svc.delete_income(inc_id)
+
+
+# --- Recorded USD payouts & editing a recorded income ------------------------------------
+
+def test_recorded_usd_dividend_carries_usd_equivalent(clean_portfolio, monkeypatch):
+    import pytest as _pytest
+    import tools.portfolio as tp
+
+    pt = clean_portfolio
+    svc = tp.get_default_service()
+    _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=10.0, avg_cost_usd=150.0))
+    _wire(monkeypatch, {}, fx_rate=35.0)  # dated market rate
+
+    state = svc.structured_record_income(income_type="Dividend", amount_thb=350.0, source_symbol="AAPL", date="2026-05-15")
+    aapl = next(h for h in state.holdings if h.symbol == "AAPL")
+    rnd = aapl.dividend_rounds[0]
+    assert (rnd.currency, rnd.fx_source, rnd.fx_rate, rnd.net_native, rnd.net_thb) == ("USD", "historical", 35.0, 10.0, 350.0)
+    assert aapl.accumulated_dividend_thb == Decimal("350.00")
+    assert aapl.accumulated_dividend_native == Decimal("10.0000")
+
+    # No dated rate -> portfolio rate, flagged
+    _wire(monkeypatch, {}, fx_rate=None)
+    state = svc.structured_record_income(income_type="Dividend", amount_thb=370.0, source_symbol="AAPL", date="2026-08-15")
+    rnd = next(r for r in next(h for h in state.holdings if h.symbol == "AAPL").dividend_rounds if r.ex_date == "2026-08-15")
+    assert (rnd.fx_source, rnd.fx_rate, rnd.net_native) == ("portfolio_current", 37.0, 10.0)
+
+    # Neither -> fail closed (a portfolio holding USD can't even be saved without a rate,
+    # so exercise the round builder directly)
+    _, st = pt._load_or_init("default")
+    st.fx_rates = {}
+    cash_flow = svc._cash_flow_service
+    with _pytest.raises(ValueError, match="บันทึกปันผล AAPL"):
+        cash_flow._recorded_dividend_round(st, pt._find_holding(st, "AAPL"), "inc_x", Decimal("100"), "2026-09-15")
+
+
+def test_edit_recorded_dividend_moves_cash_by_difference_and_rebuilds(clean_portfolio, monkeypatch):
+    import pytest as _pytest
+    import tools.portfolio as tp
+    from tools.portfolio.domain.errors import IncomeRecordNotFoundError, InsufficientCashError
+    from tools.portfolio.domain.models import _now_iso
+
+    pt = clean_portfolio
+    svc = tp.get_default_service()
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=1000.0, avg_cost_thb=35.0))
+    _ledger_buy("tx-ptt", "2023-01-01T10:00:00Z", "PTT", 1000.0, 35.0, "THB", None)
+    this_year = _now_iso()[:4]
+    state = svc.structured_record_income(income_type="Dividend", amount_thb=1000.0, source_symbol="PTT",
+                                         date=f"{this_year}-01-02")
+    inc_id = state.income_records[-1].income_id
+    cash0 = Decimal(str(next(h for h in state.holdings if h.symbol == "CASH_THB").units))
+    assert Decimal(str(state.summary.passive_income_ytd)) == Decimal("1000")
+
+    # Typo fix 1000 -> 1790 and move to last year: cash +790, YTD drops to 0
+    state = svc.edit_income(inc_id, amount_thb=1790.0, date=f"{int(this_year) - 1}-12-28", notes="ตรวจกับสลิปแล้ว")
+    rec = state.income_records[-1]
+    assert (rec.income_id, rec.amount_thb, rec.date, rec.notes) == (inc_id, Decimal("1790.00"), f"{int(this_year) - 1}-12-28", "ตรวจกับสลิปแล้ว")
+    assert Decimal(str(next(h for h in state.holdings if h.symbol == "CASH_THB").units)) == cash0 + Decimal("790")
+    assert Decimal(str(state.summary.passive_income_ytd)) == Decimal("0")
+    ptt = next(h for h in state.holdings if h.symbol == "PTT")
+    assert [(r.ex_date, r.net_thb, r.income_id) for r in ptt.dividend_rounds] == [(f"{int(this_year) - 1}-12-28", 1790.0, inc_id)]
+    assert ptt.accumulated_dividend_thb == Decimal("1790.00")
+    assert state.summary.total_accumulated_dividend == Decimal("1790.00")
+
+    # Lowering needs the cash to take back
+    pt._manage_cash_flow_locked(float(cash0 + Decimal("790")) - 100.0, "withdraw", "THB")  # leave 100
+    with _pytest.raises(InsufficientCashError):
+        svc.edit_income(inc_id, amount_thb=1000.0)
+    with _pytest.raises(ValueError, match="ไม่มีการเปลี่ยนแปลง"):
+        svc.edit_income(inc_id, amount_thb=1790.0)
+    with _pytest.raises(IncomeRecordNotFoundError):
+        svc.edit_income("inc_missing", amount_thb=1.0)

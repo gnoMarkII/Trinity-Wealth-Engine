@@ -8,7 +8,7 @@ from application.portfolio.pvd_allocation_service import PvdAllocationService
 from core.portfolio_advisory.pvd_models import AiFundSignal
 from schemas.pvd_allocation_schemas import PvdPlanConfigDTO, PvdRecommendRequestDTO, PvdSelectableFundDTO
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
-from tools.portfolio.adapters.pvd_allocation_adapters import PvdSidecarVaultAdapter
+from tools.portfolio.adapters.pvd_sidecar_cache_adapter import PvdSidecarRuntimeCacheAdapter
 from tools.portfolio.adapters.thai_fund.finnomena_adapter import FinnomenaFundAdapter
 from tools.portfolio.domain.models import Holding, PortfolioMeta, PortfolioState, Summary, _now_iso
 from tools.portfolio.domain.pvd_plan_models import PvdPlanConfig, PvdSelectableFundConfig
@@ -189,7 +189,7 @@ def test_pvd_allocation_service_quant_ai_cache_and_fallback(tmp_path):
         "สรุป: เพิ่มน้ำหนัก PVD_SINSA_GLOB",
     )
 
-    sidecar_port = PvdSidecarVaultAdapter(vault_path=tmp_path / "vault")
+    sidecar_port = PvdSidecarRuntimeCacheAdapter(cache_dir=tmp_path / "runtime" / "advisory_cache" / "pvd")
 
     svc = PvdAllocationService(
         plan_config_port=plan_port,
@@ -496,7 +496,7 @@ def test_ai_assisted_preserves_external_asset_class_weights_and_enriches_fund_me
         macro_reader=macro_reader,
         axis_reader=axis_reader,
         ai_analyst=ai_analyst,
-        sidecar_port=PvdSidecarVaultAdapter(vault_path=tmp_path / "vault"),
+        sidecar_port=PvdSidecarRuntimeCacheAdapter(cache_dir=tmp_path / "runtime" / "advisory_cache" / "pvd"),
     )
 
     req = PvdRecommendRequestDTO(scope="total_wealth", risk_profile="axis")

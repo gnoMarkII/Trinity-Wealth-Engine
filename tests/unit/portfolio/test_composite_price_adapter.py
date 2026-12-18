@@ -1,3 +1,4 @@
+from decimal import Decimal
 import pytest
 from unittest.mock import MagicMock
 
@@ -88,7 +89,7 @@ def test_refresh_portfolio_prices_mixed_holdings(mock_equity_provider, mock_fund
 
     vneq = next(h for h in state.holdings if h.symbol == "PRINCIPAL VNEQ-A")
     assert vneq.current_price_thb == 12.5
-    assert vneq.current_price_usd == round(12.5 / 35.0, 4)
+    assert vneq.current_price_usd == Decimal(str(round(12.5 / 35.0, 4)))
 
 
 def test_fetch_fundamentals_skips_funds(mock_equity_provider, mock_fund_provider):

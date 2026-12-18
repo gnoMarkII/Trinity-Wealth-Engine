@@ -90,7 +90,7 @@ def test_statement_commit_reloads_exact_values_and_receipt_retry_returns_current
     restarted = type(repo)(repo.underlying_repo, store=repo.store)
     state = restarted.load_state("pvd_test")
     holding = next(h for h in state.holdings if h.symbol == "PVD_SINSA_FI")
-    assert holding.units == 123.4567
+    assert holding.units == Decimal("123.4567")
     assert holding.market_value_thb == 1250.0
     assert state.summary.total_cost_basis_thb == 900.0
     assert state.pvd_statements[0].employer_vesting_percent == Decimal("50")
@@ -166,7 +166,7 @@ def test_two_pvd_imports_preserve_existing_thb_usd_trades_cash_and_state_contrac
     newer.holdings[0].statement_market_value = Decimal("1500.00")
     service = PvdSyncService(repo=repo, parser=Parser([_statement("2026-09-30"), newer]), archive=archive, staging=staging)
 
-    for index, expected_value in enumerate((1250.0, 1500.0), start=1):
+    for index, expected_value in enumerate((Decimal("1250"), Decimal("1500")), start=1):
         scan = service.analyze_upload(f"%PDF-mixed-{index}".encode(), portfolio_id="pvd_test", session_id="sid")
         result = service.commit(scan.scan_id, portfolio_id="pvd_test", session_id="sid", idempotency_key=f"mixed-{index}", vesting_percent=Decimal("100"))
         assert result.status == "committed"
@@ -175,7 +175,7 @@ def test_two_pvd_imports_preserve_existing_thb_usd_trades_cash_and_state_contrac
         recalc_all(state)
         assert {h.symbol: h.model_dump(mode="json") for h in state.holdings if h.asset_type != "PVD"} == baseline_holdings
         assert state.summary.total_value_thb == baseline.summary.total_value_thb + expected_value
-        assert state.summary.total_cost_basis_thb == baseline.summary.total_cost_basis_thb + 900.0
+        assert state.summary.total_cost_basis_thb == baseline.summary.total_cost_basis_thb + Decimal("900")
         assert state.summary.total_realized_profit_ytd == baseline.summary.total_realized_profit_ytd == 100.0
         assert next(h for h in state.holdings if h.symbol == "CASH_THB").units == 7300
         assert next(h for h in state.holdings if h.symbol == "CASH_USD").units == 600

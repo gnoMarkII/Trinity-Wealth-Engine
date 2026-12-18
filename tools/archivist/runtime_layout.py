@@ -117,6 +117,10 @@ class VaultRuntimeLayout:
     def checkpoints_root(self) -> Path:
         return self.root / "checkpoints"
 
+    @property
+    def advisory_cache_root(self) -> Path:
+        return self.root / "advisory_cache"
+
     def as_dict(self) -> dict[str, str]:
         return {
             "vault_root": str(self.vault_root),
@@ -129,6 +133,7 @@ class VaultRuntimeLayout:
             "reconciliation_root": str(self.reconciliation_root),
             "logs_root": str(self.logs_root),
             "checkpoints_root": str(self.checkpoints_root),
+            "advisory_cache_root": str(self.advisory_cache_root),
         }
 
 

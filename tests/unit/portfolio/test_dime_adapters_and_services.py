@@ -35,6 +35,7 @@ def _create_sample_item(symbol="AAPL", conf_no="CONF123", order_id="ORD1", fp=No
         fees=TradeFeeBreakdown(commission=Decimal("0.00"), vat=Decimal("0.00"), other_fees=Decimal("0.00"), fee_currency="USD"),
         net_amount=Decimal(net),
         currency="USD",
+        exchange_rate=Decimal("35.00"),
         confirmation_no=conf_no,
         order_id=order_id,
         source="DIME",

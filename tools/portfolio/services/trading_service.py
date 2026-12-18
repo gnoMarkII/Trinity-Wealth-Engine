@@ -9,6 +9,7 @@ from tools.portfolio.domain.constants import (
     CASH_THB_SYMBOL,
     CASH_USD_SYMBOL,
     _CASH_SYMBOLS,
+    _DEC_EPS,
     _FLOAT_EPS,
     _MONEY_DP,
 )
@@ -18,6 +19,7 @@ from tools.portfolio.domain.models import (
     _now_iso,
     MONEY_QUANTUM,
     quantize_decimal,
+    to_decimal,
 )
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.events import SystemJournalEvent
@@ -25,8 +27,14 @@ from tools.portfolio.domain.mutation import PortfolioMutation
 from tools.portfolio.domain.calculations import (
     calc_weighted_avg_cost,
     calc_realized_pnl,
+    apply_cash_delta,
+    compute_realized_pnl_ytd,
+    is_listed_security,
     recalc_all,
-    _replay_symbol_trades,
+    resum_holding_dividends,
+    resum_portfolio_dividends,
+    seed_fx_if_missing,
+    replay_symbol_ledger,
 )
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
@@ -53,13 +61,6 @@ def _require_cash(state: PortfolioState, currency: Literal["THB", "USD"] = "THB"
         cash = Holding(symbol=sym, asset_type="Cash", units=0.0, market_value_thb=0.0)
         state.holdings.append(cash)
     return cash
-
-
-def _require_fx(state: PortfolioState) -> float:
-    fx = state.fx_rates.get("USDTHB")
-    if fx is None or fx <= 0:
-        raise ValueError("ไม่พบ fx_rates.USDTHB ที่ valid ใน portfolio")
-    return fx
 
 
 class PortfolioTradingService:
@@ -177,21 +178,28 @@ class PortfolioTradingService:
                 if not is_backdate:
                     state.fx_rates["USDTHB"] = trade_fx
             elif currency == "USD":
-                rate_val, _ = self.price_provider.fetch_fx_rate(date_str=date, fallback_rate=state.fx_rates.get("USDTHB", 36.5))
-                trade_fx = rate_val
+                rate_val, fx_source = self.price_provider.fetch_fx_rate(date_str=date, fallback_rate=None)
+                if fx_source not in ("historical", "live") or not rate_val or rate_val <= 0:
+                    raise ValueError(
+                        "ดึงอัตรา USDTHB จากตลาดไม่สำเร็จ (source=fallback) — "
+                        "กรุณาระบุ exchange_rate ของรายการนี้ด้วยตนเอง"
+                    )
+                trade_fx = float(rate_val)
                 if not is_backdate:
                     state.fx_rates["USDTHB"] = trade_fx
             else:
                 trade_fx = 1.0
 
+            if currency == "USD":
+                seed_fx_if_missing(state, trade_fx)
             cash = _require_cash(state, currency)
 
-            total_cost_native = units * price
+            cost_native = Decimal(str(units)) * Decimal(str(price))
+            total_cost_native = float(quantize_decimal(cost_native, MONEY_QUANTUM))
             fx_rate_for_log = trade_fx if currency == "USD" else 1.0
             tx_id = f"tx_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
             ts_str = f"{date.strip()} 12:00:00" if date and date.strip() else _now_iso().replace("T", " ")
 
-            cost_native = Decimal(str(units)) * Decimal(str(price))
             gross_str = f"{quantize_decimal(cost_native, MONEY_QUANTUM):f}"
             net_str = gross_str
             price_str = f"{Decimal(str(price)):f}" if "." in str(price) else f"{price:.2f}"
@@ -223,6 +231,7 @@ class PortfolioTradingService:
             }
 
             holding = _find_holding(state, clean_sym)
+            pre_trade_units = holding.units if holding is not None and holding.status == "active" else 0.0
 
             if action == "buy":
                 if holding is not None and holding.status == "active":
@@ -232,11 +241,11 @@ class PortfolioTradingService:
                     if currency == "THB" and holding_ccy == "USD":
                         raise ValueError(f"สินทรัพย์ {clean_sym} มีสกุลเงินเป็น USD อยู่แล้ว ไม่สามารถทำรายการด้วย THB ได้")
 
-                if cash.units < total_cost_native - _FLOAT_EPS:
+                if quantize_decimal(cash.units, MONEY_QUANTUM) < quantize_decimal(cost_native, MONEY_QUANTUM):
                     raise ValueError(f"Insufficient cash in CASH_{currency} (required: {total_cost_native:,.2f}, available: {cash.units:,.2f})")
 
-                cash.units -= total_cost_native
-                cost_thb = round(total_cost_native * fx_rate_for_log, _MONEY_DP)
+                cash.units = apply_cash_delta(cash.units, -quantize_decimal(cost_native, MONEY_QUANTUM))
+                cost_thb = quantize_decimal(cost_native * Decimal(str(fx_rate_for_log)), MONEY_QUANTUM)
                 ledger_row["Cost_THB"] = f"{cost_thb:.2f}"
 
                 if holding is None or holding.status == "archived":
@@ -253,20 +262,20 @@ class PortfolioTradingService:
                         holding.archived_at = None
                         holding.units = 0.0
 
-                    global_fx = state.fx_rates.get("USDTHB", 36.5)
                     if currency == "USD":
                         holding.avg_cost_usd = price
                         holding.current_price_usd = price
-                        holding.current_price_thb = round(price * global_fx, _MONEY_DP)
+                        holding.current_price_thb = round(price * trade_fx, _MONEY_DP)
                     else:
+                        global_fx = state.fx_rates.get("USDTHB") or 0.0
                         holding.avg_cost_thb = price
                         holding.current_price_thb = price
-                        holding.current_price_usd = round(price / global_fx, _MONEY_DP)
+                        holding.current_price_usd = round(price / global_fx, _MONEY_DP) if global_fx > 0 else None
 
                 old_units = holding.units
                 old_cost = (holding.avg_cost_usd if currency == "USD" else holding.avg_cost_thb) or 0.0
                 new_avg = calc_weighted_avg_cost(old_units, old_cost, units, price)
-                holding.units += units
+                holding.units = to_decimal(holding.units) + to_decimal(units)
 
                 if currency == "USD":
                     holding.avg_cost_usd = new_avg
@@ -289,26 +298,101 @@ class PortfolioTradingService:
                 if currency == "THB" and holding_ccy == "USD":
                     raise ValueError(f"สินทรัพย์ {clean_sym} มี cost เป็น USD ไม่สามารถขายด้วย THB ได้")
 
-                if units > holding.units + _FLOAT_EPS:
+                if to_decimal(units) > holding.units + _DEC_EPS:
                     raise ValueError(f"Insufficient units to sell for {clean_sym} (requested: {units:g}, available: {holding.units:g})")
 
-                cash.units += total_cost_native
+                cash.units = apply_cash_delta(cash.units, quantize_decimal(cost_native, MONEY_QUANTUM))
                 avg_cost = (holding.avg_cost_usd if currency == "USD" else holding.avg_cost_thb) or 0.0
                 realized_pnl = calc_realized_pnl(avg_cost, units, price, fx_rate=fx_rate_for_log)
-                cost_basis_thb = round(avg_cost * units * fx_rate_for_log, _MONEY_DP)
+                cost_basis_thb = quantize_decimal(
+                    to_decimal(avg_cost) * to_decimal(units) * to_decimal(fx_rate_for_log), MONEY_QUANTUM
+                )
 
                 ledger_row["Cost_THB"] = f"{cost_basis_thb:.2f}"
                 ledger_row["Realized_PnL_THB"] = f"{realized_pnl:.2f}"
-                state.summary.total_realized_profit_ytd = round(
-                    state.summary.total_realized_profit_ytd + realized_pnl, _MONEY_DP
-                )
 
-                holding.units = max(0.0, holding.units - units)
+                holding.units = max(Decimal("0"), holding.units - to_decimal(units))
                 if holding.units <= _FLOAT_EPS:
                     state.holdings = [h for h in state.holdings if h.symbol != clean_sym]
 
                 sign = "+" if realized_pnl >= 0 else ""
                 res_str = f"[SELL] {clean_sym} {units:g} units @ {price:,.2f} {currency} | Realized P/L: {sign}{realized_pnl:,.2f} {currency} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+
+            existing_rows = uow.read_trade_log_locked()
+            # A trade dated before any existing row of the same symbol changes the
+            # chronological avg cost / realized P/L of later rows: replay the symbol.
+            # USD trades always replay so the holding's THB cost basis (historical FX)
+            # and a SELL's FX-inclusive realized P/L come from one code path (C1/C2).
+            is_out_of_order = any(
+                str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
+                and str(r.get("Timestamp") or r.get("timestamp") or "") > ts_str
+                for r in existing_rows
+            )
+            sym_existing = [
+                r for r in existing_rows
+                if str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
+            ]
+            # Replay only when the ledger fully backs the pre-trade holding; holdings from
+            # manual import/correction or pre-ledger history would otherwise be overwritten
+            # (or deleted) by a ledger-only replay. Those keep the incremental path and are
+            # valued at current FX (cost_basis_thb=None -> CURRENT_FX flag).
+            try:
+                _, ledger_units, *_ = replay_symbol_ledger(
+                    [dict(r) for r in sym_existing], clean_sym, currency
+                )
+                ledger_backed = abs(to_decimal(ledger_units) - to_decimal(pre_trade_units)) <= _DEC_EPS
+            except ValueError:
+                ledger_backed = False
+            needs_replay = ledger_backed and (currency == "USD" or is_out_of_order)
+            if not ledger_backed and currency == "USD":
+                live_holding = _find_holding(state, clean_sym)
+                if live_holding is not None:
+                    live_holding.cost_basis_thb = None
+            if needs_replay:
+                all_rows = list(existing_rows) + [ledger_row]
+                sym_rows = [
+                    r for r in all_rows
+                    if str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
+                ]
+                updated_sym_rows, final_units, final_avg, _, final_cost_thb = replay_symbol_ledger(sym_rows, clean_sym, currency)
+                row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
+                all_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in all_rows]
+                ledger_row = row_map[tx_id]
+                holding = _find_holding(state, clean_sym)
+                if final_units > _FLOAT_EPS:
+                    if holding is not None:
+                        holding.units = final_units
+                        if currency == "USD":
+                            holding.avg_cost_usd = final_avg
+                            holding.cost_basis_thb = final_cost_thb
+                        else:
+                            holding.avg_cost_thb = final_avg
+                elif holding is not None:
+                    state.holdings = [h for h in state.holdings if h.symbol != clean_sym]
+                replay_tag = " (backdated, replayed)" if is_out_of_order else ""
+                if action == "buy":
+                    curr_prefix = "$" if currency == "USD" else "฿"
+                    avg_text = (
+                        f" (Avg cost updated to {curr_prefix}{final_avg:,.2f})" if final_units > units + _FLOAT_EPS else ""
+                    )
+                    res_str = (
+                        f"[BUY] {clean_sym} {units:g} units @ {curr_prefix}{price:,.2f}{replay_tag}{avg_text} | "
+                        f"CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+                    )
+                if action == "sell":
+                    replayed_pnl = float(ledger_row.get("Realized_PnL_THB") or 0.0)
+                    fx_part = str(ledger_row.get("Realized_FX_PnL_THB") or "").strip()
+                    fx_text = f" (FX {float(fx_part):+,.2f})" if fx_part else ""
+                    sign = "+" if replayed_pnl >= 0 else ""
+                    res_str = (
+                        f"[SELL] {clean_sym} {units:g} units @ {price:,.2f} {currency}{replay_tag} | "
+                        f"Realized P/L: {sign}{replayed_pnl:,.2f} THB{fx_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+                    )
+                ledger_change = LedgerChange(kind="replace_all", rows=all_rows, tx_id=tx_id)
+            else:
+                all_rows = list(existing_rows) + [ledger_row]
+                ledger_change = LedgerChange(kind="append", row=ledger_row, tx_id=tx_id)
+            state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(all_rows, _now_iso())
 
             content = f"**[TRADE NOTE - {clean_sym}]** {action.upper()} {units:g} @ {price:,.4f} {currency}"
             if notes and notes.strip():
@@ -318,7 +402,7 @@ class PortfolioTradingService:
                 uow,
                 state,
                 PortfolioMutation(
-                    ledger_change=LedgerChange(kind="append", row=ledger_row, tx_id=tx_id),
+                    ledger_change=ledger_change,
                     system_journal_events=[
                         SystemJournalEvent.from_entry(
                             event_type="trade_executed",
@@ -408,7 +492,17 @@ class PortfolioTradingService:
         try:
             with self.repo.unit_of_work(pid) as uow:
                 state = uow.load_state()
-                current_fx = _require_fx(state)
+                current_fx = state.fx_rates.get("USDTHB") or 0.0
+                usd_items = [
+                    str(item["symbol"]).strip().upper()
+                    for item in raw_list
+                    if str(item.get("currency", "THB")).strip().upper() == "USD"
+                ]
+                if usd_items and current_fx <= 0:
+                    return (
+                        "Error: ยังไม่มีอัตรา USDTHB ในพอร์ต — กรุณาอัปเดต FX ก่อนนำเข้าสินทรัพย์ USD "
+                        f"({', '.join(usd_items[:5])})"
+                    )
 
                 if mode == "overwrite":
                     cash_holdings = [h for h in state.holdings if h.asset_type == "Cash"]
@@ -459,13 +553,14 @@ class PortfolioTradingService:
                     if ccy == "USD":
                         h.avg_cost_usd = avg_cost
                         h.avg_cost_thb = None
+                        h.cost_basis_thb = None  # manual import: no ledger FX history
                         h.current_price_usd = cprice
                         h.current_price_thb = round(cprice * current_fx, _MONEY_DP)
                     else:
                         h.avg_cost_thb = avg_cost
                         h.avg_cost_usd = None
                         h.current_price_thb = cprice
-                        h.current_price_usd = round(cprice / current_fx, _MONEY_DP)
+                        h.current_price_usd = round(cprice / current_fx, _MONEY_DP) if current_fx > 0 else None
 
                 recalc_all(state)
                 uow.commit(state, LedgerChange(kind="unchanged"))
@@ -516,6 +611,11 @@ class PortfolioTradingService:
         reason: str = "",
         bucket_id: Optional[str] = None,
         portfolio_id: str = "default",
+        dividend_withholding_rate: Optional[float] = None,
+        reset_dividend_withholding_rate: bool = False,
+        market: Optional[str] = None,
+        reset_market: bool = False,
+        resume_dividend_sync: bool = False,
     ) -> PortfolioState:
         _, state = self._edit_holding_internal(
             symbol=symbol,
@@ -526,6 +626,11 @@ class PortfolioTradingService:
             reason=reason,
             bucket_id=bucket_id,
             portfolio_id=portfolio_id,
+            dividend_withholding_rate=dividend_withholding_rate,
+            reset_dividend_withholding_rate=reset_dividend_withholding_rate,
+            market=market,
+            reset_market=reset_market,
+            resume_dividend_sync=resume_dividend_sync,
         )
         return state
 
@@ -539,14 +644,35 @@ class PortfolioTradingService:
         reason: str = "",
         bucket_id: Optional[str] = None,
         portfolio_id: str = "default",
+        dividend_withholding_rate: Optional[float] = None,
+        reset_dividend_withholding_rate: bool = False,
+        market: Optional[str] = None,
+        reset_market: bool = False,
+        resume_dividend_sync: bool = False,
     ) -> Tuple[str, PortfolioState]:
         clean_sym = symbol.strip().upper()
         if clean_sym.startswith("PVD_"):
             raise ValueError("PVD holdings are maintained from BBLAM statement snapshots")
         if clean_sym in _CASH_SYMBOLS:
             raise ValueError(f"สินทรัพย์ {clean_sym} เป็น Cash holding ห้ามแก้ไขผ่าน edit_holding — ให้ใช้ manage_cash_flow แทน")
-        if units is None and avg_cost is None and accumulated_dividend_thb is None and asset_type is None and bucket_id is None:
+        if (
+            units is None and avg_cost is None and accumulated_dividend_thb is None
+            and asset_type is None and bucket_id is None and dividend_withholding_rate is None
+            and not reset_dividend_withholding_rate and market is None and not reset_market
+            and not resume_dividend_sync
+        ):
             raise ValueError("ต้องระบุอย่างน้อย 1 field ที่ต้องการแก้ไข")
+        clean_market = market.strip().upper() if market is not None else None
+        if clean_market is not None and clean_market not in ("TH", "US"):
+            raise ValueError("market ต้องเป็น 'TH' หรือ 'US'")
+        if reset_market and clean_market is not None:
+            raise ValueError("ระบุ market พร้อม reset_market ไม่ได้")
+        if resume_dividend_sync and accumulated_dividend_thb is not None:
+            raise ValueError("ระบุ accumulated_dividend_thb พร้อม resume_dividend_sync ไม่ได้")
+        if reset_dividend_withholding_rate and dividend_withholding_rate is not None:
+            raise ValueError("ระบุ dividend_withholding_rate พร้อม reset_dividend_withholding_rate ไม่ได้")
+        if dividend_withholding_rate is not None and not (0 <= dividend_withholding_rate <= 1):
+            raise ValueError("dividend_withholding_rate ต้องอยู่ระหว่าง 0 ถึง 1")
         if units is not None and units <= 0:
             raise ValueError("units ต้องมากกว่า 0")
         if avg_cost is not None and avg_cost <= 0:
@@ -562,27 +688,36 @@ class PortfolioTradingService:
                 raise ValueError(f"ไม่พบสินทรัพย์ '{clean_sym}' ในพอร์ต")
 
             changes = []
-            if units is not None and abs(units - h.units) > _FLOAT_EPS:
-                changes.append(f"units: {h.units:g} → {units:g}")
+            if units is not None and abs(to_decimal(units) - to_decimal(h.units)) > _DEC_EPS:
+                changes.append(f"units: {float(h.units):g} → {units:g}")
                 h.units = units
 
             if avg_cost is not None:
                 if h.avg_cost_usd is not None:
-                    if abs(avg_cost - h.avg_cost_usd) > _FLOAT_EPS:
+                    if abs(to_decimal(avg_cost) - h.avg_cost_usd) > _DEC_EPS:
                         changes.append(f"avg_cost_usd: ${h.avg_cost_usd:.2f} → ${avg_cost:.2f}")
                         h.avg_cost_usd = avg_cost
                 elif h.avg_cost_thb is not None:
-                    if abs(avg_cost - h.avg_cost_thb) > _FLOAT_EPS:
+                    if abs(to_decimal(avg_cost) - h.avg_cost_thb) > _DEC_EPS:
                         changes.append(f"avg_cost_thb: {h.avg_cost_thb:.2f} → {avg_cost:.2f}")
                         h.avg_cost_thb = avg_cost
                 else:
                     raise ValueError(f"สินทรัพย์ {clean_sym} ไม่มี avg_cost_thb/usd เดิม ไม่สามารถแก้ไข avg_cost ได้")
 
             if accumulated_dividend_thb is not None:
-                old_div = h.accumulated_dividend_thb or 0.0
-                if abs(accumulated_dividend_thb - old_div) > _FLOAT_EPS:
+                old_div = to_decimal(h.accumulated_dividend_thb)
+                if abs(to_decimal(accumulated_dividend_thb) - old_div) > _DEC_EPS:
                     changes.append(f"accumulated_dividend_thb: {old_div:.2f} → {accumulated_dividend_thb:.2f}")
                     h.accumulated_dividend_thb = accumulated_dividend_thb
+                    # A hand-set total must not be overwritten by the next dividend sync.
+                    if h.dividend_source != "manual":
+                        changes.append(f"dividend_source: {h.dividend_source or 'none'} → manual")
+                        h.dividend_source = "manual"
+            if resume_dividend_sync and h.dividend_source == "manual":
+                # Back to totals derived from the holding's dividend rounds (and future syncs).
+                changes.append("dividend_source: manual → sync")
+                h.dividend_source = None
+                resum_holding_dividends(h)
 
             if asset_type is not None and asset_type != h.asset_type:
                 changes.append(f"asset_type: {h.asset_type} → {asset_type}")
@@ -592,11 +727,36 @@ class PortfolioTradingService:
                 changes.append(f"bucket_id: {h.bucket_id} → {bucket_id}")
                 h.bucket_id = bucket_id
 
+            if dividend_withholding_rate is not None and dividend_withholding_rate != h.dividend_withholding_rate:
+                old_rate = "default" if h.dividend_withholding_rate is None else f"{h.dividend_withholding_rate:.2%}"
+                changes.append(f"dividend_withholding_rate: {old_rate} → {dividend_withholding_rate:.2%}")
+                h.dividend_withholding_rate = dividend_withholding_rate
+            if reset_dividend_withholding_rate and h.dividend_withholding_rate is not None:
+                # Back to the currency default (THB 10% / USD 15%).
+                changes.append(f"dividend_withholding_rate: {h.dividend_withholding_rate:.2%} → default")
+                h.dividend_withholding_rate = None
+
+            if clean_market is not None and clean_market != h.market:
+                if not is_listed_security(h):
+                    raise ValueError(
+                        f"{clean_sym} ({h.asset_type}) ไม่ใช่หลักทรัพย์จดทะเบียน — ตั้งตลาดได้เฉพาะหุ้น/ETF/REIT"
+                    )
+                changes.append(f"market: {h.market or 'auto'} → {clean_market}")
+                h.market = clean_market
+            if reset_market and h.market is not None:
+                # Back to automatic (derived from cost currency).
+                changes.append(f"market: {h.market} → auto")
+                h.market = None
+
             if not changes:
                 raise ValueError("ค่าที่ระบุไม่มีการเปลี่ยนแปลงจากข้อมูลเดิม (เหมือนเดิม)")
+            if h.avg_cost_usd is not None and any(c.startswith(("units:", "avg_cost_usd:")) for c in changes):
+                # A manual correction no longer matches the ledger's historical-FX cost.
+                h.cost_basis_thb = None
 
             reason_text = reason.strip() or "(no reason given)"
             journal_message = f"**[EDIT {clean_sym}]** {' | '.join(changes)}\n\nReason: {reason_text}"
+            resum_portfolio_dividends(state)
             recalc_all(state)
             commit_mutation(
                 uow,
@@ -679,9 +839,9 @@ class PortfolioTradingService:
             if effective_cash_adjusted:
                 cash = _require_cash(state, ccy)
                 if action == "BUY":
-                    cash.units += net_cash_amount
+                    cash.units = apply_cash_delta(cash.units, net_cash_amount)
                 elif action == "SELL":
-                    cash.units -= net_cash_amount
+                    cash.units = apply_cash_delta(cash.units, -net_cash_amount)
 
         # 3. Purge all rows for sym_set and any reversal rows referring to purged tx_ids
         final_rows = [
@@ -702,10 +862,7 @@ class PortfolioTradingService:
                     )
                 )
 
-        state.summary.total_realized_profit_ytd = round(
-            sum(float(row.get("Realized_PnL_THB") or row.get("realized_pnl_thb") or 0.0) for row in final_rows),
-            _MONEY_DP,
-        )
+        state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(final_rows, _now_iso())
 
         had_changes = len(final_rows) != len(rows)
         return final_rows, journal_events, had_changes
@@ -819,8 +976,8 @@ class PortfolioTradingService:
             source = "manual"
         else:
             try:
-                rate_val, _ = self.price_provider.fetch_fx_rate()
-                new_rate = rate_val
+                rate_val, fx_source = self.price_provider.fetch_fx_rate()
+                new_rate = rate_val if fx_source in ("historical", "live") else None
             except Exception:
                 new_rate = None
             if new_rate is None or new_rate <= 0:
@@ -831,11 +988,12 @@ class PortfolioTradingService:
         try:
             with self.repo.unit_of_work(pid) as uow:
                 state = uow.load_state()
-                old_rate = state.fx_rates.get("USDTHB", 36.5)
+                old_rate = state.fx_rates.get("USDTHB")
+                old_text = f"{old_rate:.4f}" if old_rate else "N/A"
                 state.fx_rates["USDTHB"] = new_rate
                 recalc_all(state)
                 uow.commit(state, LedgerChange(kind="unchanged"))
-                return f"[FX {source}] USDTHB: {old_rate:.4f} → {new_rate:.4f}"
+                return f"[FX {source}] USDTHB: {old_text} → {new_rate:.4f}"
         except Timeout:
             return LOCK_TIMEOUT.format(detail=f"portfolio lock '{pid}'")
         except Exception as e:

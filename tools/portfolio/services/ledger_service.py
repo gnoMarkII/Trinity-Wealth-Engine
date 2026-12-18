@@ -4,18 +4,36 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Optional, Dict, List
 
 from core.logger import get_logger
-from tools.portfolio.domain.constants import _FLOAT_EPS, _MONEY_DP
+from tools.portfolio.domain.constants import _DEC_EPS, _FLOAT_EPS, _MONEY_DP
 from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.events import SystemJournalEvent
 from tools.portfolio.domain.mutation import PortfolioMutation
-from tools.portfolio.domain.calculations import recalc_all, _replay_symbol_trades
+from tools.portfolio.domain.calculations import (
+    replay_symbol_ledger,
+    apply_cash_delta,
+    assert_ledger_backs_holding,
+    compute_realized_pnl_ytd,
+    recalc_all,
+    validate_reconciliation_invariant,
+)
+from tools.portfolio.domain.models import MONEY_QUANTUM, quantize_decimal, to_decimal
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.journal_port import TradeJournalPort
 from ._mutation_commit import commit_mutation
 
 log = get_logger(__name__)
+
+
+def _row_decimal(row: Dict[str, Any], key: str) -> Decimal:
+    """Read a numeric ledger field (TitleCase or snake_case key) as Decimal; blank/invalid -> 0."""
+    raw = row.get(key, row.get(key.lower()))
+    try:
+        val = Decimal(str(raw).replace(",", "").strip()) if raw not in (None, "") else Decimal("0")
+    except (InvalidOperation, ValueError):
+        return Decimal("0")
+    return val if val.is_finite() else Decimal("0")
 
 
 def _find_holding(state: PortfolioState, symbol: str):
@@ -170,8 +188,27 @@ class PortfolioLedgerService:
                     "หากต้องการแก้ไขให้ทำการ Void รายการนี้แล้วนำเข้าฉบับใหม่ (อนุญาตเฉพาะแก้ไข Notes เท่านั้น)"
                 )
 
-            old_units = float(target_row.get("Units") or target_row.get("units") or 0)
-            old_price = float(target_row.get("Price") or target_row.get("price") or 0)
+            sym = target_row.get("Symbol") or target_row.get("symbol")
+            ccy = target_row.get("Currency") or target_row.get("currency") or "THB"
+            # A notes-only edit has no economic effect: never rebuild the holding for it.
+            economic_change = any(x is not None for x in (timestamp, units, price, fx_rate))
+            if economic_change:
+                # Checked on the pre-edit rows (target_row is mutated in place below).
+                assert_ledger_backs_holding(
+                    [r for r in rows if (r.get("Symbol") or r.get("symbol")) == sym],
+                    sym,
+                    ccy,
+                    _find_holding(state, sym),
+                )
+
+            old_units_d = _row_decimal(target_row, "Units")
+            old_price_d = _row_decimal(target_row, "Price")
+            old_net_raw = target_row.get("Net_Amount", target_row.get("net_amount"))
+            old_net_d = (
+                _row_decimal(target_row, "Net_Amount")
+                if str(old_net_raw or "").strip()
+                else quantize_decimal(old_units_d * old_price_d, MONEY_QUANTUM)
+            )
             action = str(target_row.get("Action") or target_row.get("action") or "BUY").upper()
 
             changed_fields = []
@@ -182,7 +219,8 @@ class PortfolioLedgerService:
                 target_row["Units"] = f"{units:g}"
                 changed_fields.append("units")
             if price is not None:
-                target_row["Price"] = f"{price:.2f}"
+                # Keep full precision (fractional US shares / fund NAV carry 4+ decimals).
+                target_row["Price"] = f"{Decimal(str(price)):f}"
                 changed_fields.append("price")
             if fx_rate is not None:
                 target_row["FX_Rate"] = f"{fx_rate:.4f}"
@@ -191,35 +229,55 @@ class PortfolioLedgerService:
                 target_row["Notes"] = notes
                 changed_fields.append("notes")
 
-            new_units_val = float(target_row.get("Units") or target_row.get("units") or 0)
-            new_price_val = float(target_row.get("Price") or target_row.get("price") or 0)
-
+            new_net_d = old_net_d
             if units is not None or price is not None:
+                new_units_d = _row_decimal(target_row, "Units")
+                new_price_d = _row_decimal(target_row, "Price")
+                new_gross_d = quantize_decimal(new_units_d * new_price_d, MONEY_QUANTUM)
+                # Fees are a fact of the original confirmation: keep them and rebuild
+                # Net = Gross +/- Fees so the reconciliation invariant still holds.
+                fees_d = quantize_decimal(
+                    _row_decimal(target_row, "Commission")
+                    + _row_decimal(target_row, "VAT")
+                    + _row_decimal(target_row, "Other_Fees"),
+                    MONEY_QUANTUM,
+                )
+                if action == "SELL":
+                    new_net_d = quantize_decimal(new_gross_d - fees_d, MONEY_QUANTUM)
+                else:
+                    new_net_d = quantize_decimal(new_gross_d + fees_d, MONEY_QUANTUM)
+                if action in ("BUY", "SELL"):
+                    ok, reason = validate_reconciliation_invariant(
+                        new_units_d, new_price_d, new_gross_d, fees_d, new_net_d, action
+                    )
+                    if not ok:
+                        raise ValueError(f"แก้ไขรายการไม่ผ่านการตรวจ reconciliation: {reason}")
                 if target_row.get("Net_Amount") is not None or target_row.get("net_amount") is not None:
-                    target_row["Net_Amount"] = f"{new_units_val * new_price_val:.2f}"
+                    target_row["Net_Amount"] = f"{new_net_d:f}"
                 if target_row.get("Gross_Amount") is not None or target_row.get("gross_amount") is not None:
-                    target_row["Gross_Amount"] = f"{new_units_val * new_price_val:.2f}"
+                    target_row["Gross_Amount"] = f"{new_gross_d:f}"
 
+            if economic_change:
+                sym_rows = [r for r in rows if (r.get("Symbol") or r.get("symbol")) == sym]
+                updated_sym_rows, final_units, final_avg, total_realized, final_cost_thb = replay_symbol_ledger(sym_rows, sym, ccy)
+                row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
+                new_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in rows]
+            else:
+                new_rows = list(rows)
 
-            sym = target_row.get("Symbol") or target_row.get("symbol")
-            ccy = target_row.get("Currency") or target_row.get("currency") or "THB"
-            sym_rows = [r for r in rows if (r.get("Symbol") or r.get("symbol")) == sym]
-            updated_sym_rows, final_units, final_avg, total_realized = _replay_symbol_trades(sym_rows, sym, ccy)
-
-            row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
-            new_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in rows]
-
-            if adjust_cash:
+            # A row that never moved cash (Cash_Adjusted == "NO") must not move it on edit either,
+            # mirroring void_transaction.
+            row_moved_cash = str(target_row.get("Cash_Adjusted") or "YES").strip().upper() == "YES"
+            if adjust_cash and row_moved_cash:
                 cash = _require_cash(state, ccy)
+                # Cash moved by Net_Amount originally, so adjust by the change in Net.
                 if action == "BUY":
-                    delta_cash = -(new_units_val * new_price_val) - (-(old_units * old_price))
-                    cash.units += delta_cash
+                    cash.units = apply_cash_delta(cash.units, -(new_net_d - old_net_d))
                 elif action == "SELL":
-                    delta_cash = (new_units_val * new_price_val) - (old_units * old_price)
-                    cash.units += delta_cash
+                    cash.units = apply_cash_delta(cash.units, new_net_d - old_net_d)
 
             h = _find_holding(state, sym)
-            if final_units > _FLOAT_EPS:
+            if economic_change and final_units > _FLOAT_EPS:
                 if h is None:
                     h = Holding(symbol=sym, asset_type="Stock", units=final_units)
                     state.holdings.append(h)
@@ -228,18 +286,15 @@ class PortfolioLedgerService:
                 h.archived_at = None
                 if ccy == "USD":
                     h.avg_cost_usd = final_avg
+                    h.cost_basis_thb = final_cost_thb
                 else:
                     h.avg_cost_thb = final_avg
                 if h.dividend_source == "synced":
                     h.dividend_source = None
-            else:
-                if h:
-                    state.holdings = [item for item in state.holdings if item.symbol != sym]
+            elif economic_change and h:
+                state.holdings = [item for item in state.holdings if item.symbol != sym]
 
-            state.summary.total_realized_profit_ytd = round(
-                sum(float(r.get("Realized_PnL_THB") or r.get("realized_pnl_thb") or 0.0) for r in new_rows),
-                _MONEY_DP,
-            )
+            state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(new_rows, _now_iso())
             recalc_all(state)
             commit_mutation(
                 uow,
@@ -258,6 +313,86 @@ class PortfolioLedgerService:
                 portfolio_id=pid,
             )
             return state
+
+    # ------------------------------------------------------------------
+    # Full re-replay (methodology migrations, e.g. C1/C2 THB cost basis)
+    # ------------------------------------------------------------------
+
+    def replay_currency_symbols(
+        self, currency: str = "USD", portfolio_id: str = "default", dry_run: bool = True
+    ) -> List[Dict[str, Any]]:
+        """Re-replay every symbol of ``currency`` with the current replay rules.
+
+        Rewrites Cost_THB / Realized_PnL_THB / Realized_FX_PnL_THB on ledger rows and the
+        holdings' units / avg cost / THB cost basis, then re-sums YTD and recalculates.
+        Refuses to run if a replay disagrees with a stored holding's units (data must be
+        reconciled first). With ``dry_run`` nothing is written.
+
+        Returns one dict per symbol with before/after realized and THB cost basis.
+        """
+        pid = validate_portfolio_id(portfolio_id)
+        ccy = currency.strip().upper()
+        with self.repo.unit_of_work(pid) as uow:
+            state = uow.load_state()
+            rows = uow.read_trade_log_locked()
+            symbols = sorted({
+                str(r.get("Symbol") or "").strip().upper()
+                for r in rows
+                if str(r.get("Currency") or "").strip().upper() == ccy and str(r.get("Symbol") or "").strip()
+            })
+            report: List[Dict[str, Any]] = []
+            new_rows = list(rows)
+            for sym in symbols:
+                sym_rows = [r for r in new_rows if str(r.get("Symbol") or "").strip().upper() == sym]
+                before_realized = sum((_row_decimal(r, "Realized_PnL_THB") for r in sym_rows), Decimal("0"))
+                updated, final_units, final_avg, total_realized, final_cost_thb = replay_symbol_ledger(sym_rows, sym, ccy)
+                h = _find_holding(state, sym)
+                held = to_decimal(h.units if h is not None and h.status == "active" else 0)
+                if abs(to_decimal(final_units) - held) > _DEC_EPS:
+                    raise ValueError(
+                        f"replay of {sym} gives {final_units:g} units but the holding has {held:g} — reconcile first"
+                    )
+                row_map = {r.get("Transaction_ID"): r for r in updated}
+                new_rows = [row_map.get(r.get("Transaction_ID"), r) for r in new_rows]
+                if h is not None and final_units > _FLOAT_EPS:
+                    before_cost = h.cost_basis_thb
+                    if ccy == "USD":
+                        h.avg_cost_usd = final_avg
+                        h.cost_basis_thb = final_cost_thb
+                    else:
+                        h.avg_cost_thb = final_avg
+                else:
+                    before_cost = None
+                report.append({
+                    "symbol": sym,
+                    "units": final_units,
+                    "realized_before_thb": float(before_realized),
+                    "realized_after_thb": total_realized,
+                    "cost_basis_thb_before": before_cost,
+                    "cost_basis_thb_after": final_cost_thb if final_units > _FLOAT_EPS else None,
+                })
+            if dry_run or not symbols:
+                return report
+
+            state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(new_rows, _now_iso())
+            recalc_all(state)
+            commit_mutation(
+                uow,
+                state,
+                PortfolioMutation(
+                    ledger_change=LedgerChange(kind="replace_all", rows=new_rows, tx_id=f"replay_{ccy.lower()}"),
+                    system_journal_events=[
+                        SystemJournalEvent.from_entry(
+                            event_type="ledger_replayed",
+                            message=f"**[LEDGER REPLAY]** {ccy} | {len(symbols)} symbols | THB cost basis at historical FX",
+                            metadata={"currency": ccy, "symbols": symbols},
+                        )
+                    ],
+                ),
+                journal_provider=self.journal_provider,
+                portfolio_id=pid,
+            )
+            return report
 
     # ------------------------------------------------------------------
     # Void Transaction (Idempotent Non-Destructive Reversal)
@@ -307,6 +442,12 @@ class PortfolioLedgerService:
 
             sym = target_row.get("Symbol") or target_row.get("symbol")
             ccy = target_row.get("Currency") or target_row.get("currency") or "THB"
+            assert_ledger_backs_holding(
+                [r for r in rows if (r.get("Symbol") or r.get("symbol")) == sym],
+                sym,
+                ccy,
+                _find_holding(state, sym),
+            )
 
             # Determine net cash amount to reverse
             net_amt_raw = target_row.get("Net_Amount")
@@ -325,9 +466,9 @@ class PortfolioLedgerService:
             if effective_cash_adjusted:
                 cash = _require_cash(state, ccy)
                 if action == "BUY":
-                    cash.units += net_cash_amount
+                    cash.units = apply_cash_delta(cash.units, net_cash_amount)
                 elif action == "SELL":
-                    cash.units -= net_cash_amount
+                    cash.units = apply_cash_delta(cash.units, -net_cash_amount)
 
             # 4. Create Reversal Row mirroring economic fields
             rev_tx_id = f"tx_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
@@ -349,7 +490,7 @@ class PortfolioLedgerService:
             new_rows = list(rows) + [reversal_row]
 
             sym_rows = [r for r in new_rows if (r.get("Symbol") or r.get("symbol")) == sym]
-            updated_sym_rows, final_units, final_avg, total_realized = _replay_symbol_trades(sym_rows, sym, ccy)
+            updated_sym_rows, final_units, final_avg, total_realized, final_cost_thb = replay_symbol_ledger(sym_rows, sym, ccy)
 
             row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
             final_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in new_rows]
@@ -364,6 +505,7 @@ class PortfolioLedgerService:
                 h.archived_at = None
                 if ccy == "USD":
                     h.avg_cost_usd = final_avg
+                    h.cost_basis_thb = final_cost_thb
                 else:
                     h.avg_cost_thb = final_avg
                 if h.dividend_source == "synced":
@@ -372,10 +514,7 @@ class PortfolioLedgerService:
                 if h:
                     state.holdings = [item for item in state.holdings if item.symbol != sym]
 
-            state.summary.total_realized_profit_ytd = round(
-                sum(float(r.get("Realized_PnL_THB") or r.get("realized_pnl_thb") or 0.0) for r in final_rows),
-                _MONEY_DP,
-            )
+            state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(final_rows, _now_iso())
             recalc_all(state)
 
             commit_mutation(

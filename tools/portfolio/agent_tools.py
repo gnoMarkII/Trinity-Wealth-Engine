@@ -187,12 +187,13 @@ def record_income(income_type: Literal['Dividend', 'Interest', 'Rental', 'Other'
     [Usage/When to use]
     ใช้เมื่อผู้ใช้ได้รับเงินปันผล หรือรายรับอื่นๆ ที่ไม่ต้องขายสินทรัพย์
     - ระบบจะบวกเงินสดเข้า CASH_THB อัตโนมัติ และอัปเดตสถิติ Passive Income YTD
-    - หากระบุ `source_symbol` จะบันทึกเป็นเงินปันผลสะสมของสินทรัพย์นั้นๆ ด้วย
+    - เงินปันผล (Dividend) ต้องระบุ `source_symbol` เสมอ: บันทึกเป็นรอบปันผลที่รับจริงของสินทรัพย์นั้น
+      (การ sync ปันผลภายหลังจะเก็บรายการนี้ไว้และไม่นับรอบเดียวกันซ้ำ)
 
     Args:
         income_type (Literal["Dividend", "Interest", "Rental", "Other"]): ประเภทรายได้
         amount_thb (float): จำนวนเงิน (บาท)
-        source_symbol (str | None): Ticker ต้นทางที่จ่ายปันผล (ถ้ามี)
+        source_symbol (str | None): Ticker ต้นทางที่จ่ายปันผล (บังคับเมื่อ income_type="Dividend")
         portfolio_id (str): พอร์ตการลงทุนที่ต้องการบันทึกรายรับ (ค่าเริ่มต้น 'default')
 
     Returns:

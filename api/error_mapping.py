@@ -9,6 +9,7 @@ from core.logger import get_logger
 from tools.portfolio.domain.errors import (
     PortfolioNotFoundError,
     HoldingNotFoundError,
+    IncomeRecordNotFoundError,
     InsufficientCashError,
     InvalidTradeError,
     RecoveryConflictError,
@@ -25,6 +26,8 @@ def handle_domain_exceptions(timeout_detail: str = "Portfolio lock timeout") -> 
     except PortfolioNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except HoldingNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except IncomeRecordNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except InsufficientCashError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc

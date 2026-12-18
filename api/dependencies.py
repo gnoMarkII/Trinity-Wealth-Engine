@@ -10,6 +10,14 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, Request
 import yfinance as yf
 from core.logger import get_logger
+from core.portfolio.security_identity import (
+    bare_symbol,
+    is_thai_listing_symbol,
+    resolve_market,
+    same_security,
+    symbol_lookup_variants,
+    with_thai_suffix,
+)
 
 logger = get_logger(__name__)
 
@@ -297,10 +305,9 @@ def _equity_ticker_candidates(ticker: str, market: str = "") -> List[str]:
     clean = (ticker or "").strip().upper()
     if not clean:
         return []
-    bare = clean[:-3] if clean.endswith(".BK") else clean
     clean_mkt, resolved = _resolve_candidate_symbols(clean, market=market or "")
     out: List[str] = []
-    for cand in [*resolved, clean, bare, *([f"{bare}.BK"] if clean.endswith(".BK") or clean_mkt == "TH" else [])]:
+    for cand in [*resolved, *symbol_lookup_variants(clean, clean_mkt)]:
         norm = str(cand or "").strip().upper()
         if norm and norm not in out:
             out.append(norm)
@@ -707,7 +714,7 @@ def _read_offline_portfolio_advisory(portfolio_id: str = "default") -> Optional[
             "cash_plan": {
                 "cash_thb_available": float(cp.cash_thb_available),
                 "cash_usd_available": float(cp.cash_usd_available),
-                "usd_thb_fx_rate": float(cp.usd_thb_fx_rate),
+                "usd_thb_fx_rate": float(cp.usd_thb_fx_rate) if cp.usd_thb_fx_rate is not None else None,
                 "immediate_deploy_thb": float(cp.immediate_deploy_thb),
                 "immediate_deploy_usd": float(cp.immediate_deploy_usd),
                 "conditional_limit_order_thb": float(cp.conditional_limit_order_thb),
@@ -771,9 +778,7 @@ def _read_offline_portfolio_advisory(portfolio_id: str = "default") -> Optional[
 
 
 def _match_ticker_symbol(candidate: str, target: str) -> bool:
-    c_clean = candidate.replace(".BK", "").strip().upper()
-    t_clean = target.replace(".BK", "").strip().upper()
-    return c_clean == t_clean or candidate.strip().upper() == target.strip().upper()
+    return same_security(candidate, target) or candidate.strip().upper() == target.strip().upper()
 
 
 def _read_watchlist_item_for_ticker(sym: str) -> Optional[Dict[str, Any]]:
@@ -1363,6 +1368,13 @@ def _goals_reader(portfolio_id: str = "default") -> List[Dict[str, Any]]:
         return []
 
 
+def _floatify(d: Dict[str, Any]) -> Dict[str, Any]:
+    """JSON-wire boundary: Decimal domain values (B2) -> float in read-model dicts."""
+    from decimal import Decimal as _Dec
+
+    return {k: (float(v) if isinstance(v, _Dec) else v) for k, v in d.items()}
+
+
 def _portfolio_state_reader(portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
     """Shared read-only loader for structured portfolio state, cash, targets, goals, look-through."""
     try:
@@ -1408,7 +1420,7 @@ def _portfolio_state_reader(portfolio_id: str = "default") -> Optional[Dict[str,
                 currency = "USD"
             else:
                 currency = "THB"
-            holdings.append({
+            holdings.append(_floatify({
                 "symbol": sym,
                 "company_name": getattr(h, "company_name", None),
                 "asset_type": asset_type or None,
@@ -1437,7 +1449,7 @@ def _portfolio_state_reader(portfolio_id: str = "default") -> Optional[Dict[str,
                 "dividend_per_share": getattr(h, "dividend_per_share", None),
                 "dividend_yield": getattr(h, "dividend_yield", None),
                 "bucket_id": getattr(h, "bucket_id", None),
-            })
+            }))
 
         if cash_thb <= 0.0 and computed_cash_from_holdings > 0.0:
             cash_thb = computed_cash_from_holdings
@@ -1583,8 +1595,8 @@ def _resolve_candidate_symbols(ticker: str, market: str = "US") -> tuple[str, Li
             clean_mkt = str(resolved.market).strip().upper()
     except Exception:
         pass
-    if clean_mkt == "TH" and not clean_ticker.endswith(".BK"):
-        bk = f"{clean_ticker}.BK"
+    if clean_mkt == "TH" and not is_thai_listing_symbol(clean_ticker):
+        bk = with_thai_suffix(clean_ticker)
         if bk not in symbols_to_try:
             symbols_to_try.append(bk)
     return clean_mkt, symbols_to_try
@@ -1887,7 +1899,7 @@ def build_equity_notebooklm_export_service(
                     break
 
             if not target_holding or getattr(target_holding, "units", 0) <= 0:
-                return {
+                return _floatify({
                     "is_held": False,
                     "units": 0.0,
                     "avg_cost": None,
@@ -1899,15 +1911,15 @@ def build_equity_notebooklm_export_service(
                     "company_name": getattr(target_holding, "company_name", None) if target_holding else None,
                     "market_value_thb": 0.0,
                     "position_action_hint": getattr(target_holding, "position_action_hint", None) if target_holding else None,
-                }
+                })
 
-            total_val = getattr(state.summary, "total_value_thb", 0.0) if state.summary else 0.0
-            market_val = getattr(target_holding, "market_value_thb", 0.0)
+            total_val = float(getattr(state.summary, "total_value_thb", 0.0) or 0.0) if state.summary else 0.0
+            market_val = float(getattr(target_holding, "market_value_thb", 0.0) or 0.0)
             weight_pct = round((market_val / total_val * 100.0), 2) if total_val > 0 else 0.0
             avg_cost = getattr(target_holding, "avg_cost_usd", None) or getattr(target_holding, "avg_cost_thb", None)
             pnl_pct = getattr(target_holding, "unrealized_pnl_percent", None)
 
-            return {
+            return _floatify({
                 "is_held": True,
                 "units": float(getattr(target_holding, "units", 0.0)),
                 "avg_cost": float(avg_cost) if avg_cost is not None else None,
@@ -1935,7 +1947,7 @@ def build_equity_notebooklm_export_service(
                 "dividend_per_share": getattr(target_holding, "dividend_per_share", None),
                 "dividend_yield": getattr(target_holding, "dividend_yield", None),
                 "position_action_hint": getattr(target_holding, "position_action_hint", None),
-            }
+            })
         except Exception as exc:
             logger.debug("Portfolio holding lookup failed for %s: %s", sym, exc)
             return None
@@ -2607,6 +2619,14 @@ def _get_pvd_finnomena_adapter():
     return _PVD_FINNOMENA_ADAPTER
 
 
+def _build_pvd_sidecar_cache_adapter(vault_path: Path):
+    """PVD AI sidecar cache lives in the vault-scoped runtime root, never in the Vault."""
+    from tools.archivist.runtime_layout import runtime_layout
+    from tools.portfolio.adapters.pvd_sidecar_cache_adapter import PvdSidecarRuntimeCacheAdapter
+
+    return PvdSidecarRuntimeCacheAdapter(cache_dir=runtime_layout(vault_path).advisory_cache_root / "pvd")
+
+
 def get_pvd_allocation_service():
     """Dependency provider for PvdAllocationService."""
     from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
@@ -2616,7 +2636,6 @@ def get_pvd_allocation_service():
         PvdAiSignalAnalystAdapter,
         PvdMultiPortfolioReaderAdapter,
         PvdResearchIntelAdapter,
-        PvdSidecarVaultAdapter,
     )
 
     vault_path = _get_vault_path()
@@ -2650,7 +2669,7 @@ def get_pvd_allocation_service():
         axis_reader=ConfirmedPolicyAdapter(uow_factory=uow_factory),
         intel_reader=PvdResearchIntelAdapter(vault_path=vault_path),
         ai_analyst=PvdAiSignalAnalystAdapter(),
-        sidecar_port=PvdSidecarVaultAdapter(vault_path=vault_path),
+        sidecar_port=_build_pvd_sidecar_cache_adapter(vault_path),
     )
 
 
@@ -2669,10 +2688,7 @@ def build_pvd_notebooklm_export_service(
     from tools.content.notebooklm.research_export_pipeline import (
         NotebookLMPvdExportPipelineAdapter,
     )
-    from tools.portfolio.adapters.pvd_allocation_adapters import (
-        PvdResearchIntelAdapter,
-        PvdSidecarVaultAdapter,
-    )
+    from tools.portfolio.adapters.pvd_allocation_adapters import PvdResearchIntelAdapter
     from tools.portfolio.adapters.pvd_notebooklm_adapter import (
         JsonPvdExportRepositoryAdapter,
         PvdCorpusReaderAdapter,
@@ -2683,7 +2699,7 @@ def build_pvd_notebooklm_export_service(
     return PvdNotebookLMExportService(
         corpus_reader=PvdCorpusReaderAdapter(
             pvd_service=get_pvd_allocation_service(),
-            sidecar_port=PvdSidecarVaultAdapter(vault_path=vault_path),
+            sidecar_port=_build_pvd_sidecar_cache_adapter(vault_path),
             intel_reader=PvdResearchIntelAdapter(vault_path=vault_path),
         ),
         bundle_builder=PvdExportBundleBuilder(),
@@ -2756,7 +2772,7 @@ def get_thesis_synthesis_service():
     def _sidecar_reader(ticker: str) -> Optional[Dict[str, Any]]:
         sidecars = sidecar_adapter.get_all_equity_sidecars()
         clean = ticker.strip().upper()
-        return sidecars.get(clean) or sidecars.get(clean.replace(".BK", ""))
+        return sidecars.get(clean) or sidecars.get(bare_symbol(clean))
 
     return ThesisSynthesisApplicationService(
         thesis_service=get_thesis_service(),
@@ -3585,7 +3601,7 @@ def _create_roundtable_service(current_key: tuple[str, str]):
                 "raw_symbol": res.raw_symbol,
                 "provider_symbol": res.provider_symbol,
                 "asset_class": res.asset_class.value if hasattr(res.asset_class, "value") else str(res.asset_class),
-                "market": res.market or ("TH" if ticker.strip().upper().endswith(".BK") else "US"),
+                "market": resolve_market(ticker, res.market) or "US",
                 "confidence": res.confidence,
             }
         except Exception:
