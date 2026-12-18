@@ -7,6 +7,7 @@ from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from tools.market.asset_resolver import resolve_asset
 from .core import Market, _currency_for, _yf_info, _yf_news, _yf_financials, _fmt_number, _fmt_large, _fmt_fin
+from core.portfolio.security_identity import bare_symbol
 
 log = get_logger(__name__)
 
@@ -31,7 +32,7 @@ def ingest_stock_consensus(ticker: str, market: Market = "US") -> str:
     """
     try:
         resolved = resolve_asset(ticker, market_hint=market)
-        display_sym = resolved.raw_symbol.removesuffix(".BK")
+        display_sym = bare_symbol(resolved.raw_symbol)
         yf_sym = resolved.provider_symbol
         currency = _currency_for(market)
         today = datetime.now().strftime("%Y-%m-%d")

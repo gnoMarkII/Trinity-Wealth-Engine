@@ -20,6 +20,7 @@ from application.roundtable.ports import (
 )
 from core.roundtable.models import FrozenContextPacket
 from tools.hermes_bridge.sandbox_adapter import SandboxAdapter
+from core.portfolio.security_identity import resolve_market
 
 log = logging.getLogger(__name__)
 
@@ -277,7 +278,7 @@ class OhlcvSettlementPriceAdapter(SettlementPricePort):
         try:
             res = self._fetcher(ticker, "1y", "1d")
             candles = getattr(res, "candles", None) or []
-            tz = ZoneInfo("Asia/Bangkok") if ticker.strip().upper().endswith(".BK") else ZoneInfo("UTC")
+            tz = ZoneInfo("Asia/Bangkok") if resolve_market(ticker) == "TH" else ZoneInfo("UTC")
             out: list[tuple[str, Decimal]] = []
             for c in candles:
                 ts_ms = getattr(c, "timestamp", None)

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from core.event_study.engine import EventStudyEngine
 from core.event_study.models import DailyPriceBar, EventStudyReport
 from core.event_study.presets import get_preset_catalog, list_event_presets
+from core.portfolio.security_identity import resolve_market
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class EventStudyApplicationService:
 
         bars: List[DailyPriceBar] = []
         if ohlcv_res and hasattr(ohlcv_res, "candles") and ohlcv_res.candles:
-            tz = ZoneInfo("Asia/Bangkok") if clean_ticker.endswith(".BK") else timezone.utc
+            tz = ZoneInfo("Asia/Bangkok") if resolve_market(clean_ticker) == "TH" else timezone.utc
             for c in ohlcv_res.candles:
                 # Convert timestamp ms to YYYY-MM-DD
                 dt = datetime.fromtimestamp(c.timestamp / 1000.0, tz=tz)

@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Optional
 
 from core.roundtable.models import PastRoundtableScorecard
+from core.portfolio.security_identity import resolve_market
 
 
 QUANTUM_PCT = Decimal("0.01")
@@ -19,9 +20,8 @@ HUNDRED = Decimal("100")
 
 
 def default_benchmark_for_ticker(ticker: str) -> str:
-    """Return canonical market benchmark ticker using asset suffix."""
-    clean = ticker.strip().upper()
-    if clean.endswith(".BK"):
+    """Return canonical market benchmark ticker for the ticker's market."""
+    if resolve_market(ticker) == "TH":
         return "^SET.BK"
     return "SPY"
 

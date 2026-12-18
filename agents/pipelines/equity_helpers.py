@@ -22,6 +22,7 @@ from schemas.micro_quant_schemas import (
 )
 
 from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
+from core.portfolio.security_identity import bare_symbol
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def compute_thesis_delta_from_vault(
 
         raw_ticker = validate_ticker(ticker)
         base = vault_path or Path(os.getenv("OBSIDIAN_VAULT_PATH", "memories"))
-        sanitized_ticker = validate_ticker(raw_ticker.replace(".BK", ""))
+        sanitized_ticker = validate_ticker(bare_symbol(raw_ticker))
         today_str = current_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         candidate_dirs = [
@@ -220,7 +221,7 @@ def load_portfolio_holding_context(
                 position_action_hint=default_hint,
             )
 
-        sanitized_ticker = ticker.replace(".BK", "").strip().upper()
+        sanitized_ticker = bare_symbol(ticker)
         raw_ticker = ticker.strip().upper()
         holding = None
 
@@ -232,7 +233,7 @@ def load_portfolio_holding_context(
             units_val = getattr(h, "units", None)
             if isinstance(units_val, (int, float)) and units_val <= 0:
                 continue
-            sym = str(getattr(h, "symbol", "")).replace(".BK", "").strip().upper()
+            sym = bare_symbol(str(getattr(h, "symbol", "")))
             raw_sym = str(getattr(h, "symbol", "")).strip().upper()
             if sym == sanitized_ticker or raw_sym == raw_ticker:
                 holding = h

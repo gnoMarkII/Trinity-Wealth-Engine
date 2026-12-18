@@ -17,6 +17,7 @@ from schemas.micro_quant_schemas import (
     SnapshotMetadata,
 )
 from tools.market.evidence_store import save_evidence_payload
+from core.portfolio.security_identity import resolve_market, with_thai_suffix
 
 
 def generate_analysis_run_id(ticker: str) -> str:
@@ -172,7 +173,9 @@ def replay_analysis_from_manifest(
     snapshot_meta = snapshot.metadata
     as_of_date = snapshot_meta.as_of_date
     ticker = snapshot_meta.analysis_run_id.split("_")[1] if "_" in snapshot_meta.analysis_run_id else "UNKNOWN"
-    market = "TH" if ticker.endswith(".BK") or ticker.endswith("_BK") else "US"
+    # Run ids encode "PTT.BK" as "PTT_BK"; restore the suffix before resolving.
+    run_ticker = with_thai_suffix(ticker[:-3]) if ticker.endswith("_BK") else ticker
+    market = resolve_market(run_ticker) or "US"
 
     atomic_snap, _ = create_atomic_market_snapshot(
         provider_symbol=ticker,

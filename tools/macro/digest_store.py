@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from filelock import FileLock
 from tools._atomic_io import _atomic_write_to
 from core.logger import get_logger
+from core.portfolio.security_identity import bare_symbol
 
 logger = get_logger(__name__)
 
@@ -164,7 +165,7 @@ def save_daily_digest(daily_payload: Dict[str, Any], store_path: Optional[str] =
         for item in daily_payload.get("items", []):
             affected_tickers = item.get("affected_tickers", [])
             for ticker in affected_tickers:
-                clean_sym = ticker.strip().upper().replace(".BK", "")
+                clean_sym = bare_symbol(ticker)
                 if not clean_sym:
                     continue
                 entry = ticker_index.setdefault(clean_sym, {
@@ -183,7 +184,7 @@ def save_daily_digest(daily_payload: Dict[str, Any], store_path: Optional[str] =
         for y in daily_payload.get("youtube_highlights", []):
             mentioned = y.get("mentioned_tickers", [])
             for ticker in mentioned:
-                clean_sym = ticker.strip().upper().replace(".BK", "")
+                clean_sym = bare_symbol(ticker)
                 if not clean_sym:
                     continue
                 entry = ticker_index.setdefault(clean_sym, {
@@ -221,7 +222,7 @@ def save_weekly_digest(weekly_payload: Dict[str, Any], store_path: Optional[str]
         for item in weekly_payload.get("items", []):
             affected_tickers = item.get("affected_tickers", [])
             for ticker in affected_tickers:
-                clean_sym = ticker.strip().upper().replace(".BK", "")
+                clean_sym = bare_symbol(ticker)
                 if not clean_sym:
                     continue
                 entry = ticker_index.setdefault(clean_sym, {
@@ -239,7 +240,7 @@ def save_weekly_digest(weekly_payload: Dict[str, Any], store_path: Optional[str]
         for y in weekly_payload.get("youtube_highlights", []):
             mentioned = y.get("mentioned_tickers", [])
             for ticker in mentioned:
-                clean_sym = ticker.strip().upper().replace(".BK", "")
+                clean_sym = bare_symbol(ticker)
                 if not clean_sym:
                     continue
                 entry = ticker_index.setdefault(clean_sym, {
@@ -279,7 +280,7 @@ def mark_digest_items_read(item_ids: List[str], store_path: Optional[str] = None
 
 def get_ticker_intelligence(ticker: str, store_path: Optional[str] = None) -> Dict[str, Any]:
     """Retrieve pre-indexed news and YouTube insights for an individual ticker."""
-    clean_sym = ticker.strip().upper().replace(".BK", "")
+    clean_sym = bare_symbol(ticker)
     state = load_digest_store(store_path)
     ticker_index = state.get("ticker_intelligence_index", {})
     return ticker_index.get(clean_sym, {"news_items": [], "youtube_mentions": []})

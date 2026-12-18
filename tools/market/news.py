@@ -13,6 +13,7 @@ from core.text_utils import strip_html_tags
 from schemas.macro_schemas import ThemeCategory
 from tools.market.asset_resolver import resolve_asset
 from .core import Market, _currency_for, _yf_info, _yf_news, _yf_financials, _fmt_number, _fmt_large, _fmt_fin
+from core.portfolio.security_identity import bare_symbol
 
 log = get_logger(__name__)
 
@@ -44,7 +45,7 @@ def ingest_stock_news(ticker: str, market: Market = "US") -> str:
     """
     try:
         resolved = resolve_asset(ticker, market_hint=market)
-        display_sym = resolved.raw_symbol.removesuffix(".BK")
+        display_sym = bare_symbol(resolved.raw_symbol)
         yf_sym = resolved.provider_symbol
         today = datetime.now().strftime("%Y-%m-%d")
         now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -235,7 +236,7 @@ def save_company_news_to_vault(news_markdown: str, ticker: str = "") -> str:
     from tools.archivist.writer import write_raw_markdown
 
     fm_ticker = extract_yaml_frontmatter_value(news_markdown, "ticker") or ""
-    clean_ticker = (ticker or fm_ticker).strip().upper().removesuffix(".BK")
+    clean_ticker = bare_symbol(ticker or fm_ticker)
     today = extract_yaml_frontmatter_value(news_markdown, "date") or datetime.now().strftime("%Y-%m-%d")
     fm_title = extract_yaml_frontmatter_value(news_markdown, "title") or f"{clean_ticker} Latest News {today}"
     filename = fm_title if fm_title.startswith(today) else f"{today} {fm_title}"

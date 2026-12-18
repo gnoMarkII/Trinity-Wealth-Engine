@@ -14,6 +14,7 @@ from core.nlp_utils import calculate_freshness, group_similar_news, select_repre
 from core.news_digest.engine import evaluate_freshness
 from core.retry import with_retry
 from schemas.macro_schemas import ThemeCategory
+from core.portfolio.security_identity import bare_symbol, is_thai_listing_symbol
 
 log = get_logger(__name__)
 
@@ -250,8 +251,8 @@ def build_dynamic_portfolio_feeds(tickers: Optional[List[str]] = None) -> List[D
         clean = t.strip().upper()
         if not clean or clean.startswith("^") or clean in {"CASH", "CASH_THB", "CASH_USD"}:
             continue
-        base_sym = clean.replace(".BK", "")
-        if clean.endswith(".BK") or base_sym in _CURATED_SET_SYMBOLS:
+        base_sym = bare_symbol(clean)
+        if is_thai_listing_symbol(clean) or base_sym in _CURATED_SET_SYMBOLS:
             th_tickers.append(base_sym)
         else:
             us_tickers.append(clean)

@@ -16,6 +16,7 @@ from tools.market.asset_resolver import ResolvedAsset, resolve_asset, AssetClass
 log = get_logger(__name__)
 
 from threading import BoundedSemaphore
+from core.portfolio.security_identity import market_currency, resolve_market
 
 _SHARED_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="yf_autopsy_pool")
 _POOL_SEMAPHORE = BoundedSemaphore(4)
@@ -484,8 +485,8 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         _AUTOPSY_ERROR_CACHE[prov_sym] = (err_res, now)
         return err_res
 
-    market: Literal["TH", "US"] = resolved_asset.market or ("TH" if prov_sym.endswith(".BK") else "US")
-    currency = info.get("currency") or ("THB" if market == "TH" else "USD")
+    market: Literal["TH", "US"] = resolve_market(prov_sym, resolved_asset.market) or "US"
+    currency = info.get("currency") or market_currency(market)
     current_pe = _to_float(info.get("trailingPE"))
     forward_pe = _to_float(info.get("forwardPE"))
     market_cap = _to_float(info.get("marketCap"))

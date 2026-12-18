@@ -19,7 +19,7 @@ from application.portfolio.opportunity_ports import (
     WatchlistReaderPort,
 )
 from core.portfolio.sector_taxonomy import lookup_ticker_sector, normalize_sector_name
-from core.portfolio.security_identity import classify_asset_type, resolve_security_identity
+from core.portfolio.security_identity import bare_symbol, classify_asset_type, resolve_market, resolve_security_identity
 from core.opportunity_finder.models import OpportunityCandidate
 
 log = logging.getLogger(__name__)
@@ -163,11 +163,11 @@ class CandidatePoolService:
         try:
             sidecars = self._equity_reader.get_all_equity_sidecars()
             for s_ticker, sidecar in sidecars.items():
-                clean_sym = s_ticker.replace(".BK", "").strip().upper()
+                clean_sym = bare_symbol(s_ticker)
                 if not clean_sym:
                     continue
 
-                mkt = str(sidecar.get("market") or ("TH" if s_ticker.endswith(".BK") else "US")).strip().upper()
+                mkt = resolve_market(s_ticker, sidecar.get("market")) or "US"
                 c_name = str(sidecar.get("company_name") or clean_sym).strip()
                 quant = sidecar.get("quant_signals") if isinstance(sidecar.get("quant_signals"), dict) else {}
                 sec_kpis = quant.get("sector_kpis") if isinstance(quant.get("sector_kpis"), dict) else {}

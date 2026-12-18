@@ -14,6 +14,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence
 
 from core.roundtable.models import RoundtableSession, RoundtableTurn
+from core.portfolio.security_identity import bare_symbol, symbol_lookup_variants
 
 
 def _row_to_session(row: sqlite3.Row) -> RoundtableSession:
@@ -131,8 +132,8 @@ def _session_matches_ticker(row: sqlite3.Row, ticker: str) -> bool:
     clean = (ticker or "").strip().upper()
     if not clean:
         return False
-    bare = clean[:-3] if clean.endswith(".BK") else clean
-    variants = tuple(dict.fromkeys([clean, bare, f"{bare}.BK"]))
+    bare = bare_symbol(clean)
+    variants = tuple(symbol_lookup_variants(clean, "TH"))
     variant_set = set(variants)
 
     primary = str(row["primary_ticker"] or "").strip().upper()

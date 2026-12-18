@@ -42,6 +42,7 @@ from tools.macro.digest_store import (
     save_weekly_digest,
 )
 from tools.macro.news_radar import fetch_fresh_news_candidates
+from core.portfolio.security_identity import bare_symbol
 
 logger = get_logger(__name__)
 
@@ -85,7 +86,7 @@ class DigestPortfolioReaderAdapter(DigestPortfolioReaderPort):
                 total_val = float(getattr(summary, "total_value_thb", 0.0)) if summary else 0.0
 
                 for h in getattr(state, "holdings", []):
-                    sym = getattr(h, "symbol", "").strip().upper().replace(".BK", "")
+                    sym = bare_symbol(getattr(h, "symbol", ""))
                     if not sym or sym in {"CASH", "CASH_THB", "CASH_USD"}:
                         continue
                     market_val = float(getattr(h, "market_value_thb", 0.0))
@@ -114,7 +115,7 @@ class DigestPortfolioReaderAdapter(DigestPortfolioReaderPort):
                 else:
                     wl = None
                 for item in getattr(wl, "items", []):
-                    sym = getattr(item, "symbol", "").strip().upper().replace(".BK", "")
+                    sym = bare_symbol(getattr(item, "symbol", ""))
                     if sym and sym not in holdings_map:
                         ctx = PortfolioHoldingContext(
                             symbol=sym,
@@ -133,7 +134,7 @@ class DigestPortfolioReaderAdapter(DigestPortfolioReaderPort):
             if self._look_through_service and hasattr(self._look_through_service, "get_portfolio_look_through"):
                 report = self._look_through_service.get_portfolio_look_through(portfolio_id)
                 for h in getattr(report, "holdings_exposure", []):
-                    sym = str(getattr(h, "ticker", "")).strip().upper().replace(".BK", "")
+                    sym = bare_symbol(str(getattr(h, "ticker", "")))
                     if not sym or sym in {"CASH", "CASH_THB", "CASH_USD"}:
                         continue
                     indirect_wt = float(getattr(h, "indirect_weight_pct", 0.0) or 0.0)

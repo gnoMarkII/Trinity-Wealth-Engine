@@ -24,7 +24,7 @@ _THAI_REIT_SYMBOLS = {
 # Known Gold indicators
 _GOLD_SYMBOLS = {"GOLD", "GLD", "IAU", "XAU", "ARR_GOLD", "GC=F"}
 
-# Known Thai SET stock symbols without .BK
+# Known Thai SET stock symbols (bare, without exchange suffix)
 _CURATED_SET_SYMBOLS = {
     "DELTA", "PTT", "PTTEP", "ADVANC", "CPALL", "BDMS", "KTB", "KBANK",
     "SCB", "AOT", "GULF", "TRUE", "CPN", "SCC", "BBL", "INTUCH", "MINT",
@@ -33,6 +33,90 @@ _CURATED_SET_SYMBOLS = {
     "SAWAD", "KCE", "HANA", "CENTEL", "AMATA", "AP", "SPALI", "CHG",
     "BCH", "BTS", "RATCH", "EGCO", "TTB", "TLI", "GLOBAL", "ITC",
 }
+
+
+# Exchange suffixes users and providers may append to a ticker ("PTT.BK").
+# This is the ONLY place that knows a suffix implies a market; everything else asks
+# these helpers instead of testing ``endswith(".BK")`` itself.
+_LISTING_SUFFIXES = {".BK": "TH"}
+
+
+def split_listing_suffix(symbol: Optional[str]) -> tuple[str, Optional[MarketType]]:
+    """Split a ticker into (bare upper-case symbol, market implied by its suffix or None).
+
+    >>> split_listing_suffix("ptt.bk")
+    ('PTT', 'TH')
+    >>> split_listing_suffix("AAPL")
+    ('AAPL', None)
+    """
+    clean = (symbol or "").strip().upper()
+    for suffix, market in _LISTING_SUFFIXES.items():
+        if clean.endswith(suffix) and len(clean) > len(suffix):
+            return clean[: -len(suffix)].strip(), market  # type: ignore[return-value]
+    return clean, None
+
+
+def bare_symbol(symbol: Optional[str]) -> str:
+    """Upper-case ticker without an exchange suffix ("PTT.BK" -> "PTT")."""
+    return split_listing_suffix(symbol)[0]
+
+
+def is_thai_listing_symbol(symbol: Optional[str]) -> bool:
+    """True when the ticker itself carries a SET suffix (as typed by a user/provider)."""
+    return split_listing_suffix(symbol)[1] == "TH"
+
+
+def resolve_market(symbol: Optional[str], hint: Optional[str] = None) -> Optional[MarketType]:
+    """Market of a ticker: its exchange suffix, then the explicit hint, then the curated SET list.
+
+    A suffix the user/provider typed ("PTT.BK") is definitive and beats a hint, because
+    many callers pass a defaulted "US". Returns None when nothing identifies the market —
+    callers decide their own default instead of silently assuming US.
+    """
+    base, suffix_market = split_listing_suffix(symbol)
+    if suffix_market:
+        return suffix_market
+    clean_hint = (hint or "").strip().upper()
+    if clean_hint in ("TH", "US", "GLOBAL"):
+        return clean_hint  # type: ignore[return-value]
+    if clean_hint in ("SET", "MAI"):
+        return "TH"
+    if base in _CURATED_SET_SYMBOLS or base in _THAI_REIT_SYMBOLS:
+        return "TH"
+    return None
+
+
+def market_currency(market: Optional[str]) -> str:
+    """Trading currency of a market ("TH" -> THB, otherwise USD)."""
+    return "THB" if (market or "").strip().upper() == "TH" else "USD"
+
+
+def symbol_lookup_variants(symbol: Optional[str], market: Optional[str] = None) -> list[str]:
+    """Keys under which stored data for a ticker may live (stores mix "PTT" and "PTT.BK").
+
+    Order: as given, bare, then the SET-suffixed form when the ticker is known Thai —
+    by its own suffix or an explicit ``market`` hint (pass "TH" to always include it).
+    """
+    clean = (symbol or "").strip().upper()
+    if not clean:
+        return []
+    base, suffix_market = split_listing_suffix(clean)
+    variants = [clean, base]
+    if suffix_market == "TH" or (market or "").strip().upper() in ("TH", "SET"):
+        variants.append(f"{base}.BK")
+    return list(dict.fromkeys(v for v in variants if v))
+
+
+def with_thai_suffix(symbol: Optional[str]) -> str:
+    """SET-suffixed form used as a storage/lookup key ("PTT" -> "PTT.BK")."""
+    base = bare_symbol(symbol)
+    return f"{base}.BK" if base else ""
+
+
+def same_security(a: Optional[str], b: Optional[str]) -> bool:
+    """True when two tickers name the same listing, ignoring the exchange suffix."""
+    base_a, base_b = bare_symbol(a), bare_symbol(b)
+    return bool(base_a) and base_a == base_b
 
 
 @dataclass(frozen=True)
@@ -69,7 +153,7 @@ def classify_asset_type(
     if any(k in raw_type for k in ("CASH", "CURRENCY", "DEPOSIT", "MONEY MARKET", "LIQUIDITY")) or sym in ("CASH", "THB", "USD"):
         return "CASH"
 
-    clean_sym = sym.replace(".BK", "")
+    clean_sym = bare_symbol(sym)
 
     # 2. REITs & Property Infrastructure Funds (Checked before generic Funds so Property/Infra Funds aren't masked by 'กองทุน')
     if (
@@ -125,17 +209,16 @@ def resolve_security_identity(
     market_resolved: MarketType = "US"
     clean_ticker = upper_sym
 
-    if upper_sym.endswith(".BK"):
+    base, suffix_market = split_listing_suffix(upper_sym)
+    if suffix_market == "TH":
         market_resolved = "TH"
-        clean_ticker = upper_sym[:-3].strip()
+        clean_ticker = base
     elif market and market.upper() in ("US", "GLOBAL"):
         market_resolved = market.upper()  # type: ignore
         clean_ticker = upper_sym.strip()
-    elif market and market.upper() == "TH":
+    elif resolve_market(upper_sym, market) == "TH":
         market_resolved = "TH"
-        clean_ticker = upper_sym.replace(".BK", "").strip()
-    elif clean_ticker in _CURATED_SET_SYMBOLS or clean_ticker in _THAI_REIT_SYMBOLS:
-        market_resolved = "TH"
+        clean_ticker = base
     elif "." in upper_sym:
         # Check non-TH dotted symbol (e.g., 9988.HK, BRK.B)
         suffix = upper_sym.split(".")[-1]

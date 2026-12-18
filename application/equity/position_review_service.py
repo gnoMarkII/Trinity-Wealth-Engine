@@ -21,6 +21,7 @@ from core.equity_analytics.models import (
 )
 from core.equity_analytics.portfolio_triggers import PortfolioTriggerResolver
 from core.equity_analytics.thesis_reconstruction import ThenVsNowReconstructionEngine
+from core.portfolio.security_identity import resolve_market, same_security
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ class PositionReviewApplicationService:
         if candles:
             latest = candles[-1]
             current_price_d = _parse_dec(latest.close)
-            local_tz = ZoneInfo("Asia/Bangkok") if clean_ticker.endswith(".BK") or market.upper() == "TH" else timezone.utc
+            local_tz = ZoneInfo("Asia/Bangkok") if resolve_market(clean_ticker, market) == "TH" else timezone.utc
             dt_latest = datetime.fromtimestamp(latest.timestamp / 1000.0, tz=local_tz)
             date_today = dt_latest.strftime("%Y-%m-%d")
 
@@ -196,10 +197,8 @@ class PositionReviewApplicationService:
                     p_state = self._portfolio_reader.get_structured_portfolio_state(portfolio_id=portfolio_id, refresh_prices=False)
 
                 if p_state and getattr(p_state, "holdings", None):
-                    sanitized = clean_ticker.replace(".BK", "")
                     for h in p_state.holdings:
-                        sym = str(getattr(h, "symbol", "")).replace(".BK", "").strip().upper()
-                        if sym == sanitized:
+                        if same_security(getattr(h, "symbol", ""), clean_ticker):
                             units_d = _parse_dec(getattr(h, "units", None)) or _ZERO
                             cost = getattr(h, "avg_cost_usd", None) or getattr(h, "avg_cost_thb", None) or getattr(h, "avg_cost", None)
                             cost_d = _parse_dec(cost)

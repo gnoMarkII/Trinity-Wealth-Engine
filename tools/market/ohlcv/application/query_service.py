@@ -26,6 +26,7 @@ from tools.market.ohlcv.domain.calculations import (
     map_corporate_actions,
 )
 from tools.market.ohlcv.ports.ohlcv_port import OhlcvProviderPort, CorporateActionProviderPort, AssetResolverPort
+from core.portfolio.security_identity import market_currency, resolve_market
 
 log = logging.getLogger(__name__)
 
@@ -164,8 +165,10 @@ class OHLCVQueryService:
 
         resolved = self._resolver.resolve(clean_ticker)
         provider_symbol = resolved.provider_symbol if resolved else clean_ticker
-        market: Literal["TH", "US"] = "TH" if (resolved and (resolved.market == "TH" or provider_symbol.endswith(".BK"))) else "US"
-        currency: Literal["USD", "THB"] = "THB" if market == "TH" else "USD"
+        market: Literal["TH", "US"] = "TH" if resolve_market(
+            provider_symbol, resolved.market if resolved else None
+        ) == "TH" else "US"
+        currency: Literal["USD", "THB"] = market_currency(market)
         tz_name = "Asia/Bangkok" if market == "TH" else "America/New_York"
 
         fetch_period = get_fetch_period(range_str, interval_str)

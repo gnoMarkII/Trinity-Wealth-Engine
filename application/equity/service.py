@@ -19,6 +19,7 @@ from application.equity.ports import (
     FinancialsQueryPort,
 )
 from application.equity.validation import validate_ticker
+from core.portfolio.security_identity import market_currency, resolve_market
 
 log = logging.getLogger(__name__)
 
@@ -50,11 +51,7 @@ class EquityFinancialsApplicationService:
             raise LookupError(f"Asset not found for ticker: {clean_ticker}")
 
         provider_symbol = getattr(resolved, "provider_symbol", None) or clean_ticker
-        resolved_market = (
-            "TH"
-            if getattr(resolved, "market", None) == "TH" or provider_symbol.endswith(".BK")
-            else "US"
-        )
+        resolved_market = resolve_market(provider_symbol, getattr(resolved, "market", None)) or "US"
         asset_class = getattr(resolved, "asset_class", "")
         asset_class_value = getattr(asset_class, "value", asset_class)
         if asset_class_value not in {"STOCK_US", "STOCK_TH", "equity"}:
@@ -145,8 +142,8 @@ class EquityAnalystApplicationService:
         clean_ticker = ticker.upper()
         resolved = self._resolver.resolve(clean_ticker)
         provider_symbol = getattr(resolved, "provider_symbol", None) or clean_ticker
-        market = "TH" if (getattr(resolved, "market", None) == "TH" or provider_symbol.endswith(".BK")) else "US"
-        currency = "THB" if market == "TH" else "USD"
+        market = resolve_market(provider_symbol, getattr(resolved, "market", None)) or "US"
+        currency = market_currency(market)
         exchange_tz = "Asia/Bangkok" if market == "TH" else "America/New_York"
 
         cached = self._cache.get(clean_ticker)
@@ -325,8 +322,8 @@ class EquityValuationApplicationService:
             return {
                 "evaluation_id": f"eval_empty_{clean_ticker}",
                 "ticker": clean_ticker,
-                "market": "TH" if clean_ticker.endswith(".BK") else "US",
-                "currency": "THB" if clean_ticker.endswith(".BK") else "USD",
+                "market": resolve_market(clean_ticker) or "US",
+                "currency": market_currency(resolve_market(clean_ticker)),
                 "status": "unavailable",
                 "evaluated_at": datetime.now(timezone.utc).isoformat(),
                 "as_of_label": "N/A",
@@ -452,7 +449,7 @@ class EquityInsiderApplicationService:
 
     def get_filings(self, ticker: str, requested_range: str, interval: str) -> Dict[str, Any]:
         clean_ticker = ticker.upper()
-        market = "TH" if clean_ticker.endswith(".BK") else "US"
+        market = resolve_market(clean_ticker) or "US"
         range_days = {"5d": 5, "1mo": 30, "3mo": 90, "6mo": 180, "1y": 365, "2y": 730, "5y": 1825, "max": 3650}.get(requested_range, 365)
         now = datetime.now(timezone.utc)
         since_date = (now - timedelta(days=range_days)).strftime("%Y-%m-%d")

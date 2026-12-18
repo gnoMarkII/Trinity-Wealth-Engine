@@ -54,6 +54,7 @@ from application.thesis.ports import (
     ThesisStorePort,
 
 )
+from core.portfolio.security_identity import symbol_lookup_variants
 
 
 
@@ -276,9 +277,7 @@ class ThesisApplicationService:
 
         for t in clean_tickers:
 
-            t_alt = t.replace(".BK", "") if t.endswith(".BK") else f"{t}.BK"
-
-            if t in covered_tickers_set or t_alt in covered_tickers_set:
+            if any(v in covered_tickers_set for v in symbol_lookup_variants(t, "TH")):
 
                 covered.append(t)
 
@@ -304,15 +303,7 @@ class ThesisApplicationService:
                 "author_role": c.author_role,
                 "evidence_tier": c.evidence_tier.value,
                 "claim_statement": c.claim_statement,
-                "in_portfolio": (
-                    c.ticker.strip().upper() in clean_tickers_set
-                    or (
-                        c.ticker.strip().upper().replace(".BK", "")
-                        if c.ticker.strip().upper().endswith(".BK")
-                        else f"{c.ticker.strip().upper()}.BK"
-                    )
-                    in clean_tickers_set
-                ),
+                "in_portfolio": any(v in clean_tickers_set for v in symbol_lookup_variants(c.ticker, "TH")),
                 "falsifiers": [
                     {
                         "falsifier_id": f.falsifier_id,

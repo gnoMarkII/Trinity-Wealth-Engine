@@ -76,6 +76,7 @@ from tools.portfolio.domain.pvd_plan_models import (
     PvdPlanConstraintsConfig,
     PvdSelectableFundConfig,
 )
+from core.portfolio.security_identity import with_thai_suffix
 
 log = logging.getLogger(__name__)
 
@@ -1034,11 +1035,9 @@ class PvdAllocationService:
         matched_sidecars: Dict[str, Any] = {}
         for tk in top_tickers:
             base_tk = tk.split("/", 1)[0].strip() if "/" in tk else tk
-            sc = (
-                sidecars.get(tk)
-                or sidecars.get(base_tk)
-                or sidecars.get(f"{base_tk}.BK")
-                or sidecars.get(f"{tk}.BK")
+            sc = next(
+                (sidecars[k] for k in dict.fromkeys([tk, base_tk, with_thai_suffix(base_tk), with_thai_suffix(tk)]) if sidecars.get(k)),
+                None,
             )
             if sc is not None:
                 matched_sidecars[tk] = sc

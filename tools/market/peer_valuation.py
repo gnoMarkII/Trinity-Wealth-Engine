@@ -14,6 +14,7 @@ from langsmith import traceable
 from core.logger import get_logger
 from .core import _yf_info
 from .quant_scoring import _linear_score
+from core.portfolio.security_identity import same_security
 
 log = get_logger(__name__)
 
@@ -98,12 +99,7 @@ def fetch_peer_metrics(sector: Optional[str], exclude_ticker: str, market: str =
                 basket = v
                 break
 
-    sanitized_exclude = exclude_ticker.replace(".BK", "").strip().upper()
-    peers = [
-        p for p in basket
-        if p.upper() != exclude_ticker.strip().upper()
-        and p.replace(".BK", "").strip().upper() != sanitized_exclude
-    ]
+    peers = [p for p in basket if not same_security(p, exclude_ticker)]
 
     results: List[dict] = []
     for peer_symbol in peers:

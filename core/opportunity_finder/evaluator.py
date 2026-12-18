@@ -29,6 +29,7 @@ from core.opportunity_finder.models import (
 )
 from core.opportunity_finder.policy import evaluate_policy_admissibility
 from core.portfolio.sector_taxonomy import normalize_sector_name
+from core.portfolio.security_identity import bare_symbol, same_security, symbol_lookup_variants
 
 
 def _to_decimal(val: Any) -> Optional[Decimal]:
@@ -49,12 +50,8 @@ def _resolve_opportunity_sidecar(
     if not sidecars:
         return None
     sym_u = cand.symbol.strip().upper()
-    clean_u = sym_u.replace(".BK", "").strip()
-    preferred = [sym_u]
-    if cand.market == "TH" and f"{clean_u}.BK" not in preferred:
-        preferred.append(f"{clean_u}.BK")
-    if clean_u not in preferred:
-        preferred.append(clean_u)
+    clean_u = bare_symbol(sym_u)
+    preferred = symbol_lookup_variants(sym_u, cand.market)
 
     candidates: List[Any] = []
     for k in preferred:
@@ -62,7 +59,7 @@ def _resolve_opportunity_sidecar(
             candidates.append(sidecars[k])
     for k, v in sidecars.items():
         ku = str(k).strip().upper()
-        if ku == sym_u or ku.replace(".BK", "") == clean_u:
+        if ku == sym_u or same_security(ku, clean_u):
             candidates.append(v)
 
     for sc in candidates:

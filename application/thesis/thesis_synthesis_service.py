@@ -29,6 +29,7 @@ from core.thesis.models import (
 )
 from core.portfolio_advisory.guardrails import resolve_holding_currency_and_market
 from application.thesis.thesis_service import ThesisApplicationService
+from core.portfolio.security_identity import market_currency, resolve_market, same_security
 
 log = logging.getLogger(__name__)
 
@@ -80,9 +81,9 @@ class ThesisSynthesisApplicationService:
 
         quant = (sidecar_data or {}).get("quant_signals") or {}
         company_name = quant.get("company_name") or clean_ticker
-        market = str((sidecar_data or {}).get("market") or quant.get("market") or "").upper()
-        is_th = "TH" in market or clean_ticker.endswith(".BK")
-        unit_currency = "THB" if is_th else "USD"
+        market = resolve_market(clean_ticker, (sidecar_data or {}).get("market") or quant.get("market"))
+        is_th = market == "TH"
+        unit_currency = market_currency(market)
 
         raw_price = quant.get("raw_analysis_price") or 0.0
         current_price = Decimal(str(raw_price)) if raw_price > 0 else Decimal("0")
@@ -93,7 +94,7 @@ class ThesisSynthesisApplicationService:
                 p_state = self._portfolio_reader(portfolio_id=portfolio_id, refresh_prices=False)
                 for h in getattr(p_state, "holdings", []) or []:
                     sym = str(getattr(h, "symbol", "")).strip().upper()
-                    if sym == clean_ticker or sym.replace(".BK", "") == clean_ticker.replace(".BK", ""):
+                    if same_security(sym, clean_ticker):
                         _, native_curr = resolve_holding_currency_and_market(h)
                         if native_curr:
                             unit_currency = native_curr

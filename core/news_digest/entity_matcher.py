@@ -5,6 +5,7 @@ Replaces fragile blind word-boundary regexes with alias mapping and ambiguity su
 """
 import re
 from typing import Dict, List, Optional, Set
+from core.portfolio.security_identity import bare_symbol
 
 # Acronyms and short English words that collide with tickers unless qualified with $ or aliases
 COMMON_STOPWORDS_AND_ACRONYMS: Set[str] = {
@@ -49,13 +50,13 @@ _BOUNDARY_TICKER_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,5}(?:\.[A-Z]{2})?)(?
 
 def is_ambiguous_ticker(symbol: str) -> bool:
     """Return True if symbol is a stopword or 1-2 char word that requires explicit cashtag or alias."""
-    clean = symbol.strip().upper().replace(".BK", "")
+    clean = bare_symbol(symbol)
     return clean in COMMON_STOPWORDS_AND_ACRONYMS or len(clean) <= 2
 
 
 def contains_ticker_boundary(text: str, symbol: str) -> bool:
     """Thai-friendly boundary search that correctly handles Thai-adjacent tickers (e.g. 'หุ้นDELTA')."""
-    clean_sym = symbol.strip().replace(".BK", "")
+    clean_sym = bare_symbol(symbol)
     if not clean_sym:
         return False
     # Uses lookarounds rather than \b to avoid Thai characters being treated as \w
@@ -72,7 +73,7 @@ def find_matching_tickers(
     """Extract matched ticker symbols from text with alias and cashtag support."""
     matched: Set[str] = set()
     explicit_tickers = explicit_tickers or []
-    explicit_set = {t.strip().upper().lstrip("$").replace(".BK", "") for t in explicit_tickers if t}
+    explicit_set = {bare_symbol(t.strip().lstrip("$")) for t in explicit_tickers if t}
     for clean in explicit_set:
         if clean:
             matched.add(clean)
@@ -82,13 +83,13 @@ def find_matching_tickers(
 
     # 1. Match explicit cashtags ($NVDA, $ON)
     for found in _CASHTAG_RE.findall(text):
-        clean = found.strip().upper().replace(".BK", "")
+        clean = bare_symbol(found)
         if clean in target_symbols or not target_symbols:
             matched.add(clean)
 
     # 2. Match general boundary tickers (skipping ambiguous stopwords unless in explicit list)
     for found in _BOUNDARY_TICKER_RE.findall(text):
-        clean = found.strip().upper().replace(".BK", "")
+        clean = bare_symbol(found)
         if is_ambiguous_ticker(clean) and clean not in explicit_set:
             continue
         if clean in target_symbols:
@@ -100,7 +101,7 @@ def find_matching_tickers(
         combined_aliases.update(custom_aliases)
 
     for sym, aliases in combined_aliases.items():
-        clean_sym = sym.strip().upper().replace(".BK", "")
+        clean_sym = bare_symbol(sym)
         if target_symbols and clean_sym not in target_symbols:
             continue
         if clean_sym in matched:
@@ -123,7 +124,7 @@ def find_matching_tickers(
 
     # 4. Direct scan for known target symbols with Thai-friendly boundary
     for sym in target_symbols:
-        clean_sym = sym.strip().upper().replace(".BK", "")
+        clean_sym = bare_symbol(sym)
         if clean_sym not in matched and not is_ambiguous_ticker(clean_sym):
             if contains_ticker_boundary(text, clean_sym):
                 matched.add(clean_sym)

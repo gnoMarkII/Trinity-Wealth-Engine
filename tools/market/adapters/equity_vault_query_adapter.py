@@ -26,6 +26,7 @@ from tools.archivist.parser import (
     extract_yaml_frontmatter_value,
     parse_company_news_items,
 )
+from core.portfolio.security_identity import bare_symbol, resolve_market, symbol_lookup_variants
 
 log = logging.getLogger(__name__)
 
@@ -78,10 +79,8 @@ class _TickerMatchSpec:
 
 def _build_ticker_match_spec(clean_ticker: str) -> _TickerMatchSpec:
     """Compile folder variants and content matchers for a validated ticker."""
-    bare = clean_ticker[:-3] if clean_ticker.endswith(".BK") else clean_ticker
-    variants = tuple(
-        dict.fromkeys([clean_ticker, bare, f"{bare}.BK"] if clean_ticker.endswith(".BK") else [clean_ticker, bare])
-    )
+    bare = bare_symbol(clean_ticker)
+    variants = tuple(symbol_lookup_variants(clean_ticker))
     mention_variants = tuple(
         dict.fromkeys(
             list(variants)
@@ -722,15 +721,8 @@ class EquityVaultQueryAdapter:
                 resolved_stores.append(rsp)
 
         digest_result: Optional[dict[str, Any]] = None
-        default_market = (
-            "TH"
-            if (
-                spec.clean.endswith(".BK")
-                or spec.clean in {"PTT", "SCB", "KBANK", "CPALL", "DELTA", "ADVANC", "AOT", "BDMS"}
-            )
-            else "US"
-        )
-        mention_bares = {v.upper().replace(".BK", "") for v in spec.mention_variants}
+        default_market = resolve_market(spec.clean) or "US"
+        mention_bares = {bare_symbol(v) for v in spec.mention_variants}
         escaped_mentions = "|".join(re.escape(v) for v in spec.mention_variants)
         mention_regex = re.compile(rf"(?<![A-Za-z0-9])(?:{escaped_mentions})(?![A-Za-z0-9])", re.IGNORECASE)
 
@@ -784,7 +776,7 @@ class EquityVaultQueryAdapter:
                             if not isinstance(n, dict):
                                 continue
                             raw_tks = (n.get("tickers") or []) + (n.get("affected_tickers") or [])
-                            n_tickers = {str(t).strip().upper().replace(".BK", "") for t in raw_tks if t}
+                            n_tickers = {bare_symbol(str(t)) for t in raw_tks if t}
                             blob = (
                                 f"{n.get('title', '')} {n.get('headline', '')} "
                                 f"{n.get('thai_headline', '')} {n.get('what_happened', '')} {n.get('summary', '')}"
@@ -799,7 +791,7 @@ class EquityVaultQueryAdapter:
                                 + (y.get("affected_tickers") or [])
                                 + (y.get("mentioned_tickers") or [])
                             )
-                            y_tickers = {str(t).strip().upper().replace(".BK", "") for t in raw_y_tks if t}
+                            y_tickers = {bare_symbol(str(t)) for t in raw_y_tks if t}
                             blob = f"{y.get('title', '')} {y.get('thai_title', '')} {y.get('alignment_note', '')}"
                             if (mention_bares & y_tickers) or mention_regex.search(blob):
                                 extra_yt.append(self._extract_yt_dict(y))

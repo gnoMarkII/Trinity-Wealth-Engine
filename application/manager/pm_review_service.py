@@ -37,6 +37,7 @@ from core.resilience.failure_atlas import (
     FailureIncident,
     triage_failure,
 )
+from core.portfolio.security_identity import bare_symbol
 
 log = logging.getLogger(__name__)
 
@@ -540,7 +541,7 @@ class PMReviewApplicationService:
                             if dec_p > 0:
                                 clean_s = sym.strip().upper()
                                 observed_by_ticker[clean_s] = {"current_price": dec_p}
-                                observed_by_ticker[clean_s.replace(".BK", "")] = {"current_price": dec_p}
+                                observed_by_ticker[bare_symbol(clean_s)] = {"current_price": dec_p}
                         except Exception:
                             pass
 

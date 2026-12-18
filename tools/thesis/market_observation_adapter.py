@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 
 from application.thesis.ports import MarketObservationPort
 from tools.portfolio.adapters.advisory_vault_adapter import EquitySidecarAdapter
+from core.portfolio.security_identity import symbol_lookup_variants
 
 log = logging.getLogger(__name__)
 
@@ -29,11 +30,7 @@ class VaultMarketObservationAdapter(MarketObservationPort):
             log.warning("Could not read equity sidecars for %s: %s", clean, e)
             return None
 
-        item = (
-            sidecars.get(clean)
-            or sidecars.get(clean.replace(".BK", ""))
-            or sidecars.get(f"{clean}.BK")
-        )
+        item = next((sidecars[k] for k in symbol_lookup_variants(clean, "TH") if sidecars.get(k)), None)
         if not item or not isinstance(item, dict):
             return None
 
@@ -89,11 +86,7 @@ class VaultMarketObservationAdapter(MarketObservationPort):
         except Exception:
             return None
 
-        item = (
-            sidecars.get(clean)
-            or sidecars.get(clean.replace(".BK", ""))
-            or sidecars.get(f"{clean}.BK")
-        )
+        item = next((sidecars[k] for k in symbol_lookup_variants(clean, "TH") if sidecars.get(k)), None)
         if not item or not isinstance(item, dict):
             return None
 

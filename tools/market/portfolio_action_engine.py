@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from schemas.micro_quant_schemas import DataStatus, DeterministicScorecard, QuantSignals
 from schemas.portfolio_policy_schemas import PortfolioPolicy
+from core.portfolio.security_identity import bare_symbol
 
 
 def _to_decimal(val: Any) -> Optional[Decimal]:
@@ -29,8 +30,7 @@ def _to_decimal(val: Any) -> Optional[Decimal]:
 
 
 def _norm_ticker_key(symbol: str) -> str:
-    clean = symbol.strip().upper()
-    return clean[:-3] if clean.endswith(".BK") else clean
+    return bare_symbol(symbol)
 
 
 def build_action_portfolio_state(
@@ -230,6 +230,9 @@ def compute_portfolio_action(
             action_reasoning="ราคาตลาดปัจจุบันไม่พร้อมใช้งาน (current_price <= 0 or missing) — ปฏิเสธการสร้างคำสั่งซื้อตามหลัก Fail-Closed",
             status="unavailable",
         )
+    # Sizing below is this engine's float API (like portfolio_state above); Decimal model
+    # prices (B2) are converted once here.
+    current_price = float(current_price)
 
     # 4. Gate: Sector / Asset Eligibility (Graceful NOT_APPLICABLE for Banks/Insurance/REITs without DCF)
     is_dcf_excluded = False

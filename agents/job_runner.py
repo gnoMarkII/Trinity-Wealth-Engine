@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from application.jobs.ports import JobRepositoryPort
 from core.logger import get_logger
+from core.portfolio.security_identity import resolve_market
 
 log = get_logger(__name__)
 
@@ -143,7 +144,7 @@ def run_job_workflow(
                 )
             else:
                 ticker = validate_ticker(raw_trimmed)
-                market = "TH" if ticker.endswith(".BK") else "US"
+                market = resolve_market(ticker) or "US"
                 refresh_payload = EquityRefreshPayload(ticker=ticker, market=market)
 
             with runaway_guard_scope():

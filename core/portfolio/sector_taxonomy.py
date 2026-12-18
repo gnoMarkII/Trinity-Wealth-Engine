@@ -195,6 +195,7 @@ _SECTOR_TAXONOMY_MAP: list[tuple[list[str], str, str]] = [
 
 
 import re
+from core.portfolio.security_identity import bare_symbol
 
 
 def normalize_sector_name(raw_name: str) -> Tuple[str, str]:
@@ -426,7 +427,7 @@ def lookup_ticker_sector(ticker: str) -> Tuple[str, str]:
     if not ticker:
         return "Other", "อื่นๆ"
 
-    clean = ticker.strip().upper().replace(".BK", "")
+    clean = bare_symbol(ticker)
     sec_en = _KNOWN_TICKER_SECTOR_MAP.get(clean) or _KNOWN_TICKER_SECTOR_MAP.get(ticker.strip().upper())
     if sec_en:
         return normalize_sector_name(sec_en)

@@ -55,6 +55,7 @@ from core.roundtable.settlement import (
     default_benchmark_for_ticker,
 )
 from schemas.warning_registry import CREDIT_SPREAD_WARNING, WarningMessage
+from core.portfolio.security_identity import bare_symbol, market_currency, resolve_market
 
 _DOLLAR_TICKER_RE = re.compile(r"\$([A-Za-z0-9]{1,10}(?:\.[A-Za-z]{1,4})?)")
 
@@ -230,7 +231,7 @@ def _fmt_compact_money(val: Any, prefix: str = "", suffix: str = "") -> str:
 
 
 def _normalize_symbol_key(symbol: Optional[str]) -> str:
-    return str(symbol or "").strip().upper().replace(".BK", "")
+    return bare_symbol(str(symbol or ""))
 
 
 def _parse_iso_date(raw: Any) -> Optional[date]:
@@ -3015,8 +3016,8 @@ def _build_curated_equity_brief(
 
     company = detail.get("company_name") or qs.get("company_name") or ticker
     price = _extract_price_from_detail(qs, detail, None)
-    market = detail.get("market") or qs.get("market") or ("TH" if ticker.endswith(".BK") else "US")
-    ccy = detail.get("currency") or ("THB" if market == "TH" else "USD")
+    market = resolve_market(ticker, detail.get("market") or qs.get("market")) or "US"
+    ccy = detail.get("currency") or market_currency(market)
     money_prefix = "$" if ccy == "USD" else ""
     money_suffix = "" if ccy == "USD" else f" {ccy}"
 
@@ -3906,7 +3907,7 @@ def _build_comparative_table(ticker_bundles: Sequence[Tuple[str, Dict[str, Any]]
         rdcf = _pick_subdict(qs, detail, "reverse_dcf_result")
         pio = _pick_subdict(qs, detail, "piotroski_breakdown")
         px = _extract_price_from_detail(qs, detail, None)
-        ccy = detail.get("currency") or ("THB" if sym.endswith(".BK") else "USD")
+        ccy = detail.get("currency") or market_currency(resolve_market(sym, detail.get("market") or qs.get("market")))
         mcap_prefix = "$" if ccy == "USD" else ""
         mcap_s = _fmt_compact_money(_first_non_none(ams.get("market_cap"), ams.get("market_cap_str")), prefix=mcap_prefix)
         px_col = f"{_fmt_num(px, f' {ccy}')}" + (f" ({mcap_s})" if mcap_s != "N/A" else "")
@@ -4613,11 +4614,7 @@ class RoundtableContextAssembler:
     def _build_anchor(self, ticker: str, raw_bundle: Dict[str, Any]) -> InstrumentIdentityAnchor:
         resolved = self._providers.resolve_instrument(ticker) or {}
         qs = (raw_bundle.get("quant_signals") or {}) if raw_bundle else {}
-        market = str(
-            resolved.get("market")
-            or raw_bundle.get("market")
-            or ("TH" if ticker.endswith(".BK") else "US")
-        )
+        market = str(resolve_market(ticker, resolved.get("market") or raw_bundle.get("market")) or "US")
         currency = str(
             resolved.get("currency")
             or raw_bundle.get("currency")

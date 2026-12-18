@@ -19,6 +19,7 @@ import requests
 from tools.market.terminal_v2.application.cache import BROWSER_HEADERS, ThreadSafeTTLCache
 from tools.market.terminal_v2.domain.models import NewsCandidate, NewsDiscoverySnapshot
 from tools.market.terminal_v2.ports.driven_ports import TickerNewsPort
+from core.portfolio.security_identity import bare_symbol, resolve_market
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +114,8 @@ class RssNewsDiscoveryAdapter(TickerNewsPort):
         )
 
     def _build_feed_urls(self, symbol: str) -> List[Tuple[str, str]]:
-        clean_sym = symbol.removesuffix(".BK").strip().upper()
-        is_th = symbol.endswith(".BK")
+        clean_sym = bare_symbol(symbol)
+        is_th = resolve_market(symbol) == "TH"
         feeds: List[Tuple[str, str]] = []
         if is_th:
             q_th = urllib.parse.quote(f"({clean_sym}) หุ้น")
@@ -139,7 +140,7 @@ class RssNewsDiscoveryAdapter(TickerNewsPort):
                 fetched_at=time.time(),
             )
 
-        is_th = symbol.endswith(".BK")
+        is_th = resolve_market(symbol) == "TH"
 
         all_candidates: List[NewsCandidate] = []
         seen_urls: Set[str] = set()

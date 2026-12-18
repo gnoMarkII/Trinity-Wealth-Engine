@@ -21,6 +21,7 @@ from application.equity.notebooklm_export_ports import (
 from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
 from tools.market.notebooklm_history import analysis_fingerprint
 from tools.market.terminal_v2.application.cache import serialize_cache_object
+from core.portfolio.security_identity import bare_symbol, is_thai_listing_symbol, symbol_lookup_variants, with_thai_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -201,10 +202,10 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         clean = ticker.strip().upper()
         clean_mkt = market.strip().upper()
         symbols_to_try = [clean]
-        if clean_mkt == "TH" and not clean.endswith(".BK"):
-            symbols_to_try.insert(0, f"{clean}.BK")
-        elif clean.endswith(".BK"):
-            symbols_to_try.append(clean.replace(".BK", ""))
+        if is_thai_listing_symbol(clean):
+            symbols_to_try.append(bare_symbol(clean))
+        elif clean_mkt == "TH":
+            symbols_to_try.insert(0, with_thai_suffix(clean))
 
         env_db = os.getenv("WEBUI_STATE_DB_PATH")
         if env_db:
@@ -430,8 +431,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         news_items: List[Dict[str, Any]] = []
         youtube_mentions: List[Dict[str, Any]] = []
         if cache:
-            bare_news = clean_ticker[:-3] if clean_ticker.endswith(".BK") else clean_ticker
-            news_variants = list(dict.fromkeys([clean_ticker, bare_news, *([f"{bare_news}.BK"] if clean_market == "TH" or clean_ticker.endswith(".BK") else [])]))
+            news_variants = symbol_lookup_variants(clean_ticker, clean_market)
             news_cache_keys = tuple(
                 key
                 for sym_var in news_variants
@@ -966,8 +966,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             from tools.market.adapters import transcript_vault_adapter as tv_adapter
             base_dir = getattr(tv_adapter, "DEFAULT_TRANSCRIPT_CACHE_DIR", None)
             if base_dir is not None and Path(base_dir).is_dir():
-                bare_sym = clean_ticker[:-3] if clean_ticker.endswith(".BK") else clean_ticker
-                tx_candidates = list(dict.fromkeys([clean_ticker, bare_sym, f"{bare_sym}.BK"]))
+                tx_candidates = symbol_lookup_variants(clean_ticker, "TH")
                 for tx_sym in tx_candidates:
                     cached_quarters = tv_adapter.list_cached_transcripts(tx_sym, base_dir=Path(base_dir)) or []
                     for qtr in cached_quarters:
