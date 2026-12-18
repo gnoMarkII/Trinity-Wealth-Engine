@@ -186,7 +186,8 @@ class PortfolioOpportunityService:
             log.warning("Could not load equity sidecars for opportunity evaluation: %s", e)
 
         # 6.1 Resolve USD/THB FX rate for ADTV conversion
-        usd_thb_fx_rate: Optional[Decimal] = Decimal("35.50")
+        # No default rate: without a real FX, US ADTV stays "unverified_missing_fx" (fail closed).
+        usd_thb_fx_rate: Optional[Decimal] = None
         raw_fx = getattr(summary, "usd_thb_rate", None)
         if raw_fx is None and portfolio_state is not None:
             fx_dict = getattr(portfolio_state, "fx_rates", None)

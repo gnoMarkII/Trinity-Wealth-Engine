@@ -18,6 +18,7 @@ from core.portfolio_advisory.models import (
     AdvisoryActionCode,
     PortfolioAdvisoryQuantReport,
 )
+from core.portfolio.security_identity import bare_symbol, with_thai_suffix
 
 # Common financial acronyms and macro tickers allowed in narratives
 ALLOWED_ACRONYMS: Set[str] = COMMON_STOPWORDS_AND_ACRONYMS
@@ -59,7 +60,7 @@ def validate_advisory_narrative_consistency(
     # 2. Build holding symbol and action map
     valid_symbols: dict[str, AdvisoryActionCode] = {}
     for h in quant_report.holdings_advisory:
-        clean = h.symbol.replace(".BK", "").strip().upper()
+        clean = bare_symbol(h.symbol)
         valid_symbols[clean] = h.action_code
         valid_symbols[h.symbol.strip().upper()] = h.action_code
         if getattr(h, "asset_name", None):
@@ -67,7 +68,7 @@ def validate_advisory_narrative_consistency(
                 valid_symbols[token] = h.action_code
 
     for q in quant_report.quarantined_holdings:
-        clean = q.symbol.replace(".BK", "").strip().upper()
+        clean = bare_symbol(q.symbol)
         valid_symbols[clean] = AdvisoryActionCode.QUARANTINED_DATA_ANOMALY
         valid_symbols[q.symbol.strip().upper()] = AdvisoryActionCode.QUARANTINED_DATA_ANOMALY
 
@@ -98,7 +99,7 @@ def validate_advisory_narrative_consistency(
                 )
             )
             if raw_sym:
-                sym_clean = str(raw_sym).replace(".BK", "").strip().upper()
+                sym_clean = bare_symbol(str(raw_sym))
                 valid_symbols.setdefault(sym_clean, AdvisoryActionCode.HOLD_WITHIN_BAND)
                 valid_symbols.setdefault(str(raw_sym).strip().upper(), AdvisoryActionCode.HOLD_WITHIN_BAND)
 
@@ -147,7 +148,7 @@ def validate_advisory_narrative_consistency(
     for cand in raw_candidates:
         if cand in ALLOWED_ACRONYMS:
             continue
-        if cand not in valid_symbols and f"{cand}.BK" not in valid_symbols:
+        if cand not in valid_symbols and with_thai_suffix(cand) not in valid_symbols:
             # Check if mentioned in macro regime or focus themes
             if quant_report.macro_regime_summary:
                 macro_str = str(quant_report.macro_regime_summary)

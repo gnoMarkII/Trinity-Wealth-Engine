@@ -36,6 +36,7 @@ from schemas.portfolio_advisory_schemas import (
     PortfolioRiskRadarDTO,
     QuarantinedHoldingDTO,
 )
+from core.portfolio.security_identity import market_currency, resolve_market, same_security
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ def _convert_report_to_dto(
     cash_dto = DualCurrencyCashPlanDTO(
         cash_thb_available=float(cash.cash_thb_available),
         cash_usd_available=float(cash.cash_usd_available),
-        usd_thb_fx_rate=float(cash.usd_thb_fx_rate),
+        usd_thb_fx_rate=float(cash.usd_thb_fx_rate) if cash.usd_thb_fx_rate is not None else None,
         immediate_deploy_thb=float(cash.immediate_deploy_thb),
         immediate_deploy_usd=float(cash.immediate_deploy_usd),
         conditional_limit_order_thb=float(cash.conditional_limit_order_thb),
@@ -381,9 +382,9 @@ class PortfolioAdvisoryService:
             raise RuntimeError("PortfolioActionEnginePort is not configured on PortfolioAdvisoryService")
         san_ticker = ticker.strip().upper()
         resolved_market: Literal["TH", "US"] = market or (
-            "TH" if quant_signals.market == "TH" or san_ticker.endswith(".BK") else "US"
+            "TH" if resolve_market(san_ticker, quant_signals.market) == "TH" else "US"
         )
-        local_currency = "THB" if resolved_market == "TH" else "USD"
+        local_currency = market_currency(resolved_market)
         if policy is None:
             return self._action_engine.compute_portfolio_action(
                 ticker=san_ticker,
@@ -409,11 +410,9 @@ class PortfolioAdvisoryService:
 
         effective_price = current_price
         if effective_price is None and portfolio_state is not None and not isinstance(portfolio_state, dict):
-            base_target = san_ticker[:-3] if san_ticker.endswith(".BK") else san_ticker
             for h in getattr(portfolio_state, "holdings", None) or []:
                 h_sym = str(getattr(h, "symbol", "") or "").strip().upper()
-                h_base = h_sym[:-3] if h_sym.endswith(".BK") else h_sym
-                if h_sym == san_ticker or h_base == base_target:
+                if same_security(h_sym, san_ticker):
                     effective_price = (
                         getattr(h, "current_price_thb", None)
                         if resolved_market == "TH"

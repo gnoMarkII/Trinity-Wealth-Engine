@@ -732,3 +732,40 @@ def test_w01_engine_fee_inclusive_buy_sizing_and_mutual_fund_global_schedule():
         Decimal("97000.00") - rep2.cash_plan.immediate_deploy_thb - f_ptt.total_friction_native
     )
 
+
+
+# ---------------------------------------------------------------- I2 fail-closed FX (no 35.50 substitute)
+
+
+def _thb_only_state(fx_rates):
+    from tools.portfolio.domain.models import Holding, PortfolioState, Summary
+
+    return PortfolioState(
+        last_updated="2026-12-17T00:00:00",
+        fx_rates=fx_rates,
+        holdings=[
+            Holding(symbol="ADVANC.BK", asset_type="Stock", bucket_id="core_equities", units=100.0,
+                    current_price_thb=240.0, avg_cost_thb=220.0, market_value_thb=24000.0),
+            Holding(symbol="CASH_THB", asset_type="cash_thb", bucket_id="cash", units=50000.0,
+                    current_price_thb=1.0, market_value_thb=50000.0),
+        ],
+        summary=Summary(total_value_thb=74000.0, cash_balance_thb=50000.0),
+    )
+
+
+def test_thb_only_portfolio_without_fx_still_advises():
+    report = evaluate_portfolio_advisory(portfolio_state=_thb_only_state({}))
+    assert report.cash_plan.usd_thb_fx_rate is None
+    assert report.cash_plan.fx_conversion_needed_thb == Decimal("0")
+    assert any(w.guardrail_code == "FX_AND_FINITE_NUMBER_GATE" for w in report.anomaly_warnings)
+    assert any(h.symbol == "ADVANC.BK" for h in report.holdings_advisory)
+
+
+@pytest.mark.parametrize("fx_rates", [{}, {"USDTHB": 150.0}])
+def test_usd_exposure_without_valid_fx_refuses(fx_rates):
+    from tools.portfolio.domain.models import Holding
+
+    state = _thb_only_state(fx_rates)
+    state.holdings.append(Holding(symbol="CASH_USD", asset_type="cash_usd", units=100.0, market_value_thb=0.0))
+    with pytest.raises(ValueError, match="USD/THB"):
+        evaluate_portfolio_advisory(portfolio_state=state)

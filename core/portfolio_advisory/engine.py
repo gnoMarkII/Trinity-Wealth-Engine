@@ -56,6 +56,7 @@ from core.portfolio_advisory.sector_mapping import (
     is_sector_match,
     normalize_to_canonical_sector,
 )
+from core.portfolio.security_identity import bare_symbol, same_security, symbol_lookup_variants
 
 
 def compute_portfolio_state_hash(holdings: List[Any], cash_thb: Decimal, cash_usd: Decimal) -> str:
@@ -72,6 +73,29 @@ def compute_portfolio_state_hash(holdings: List[Any], cash_thb: Decimal, cash_us
 
 
 _SYNTHESIS_METHODOLOGY_VERSION = "v2"
+
+
+def _usd_exposed_symbols(holdings: List[Any]) -> List[str]:
+    """Active holdings (USD cash included) whose value depends on the USD/THB rate."""
+    found: List[str] = []
+    for h in holdings:
+        status = _extract(h, "status")
+        if isinstance(status, str) and status.lower() in ("archived", "inactive"):
+            continue
+        if safe_decimal(getattr(h, "units", None), quantum="0.0001") <= Decimal("0"):
+            continue
+        sym = str(getattr(h, "symbol", "")).strip().upper()
+        asset_type = str(getattr(h, "asset_type", "")).strip().lower()
+        if sym in ("CASH_THB", "THB") or asset_type == "cash_thb":
+            continue
+        if sym in ("CASH_USD", "USD") or asset_type == "cash_usd":
+            found.append(sym)
+        elif asset_type == "cash":
+            if str(getattr(h, "currency", "THB")).strip().upper() == "USD":
+                found.append(sym)
+        elif resolve_holding_currency_and_market(h)[1] == "USD":
+            found.append(sym)
+    return sorted(set(found))
 
 
 def _extract(obj: Any, key: str, default: Any = None) -> Any:
@@ -118,7 +142,7 @@ def _resolve_validated_sidecar(
 
     candidates: List[Any] = []
     seen_ids: set[int] = set()
-    preferred_keys = [sym, f"{clean_sym}.BK" if holding_market == "TH" else "", clean_sym]
+    preferred_keys = symbol_lookup_variants(sym, holding_market)
     for k in preferred_keys:
         if k and k in equity_sidecars:
             sc = equity_sidecars[k]
@@ -130,7 +154,7 @@ def _resolve_validated_sidecar(
         if id(sc) in seen_ids:
             continue
         k_norm = str(k).strip().upper()
-        if k_norm == sym or k_norm.replace(".BK", "") == clean_sym:
+        if k_norm == sym or same_security(k_norm, clean_sym):
             candidates.append(sc)
             seen_ids.add(id(sc))
 
@@ -142,8 +166,7 @@ def _resolve_validated_sidecar(
             if not verify_ticker_market_identity(sym, holding_market, sc_ticker, str(sc_market)):
                 continue
         else:
-            sc_clean = sc_ticker.replace(".BK", "")
-            if sc_clean != clean_sym:
+            if not same_security(sc_ticker, clean_sym):
                 continue
         return sc, sig
 
@@ -317,9 +340,18 @@ def evaluate_portfolio_advisory(
         fx_rates_dict = getattr(portfolio_state, "fx_rates", None)
         if isinstance(fx_rates_dict, dict):
             raw_fx = fx_rates_dict.get("USDTHB") or fx_rates_dict.get("USD_THB")
-    fx_rate, fx_warn = validate_fx_rate(safe_decimal(raw_fx, default=Decimal("35.50")))
+    parsed_fx = safe_decimal(raw_fx, default=None, quantum="0.0001")
+    fx_rate, fx_warn = validate_fx_rate(parsed_fx)
     if fx_warn:
         warnings.append(fx_warn)
+    if fx_rate is None:
+        # Fail closed: without a real rate USD cash/holdings cannot be put into THB weights.
+        usd_symbols = _usd_exposed_symbols(getattr(portfolio_state, "holdings", []) or [])
+        if usd_symbols:
+            raise ValueError(
+                "ไม่มีอัตรา USD/THB ที่ใช้ได้ (ต้องอยู่ในช่วง 20-60) แต่พอร์ตมีสินทรัพย์ USD "
+                f"({', '.join(usd_symbols)}) — อัปเดตอัตรา USD/THB ก่อนขอคำแนะนำ"
+            )
 
     # 4. Filter Active Holdings & Separate Cash Ledger (D2)
     raw_holdings = getattr(portfolio_state, "holdings", []) or []
@@ -397,7 +429,8 @@ def evaluate_portfolio_advisory(
 
     bucket_holding_counts: dict[str, int] = {}
     bucket_actual_val_thb: dict[str, Decimal] = {bid: Decimal("0") for bid in bucket_target_map}
-    total_cash_thb = cash_thb + (cash_usd * fx_rate)
+    # fx_rate is None only when no USD exposure exists (guarded above), so cash_usd is 0.
+    total_cash_thb = cash_thb + (cash_usd * fx_rate if fx_rate is not None else Decimal("0"))
     bucketed_cash_total = Decimal("0")
     for cb_id, cb_val in cash_bucket_val_thb.items():
         if cb_val > Decimal("0"):
@@ -491,7 +524,7 @@ def evaluate_portfolio_advisory(
     # Sector Crowding & FX Split
     sector_exposure_thb: dict[str, Decimal] = {}
     thb_exposure = cash_thb
-    usd_exposure = cash_usd * fx_rate
+    usd_exposure = cash_usd * fx_rate if fx_rate is not None else Decimal("0")
 
     # Macro leading/lagging sectors and quadrants
     leading_sectors: list[str] = []
@@ -552,7 +585,7 @@ def evaluate_portfolio_advisory(
 
     for h in active_holdings:
         sym = str(getattr(h, "symbol", "")).strip().upper()
-        clean_sym = sym.replace(".BK", "").strip().upper()
+        clean_sym = bare_symbol(sym)
         name = str(_extract(h, "company_name") or _extract(h, "name") or sym)
         asset_type = str(getattr(h, "asset_type", "Stock")).strip()
         current_units = safe_decimal(getattr(h, "units", None), quantum="0.0001")

@@ -15,6 +15,8 @@ import logging
 import math
 from typing import Any, List, Optional, Tuple
 
+from core.portfolio.security_identity import same_security, split_listing_suffix
+
 from core.portfolio_advisory.models import (
     DataAnomalyWarning,
 )
@@ -66,7 +68,8 @@ def resolve_holding_currency_and_market(holding: Any) -> Tuple[str, str]:
 
     Enforces Defect D1:
     - Never deduces US market simply because current_price_usd exists (since price refresh calculates both).
-    - Uses avg_cost_usd vs avg_cost_thb, .BK ticker suffix, and asset type.
+    - Uses asset type, the holding's own ``market`` (or an exchange suffix typed on the
+      symbol, via ``resolve_market``), then avg_cost_usd vs avg_cost_thb.
     """
     symbol = str(getattr(holding, "symbol", "")).strip().upper()
     asset_type = str(getattr(holding, "asset_type", "")).strip().lower()
@@ -75,9 +78,13 @@ def resolve_holding_currency_and_market(holding: Any) -> Tuple[str, str]:
     if any(k in asset_type for k in ("fund", "mutual_fund", "gold", "bond", "pvd", "rmf", "ssf", "thaiesg")):
         return "TH", "THB"
 
-    # Thai stock symbol suffix
-    if symbol.endswith(".BK"):
+    # Explicit market on the holding, or an exchange suffix on its symbol
+    explicit_market = str(getattr(holding, "market", "") or "").strip().upper()
+    known = split_listing_suffix(symbol)[1] or (explicit_market if explicit_market in ("TH", "US") else None)
+    if known == "TH":
         return "TH", "THB"
+    if known == "US":
+        return "US", "USD"
 
     avg_usd = getattr(holding, "avg_cost_usd", None)
     avg_thb = getattr(holding, "avg_cost_thb", None)
@@ -281,25 +288,36 @@ def check_price_scale_anomaly(
 
 def validate_fx_rate(
     fx_rate: Optional[Decimal],
-    fallback_rate: Decimal = Decimal("35.50"),
-) -> Tuple[Decimal, Optional[DataAnomalyWarning]]:
-    """I2: Validates USD/THB exchange rate sanity (20.0 <= fx <= 60.0)."""
-    rate = safe_decimal(fx_rate, default=fallback_rate, quantum="0.0001")
-    if rate < Decimal("20.0") or rate > Decimal("60.0"):
-        warn = DataAnomalyWarning(
+) -> Tuple[Optional[Decimal], Optional[DataAnomalyWarning]]:
+    """I2: Validates USD/THB exchange rate sanity (20.0 <= fx <= 60.0).
+
+    Fail closed: a missing, non-positive or out-of-bounds rate returns ``None`` (never a
+    substitute rate), so USD conversions and USD order sizing cannot run on an invented FX.
+    """
+    rate = safe_decimal(fx_rate, default=None, quantum="0.0001")
+    if rate is None or rate <= Decimal("0"):
+        return None, DataAnomalyWarning(
             guardrail_code="FX_AND_FINITE_NUMBER_GATE",
             ticker="USDTHB",
-            message=f"USD/THB exchange rate {rate} is outside valid bounds (20.0 - 60.0). Reverting to fallback {fallback_rate}",
+            message="Portfolio has no valid USD/THB rate; USD conversion and USD order sizing are disabled.",
             severity="warning",
             remedy_hint="Update FX rate in settings or price provider.",
         )
-        return fallback_rate, warn
+    if rate < Decimal("20.0") or rate > Decimal("60.0"):
+        return None, DataAnomalyWarning(
+            guardrail_code="FX_AND_FINITE_NUMBER_GATE",
+            ticker="USDTHB",
+            message=f"USD/THB exchange rate {rate} is outside valid bounds (20.0 - 60.0); USD conversion and USD order sizing are disabled.",
+            severity="warning",
+            remedy_hint="Update FX rate in settings or price provider.",
+        )
     return rate, None
 
 
 def validate_bucket_target_sum(
     buckets: List[Any],
-    tolerance_pct: Decimal = Decimal("0.5"),
+    # Same 0.01pp tolerance as tools.portfolio.domain.constants.ALLOCATION_SUM_TOLERANCE_PCT (C5).
+    tolerance_pct: Decimal = Decimal("0.01"),
 ) -> Tuple[bool, Optional[DataAnomalyWarning]]:
     """I3: Ensures strategic bucket target percentages sum to 100% +/- tolerance_pct."""
     if not buckets:
@@ -330,9 +348,7 @@ def verify_ticker_market_identity(
     sidecar_market: str,
 ) -> bool:
     """I4: Verifies 3-way identity (normalized symbol + market) before pairing."""
-    s1 = holding_symbol.replace(".BK", "").strip().upper()
-    s2 = sidecar_symbol.replace(".BK", "").strip().upper()
-    if s1 != s2:
+    if not same_security(holding_symbol, sidecar_symbol):
         return False
     return holding_market.strip().upper() == sidecar_market.strip().upper()
 

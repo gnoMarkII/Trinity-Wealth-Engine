@@ -24,7 +24,8 @@ class LotSizingDTO(BaseModel):
 class DualCurrencyCashPlanDTO(BaseModel):
     cash_thb_available: float
     cash_usd_available: float
-    usd_thb_fx_rate: float
+    # None when the portfolio has no valid USD/THB rate (no USD exposure; USD sizing disabled).
+    usd_thb_fx_rate: Optional[float]
     immediate_deploy_thb: float = 0.0
     immediate_deploy_usd: float = 0.0
     conditional_limit_order_thb: float = 0.0

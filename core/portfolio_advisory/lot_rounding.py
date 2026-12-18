@@ -16,10 +16,16 @@ from core.portfolio_advisory.guardrails import safe_decimal
 from core.portfolio_advisory.models import LotSizingBreakdown
 
 
-def _normalized_fx(fx_rate: Decimal) -> Decimal:
-    fx = safe_decimal(fx_rate, default=Decimal("35.50"), quantum="0.0001")
-    if fx is None or fx <= Decimal("0"):
-        return Decimal("35.50")
+def _normalized_fx(fx_rate: Optional[Decimal], market: str, native_currency: str) -> Optional[Decimal]:
+    """Fail closed: USD / US-market sizing never invents a USD/THB rate.
+
+    THB orders never convert currency, so they do not need (or check) a rate.
+    """
+    fx = safe_decimal(fx_rate, default=None, quantum="0.0001")
+    if fx is not None and fx <= Decimal("0"):
+        fx = None
+    if fx is None and (market == "US" or native_currency == "USD"):
+        raise ValueError(f"USD lot sizing requires a positive USD/THB fx_rate (got {fx_rate!r})")
     return fx
 
 
@@ -28,13 +34,13 @@ def calculate_market_lot_sizing(
     native_currency: Literal["THB", "USD"],
     target_amount_native: Decimal,
     current_price_native: Decimal,
-    fx_rate: Decimal,
+    fx_rate: Optional[Decimal],
     is_tax_locked: bool = False,
 ) -> LotSizingBreakdown:
     """Calculates realistic exchange-executable lot sizes according to market rules."""
     target_amt = safe_decimal(target_amount_native, quantum="0.01")
     price = safe_decimal(current_price_native, quantum="0.0001")
-    fx = _normalized_fx(fx_rate)
+    fx = _normalized_fx(fx_rate, market, native_currency)
 
     if is_tax_locked or target_amt is None or price is None or target_amt <= Decimal("0") or price <= Decimal("0"):
         return LotSizingBreakdown(
@@ -108,7 +114,7 @@ def calculate_fee_inclusive_lot_sizing(
     native_currency: Literal["THB", "USD"],
     max_cash_budget_native: Decimal,
     current_price_native: Decimal,
-    fx_rate: Decimal,
+    fx_rate: Optional[Decimal],
     adtv_native: Optional[Decimal] = None,
     annualized_volatility_pct: Optional[Decimal] = None,
     is_tax_locked: bool = False,
@@ -128,7 +134,7 @@ def calculate_fee_inclusive_lot_sizing(
 
     budget = safe_decimal(max_cash_budget_native, quantum="0.01")
     price = safe_decimal(current_price_native, quantum="0.0001")
-    fx = _normalized_fx(fx_rate)
+    fx = _normalized_fx(fx_rate, market, native_currency)
 
     if is_tax_locked or budget is None or price is None or budget <= Decimal("0") or price <= Decimal("0"):
         return calculate_market_lot_sizing(

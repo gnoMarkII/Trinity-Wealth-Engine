@@ -78,7 +78,7 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
         "cash_ledger": {
             "cash_thb_available": float(cash_plan.cash_thb_available),
             "cash_usd_available": float(cash_plan.cash_usd_available),
-            "usd_thb_fx_rate": float(cash_plan.usd_thb_fx_rate),
+            "usd_thb_fx_rate": float(cash_plan.usd_thb_fx_rate) if cash_plan.usd_thb_fx_rate is not None else None,
             "immediate_deploy_thb": float(cash_plan.immediate_deploy_thb),
             "immediate_deploy_usd": float(cash_plan.immediate_deploy_usd),
             "conditional_limit_order_thb": float(cash_plan.conditional_limit_order_thb),

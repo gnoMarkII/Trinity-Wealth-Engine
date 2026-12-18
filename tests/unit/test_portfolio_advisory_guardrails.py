@@ -103,11 +103,12 @@ def test_price_scale_anomaly_detection():
 
 
 def test_fx_rate_validation():
-    """I2: FX rate outside 20.0-60.0 bounds triggers warning and fallback."""
-    rate, warn = validate_fx_rate(Decimal("150.0"))
-    assert rate == Decimal("35.50")
-    assert warn is not None
-    assert warn.guardrail_code == "FX_AND_FINITE_NUMBER_GATE"
+    """I2: an out-of-bounds, missing or non-positive FX fails closed (None), never a substitute rate."""
+    for bad in (Decimal("150.0"), Decimal("10"), None, Decimal("0"), Decimal("-1")):
+        rate, warn = validate_fx_rate(bad)
+        assert rate is None
+        assert warn is not None
+        assert warn.guardrail_code == "FX_AND_FINITE_NUMBER_GATE"
 
     normal_rate, no_warn = validate_fx_rate(Decimal("36.25"))
     assert normal_rate == Decimal("36.2500")

@@ -86,7 +86,7 @@ class DualCurrencyCashPlan:
     """Two-basket cash ledger and execution budget preserving dual currency solvency."""
     cash_thb_available: Decimal
     cash_usd_available: Decimal
-    usd_thb_fx_rate: Decimal
+    usd_thb_fx_rate: Optional[Decimal]  # None: no valid rate, USD sizing disabled (fail closed)
     immediate_deploy_thb: Decimal = Decimal("0")
     immediate_deploy_usd: Decimal = Decimal("0")
     conditional_limit_order_thb: Decimal = Decimal("0")
