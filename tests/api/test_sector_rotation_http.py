@@ -265,7 +265,14 @@ def test_latest_performance_benchmarks_and_payload_targets(authed_client: TestCl
         max_lat = latencies_ms[-1]
 
         # Measure 5 cold 202 requests
-        store.update_state(refresh_state="running", last_attempt_at="2026-10-02T10:00:00Z")
+        # last_attempt_at must sit inside the refresh lease (120s); a stale timestamp makes
+        # latest() start a real background refresh that fails without providers and races
+        # the cold requests into 503.
+        from datetime import datetime, timezone
+        store.update_state(
+            refresh_state="running",
+            last_attempt_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        )
         service._load_latest = lambda: None
         cold_latencies_ms = []
         for _ in range(5):

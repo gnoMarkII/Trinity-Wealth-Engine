@@ -41,6 +41,12 @@ if str(_PROJECT_ROOT) not in sys.path:
 import pytest  # noqa: E402
 
 
+# Files written by out-of-process jobs (Windows Task "InvestAgents_NewsFunnel_Fetch" runs
+# hourly). Tests cannot write them: enforce_vault_isolation redirects NEWS_FUNNEL_STORE_PATH
+# to a temp file, so a change here during a run is the scheduler, not test leakage.
+_EXTERNALLY_WRITTEN = {str(Path("data/news_funnel_state.json").resolve())}
+
+
 def _snapshot_protected_dirs():
     """บันทึก snapshot ของ memories/ และ data/ เพื่อป้องกัน test leakage"""
     snapshot = {}
@@ -48,7 +54,12 @@ def _snapshot_protected_dirs():
         d = Path(d_name)
         if d.exists():
             for f in d.glob("**/*"):
-                if f.is_file() and ".obsidian" not in f.parts and "cache" not in f.parts:
+                if (
+                    f.is_file()
+                    and ".obsidian" not in f.parts
+                    and "cache" not in f.parts
+                    and str(f.resolve()) not in _EXTERNALLY_WRITTEN
+                ):
                     try:
                         stat = f.stat()
                         content_hash = f"size:{stat.st_size}-mtime:{stat.st_mtime_ns}"
