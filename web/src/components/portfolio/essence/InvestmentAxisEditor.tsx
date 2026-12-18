@@ -7,6 +7,7 @@ import type {
   AllocationRowDTO,
   ActualGoalItemDTO,
 } from '../../../api/types'
+import { isAllocationSum100 } from '../../../lib/allocationTolerance'
 
 interface InvestmentAxisEditorProps {
   axisDraft: AxisDraftDTO | null
@@ -297,7 +298,7 @@ export default function InvestmentAxisEditor({
   const totalAllocation = useMemo(() => {
     return allocationRows.reduce((sum, r) => sum + (parseFloat(r.target_percent) || 0), 0)
   }, [allocationRows])
-  const isAllocation100 = Math.abs(totalAllocation - 100) <= 0.05
+  const isAllocation100 = isAllocationSum100(totalAllocation)
 
   const clientIssues = useMemo(() => {
     const issues: string[] = []

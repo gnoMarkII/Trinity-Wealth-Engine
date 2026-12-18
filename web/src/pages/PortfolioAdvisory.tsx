@@ -313,7 +313,7 @@ export default function PortfolioAdvisory() {
         <div className="flow-panel rounded-2xl border border-edge bg-panel p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span className="font-medium">Total NAV &amp; FX Rate</span>
-            <span className="font-mono tabular-nums">USD/THB: {data.cash_plan.usd_thb_fx_rate.toFixed(2)}</span>
+            <span className="font-mono tabular-nums">USD/THB: {data.cash_plan.usd_thb_fx_rate != null ? data.cash_plan.usd_thb_fx_rate.toFixed(2) : '—'}</span>
           </div>
           <div>
             <div className="text-2xl font-bold font-mono tabular-nums tracking-tight text-slate-900">

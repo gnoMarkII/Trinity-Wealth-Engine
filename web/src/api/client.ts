@@ -46,6 +46,7 @@ import type {
   CashFlowPayload,
   IncomePayload,
   EditHoldingPayload,
+  EditIncomePayload,
   UpsertWatchlistItemPayload,
   UpsertGoalPayload,
   AppendJournalPayload,
@@ -630,6 +631,17 @@ export const api = {
     request<ActualPortfolioStateDTO>(`/api/portfolio/actual/income?portfolio_id=${encodeURIComponent(portfolioId)}`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  editIncome: (incomeId: string, payload: EditIncomePayload, portfolioId: string) =>
+    request<ActualPortfolioStateDTO>(`/api/portfolio/actual/income/${encodeURIComponent(incomeId)}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteIncome: (incomeId: string, portfolioId: string) =>
+    request<ActualPortfolioStateDTO>(`/api/portfolio/actual/income/${encodeURIComponent(incomeId)}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'DELETE',
     }),
 
   editHolding: (symbol: string, payload: EditHoldingPayload, portfolioId: string) =>
@@ -1283,10 +1295,10 @@ export const api = {
 
 
 
-  getFxRate: (date?: string, portfolioId: string = 'default') => {
+  // 503 when no live/historical rate is available: the caller must ask the user to type one.
+  getFxRate: (date?: string) => {
     const params = new URLSearchParams()
     if (date) params.set('date', date)
-    params.set('portfolio_id', portfolioId)
     return request<FXRateResponseDTO>(`/api/portfolio/actual/fx-rate?${params.toString()}`)
   },
 

@@ -601,6 +601,15 @@ export interface ActualHoldingDTO {
   fx_rate?: number | null
   market_value_thb: number
   unrealized_pnl_percent: number | null
+  dividend_withholding_rate?: number | null
+  /** Listing exchange override; absent = derived from the cost currency. */
+  market?: 'TH' | 'US' | null
+  /** THB cost of held units at buy-date FX (USD holdings from the ledger). */
+  cost_basis_thb?: number | null
+  /** 'CURRENT_FX' = USD holding without ledger history; THB cost uses today's FX. */
+  cost_basis_source?: 'CURRENT_FX' | null
+  /** 'MISSING_PRICE' = no current price, so market_value_thb is 0 and the holding is excluded from NAV. */
+  valuation_status?: 'MISSING_PRICE' | null
   unrealized_pnl_value: number | null
   market_cap_tier: string | null
   yield_on_cost: number | null
@@ -664,6 +673,8 @@ export interface ActualSummaryDTO {
   total_realized_profit_ytd?: number
   passive_income_ytd: number
   total_accumulated_dividend?: number
+  /** Symbols excluded from NAV / cost because they have no current price. */
+  missing_price_symbols?: string[]
 }
 
 export interface AllocationTargetDTO {
@@ -686,6 +697,8 @@ export interface ActualPortfolioStateDTO {
   summary: ActualSummaryDTO
   allocation_targets: AllocationTargetDTO[]
   holdings: ActualHoldingDTO[]
+  /** Passive income the user recorded; each can be deleted (reversed) by income_id. */
+  income_records?: IncomeRecordDTO[]
   pvd_statements?: PvdStatementMetadataDTO[]
   pvd_import_epoch?: string | null
   price_refresh_info: Record<string, string> | null
@@ -905,6 +918,16 @@ export interface EditHoldingPayload {
   asset_type?: string | null
   reason?: string
   bucket_id?: string | null
+  /** 0..1; overrides the default dividend withholding tax (THB 10% / USD 15%). */
+  dividend_withholding_rate?: number | null
+  /** Clears the override back to the currency default. */
+  reset_dividend_withholding_rate?: boolean
+  /** Listing exchange override for dividend/market data lookups. */
+  market?: 'TH' | 'US' | null
+  /** Clears the market override back to automatic (from cost currency). */
+  reset_market?: boolean
+  /** Leaves manual dividend mode: totals come from dividend rounds / sync again. */
+  resume_dividend_sync?: boolean
 }
 
 export interface UpsertWatchlistItemPayload {
@@ -1573,6 +1596,8 @@ export interface TransactionItemDTO {
   fx_rate?: number | null
   cost_thb: number
   realized_pnl_thb?: number | null
+  /** Currency part of realized_pnl_thb for USD sells. */
+  realized_fx_pnl_thb?: number | null
   notes: string
   gross_amount?: string | null
   commission?: string | null
@@ -1995,6 +2020,23 @@ export interface FXRateResponseDTO {
   source: 'historical' | 'live' | 'fallback'
 }
 
+/** Correct a recorded income; omitted fields keep their value. */
+export interface EditIncomePayload {
+  amount_thb?: number | null
+  date?: string | null
+  notes?: string | null
+}
+
+export interface IncomeRecordDTO {
+  income_id: string
+  income_type: 'Dividend' | 'Interest' | 'Rental' | 'Other'
+  amount_thb: number
+  date: string
+  source_symbol?: string | null
+  notes?: string
+  recorded_at?: string | null
+}
+
 export interface DividendRoundDTO {
   symbol: string
   ex_date: string
@@ -2009,6 +2051,9 @@ export interface DividendRoundDTO {
   tax_rate: number
   net_thb: number
   fx_rate: number
+  /** 'recorded' = cash the user recorded; kept by sync in place of the matching round. */
+  origin?: 'synced' | 'recorded' | null
+  income_id?: string | null
 }
 
 export interface SyncDividendsResponseDTO {
@@ -3522,7 +3567,7 @@ export interface LotSizingDTO {
 export interface DualCurrencyCashPlanDTO {
   cash_thb_available: number
   cash_usd_available: number
-  usd_thb_fx_rate: number
+  usd_thb_fx_rate: number | null
   immediate_deploy_thb: number
   immediate_deploy_usd: number
   conditional_limit_order_thb: number

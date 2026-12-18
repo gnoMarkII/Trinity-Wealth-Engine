@@ -7,6 +7,7 @@ import {
   getRandomizedBucketColor,
   randomizeAllBucketColors,
 } from '../../../lib/bucketColors'
+import { isAllocationSum100 } from '../../../lib/allocationTolerance'
 
 interface Props {
   portfolioId: string
@@ -62,8 +63,8 @@ export default function BucketTargetModal({ portfolioId, initialTargets, onClose
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (Math.abs(totalPercent - 100.0) > 0.01) {
-      setError(`ผลรวมสัดส่วนเป้าหมายต้องเท่ากับ 100% (ปัจจุบันได้ ${totalPercent.toFixed(1)}%)`)
+    if (!isAllocationSum100(totalPercent)) {
+      setError(`ผลรวมสัดส่วนเป้าหมายต้องเท่ากับ 100% (ปัจจุบันได้ ${totalPercent.toFixed(2)}%)`)
       return
     }
     setLoading(true)
@@ -188,8 +189,8 @@ export default function BucketTargetModal({ portfolioId, initialTargets, onClose
 
         <div className="flex items-center justify-between rounded-xl bg-slate-100 p-3 text-xs font-bold">
           <span className="text-slate-600">ผลรวมเป้าหมายทั้งหมด:</span>
-          <span className={`text-sm ${Math.abs(totalPercent - 100) > 0.1 ? 'text-amber-600 font-extrabold' : 'text-emerald-600'}`}>
-            {totalPercent.toFixed(1)}% {Math.abs(totalPercent - 100) > 0.1 && '(ไม่ครบ 100%)'}
+          <span className={`text-sm ${!isAllocationSum100(totalPercent) ? 'text-amber-600 font-extrabold' : 'text-emerald-600'}`}>
+            {totalPercent.toFixed(2)}% {!isAllocationSum100(totalPercent) && '(ไม่ครบ 100%)'}
           </span>
         </div>
 

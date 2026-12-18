@@ -585,6 +585,15 @@ export default function AssetTransactionsTable({
                         >
                           {tx.realized_pnl_thb > 0 ? '+' : ''}
                           {formatTHB(tx.realized_pnl_thb)}
+                          {tx.realized_fx_pnl_thb !== null && tx.realized_fx_pnl_thb !== undefined && (
+                            <span
+                              className="block text-xs font-medium text-slate-500"
+                              title="ส่วนที่มาจากค่าเงิน (FX วันซื้อเทียบ FX วันขาย)"
+                            >
+                              ค่าเงิน {tx.realized_fx_pnl_thb > 0 ? '+' : ''}
+                              {formatTHB(tx.realized_fx_pnl_thb)}
+                            </span>
+                          )}
                         </span>
                       ) : (
                         <span className="text-slate-300">-</span>

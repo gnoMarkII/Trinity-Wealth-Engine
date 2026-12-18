@@ -44,6 +44,7 @@ export default function EditTransactionModal({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fetchingFx, setFetchingFx] = useState(false)
+  const [fxUnavailable, setFxUnavailable] = useState(false)
 
   const isUSD = transaction.currency === 'USD'
   const isBuy = transaction.action.toUpperCase() === 'BUY'
@@ -98,12 +99,16 @@ export default function EditTransactionModal({
     setFetchingFx(true)
     try {
       const dateOnly = targetDate.includes('T') ? targetDate.split('T')[0] : targetDate.split(' ')[0]
-      const res = await api.getFxRate(dateOnly, selectedPortfolioId)
-      if (res?.rate) {
+      const res = await api.getFxRate(dateOnly)
+      // Never pre-fill a placeholder rate: it would be saved as if the user typed it.
+      if (res?.rate && res.source !== 'fallback') {
         setFxRate(String(res.rate))
+        setFxUnavailable(false)
+      } else {
+        setFxUnavailable(true)
       }
     } catch {
-      // fallback smoothly
+      setFxUnavailable(true)
     } finally {
       setFetchingFx(false)
     }
@@ -319,13 +324,19 @@ export default function EditTransactionModal({
 
       {/* FX Rate for USD */}
       {isUSD && (
-        <FormField label="อัตราแลกเปลี่ยน (USDTHB FX Rate)">
+        <FormField
+          label="อัตราแลกเปลี่ยน (USDTHB FX Rate)"
+          hint={fxUnavailable ? '⚠️ ดึงเรทจริงไม่ได้ — กรุณากรอกอัตราแลกเปลี่ยนเอง' : undefined}
+        >
           <FormInput
             type="number"
             step="0.0001"
             value={fxRate}
             disabled={isDime}
-            onChange={(e) => setFxRate(e.target.value)}
+            onChange={(e) => {
+              setFxRate(e.target.value)
+              setFxUnavailable(false)
+            }}
             placeholder="เช่น 36.5000"
             className={`font-mono ${isDime ? 'opacity-60 cursor-not-allowed bg-slate-100' : ''}`}
           />

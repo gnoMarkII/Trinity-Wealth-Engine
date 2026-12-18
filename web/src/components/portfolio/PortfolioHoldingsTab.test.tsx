@@ -70,6 +70,22 @@ describe('PortfolioHoldingsTab', () => {
     },
   ]
 
+  it('labels a holding without a current price instead of showing a 0 market value', () => {
+    const unpriced = [
+      {
+        ...holdings[0]!,
+        symbol: 'NOPX',
+        company_name: 'No Price Co.',
+        current_price_usd: null,
+        current_price_thb: null,
+        market_value_thb: 0,
+        valuation_status: 'MISSING_PRICE' as const,
+      },
+    ]
+    render(<PortfolioHoldingsTab portfolioId="default" holdings={unpriced} selectedBucket={null} onClearBucketFilter={vi.fn()} />)
+    expect(screen.getByTitle('ไม่มีราคาปัจจุบัน จึงยังไม่ถูกนับใน NAV')).toHaveTextContent('ไม่มีราคา')
+  })
+
   it('renders all holdings with 2-line stacked grid details', () => {
     render(<PortfolioHoldingsTab portfolioId="default" holdings={holdings} selectedBucket={null} onClearBucketFilter={vi.fn()} />)
     expect(screen.getByText('AAPL')).toBeInTheDocument()

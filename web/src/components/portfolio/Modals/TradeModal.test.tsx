@@ -141,4 +141,34 @@ describe('TradeModal', () => {
     const topupBtn = screen.getByRole('button', { name: /เติมเงินสดเพิ่ม.*USD & ยืนยันการซื้อทันที/i })
     expect(topupBtn).toBeInTheDocument()
   })
+
+  it('does not pre-fill a fallback FX rate and asks for manual entry', async () => {
+    vi.mocked(api.getFxRate).mockResolvedValue({ date: '2026-08-15', currency_pair: 'USDTHB', rate: 36.5, source: 'fallback' })
+    render(
+      <TradeModal targets={[]} holdings={[]} selectedPortfolioId="default" onClose={vi.fn()} onSuccess={vi.fn()} />
+    )
+
+    const selects = screen.getAllByRole('combobox') as HTMLSelectElement[]
+    fireEvent.change(selects[2]!, { target: { value: 'USD' } })
+    fireEvent.click(screen.getByRole('button', { name: /ดึงเรท/ }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/ดึงเรทจริงไม่ได้/)).toBeInTheDocument()
+    })
+    expect((screen.getByPlaceholderText('e.g. 34.50') as HTMLInputElement).value).toBe('')
+  })
+
+  it('pre-fills a live FX rate', async () => {
+    render(
+      <TradeModal targets={[]} holdings={[]} selectedPortfolioId="default" onClose={vi.fn()} onSuccess={vi.fn()} />
+    )
+
+    const selects = screen.getAllByRole('combobox') as HTMLSelectElement[]
+    fireEvent.change(selects[2]!, { target: { value: 'USD' } })
+    fireEvent.click(screen.getByRole('button', { name: /ดึงเรท/ }))
+
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('e.g. 34.50') as HTMLInputElement).value).toBe('36.5000')
+    })
+  })
 })

@@ -841,7 +841,11 @@ export default function PortfolioHoldingsTab({
                       {/* Col 5: Market Value THB (Line 1) + Market Cap (Line 2) */}
                       <td className="px-4 py-4 text-right align-top tabular-nums">
                         <div className="font-extrabold text-slate-950 text-base font-mono">
-                          {formatTHB(h.market_value_thb)}
+                          {h.valuation_status === 'MISSING_PRICE' ? (
+                            <span className="text-amber-700" title="ไม่มีราคาปัจจุบัน จึงยังไม่ถูกนับใน NAV">ไม่มีราคา</span>
+                          ) : (
+                            formatTHB(h.market_value_thb)
+                          )}
                         </div>
                         <div className="mt-0.5 text-xs text-slate-500 font-medium">
                           {isPvd ? (

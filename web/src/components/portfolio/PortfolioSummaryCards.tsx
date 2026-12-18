@@ -69,6 +69,7 @@ export default function PortfolioSummaryCards({
   const refreshPartition = partitionPriceRefreshInfo(priceRefreshInfo, holdings)
   const marketRefreshEntries = refreshPartition.marketEntries
   const pvdRefreshEntries = refreshPartition.pvdEntries
+  const missingPriceSymbols = summary.missing_price_symbols ?? []
   const hasUnavailablePvdStatus = pvdRefreshEntries.some(([, status]) => /unavailable|no_data|fail|error/i.test(status))
 
   // เตรียม Sparkline สำหรับ Total NAV
@@ -148,6 +149,11 @@ export default function PortfolioSummaryCards({
           )}
         </div>
         {pvdDateLabel && <div className="mt-1 text-[11px] leading-snug text-teal-800">{pvdDateLabel}</div>}
+        {missingPriceSymbols.length > 0 && (
+          <div role="alert" className="mt-1 text-[11px] font-semibold leading-snug text-amber-700">
+            ⚠️ ยังไม่รวม {missingPriceSymbols.length} รายการที่ไม่มีราคาปัจจุบัน: {missingPriceSymbols.join(', ')}
+          </div>
+        )}
       </div>
 
       {/* Card 2: Total Unrealized Profit */}

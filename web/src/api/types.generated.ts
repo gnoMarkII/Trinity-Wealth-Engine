@@ -501,6 +501,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/actual/income/{income_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit Income Endpoint
+         * @description Correct a recorded income in place: cash moves by the difference, totals are rebuilt.
+         */
+        put: operations["edit_income_endpoint_api_portfolio_actual_income__income_id__put"];
+        post?: never;
+        /**
+         * Delete Income Endpoint
+         * @description Reverse a recorded income: cash, this year's passive income and its dividend round.
+         */
+        delete: operations["delete_income_endpoint_api_portfolio_actual_income__income_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/actual/holdings/{symbol}/edit": {
         parameters: {
             query?: never;
@@ -4655,6 +4679,10 @@ export interface components {
             current_price_thb?: number | null;
             /** Fx Rate */
             fx_rate?: number | null;
+            /** Cost Basis Thb */
+            cost_basis_thb?: number | null;
+            /** Cost Basis Source */
+            cost_basis_source?: "CURRENT_FX" | null;
             /**
              * Market Value Thb
              * @default 0
@@ -4662,6 +4690,8 @@ export interface components {
             market_value_thb: number;
             /** Unrealized Pnl Percent */
             unrealized_pnl_percent?: number | null;
+            /** Valuation Status */
+            valuation_status?: "MISSING_PRICE" | null;
             /** Unrealized Pnl Value */
             unrealized_pnl_value?: number | null;
             /** Market Cap Tier */
@@ -4694,6 +4724,10 @@ export interface components {
             dividend_rounds?: components["schemas"]["DividendRoundDTO"][];
             /** Dividend Source */
             dividend_source?: ("synced" | "manual") | null;
+            /** Dividend Withholding Rate */
+            dividend_withholding_rate?: number | null;
+            /** Market */
+            market?: ("TH" | "US") | null;
             /** Fundamentals Updated At */
             fundamentals_updated_at?: number | null;
             pvd_valuation?: components["schemas"]["PvdHoldingValuationDTO"] | null;
@@ -4722,6 +4756,11 @@ export interface components {
              * @default []
              */
             holdings: components["schemas"]["ActualHoldingDTO"][];
+            /**
+             * Income Records
+             * @default []
+             */
+            income_records: components["schemas"]["IncomeRecordDTO"][];
             /** Price Refresh Info */
             price_refresh_info?: {
                 [key: string]: string;
@@ -4774,6 +4813,8 @@ export interface components {
              * @default 0
              */
             total_accumulated_dividend: number;
+            /** Missing Price Symbols */
+            missing_price_symbols?: string[];
         };
         /** ActualWatchlistItemDTO */
         ActualWatchlistItemDTO: {
@@ -7054,6 +7095,12 @@ export interface components {
              * @default 1
              */
             fx_rate: number;
+            /** Fx Source */
+            fx_source?: ("native" | "historical" | "live" | "portfolio_current") | null;
+            /** Origin */
+            origin?: ("synced" | "recorded") | null;
+            /** Income Id */
+            income_id?: string | null;
         };
         /** DualCurrencyCashPlanDTO */
         DualCurrencyCashPlanDTO: {
@@ -7062,7 +7109,7 @@ export interface components {
             /** Cash Usd Available */
             cash_usd_available: number;
             /** Usd Thb Fx Rate */
-            usd_thb_fx_rate: number;
+            usd_thb_fx_rate: number | null;
             /**
              * Immediate Deploy Thb
              * @default 0
@@ -7386,6 +7433,37 @@ export interface components {
             reason: string;
             /** Bucket Id */
             bucket_id?: string | null;
+            /** Dividend Withholding Rate */
+            dividend_withholding_rate?: number | null;
+            /**
+             * Reset Dividend Withholding Rate
+             * @default false
+             */
+            reset_dividend_withholding_rate: boolean;
+            /** Market */
+            market?: ("TH" | "US") | null;
+            /**
+             * Reset Market
+             * @default false
+             */
+            reset_market: boolean;
+            /**
+             * Resume Dividend Sync
+             * @default false
+             */
+            resume_dividend_sync: boolean;
+        };
+        /**
+         * EditIncomeRequestDTO
+         * @description Correct a recorded income; omitted fields keep their value.
+         */
+        EditIncomeRequestDTO: {
+            /** Amount Thb */
+            amount_thb?: number | null;
+            /** Date */
+            date?: string | null;
+            /** Notes */
+            notes?: string | null;
         };
         /** EditTransactionRequestDTO */
         EditTransactionRequestDTO: {
@@ -8880,6 +8958,29 @@ export interface components {
              * @default 0
              */
             loss_count: number;
+        };
+        /** IncomeRecordDTO */
+        IncomeRecordDTO: {
+            /** Income Id */
+            income_id: string;
+            /**
+             * Income Type
+             * @enum {string}
+             */
+            income_type: "Dividend" | "Interest" | "Rental" | "Other";
+            /** Amount Thb */
+            amount_thb: number;
+            /** Date */
+            date: string;
+            /** Source Symbol */
+            source_symbol?: string | null;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /** Recorded At */
+            recorded_at?: string | null;
         };
         /** IncomeRequestDTO */
         IncomeRequestDTO: {
@@ -14013,6 +14114,12 @@ export interface components {
             total_upcoming_thb: number;
             /** Skipped Manual */
             skipped_manual?: string[];
+            /** Skipped No Market */
+            skipped_no_market?: string[];
+            /** Fx Estimated Rounds */
+            fx_estimated_rounds?: string[];
+            /** Replaced By Recorded */
+            replaced_by_recorded?: string[];
             /** Details */
             details: {
                 [key: string]: components["schemas"]["DividendRoundDTO"][];
@@ -14571,6 +14678,8 @@ export interface components {
             cost_thb: number;
             /** Realized Pnl Thb */
             realized_pnl_thb?: number | null;
+            /** Realized Fx Pnl Thb */
+            realized_fx_pnl_thb?: number | null;
             /**
              * Notes
              * @default
@@ -16522,6 +16631,76 @@ export interface operations {
             };
         };
     };
+    edit_income_endpoint_api_portfolio_actual_income__income_id__put: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path: {
+                income_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditIncomeRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActualPortfolioStateDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_income_endpoint_api_portfolio_actual_income__income_id__delete: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path: {
+                income_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActualPortfolioStateDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     edit_holding_endpoint_api_portfolio_actual_holdings__symbol__edit_put: {
         parameters: {
             query?: {
@@ -16596,7 +16775,6 @@ export interface operations {
         parameters: {
             query?: {
                 date?: string | null;
-                portfolio_id?: string;
             };
             header?: never;
             path?: never;

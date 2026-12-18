@@ -8,6 +8,7 @@ vi.mock('../../api/client', () => ({
   api: {
     syncDividends: vi.fn(),
     getActualPortfolioState: vi.fn(),
+    deleteIncome: vi.fn(),
   },
 }))
 
@@ -314,5 +315,46 @@ describe('PortfolioIncomesTab', () => {
     // Close modal
     fireEvent.click(screen.getByText('ปิด'))
     expect(screen.queryByText('รายละเอียดรอบเงินปันผล: AAPL')).not.toBeInTheDocument()
+  })
+
+  it('lists recorded income and deletes an entry after confirmation', async () => {
+    const withRecords: ActualPortfolioStateDTO = {
+      ...mockState,
+      income_records: [
+        { income_id: 'inc_a', income_type: 'Dividend', amount_thb: 1790, date: '2026-09-20', source_symbol: 'PTT', notes: '' },
+        { income_id: 'inc_b', income_type: 'Interest', amount_thb: 250, date: '2026-10-01', source_symbol: null, notes: 'ออมทรัพย์' },
+      ],
+    }
+    const fresh = { ...mockState, income_records: withRecords.income_records!.slice(1) }
+    vi.mocked(api.deleteIncome).mockResolvedValue(fresh)
+    const onSuccess = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+
+    render(<PortfolioIncomesTab state={withRecords} selectedPortfolioId="default" onSuccess={onSuccess} />)
+    expect(screen.getByText('รายได้ที่บันทึกเอง (2 รายการ)')).toBeInTheDocument()
+
+    const del = screen.getByLabelText('ลบรายได้ 2026-09-20 PTT')
+    fireEvent.click(del) // cancelled
+    expect(api.deleteIncome).not.toHaveBeenCalled()
+
+    fireEvent.click(del)
+    await waitFor(() => expect(api.deleteIncome).toHaveBeenCalledWith('inc_a', 'default'))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(fresh))
+    confirmSpy.mockRestore()
+  })
+
+  it('shows the error when a delete is refused', async () => {
+    vi.mocked(api.deleteIncome).mockRejectedValue(new Error('เงินสด THB ไม่พอสำหรับหักคืนรายได้นี้'))
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(
+      <PortfolioIncomesTab
+        state={{ ...mockState, income_records: [{ income_id: 'inc_c', income_type: 'Rental', amount_thb: 3000, date: '2026-11-01' }] }}
+        selectedPortfolioId="default"
+        onSuccess={vi.fn()}
+      />
+    )
+    fireEvent.click(screen.getByLabelText('ลบรายได้ 2026-11-01 Rental'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('เงินสด THB ไม่พอ')
+    confirmSpy.mockRestore()
   })
 })

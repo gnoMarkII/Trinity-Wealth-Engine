@@ -162,6 +162,18 @@ describe('PortfolioAdvisory Desk Page', () => {
     expect(screen.getByText(/Macro report is 5 days old/i)).toBeInTheDocument()
   })
 
+  it('shows a dash instead of crashing when the portfolio has no valid FX rate', async () => {
+    vi.mocked(api.getPortfolioAdvisory).mockResolvedValue({
+      ...mockAdvisoryData,
+      cash_plan: { ...mockAdvisoryData.cash_plan, usd_thb_fx_rate: null },
+    })
+    render(<PortfolioAdvisory />)
+
+    await waitFor(() => {
+      expect(screen.getByText('USD/THB: —')).toBeInTheDocument()
+    })
+  })
+
   it('handles price refresh button click', async () => {
     render(<PortfolioAdvisory />)
 

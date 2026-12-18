@@ -24,6 +24,24 @@ describe('PortfolioSummaryCards', () => {
     expect(screen.getByText(/Passive Income YTD/i)).toBeInTheDocument()
   })
 
+  it('warns that NAV excludes holdings without a current price', () => {
+    const summary = {
+      total_value_thb: 1000,
+      total_cost_basis_thb: 900,
+      total_unrealized_profit: 100,
+      passive_income_ytd: 0,
+      missing_price_symbols: ['XYZ', 'ABC'],
+    }
+    render(<PortfolioSummaryCards summary={summary} lastUpdated={null} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('ยังไม่รวม 2 รายการที่ไม่มีราคาปัจจุบัน: XYZ, ABC')
+  })
+
+  it('shows no missing-price warning when every holding is valued', () => {
+    const summary = { total_value_thb: 1000, total_cost_basis_thb: 900, total_unrealized_profit: 100, passive_income_ytd: 0 }
+    render(<PortfolioSummaryCards summary={summary} lastUpdated={null} />)
+    expect(screen.queryByText(/ไม่มีราคาปัจจุบัน/)).not.toBeInTheDocument()
+  })
+
   it('triggers onRefreshPrices callback when refresh button clicked', () => {
     const summary = {
       total_value_thb: 100,

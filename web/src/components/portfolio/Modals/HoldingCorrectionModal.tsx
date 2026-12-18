@@ -25,8 +25,21 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
   const [assetType, setAssetType] = useState<string>(holding.asset_type || 'Stock')
   const [bucketId, setBucketId] = useState<string>(holding.bucket_id || '')
   const [reason, setReason] = useState<string>('ปรับปรุงข้อมูลพอร์ต (Correction)')
+  // Entered as percent (e.g. 15); blank keeps the currency default (THB 10% / USD 15%).
+  const initialWithholdingPct =
+    holding.dividend_withholding_rate !== null && holding.dividend_withholding_rate !== undefined
+      ? String(Math.round(holding.dividend_withholding_rate * 10000) / 100)
+      : ''
+  const [withholdingPct, setWithholdingPct] = useState<string>(initialWithholdingPct)
+  // '' = automatic (derived from cost currency); mirrors backend is_listed_security.
+  const initialMarket = holding.market ?? ''
+  const [market, setMarket] = useState<string>(initialMarket)
+  const isListedType = !/(cash|fund|gold|bond|pvd|rmf|ssf|thaiesg)/i.test(assetType)
 
   const [loading, setLoading] = useState(false)
+  // Manual dividend mode: a hand-set total that sync skips; resuming re-derives it from the rounds.
+  const isManualDividend = holding.dividend_source === 'manual'
+  const [resumeDividendSync, setResumeDividendSync] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -41,9 +54,17 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
       const state = await api.editHolding(holding.symbol, {
         units: units !== '' ? parseFloat(units) : null,
         avg_cost: avgCost !== '' ? parseFloat(avgCost) : null,
-        accumulated_dividend_thb: accumulatedDividendThb !== '' ? parseFloat(accumulatedDividendThb) : null,
+        accumulated_dividend_thb:
+          !resumeDividendSync && accumulatedDividendThb !== '' ? parseFloat(accumulatedDividendThb) : null,
+        resume_dividend_sync: resumeDividendSync,
         asset_type: assetType || null,
         bucket_id: bucketId || null,
+        dividend_withholding_rate:
+          withholdingPct !== '' && withholdingPct !== initialWithholdingPct ? parseFloat(withholdingPct) / 100 : null,
+        // Clearing a previously set rate returns to the currency default (THB 10% / USD 15%).
+        reset_dividend_withholding_rate: withholdingPct === '' && initialWithholdingPct !== '',
+        market: isListedType && market !== '' && market !== initialMarket ? (market as 'TH' | 'US') : null,
+        reset_market: isListedType && market === '' && initialMarket !== '',
         reason: reason.trim(),
       }, portfolioId)
       onSuccess(state)
@@ -159,15 +180,59 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
         </FormField>
       </div>
 
-      <FormField label="เงินปันผลสะสม (Accumulated Dividend THB)">
+      <FormField
+        label="เงินปันผลสะสม (Accumulated Dividend THB)"
+        hint="แก้ยอดนี้แล้วหุ้นตัวนี้จะเข้าโหมด manual — การ sync ปันผลจะไม่เขียนทับ"
+      >
         <FormInput
           type="number"
           step="any"
           value={accumulatedDividendThb}
           onChange={(e) => setAccumulatedDividendThb(e.target.value)}
+          disabled={resumeDividendSync}
+          aria-label="เงินปันผลสะสม (THB)"
           className="font-mono"
         />
       </FormField>
+
+      {isManualDividend && (
+        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={resumeDividendSync}
+            onChange={(e) => setResumeDividendSync(e.target.checked)}
+            className="rounded border-slate-300 text-flow-blue focus:ring-flow-blue w-4 h-4"
+          />
+          <span>กลับไปใช้ยอดจาก sync (คำนวณจากรายการปันผลแทนยอดที่แก้เอง)</span>
+        </label>
+      )}
+
+      <FormField label="ภาษีหัก ณ ที่จ่ายปันผล (%) — เว้นว่าง = ค่าเริ่มต้น THB 10% / USD 15%">
+        <FormInput
+          type="number"
+          step="any"
+          min="0"
+          max="100"
+          value={withholdingPct}
+          onChange={(e) => setWithholdingPct(e.target.value)}
+          className="font-mono"
+          aria-label="ภาษีหัก ณ ที่จ่ายปันผล (%)"
+        />
+      </FormField>
+
+      {isListedType && (
+        <FormField label="ตลาดที่จดทะเบียน — ใช้ดึงปันผลและข้อมูลตลาด">
+          <FormSelect
+            value={market}
+            onChange={(e) => setMarket(e.target.value)}
+            aria-label="ตลาดที่จดทะเบียน"
+          >
+            <option value="">อัตโนมัติ (ตามสกุลเงินต้นทุน)</option>
+            <option value="TH">ไทย (SET)</option>
+            <option value="US">สหรัฐฯ (US)</option>
+          </FormSelect>
+        </FormField>
+      )}
 
       <FormField label="เหตุผลในการแก้ไข (Audit Reason)" required>
         <FormInput

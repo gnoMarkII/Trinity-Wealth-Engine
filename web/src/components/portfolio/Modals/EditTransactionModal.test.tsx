@@ -81,7 +81,47 @@ describe('EditTransactionModal', () => {
     const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     expect(screen.getByDisplayValue(todayStr)).toBeInTheDocument()
     await waitFor(() => {
-      expect(api.getFxRate).toHaveBeenCalledWith(todayStr, 'default')
+      expect(api.getFxRate).toHaveBeenCalledWith(todayStr)
+    })
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('36.75')).toBeInTheDocument()
+    })
+  })
+
+  it('does not pre-fill a fallback rate and asks the user to type one', async () => {
+    vi.mocked(api.getFxRate).mockResolvedValue({ date: '2026-08-15', currency_pair: 'USDTHB', rate: 36.5, source: 'fallback' })
+    render(
+      <EditTransactionModal
+        transaction={{ ...mockUSDTransaction, fx_rate: null }}
+        selectedPortfolioId="default"
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'ดึง FX' }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/ดึงเรทจริงไม่ได้/)).toBeInTheDocument()
+    })
+    expect(screen.queryByDisplayValue('36.5')).not.toBeInTheDocument()
+  })
+
+  it('shows the manual-entry hint when the FX endpoint fails (503)', async () => {
+    vi.mocked(api.getFxRate).mockRejectedValue(new Error('503'))
+    render(
+      <EditTransactionModal
+        transaction={{ ...mockUSDTransaction, fx_rate: null }}
+        selectedPortfolioId="default"
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'ดึง FX' }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/ดึงเรทจริงไม่ได้/)).toBeInTheDocument()
     })
   })
 

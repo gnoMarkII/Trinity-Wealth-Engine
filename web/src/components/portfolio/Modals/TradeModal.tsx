@@ -34,13 +34,16 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
     if (currency !== 'USD') return
     setFetchingFx(true)
     try {
-      const res = await api.getFxRate(targetDate, selectedPortfolioId)
-      if (res?.rate) {
+      const res = await api.getFxRate(targetDate)
+      // Never pre-fill a placeholder rate: it would be submitted as if the user typed it.
+      if (res?.rate && res.source !== 'fallback') {
         setExchangeRate(res.rate.toFixed(4))
         setFxSource(res.source)
+      } else {
+        setFxSource('unavailable')
       }
     } catch {
-      // fallback smoothly
+      setFxSource('unavailable')
     } finally {
       setFetchingFx(false)
     }
@@ -284,6 +287,8 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
           hint={
             fetchingFx
               ? '⏳ กำลังดึงเรทอัตราแลกเปลี่ยน...'
+              : fxSource === 'unavailable'
+              ? '⚠️ ดึงเรทจริงไม่ได้ — กรุณากรอกอัตราแลกเปลี่ยนเอง'
               : fxSource
               ? `* เรท (${fxSource}): ${exchangeRate || '-'} THB/USD`
               : '* ว่างไว้เพื่อใช้เรทตลาดปัจจุบันอัตโนมัติจากระบบ'

@@ -1,10 +1,11 @@
 import { useState, useMemo } from 'react'
-import type { ActualPortfolioStateDTO, DividendRoundDTO, SyncDividendsResponseDTO } from '../../api/types'
+import type { ActualPortfolioStateDTO, DividendRoundDTO, IncomeRecordDTO, SyncDividendsResponseDTO } from '../../api/types'
 import { api } from '../../api/client'
 import { formatTHB } from '../../utils/formatters'
 import { CalendarIcon, CloseIcon } from '../ui/AppIcons'
 import { InPlaceDialog } from '../ui/Modal'
 import { IncomeIcon } from './icons/PortfolioIcons'
+import IncomeModal from './Modals/IncomeModal'
 
 interface Props {
   state: ActualPortfolioStateDTO | null
@@ -54,6 +55,27 @@ export default function PortfolioIncomesTab({
 
   const totalAccDividend = state?.summary.total_accumulated_dividend ?? 0
 
+  const incomeRecords = useMemo(
+    () => [...(state?.income_records || [])].sort((a, b) => b.date.localeCompare(a.date)),
+    [state?.income_records]
+  )
+  const [deletingIncomeId, setDeletingIncomeId] = useState<string | null>(null)
+  const [incomeError, setIncomeError] = useState<string | null>(null)
+  const [editingIncome, setEditingIncome] = useState<IncomeRecordDTO | null>(null)
+
+  const handleDeleteIncome = async (incomeId: string, label: string) => {
+    if (!window.confirm(`ลบรายการรายได้ ${label} หรือไม่?\nระบบจะหักเงินสดคืนและปรับยอดรายได้/ปันผลสะสมให้`)) return
+    setDeletingIncomeId(incomeId)
+    setIncomeError(null)
+    try {
+      onSuccess(await api.deleteIncome(incomeId, selectedPortfolioId))
+    } catch (err: any) {
+      setIncomeError(err?.message || 'ลบรายการรายได้ไม่สำเร็จ')
+    } finally {
+      setDeletingIncomeId(null)
+    }
+  }
+
   const handleSyncDividends = async () => {
     setSyncing(true)
     setSyncError(null)
@@ -74,7 +96,7 @@ export default function PortfolioIncomesTab({
   const allUpcomingRounds = useMemo(() => {
     const list: Array<DividendRoundDTO & { company_name?: string | null }> = []
     for (const h of stockHoldings) {
-      const rounds = syncResult?.details?.[h.symbol] || h.dividend_rounds || []
+      const rounds = h.dividend_rounds?.length ? h.dividend_rounds : syncResult?.details?.[h.symbol] || []
       for (const r of rounds) {
         if (r.status === 'upcoming') {
           list.push({ ...r, company_name: h.company_name })
@@ -413,7 +435,7 @@ export default function PortfolioIncomesTab({
                     </tr>
                   ) : (
                     filteredHoldings.map((h, idx) => {
-                      const symbolRounds = syncResult?.details?.[h.symbol] || h.dividend_rounds || []
+                      const symbolRounds = h.dividend_rounds?.length ? h.dividend_rounds : syncResult?.details?.[h.symbol] || []
                       const hasRounds = symbolRounds.length > 0
                       const isUSD = h.avg_cost_usd !== null || h.current_price_usd !== null
 
@@ -517,6 +539,76 @@ export default function PortfolioIncomesTab({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Recorded income entries (deletable) */}
+      {activeSubTab === 'received' && incomeRecords.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-100">
+            <h3 className="text-sm font-bold text-slate-900">รายได้ที่บันทึกเอง ({incomeRecords.length} รายการ)</h3>
+            <p className="text-xs text-slate-500">แก้ไขหรือลบรายการที่บันทึกผิดได้ — ระบบปรับเงินสดตามส่วนต่างและคำนวณยอดใหม่</p>
+          </div>
+          {incomeError && (
+            <div role="alert" className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+              {incomeError}
+            </div>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs font-bold text-slate-600">
+                <tr>
+                  <th className="px-4 py-2.5">วันที่</th>
+                  <th className="px-3 py-2.5">ประเภท</th>
+                  <th className="px-3 py-2.5">หุ้น</th>
+                  <th className="px-3 py-2.5 text-right">ยอด (THB)</th>
+                  <th className="px-3 py-2.5">หมายเหตุ</th>
+                  <th className="px-3 py-2.5"><span className="sr-only">จัดการ</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {incomeRecords.map((rec) => (
+                  <tr key={rec.income_id}>
+                    <td className="px-4 py-2.5 font-mono text-slate-800">{rec.date}</td>
+                    <td className="px-3 py-2.5 text-slate-700">{rec.income_type}</td>
+                    <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">{rec.source_symbol || '-'}</td>
+                    <td className="px-3 py-2.5 text-right font-mono font-bold text-emerald-600">{formatTHB(rec.amount_thb)}</td>
+                    <td className="px-3 py-2.5 text-xs text-slate-500">{rec.notes || ''}</td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setEditingIncome(rec)}
+                        disabled={deletingIncomeId !== null}
+                        aria-label={`แก้ไขรายได้ ${rec.date} ${rec.source_symbol || rec.income_type}`}
+                        className="mr-1.5 rounded-lg border border-sky-200 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        แก้ไข
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteIncome(rec.income_id, `${rec.date} ${formatTHB(rec.amount_thb)}`)}
+                        disabled={deletingIncomeId !== null}
+                        aria-label={`ลบรายได้ ${rec.date} ${rec.source_symbol || rec.income_type}`}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        {deletingIncomeId === rec.income_id ? 'กำลังลบ...' : 'ลบ'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {editingIncome && (
+        <IncomeModal
+          holdingsSymbols={stockHoldings.map((h) => h.symbol)}
+          selectedPortfolioId={selectedPortfolioId}
+          editRecord={editingIncome}
+          onClose={() => setEditingIncome(null)}
+          onSuccess={onSuccess}
+        />
       )}
 
       {/* SUBTAB 2: UPCOMING DIVIDENDS */}

@@ -3,21 +3,29 @@ import FormModal, { FormField, FormInput, FormSelect } from './FormModal'
 import { IncomeIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
 import { todayLocalDateString } from '../../../utils/formatters'
-import type { ActualPortfolioStateDTO } from '../../../api/types'
+import type { ActualPortfolioStateDTO, IncomeRecordDTO } from '../../../api/types'
 
 interface Props {
   holdingsSymbols: string[]
   selectedPortfolioId: string
   onClose: () => void
   onSuccess: (state: ActualPortfolioStateDTO) => void
+  /** Edit mode: correct this recorded income (amount, date, notes; type and stock stay fixed). */
+  editRecord?: IncomeRecordDTO | null
 }
 
-export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onClose, onSuccess }: Props) {
-  const [incomeType, setIncomeType] = useState<'Dividend' | 'Interest' | 'Rental' | 'Other'>('Dividend')
-  const [amountThb, setAmountThb] = useState<string>('')
-  const [sourceSymbol, setSourceSymbol] = useState<string>('')
-  const [date, setDate] = useState<string>(() => todayLocalDateString())
-  const [notes, setNotes] = useState<string>('')
+export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onClose, onSuccess, editRecord }: Props) {
+  const isEdit = !!editRecord
+  const [incomeType, setIncomeType] = useState<'Dividend' | 'Interest' | 'Rental' | 'Other'>(
+    editRecord?.income_type ?? 'Dividend'
+  )
+  const [amountThb, setAmountThb] = useState<string>(editRecord ? String(editRecord.amount_thb) : '')
+  const [sourceSymbol, setSourceSymbol] = useState<string>(editRecord?.source_symbol ?? '')
+  const [date, setDate] = useState<string>(() => editRecord?.date ?? todayLocalDateString())
+  const [notes, setNotes] = useState<string>(editRecord?.notes ?? '')
+  const symbolOptions = isEdit && sourceSymbol && !holdingsSymbols.includes(sourceSymbol)
+    ? [sourceSymbol, ...holdingsSymbols]
+    : holdingsSymbols
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -28,14 +36,28 @@ export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onCl
       setError('กรุณาระบุจำนวนเงินบาทที่ได้รับ (มากกว่า 0)')
       return
     }
+    if (incomeType === 'Dividend' && !sourceSymbol) {
+      setError('เงินปันผลต้องระบุหุ้นที่จ่าย')
+      return
+    }
     setLoading(true)
     setError(null)
     try {
+      if (editRecord) {
+        const state = await api.editIncome(
+          editRecord.income_id,
+          { amount_thb: parseFloat(amountThb), date: date || null, notes: notes.trim() },
+          selectedPortfolioId
+        )
+        onSuccess(state)
+        onClose()
+        return
+      }
       const state = await api.recordIncome(
         {
           income_type: incomeType,
           amount_thb: parseFloat(amountThb),
-          source_symbol: sourceSymbol || null,
+          source_symbol: incomeType === 'Dividend' ? sourceSymbol : null,
           date: date || null,
           notes: notes.trim(),
         },
@@ -53,13 +75,13 @@ export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onCl
   return (
     <FormModal
       titleId="income-modal-title"
-      title="บันทึกกระแสเงินสดรับ (Passive Income / Dividend)"
+      title={isEdit ? 'แก้ไขรายการรายได้ที่บันทึกไว้' : 'บันทึกกระแสเงินสดรับ (Passive Income / Dividend)'}
       icon={<IncomeIcon className="w-5 h-5 text-emerald-600" />}
       onClose={onClose}
       onSubmit={handleSubmit}
       error={error}
       loading={loading}
-      submitText="💰 บันทึกรายรับเข้าพอร์ต"
+      submitText={isEdit ? '💾 บันทึกการแก้ไข' : '💰 บันทึกรายรับเข้าพอร์ต'}
       submitClassName="bg-emerald-600 hover:bg-emerald-700"
       panelClassName="max-w-md rounded-2xl border border-sky-100 bg-white p-6 shadow-2xl"
     >
@@ -68,6 +90,7 @@ export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onCl
           <FormSelect
             value={incomeType}
             onChange={(e) => setIncomeType(e.target.value as any)}
+            disabled={isEdit}
             className="font-bold"
           >
             <option value="Dividend">เงินปันผล (Dividend)</option>
@@ -93,16 +116,19 @@ export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onCl
 
       {incomeType === 'Dividend' && (
         <FormField
-          label="เชื่อมโยงจากสินทรัพย์ในพอร์ต (Source Ticker)"
-          hint="* หากระบุ Ticker ระบบจะบวกเพิ่มเข้ายอด accumulated_dividend_thb ของสินทรัพย์ตัวนี้ให้อัตโนมัติ"
+          label="หุ้นที่จ่ายปันผล (Source Ticker)"
+          required
+          hint="* ระบุยอดสุทธิที่ได้รับจริงหลังหักภาษี — บันทึกเป็นรอบปันผลของหุ้นนี้ การ sync ภายหลังจะใช้ยอดนี้แทนรอบเดียวกันและไม่นับซ้ำ"
         >
           <FormSelect
             value={sourceSymbol}
             onChange={(e) => setSourceSymbol(e.target.value)}
+            disabled={isEdit}
+            aria-label="หุ้นที่จ่ายปันผล"
             className="font-mono font-medium"
           >
-            <option value="">-- ไม่ระบุ Ticker / รับจากกองกลาง --</option>
-            {holdingsSymbols.map((s) => (
+            <option value="">-- เลือกหุ้น --</option>
+            {symbolOptions.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>

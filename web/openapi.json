@@ -1396,6 +1396,114 @@
         }
       }
     },
+    "/api/portfolio/actual/income/{income_id}": {
+      "put": {
+        "summary": "Edit Income Endpoint",
+        "description": "Correct a recorded income in place: cash moves by the difference, totals are rebuilt.",
+        "operationId": "edit_income_endpoint_api_portfolio_actual_income__income_id__put",
+        "parameters": [
+          {
+            "name": "income_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Income Id"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditIncomeRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActualPortfolioStateDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Income Endpoint",
+        "description": "Reverse a recorded income: cash, this year's passive income and its dividend round.",
+        "operationId": "delete_income_endpoint_api_portfolio_actual_income__income_id__delete",
+        "parameters": [
+          {
+            "name": "income_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Income Id"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActualPortfolioStateDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/actual/holdings/{symbol}/edit": {
       "put": {
         "summary": "Edit Holding Endpoint",
@@ -1523,16 +1631,6 @@
                 }
               ],
               "title": "Date"
-            }
-          },
-          {
-            "name": "portfolio_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "default",
-              "title": "Portfolio Id"
             }
           }
         ],
@@ -12092,6 +12190,29 @@
             ],
             "title": "Fx Rate"
           },
+          "cost_basis_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Basis Thb"
+          },
+          "cost_basis_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "CURRENT_FX"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Basis Source"
+          },
           "market_value_thb": {
             "type": "number",
             "title": "Market Value Thb",
@@ -12107,6 +12228,18 @@
               }
             ],
             "title": "Unrealized Pnl Percent"
+          },
+          "valuation_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "MISSING_PRICE"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuation Status"
           },
           "unrealized_pnl_value": {
             "anyOf": [
@@ -12284,6 +12417,32 @@
             ],
             "title": "Dividend Source"
           },
+          "dividend_withholding_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Withholding Rate"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "TH",
+                  "US"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
           "fundamentals_updated_at": {
             "anyOf": [
               {
@@ -12364,6 +12523,14 @@
             },
             "type": "array",
             "title": "Holdings",
+            "default": []
+          },
+          "income_records": {
+            "items": {
+              "$ref": "#/components/schemas/IncomeRecordDTO"
+            },
+            "type": "array",
+            "title": "Income Records",
             "default": []
           },
           "price_refresh_info": {
@@ -12461,6 +12628,13 @@
             "type": "number",
             "title": "Total Accumulated Dividend",
             "default": 0.0
+          },
+          "missing_price_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Price Symbols"
           }
         },
         "type": "object",
@@ -17686,6 +17860,49 @@
             "type": "number",
             "title": "Fx Rate",
             "default": 1.0
+          },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "historical",
+                  "live",
+                  "portfolio_current"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "synced",
+                  "recorded"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "income_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Income Id"
           }
         },
         "type": "object",
@@ -17709,7 +17926,14 @@
             "title": "Cash Usd Available"
           },
           "usd_thb_fx_rate": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Usd Thb Fx Rate"
           },
           "immediate_deploy_thb": {
@@ -18501,10 +18725,94 @@
               }
             ],
             "title": "Bucket Id"
+          },
+          "dividend_withholding_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Withholding Rate"
+          },
+          "reset_dividend_withholding_rate": {
+            "type": "boolean",
+            "title": "Reset Dividend Withholding Rate",
+            "default": false
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "TH",
+                  "US"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "reset_market": {
+            "type": "boolean",
+            "title": "Reset Market",
+            "default": false
+          },
+          "resume_dividend_sync": {
+            "type": "boolean",
+            "title": "Resume Dividend Sync",
+            "default": false
           }
         },
         "type": "object",
         "title": "EditHoldingRequestDTO"
+      },
+      "EditIncomeRequestDTO": {
+        "properties": {
+          "amount_thb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Thb"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "EditIncomeRequestDTO",
+        "description": "Correct a recorded income; omitted fields keep their value."
       },
       "EditTransactionRequestDTO": {
         "properties": {
@@ -22318,6 +22626,67 @@
           "median_return_pct"
         ],
         "title": "HorizonStatsDTO"
+      },
+      "IncomeRecordDTO": {
+        "properties": {
+          "income_id": {
+            "type": "string",
+            "title": "Income Id"
+          },
+          "income_type": {
+            "type": "string",
+            "enum": [
+              "Dividend",
+              "Interest",
+              "Rental",
+              "Other"
+            ],
+            "title": "Income Type"
+          },
+          "amount_thb": {
+            "type": "number",
+            "title": "Amount Thb"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "source_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Symbol"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "income_id",
+          "income_type",
+          "amount_thb",
+          "date"
+        ],
+        "title": "IncomeRecordDTO"
       },
       "IncomeRequestDTO": {
         "properties": {
@@ -34392,6 +34761,27 @@
             "type": "array",
             "title": "Skipped Manual"
           },
+          "skipped_no_market": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped No Market"
+          },
+          "fx_estimated_rounds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fx Estimated Rounds"
+          },
+          "replaced_by_recorded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Replaced By Recorded"
+          },
           "details": {
             "additionalProperties": {
               "items": {
@@ -35837,6 +36227,17 @@
               }
             ],
             "title": "Realized Pnl Thb"
+          },
+          "realized_fx_pnl_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Fx Pnl Thb"
           },
           "notes": {
             "type": "string",

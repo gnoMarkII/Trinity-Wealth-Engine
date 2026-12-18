@@ -22,6 +22,7 @@ import type {
   PurposeBucketDTO,
 } from '../../../api/types'
 import { VIBRANT_BUCKET_PALETTE } from '../../../lib/bucketColors'
+import { isAllocationSum100 } from '../../../lib/allocationTolerance'
 
 interface EssenceBucketBuilderProps {
   draft: BucketPlanDraftDTO
@@ -59,7 +60,7 @@ export default function EssenceBucketBuilder({
     return buckets.reduce((sum, b) => sum + (parseFloat(b.target_percent) || 0), 0)
   }, [buckets])
 
-  const is100Percent = Math.abs(totalPercent - 100) < 0.05
+  const is100Percent = isAllocationSum100(totalPercent)
 
   const navThb = parseFloat(String(draft.portfolio_checkpoint?.nav_thb ?? '0'))
 
