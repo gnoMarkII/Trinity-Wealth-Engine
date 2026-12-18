@@ -17,6 +17,7 @@ import logging
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from tools.market.terminal_v2.domain.calculations import (
+    auction_age_stale_reason,
     calculate_auction_demand_summary,
     calculate_max_pain,
     calculate_put_call_ratios,
@@ -225,6 +226,7 @@ class TerminalDataService(TerminalDataServicePort):
             )
 
         latest = auctions[0]
+        age_stale_reason = auction_age_stale_reason(security_type, latest.auction_date, date.today())
         prior_auctions = auctions[1:9]
         prior_btcs = [a.bid_to_cover_ratio for a in prior_auctions if a.bid_to_cover_ratio is not None]
 
@@ -251,8 +253,8 @@ class TerminalDataService(TerminalDataServicePort):
             source="US Treasury Fiscal Data",
             as_of_date=latest.auction_date,
             fetched_at=latest.fetched_at,
-            is_stale=latest.is_stale,
-            stale_reason=latest.stale_reason,
+            is_stale=latest.is_stale or age_stale_reason is not None,
+            stale_reason=age_stale_reason or latest.stale_reason,
         )
 
     def get_thai_bond_market_stats(self) -> ThaiBondMarketStats:

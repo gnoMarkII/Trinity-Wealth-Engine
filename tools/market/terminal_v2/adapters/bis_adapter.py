@@ -25,7 +25,7 @@ logger = get_logger(__name__)
 
 BIS_CBPOL_URL = (
     "https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/"
-    "M.TH+US+XM+JP+GB+CN+IN+KR+ID+MY+PH+AU?format=csv"
+    "M.TH+US+XM+JP+GB+CN+IN+KR+ID+MY+PH+AU+BR?format=csv"
 )
 
 COUNTRY_METADATA = {
@@ -41,11 +41,12 @@ COUNTRY_METADATA = {
     "MY": {"central_bank": "Bank Negara Malaysia", "currency": "MYR", "fallback_rate_type": "Overnight Policy Rate (OPR)"},
     "PH": {"central_bank": "Bangko Sentral ng Pilipinas", "currency": "PHP", "fallback_rate_type": "Overnight RRP Rate"},
     "AU": {"central_bank": "Reserve Bank of Australia", "currency": "AUD", "fallback_rate_type": "Cash Rate Target"},
+    "BR": {"central_bank": "Banco Central do Brasil", "currency": "BRL", "fallback_rate_type": "SELIC Target Rate"},
 }
 
 
 class BisPolicyRatesHttpAdapter(GlobalPolicyRatesPort):
-    """Fetches and parses central bank policy rates across 12 countries from the BIS."""
+    """Fetches and parses central bank policy rates across 13 countries from the BIS."""
 
     def __init__(
         self,
@@ -112,7 +113,7 @@ class BisPolicyRatesHttpAdapter(GlobalPolicyRatesPort):
         policy_items: List[PolicyRateItem] = []
 
         # Maintain consistent ordering starting with TH
-        country_order = ["TH", "US", "XM", "JP", "GB", "CN", "IN", "KR", "ID", "MY", "PH", "AU"]
+        country_order = ["TH", "US", "XM", "JP", "GB", "CN", "IN", "KR", "ID", "MY", "PH", "AU", "BR"]
 
         for ctry in country_order:
             rows = rows_by_country.get(ctry)
@@ -230,6 +231,7 @@ class BisPolicyRatesHttpAdapter(GlobalPolicyRatesPort):
             "MY": "Malaysia",
             "PH": "Philippines",
             "AU": "Australia",
+            "BR": "Latin America",
         }
 
         us_rate_val: Optional[float] = None

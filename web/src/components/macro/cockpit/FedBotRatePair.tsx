@@ -170,7 +170,7 @@ export const FedBotRatePair: React.FC<FedBotRatePairProps> = ({
         </div>
       )}
 
-      {/* Accordion Toggle for 12 Global Jurisdictions */}
+      {/* Accordion Toggle for all BIS jurisdictions */}
       <div className="mt-4 border-t border-slate-100 pt-3">
         <button
           type="button"
@@ -179,7 +179,7 @@ export const FedBotRatePair: React.FC<FedBotRatePairProps> = ({
         >
           <span className="flex items-center gap-1.5">
             <span>🌐</span>
-            <span>{showAllGlobal ? 'ซ่อน' : 'ดู'} อัตราดอกเบี้ยธนาคารกลาง 12 ประเทศทั่วโลก (BIS Board)</span>
+            <span>{showAllGlobal ? 'ซ่อน' : 'ดู'} อัตราดอกเบี้ยธนาคารกลาง {rates.length} ประเทศทั่วโลก (BIS Board)</span>
           </span>
           <span className="font-mono text-[11px] text-slate-500">{showAllGlobal ? '▲' : '▼'}</span>
         </button>

@@ -266,7 +266,7 @@ FRED_SERIES_SPECS: dict[str, FredSeriesSpec] = {
     # --- Brazil (Latin America Proxy) ---
     "NGDPRSAXDCBRQ": FredSeriesSpec("NGDPRSAXDCBRQ", "Brazil Real GDP (YoY %)", "ผลิตภัณฑ์มวลรวมแบบหักเงินเฟ้อ (Brazil)", "Mil. Chained 1995 BRL", "quarterly", "pc1", "% YoY", "positive", 5, "growth"),
     "BRACPIALLMINMEI": FredSeriesSpec("BRACPIALLMINMEI", "Brazil CPI (YoY %)", "ดัชนีราคาผู้บริโภค (Brazil)", "Index 2015=100", "monthly", "pc1", "% YoY", "inverse", 13, "inflation"),
-    "INTDSRBRM193N": FredSeriesSpec("INTDSRBRM193N", "Brazil Policy Rate", "อัตราดอกเบี้ยนโยบาย Brazil", "%", "monthly", "none", "%", "neutral", 1, "monetary"),
+    "INTDSRBRM193N": FredSeriesSpec("INTDSRBRM193N", "Brazil Discount Rate (IMF, not Selic)", "อัตราดอกเบี้ยรับช่วงซื้อลด Brazil (ไม่ใช่ Selic)", "%", "monthly", "none", "%", "neutral", 1, "monetary"),
 }
 
 _FRED_SERIES: dict[str, tuple[str, str]] = {

@@ -38,7 +38,7 @@ export const PolicyRateComparisonBar: React.FC<PolicyRateComparisonBarProps> = (
   spreadsVsBotRepo = {},
   botRepoRate = 2.5,
   title = 'Global Central Bank Policy Rates',
-  subtitle = 'Bank for International Settlements (BIS) • 12 Global Jurisdictions',
+  subtitle,
   className = '',
 }) => {
   // Normalize items to support both camelCase and snake_case from API
@@ -70,7 +70,9 @@ export const PolicyRateComparisonBar: React.FC<PolicyRateComparisonBarProps> = (
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-100/60 pb-3">
         <div>
           <h3 className="font-semibold text-slate-900 tracking-tight">{title}</h3>
-          <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {subtitle ?? `Bank for International Settlements (BIS) • ${normalizedRates.length} Global Jurisdictions`}
+          </p>
         </div>
 
         <div className="rounded-lg bg-sky-50 px-3 py-1.5 text-right">

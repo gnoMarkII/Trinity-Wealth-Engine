@@ -33,6 +33,7 @@ def test_market_snapshot_preserves_bar_date_and_previous_price(monkeypatch, snap
         monkeypatch.setattr(ingest, '_CHINA_GROUPS', [])
         monkeypatch.setattr(ingest, '_JAPAN_GROUPS', [])
         monkeypatch.setattr(ingest, '_INDIA_GROUPS', [])
+        monkeypatch.setattr(ingest, '_LATAM_GROUPS', [])
         markdown = ingest.ingest_country_macro.invoke({})
         source_key = 'Country_Macro_Snapshot'
 
@@ -129,3 +130,48 @@ def test_fred_jobless_claims_use_persons_unit_and_preserve_numeric_scale(monkeyp
     assert by_sym['CCSA'].metadata['val'] == 1730000.0
     assert _numeric_value(by_sym['CCSA']) == 1730000.0
     assert _has_hard_data_numbers(['Initial Jobless Claims = 181,000 persons']) is True
+
+
+def test_bis_policy_rate_replaces_fred_discount_rate(monkeypatch):
+    """FRED INTDSRBRM193N is Brazil's IMF discount rate (~20%), not the Selic target."""
+    from types import SimpleNamespace
+    from tools.market.terminal_v2 import bootstrap
+
+    class FakeFred:
+        def __init__(self, api_key: str):
+            self.api_key = api_key
+
+        def get_series(self, series_id: str, **kwargs):
+            dates = pd.to_datetime(['2026-09-01', '2026-10-01'])
+            if series_id == 'INTDSRBRM193N':
+                return pd.Series([20.61, 20.47], index=dates)
+            return pd.Series(dtype=float)
+
+    selic = SimpleNamespace(country='BR', rate_value=13.75, previous_rate=14.25,
+                            effective_date='2026-11', is_stale=False)
+    service = SimpleNamespace(get_global_policy_rates=lambda: SimpleNamespace(is_stale=False, rates=[selic]))
+    monkeypatch.setattr(bootstrap, 'get_terminal_data_service', lambda: service)
+    monkeypatch.setenv('FRED_API_KEY', 'test-key')
+    monkeypatch.setenv('ALLOW_MOCK_MACRO_INGEST', 'false')
+    monkeypatch.setattr(ingest, 'Fred', FakeFred)
+    monkeypatch.setattr(ingest, '_FRED_SERIES', {'INTDSRBRM193N': ('Brazil Discount Rate (IMF, not Selic)', 'x')})
+    monkeypatch.setattr(ingest, '_US_GROUPS', [])
+    monkeypatch.setattr(ingest, '_THAI_INDICATORS', {})
+    monkeypatch.setattr(ingest, '_THAI_GROUPS', [])
+    monkeypatch.setattr(ingest, '_EURO_GROUPS', [])
+    monkeypatch.setattr(ingest, '_CHINA_GROUPS', [])
+    monkeypatch.setattr(ingest, '_JAPAN_GROUPS', [])
+    monkeypatch.setattr(ingest, '_INDIA_GROUPS', [])
+    monkeypatch.setattr(ingest, '_LATAM_GROUPS', [('Monetary', ['INTDSRBRM193N'])])
+
+    markdown = ingest.ingest_country_macro.invoke({})
+    assert 'Selic' in markdown
+    assert '13.75' in markdown
+    assert '20.47' not in markdown
+
+
+def test_stale_bis_feed_keeps_fred_row_labelled_as_discount_rate():
+    from tools.macro.ticker_config import FRED_SERIES_SPECS
+    spec = FRED_SERIES_SPECS['INTDSRBRM193N']
+    assert 'policy rate' not in spec.name.lower()
+    assert 'discount' in spec.name.lower()

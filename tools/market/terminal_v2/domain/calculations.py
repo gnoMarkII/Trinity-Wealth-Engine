@@ -11,7 +11,7 @@ Strict Hexagonal Architecture & Domain Rules:
    - Financial Ratios: Free Cash Flow, FCF Margin, Debt-to-OCF with guard for non-positive denominators.
    - Insider Buying: Filters strictly non-derivative P/S open market transactions within 90 days.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, Optional, Sequence, Tuple
 
@@ -278,6 +278,24 @@ def classify_commodity_vol_regime(percentile: Optional[float]) -> Optional[str]:
     if percentile >= 35.0:
         return "normal"
     return "complacent"
+
+
+# Longest normal gap between auctions of one series: bills auction weekly,
+# 2Y-30Y notes/bonds monthly (new issue or reopening). Allow some slack.
+AUCTION_MAX_AGE_DAYS: Dict[str, int] = {"bill": 14, "note": 45, "bond": 45}
+
+
+def auction_age_stale_reason(security_type: str, auction_date: str, today: date) -> Optional[str]:
+    """Return a stale reason when the latest auction is older than its auction cadence allows."""
+    max_age = AUCTION_MAX_AGE_DAYS.get((security_type or "").strip().lower(), 45)
+    try:
+        held = datetime.strptime((auction_date or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return "Missing or invalid auction date"
+    age = (today - held).days
+    if age > max_age:
+        return f"Latest {security_type} auction is {age} days old (> {max_age}-day auction cadence)"
+    return None
 
 
 def calculate_auction_demand_summary(

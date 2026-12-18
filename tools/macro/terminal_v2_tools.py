@@ -775,6 +775,7 @@ def fetch_treasury_auction_demand(security_type: str = "Note", security_term: st
     - ไม่มีการคำนวณ Auction Tail เนื่องจากฐานข้อมูล US Treasury Fiscal Data ไม่มีข้อมูล Yield ของตลาดซื้อขายล่วงหน้า (When-Issued Market)
     - ค่าเฉลี่ยเคลื่อนที่ (Moving Average) คำนวณจากประวัติการประมูลที่เสร็จสิ้น 8 ครั้งก่อนหน้าของตราสารประเภทและอายุเดียวกัน (ต้องมีอย่างน้อย 3 ครั้ง)
     - Bill แสดงเป็น Discount/Investment Rate ส่วน Note/Bond แสดงเป็น High Yield
+    - Note/Bond นับรวมการประมูล reopening ของรุ่นเดียวกันและไม่รวม TIPS; ถ้าการประมูลล่าสุดเก่ากว่ารอบปกติ (Bill 14 วัน, Note/Bond 45 วัน) จะถูกระบุว่า Stale
 
     Args:
         security_type (str): ประเภทพันธบัตร เช่น 'Note', 'Bill', 'Bond'
@@ -796,7 +797,7 @@ def fetch_treasury_auction_demand(security_type: str = "Note", security_term: st
         if not snap.latest_auction_date:
             return f"ℹ️ ไม่พบประวัติการประมูลสำหรับ {snap.security_term} {snap.security_type} ในฐานข้อมูล US Treasury"
 
-        stale_warn = " *(Stale Snapshot)*" if snap.is_stale else ""
+        stale_warn = (f" *(Stale Snapshot: {snap.stale_reason})*" if snap.stale_reason else " *(Stale Snapshot)*") if snap.is_stale else ""
         btc_str = f"{snap.latest_bid_to_cover_ratio:.2f}x" if snap.latest_bid_to_cover_ratio is not None else "N/A"
         prior_mean_str = f"{snap.prior_mean_bid_to_cover:.2f}x" if snap.prior_mean_bid_to_cover is not None else "N/A (< 3 auctions)"
         delta_str = f"{snap.demand_delta:+.2f}x" if snap.demand_delta is not None else "N/A"

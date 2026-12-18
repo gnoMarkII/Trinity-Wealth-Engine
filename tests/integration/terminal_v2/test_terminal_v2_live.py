@@ -307,7 +307,8 @@ def test_live_treasury_auction_history_demand():
         assert len(history) >= 3
         for a in history:
             assert a.security_type == "Note"
-            assert a.security_term == "10-Year"
+            # 10-Year originals plus their monthly reopenings (e.g. "9-Year 10-Month").
+            assert a.security_term == "10-Year" or a.security_term.startswith("9-Year")
             assert a.bid_to_cover_ratio is not None and a.bid_to_cover_ratio > 0.0
             assert a.source == "US Treasury Fiscal Data"
     except (DataUnavailableError, ProviderError) as exc:

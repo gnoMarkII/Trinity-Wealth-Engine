@@ -8283,7 +8283,7 @@
         "tags": [
           "Terminal V2 Market Data"
         ],
-        "summary": "Fetch BIS central bank policy rates across 12 countries with rate spreads",
+        "summary": "Fetch BIS central bank policy rates across 13 countries with rate spreads",
         "operationId": "get_global_policy_rates_api_v2_market_macro_global_policy_rates_get",
         "responses": {
           "200": {

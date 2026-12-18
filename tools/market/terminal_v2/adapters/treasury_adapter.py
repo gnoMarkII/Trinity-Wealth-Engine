@@ -77,6 +77,20 @@ TENOR_MAP = [
 ]
 
 
+def _auction_history_filter(security_type: str, security_term: str) -> str:
+    """Fiscal Data filter for one auction series.
+
+    Notes/Bonds: match the *original* term so monthly reopenings (e.g. a 10-Year
+    reopened as "9-Year 10-Month") count, and exclude TIPS, whose 10-Year auctions
+    share security_type "Note" but are a different market. Bills: match the
+    auctioned term, which already covers reopened 26-/52-week bills sold as 13-week.
+    """
+    base = f"bid_to_cover_ratio:gt:0,security_type:eq:{security_type}"
+    if security_type.strip().lower() == "bill":
+        return f"{base},security_term:eq:{security_term}"
+    return f"{base},original_security_term:eq:{security_term},inflation_index_security:eq:No"
+
+
 class TreasuryAdapter(TreasuryDataPort, AuctionHistoryPort):
     """Adapter reading public US Treasury feeds."""
 
@@ -309,7 +323,7 @@ class TreasuryAdapter(TreasuryDataPort, AuctionHistoryPort):
 
         url = (
             "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query?"
-            f"filter=bid_to_cover_ratio:gt:0,security_type:eq:{security_type},security_term:eq:{security_term}&sort=-auction_date&page[size]={limit}"
+            f"filter={_auction_history_filter(security_type, security_term)}&sort=-auction_date&page[size]={limit}"
         )
         try:
             resp = requests.get(url, headers=BROWSER_HEADERS, timeout=12)

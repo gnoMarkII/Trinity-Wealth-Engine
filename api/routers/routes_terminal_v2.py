@@ -637,7 +637,7 @@ def get_metals_cot(
 @router.get(
     "/macro/global-policy-rates",
     response_model=GlobalPolicyRatesResponse,
-    summary="Fetch BIS central bank policy rates across 12 countries with rate spreads",
+    summary="Fetch BIS central bank policy rates across 13 countries with rate spreads",
 )
 def get_global_policy_rates(
     service: TerminalDataServicePort = Depends(get_terminal_data_service),

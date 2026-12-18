@@ -6044,7 +6044,7 @@
         "tags": [
           "Terminal V2 Market Data"
         ],
-        "summary": "Fetch BIS central bank policy rates across 12 countries with rate spreads",
+        "summary": "Fetch BIS central bank policy rates across 13 countries with rate spreads",
         "parameters": [],
         "has_request_body": false,
         "responses": [

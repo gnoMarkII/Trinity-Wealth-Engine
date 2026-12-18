@@ -1669,7 +1669,9 @@ def _extract_macro_structured_country_data(
 
     # US Treasury Auctions (10Y Note & 13W Bill): prefer live -> fallback registry
     live_a10 = live_us.get("auction_10y_note") if isinstance(live_us.get("auction_10y_note"), dict) else None
-    if live_a10 and live_a10.get("bid_to_cover") is not None:
+    # A stale live auction (source lagging its auction cadence) must not be shown as
+    # current; the registry fallback only returns valid observables.
+    if live_a10 and live_a10.get("bid_to_cover") is not None and not live_a10.get("is_stale"):
         us["auction_10y_btc"] = _parse_dec_value(live_a10.get("bid_to_cover"))
         us["auction_10y_yield"] = _parse_dec_value(live_a10.get("high_yield"))
         us["auction_10y_date"] = str(live_a10.get("latest_auction_date") or "").strip()
@@ -1677,7 +1679,7 @@ def _extract_macro_structured_country_data(
         us["auction_10y_btc"], _ = _find_reg_dec(exact_ids=("obs_treasury_auction_bid_to_cover_10y",))
 
     live_a13 = live_us.get("auction_13w_bill") if isinstance(live_us.get("auction_13w_bill"), dict) else None
-    if live_a13 and live_a13.get("bid_to_cover") is not None:
+    if live_a13 and live_a13.get("bid_to_cover") is not None and not live_a13.get("is_stale"):
         us["auction_13w_btc"] = _parse_dec_value(live_a13.get("bid_to_cover"))
         us["auction_13w_rate"] = _parse_dec_value(live_a13.get("high_investment_rate"))
         us["auction_13w_date"] = str(live_a13.get("latest_auction_date") or "").strip()

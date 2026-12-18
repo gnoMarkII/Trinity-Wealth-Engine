@@ -126,7 +126,7 @@ class MacroDataDrivingPort(Protocol):
         ...
 
     def get_global_policy_rates(self) -> GlobalPolicyRateSnapshot:
-        """Fetch BIS Central Bank Policy Rates across 12 countries with rate spreads."""
+        """Fetch BIS Central Bank Policy Rates across 13 countries with rate spreads."""
         ...
 
 

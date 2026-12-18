@@ -3141,7 +3141,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Fetch BIS central bank policy rates across 12 countries with rate spreads */
+        /** Fetch BIS central bank policy rates across 13 countries with rate spreads */
         get: operations["get_global_policy_rates_api_v2_market_macro_global_policy_rates_get"];
         put?: never;
         post?: never;
