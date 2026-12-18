@@ -23,4 +23,3 @@ _SECTOR_DISPLAY_NAMES: dict[str, str] = {
 
 def sector_name(ticker: str) -> str:
     return _SECTOR_DISPLAY_NAMES.get(ticker, ticker)
-
