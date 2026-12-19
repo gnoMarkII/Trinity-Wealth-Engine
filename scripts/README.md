@@ -25,6 +25,13 @@
 * `refresh_sector_rotation.py` — คำนวณและอัปเดตข้อมูล Sector Rotation ประจำวัน (EOD)
 * `register_sector_rotation_task.ps1` — สคริปต์ PowerShell สำหรับลงทะเบียน Scheduled Task บน Windows เพื่อรัน `refresh_sector_rotation.py` ทุกวันอัตโนมัติ
 
+### 3.5 💹 Equity Valuation Quality
+* `run_valuation_harness.py` — ชุดตรวจ valuation อัตโนมัติ (ไม่เรียก LLM, ไม่เขียน sidecar หรือโน้ตใน vault) รันหุ้น US ตาม `tests/fixtures/valuation_harness/universe.json` แล้วตรวจกฎ C1–C8 ใน `core/equity_analytics/valuation_sanity.py` จัดผลเข้ารากปัญหา
+  * `live [--tickers ...]` — รันจริงและบันทึก input ที่ส่งเข้า DCF ทั้งสองตัว (ห้ามรันระหว่าง pytest ทั้งชุด)
+  * `replay <run หรือโฟลเดอร์ fixture>` — รัน DCF ซ้ำจาก input เดิมแบบ offline ใช้ดูผลของการแก้ `dcf_valuation.py`
+  * `compare <run_a> <run_b>` — เทียบผลสองรอบรายตัว
+  * ผลอยู่ที่ `data/valuation_harness/runs/<เวลา>_<โหมด>/` (`summary.json`, `report.md`) ควบคุมโดย `tests/unit/market/test_valuation_sanity.py`
+
 ### 4. 🛠️ Development & Schema Management
 * `generate_golden_manifests.py` — เครื่องมืออัปเดต API Route Contract และ Database Schema Manifests (ดูรายละเอียดใน `AGENTS.md`)
 * `export_openapi.py` — ส่งออก OpenAPI Specification สำหรับ Frontend Type Generation (`npm --prefix web run check:types`)

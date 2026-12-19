@@ -1,0 +1,16 @@
+{
+  "description": "Valuation harness universe: US names grouped by business type so each root cause shows up in at least one group.",
+  "groups": {
+    "hypergrowth": ["NVDA", "PLTR", "FTNT"],
+    "megacap_tech": ["MSFT", "GOOGL", "AAPL", "ORCL"],
+    "mature_staples": ["PG", "KO"],
+    "acquirer": ["ROP", "CSL", "TDG", "DHR"],
+    "managed_care": ["UNH", "ELV"],
+    "asset_light_financial": ["V", "MA", "PYPL", "SPGI"],
+    "cyclical": ["CAT", "XOM"],
+    "subscription": ["NFLX", "ADBE"],
+    "turnaround": ["INTC"],
+    "pharma": ["LLY"],
+    "lender": ["JPM", "COF"]
+  }
+}

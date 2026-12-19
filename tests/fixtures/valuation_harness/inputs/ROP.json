@@ -1,0 +1,2305 @@
+{
+ "format_version": 1,
+ "ticker": "ROP",
+ "as_of_date": null,
+ "sector": "Technology",
+ "reverse_dcf_kwargs": {
+  "ticker": "ROP",
+  "market": "US",
+  "current_price": 455.39,
+  "shares_outstanding": 99036429.0,
+  "base_revenue": 8434600000.0,
+  "base_ebit_margin_pct": 28.05,
+  "tax_rate": 0.20649759826455244,
+  "reinvestment_rate_pct": 10.0,
+  "beta": 0.36,
+  "total_debt": 9719700480,
+  "minority_interest": 0.0,
+  "cash_and_equivalents": 311000000,
+  "interest_expense": 325000000.0,
+  "macro_registry": "__shared_macro_registry__",
+  "sector": "Technology",
+  "forecast_revenue_growth_pct": 9.28,
+  "expected_dividend_per_share": 3.72147531418,
+  "ebit_margin_fiscal_period": "TTM (GAAP 10-Q)",
+  "ebit_margin_period_type": "ttm",
+  "ebit_margin_source_tier": "filing_authoritative",
+  "consensus_target_price": 471.8207,
+  "consensus_target_high": 550.0,
+  "consensus_target_low": 335.0,
+  "analyst_count": 14,
+  "base_revenue_period_type": "ttm",
+  "roe_pct": 13.229,
+  "book_value_per_share": 193.663,
+  "dividend_yield_pct": 0.8172062000000001,
+  "historical_financials": [
+   {
+    "fiscal_year": "2023A",
+    "revenue": 6177800000.0,
+    "revenue_growth_pct": null,
+    "ebit": 1745200000.0,
+    "ebit_margin_pct": 28.25,
+    "depreciation": 755200000.0,
+    "capex": 108000000.0,
+    "fcf": 1927100000.0,
+    "gross_profit": 4307200000.0,
+    "gross_margin_pct": 69.72,
+    "research_and_development": null,
+    "rd_pct_of_rev": null,
+    "selling_general_admin": 2562000000.0,
+    "sga_pct_of_rev": 41.47,
+    "sales_and_marketing": null,
+    "general_and_administrative": null,
+    "capex_to_depreciation_ratio": 0.14,
+    "reinvestment_lifecycle_phase": "underinvestment_warning"
+   },
+   {
+    "fiscal_year": "2024A",
+    "revenue": 7039200000.0,
+    "revenue_growth_pct": 13.94,
+    "ebit": 1996800000.0,
+    "ebit_margin_pct": 28.37,
+    "depreciation": 812800000.0,
+    "capex": 111000000.0,
+    "fcf": 2282200000.0,
+    "gross_profit": 4878300000.0,
+    "gross_margin_pct": 69.3,
+    "research_and_development": null,
+    "rd_pct_of_rev": null,
+    "selling_general_admin": 2881500000.0,
+    "sga_pct_of_rev": 40.94,
+    "sales_and_marketing": null,
+    "general_and_administrative": null,
+    "capex_to_depreciation_ratio": 0.14,
+    "reinvestment_lifecycle_phase": "underinvestment_warning"
+   },
+   {
+    "fiscal_year": "2025A",
+    "revenue": 7902500000.0,
+    "revenue_growth_pct": 12.26,
+    "ebit": 2235400000.0,
+    "ebit_margin_pct": 28.29,
+    "depreciation": 898200000.0,
+    "capex": 104700000.0,
+    "fcf": 2435600000.0,
+    "gross_profit": 5472000000.0,
+    "gross_margin_pct": 69.24,
+    "research_and_development": null,
+    "rd_pct_of_rev": null,
+    "selling_general_admin": 3236600000.0,
+    "sga_pct_of_rev": 40.96,
+    "sales_and_marketing": null,
+    "general_and_administrative": null,
+    "capex_to_depreciation_ratio": 0.12,
+    "reinvestment_lifecycle_phase": "underinvestment_warning"
+   }
+  ],
+  "base_roic_pct": 23.36,
+  "cost_of_equity_beta_override": 1.46
+ },
+ "generic_dcf_kwargs": {
+  "sector": "Technology",
+  "ticker": "ROP",
+  "market": "US",
+  "current_price": 455.39,
+  "beta": 0.36,
+  "fcf_per_share": 25.381569442492722,
+  "market_cap": 45100200853.04,
+  "total_debt": 9719700480,
+  "minority_interest": 0.0,
+  "interest_expense": 325000000.0,
+  "tax_rate": 0.20649759826455244,
+  "fcf_cagr_3y": 54.2,
+  "macro_registry": "__shared_macro_registry__",
+  "forward_eps": 24.57318,
+  "trailing_eps": 25.84,
+  "cash_and_equivalents": 311000000,
+  "ebit": 2365800000.0,
+  "depreciation": 927000000.0,
+  "consensus_revenue_growth_pct": 6.3,
+  "cost_of_equity_beta_override": 1.46
+ },
+ "macro_registry": {
+  "obs_global_macro_snapshot_dx_y_nyb_20261218": {
+   "observable_id": "obs_global_macro_snapshot_dx_y_nyb_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "US Dollar Index (DXY) (`DX-Y.NYB`)",
+   "value": "106.33",
+   "unit": "pts",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 106.33,
+    "prev": 106.05
+   }
+  },
+  "obs_global_macro_snapshot_eurusd_x_20261218": {
+   "observable_id": "obs_global_macro_snapshot_eurusd_x_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "EUR/USD (`EURUSD=X`)",
+   "value": "1.0683",
+   "unit": "USD per EUR",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 1.0683,
+    "prev": 1.0672
+   }
+  },
+  "obs_global_macro_snapshot_usdjpy_x_20261218": {
+   "observable_id": "obs_global_macro_snapshot_usdjpy_x_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "USD/JPY (`USDJPY=X`)",
+   "value": "161.69",
+   "unit": "JPY per USD",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 161.69,
+    "prev": 162.14
+   }
+  },
+  "obs_global_macro_snapshot_usdcny_x_20261218": {
+   "observable_id": "obs_global_macro_snapshot_usdcny_x_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "USD/CNY (`USDCNY=X`)",
+   "value": "6.6951",
+   "unit": "CNY per USD",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 6.6951,
+    "prev": 6.711
+   }
+  },
+  "obs_global_macro_snapshot_irx_20261218": {
+   "observable_id": "obs_global_macro_snapshot_irx_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "Global",
+   "indicator": "13-Week T-Bill Yield (`^IRX`)",
+   "value": "4.2900%",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 4.29,
+    "prev": 4.28
+   }
+  },
+  "obs_global_macro_snapshot_fvx_20261218": {
+   "observable_id": "obs_global_macro_snapshot_fvx_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "Global",
+   "indicator": "5-Year Treasury Yield (`^FVX`)",
+   "value": "4.8250%",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 4.825,
+    "prev": 4.805
+   }
+  },
+  "obs_global_macro_snapshot_tnx_20261218": {
+   "observable_id": "obs_global_macro_snapshot_tnx_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "Global",
+   "indicator": "10-Year Treasury Yield (`^TNX`)",
+   "value": "4.9870%",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 4.987,
+    "prev": 4.971
+   }
+  },
+  "obs_global_macro_snapshot_tyx_20261218": {
+   "observable_id": "obs_global_macro_snapshot_tyx_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "Global",
+   "indicator": "30-Year Treasury Yield (`^TYX`)",
+   "value": "5.3780%",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 5.378,
+    "prev": 5.364
+   }
+  },
+  "obs_global_macro_snapshot_gspc_20261218": {
+   "observable_id": "obs_global_macro_snapshot_gspc_20261218",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "S&P 500 (`^GSPC`)",
+   "value": "7,290.26",
+   "unit": "pts",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 7290.26,
+    "prev": 7196.6
+   }
+  },
+  "obs_global_macro_snapshot_ndx_20261218": {
+   "observable_id": "obs_global_macro_snapshot_ndx_20261218",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "Nasdaq 100 (`^NDX`)",
+   "value": "27,673.42",
+   "unit": "pts",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 27673.42,
+    "prev": 27406.29
+   }
+  },
+  "obs_global_macro_snapshot_rut_20261218": {
+   "observable_id": "obs_global_macro_snapshot_rut_20261218",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "Russell 2000 (`^RUT`)",
+   "value": "2,690.66",
+   "unit": "pts",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 2690.66,
+    "prev": 2667.86
+   }
+  },
+  "obs_global_macro_snapshot_hg_f_20261218": {
+   "observable_id": "obs_global_macro_snapshot_hg_f_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "Copper Futures (USD/lb) (`HG=F`)",
+   "value": "5.4475",
+   "unit": "USD/lb",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 5.4475,
+    "prev": 5.4115
+   }
+  },
+  "obs_global_macro_snapshot_cl_f_20261218": {
+   "observable_id": "obs_global_macro_snapshot_cl_f_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "WTI Crude Oil (USD/bbl) (`CL=F`)",
+   "value": "81.20",
+   "unit": "USD/bbl",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 81.2,
+    "prev": 81.51
+   }
+  },
+  "obs_global_macro_snapshot_gc_f_20261218": {
+   "observable_id": "obs_global_macro_snapshot_gc_f_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "Gold Futures (USD/oz) (`GC=F`)",
+   "value": "3,657.80",
+   "unit": "USD/oz",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 💰 Inflation",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 3657.8,
+    "prev": 3734.6
+   }
+  },
+  "obs_global_macro_snapshot_ng_f_20261218": {
+   "observable_id": "obs_global_macro_snapshot_ng_f_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "Natural Gas (USD/MMBtu) (`NG=F`)",
+   "value": "3.599",
+   "unit": "USD/MMBtu",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / 💰 Inflation",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 3.599,
+    "prev": 3.607
+   }
+  },
+  "obs_global_macro_snapshot_vix_20261218": {
+   "observable_id": "obs_global_macro_snapshot_vix_20261218",
+   "asset_bucket": "risk",
+   "region": "Global",
+   "indicator": "VIX Fear Index (`^VIX`)",
+   "value": "18.51",
+   "unit": "pts",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / ⚠️ Geopolitics & Risk Sentiment",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 18.51,
+    "prev": 20.38
+   }
+  },
+  "obs_global_macro_snapshot_hyg_20261218": {
+   "observable_id": "obs_global_macro_snapshot_hyg_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "Global",
+   "indicator": "High Yield Bond ETF (HYG) (`HYG`)",
+   "value": "76.07",
+   "unit": "USD",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / ⚠️ Geopolitics & Risk Sentiment",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 76.07,
+    "prev": 76.26
+   }
+  },
+  "obs_global_macro_snapshot_lqd_20261218": {
+   "observable_id": "obs_global_macro_snapshot_lqd_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "Global",
+   "indicator": "Investment Grade Bond ETF (LQD) (`LQD`)",
+   "value": "103.25",
+   "unit": "USD",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / ⚠️ Geopolitics & Risk Sentiment",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 103.25,
+    "prev": 103.45
+   }
+  },
+  "obs_global_macro_snapshot_btc_usd_20261218": {
+   "observable_id": "obs_global_macro_snapshot_btc_usd_20261218",
+   "asset_bucket": "fx",
+   "region": "Global",
+   "indicator": "Bitcoin (`BTC-USD`)",
+   "value": "45,093",
+   "unit": "USD",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌍 Global Macro Snapshot (2026-12-18) / ⚠️ Geopolitics & Risk Sentiment",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 45093.0,
+    "prev": 44773.0
+   }
+  },
+  "obs_country_macro_snapshot_fedfunds_20261218": {
+   "observable_id": "obs_country_macro_snapshot_fedfunds_20261218",
+   "asset_bucket": "cash",
+   "region": "United States",
+   "indicator": "Fed Funds Rate (`FEDFUNDS`)",
+   "value": "3.88 %",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 3.88,
+    "prev": 3.88,
+    "ma": 3.69
+   }
+  },
+  "obs_country_macro_snapshot_dgs2_20261218": {
+   "observable_id": "obs_country_macro_snapshot_dgs2_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "2-Year Treasury Yield (`DGS2`)",
+   "value": "4.71 %",
+   "unit": "%",
+   "observed_at": "2026-12-16",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 4.71,
+    "prev": 4.67,
+    "ma": 4.78
+   }
+  },
+  "obs_country_macro_snapshot_t10y2y_20261218": {
+   "observable_id": "obs_country_macro_snapshot_t10y2y_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "10Y-2Y Yield Spread (`T10Y2Y`)",
+   "value": "0.18 % pts",
+   "unit": "percentage points",
+   "observed_at": "2026-12-17",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 0.18,
+    "prev": 0.19,
+    "ma": 0.18
+   }
+  },
+  "obs_country_macro_snapshot_dfii10_20261218": {
+   "observable_id": "obs_country_macro_snapshot_dfii10_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "10-Year Real Yield (TIPS) (`DFII10`)",
+   "value": "2.81 %",
+   "unit": "%",
+   "observed_at": "2026-12-16",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 2.81,
+    "prev": 2.77,
+    "ma": 2.85
+   }
+  },
+  "obs_country_macro_snapshot_dtwexbgs_20261218": {
+   "observable_id": "obs_country_macro_snapshot_dtwexbgs_20261218",
+   "asset_bucket": "fx",
+   "region": "United States",
+   "indicator": "US Dollar Index (Nominal Broad) (`DTWEXBGS`)",
+   "value": "125.16 Index",
+   "unit": "",
+   "observed_at": "2026-12-11",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 125.16,
+    "prev": 125.2,
+    "ma": 124.55
+   }
+  },
+  "obs_country_macro_snapshot_m2sl_20261218": {
+   "observable_id": "obs_country_macro_snapshot_m2sl_20261218",
+   "asset_bucket": "fx",
+   "region": "United States",
+   "indicator": "M2 Money Supply (B USD) (`M2SL`)",
+   "value": "23532.80 B USD",
+   "unit": "USD",
+   "observed_at": "2026-10-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 23532.8,
+    "prev": 23414.3,
+    "ma": 22863.87
+   }
+  },
+  "obs_country_macro_snapshot_baa10y_20261218": {
+   "observable_id": "obs_country_macro_snapshot_baa10y_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "BAA Corporate Bond Spread (`BAA10Y`)",
+   "value": "1.65 % pts",
+   "unit": "%",
+   "observed_at": "2026-12-16",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 1.65,
+    "prev": 1.65,
+    "ma": 1.58
+   }
+  },
+  "obs_country_macro_snapshot_bamlh0a0hym2_20261218": {
+   "observable_id": "obs_country_macro_snapshot_bamlh0a0hym2_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "High Yield Bond Spread (`BAMLH0A0HYM2`)",
+   "value": "3.89 % pts",
+   "unit": "%",
+   "observed_at": "2026-12-16",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "observable_type": "valuation",
+   "metadata": {
+    "val": 3.89,
+    "prev": 3.91,
+    "ma": 3.68,
+    "hy_spread_pct": 3.89,
+    "danger_threshold": 5.0,
+    "widening_3m_bps_threshold": 100.0
+   }
+  },
+  "obs_country_macro_snapshot_nfci_20261218": {
+   "observable_id": "obs_country_macro_snapshot_nfci_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Chicago Fed National Financial Conditions Index (`NFCI`)",
+   "value": "-0.43 Index",
+   "unit": "",
+   "observed_at": "2026-12-11",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": -0.43,
+    "prev": -0.43,
+    "ma": -0.45
+   }
+  },
+  "obs_country_macro_snapshot_icsa_20261218": {
+   "observable_id": "obs_country_macro_snapshot_icsa_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Initial Jobless Claims (persons/week) (`ICSA`)",
+   "value": "181,000 persons",
+   "unit": "persons",
+   "observed_at": "2026-12-12",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 📈 Economic Growth",
+   "metadata": {
+    "val": 181000.0,
+    "prev": 195000.0,
+    "ma": 194167.0
+   }
+  },
+  "obs_country_macro_snapshot_ccsa_20261218": {
+   "observable_id": "obs_country_macro_snapshot_ccsa_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Continued Jobless Claims (persons/week) (`CCSA`)",
+   "value": "1,683,000 persons",
+   "unit": "persons",
+   "observed_at": "2026-12-05",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 📈 Economic Growth",
+   "metadata": {
+    "val": 1683000.0,
+    "prev": 1653000.0,
+    "ma": 1705750.0
+   }
+  },
+  "obs_country_macro_snapshot_gdpc1_20261218": {
+   "observable_id": "obs_country_macro_snapshot_gdpc1_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Real GDP (YoY %) (`GDPC1`)",
+   "value": "2.29 % YoY",
+   "unit": "%",
+   "observed_at": "2026-07-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 📈 Economic Growth",
+   "metadata": {
+    "val": 2.29,
+    "prev": 2.19,
+    "ma": 2.29,
+    "freshness_basis": "quarter_end"
+   }
+  },
+  "obs_country_macro_snapshot_indpro_20261218": {
+   "observable_id": "obs_country_macro_snapshot_indpro_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Industrial Production (YoY %) (`INDPRO`)",
+   "value": "1.84 % YoY",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 📈 Economic Growth",
+   "metadata": {
+    "val": 1.84,
+    "prev": 1.83,
+    "ma": 0.97
+   }
+  },
+  "obs_country_macro_snapshot_rsafs_20261218": {
+   "observable_id": "obs_country_macro_snapshot_rsafs_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Retail Sales (YoY %) (`RSAFS`)",
+   "value": "6.25 % YoY",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 📈 Economic Growth",
+   "metadata": {
+    "val": 6.25,
+    "prev": 6.89,
+    "ma": 4.84
+   }
+  },
+  "obs_country_macro_snapshot_houst_20261218": {
+   "observable_id": "obs_country_macro_snapshot_houst_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Housing Starts (K units/yr) (`HOUST`)",
+   "value": "1191.00 K units",
+   "unit": "",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 📈 Economic Growth",
+   "metadata": {
+    "val": 1191.0,
+    "prev": 1282.0,
+    "ma": 1332.08
+   }
+  },
+  "obs_country_macro_snapshot_unrate_20261218": {
+   "observable_id": "obs_country_macro_snapshot_unrate_20261218",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "Unemployment Rate (`UNRATE`)",
+   "value": "4.00 %",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 📈 Economic Growth",
+   "metadata": {
+    "val": 4.0,
+    "prev": 4.1,
+    "ma": 4.23
+   }
+  },
+  "obs_country_macro_snapshot_cpiaucsl_20261218": {
+   "observable_id": "obs_country_macro_snapshot_cpiaucsl_20261218",
+   "asset_bucket": "cash",
+   "region": "United States",
+   "indicator": "CPI (YoY %) (`CPIAUCSL`)",
+   "value": "3.73 % YoY",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 💰 Inflation",
+   "metadata": {
+    "val": 3.73,
+    "prev": 3.72,
+    "ma": 3.25
+   }
+  },
+  "obs_country_macro_snapshot_pcepi_20261218": {
+   "observable_id": "obs_country_macro_snapshot_pcepi_20261218",
+   "asset_bucket": "cash",
+   "region": "United States",
+   "indicator": "PCE Inflation (YoY %) (`PCEPI`)",
+   "value": "3.84 % YoY",
+   "unit": "%",
+   "observed_at": "2026-10-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 💰 Inflation",
+   "metadata": {
+    "val": 3.84,
+    "prev": 3.67,
+    "ma": 3.3
+   }
+  },
+  "obs_country_macro_snapshot_pcepilfe_20261218": {
+   "observable_id": "obs_country_macro_snapshot_pcepilfe_20261218",
+   "asset_bucket": "cash",
+   "region": "United States",
+   "indicator": "Core PCE Inflation (YoY %) (`PCEPILFE`)",
+   "value": "3.26 % YoY",
+   "unit": "%",
+   "observed_at": "2026-10-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 💰 Inflation",
+   "metadata": {
+    "val": 3.26,
+    "prev": 3.14,
+    "ma": 3.03
+   }
+  },
+  "obs_country_macro_snapshot_ppiaco_20261218": {
+   "observable_id": "obs_country_macro_snapshot_ppiaco_20261218",
+   "asset_bucket": "cash",
+   "region": "United States",
+   "indicator": "PPI (YoY %) (`PPIACO`)",
+   "value": "11.06 % YoY",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 💰 Inflation",
+   "metadata": {
+    "val": 11.06,
+    "prev": 13.34,
+    "ma": 8.57
+   }
+  },
+  "obs_country_macro_snapshot_t5yie_20261218": {
+   "observable_id": "obs_country_macro_snapshot_t5yie_20261218",
+   "asset_bucket": "cash",
+   "region": "United States",
+   "indicator": "5Y Breakeven Inflation Rate (`T5YIE`)",
+   "value": "2.11 %",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 💰 Inflation",
+   "metadata": {
+    "val": 2.11,
+    "prev": 2.07,
+    "ma": 2.11
+   }
+  },
+  "obs_country_macro_snapshot_t10yie_20261218": {
+   "observable_id": "obs_country_macro_snapshot_t10yie_20261218",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "10Y Breakeven Inflation Rate (`T10YIE`)",
+   "value": "2.13 %",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 💰 Inflation",
+   "metadata": {
+    "val": 2.13,
+    "prev": 2.09,
+    "ma": 2.11
+   }
+  },
+  "obs_country_macro_snapshot_umcsent_20261218": {
+   "observable_id": "obs_country_macro_snapshot_umcsent_20261218",
+   "asset_bucket": "risk",
+   "region": "United States",
+   "indicator": "Consumer Sentiment (Index) (`UMCSENT`)",
+   "value": "48.00 Index",
+   "unit": "",
+   "observed_at": "2026-10-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇺🇸 United States / 🛡️ Geopolitics & Risk Sentiment",
+   "metadata": {
+    "val": 48.0,
+    "prev": 48.1,
+    "ma": 51.44
+   }
+  },
+  "obs_country_macro_snapshot_thb_x_20261218": {
+   "observable_id": "obs_country_macro_snapshot_thb_x_20261218",
+   "asset_bucket": "fx",
+   "region": "Thailand",
+   "indicator": "USD/THB (`THB=X`)",
+   "value": "34.22",
+   "unit": "THB per USD",
+   "observed_at": "2026-12-18",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇹🇭 Thailand / 🏦 Monetary Policy & Liquidity",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 34.22,
+    "prev": 33.97,
+    "ma": 34.22
+   }
+  },
+  "obs_country_macro_snapshot_set_bk_20261218": {
+   "observable_id": "obs_country_macro_snapshot_set_bk_20261218",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Index (`^SET.BK`)",
+   "value": "1441.21",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇹🇭 Thailand / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 1441.21,
+    "prev": 1441.21,
+    "ma": 1441.21
+   }
+  },
+  "obs_country_macro_snapshot_ecbdfr_20261218": {
+   "observable_id": "obs_country_macro_snapshot_ecbdfr_20261218",
+   "asset_bucket": "fx",
+   "region": "Euro Area",
+   "indicator": "Euro Area Policy Rate (`ECBDFR`)",
+   "value": "2.50 %",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇪🇺 Euro Area / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 2.5,
+    "prev": 2.5,
+    "ma": 2.5
+   }
+  },
+  "obs_country_macro_snapshot_clvmnacscab1gqea19_20261218": {
+   "observable_id": "obs_country_macro_snapshot_clvmnacscab1gqea19_20261218",
+   "asset_bucket": "fx",
+   "region": "Euro Area",
+   "indicator": "Euro Area Real GDP (YoY %) (`CLVMNACSCAB1GQEA19`)",
+   "value": "1.27 % YoY",
+   "unit": "%",
+   "observed_at": "2026-07-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇪🇺 Euro Area / 📈 Economic Growth",
+   "metadata": {
+    "val": 1.27,
+    "prev": 1.19,
+    "ma": 1.02,
+    "freshness_basis": "quarter_end"
+   }
+  },
+  "obs_country_macro_snapshot_cp0000ez19m086nest_20261218": {
+   "observable_id": "obs_country_macro_snapshot_cp0000ez19m086nest_20261218",
+   "asset_bucket": "fx",
+   "region": "Euro Area",
+   "indicator": "Euro Area CPI (YoY %) (`CP0000EZ19M086NEST`)",
+   "value": "3.63 % YoY",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇪🇺 Euro Area / 💰 Inflation",
+   "metadata": {
+    "val": 3.63,
+    "prev": 4.01,
+    "ma": 2.87
+   }
+  },
+  "obs_country_macro_snapshot_intdsrcnm193n_20261218": {
+   "observable_id": "obs_country_macro_snapshot_intdsrcnm193n_20261218",
+   "asset_bucket": "cash",
+   "region": "China",
+   "indicator": "China Policy Rate (PBOC 1Y LPR) (`INTDSRCNM193N`)",
+   "value": "3.00 %",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇨🇳 China / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 3.0,
+    "prev": 3.1,
+    "ma": 3.0
+   }
+  },
+  "obs_country_macro_snapshot_intdsrjpm193n_20261218": {
+   "observable_id": "obs_country_macro_snapshot_intdsrjpm193n_20261218",
+   "asset_bucket": "cash",
+   "region": "Japan",
+   "indicator": "Japan Policy Rate (BOJ) (`INTDSRJPM193N`)",
+   "value": "1.25 %",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇯🇵 Japan / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 1.25,
+    "prev": 1.0,
+    "ma": 1.25
+   }
+  },
+  "obs_country_macro_snapshot_jpnrgdpexp_20261218": {
+   "observable_id": "obs_country_macro_snapshot_jpnrgdpexp_20261218",
+   "asset_bucket": "equities",
+   "region": "Japan",
+   "indicator": "Japan Real GDP (YoY %) (`JPNRGDPEXP`)",
+   "value": "1.16 % YoY",
+   "unit": "%",
+   "observed_at": "2026-07-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇯🇵 Japan / 📈 Economic Growth",
+   "metadata": {
+    "val": 1.16,
+    "prev": 0.8,
+    "ma": 0.78,
+    "freshness_basis": "quarter_end"
+   }
+  },
+  "obs_country_macro_snapshot_ngdprnsaxdcinq_20261218": {
+   "observable_id": "obs_country_macro_snapshot_ngdprnsaxdcinq_20261218",
+   "asset_bucket": "equities",
+   "region": "India",
+   "indicator": "India Real GDP (YoY %) (`NGDPRNSAXDCINQ`)",
+   "value": "7.92 % YoY",
+   "unit": "%",
+   "observed_at": "2026-07-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🇮🇳 India / 📈 Economic Growth",
+   "metadata": {
+    "val": 7.92,
+    "prev": 7.82,
+    "ma": 7.99,
+    "freshness_basis": "quarter_end"
+   }
+  },
+  "obs_country_macro_snapshot_intdsrbrm193n_20261218": {
+   "observable_id": "obs_country_macro_snapshot_intdsrbrm193n_20261218",
+   "asset_bucket": "cash",
+   "region": "Latin America",
+   "indicator": "Brazil Policy Rate (BCB Selic Target) (`INTDSRBRM193N`)",
+   "value": "13.75 %",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌎 Latin America / 🏦 Monetary Policy & Liquidity",
+   "metadata": {
+    "val": 13.75,
+    "prev": 14.0,
+    "ma": 13.75
+   }
+  },
+  "obs_country_macro_snapshot_ngdprsaxdcbrq_20261218": {
+   "observable_id": "obs_country_macro_snapshot_ngdprsaxdcbrq_20261218",
+   "asset_bucket": "equities",
+   "region": "Latin America",
+   "indicator": "Brazil Real GDP (YoY %) (`NGDPRSAXDCBRQ`)",
+   "value": "1.10 % YoY",
+   "unit": "%",
+   "observed_at": "2026-07-01",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🌎 Latin America / 📈 Economic Growth",
+   "metadata": {
+    "val": 1.1,
+    "prev": 2.31,
+    "ma": 2.02,
+    "freshness_basis": "quarter_end"
+   }
+  },
+  "obs_regional_macro_snapshot_vgk_20261218": {
+   "observable_id": "obs_regional_macro_snapshot_vgk_20261218",
+   "asset_bucket": "fx",
+   "region": "Euro Area",
+   "indicator": "Europe (Vanguard FTSE Europe) (`VGK`)",
+   "value": "82.79",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Regional_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🗺️ Regional Macro Snapshot (2026-12-18) / 🇪🇺 Europe / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 82.79,
+    "prev": 83.36
+   }
+  },
+  "obs_regional_macro_snapshot_mchi_20261218": {
+   "observable_id": "obs_regional_macro_snapshot_mchi_20261218",
+   "asset_bucket": "equities",
+   "region": "China",
+   "indicator": "China (iShares MSCI China) (`MCHI`)",
+   "value": "46.50",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Regional_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🗺️ Regional Macro Snapshot (2026-12-18) / 🇨🇳 China / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 46.5,
+    "prev": 46.26
+   }
+  },
+  "obs_regional_macro_snapshot_ewj_20261218": {
+   "observable_id": "obs_regional_macro_snapshot_ewj_20261218",
+   "asset_bucket": "equities",
+   "region": "Japan",
+   "indicator": "Japan (iShares MSCI Japan) (`EWJ`)",
+   "value": "88.61",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Regional_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🗺️ Regional Macro Snapshot (2026-12-18) / 🇯🇵 Japan / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 88.61,
+    "prev": 88.37
+   }
+  },
+  "obs_regional_macro_snapshot_inda_20261218": {
+   "observable_id": "obs_regional_macro_snapshot_inda_20261218",
+   "asset_bucket": "equities",
+   "region": "India",
+   "indicator": "India (iShares MSCI India) (`INDA`)",
+   "value": "53.01",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Regional_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🗺️ Regional Macro Snapshot (2026-12-18) / 🇮🇳 India / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 53.01,
+    "prev": 53.01
+   }
+  },
+  "obs_regional_macro_snapshot_ilf_20261218": {
+   "observable_id": "obs_regional_macro_snapshot_ilf_20261218",
+   "asset_bucket": "equities",
+   "region": "Latin America",
+   "indicator": "Latin America (iShares S&P Lat Am 40) (`ILF`)",
+   "value": "29.14",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Regional_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🗺️ Regional Macro Snapshot (2026-12-18) / 🌎 Latin America / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 29.14,
+    "prev": 29.03
+   }
+  },
+  "obs_regional_macro_snapshot_epp_20261218": {
+   "observable_id": "obs_regional_macro_snapshot_epp_20261218",
+   "asset_bucket": "equities",
+   "region": "Japan",
+   "indicator": "Asia Pacific ex-Japan (iShares MSCI) (`EPP`)",
+   "value": "49.97",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Regional_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🗺️ Regional Macro Snapshot (2026-12-18) / 🌏 Asia Pacific ex-Japan / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 49.97,
+    "prev": 49.71
+   }
+  },
+  "obs_regional_macro_snapshot_eem_20261218": {
+   "observable_id": "obs_regional_macro_snapshot_eem_20261218",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "Emerging Markets (iShares MSCI EM) (`EEM`)",
+   "value": "57.03",
+   "unit": "",
+   "observed_at": "2026-12-18",
+   "source_file": "Regional_Macro_Snapshot_2026-12-18.md",
+   "source_section": "🗺️ Regional Macro Snapshot (2026-12-18) / 🌐 Emerging Markets / 📈 Economic Growth",
+   "provider": "Yahoo",
+   "metadata": {
+    "val": 57.03,
+    "prev": 57.53
+   }
+  },
+  "obs_spread_us_10y_2y": {
+   "observable_id": "obs_spread_us_10y_2y",
+   "asset_bucket": "risk",
+   "region": "United States",
+   "indicator": "US 10Y-2Y Yield Spread",
+   "value": "0.18",
+   "unit": "% pts",
+   "observed_at": "2026-12-17",
+   "source_file": "Country_Macro_Snapshot_2026-12-18.md",
+   "source_section": "Derived relative observable",
+   "provider": "Derived",
+   "input_observable_ids": [
+    "obs_country_macro_snapshot_t10y2y_20261218"
+   ]
+  },
+  "obs_ratio_hyg_lqd": {
+   "observable_id": "obs_ratio_hyg_lqd",
+   "asset_bucket": "risk",
+   "region": "Global",
+   "indicator": "HYG/LQD Relative Price Ratio",
+   "value": "0.74",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "Global_Macro_Snapshot_2026-12-18.md",
+   "source_section": "Derived relative observable",
+   "provider": "Derived",
+   "input_observable_ids": [
+    "obs_global_macro_snapshot_hyg_20261218",
+    "obs_global_macro_snapshot_lqd_20261218"
+   ]
+  },
+  "obs_ey_gspc": {
+   "observable_id": "obs_ey_gspc",
+   "asset_bucket": "equities",
+   "region": "US",
+   "indicator": "S&P 500 Forward Earnings Yield",
+   "value": "5.93",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "valuation.py",
+   "provider": "Yahoo Finance (S&P 500 Top Holdings Consensus Proxy (10 stocks))",
+   "confidence": "low",
+   "observable_type": "valuation",
+   "calculation_method": "1 / ForwardPE",
+   "metadata": {
+    "forward_pe": 16.85,
+    "earnings_yield_decimal": 0.059331,
+    "earnings_yield_pct": 5.93,
+    "symbol_used": "S&P 500 Top Holdings Consensus Proxy (10 stocks)",
+    "is_proxy": true,
+    "proxy_note": "Equal-weight harmonic-mean forward P/E of top S&P 500 holdings, not the index itself"
+   }
+  },
+  "obs_erp_gspc": {
+   "observable_id": "obs_erp_gspc",
+   "asset_bucket": "equities",
+   "region": "US",
+   "indicator": "S&P 500 Equity Risk Premium (ERP)",
+   "value": "0.95",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "valuation.py",
+   "provider": "Yahoo Finance (S&P 500 Top Holdings Consensus Proxy (10 stocks)) & Snapshot Observables (DGS10)",
+   "confidence": "low",
+   "observable_type": "valuation",
+   "calculation_method": "(1 / ForwardPE) - 10Y Treasury Yield",
+   "input_observable_ids": [
+    "obs_ey_gspc",
+    "obs_global_macro_snapshot_tnx_20261218"
+   ],
+   "metadata": {
+    "forward_pe": 16.85,
+    "dgs10": 4.99,
+    "erp_decimal": 0.009461,
+    "erp_pct": 0.95,
+    "threshold_decimal": 0.015,
+    "is_rich": true,
+    "symbol_used": "S&P 500 Top Holdings Consensus Proxy (10 stocks)",
+    "is_proxy": true,
+    "dgs10_source": "Snapshot Observables"
+   }
+  },
+  "obs_pair_qqq_spy": {
+   "observable_id": "obs_pair_qqq_spy",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "US Tech vs US Market Ratio (QQQ/SPY)",
+   "value": "0.9283",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "derived_ratios.py",
+   "provider": "Derived (Yahoo Finance)",
+   "metadata": {
+    "long_ticker": "QQQ",
+    "short_ticker": "SPY",
+    "long_price": 673.65,
+    "short_price": 725.7,
+    "ratio": 0.9283,
+    "mean_ratio_1y": 0.927,
+    "std_ratio_1y": 0.0297,
+    "z_score_1y": 0.04,
+    "pair_type": "equity_relative_value",
+    "is_valid": true
+   }
+  },
+  "obs_pair_spy_vgk": {
+   "observable_id": "obs_pair_spy_vgk",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "US vs Europe Equities Ratio (SPY/VGK)",
+   "value": "8.7656",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "derived_ratios.py",
+   "provider": "Derived (Yahoo Finance)",
+   "metadata": {
+    "long_ticker": "SPY",
+    "short_ticker": "VGK",
+    "long_price": 725.7,
+    "short_price": 82.79,
+    "ratio": 8.7656,
+    "mean_ratio_1y": 8.3538,
+    "std_ratio_1y": 0.2881,
+    "z_score_1y": 1.44,
+    "pair_type": "equity_relative_value",
+    "is_valid": true
+   }
+  },
+  "obs_pair_gld_spy": {
+   "observable_id": "obs_pair_gld_spy",
+   "asset_bucket": "commodities",
+   "region": "Global",
+   "indicator": "Gold vs US Equities Ratio (GLD/SPY)",
+   "value": "0.4595",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "derived_ratios.py",
+   "provider": "Derived (Yahoo Finance)",
+   "metadata": {
+    "long_ticker": "GLD",
+    "short_ticker": "SPY",
+    "long_price": 333.495,
+    "short_price": 725.7,
+    "ratio": 0.4595,
+    "mean_ratio_1y": 0.5613,
+    "std_ratio_1y": 0.0749,
+    "z_score_1y": -1.36,
+    "pair_type": "cross_asset",
+    "is_valid": true
+   }
+  },
+  "obs_corr_spy_tlt_60d": {
+   "observable_id": "obs_corr_spy_tlt_60d",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "60-Day Rolling Correlation (SPY vs TLT)",
+   "value": "-0.31",
+   "unit": "correlation",
+   "observed_at": "2026-12-18",
+   "source_file": "risk_analytics.py",
+   "provider": "Derived (Yahoo Finance)",
+   "metadata": {
+    "asset_1": "SPY",
+    "asset_2": "TLT",
+    "window_days": 60,
+    "overlapping_days": 60,
+    "correlation_value": -0.314,
+    "breakdown_threshold": 0.3,
+    "is_breakdown": false,
+    "is_valid": true
+   }
+  },
+  "obs_corr_spy_gld_60d": {
+   "observable_id": "obs_corr_spy_gld_60d",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "60-Day Rolling Correlation (SPY vs GLD)",
+   "value": "0.50",
+   "unit": "correlation",
+   "observed_at": "2026-12-18",
+   "source_file": "risk_analytics.py",
+   "provider": "Derived (Yahoo Finance)",
+   "metadata": {
+    "asset_1": "SPY",
+    "asset_2": "GLD",
+    "window_days": 60,
+    "overlapping_days": 60,
+    "correlation_value": 0.4973,
+    "breakdown_threshold": 0.5,
+    "is_breakdown": false,
+    "is_valid": true
+   }
+  },
+  "obs_corr_spy_uup_60d": {
+   "observable_id": "obs_corr_spy_uup_60d",
+   "asset_bucket": "equities",
+   "region": "Global",
+   "indicator": "60-Day Rolling Correlation (SPY vs UUP)",
+   "value": "-0.04",
+   "unit": "correlation",
+   "observed_at": "2026-12-18",
+   "source_file": "risk_analytics.py",
+   "provider": "Derived (Yahoo Finance)",
+   "metadata": {
+    "asset_1": "SPY",
+    "asset_2": "UUP",
+    "window_days": 60,
+    "overlapping_days": 60,
+    "correlation_value": -0.0411,
+    "breakdown_threshold": 0.4,
+    "is_breakdown": false,
+    "is_valid": true
+   }
+  },
+  "obs_set_flow_institution": {
+   "observable_id": "obs_set_flow_institution",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Local Institution Net Flow",
+   "value": "-9.73",
+   "unit": "THB Mil",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)",
+   "metadata": {
+    "net_thb": -9732113.930000305,
+    "buy_thb": 3242290338.64,
+    "sell_thb": 3252022452.57,
+    "investor_name_en": "Institution"
+   }
+  },
+  "obs_set_flow_prop": {
+   "observable_id": "obs_set_flow_prop",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Proprietary Trading Net Flow",
+   "value": "-254.68",
+   "unit": "THB Mil",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)",
+   "metadata": {
+    "net_thb": -254677760.2199993,
+    "buy_thb": 8365523062.26,
+    "sell_thb": 8620200822.48,
+    "investor_name_en": "Proprietary"
+   }
+  },
+  "obs_set_flow_foreign": {
+   "observable_id": "obs_set_flow_foreign",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Foreign Investor Net Flow",
+   "value": "-10.24",
+   "unit": "THB Mil",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)",
+   "metadata": {
+    "net_thb": -10238442.840000153,
+    "buy_thb": 22176897992.04,
+    "sell_thb": 22187136434.88,
+    "investor_name_en": "Foreign"
+   }
+  },
+  "obs_set_flow_retail": {
+   "observable_id": "obs_set_flow_retail",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Retail Investor Net Flow",
+   "value": "274.65",
+   "unit": "THB Mil",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)",
+   "metadata": {
+    "net_thb": 274648316.9899998,
+    "buy_thb": 11253546421.43,
+    "sell_thb": 10978898104.44,
+    "investor_name_en": "Individual"
+   }
+  },
+  "obs_set_advance_decline_ratio": {
+   "observable_id": "obs_set_advance_decline_ratio",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Advance/Decline Ratio",
+   "value": "1.18",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)",
+   "metadata": {
+    "gainers": 224,
+    "losers": 190,
+    "unchanged": 228
+   }
+  },
+  "obs_set_valuation_pe": {
+   "observable_id": "obs_set_valuation_pe",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Index P/E Ratio",
+   "value": "13.40",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)"
+  },
+  "obs_set_valuation_pbv": {
+   "observable_id": "obs_set_valuation_pbv",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Index P/BV Ratio",
+   "value": "1.32",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)"
+  },
+  "obs_set_valuation_dividend_yield": {
+   "observable_id": "obs_set_valuation_dividend_yield",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "SET Index Dividend Yield",
+   "value": "4.43",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_Settrade",
+   "provider": "Terminal V2 (Settrade)"
+  },
+  "obs_gta_gold_bar_sell": {
+   "observable_id": "obs_gta_gold_bar_sell",
+   "asset_bucket": "commodities",
+   "region": "Thailand",
+   "indicator": "Thai Retail Gold Bar Sell Price (GTA 96.5%)",
+   "value": "59150.00",
+   "unit": "THB/Baht-weight",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_GoldTraders",
+   "provider": "Terminal V2 (GTA)",
+   "metadata": {
+    "purity": "96.5%",
+    "bar_buy": 58950.0,
+    "bar_sell": 59150.0
+   }
+  },
+  "obs_ust_1_mo_yield": {
+   "observable_id": "obs_ust_1_mo_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 1 Mo Yield",
+   "value": "4.31",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_2_mo_yield": {
+   "observable_id": "obs_ust_2_mo_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 2 Mo Yield",
+   "value": "4.44",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_3m_yield": {
+   "observable_id": "obs_ust_3m_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 3-Month Yield",
+   "value": "4.40",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_4_mo_yield": {
+   "observable_id": "obs_ust_4_mo_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 4 Mo Yield",
+   "value": "4.52",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_6_mo_yield": {
+   "observable_id": "obs_ust_6_mo_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 6 Mo Yield",
+   "value": "4.60",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_1_yr_yield": {
+   "observable_id": "obs_ust_1_yr_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 1 Yr Yield",
+   "value": "4.73",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_2y_yield": {
+   "observable_id": "obs_ust_2y_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 2-Year Yield",
+   "value": "4.81",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_3_yr_yield": {
+   "observable_id": "obs_ust_3_yr_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 3 Yr Yield",
+   "value": "4.81",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_5_yr_yield": {
+   "observable_id": "obs_ust_5_yr_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 5 Yr Yield",
+   "value": "4.82",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_7_yr_yield": {
+   "observable_id": "obs_ust_7_yr_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 7 Yr Yield",
+   "value": "4.89",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_10y_yield": {
+   "observable_id": "obs_ust_10y_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 10-Year Yield",
+   "value": "4.99",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_20_yr_yield": {
+   "observable_id": "obs_ust_20_yr_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 20 Yr Yield",
+   "value": "5.41",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_ust_30_yr_yield": {
+   "observable_id": "obs_ust_30_yr_yield",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 30 Yr Yield",
+   "value": "5.38",
+   "unit": "%",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)"
+  },
+  "obs_spread_us_10y_2y_bps": {
+   "observable_id": "obs_spread_us_10y_2y_bps",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 10Y-2Y Spread",
+   "value": "18.0",
+   "unit": "bps",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)",
+   "metadata": {
+    "spread_bps": 18.0
+   }
+  },
+  "obs_spread_us_10y_3m_bps": {
+   "observable_id": "obs_spread_us_10y_3m_bps",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US Treasury 10Y-3M Spread",
+   "value": "59.0",
+   "unit": "bps",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (US Treasury)",
+   "metadata": {
+    "spread_bps": 59.0
+   }
+  },
+  "obs_thai_policy_rate_bis": {
+   "observable_id": "obs_thai_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "Thailand",
+   "indicator": "Bank of Thailand Policy Rate (BIS)",
+   "value": "1.00",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "TH",
+    "numeric_value": 1.0,
+    "previous_rate": 1.25,
+    "rate_type": "Offical market intervention representative rate, liquidity providing repo rate."
+   }
+  },
+  "obs_us_policy_rate_bis": {
+   "observable_id": "obs_us_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "United States",
+   "indicator": "US Fed Funds Policy Rate (BIS)",
+   "value": "3.875",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "US",
+    "numeric_value": 3.875,
+    "previous_rate": 3.625,
+    "rate_type": "From 19 Dec 1985 onwards: mid-point of the Federal Reserve target rate; from 1 Jul 1954 to 18 Dec 1985: US Fed Funds effective rate."
+   }
+  },
+  "obs_xm_policy_rate_bis": {
+   "observable_id": "obs_xm_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "Euro Area",
+   "indicator": "European Central Bank Policy Rate (BIS)",
+   "value": "2.50",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "XM",
+    "numeric_value": 2.5,
+    "previous_rate": 2.25,
+    "rate_type": "From 18 Sep 2024 onwards: official central bank steering rate is the deposit facility rate, fixed rate; from 15 Oct 2008 to 17 Sep 2024: official central bank liquidity providing, main refinancing operations, fixed rate; from 28 Jun 2000 to 14 Oct 2008: official central bank liquidity providing, main refinancing operations, minimum bid rate; from 5 Jan 1999 to 27 Jun 2000: official central bank liquidity providing, main refinancing operations, fixed rate."
+   }
+  },
+  "obs_jp_policy_rate_bis": {
+   "observable_id": "obs_jp_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "Japan",
+   "indicator": "Bank of Japan Policy Rate (BIS)",
+   "value": "1.25",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "JP",
+    "numeric_value": 1.25,
+    "previous_rate": 1.0,
+    "rate_type": "From 24 Sep 2026: the BOJ encourages the uncollateralized overnight call rate to remain at around 1.25 percent; From 17 Jun 2026 to 23 Sep 2026: the BOJ encourages the uncollateralized overnight call rate to remain at around 1.00 percent; From 22 Dec 2025 to 16 Jun 2026: the BOJ encourages the uncollateralized overnight call rate to remain at around 0.75 percent; From 27 Jan 2025 to 21 Dec 2025: the BOJ encourages the uncollateralized overnight call rate to remain at around 0.50 percent; From 1 Aug 2024 to 26 Jan 2025: the BOJ encouraged the UOCR to remain at around 0.25% ; From 21 Mar 2024 to 31 July: the BOJ encouraged the UOCR to remain at around 0 to 0.1 %; from 21 Sep 2016 to 20 Mar 2024: the BOJ set the guideline for market operations which specifies a short-term policy interest rate at minus 0.1% and a target level of 10-year JGB yields at around 0%. Short-term policy interest rate; from 4 Apr 2013 to 20 Sep 2016: no policy rate; from 5 Oct 2010 to 3 Apr 2013: the BOJ encouraged the UOCR to remain at around 0 to 0.1%; from 19 Dec 2008 to 4 Oct 2010: the BOJ encouraged the UOCR to remain at around 0. %; from 31 Oct 2008 to 18 Dec 2008: the BOJ encouraged the UOCR to remain at around 0.3%; before 30 Oct 2008, refer to https://data.bis.org/topics/CBPOL"
+   }
+  },
+  "obs_gb_policy_rate_bis": {
+   "observable_id": "obs_gb_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "GB",
+   "indicator": "Bank of England Policy Rate (BIS)",
+   "value": "4.00",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "GB",
+    "numeric_value": 4.0,
+    "previous_rate": 3.75,
+    "rate_type": "From 3 Aug 2006 onwards: official bank rate; from 6 May 1997 to 2 Aug 2006: repo rate; from 20 Aug 1981 to 5 May 1997: minimum Bank of England Band 1 dealing rate; from 16 Oct 1972 to 19 Aug 1981: minimum lending rate; from 1 Jan 1946 to 15 Oct 1972: bank rate."
+   }
+  },
+  "obs_cn_policy_rate_bis": {
+   "observable_id": "obs_cn_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "China",
+   "indicator": "People's Bank of China Policy Rate (BIS)",
+   "value": "3.00",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "CN",
+    "numeric_value": 3.0,
+    "previous_rate": 3.1,
+    "rate_type": "From 20 Aug 2019 onwards: Loan Prime Rate  (1 year): from 1 Jan 1996 till 19 Aug 2019: Official lending rate (1 year)."
+   }
+  },
+  "obs_in_policy_rate_bis": {
+   "observable_id": "obs_in_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "India",
+   "indicator": "Reserve Bank of India Policy Rate (BIS)",
+   "value": "5.25",
+   "unit": "%",
+   "observed_at": "2026-09-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "IN",
+    "numeric_value": 5.25,
+    "previous_rate": 5.5,
+    "rate_type": "From 3 Apr 2001 onwards: official repo overnight rate; from 1 Jan 1946 to 2 Apr 2001: oank rate."
+   }
+  },
+  "obs_kr_policy_rate_bis": {
+   "observable_id": "obs_kr_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "KR",
+   "indicator": "Bank of Korea Policy Rate (BIS)",
+   "value": "3.25",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "KR",
+    "numeric_value": 3.25,
+    "previous_rate": 3.0,
+    "rate_type": "From 7 Mar 2008 onwards: Bank of Korea base rate; from 6 May 1999 to 6 Mar 2008: target overnight call rate(base rate)."
+   }
+  },
+  "obs_id_policy_rate_bis": {
+   "observable_id": "obs_id_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "ID",
+   "indicator": "Bank Indonesia Policy Rate (BIS)",
+   "value": "6.00",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "ID",
+    "numeric_value": 6.0,
+    "previous_rate": 5.75,
+    "rate_type": "From 19 Aug 2016 onwards: 7 day reverse repo rate; from 5 Jul 2005 to 18 Aug 2016: official base rate (BI rate)."
+   }
+  },
+  "obs_my_policy_rate_bis": {
+   "observable_id": "obs_my_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "MY",
+   "indicator": "Bank Negara Malaysia Policy Rate (BIS)",
+   "value": "2.75",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "MY",
+    "numeric_value": 2.75,
+    "previous_rate": 3.0,
+    "rate_type": "From 26 Apr 2004 onwards: overnight policy rate; from 1 Jan 1998 to 25 Apr 2004: 3 month intervention rate; from 3 Nov 1995 to 31 Dec 1997: 3 month interbank rate."
+   }
+  },
+  "obs_ph_policy_rate_bis": {
+   "observable_id": "obs_ph_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "PH",
+   "indicator": "Bangko Sentral ng Pilipinas Policy Rate (BIS)",
+   "value": "5.50",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "PH",
+    "numeric_value": 5.5,
+    "previous_rate": 5.0,
+    "rate_type": "From Jan 1986 onwards: Official market intervention representative rate, liquidity providing."
+   }
+  },
+  "obs_au_policy_rate_bis": {
+   "observable_id": "obs_au_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "AU",
+   "indicator": "Reserve Bank of Australia Policy Rate (BIS)",
+   "value": "4.85",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "AU",
+    "numeric_value": 4.85,
+    "previous_rate": 4.6,
+    "rate_type": "From 2 Aug 1990 onwards: cash rate target; from 23 Jan 1990 to 1 Aug 1990: middle of the cash rate target range; from 7 Apr 1976 to 22 Jan 1990: interbank overnight cash rate."
+   }
+  },
+  "obs_br_policy_rate_bis": {
+   "observable_id": "obs_br_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "BR",
+   "indicator": "Banco Central do Brasil Policy Rate (BIS)",
+   "value": "13.75",
+   "unit": "%",
+   "observed_at": "2026-11-01",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "raw_country": "BR",
+    "numeric_value": 13.75,
+    "previous_rate": 14.0,
+    "rate_type": "From 5 Mar 1999 onwards Central Bank target, money market (SELIC) overnight rate; from 1 Jul 1996 to 4 Mar 1999: Central Bank official rediscount rate; from 4 Jun 1986 to 30 Jun 1996: official market intervention rate, representative rate."
+   }
+  },
+  "obs_diff_us_th_policy_rate_bis": {
+   "observable_id": "obs_diff_us_th_policy_rate_bis",
+   "asset_bucket": "cash",
+   "region": "Global",
+   "indicator": "US-Thailand Policy Rate Differential (BIS)",
+   "value": "287.5",
+   "unit": "bps",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_BIS",
+   "provider": "Terminal V2 (BIS)",
+   "metadata": {
+    "diff_bps": 287.5,
+    "diff_pct": 2.875,
+    "us_rate": 3.875,
+    "th_rate": 1.0
+   }
+  },
+  "obs_ofr_financial_stress": {
+   "observable_id": "obs_ofr_financial_stress",
+   "asset_bucket": "risk",
+   "region": "United States",
+   "indicator": "OFR Financial Stress Index",
+   "value": "-1.29",
+   "unit": "pts",
+   "observed_at": "2026-12-16",
+   "source_file": "Terminal_V2_OFR",
+   "provider": "Terminal V2 (OFR)",
+   "metadata": {
+    "numeric_value": -1.294,
+    "published_at": "2026-12-18",
+    "categories": [
+     {
+      "label": "Credit",
+      "value": -0.677
+     },
+     {
+      "label": "Equity valuation",
+      "value": -0.273
+     },
+     {
+      "label": "Safe assets",
+      "value": -0.309
+     },
+     {
+      "label": "Funding",
+      "value": -0.131
+     },
+     {
+      "label": "Volatility",
+      "value": 0.096
+     }
+    ]
+   }
+  },
+  "obs_us_national_debt_trillion": {
+   "observable_id": "obs_us_national_debt_trillion",
+   "asset_bucket": "fixed_income",
+   "region": "United States",
+   "indicator": "US National Debt (Debt to the Penny)",
+   "value": "40.86",
+   "unit": "$T",
+   "observed_at": "2026-12-16",
+   "source_file": "Terminal_V2_USTreasury",
+   "provider": "Terminal V2 (Fiscal Data)",
+   "metadata": {
+    "total_public_debt_usd": 40863725428295.45
+   }
+  },
+  "obs_cftc_gold_net_managed_money": {
+   "observable_id": "obs_cftc_gold_net_managed_money",
+   "asset_bucket": "commodities",
+   "region": "Global",
+   "indicator": "CFTC Gold Futures Net Managed Money",
+   "value": "107629",
+   "unit": "contracts",
+   "observed_at": "2026-12-14",
+   "source_file": "Terminal_V2_CFTC",
+   "provider": "Terminal V2 (CFTC)",
+   "metadata": {
+    "commodity": "GOLD",
+    "commodity_code": "088691",
+    "as_of_date": "2026-12-14",
+    "published_at": "2026-12-18",
+    "report_type": "disaggregated",
+    "open_interest": 364820,
+    "managed_money": {
+     "class_name": "Managed Money",
+     "long_contracts": 132002,
+     "short_contracts": 24373,
+     "net_contracts": 107629,
+     "spread_contracts": 33774,
+     "change_long": 7664,
+     "change_short": -1114
+    },
+    "swap_dealers": {
+     "class_name": "Swap Dealers",
+     "long_contracts": 22431,
+     "short_contracts": 211103,
+     "net_contracts": -188672,
+     "spread_contracts": 14653,
+     "change_long": 0,
+     "change_short": 0
+    },
+    "producer_merchant": {
+     "class_name": "Producer/Merchant/Processor/User",
+     "long_contracts": 12828,
+     "short_contracts": 13549,
+     "net_contracts": -721,
+     "spread_contracts": 0,
+     "change_long": 0,
+     "change_short": 0
+    },
+    "other_reportables": {
+     "class_name": "Other Reportables",
+     "long_contracts": 84799,
+     "short_contracts": 24715,
+     "net_contracts": 60084,
+     "spread_contracts": 22582,
+     "change_long": 0,
+     "change_short": 0
+    },
+    "non_reportables": {
+     "class_name": "Non-Reportable",
+     "long_contracts": 41751,
+     "short_contracts": 20071,
+     "net_contracts": 21680,
+     "spread_contracts": 0,
+     "change_long": 0,
+     "change_short": 0
+    },
+    "net_managed_money": 107629,
+    "percentile_52w": 32.51,
+    "source": "CFTC",
+    "is_stale": false
+   }
+  },
+  "obs_cboe_gold_volatility_gvz": {
+   "observable_id": "obs_cboe_gold_volatility_gvz",
+   "asset_bucket": "commodities",
+   "region": "Global",
+   "indicator": "Cboe 30-Day Gold Volatility Index (GVZ)",
+   "value": "27.65",
+   "unit": "pts",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_Cboe",
+   "provider": "Terminal V2 (Cboe)",
+   "metadata": {
+    "index_symbol": "GVZ",
+    "underlying_instrument": "SPDR Gold Shares (GLD) ETF Options",
+    "close_date": "2026-12-17",
+    "implied_volatility": 27.65,
+    "change_1d_points": -1.69,
+    "percentile_52w": 60.71,
+    "sample_count": 252,
+    "regime_label": "normal",
+    "source": "Cboe",
+    "as_of_date": "2026-12-17",
+    "fetched_at": 1797610499.5850906,
+    "is_stale": false,
+    "stale_reason": null,
+    "limitations": [
+     "Measures 30-day annualized implied volatility of ETF options (GLD/SLV/USO), not physical futures directly.",
+     "Regime label is a statistical heuristic derived from 52-week close percentile."
+    ]
+   }
+  },
+  "obs_cboe_silver_volatility_vxslv": {
+   "observable_id": "obs_cboe_silver_volatility_vxslv",
+   "asset_bucket": "commodities",
+   "region": "Global",
+   "indicator": "Cboe 30-Day Silver Volatility Index (VXSLV)",
+   "value": "51.53",
+   "unit": "pts",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_Cboe",
+   "provider": "Terminal V2 (Cboe)",
+   "metadata": {
+    "index_symbol": "VXSLV",
+    "underlying_instrument": "iShares Silver Trust (SLV) ETF Options",
+    "close_date": "2026-12-17",
+    "implied_volatility": 51.53,
+    "change_1d_points": -3.13,
+    "percentile_52w": 49.6,
+    "sample_count": 252,
+    "regime_label": "normal",
+    "source": "Cboe",
+    "as_of_date": "2026-12-17",
+    "fetched_at": 1797610500.8830276,
+    "is_stale": false,
+    "stale_reason": null,
+    "limitations": [
+     "Measures 30-day annualized implied volatility of ETF options (GLD/SLV/USO), not physical futures directly.",
+     "Regime label is a statistical heuristic derived from 52-week close percentile."
+    ]
+   }
+  },
+  "obs_cboe_oil_volatility_ovx": {
+   "observable_id": "obs_cboe_oil_volatility_ovx",
+   "asset_bucket": "commodities",
+   "region": "Global",
+   "indicator": "Cboe 30-Day Oil Volatility Index (OVX)",
+   "value": "40.30",
+   "unit": "pts",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_Cboe",
+   "provider": "Terminal V2 (Cboe)",
+   "metadata": {
+    "index_symbol": "OVX",
+    "underlying_instrument": "United States Oil Fund (USO) ETF Options",
+    "close_date": "2026-12-17",
+    "implied_volatility": 40.3,
+    "change_1d_points": 1.39,
+    "percentile_52w": 9.52,
+    "sample_count": 252,
+    "regime_label": "complacent",
+    "source": "Cboe",
+    "as_of_date": "2026-12-17",
+    "fetched_at": 1797610502.1554203,
+    "is_stale": false,
+    "stale_reason": null,
+    "limitations": [
+     "Measures 30-day annualized implied volatility of ETF options (GLD/SLV/USO), not physical futures directly.",
+     "Regime label is a statistical heuristic derived from 52-week close percentile."
+    ]
+   }
+  },
+  "obs_crypto_stablecoin_supply_usd_b": {
+   "observable_id": "obs_crypto_stablecoin_supply_usd_b",
+   "asset_bucket": "cash",
+   "region": "Global",
+   "indicator": "Global USD Stablecoin Total Circulating Supply",
+   "value": "281.72",
+   "unit": "USD Bil",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_DeFiLlama",
+   "provider": "Terminal V2 (DeFiLlama)",
+   "metadata": {
+    "total_usd": 281716616945.07,
+    "change_7d_pct": 0.022,
+    "change_30d_pct": -1.63,
+    "liquidity_regime": "Contracting Liquidity"
+   }
+  },
+  "obs_crypto_stablecoin_supply_growth_30d": {
+   "observable_id": "obs_crypto_stablecoin_supply_growth_30d",
+   "asset_bucket": "cash",
+   "region": "Global",
+   "indicator": "Global Stablecoin Supply 30-Day Growth Rate",
+   "value": "-1.63",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_DeFiLlama",
+   "provider": "Terminal V2 (DeFiLlama)",
+   "metadata": {
+    "change_7d_pct": 0.022,
+    "regime": "Contracting Liquidity"
+   }
+  },
+  "obs_crypto_btc_gold_ratio": {
+   "observable_id": "obs_crypto_btc_gold_ratio",
+   "asset_bucket": "commodities",
+   "region": "Global",
+   "indicator": "Bitcoin to Gold Price Ratio (Risk Appetite Barometer)",
+   "value": "12.34",
+   "unit": "ratio",
+   "observed_at": "2026-12-18",
+   "source_file": "Terminal_V2_MarketBenchmark",
+   "provider": "Terminal V2 (Benchmark)",
+   "metadata": {
+    "btc_price_usd": 45124.02,
+    "btc_change_24h_pct": 0.79,
+    "btc_change_7d_pct": -3.85
+   }
+  },
+  "obs_crypto_etf_daily_net_inflow_m": {
+   "observable_id": "obs_crypto_etf_daily_net_inflow_m",
+   "asset_bucket": "equities",
+   "region": "United States",
+   "indicator": "US Spot Bitcoin ETF Daily Net Inflow",
+   "value": "-89.40",
+   "unit": "USD Mil",
+   "observed_at": "2026-12-17",
+   "source_file": "Terminal_V2_Farside",
+   "provider": "Terminal V2 (Farside)",
+   "metadata": {
+    "daily_usd": -89400000.0,
+    "cumulative_usd": 49125000000.0,
+    "etf_source": "Farside",
+    "is_partial": false,
+    "completeness_notes": "Parsed from Farside Investors; 12 issuers. Skipped pending session(s) with no published issuer flows: 18 Dec 2026."
+   }
+  },
+  "obs_th_gdp_nesdc": {
+   "observable_id": "obs_th_gdp_nesdc",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "Thailand Real GDP YoY",
+   "value": "2.87",
+   "unit": "% YoY",
+   "observed_at": "2026-09-30",
+   "source_file": "NESDC_Official_Releases",
+   "provider": "NESDC",
+   "metadata": {
+    "val": 2.87,
+    "prev": 2.38,
+    "ma": 2.72,
+    "frequency": "Quarterly"
+   },
+   "period": "2026-Q3",
+   "published_at": "2026-09-30"
+  },
+  "obs_th_cpi_moc": {
+   "observable_id": "obs_th_cpi_moc",
+   "asset_bucket": "cash",
+   "region": "Thailand",
+   "indicator": "Thailand CPI Inflation YoY",
+   "value": "3.13",
+   "unit": "% YoY",
+   "observed_at": "2026-11-30",
+   "source_file": "MOC_Official_Releases",
+   "provider": "MOC TPSO",
+   "metadata": {
+    "val": 3.13,
+    "prev": 3.9,
+    "ma": 1.71,
+    "frequency": "Monthly"
+   },
+   "period": "2026-11",
+   "published_at": "2026-11-30"
+  },
+  "obs_th_core_cpi_moc": {
+   "observable_id": "obs_th_core_cpi_moc",
+   "asset_bucket": "cash",
+   "region": "Thailand",
+   "indicator": "Thailand Core CPI YoY",
+   "value": "1.59",
+   "unit": "% YoY",
+   "observed_at": "2026-11-30",
+   "source_file": "MOC_Official_Releases",
+   "provider": "MOC TPSO",
+   "metadata": {
+    "val": 1.59,
+    "prev": 1.58,
+    "ma": 1.06,
+    "frequency": "Monthly"
+   },
+   "period": "2026-11",
+   "published_at": "2026-11-30"
+  },
+  "obs_th_mpi_oie": {
+   "observable_id": "obs_th_mpi_oie",
+   "asset_bucket": "equities",
+   "region": "Thailand",
+   "indicator": "Thailand Manufacturing Production Index YoY (MPI)",
+   "value": "0.35",
+   "unit": "% YoY",
+   "observed_at": "2026-10-31",
+   "source_file": "OIE_Official_Releases",
+   "provider": "OIE",
+   "metadata": {
+    "val": 0.35,
+    "prev": 1.84,
+    "ma": 2.34,
+    "frequency": "Monthly"
+   },
+   "period": "2026-10",
+   "published_at": "2026-10-31"
+  },
+  "obs_th_public_debt_mof": {
+   "observable_id": "obs_th_public_debt_mof",
+   "asset_bucket": "cash",
+   "region": "Thailand",
+   "indicator": "Thailand Public Debt Total",
+   "value": "13,191,837.86",
+   "unit": "Million THB",
+   "observed_at": "2026-08-31",
+   "source_file": "MOF_Public_Debt_CSV",
+   "provider": "MOF Thailand",
+   "metadata": {
+    "val": 13191837.86,
+    "debt_million_thb": 13191837.86,
+    "frequency": "Monthly"
+   },
+   "period": "2026-08-31"
+  },
+  "obs_th_debt_to_gdp_mof": {
+   "observable_id": "obs_th_debt_to_gdp_mof",
+   "asset_bucket": "cash",
+   "region": "Thailand",
+   "indicator": "Thailand Debt to GDP Ratio",
+   "value": "67.94",
+   "unit": "%",
+   "observed_at": "2026-08-31",
+   "source_file": "MOF_Public_Debt_CSV",
+   "provider": "MOF Thailand",
+   "metadata": {
+    "val": 67.94,
+    "statutory_limit_pct": 70.0,
+    "is_within_limit": true,
+    "frequency": "Monthly"
+   },
+   "period": "2026-08-31"
+  },
+  "obs_thai_policy_rate_bot": {
+   "observable_id": "obs_thai_policy_rate_bot",
+   "asset_bucket": "cash",
+   "region": "Thailand",
+   "indicator": "Bank of Thailand Policy Rate",
+   "value": "1.00",
+   "unit": "% per annum",
+   "observed_at": "2026-11-30",
+   "source_file": "BOT_Official_Releases",
+   "provider": "Bank of Thailand",
+   "metadata": {
+    "val": 1.0,
+    "prev": 1.25,
+    "ma": 1.0,
+    "frequency": "Event / Daily"
+   },
+   "period": "2026-11",
+   "published_at": "2026-11-30"
+  },
+  "obs_th_gov_yield_2y": {
+   "observable_id": "obs_th_gov_yield_2y",
+   "asset_bucket": "fixed_income",
+   "region": "Thailand",
+   "indicator": "Thailand 2Y Gov Bond Yield",
+   "value": "1.26",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "ThaiBMA_Yield_Curve",
+   "provider": "ThaiBMA",
+   "metadata": {
+    "val": 1.259,
+    "tenor": "2Y",
+    "frequency": "Daily"
+   }
+  },
+  "obs_th_gov_yield_10y": {
+   "observable_id": "obs_th_gov_yield_10y",
+   "asset_bucket": "fixed_income",
+   "region": "Thailand",
+   "indicator": "Thailand 10Y Gov Bond Yield",
+   "value": "1.98",
+   "unit": "%",
+   "observed_at": "2026-12-18",
+   "source_file": "ThaiBMA_Yield_Curve",
+   "provider": "ThaiBMA",
+   "metadata": {
+    "val": 1.9812,
+    "tenor": "10Y",
+    "frequency": "Daily"
+   }
+  },
+  "obs_th_gov_10y_2y_spread": {
+   "observable_id": "obs_th_gov_10y_2y_spread",
+   "asset_bucket": "fixed_income",
+   "region": "Thailand",
+   "indicator": "Thailand Gov Bond 10Y-2Y Spread",
+   "value": "72.2",
+   "unit": "bps",
+   "observed_at": "2026-12-18",
+   "source_file": "ThaiBMA_Yield_Curve",
+   "provider": "ThaiBMA",
+   "metadata": {
+    "val": 72.2,
+    "diff_bps": 72.2,
+    "frequency": "Daily"
+   }
+  }
+ },
+ "group": "acquirer"
+}
