@@ -8,6 +8,11 @@ def get_webui_password() -> str:
     return os.getenv("WEBUI_PASSWORD", "")
 
 
+def is_local_auth_bypass_enabled() -> bool:
+    """Dev-only: WEBUI_AUTH_BYPASS_LOCAL=1 skips login for direct loopback requests (see api.auth)."""
+    return os.getenv("WEBUI_AUTH_BYPASS_LOCAL", "").strip() == "1"
+
+
 def get_session_secret() -> str:
     """secret สำหรับ sign cookie — ต้อง fix ไว้ใน .env ไม่ auto-generate ต่อ process
     ไม่งั้น session ทุกใบจะ invalid ทันทีที่ restart server (ขัดกับเป้าหมาย login ครั้งเดียว)

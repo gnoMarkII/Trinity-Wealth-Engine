@@ -56,3 +56,31 @@ def test_login_rate_limited_after_repeated_attempts(client):
     # แม้รหัสถูกก็ยังโดนบล็อกจนกว่าหน้าต่างเวลาจะผ่านไป — กัน timing oracle
     r = client.post("/api/auth/login", json={"password": "test-password"})
     assert r.status_code == 429
+
+
+def _loopback_client(client):
+    from fastapi.testclient import TestClient
+
+    return TestClient(client.app, client=("127.0.0.1", 50000))
+
+
+def test_local_bypass_lets_loopback_requests_in_when_enabled(client, monkeypatch):
+    monkeypatch.setenv("WEBUI_AUTH_BYPASS_LOCAL", "1")
+    local = _loopback_client(client)
+    assert local.get("/api/kanban/cards").status_code == 200
+    assert local.get("/api/auth/me").json() == {"authenticated": True}
+
+
+def test_local_bypass_off_by_default(client, monkeypatch):
+    monkeypatch.delenv("WEBUI_AUTH_BYPASS_LOCAL", raising=False)
+    assert _loopback_client(client).get("/api/kanban/cards").status_code == 401
+
+
+def test_local_bypass_refuses_proxied_or_remote_requests(client, monkeypatch):
+    monkeypatch.setenv("WEBUI_AUTH_BYPASS_LOCAL", "1")
+    local = _loopback_client(client)
+    # A tunnel/reverse proxy terminates on loopback but forwards the real client address.
+    assert local.get("/api/kanban/cards", headers={"X-Forwarded-For": "203.0.113.7"}).status_code == 401
+    assert local.get("/api/kanban/cards", headers={"CF-Connecting-IP": "203.0.113.7"}).status_code == 401
+    # Non-loopback peer (TestClient default host is 'testclient').
+    assert client.get("/api/kanban/cards").status_code == 401

@@ -4,6 +4,7 @@
 ไม่มีระบบ user/role เพราะเป็นเครื่องมือส่วนตัวคนเดียว
 """
 import hmac
+import logging
 import time
 import uuid
 from collections import defaultdict, deque
@@ -19,7 +20,30 @@ from api.config import (
     get_cookie_secure,
     get_session_secret,
     get_webui_password,
+    is_local_auth_bypass_enabled,
 )
+
+_log = logging.getLogger(__name__)
+
+# Dev-only login bypass: only for a request made directly from this machine. Any proxy/tunnel header
+# means the request may come from elsewhere, so it must log in normally.
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+_PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded", "cf-connecting-ip", "true-client-ip")
+_LOCAL_DEV_SESSION_ID = "local_dev"
+_bypass_warned = False
+
+
+def _is_local_bypass_request(request: Request) -> bool:
+    global _bypass_warned
+    if not is_local_auth_bypass_enabled():
+        return False
+    host = request.client.host if request.client else ""
+    if host not in _LOOPBACK_HOSTS or any(h in request.headers for h in _PROXY_HEADERS):
+        return False
+    if not _bypass_warned:
+        _bypass_warned = True
+        _log.warning("[AUTH BYPASS] | WEBUI_AUTH_BYPASS_LOCAL=1 | loopback requests skip login (dev only)")
+    return True
 
 _SESSION_SALT = "invest-agents-session"
 
@@ -106,6 +130,8 @@ def logout(response: Response) -> dict:
 @router.get("/api/auth/me")
 def me(request: Request) -> dict:
     """ให้ frontend เช็คสถานะ login ได้โดยไม่ต้อง 401 กระพริบตอนโหลดหน้าแรก"""
+    if _is_local_bypass_request(request):
+        return {"authenticated": True}
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         return {"authenticated": False}
@@ -118,6 +144,15 @@ def me(request: Request) -> dict:
 
 def require_session(request: Request) -> AuthenticatedPrincipal:
     """FastAPI dependency — แปะไว้ที่ทุก route ใต้ /api/* ยกเว้น login/health"""
+    if _is_local_bypass_request(request):
+        subject = f"session:{_LOCAL_DEV_SESSION_ID}"
+        return AuthenticatedPrincipal(
+            subject_id=subject,
+            session_id=_LOCAL_DEV_SESSION_ID,
+            display_name=subject,
+            role="PORTFOLIO_MANAGER_HERMES",
+            is_authenticated=True,
+        )
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=401, detail="ไม่พบ session — กรุณา login ก่อน")
