@@ -31,7 +31,9 @@ def auth_client(tmp_path):
     from tools.storage.json_state_store_adapter import JsonDirectoryStateStoreAdapter
 
     catalyst_svc = CatalystApplicationService(ledger_repository=repo)
-    estimate_svc = EstimateLedgerApplicationService(ledger_repository=repo)
+    from application.equity.estimate_service import synthetic_demo_ledger
+
+    estimate_svc = EstimateLedgerApplicationService(initial_ledger=synthetic_demo_ledger(), ledger_repository=repo)
     routing_svc = TaskRoutingGovernanceService(
         audit_store=JsonDirectoryStateStoreAdapter(tmp_path / "routing")
     )

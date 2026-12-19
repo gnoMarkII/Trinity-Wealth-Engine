@@ -90,7 +90,11 @@ def test_catalyst_service_durable_persistence(tmp_path: Path):
 
 def test_estimate_ledger_durable_persistence(tmp_path: Path):
     storage_file = tmp_path / "estimate_ledger.json"
-    svc1 = EstimateLedgerApplicationService(state_store=JsonFileStateStoreAdapter(storage_file))
+    from application.equity.estimate_service import synthetic_demo_ledger
+
+    svc1 = EstimateLedgerApplicationService(
+        initial_ledger=synthetic_demo_ledger(), state_store=JsonFileStateStoreAdapter(storage_file)
+    )
 
     # Append revision
     rev = EstimateRecord(
@@ -123,3 +127,10 @@ def test_estimate_ledger_durable_persistence(tmp_path: Path):
     reloaded_rev = next(r for r in trail if r.estimate_id == "EST-0002")
     assert reloaded_rev.value == Decimal("1100.0")
     assert reloaded_rev.owner == "analyst_alpha"
+
+
+def test_estimate_service_does_not_seed_demo_rows_into_a_real_ledger(tmp_path: Path):
+    """Without an explicit initial ledger the service starts empty: no SYNTHETIC rows reach runtime storage."""
+    svc = EstimateLedgerApplicationService(state_store=JsonFileStateStoreAdapter(tmp_path / "ledger.json"))
+    assert svc.list_estimates_for_ticker("GOOGL") == []
+    assert svc.list_estimates_for_ticker("SYN-NSTAR") == []

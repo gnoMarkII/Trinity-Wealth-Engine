@@ -40,8 +40,6 @@ class EstimateLedgerApplicationService:
 
         if initial_ledger:
             self._ledger.extend(initial_ledger)
-        else:
-            self._seed_default_ledger()
 
         if self._ledger_repository is not None:
             persisted = self._ledger_repository.list_estimate_records()
@@ -105,53 +103,6 @@ class EstimateLedgerApplicationService:
         data = [r.to_dict() for r in self._ledger]
         self._state_store.save(data)
 
-    def _seed_default_ledger(self) -> None:
-        """Seed representative consensus and fund thesis estimates."""
-        defaults = [
-            EstimateRecord(
-                estimate_id="EST-CONS-GOOGL-Q2",
-                ticker="GOOGL",
-                period="2026Q2",
-                metric_name="revenue",
-                estimate_type=EstimateType.CONSENSUS,
-                value=Decimal("86400.00"),
-                unit="USD_M",
-                as_of_utc="2026-07-20T13:30:00Z",
-                reason_code="consensus_median",
-                owner="street_consensus_demo",
-                approval_status="APPROVED",
-                evidence_label="SYNTHETIC",
-            ),
-            EstimateRecord(
-                estimate_id="EST-FUND-GOOGL-Q2",
-                ticker="GOOGL",
-                period="2026Q2",
-                metric_name="revenue",
-                estimate_type=EstimateType.FUND_THESIS,
-                value=Decimal("87500.00"),
-                unit="USD_M",
-                as_of_utc="2026-07-20T13:30:00Z",
-                reason_code="cloud_acceleration_thesis",
-                owner="analyst_alpha_demo",
-                approval_status="APPROVED",
-                evidence_label="SYNTHETIC",
-            ),
-            EstimateRecord(
-                estimate_id="EST-0001",
-                ticker="SYN-NSTAR",
-                period="2026Q3",
-                metric_name="revenue",
-                estimate_type=EstimateType.FUND_THESIS,
-                value=Decimal("1050.0"),
-                unit="USD_M",
-                as_of_utc="2026-08-06T13:30:00Z",
-                reason_code="baseline",
-                owner="analyst_a",
-                approval_status="APPROVED",
-                evidence_label="SYNTHETIC",
-            ),
-        ]
-        self._ledger.extend(defaults)
 
     def get_variant_perception(
         self,
@@ -234,3 +185,54 @@ class EstimateLedgerApplicationService:
         self._persist_to_storage()
         return bridge
 
+
+def synthetic_demo_ledger() -> List[EstimateRecord]:
+    """Demo GOOGL / SYN-NSTAR estimates for tests and demos only.
+
+    The service never seeds these on its own: they are not real data and must not reach the runtime ledger.
+    """
+    defaults = [
+        EstimateRecord(
+            estimate_id="EST-CONS-GOOGL-Q2",
+            ticker="GOOGL",
+            period="2026Q2",
+            metric_name="revenue",
+            estimate_type=EstimateType.CONSENSUS,
+            value=Decimal("86400.00"),
+            unit="USD_M",
+            as_of_utc="2026-07-20T13:30:00Z",
+            reason_code="consensus_median",
+            owner="street_consensus_demo",
+            approval_status="APPROVED",
+            evidence_label="SYNTHETIC",
+        ),
+        EstimateRecord(
+            estimate_id="EST-FUND-GOOGL-Q2",
+            ticker="GOOGL",
+            period="2026Q2",
+            metric_name="revenue",
+            estimate_type=EstimateType.FUND_THESIS,
+            value=Decimal("87500.00"),
+            unit="USD_M",
+            as_of_utc="2026-07-20T13:30:00Z",
+            reason_code="cloud_acceleration_thesis",
+            owner="analyst_alpha_demo",
+            approval_status="APPROVED",
+            evidence_label="SYNTHETIC",
+        ),
+        EstimateRecord(
+            estimate_id="EST-0001",
+            ticker="SYN-NSTAR",
+            period="2026Q3",
+            metric_name="revenue",
+            estimate_type=EstimateType.FUND_THESIS,
+            value=Decimal("1050.0"),
+            unit="USD_M",
+            as_of_utc="2026-08-06T13:30:00Z",
+            reason_code="baseline",
+            owner="analyst_a",
+            approval_status="APPROVED",
+            evidence_label="SYNTHETIC",
+        ),
+    ]
+    return defaults
