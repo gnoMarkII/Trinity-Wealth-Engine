@@ -47,7 +47,7 @@ from tools.market.quant_scoring import (
     compute_debt_quality_score,
     compute_net_shareholder_yield,
 )
-from core.equity_analytics.sector_policy import is_balance_sheet_sector
+from core.equity_analytics.sector_policy import is_asset_light_financial, is_balance_sheet_business
 from core.equity_analytics.dupont_accrual import (
     compute_dupont_3factor,
     compute_sloan_accrual_ratio,
@@ -191,6 +191,9 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         analysis_price = atomic_snapshot.analysis_price
         analysis_mcap = atomic_snapshot.market_cap
         shares_out = atomic_snapshot.shares_outstanding or info.get("sharesOutstanding")
+        # Lender = financial-sector name with a loan book; card networks/exchanges are valued like industrials.
+        asset_light_financial = is_asset_light_financial(resolved.raw_symbol)
+        is_lender = info.get("sector") in BOTTOM_UP_EXCLUDED_SECTORS and not asset_light_financial
 
         benchmark = "^SET.BK" if market == "TH" else "^GSPC"
         beta, beta_q = compute_beta(provider_symbol, benchmark=benchmark)
@@ -229,14 +232,18 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 ev_ebitda = round(
                     (analysis_mcap + info["totalDebt"] - info["totalCash"]) / ccy_ebitda, 2
                 )
-        value_score, value_flag = compute_value_score(pe, pb, ev_ebitda, sector=peer_sector, market=market)
+        value_score, value_flag = compute_value_score(
+            pe, pb, ev_ebitda,
+            # Bank P/E 7-18 and P/B bands do not fit fee-based networks/exchanges: use the general bands.
+            sector=None if asset_light_financial else peer_sector, market=market,
+        )
 
         roe_raw = info.get("returnOnEquity")
         roe_pct = roe_raw * 100 if roe_raw is not None else None
         margin_raw = info.get("profitMargins")
         profit_margin_pct = margin_raw * 100 if margin_raw is not None else None
         fcf_debt_ratio = None
-        if autopsy and autopsy.periods and info.get("sector") not in BOTTOM_UP_EXCLUDED_SECTORS:
+        if autopsy and autopsy.periods and not is_lender:
             latest = autopsy.periods[0]
             if latest.free_cash_flow is not None and latest.total_debt not in (None, 0):
                 fcf_debt_ratio = latest.free_cash_flow / latest.total_debt
@@ -398,6 +405,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # ROIC Formula: NOPAT / Invested Capital using GAAP Operating Income
         roic_pct = None
+        roic_ex_goodwill_pct = None
         tot_eq = (latest_p.stockholders_equity if latest_p else None) or info.get("totalStockholderEquity") or info.get("stockholderEquity")
         # ROIC mixes statement income with info debt/cash, so it needs a usable currency basis.
         # Invested capital comes from the same fiscal year-end as the operating income; current
@@ -419,12 +427,24 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                         roic_pct = round((nopat / op_inv_cap) * 100.0, 2)
             elif tot_eq is not None and tot_eq > 0:
                 roic_pct = round((nopat / tot_eq) * 100.0, 2)
+            # Organic growth earns on operating capital: goodwill is the premium paid for past
+            # acquisitions, so ROIC including it understates the return on new capital and the
+            # g / ROIC reinvestment rate eats most of a serial acquirer's NOPAT ("ROIC ex-goodwill").
+            goodwill_val = latest_p.goodwill if (latest_p and latest_p.goodwill and latest_p.goodwill > 0) else None
+            if goodwill_val is not None and roic_debt is not None and roic_eq is not None and roic_cash is not None:
+                op_cap_ex_gw = roic_debt + roic_eq - roic_cash - goodwill_val
+                if op_cap_ex_gw > 0:
+                    roic_ex_goodwill_pct = round((nopat / op_cap_ex_gw) * 100.0, 2)
+        # Reverse DCF reinvestment (g / ROIC) uses ROIC ex-goodwill when the balance sheet has it;
+        # the reported roic_pct stays the all-in figure for quality scoring and display.
+        reinvestment_roic_pct = roic_ex_goodwill_pct if roic_ex_goodwill_pct is not None else roic_pct
+        roic_basis_flag = "roic_ex_goodwill_reinvestment:dcf" if roic_ex_goodwill_pct is not None else None
 
         # Lenders: deposits/loans run through operating cash flow and debt is raw material, so FCF,
         # OCF/NI and ROIC say nothing about a bank or insurer. Drop them instead of scoring noise.
         financials_flags: list[str] = []
-        if info.get("sector") in BOTTOM_UP_EXCLUDED_SECTORS:
-            fcf_yield_pct = fcf_margin_pct = fcf_cagr_3y = ocf_to_net_income = roic_pct = None
+        if is_lender:
+            fcf_yield_pct = fcf_margin_pct = fcf_cagr_3y = ocf_to_net_income = roic_pct = roic_ex_goodwill_pct = None
             financials_flags.append("fcf_metrics_not_applicable:financials")
         fcf_quality_score, fcf_q_flag = compute_fcf_quality_score(fcf_yield_pct, ocf_to_net_income)
         if financials_flags:
@@ -510,7 +530,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             sector_label = info.get("sector")
             dmd_industry, match_level = resolve_damodaran_industry(info.get("industry"), sector_label)
             mcap_for_de = analysis_mcap if (analysis_mcap and analysis_mcap > 0) else None
-            if sector_label in BOTTOM_UP_EXCLUDED_SECTORS:
+            if is_lender:
                 pass  # lenders: debt is operating raw material, Hamada relevering does not apply
             elif dmd_industry is None or mcap_for_de is None:
                 beta_basis_flags.append("industry_beta_unmapped:dcf")
@@ -590,7 +610,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # Declarative Sector KPIs
         sector_kpis_summary = compute_sector_kpis(
-            peer_sector or "",
+            "" if asset_light_financial else (peer_sector or ""),
             autopsy.periods if autopsy else [],
             industry=info.get("industry"),
             ttm_period=ttm_p,
@@ -685,7 +705,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             sl_ta0 = getattr(sl_p0, "total_assets", None)
             ta1 = getattr(sl_p1, "total_assets", None) if sl_p1 else None
 
-            sloan_not_applicable = is_balance_sheet_sector(peer_sector or info.get("sector"))
+            sloan_not_applicable = is_balance_sheet_business(peer_sector or info.get("sector"), resolved.raw_symbol)
             if sloan_not_applicable:
                 # Lenders' operating cash flow swings with loan and deposit flows: accruals mean nothing.
                 dupont_sloan_flags.append("sloan_not_applicable:financials")
@@ -727,7 +747,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # -------------------------------------------------------------
         # 1. Piotroski F-Score
         sector_name = peer_sector or info.get("sector")
-        piotroski_breakdown = calculate_piotroski_f_score(autopsy.periods if autopsy else [], sector=sector_name)
+        piotroski_breakdown = calculate_piotroski_f_score(autopsy.periods if autopsy else [], sector=sector_name, ticker=resolved.raw_symbol)
 
         # 2. Reported EBIT Margin & Base Revenue Extraction (Harmonized to TTM Run-rate)
         margin_flags: List[str] = []
@@ -948,7 +968,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 book_value_per_share=info.get("bookValue"),
                 dividend_yield_pct=dividend_yield_pct,
                 historical_financials=historical_3y if historical_3y else None,
-                base_roic_pct=roic_pct,
+                base_roic_pct=reinvestment_roic_pct,
                 cost_of_equity_beta_override=ke_beta_override,
             )
 
@@ -1018,7 +1038,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 dividend_flag, solvency_flag, liquidity_flag, composite_flag, peer_flag,
                 revision_fetch_flag or revision_score_flag, fcf_q_flag, debt_q_flag,
                 fundamentals_ccy.flag, *dcf_flags, *ownership_flags, *rdcf_flags, *tac_flags, *ins_flags, *margin_flags, *beta_basis_flags, *beta_benchmark_flags, *financials_flags,
-                tax_policy_flag, dilution_flag, *dupont_sloan_flags, *signal_audit_flags,
+                tax_policy_flag, dilution_flag, *dupont_sloan_flags, *signal_audit_flags, roic_basis_flag,
             ] if f
         ]
         for name, q in [
@@ -1285,7 +1305,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "minority_interest": minority_interest_raw,
                 "beta": beta or 1.0,
                 "cost_of_equity_beta": ke_beta_override,
-                "base_roic_pct": roic_pct,
+                "base_roic_pct": reinvestment_roic_pct,
                 "reinvestment_rate_pct": 10.0,
                 "terminal_growth_cap_pct": 2.5,
                 "terminal_growth_effective_pct": round(min(0.025, (dcf_result.risk_free_rate_pct if dcf_result else 4.25) / 100.0) * 100.0, 2),

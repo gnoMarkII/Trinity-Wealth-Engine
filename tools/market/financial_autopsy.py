@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import time
 import requests
-from core.equity_analytics.sector_policy import is_balance_sheet_sector
+from core.equity_analytics.sector_policy import is_balance_sheet_business
 import pandas as pd
 import yfinance as yf
 from pydantic import BaseModel, model_validator
@@ -75,6 +75,7 @@ class FinancialAutopsyPeriod(BaseModel):
     cash_and_equivalents: Optional[float] = None  # cash + short-term investments (Damodaran invested-capital convention)
     inventory: Optional[float] = None
     minority_interest: Optional[float] = None  # book value of non-controlling interests (claim on consolidated cash flow)
+    goodwill: Optional[float] = None  # acquisition premium; excluded from capital that organic growth must earn on
     shares_outstanding: Optional[float] = None
     source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
     period_type: Optional[Literal["annual", "quarterly", "ttm", "unknown"]] = None
@@ -638,6 +639,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         stock_equity = _extract_df_val_aligned(balance_sheet, col, ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"])
         cash_eq = _extract_df_val_aligned(balance_sheet, col, ["Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents"])
         minority = _extract_df_val_aligned(balance_sheet, col, ["Minority Interest"])
+        goodwill_val = _extract_df_val_aligned(balance_sheet, col, ["Goodwill"])
         inventory_val = _extract_df_val_aligned(balance_sheet, col, ["Inventory"])
         # "Common Stock" is the par-value dollar line, not a share count.
         shares_out = _extract_df_val_aligned(balance_sheet, col, ["Ordinary Shares Number", "Share Issued"])
@@ -690,6 +692,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
                     stockholders_equity=stock_equity,
                     cash_and_equivalents=cash_eq,
                     minority_interest=minority,
+                    goodwill=goodwill_val,
                     inventory=inventory_val,
                     shares_outstanding=shares_out,
                     source_tier="primary_best_effort",
@@ -757,10 +760,11 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
 def calculate_piotroski_f_score(
     periods: List[FinancialAutopsyPeriod],
     sector: Optional[str] = None,
+    ticker: Optional[str] = None,
 ) -> PiotroskiFScoreBreakdown:
     """คำนวณ Piotroski F-Score 9 ข้อเต็มรูปแบบ (0-9) พร้อมกฎ Sector Exclusion และ Data Status ชัดเจน"""
     # Same predicate as the DCF exclusion (substring match, so "Banks - Regional" is caught too).
-    if is_balance_sheet_sector(sector):
+    if is_balance_sheet_business(sector, ticker):
         return PiotroskiFScoreBreakdown(
             f_score=None,
             status="not_applicable",

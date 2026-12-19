@@ -31,7 +31,7 @@ from schemas.micro_quant_schemas import (
     SensitivitySummary,
     ValuationSanityAudit,
 )
-from core.equity_analytics.sector_policy import is_balance_sheet_sector
+from core.equity_analytics.sector_policy import is_balance_sheet_business
 from core.equity_analytics.erp_policy import TH_COUNTRY_RISK_PREMIUM_PCT, us_erp_policy
 from tools.macro.valuation import _find_dgs10_in_observables, VALUATION_RICH_ERP_THRESHOLD
 
@@ -590,7 +590,7 @@ def compute_dcf_valuation(
     observable_refs: List[str] = []
 
     # 1. Guards: excluded sector, negative FCF or missing beta
-    if is_dcf_excluded_sector(sector):
+    if is_dcf_excluded_sector(sector, ticker):
         flags.append("sector_excluded_from_dcf:dcf")
         return None, flags
 
@@ -1018,9 +1018,10 @@ def blume_adjusted_beta(raw_beta: float) -> Decimal:
     return (BLUME_RAW_WEIGHT * Decimal(str(raw_beta)) + BLUME_MARKET_WEIGHT).quantize(Decimal("0.01"))
 
 
-def is_dcf_excluded_sector(sector: Optional[str]) -> bool:
-    """Banks, insurers, financials and real estate are valued off the balance sheet, not FCFF."""
-    return is_balance_sheet_sector(sector)
+def is_dcf_excluded_sector(sector: Optional[str], ticker: Optional[str] = None) -> bool:
+    """Banks, insurers, financials and real estate are valued off the balance sheet, not FCFF
+    (named asset-light financials such as card networks and exchanges are not excluded)."""
+    return is_balance_sheet_business(sector, ticker)
 
 
 # ThaiBMA / BOT feeds publish the 10Y yield as obs_th_gov_yield_10y; the older key is kept for replays.
@@ -1067,6 +1068,30 @@ def _growth_reinvestment_rate(growth: float, return_on_capital: float) -> float:
     return max(0.0, min(MAX_REINVESTMENT_RATE, growth / return_on_capital))
 
 
+def historical_reinvestment_rate(
+    historical_financials: Optional[List[HistoricalFinancialItem]], tax_rate: float
+) -> Optional[float]:
+    """Share of NOPAT the company actually reinvested over the reported years: 1 - sum(FCF) / sum(NOPAT).
+
+    Needs at least two years with EBIT and FCF and positive total NOPAT; floored at 0 (FCF above
+    NOPAT, e.g. amortisation-heavy acquirers) and capped at MAX_REINVESTMENT_RATE. Acquisitions are
+    not in capex, so for serial acquirers this is a lower bound on true reinvestment.
+    """
+    if not historical_financials:
+        return None
+    rows = [h for h in historical_financials if h.fcf is not None and h.ebit is not None]
+    if len(rows) < 2:
+        return None
+    tax = Decimal(str(min(max(tax_rate, 0.0), 0.5)))
+    nopat_sum = sum((Decimal(str(h.ebit)) * (Decimal("1") - tax) for h in rows), Decimal("0"))
+    if nopat_sum <= 0:
+        return None
+    fcf_sum = sum((Decimal(str(h.fcf)) for h in rows), Decimal("0"))
+    rate = Decimal("1") - (fcf_sum / nopat_sum)
+    rate = max(Decimal("0"), min(Decimal(str(MAX_REINVESTMENT_RATE)), rate))
+    return float(rate.quantize(Decimal("0.0001")))
+
+
 def _calculate_per_share_value(
     revenue_growth: float,
     ebit_margin: float,
@@ -1085,6 +1110,7 @@ def _calculate_per_share_value(
     target_terminal_margin: Optional[float] = None,
     base_da_pct: Optional[float] = None,
     base_roic: Optional[float] = None,
+    max_reinvestment_rate: Optional[float] = None,
 ) -> Tuple[float, List[ExplicitFCFProjection], float, float, Optional[float]]:
     """Helper คำนวณ Intrinsic Value per share จาก Forecast 5 ปีเต็ม พร้อม Staged Fade, Reinvestment Breakdown, Functional OpEx, และ Dual TV"""
     projections: List[ExplicitFCFProjection] = []
@@ -1169,6 +1195,10 @@ def _calculate_per_share_value(
         delta_nwc = round(max(0.0, delta_rev) * 0.02, 2)
         # Growth is not free: reinvestment rate = g / ROIC (fixed rate only when ROIC is unknown).
         rr_t = _growth_reinvestment_rate(g_t, base_roic) if base_roic else reinvestment_rate
+        if max_reinvestment_rate is not None:
+            # Explicit years never reinvest more of NOPAT than the company actually has; the
+            # terminal year below still pays g / RONIC for steady-state growth.
+            rr_t = min(rr_t, max_reinvestment_rate)
         tot_reinvest = round(nopat * rr_t, 2)
         net_capex = round(max(0.0, tot_reinvest - delta_nwc), 2)
         reinvest_currency = net_capex + delta_nwc
@@ -1489,7 +1519,7 @@ def compute_institutional_reverse_dcf(
         ), ["missing_operating_margin:dcf"]
 
     # 2. Sector Exclusion
-    if is_dcf_excluded_sector(sector):
+    if is_dcf_excluded_sector(sector, ticker):
         alt_model, alt_intrinsic, alt_target, alt_upside, implied_roe, alt_flags = compute_sector_alternative_valuation(
             sector=sector,
             current_price=current_price,
@@ -1600,6 +1630,7 @@ def compute_institutional_reverse_dcf(
         base_roic = min(1.0, base_roic_pct / 100.0)
     else:
         flags.append("reinvestment_fixed_fallback:dcf")
+    hist_reinvest_cap = historical_reinvestment_rate(historical_financials, tax_rate)
     # 4.1 Actionability Check
     is_actionable = True
     actionability_reason = None
@@ -1715,7 +1746,12 @@ def compute_institutional_reverse_dcf(
         target_terminal_margin=target_term_m,
         base_da_pct=base_da_pct,
         base_roic=base_roic,
+        max_reinvestment_rate=hist_reinvest_cap,
     )
+    if hist_reinvest_cap is not None:
+        year1_rr = _growth_reinvestment_rate(base_growth, base_roic) if base_roic else reinvest_rate
+        if year1_rr > hist_reinvest_cap:
+            flags.append("reinvestment_capped_by_history:dcf")
 
     # Multi-Scenario 5Y Explicit Forecasts (Bear, Base, Bull)
     bear_growth = max(-0.10, base_growth - 0.04)
@@ -1738,6 +1774,7 @@ def compute_institutional_reverse_dcf(
         target_terminal_margin=target_term_m,
         base_da_pct=base_da_pct,
         base_roic=base_roic,
+        max_reinvestment_rate=hist_reinvest_cap,
     )
 
     bull_growth = base_growth + 0.04
@@ -1760,6 +1797,7 @@ def compute_institutional_reverse_dcf(
         target_terminal_margin=target_term_m,
         base_da_pct=base_da_pct,
         base_roic=base_roic,
+        max_reinvestment_rate=hist_reinvest_cap,
     )
 
     explicit_forecast_5y_scenarios = {
@@ -1807,6 +1845,7 @@ def compute_institutional_reverse_dcf(
             target_terminal_margin=target_term_m,
             base_da_pct=base_da_pct,
             base_roic=base_roic,
+            max_reinvestment_rate=hist_reinvest_cap,
         )
         return val
 

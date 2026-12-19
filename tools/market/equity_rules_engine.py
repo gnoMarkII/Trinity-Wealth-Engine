@@ -466,6 +466,13 @@ def compute_deterministic_scorecard(
     # 5. Deterministic Action Stance Truth Table Gating (Phase 5)
     # -------------------------------------------------------------
     MIN_ACTIONABLE_RR = 1.50
+    # Below this 12M upside the valuation pillar already scores its lowest band (20/100).
+    MIN_DIP_BUY_UPSIDE_PCT = -15.0
+    reverse_dcf_upside = (
+        dcf.upside_12m_pct
+        if (dcf and dcf.is_eligible and dcf.status == "available" and dcf_is_actionable)
+        else None
+    )
     if coverage_pct < 60.0 or not tactical or tactical.status != "available" or business_conviction is None:
         action_stance = "INSUFFICIENT_DATA"
         stance_mode = "wait"
@@ -519,6 +526,20 @@ def compute_deterministic_scorecard(
         action_stance = "BREAKOUT_BUY"
         stance_mode = "active"
         stance_reason = f"Stage 2 Breakout เหนือแนวต้าน (${tactical.key_resistance_level}) พร้อม Breakout R:R {tactical.breakout_current_rr:.2f}:1"
+    elif (
+        business_conviction >= 6.5
+        and tactical.price_stage == "STAGE_2_MARKUP"
+        and reverse_dcf_upside is not None
+        and reverse_dcf_upside < MIN_DIP_BUY_UPSIDE_PCT
+    ):
+        # A dip-buy plan needs the valuation to support it: the tactical buy zone is a chart level,
+        # not a margin of safety, so a deeply overvalued name waits instead of queueing a buy.
+        action_stance = "HOLD_WAIT"
+        stance_mode = "wait"
+        stance_reason = (
+            f"ธุรกิจแข็งแรงและอยู่ใน Stage 2 แต่ Reverse DCF 12M upside ({reverse_dcf_upside:+.1f}%) "
+            f"ต่ำกว่าเกณฑ์ {MIN_DIP_BUY_UPSIDE_PCT:+.0f}% — รอราคาหรือ valuation ดีขึ้นก่อนวางแผนซื้อ"
+        )
     elif business_conviction >= 6.5 and tactical.price_stage == "STAGE_2_MARKUP":
         action_stance = "ACCUMULATE_ON_DIP"
         stance_mode = "conditional"
