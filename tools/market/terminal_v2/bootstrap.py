@@ -10,6 +10,7 @@ from typing import Optional
 from tools.market.terminal_v2.adapters.bis_adapter import BisPolicyRatesHttpAdapter
 from tools.market.terminal_v2.adapters.cboe_commodity_vol_adapter import CboeCommodityVolAdapter
 from tools.market.terminal_v2.adapters.cboe_options_adapter import CboeOptionsAdapter
+from tools.market.terminal_v2.adapters.yfinance_options_adapter import FallbackOptionsChainAdapter, YFinanceOptionsAdapter
 from tools.market.terminal_v2.adapters.cftc_cot_adapter import CftcCotHttpAdapter
 from tools.market.terminal_v2.adapters.crypto_benchmark_adapter import CryptoBenchmarkAdapter
 from tools.market.terminal_v2.adapters.defillama_stablecoin_adapter import DefiLlamaStablecoinsAdapter
@@ -97,7 +98,10 @@ def create_terminal_data_service(
 
     # Adapters instantiation
     finra_adapter = FinraAdapter(cache=cache)
-    cboe_options_adapter = CboeOptionsAdapter(cache=cache)
+    # Cboe first; Yahoo Finance when Cboe refuses or is down (same snapshot shape, source labelled).
+    options_adapter = FallbackOptionsChainAdapter(
+        primary=CboeOptionsAdapter(cache=cache), fallback=YFinanceOptionsAdapter(cache=cache)
+    )
     cboe_vol_adapter = CboeCommodityVolAdapter(cache=cache)
     nyfed_adapter = NyFedAdapter(cache=cache)
     treasury_adapter = TreasuryAdapter(cache=cache)
@@ -130,7 +134,7 @@ def create_terminal_data_service(
         thai_bond_market=sec_th_adapter,
         thai_public_debt=mof_adapter,
         thai_yield_curve=thaibma_adapter,
-        options_chain=cboe_options_adapter,
+        options_chain=options_adapter,
         commodity_vol=cboe_vol_adapter,
         metals_cot=cot_adapter,
         prediction_market=polymarket_adapter,
