@@ -62,8 +62,11 @@ Demand for Blackwell platforms is incredible and continues to exceed supply. We 
 
         assert guidance is not None
         assert guidance.fiscal_quarter == "2025-Q2"
-        assert guidance.revenue_growth_guidance_pct == 125.0
-        assert guidance.operating_margin_trajectory == "expanding"
+        # The only verified quote is about demand, not revenue: the 125 % figure has no quote backing it.
+        assert guidance.revenue_growth_guidance_pct is None
+        # No verified quote discusses margins either, so the direction is dropped too.
+        assert guidance.operating_margin_trajectory is None
+        assert "unverified_guidance_metric_dropped:operating_margin_trajectory" in flags
         assert guidance.management_tone == "bullish"
         assert len(guidance.key_executive_quotes) == 1
         assert "Demand for Blackwell platforms" in guidance.key_executive_quotes[0]
@@ -185,8 +188,11 @@ We expect full-year revenue between $1.2B and $1.4B on strong cloud adoption.
     assert ctx.fiscal_quarter == "2026-Q2"
     assert ctx.revenue_growth_guidance_pct == 30.0  # (1.3B - 1.0B)/1.0B * 100
     assert ctx.operating_margin_trajectory is None  # No hardcoded "expanding" fallback!
-    margin_claim = next(c for c in ctx.verified_claims if c.metric_name == "non_gaap_operating_margin_midpoint_pct")
-    assert margin_claim.numeric_value == 22.5
+    revenue_claim = next(c for c in ctx.verified_claims if c.metric_name == "revenue_growth_guidance_pct")
+    assert "full-year revenue" in revenue_claim.quote_text
+    # The margin figure has no quote mentioning operating margin: dropped, not bound to the revenue quote.
+    assert not any(c.metric_name == "non_gaap_operating_margin_midpoint_pct" for c in ctx.verified_claims)
+    assert "unverified_guidance_metric_dropped:non_gaap_operating_margin_midpoint_pct" in flags
     assert not any("transcript_lags_reported_period" in f for f in flags)
 
     # Lagging period still preserves claims/growth with status="partial"
@@ -194,7 +200,7 @@ We expect full-year revenue between $1.2B and $1.4B on strong cloud adoption.
     assert lag_ctx is not None
     assert lag_ctx.status == "partial"
     assert lag_ctx.revenue_growth_guidance_pct == 30.0
-    assert len(lag_ctx.verified_claims) >= 2
+    assert len(lag_ctx.verified_claims) >= 1
     assert "transcript_lags_reported_period:2027-Q4" in lag_flags
 
 

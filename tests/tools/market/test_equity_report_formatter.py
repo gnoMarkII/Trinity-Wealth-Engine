@@ -223,3 +223,17 @@ def test_valuation_triangulation_renders_consensus_mean_and_exit_multiple():
     assert "Implied Exit EV/EBITDA (Gordon TV):** 4.2x" in report
     assert "Valuation Sanity Notes:** Depressed terminal exit multiple" in report
     assert "tax_policy:normalized_statutory" in report
+
+
+def test_th_price_levels_use_baht_symbol_not_dollar():
+    from schemas.micro_quant_schemas import TacticalSetup
+
+    tactical = TacticalSetup(current_price=37.6, atr_14=0.57, key_support_level=37.1, key_resistance_level=40.5,
+                             buy_zone_min=36.8, buy_zone_max=37.7, invalidation_stop_loss=36.6,
+                             tactical_target_price=40.5, status="available")
+    output = _make_output(ticker="PTT", market="TH", quant_signals=QuantSignals(
+        ticker="PTT", market="TH", evaluated_at="2026-07-20T10:00:00+00:00", tactical_setup=tactical,
+    ))
+    report = format_equity_analysis_report(output)
+    assert "฿37.10" in report or "฿37.1" in report
+    assert "$37.1" not in report

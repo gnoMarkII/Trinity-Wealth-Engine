@@ -5,6 +5,7 @@ and performs Two-Stage Quote Verification (verbatim text presence + parameter ch
 before feeding into the Deterministic Scorecard.
 """
 import hashlib
+from datetime import date
 import os
 import re
 from pathlib import Path
@@ -84,6 +85,47 @@ def _parse_iso_fiscal_quarter(period_str: Optional[str]) -> Optional[Tuple[str, 
         return None
     quarter = f"Q{((month - 1) // 3) + 1}"
     return year, quarter
+
+
+_QUARTER_PATTERNS = (
+    re.compile(r"Q([1-4])[\s_\-]*(?:FY)?[\s_\-]*(\d{4})", re.IGNORECASE),
+    re.compile(r"(\d{4})[\s_\-]*Q([1-4])", re.IGNORECASE),
+)
+MAX_TRANSCRIPT_AGE_DAYS = 200  # older than ~2 quarters: guidance is no longer current
+
+
+def _parse_quarter_tag(text: Optional[str]) -> Optional[Tuple[int, int]]:
+    """'Q3 2026' / '2026-Q3' / 'Q2_2026_X' / '2026-06-30' -> (2026, 3)."""
+    if not text:
+        return None
+    raw = str(text)
+    m = _QUARTER_PATTERNS[0].search(raw)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    m = _QUARTER_PATTERNS[1].search(raw)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    iso = _parse_iso_fiscal_quarter(raw)
+    if iso is not None:
+        return int(iso[0]), int(iso[1][1])
+    return None
+
+
+# A numeric claim is bound only to a verified quote that talks about that metric.
+_CLAIM_QUOTE_KEYWORDS = {
+    "revenue_growth_guidance_pct": ("revenue", "sales", "top line", "top-line"),
+    "billings_growth_guidance_pct": ("billings",),
+    "non_gaap_operating_margin_midpoint_pct": ("operating margin",),
+}
+
+
+def _quote_for_metric(metric_name: str, verified_quotes: List[str]) -> Optional[str]:
+    keywords = _CLAIM_QUOTE_KEYWORDS.get(metric_name, ())
+    for quote in verified_quotes:
+        lowered = quote.lower()
+        if any(k in lowered for k in keywords):
+            return quote
+    return None
 
 
 def _read_frontmatter_quick(path: Path) -> Tuple[dict[str, Any], str]:
@@ -177,34 +219,31 @@ def extract_verified_earnings_guidance(
         flags.append("missing_earnings_call_transcript")
         return None, flags
 
-    parsed_candidates.sort(key=lambda item: item[0], reverse=True)
+    def _candidate_rank(item: Tuple[Tuple[str, str, str], Path, dict[str, Any], str]) -> Tuple[Tuple[int, int], str]:
+        (date_s, period_s, name_s), _, _, _ = item
+        quarter = _parse_quarter_tag(period_s) or _parse_quarter_tag(name_s) or (0, 0)
+        return quarter, date_s
 
-    selected_entry: Optional[Tuple[Tuple[str, str, str], Path, dict[str, Any], str]] = None
+    # Newest call first: a call newer than the latest annual report is current, not lagging.
+    parsed_candidates.sort(key=_candidate_rank, reverse=True)
+    selected_entry = parsed_candidates[0]
     is_lagging = False
 
     if target_fiscal_period:
-        clean_p = target_fiscal_period.strip().upper()
-        tokens = [t for t in re.split(r"[\s_\-]+", clean_p) if t]
-        iso_fq = _parse_iso_fiscal_quarter(target_fiscal_period)
-        for entry in parsed_candidates:
-            _, f_path, f_meta, _ = entry
-            fname_upper = f_path.name.upper()
-            period_upper = str(f_meta.get("period") or "").upper()
-            combined_tag = f"{fname_upper} {period_upper}"
-            if tokens and (all(tok in fname_upper for tok in tokens) or all(tok in period_upper for tok in tokens)):
-                selected_entry = entry
-                break
-            if iso_fq is not None:
-                iso_year, iso_q = iso_fq
-                if iso_year in combined_tag and iso_q in combined_tag:
-                    selected_entry = entry
-                    break
-
-    if selected_entry is None:
-        selected_entry = parsed_candidates[0]
-        if target_fiscal_period:
+        target_q = _parse_quarter_tag(target_fiscal_period)
+        selected_q = _candidate_rank(selected_entry)[0]
+        if target_q is not None and selected_q != (0, 0) and selected_q < target_q:
             is_lagging = True
             flags.append(f"transcript_lags_reported_period:{target_fiscal_period}")
+
+    call_date_raw = str(selected_entry[2].get("date") or selected_entry[2].get("published_at") or "")[:10]
+    try:
+        call_age_days = (date.today() - date.fromisoformat(call_date_raw)).days if call_date_raw else None
+    except ValueError:
+        call_age_days = None
+    if call_age_days is not None and call_age_days > MAX_TRANSCRIPT_AGE_DAYS:
+        is_lagging = True
+        flags.append(f"stale_earnings_transcript:{call_age_days}d")
 
     _, selected_file, metadata, body = selected_entry
 
@@ -266,7 +305,8 @@ def extract_verified_earnings_guidance(
 
     # Extract explicit Revenue Growth % bound to verified quote
     rev_growth: Optional[float] = None
-    if guidance_meta.get("revenue_growth_guidance_pct") is not None and verified_quotes:
+    revenue_quote = _quote_for_metric("revenue_growth_guidance_pct", verified_quotes)
+    if guidance_meta.get("revenue_growth_guidance_pct") is not None and revenue_quote:
         try:
             rev_growth = float(guidance_meta["revenue_growth_guidance_pct"])
         except (ValueError, TypeError):
@@ -292,13 +332,20 @@ def extract_verified_earnings_guidance(
         or _parse_scalar_usd_b(guidance_meta.get("prior_fy_billings_usd"), convert_usd_to_billions=True)
     )
 
-    if rev_range is not None and fy_rev_b is not None and fy_rev_b > 0:
+    def _drop_unbacked(metric: str) -> None:
+        flag = f"unverified_guidance_metric_dropped:{metric}"
+        if flag not in flags:
+            flags.append(flag)
+
+    if rev_range is not None and fy_rev_b is not None and fy_rev_b > 0 and not revenue_quote:
+        _drop_unbacked("revenue_growth_guidance_pct")
+    elif rev_range is not None and fy_rev_b is not None and fy_rev_b > 0:
         rev_mid = (rev_range[0] + rev_range[1]) / 2.0
         computed_rev_growth = ((rev_mid - fy_rev_b) / fy_rev_b) * 100.0
         if rev_growth is None:
             rev_growth = round(computed_rev_growth, 1)
 
-        primary_quote = verified_quotes[0] if verified_quotes else f"Transcript Guidance ({period})"
+        primary_quote = revenue_quote
         verified_claims.append(
             VerifiedGuidanceClaim(
                 metric_name="revenue_growth_guidance_pct",
@@ -313,8 +360,8 @@ def extract_verified_earnings_guidance(
                 source_ref=f"vault:///{rel_path}",
             )
         )
-    elif rev_growth is not None and verified_quotes:
-        primary_quote = verified_quotes[0]
+    elif rev_growth is not None and revenue_quote:
+        primary_quote = revenue_quote
         verified_claims.append(
             VerifiedGuidanceClaim(
                 metric_name="revenue_growth_guidance_pct",
@@ -330,10 +377,13 @@ def extract_verified_earnings_guidance(
             )
         )
 
-    if billings_range is not None and fy_billings_b is not None and fy_billings_b > 0:
+    billings_quote = _quote_for_metric("billings_growth_guidance_pct", verified_quotes)
+    if billings_range is not None and fy_billings_b is not None and fy_billings_b > 0 and not billings_quote:
+        _drop_unbacked("billings_growth_guidance_pct")
+    elif billings_range is not None and fy_billings_b is not None and fy_billings_b > 0:
         billings_mid = (billings_range[0] + billings_range[1]) / 2.0
         computed_billings_growth = ((billings_mid - fy_billings_b) / fy_billings_b) * 100.0
-        primary_quote = verified_quotes[0] if verified_quotes else f"Transcript Billings Guidance ({period})"
+        primary_quote = billings_quote
         verified_claims.append(
             VerifiedGuidanceClaim(
                 metric_name="billings_growth_guidance_pct",
@@ -357,13 +407,12 @@ def extract_verified_earnings_guidance(
         if raw_margin in _MARGIN_TRAJECTORY_MAP:
             margin_trajectory = _MARGIN_TRAJECTORY_MAP[raw_margin]  # type: ignore
 
-    if op_margin_range is not None:
+    margin_quote = _quote_for_metric("non_gaap_operating_margin_midpoint_pct", verified_quotes)
+    has_margin_guidance = op_margin_range is not None or guidance_meta.get("non_gaap_operating_margin_pct") is not None
+    if has_margin_guidance and not margin_quote:
+        _drop_unbacked("non_gaap_operating_margin_midpoint_pct")
+    elif op_margin_range is not None:
         mid_margin = round((op_margin_range[0] + op_margin_range[1]) / 2.0, 2)
-        margin_quote = (
-            verified_quotes[1]
-            if len(verified_quotes) > 1
-            else (verified_quotes[0] if verified_quotes else f"Transcript Margin Guidance ({period})")
-        )
         verified_claims.append(
             VerifiedGuidanceClaim(
                 metric_name="non_gaap_operating_margin_midpoint_pct",
@@ -381,7 +430,6 @@ def extract_verified_earnings_guidance(
     elif guidance_meta.get("non_gaap_operating_margin_pct") is not None:
         try:
             scalar_margin = float(guidance_meta["non_gaap_operating_margin_pct"])
-            margin_quote = verified_quotes[0] if verified_quotes else f"Transcript Margin Guidance ({period})"
             verified_claims.append(
                 VerifiedGuidanceClaim(
                     metric_name="non_gaap_operating_margin_midpoint_pct",
@@ -399,10 +447,15 @@ def extract_verified_earnings_guidance(
         except (ValueError, TypeError):
             pass
 
+    # A margin direction counts as guidance only when a verified quote actually discusses margins.
+    if margin_trajectory is not None and not any("margin" in q.lower() for q in verified_quotes):
+        margin_trajectory = None
+        flags.append("unverified_guidance_metric_dropped:operating_margin_trajectory")
+
     status: DataStatus = "unavailable"
     if is_lagging and (rev_growth is not None or verified_claims or verified_quotes):
         status = "partial"
-    elif rev_growth is not None or verified_claims:
+    elif rev_growth is not None or verified_claims or margin_trajectory is not None:
         status = "available"
     elif verified_quotes:
         status = "partial"

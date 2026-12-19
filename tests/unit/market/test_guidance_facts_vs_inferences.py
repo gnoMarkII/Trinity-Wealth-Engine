@@ -38,16 +38,17 @@ guidance:
     assert ctx.status == "available"
     assert ctx.management_tone == "bullish"
     assert ctx.operating_margin_trajectory == "expanding"
-    assert len(ctx.verified_claims) >= 3
+    # Billings has a range but no quote mentioning billings: dropped rather than bound to the revenue quote.
+    assert len(ctx.verified_claims) == 2
+    assert "unverified_guidance_metric_dropped:billings_growth_guidance_pct" in flags
 
     # Check Sourced Claims & Baseline Growth
     # Rev growth: (8.100 - 6.7996) / 6.7996 = +19.1246% -> 19.1%
     rev_claim = next(c for c in ctx.verified_claims if c.metric_name == "revenue_growth_guidance_pct")
     assert rev_claim.numeric_value == 19.1
 
-    # Billings growth: (9.450 - 7.5537) / 7.5537 = +25.1042% -> 25.1%
-    billings_claim = next(c for c in ctx.verified_claims if c.metric_name == "billings_growth_guidance_pct")
-    assert billings_claim.numeric_value == 25.1
+    # Billings range (9.35-9.55B) is present but unquoted, so no billings claim is emitted.
+    assert not any(c.metric_name == "billings_growth_guidance_pct" for c in ctx.verified_claims)
 
     # Margin midpoint: (35.0 + 37.0) / 2 = 36.0%
     margin_claim = next(c for c in ctx.verified_claims if c.metric_name == "non_gaap_operating_margin_midpoint_pct")

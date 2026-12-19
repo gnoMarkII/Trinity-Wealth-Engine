@@ -572,7 +572,7 @@ def test_equity_guru_parity_formatting_and_pillar4_fix(tmp_path):
     assert "Execution Readiness:** `6.8 / 10`" in part01
     assert "System Composite Score:** `81.2 / 100`" in part01
     assert "Demand exceeds supply through next year." in part01
-    assert "Bear Case:** Target `$110.00`" in part01
+    assert "Bear Case:** Fair Value Today `$110.00`" in part01
     assert "MoS Entry Price Today (15% Buffer):** `$122.40`" in part01
     assert "TH-NVDA-01" in part01
     assert "Are hyperscalers still expanding AI capex?" in part01

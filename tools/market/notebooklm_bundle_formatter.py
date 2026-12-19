@@ -95,6 +95,12 @@ def _format_margin_item(label: str, item: Any) -> Optional[str]:
     return f"- **{label}:** `{item}%`"
 
 
+# The stored rating keeps its legacy value for archived sidecars; the display says what it means.
+_SLOAN_RATING_LABELS = {
+    "EARNINGS_MANIPULATION_WARNING": "HIGH_ACCRUALS (low earnings persistence, not proof of manipulation)",
+}
+
+
 def _format_forensics_lines(sloan: Any, dupont: Any) -> List[str]:
     """Render Sloan Accrual & DuPont 3-Factor forensics tables cleanly."""
     lines: List[str] = []
@@ -103,7 +109,7 @@ def _format_forensics_lines(sloan: Any, dupont: Any) -> List[str]:
             "### Sloan Accrual Quality Audit",
             f"- **Fiscal Period:** `{sloan.get('fiscal_period_end', 'N/A')}` (Prior: `{sloan.get('prior_fiscal_period_end', 'N/A')}` | Basis: `{sloan.get('assets_basis', 'N/A')}`)",
             f"- **Sloan Accrual Ratio:** `{sloan.get('sloan_accrual_ratio', 'N/A')}` (Raw: `{sloan.get('raw_sloan_accrual_ratio', 'N/A')}`)",
-            f"- **Earnings Quality Rating:** `{sloan.get('earnings_quality_rating', 'N/A')}`",
+            f"- **Earnings Quality Rating:** `{_SLOAN_RATING_LABELS.get(str(sloan.get('earnings_quality_rating')), sloan.get('earnings_quality_rating', 'N/A'))}`",
         ])
         if sloan.get("interpretation"):
             lines.append(f"- **Interpretation:** {sloan['interpretation']}")
@@ -1122,14 +1128,12 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
         if _pick(rev_dcf, "intrinsic_value_today") is not None
         else (_pick(legacy_dcf, "intrinsic_value") if _pick(legacy_dcf, "intrinsic_value") is not None else base_scenario.get("target_price"))
     )
-    target_12m = _present(
-        _pick(rev_dcf, "target_price_12m")
-        if _pick(rev_dcf, "target_price_12m") is not None
-        else base_scenario.get("target_price")
-    )
+    # Only the reverse DCF produces a 12-month target; the generic DCF base case is a value today.
+    target_12m = _present(_pick(rev_dcf, "target_price_12m"))
+    upside_is_12m = _pick(rev_dcf, "upside_12m_pct") is not None
     upside_pct = _present(
         _pick(rev_dcf, "upside_12m_pct")
-        if _pick(rev_dcf, "upside_12m_pct") is not None
+        if upside_is_12m
         else (_pick(legacy_dcf, "upside_pct") if _pick(legacy_dcf, "upside_pct") is not None else base_scenario.get("upside_pct"))
     )
     implied_growth = _present(
@@ -1272,7 +1276,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     lines.extend([
         f"2. **Valuation Attractiveness (Pillar 2):** `{pillar2_score} / 100`",
         f"   - Sector Adjusted Value Score: `{adj_value} / 100`"
-        + (f" (Peer Sector: `{quant.get('peer_sector', 'N/A')}`, Peers: `{quant.get('peer_count', 'N/A')}`, P/E vs Peer Avg: `{quant.get('pe_vs_peer_avg_pct', 'N/A')}%`{pe_part})" if quant.get("peer_sector") or quant.get("pe_vs_peer_avg_pct") is not None or pe_part else ""),
+        + (f" (Peer Sector: `{quant.get('peer_sector', 'N/A')}`, Peers: `{quant.get('peer_count', 'N/A')}`, P/E vs Peer Median: `{quant.get('pe_vs_peer_avg_pct', 'N/A')}%`{pe_part})" if quant.get("peer_sector") or quant.get("pe_vs_peer_avg_pct") is not None or pe_part else ""),
         f"   - Net Shareholder Yield: `{net_yield}%` (Buyback: `{buyback_yield}%` | Div: `{div_yield}%` | FCF Yield: `{quant.get('fcf_yield_pct', 'N/A')}%`)",
     ])
     if quant.get("price_percentile_5y") is not None or quant.get("price_zscore_5y") is not None:
@@ -1362,7 +1366,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
         "## 2. Reverse DCF & Intrinsic Value Forensic",
         f"- **Target Intrinsic Price Today:** `{ccy}{target_intrinsic}`",
         f"- **12-Month Target Price:** `{ccy}{target_12m}`",
-        f"- **DCF Upside / Downside (12M):** `{upside_pct}%`",
+        f"- **DCF Upside / Downside ({'12M' if upside_is_12m else 'vs value today'}):** `{upside_pct}%`",
         f"- **Market Price Discounted:** `{ccy}{current_price}`",
         f"- **Implied Revenue Growth (Next 5Y):** `{implied_growth}%`",
         f"- **Implied Operating Margin:** `{implied_margin}%`",
@@ -1431,9 +1435,9 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                 sc = scenarios.get(scen_name)
                 if isinstance(sc, dict):
                     lines.append(
-                        f"  - **{scen_name.title()} Case:** Target `{_fmt_num(sc.get('target_price'), prefix=ccy)}` | "
+                        f"  - **{scen_name.title()} Case:** Fair Value Today `{_fmt_num(sc.get('target_price'), prefix=ccy)}` | "
                         f"Upside `{sc.get('upside_pct', 'N/A')}%` | MoS `{sc.get('margin_of_safety_pct', 'N/A')}%` | "
-                        f"Exit EV/EBITDA `{sc.get('implied_exit_ebitda_multiple', 'N/A')}x`"
+                        f"Exit EV/EBITDA `{_fmt_num(sc.get('implied_exit_ebitda_multiple'), suffix='x')}`"
                     )
             fwd_audit = dcf_res.get("valuation_sanity_audit") or {}
             if fwd_audit:

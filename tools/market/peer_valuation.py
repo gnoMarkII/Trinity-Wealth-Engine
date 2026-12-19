@@ -21,7 +21,7 @@ log = get_logger(__name__)
 # ครอบคลุมเฉพาะ US large-cap ที่มีสภาพคล่องสูง — TH market ยังไม่มี basket รองรับ (ได้ None/flag
 # ตาม pattern เดิมที่ยอมรับว่า TH จะมีข้อมูลไม่ครบเท่า US)
 _SECTOR_PEER_BASKETS: Dict[str, List[str]] = {
-    "Technology": ["MSFT", "GOOGL", "NVDA", "ORCL"],
+    "Technology": ["MSFT", "AAPL", "NVDA", "ORCL"],  # GOOGL is Communication Services on Yahoo
     "Consumer Cyclical": ["AMZN", "TSLA", "HD", "MCD"],
     "Communication Services": ["META", "GOOGL", "NFLX", "DIS"],
     "Healthcare": ["UNH", "JNJ", "PFE", "ABBV"],
@@ -29,6 +29,9 @@ _SECTOR_PEER_BASKETS: Dict[str, List[str]] = {
     "Consumer Defensive": ["PG", "KO", "PEP", "WMT"],
     "Energy": ["XOM", "CVX", "COP"],
     "Industrials": ["CAT", "HON", "UNP"],
+    "Utilities": ["NEE", "DUK", "SO", "D"],
+    "Basic Materials": ["LIN", "SHW", "APD", "FCX"],
+    "Real Estate": ["PLD", "AMT", "EQIX", "SPG"],
 }
 
 _TH_SECTOR_PEER_BASKETS: Dict[str, List[str]] = {

@@ -278,6 +278,7 @@ def compute_canonical_insider_conviction(
                         "officer_title": text_title,
                         "is_c_suite": is_c_suite,
                         "is_10b5_1_plan": False,
+                        "reporting_owner_name": str(r.get("Insider", "") or "").strip() or None,
                     })
         except Exception as e:
             log.warning("Failed to fetch insider transactions for %s: %s", ticker, e)
@@ -308,16 +309,23 @@ def compute_canonical_insider_conviction(
     tax_withhold_cents = 0
     exercise_count = 0
     c_suite_count = 0
+    # A cluster means several people buying, so count distinct reporting owners, not lots.
+    c_suite_buyers: set[str] = set()
+    p_buyers: set[str] = set()
+    undated_skipped = 0
     buy_prices: List[float] = []
 
     for tx in txs:
         dt_str = tx.get("transaction_date") or tx.get("filing_date") or ""
         try:
             tx_dt = pd.to_datetime(dt_str, utc=True)
-            if tx_dt < cutoff:
-                continue
         except Exception:
-            pass  # If date parsing fails, include transaction within scope
+            tx_dt = pd.NaT
+        if pd.isna(tx_dt):
+            undated_skipped += 1  # cannot prove it falls in the 90-day window
+            continue
+        if tx_dt < cutoff:
+            continue
 
         acc = tx.get("accession_number") or ""
         code = str(tx.get("transaction_code", "")).upper()
@@ -345,8 +353,16 @@ def compute_canonical_insider_conviction(
             p_cents += lot_cents
             if price > 0:
                 buy_prices.append(price)
+            owner_key = str(
+                tx.get("reporting_owner_cik")
+                or tx.get("reporting_owner_name")
+                or str(tx.get("officer_title") or "").strip().lower()
+                or f"lot{p_lot_count}"
+            )
+            p_buyers.add(owner_key)
             if tx.get("is_c_suite") or any(t in str(tx.get("officer_title", "")).lower() for t in ["ceo", "cfo", "coo", "chief", "president"]):
                 c_suite_count += 1
+                c_suite_buyers.add(owner_key)
         elif code == "S" or tx_type.startswith("S"):
             if acc:
                 s_filing_accs.add(acc)
@@ -382,7 +398,7 @@ def compute_canonical_insider_conviction(
     if requires_review:
         status = "requires_review"
         signal_conf = "unavailable"
-    elif c_suite_count >= 2 or (p_lot_count >= 3 and p_cents >= 100_000_00):
+    elif len(c_suite_buyers) >= 2 or (len(p_buyers) >= 3 and p_cents >= 100_000_00):
         status = "bullish_cluster"
         signal_conf = "high" if is_authoritative else "moderate"
     elif p_lot_count >= 1:
@@ -431,4 +447,4 @@ def compute_canonical_insider_conviction(
         amendment_unresolved=requires_review,
         status=status,
         data_status="available" if not requires_review else "partial",
-    ), flags
+    ), flags + ([f"insider_undated_rows_skipped:{undated_skipped}"] if undated_skipped else [])

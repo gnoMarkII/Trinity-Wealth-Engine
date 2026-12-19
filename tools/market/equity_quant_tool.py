@@ -47,6 +47,7 @@ from tools.market.quant_scoring import (
     compute_debt_quality_score,
     compute_net_shareholder_yield,
 )
+from core.equity_analytics.sector_policy import is_balance_sheet_sector
 from core.equity_analytics.dupont_accrual import (
     compute_dupont_3factor,
     compute_sloan_accrual_ratio,
@@ -684,7 +685,12 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             sl_ta0 = getattr(sl_p0, "total_assets", None)
             ta1 = getattr(sl_p1, "total_assets", None) if sl_p1 else None
 
-            if sl_ni is not None and ocf is not None and sl_ta0 is not None:
+            sloan_not_applicable = is_balance_sheet_sector(peer_sector or info.get("sector"))
+            if sloan_not_applicable:
+                # Lenders' operating cash flow swings with loan and deposit flows: accruals mean nothing.
+                dupont_sloan_flags.append("sloan_not_applicable:financials")
+                sloan_basis = "not_applicable_balance_sheet_sector"
+            elif sl_ni is not None and ocf is not None and sl_ta0 is not None:
                 try:
                     sl = compute_sloan_accrual_ratio(
                         net_income=Decimal(str(sl_ni)),
@@ -881,7 +887,8 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             try:
                 from tools.market.terminal_v2.bootstrap import get_terminal_data_service
                 nasdaq_snap = get_terminal_data_service().get_nasdaq_consensus(provider_symbol)
-                if nasdaq_snap and nasdaq_snap.ratings:
+                # Nasdaq reports 0 when its summary text gives no count: that is unknown, not zero.
+                if nasdaq_snap and nasdaq_snap.ratings and nasdaq_snap.ratings.analyst_count > 0:
                     analyst_opinions = nasdaq_snap.ratings.analyst_count
             except Exception:
                 pass

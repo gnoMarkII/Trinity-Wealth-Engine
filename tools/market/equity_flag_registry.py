@@ -52,6 +52,7 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "th_dcf_disabled:dcf": EquityFlagCategory.INFO,
     "th_alt_valuation_disabled:dcf": EquityFlagCategory.INFO,
     "partial_session_bar_excluded:volume": EquityFlagCategory.INFO,
+    "sloan_not_applicable:financials": EquityFlagCategory.INFO,
     "beta_assumed_market:dcf": EquityFlagCategory.ASSUMPTION,
     "exit_multiple_unavailable:dcf": EquityFlagCategory.DATA_GAP,
     "beta_benchmark_proxy:beta": EquityFlagCategory.ASSUMPTION,

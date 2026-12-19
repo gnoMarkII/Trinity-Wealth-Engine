@@ -26,6 +26,10 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "ใช้ Blume-adjusted Beta ในการคิดต้นทุนส่วนทุน",
         "ปรับ Beta ดิบเข้าหาตลาด (0.67 × Beta + 0.33) เพราะ Beta จากราคาย้อนหลังมีความคลาดเคลื่อนสูง โดยเฉพาะหุ้นที่แทบไม่เคลื่อนไหวตามดัชนี",
     ),
+    "sloan_not_applicable:financials": (
+        "ไม่คำนวณ Sloan Accrual สำหรับธนาคาร/การเงิน",
+        "กระแสเงินสดจากการดำเนินงานของธุรกิจการเงินแกว่งตามเงินกู้และเงินฝาก ค่า accrual จึงไม่มีความหมาย",
+    ),
     "partial_session_bar_excluded:volume": (
         "ไม่นับแท่งราคาวันนี้ที่ตลาดยังไม่ปิด",
         "ยืนยัน volume ของ breakout ด้วยวันทำการล่าสุดที่ปิดแล้ว เพราะ volume ระหว่างวันยังไม่ครบ",
@@ -373,6 +377,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         "^SET.BK" if output.market == "TH" else "^GSPC"
     )
     currency_label = "THB" if output.market == "TH" else "USD"
+    cur = "฿" if output.market == "TH" else "$"  # price-level figures are in the listing currency
 
     lines = [
         "---",
@@ -392,11 +397,11 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
     if q.atomic_market_snapshot:
         snap = q.atomic_market_snapshot
         lines.extend([
-            f"> **Analysis Price:** **${_fmt(snap.analysis_price)}** (as of {snap.analysis_price_as_of}, Source: `{snap.price_source}` | Sync: `{snap.price_sync_status}`)",
-            f"> **Market Cap:** ${_fmt_large(snap.market_cap, '$')} | **Shares Outstanding:** {_fmt_large(snap.shares_outstanding, '')}",
+            f"> **Analysis Price:** **{cur}{_fmt(snap.analysis_price)}** (as of {snap.analysis_price_as_of}, Source: `{snap.price_source}` | Sync: `{snap.price_sync_status}`)",
+            f"> **Market Cap:** {_fmt_large(snap.market_cap, currency_label)} | **Shares Outstanding:** {_fmt_large(snap.shares_outstanding, '')}",
         ])
         if snap.price_sync_status == "quote_ohlcv_mismatch":
-            lines.append(f"> ⚠️ **Price Synchronization Warning:** Live quote mismatch detected. Analysis strictly bound to EOD unadjusted Close (${snap.latest_ohlcv_close:.2f} as of {snap.latest_ohlcv_date}).")
+            lines.append(f"> ⚠️ **Price Synchronization Warning:** Live quote mismatch detected. Analysis strictly bound to EOD unadjusted Close ({cur}{snap.latest_ohlcv_close:.2f} as of {snap.latest_ohlcv_date}).")
     lines.extend([
         f"> **Market Sentiment:** {_SENTIMENT_LABELS.get(s.market_sentiment, s.market_sentiment)}",
         f"> **ประเมินเมื่อ (Evaluated At):** {q.evaluated_at}\n",
@@ -450,7 +455,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             f"- **Position Action Hint:** `{pc.position_action_hint}`",
         ])
         if pc.is_held:
-            cost_str = f"${pc.avg_cost:,.2f}" if output.market == "US" else (f"{pc.avg_cost:,.2f} THB" if pc.avg_cost is not None else "N/A")
+            cost_str = f"{cur}{pc.avg_cost:,.2f}" if output.market == "US" else (f"{pc.avg_cost:,.2f} THB" if pc.avg_cost is not None else "N/A")
             pnl_str = f"{pc.unrealized_pnl_pct:+.2f}%" if pc.unrealized_pnl_pct is not None else "N/A"
             lines.extend([
                 f"- **Average Cost:** {cost_str} | **Unrealized P&L:** {pnl_str}",
@@ -513,11 +518,11 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             cons_upside_str = f" (Upside: {cons_upside_pct:+.1f}%)"
         range_parts = []
         if getattr(rd_cons, "consensus_target_low", None) is not None and getattr(rd_cons, "consensus_target_high", None) is not None:
-            range_parts.append(f"Range: ${rd_cons.consensus_target_low:,.2f} - ${rd_cons.consensus_target_high:,.2f}")
+            range_parts.append(f"Range: {cur}{rd_cons.consensus_target_low:,.2f} - {cur}{rd_cons.consensus_target_high:,.2f}")
         if getattr(rd_cons, "analyst_count", None):
             range_parts.append(f"{rd_cons.analyst_count} analysts")
         meta_str = f" | {' | '.join(range_parts)}" if range_parts else ""
-        lines.append(f"- **Consensus Target Mean:** **${cons_mean:,.2f}**{cons_upside_str}{meta_str}")
+        lines.append(f"- **Consensus Target Mean:** **{cur}{cons_mean:,.2f}**{cons_upside_str}{meta_str}")
     lines.append("")
 
     # -------------------------------------------------------------
@@ -549,14 +554,14 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         actionable_note = f" (⚠️ Informational Only: {rd.actionability_reason})" if not rd.is_actionable else ""
         lines.extend([
             "### 🎯 5-Year Explicit DCF & Reverse DCF Expectation Gap\n",
-            f"- **12-Month Target Price:** **${_fmt(rd.target_price_12m)}** (Upside: {_fmt(rd.upside_12m_pct)}%){actionable_note}",
+            f"- **12-Month Target Price:** **{cur}{_fmt(rd.target_price_12m)}** (Upside: {_fmt(rd.upside_12m_pct)}%){actionable_note}",
             f"- **Reverse DCF Verdict:** `{rd.valuation_verdict.upper()}`",
-            f"- **Intrinsic Value Today:** ${_fmt(rd.intrinsic_value_today)}",
+            f"- **Intrinsic Value Today:** {cur}{_fmt(rd.intrinsic_value_today)}",
             f"- **{ebit_label}:** **{_fmt(rd.reported_ebit_margin_pct)}%** ({ebit_meta})",
             f"- **Market Implied Revenue Growth:** **{_fmt(rd.market_implied_growth_pct)}%** (Solver Status: `{rd.solver_status}`)",
             f"- **Market Implied Operating Margin:** {_fmt(rd.market_implied_margin_pct)}%",
-            f"- Enterprise Value: ${_fmt_large(rd.enterprise_value, '$')} | Equity Value: ${_fmt_large(rd.equity_value, '$')}",
-            f"- PV of 5Y FCF: ${_fmt_large(rd.sum_pv_5y_fcf, '$')} | PV of Terminal Value: ${_fmt_large(rd.terminal_value_pv, '$')}",
+            f"- Enterprise Value: {_fmt_large(rd.enterprise_value, currency_label)} | Equity Value: {_fmt_large(rd.equity_value, currency_label)}",
+            f"- PV of 5Y FCF: {_fmt_large(rd.sum_pv_5y_fcf, currency_label)} | PV of Terminal Value: {_fmt_large(rd.terminal_value_pv, currency_label)}",
         ])
         if getattr(rd, "target_price_exit_multiple_12m", None) is not None:
             exit_mult_str = f"{_fmt(rd.exit_multiple_used)}x" if getattr(rd, "exit_multiple_used", None) is not None else "N/A"
@@ -565,7 +570,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
                 exit_upside = round(((rd.target_price_exit_multiple_12m - ref_price) / ref_price) * 100.0, 1)
                 exit_upside_str = f" (Upside: {exit_upside:+.1f}%)"
             lines.append(
-                f"- **Exit-Multiple Target Price (12M, EV/EBITDA {exit_mult_str}):** **${rd.target_price_exit_multiple_12m:,.2f}**{exit_upside_str}"
+                f"- **Exit-Multiple Target Price (12M, EV/EBITDA {exit_mult_str}):** **{cur}{rd.target_price_exit_multiple_12m:,.2f}**{exit_upside_str}"
             )
         if getattr(rd, "implied_exit_ebitda_multiple", None) is not None:
             lines.append(f"- **Implied Exit EV/EBITDA (Gordon TV):** {_fmt(rd.implied_exit_ebitda_multiple)}x")
@@ -576,8 +581,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         if getattr(rd, "alternative_valuation_model", None):
             lines.extend([
                 f"#### 🏛️ Sector Alternative Valuation (`{rd.alternative_valuation_model}`)\n",
-                f"- **Alternative Intrinsic Value Today:** ${_fmt(getattr(rd, 'alternative_intrinsic_value', None))}",
-                f"- **Alternative Target Price (12M):** **${_fmt(rd.alternative_target_price_12m)}** (Upside: {_fmt(rd.alternative_upside_12m_pct)}%)",
+                f"- **Alternative Intrinsic Value Today:** {cur}{_fmt(getattr(rd, 'alternative_intrinsic_value', None))}",
+                f"- **Alternative Target Price (12M):** **{cur}{_fmt(rd.alternative_target_price_12m)}** (Upside: {_fmt(rd.alternative_upside_12m_pct)}%)",
             ])
             if getattr(rd, "market_implied_roe_pct", None) is not None:
                 lines.append(f"- **Market Implied ROE:** {_fmt(rd.market_implied_roe_pct)}%")
@@ -588,7 +593,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             "### 🎯 DCF Target Price & Fair Value Engine (Legacy Proxy)\n",
             f"- **WACC (nominal):** {d.wacc_pct}%",
             f"- **Valuation Verdict:** `{d.valuation_verdict.upper()}`",
-            f"- Base Case Fair Value (today, not a 12M target): ${d.scenarios['base'].target_price} (Upside: {d.scenarios['base'].upside_pct}%)",
+            f"- Base Case Fair Value (today, not a 12M target): {cur}{d.scenarios['base'].target_price} (Upside: {d.scenarios['base'].upside_pct}%)",
             "",
         ])
 
@@ -601,16 +606,16 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         lines.extend([
             "### 📊 Tactical Setup & Execution Timing (1-3M Horizon)\n",
             f"- **Price Stage:** `{ts.price_stage}`",
-            f"- **ATR (14D):** ${_fmt(ts.atr_14)}",
-            f"- **Key Support Level:** ${_fmt(ts.key_support_level)} | **Key Resistance Level:** ${_fmt(ts.key_resistance_level)}",
-            f"- **Optimal Buy Zone:** **${_fmt(ts.buy_zone_min)} - ${_fmt(ts.buy_zone_max)}** (In Zone: {ts.is_in_buy_zone})",
-            f"- **Invalidation Stop Loss:** **${_fmt(ts.invalidation_stop_loss)}**",
-            f"- **Tactical Target (1-3M):** **${_fmt(ts.tactical_target_price)}**",
+            f"- **ATR (14D):** {cur}{_fmt(ts.atr_14)}",
+            f"- **Key Support Level:** {cur}{_fmt(ts.key_support_level)} | **Key Resistance Level:** {cur}{_fmt(ts.key_resistance_level)}",
+            f"- **Optimal Buy Zone:** **{cur}{_fmt(ts.buy_zone_min)} - {cur}{_fmt(ts.buy_zone_max)}** (In Zone: {ts.is_in_buy_zone})",
+            f"- **Invalidation Stop Loss:** **{cur}{_fmt(ts.invalidation_stop_loss)}**",
+            f"- **Tactical Target (1-3M):** **{cur}{_fmt(ts.tactical_target_price)}**",
             f"- **Current R:R Ratio:** **{_fmt(ts.current_rr_ratio)} : 1** | **Buy Zone R:R Range:** **{bz_rr_str}**",
         ])
         if ts.breakout_trigger_price:
             curr_rr_str = f"{_fmt(ts.breakout_current_rr)} : 1" if ts.breakout_current_rr is not None else "Pre-trigger (ยังไม่ถึงจุด Trigger)"
-            lines.append(f"- **Breakout Setup:** Trigger ${_fmt(ts.breakout_trigger_price)} | Target ${_fmt(ts.breakout_target_price)} | Stop ${_fmt(ts.breakout_stop_loss)} | Status: `{ts.breakout_entry_status}` (Planned R:R: {_fmt(ts.breakout_planned_rr)} : 1 | Current R:R: {curr_rr_str})")
+            lines.append(f"- **Breakout Setup:** Trigger {cur}{_fmt(ts.breakout_trigger_price)} | Target {cur}{_fmt(ts.breakout_target_price)} | Stop {cur}{_fmt(ts.breakout_stop_loss)} | Status: `{ts.breakout_entry_status}` (Planned R:R: {_fmt(ts.breakout_planned_rr)} : 1 | Current R:R: {curr_rr_str})")
         lines.append("")
 
     # -------------------------------------------------------------
@@ -621,9 +626,9 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         lines.extend([
             "### 🕵️ Canonical SEC Form 4 Insider Conviction (90 Days)\n",
             f"- **Insider Status:** `{ic.status.upper()}` (Data Status: `{ic.data_status}`)",
-            f"- Open-Market Purchases (Code P): {ic.open_market_p_count_90d} transactions (${_fmt_large(ic.open_market_p_value_usd, '$')})",
+            f"- Open-Market Purchases (Code P): {ic.open_market_p_count_90d} transactions ({_fmt_large(ic.open_market_p_value_usd, 'USD')})",
             f"- C-Suite Purchases (CEO/CFO/COO): {ic.c_suite_p_count} transactions",
-            f"- Contextual Selling (Code S): {ic.open_market_s_count_90d} transactions (${_fmt_large(ic.open_market_s_value_usd, '$')})",
+            f"- Contextual Selling (Code S): {ic.open_market_s_count_90d} transactions ({_fmt_large(ic.open_market_s_value_usd, 'USD')})",
             f"- Insider Purchase Range: ${_fmt(ic.insider_buy_range_min)} - ${_fmt(ic.insider_buy_range_max)}",
             "",
         ])
@@ -700,7 +705,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         "### 👥 Peer/Sector Comparison (Contextual — ไม่รวมใน Composite Score)\n",
         f"- Peer Sector: {_fmt(q.peer_sector)}",
         f"- Peer Relative Score: {_fmt(q.peer_relative_score)} / 100",
-        f"- P/E vs Peer Avg: {_fmt(q.pe_vs_peer_avg_pct)}%",
+        f"- P/E vs Peer Median: {_fmt(q.pe_vs_peer_avg_pct)}%",
         f"- Peer Count: {_fmt(q.peer_count)}",
         "",
         "### ⏳ Historical Price Context (ไม่ใช่ Valuation Multiple — ไม่รวมใน Composite Score)\n",

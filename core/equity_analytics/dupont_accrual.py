@@ -167,8 +167,9 @@ def compute_sloan_accrual_ratio(
         rating: Literal["HIGH_QUALITY", "NEUTRAL", "EARNINGS_MANIPULATION_WARNING"] = "EARNINGS_MANIPULATION_WARNING"
         desc = (
             f"High accruals ({sloan_display} [raw {raw_ratio:.6f}] > +0.10): "
-            "Net income substantially outpaces operating cash flow; "
-            "potential aggressive revenue recognition or capitalized expenses."
+            "Net income substantially outpaces operating cash flow, so earnings rest on accruals; "
+            "Sloan (1996) shows such earnings persist less. A prompt to check revenue recognition "
+            "and capitalised costs, not evidence of manipulation."
         )
     elif raw_ratio < Decimal("-0.10"):
         rating = "HIGH_QUALITY"
