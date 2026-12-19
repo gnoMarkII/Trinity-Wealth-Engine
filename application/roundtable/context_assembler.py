@@ -433,6 +433,28 @@ def _format_falsifier_condition(condition: Any, threshold: Any) -> str:
     return f"{cond_s} {thr_s}"
 
 
+_PIOTROSKI_CRITERIA = (
+    "roa_positive", "cfo_positive", "delta_roa_positive", "accrual_quality", "delta_leverage_improved",
+    "delta_liquidity_improved", "no_share_dilution", "delta_gross_margin_improved", "delta_asset_turnover_improved",
+)
+
+# The stored Sloan rating keeps its legacy value in archived sidecars; show what it means.
+_SLOAN_RATING_LABELS = {
+    "EARNINGS_MANIPULATION_WARNING": "HIGH_ACCRUALS (low earnings persistence, not proof of manipulation)",
+}
+
+
+def _fmt_piotroski_score(pio: Any) -> str:
+    """'7/9', or '6/6 (partial)' when only some criteria had data: a partial score is out of what was tested."""
+    if not isinstance(pio, dict) or pio.get("f_score") is None:
+        return "N/A"
+    present = [k for k in _PIOTROSKI_CRITERIA if k in pio]
+    tested = sum(1 for k in present if pio.get(k) is not None) if present else 9
+    if 0 < tested < 9:
+        return f"{pio.get('f_score')}/{tested} (partial)"
+    return f"{pio.get('f_score')}/9"
+
+
 def _format_forensics_line(sloan: Any, dupont: Any) -> str:
     """Lossless compact key-value serialization of Sloan Accrual & DuPont forensics."""
     parts: List[str] = []
@@ -448,7 +470,8 @@ def _format_forensics_line(sloan: Any, dupont: Any) -> str:
             hdr_bits.append(s_basis)
         ratio_s = _safe_str_dec(sloan.get("sloan_accrual_ratio"), "0.0001") or str(sloan.get("sloan_accrual_ratio", "N/A"))
         raw_s = _safe_str_dec(sloan.get("raw_sloan_accrual_ratio"), "0.000001") or str(sloan.get("raw_sloan_accrual_ratio", "N/A"))
-        rating_s = str(sloan.get("earnings_quality_rating") or "N/A")
+        rating_raw = str(sloan.get("earnings_quality_rating") or "N/A")
+        rating_s = _SLOAN_RATING_LABELS.get(rating_raw, rating_raw)
         interp = str(sloan.get("interpretation") or "").strip()
         if interp and ratio_s:
             # Remove redundant exact numeric echo inside interpretation when already shown inline
@@ -3187,7 +3210,7 @@ def _build_curated_equity_brief(
         sa = dcf.get("valuation_sanity_audit") or {}
         val_lines.append(
             f"- Forward DCF: actionable={dcf.get('is_actionable', True)} ({dcf.get('valuation_verdict', 'N/A')}) | "
-            f"Target [Bear={_fmt_num(bear_t)}, Base={_fmt_num(base_t)}, Bull={_fmt_num(bull_t)}] | Base MoS={_fmt_num(base_mos, '%')}{mos_ext} | WACC={_fmt_num(dcf.get('wacc_pct'), '%')} | Exit EBITDA Multiple={_fmt_num(dcf.get('implied_exit_ebitda_multiple'), 'x')}"
+            f"Fair Value Today [Bear={_fmt_num(bear_t)}, Base={_fmt_num(base_t)}, Bull={_fmt_num(bull_t)}] | Base MoS={_fmt_num(base_mos, '%')}{mos_ext} | WACC={_fmt_num(dcf.get('wacc_pct'), '%')} | Exit EBITDA Multiple={_fmt_num(dcf.get('implied_exit_ebitda_multiple'), 'x')}"
         )
         if dcf.get("actionability_reason") or dcf.get("invalidation_reasons"):
             val_lines.append(f"  * เหตุผล DCF Actionability/Invalidation: {dcf.get('actionability_reason') or '; '.join(str(x) for x in dcf.get('invalidation_reasons', []))}")
@@ -3415,7 +3438,7 @@ def _build_curated_equity_brief(
             if v is not None:
                 f_pts.append(f"{lbl}:{'PASS' if v else 'FAIL'}")
         qual_lines.append(
-            f"- Piotroski F-Score = {piotroski.get('f_score', 'N/A')}/9 ({piotroski.get('status', 'available')}): {', '.join(f_pts)}"
+            f"- Piotroski F-Score = {_fmt_piotroski_score(piotroski)} ({piotroski.get('status', 'available')}): {', '.join(f_pts)}"
         )
     icr_val = _first_non_none(rdcf.get("interest_coverage_ratio"), dcf.get("interest_coverage_ratio"), qs.get("interest_coverage"))
     cred_rating = _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating"), qs.get("synthetic_credit_rating"))
@@ -3926,7 +3949,7 @@ def _build_comparative_table(ticker_bundles: Sequence[Tuple[str, Dict[str, Any]]
             f"{_fmt_num(_first_non_none(qs.get('composite_score'), detail.get('composite_score')))} / {_fmt_num(qs.get('quality_score'))} / {_fmt_num(qs.get('value_score'))} / {_fmt_num(qs.get('growth_score'))} | "
             f"{sc.get('action_stance', 'N/A')} | DCF {dcf_str} / RDCF {rdcf_12m} | {mos_str} | "
             f"{_fmt_num(rdcf.get('market_implied_growth_pct'), '%')} vs {_fmt_num(qs.get('revenue_growth_yoy_pct'), '%')} | "
-            f"{_fmt_num(qs.get('roic_pct'), '%')} / {pio.get('f_score', 'N/A')}/9 | "
+            f"{_fmt_num(qs.get('roic_pct'), '%')} / {_fmt_piotroski_score(pio)} | "
             f"{_fmt_num(qs.get('net_debt_ebitda'), 'x')}, {cred}, MDD {mdd_s} |"
         )
     return "\n".join(rows)

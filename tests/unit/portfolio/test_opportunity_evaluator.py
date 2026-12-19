@@ -414,3 +414,27 @@ def test_w02_evaluator_wires_fx_converted_adtv_and_rejects_stale_zero_or_invalid
     assert rep_no_fx.candidates[0].adtv_thb is None
 
 
+
+
+def test_policy_flags_containing_stale_do_not_mark_the_sidecar_stale(base_candidate):
+    """erp_policy_stale / industry_beta_stale describe a policy table, not stale price evidence."""
+    from datetime import date
+
+    def _run(flags):
+        sidecar = {
+            "analysis_date": date.today().isoformat(),
+            "composite_score": 85.0,
+            "quant_signals": {"composite_score": 85.0, "data_quality_flags": flags},
+        }
+        report = OpportunityEvaluator.evaluate_all(
+            candidates=[base_candidate],
+            total_nav_thb=Decimal("1000000.00"),
+            available_cash_thb=Decimal("100000.00"),
+            sector_exposures_thb={},
+            confirmed_axis={},
+            sidecars_map={"MSFT": sidecar},
+        )
+        return report.candidates[0].evidence_readiness
+
+    assert _run(["erp_policy_stale:dcf", "industry_beta_stale:dcf", "stale_earnings_transcript:250d"]) == "sufficient"
+    assert _run(["stale_ohlcv:stale_multiple_sessions"]) == "stale"

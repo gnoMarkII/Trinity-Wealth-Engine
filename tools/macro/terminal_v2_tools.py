@@ -684,7 +684,8 @@ def fetch_nasdaq_equity_consensus(symbol: str) -> str:
         if snap.ratings:
             r = snap.ratings
             lines.extend([
-                f"- **Sell-side Consensus:** `{r.consensus}` (จากนักวิเคราะห์ {r.analyst_count} ราย)",
+                f"- **Sell-side Consensus:** `{r.consensus}`"
+                + (f" (จากนักวิเคราะห์ {r.analyst_count} ราย)" if r.analyst_count > 0 else " (ไม่ระบุจำนวนนักวิเคราะห์)"),
                 f"- **สถาบันที่ร่วมประเมิน:** {', '.join(r.broker_names[:4]) if r.broker_names else 'N/A'}",
             ])
 

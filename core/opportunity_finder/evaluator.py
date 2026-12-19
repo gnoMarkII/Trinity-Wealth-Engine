@@ -50,6 +50,17 @@ def _first_present(*values: Any) -> Any:
     return None
 
 
+# Only a stale price series makes the whole sidecar stale. Policy-table and context flags that merely
+# contain the word (erp_policy_stale, industry_beta_stale, stale_earnings_transcript, ...) do not.
+_STALE_PRICE_FLAG_PREFIXES = ("stale_ohlcv", "stale_eod", "stale_multiple_sessions")
+
+
+def _has_stale_price_flag(flags: Any) -> bool:
+    if not isinstance(flags, (list, tuple)):
+        return False
+    return any(str(f).strip().lower().startswith(_STALE_PRICE_FLAG_PREFIXES) for f in flags)
+
+
 def _resolve_opportunity_sidecar(
     cand: OpportunityCandidate,
     sidecars: Dict[str, Any],
@@ -256,7 +267,7 @@ class OpportunityEvaluator:
                 sidecar_data.get("is_stale") is True
                 or sidecar_data.get("status") == "stale"
                 or "stale" in str(sidecar_data.get("freshness_status", "")).lower()
-                or "stale" in str(quant.get("data_quality_flags", [])).lower()
+                or _has_stale_price_flag(quant.get("data_quality_flags"))
             )
             if analysis_date:
                 # Check date age if valid ISO/date string; fail closed on malformed date
