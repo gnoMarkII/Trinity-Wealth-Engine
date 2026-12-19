@@ -119,7 +119,7 @@ def get_thai_investor_flow(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -137,7 +137,7 @@ def get_thai_retail_gold(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -157,7 +157,7 @@ def get_macro_series(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -178,7 +178,7 @@ def get_perps_quote(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -197,7 +197,7 @@ def get_market_valuation(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -216,7 +216,7 @@ def get_market_breadth(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -247,7 +247,7 @@ def get_equity_short_volume(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -282,7 +282,7 @@ def get_equity_options_chain(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -304,7 +304,7 @@ def get_equity_max_pain(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -326,7 +326,7 @@ def get_equity_put_call_ratios(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -344,7 +344,7 @@ def get_nyfed_reference_rates(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -363,7 +363,7 @@ def get_treasury_yield_curve(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -382,7 +382,7 @@ def get_treasury_auctions(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -401,7 +401,7 @@ def get_treasury_debt(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -419,7 +419,7 @@ def get_thai_fund_allocation(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -437,7 +437,7 @@ def get_thai_bonds_market(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -455,7 +455,7 @@ def get_thai_bonds_issuance(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -473,7 +473,7 @@ def get_thai_public_debt(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -492,7 +492,7 @@ def get_thai_yield_curve(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -511,7 +511,7 @@ def get_prediction_markets(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -532,7 +532,7 @@ def get_spot_etf_flows(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -550,7 +550,7 @@ def get_stablecoin_supply(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -568,7 +568,7 @@ def get_crypto_benchmark(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -586,7 +586,7 @@ def get_crypto_macro_liquidity(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -609,7 +609,7 @@ def get_financial_stress(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -630,7 +630,7 @@ def get_metals_cot(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -648,7 +648,7 @@ def get_global_policy_rates(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -669,7 +669,7 @@ def get_nasdaq_consensus(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -697,7 +697,7 @@ def get_commodity_volatility(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -722,7 +722,7 @@ def get_treasury_auction_demand(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -743,7 +743,7 @@ def get_sec_financials(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -765,7 +765,7 @@ def get_sec_insider_trades(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 
@@ -787,7 +787,7 @@ def get_equity_news_discovery(
     except DataUnavailableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except ProviderError as exc:
-        code = exc.status_code or status.HTTP_502_BAD_GATEWAY
+        code = exc.status_code or status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail=str(exc))
 
 

@@ -598,7 +598,7 @@ def test_api_commodity_volatility_single(client):
 
 def test_api_commodity_volatility_invalid_symbol(client):
     resp = client.get("/api/v2/market/commodities/volatility?symbol=INVALID")
-    assert resp.status_code in (400, 502)
+    assert resp.status_code in (400, 503)
 
 
 def test_api_treasury_auction_demand(client):
@@ -657,3 +657,15 @@ def test_api_equity_news_discovery(client):
     assert len(data["items"][0]["headline"]) > 0
     assert len(data["items"][0]["publisher"]) > 0
     assert "http" in data["items"][0]["article_url"]
+
+
+def test_provider_failure_maps_to_503_unless_provider_gives_a_status(client):
+    """CLAUDE.md 4.3: an unavailable external provider is 503; a provider-supplied status (e.g. 404) is kept."""
+    failing = MagicMock()
+    app.dependency_overrides[get_terminal_data_service] = lambda: failing
+
+    failing.get_options_chain.side_effect = ProviderError("403 Forbidden from upstream", source="Cboe")
+    assert client.get("/api/v2/market/equity/options/NVDA").status_code == 503
+
+    failing.get_options_chain.side_effect = ProviderError("not found", source="Cboe", status_code=404)
+    assert client.get("/api/v2/market/equity/options/ZZZZ").status_code == 404
