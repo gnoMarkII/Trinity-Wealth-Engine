@@ -17,8 +17,8 @@ def test_reverse_dcf_actionability_when_erp_negative():
             provider="FRED",
             is_valid=True,
         ),
-        "obs_erp_gspc": MarketObservable(
-            observable_id="obs_erp_gspc",
+        "obs_capm_erp": MarketObservable(
+            observable_id="obs_capm_erp",
             asset_bucket="equities",
             region="US",
             indicator="ERP_GSPC",
@@ -64,8 +64,8 @@ def test_reverse_dcf_actionability_when_wacc_below_terminal_growth():
             provider="FRED",
             is_valid=True,
         ),
-        "obs_erp_gspc": MarketObservable(
-            observable_id="obs_erp_gspc",
+        "obs_capm_erp": MarketObservable(
+            observable_id="obs_capm_erp",
             asset_bucket="equities",
             region="US",
             indicator="ERP_GSPC",

@@ -102,3 +102,36 @@ def test_manifest_building_and_offline_replay(tmp_path):
         assert replayed["breakout_planned_rr"] == 2.00
     finally:
         ev_store._DEFAULT_CAS_DIR = orig_dir
+
+
+@pytest.mark.parametrize("currency_basis, expect_target", [("converted", True), ("fx_unavailable", False)])
+def test_replay_skips_reverse_dcf_when_live_currency_basis_was_unusable(tmp_path, currency_basis, expect_target):
+    today_str = (pd.Timestamp.now(tz="UTC").normalize() - pd.offsets.BDay(1)).strftime("%Y-%m-%d")
+    dates = pd.bdate_range(end=today_str, periods=250)
+    df_1y = pd.DataFrame({
+        "Date": dates.strftime("%Y-%m-%d"), "Open": [100.0] * 250, "High": [102.0] * 250,
+        "Low": [98.0] * 250, "Close": [100.0] * 250, "Volume": [1000000] * 250,
+    })
+    raw_payloads = {
+        "market_data": {"symbol": "TSM", "currentPrice": 100.0, "sharesOutstanding": 1_000_000_000,
+                        "marketCap": 100_000_000_000},
+        "technical_ohlcv_1y": df_1y.to_dict(orient="records"),
+        "valuation_parameters": {
+            "base_revenue": 20_000_000_000, "base_ebit_margin_pct": 30.0, "total_cash": 1e9,
+            "total_debt": 1e9, "beta": 1.1, "currency_basis": currency_basis,
+        },
+        "macro_valuation": {"risk_free_rate_pct": 4.25, "erp_pct": 4.6},
+    }
+    import tools.market.evidence_store as ev_store
+    cas_dir = tmp_path / "cas"
+    cas_dir.mkdir(parents=True, exist_ok=True)
+    orig_dir = ev_store._DEFAULT_CAS_DIR
+    ev_store._DEFAULT_CAS_DIR = cas_dir
+    try:
+        snapshot = build_analysis_evidence_snapshot(
+            ticker="TSM", market="US", as_of_date=today_str, raw_payloads=raw_payloads, derived_features={},
+        )
+        replayed, _, _ = replay_analysis_from_manifest(snapshot, base_dir=cas_dir)
+        assert (replayed["reverse_dcf_target_12m"] is not None) is expect_target
+    finally:
+        ev_store._DEFAULT_CAS_DIR = orig_dir

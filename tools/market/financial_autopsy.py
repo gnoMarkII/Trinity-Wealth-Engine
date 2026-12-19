@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import time
 import requests
+from core.equity_analytics.sector_policy import is_balance_sheet_sector
 import pandas as pd
 import yfinance as yf
 from pydantic import BaseModel, model_validator
@@ -71,6 +72,9 @@ class FinancialAutopsyPeriod(BaseModel):
     current_liabilities: Optional[float] = None
     long_term_debt: Optional[float] = None
     stockholders_equity: Optional[float] = None
+    cash_and_equivalents: Optional[float] = None  # cash + short-term investments (Damodaran invested-capital convention)
+    inventory: Optional[float] = None
+    minority_interest: Optional[float] = None  # book value of non-controlling interests (claim on consolidated cash flow)
     shares_outstanding: Optional[float] = None
     source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
     period_type: Optional[Literal["annual", "quarterly", "ttm", "unknown"]] = None
@@ -91,6 +95,8 @@ class FinancialAutopsySnapshot(BaseModel):
     forward_pe: Optional[float] = None
     market_cap: Optional[float] = None
     health_summary: Optional[str] = None
+    # Latest k quarters vs the same k quarters a year earlier (k = 2-4): fresher than annual YoY.
+    trailing_quarters_growth: Optional[Dict[str, Any]] = None
 
     @property
     def market_cap_formatted(self) -> str:
@@ -203,6 +209,57 @@ def _extract_df_val_aligned(df: Any, target_dt: Any, candidate_rows: List[str], 
     return None
 
 
+def _trailing_quarters_yoy(q_financials: Any) -> Optional[Dict[str, Any]]:
+    """Revenue / net income growth of the latest k quarters vs the same k quarters a year earlier.
+
+    k = min(4, quarters with revenue - 4), k >= 1 (callers decide whether one quarter is enough;
+    Yahoo usually leaves older quarters blank, so k is often 1). Each quarter
+    must have its year-ago partner 350-380 days earlier, so gaps in the series cannot misalign it.
+    """
+    if q_financials is None or not isinstance(q_financials, pd.DataFrame) or q_financials.empty:
+        return None
+    dated = []
+    rev_labels = ["Total Revenue", "Operating Revenue"]
+    rev_row = next((label for label in rev_labels if label in q_financials.index), None)
+    if rev_row is None:
+        return None
+    for column in q_financials.columns:
+        ts = pd.to_datetime(column, errors="coerce")
+        if not pd.isna(ts) and pd.notna(q_financials.loc[rev_row, column]):
+            dated.append((ts.normalize(), column))
+    dated.sort(key=lambda item: item[0], reverse=True)
+    k = min(4, len(dated) - 4)
+    if k < 1:
+        return None
+    for i in range(k):
+        gap = (dated[i][0] - dated[i + 4][0]).days
+        if not (350 <= gap <= 380):
+            return None
+
+    def _growth(labels: List[str]) -> Optional[float]:
+        recent, prior = [], []
+        for i in range(k):
+            recent.append(_extract_df_val_aligned(q_financials, dated[i][1], labels))
+            prior.append(_extract_df_val_aligned(q_financials, dated[i + 4][1], labels))
+        if any(v is None for v in recent + prior):
+            return None
+        base = sum(prior)
+        if base <= 0:
+            return None
+        return round((sum(recent) - base) / base * 100, 2)
+
+    rev = _growth(rev_labels)
+    ni = _growth(["Net Income", "Net Income Common Stockholders"])
+    if rev is None:
+        return None
+    return {
+        "revenue_growth_yoy_pct": rev,
+        "net_income_growth_yoy_pct": ni,
+        "quarters": k,
+        "period_end": dated[0][0].strftime("%Y-%m-%d"),
+    }
+
+
 def _build_rolling_ttm_period(
     q_financials: Any,
     q_cashflow: Any,
@@ -291,14 +348,16 @@ def _build_rolling_ttm_period(
     ttm_capex = 0.0
     ttm_fcf = 0.0
     ttm_deprec = 0.0
+    ttm_div = 0.0
+    n_div = 0
 
-    has_op_inc = False
-    has_ebit = False
-    has_net_inc = False
-    has_ocf = False
-    has_capex = False
-    has_fcf = False
-    has_deprec = False
+    n_op_inc = 0
+    n_ebit = 0
+    n_net_inc = 0
+    n_ocf = 0
+    n_capex = 0
+    n_fcf = 0
+    n_deprec = 0
 
     for period in periods:
         fin_col = period["fin_col"]
@@ -326,17 +385,17 @@ def _build_rolling_ttm_period(
         op_inc = _extract_df_val(q_financials, fin_col, ["Operating Income", "Total Operating Income As Reported"]) if fin_col is not None else None
         if op_inc is not None:
             ttm_op_inc += op_inc
-            has_op_inc = True
+            n_op_inc += 1
 
         ebit = _extract_df_val(q_financials, fin_col, ["EBIT", "Operating Income", "Total Operating Income As Reported"]) if fin_col is not None else None
         if ebit is not None:
             ttm_ebit += ebit
-            has_ebit = True
+            n_ebit += 1
 
         net_inc = _extract_df_val(q_financials, fin_col, ["Net Income", "Net Income Common Stockholders", "Net Income Loss"]) if fin_col is not None else None
         if net_inc is not None:
             ttm_net_inc += net_inc
-            has_net_inc = True
+            n_net_inc += 1
 
         ocf = _extract_df_val(q_cashflow, cf_col, ["Operating Cash Flow", "Total Cash From Operating Activities", "Cash Flow From Continuing Operating Activities"]) if cf_col is not None else None
         capex = _extract_df_val(q_cashflow, cf_col, ["Capital Expenditure", "Capital Expenditures"]) if cf_col is not None else None
@@ -344,25 +403,37 @@ def _build_rolling_ttm_period(
 
         if ocf is not None:
             ttm_ocf += ocf
-            has_ocf = True
+            n_ocf += 1
         if capex is not None:
             ttm_capex += abs(capex)
-            has_capex = True
+            n_capex += 1
         deprec = _extract_df_val(q_cashflow, cf_col, ["Depreciation And Amortization", "Depreciation & Amortization", "Depreciation Amortization Depletion", "Depreciation"]) if cf_col is not None else None
         if deprec is None and fin_col is not None:
             deprec = _extract_df_val(q_financials, fin_col, ["Depreciation And Amortization", "Depreciation & Amortization", "Depreciation Amortization Depletion", "Depreciation"])
         if deprec is not None:
             ttm_deprec += abs(deprec)
-            has_deprec = True
+            n_deprec += 1
+        div = _extract_df_val(q_cashflow, cf_col, ["Common Stock Dividend Paid", "Cash Dividends Paid", "Dividends Paid"]) if cf_col is not None else None
+        if div is not None:
+            ttm_div += abs(div)
+            n_div += 1
         if fcf is not None:
             ttm_fcf += fcf
-            has_fcf = True
+            n_fcf += 1
         elif ocf is not None and capex is not None:
             ttm_fcf += (ocf - abs(capex))
-            has_fcf = True
+            n_fcf += 1
 
+    # A TTM figure is the sum of exactly four quarters; three quarters understate it by ~25 %.
     has_rev = revenue_quarters == 4
     has_gp = gross_profit_quarters == 4
+    has_op_inc, has_ebit, has_net_inc = n_op_inc == 4, n_ebit == 4, n_net_inc == 4
+    has_ocf, has_capex, has_fcf, has_deprec = n_ocf == 4, n_capex == 4, n_fcf == 4, n_deprec == 4
+    ttm_payout = (
+        round(ttm_div / ttm_net_inc * 100.0, 2)
+        if (n_div == 4 and has_net_inc and ttm_net_inc > 0)
+        else None
+    )
     latest_q = periods[0]["date"]
     dt_str = latest_q.strftime("%Y-%m-%d")
 
@@ -377,6 +448,8 @@ def _build_rolling_ttm_period(
         operating_income=round(ttm_op_inc, 2) if has_op_inc else None,
         ebit=round(ttm_ebit, 2) if has_ebit else None,
         net_income=round(ttm_net_inc, 2) if has_net_inc else None,
+        dividends_paid=-round(ttm_div, 2) if n_div == 4 else None,
+        payout_ratio_pct=ttm_payout,
         source_tier="filing_authoritative",
         period_type="ttm",
     )
@@ -563,7 +636,11 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         curr_liab = _extract_df_val_aligned(balance_sheet, col, ["Current Liabilities", "Total Current Liabilities", "Liabilities Current"])
         lt_debt_val = _extract_df_val_aligned(balance_sheet, col, ["Long Term Debt And Capital Lease Obligation", "Long Term Debt", "Long Term Debt Noncurrent"])
         stock_equity = _extract_df_val_aligned(balance_sheet, col, ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"])
-        shares_out = _extract_df_val_aligned(balance_sheet, col, ["Share Issued", "Ordinary Shares Number", "Common Stock"])
+        cash_eq = _extract_df_val_aligned(balance_sheet, col, ["Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents"])
+        minority = _extract_df_val_aligned(balance_sheet, col, ["Minority Interest"])
+        inventory_val = _extract_df_val_aligned(balance_sheet, col, ["Inventory"])
+        # "Common Stock" is the par-value dollar line, not a share count.
+        shares_out = _extract_df_val_aligned(balance_sheet, col, ["Ordinary Shares Number", "Share Issued"])
 
         # Financials / Income statement items
         rev = _extract_df_val_aligned(financials, col, ["Total Revenue", "Operating Revenue", "Revenue"])
@@ -574,8 +651,10 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         ebit_val = _extract_df_val_aligned(financials, col, ["EBIT", "Total Operating Income As Reported", "Operating Income"])
         op_income_val = _extract_df_val_aligned(financials, col, ["Operating Income", "Total Operating Income As Reported", "EBIT"])
         interest_exp = _extract_df_val_aligned(financials, col, ["Interest Expense", "Interest Expense Non Operating"])
-        tax_exp = _extract_df_val_aligned(financials, col, ["Tax Provision", "Tax Effect Of Unusual Items"])
-        pretax_inc = _extract_df_val_aligned(financials, col, ["Pretax Income", "Net Income From Continuing Operation Net Minority Interest"])
+        # No substitutes: "Tax Effect Of Unusual Items" is not the provision and continuing-ops net
+        # income is after tax; a missing pair falls back to the statutory rate downstream instead.
+        tax_exp = _extract_df_val_aligned(financials, col, ["Tax Provision", "Income Tax Expense"])
+        pretax_inc = _extract_df_val_aligned(financials, col, ["Pretax Income", "Income Before Tax"])
 
         # Payout ratio
         payout_pct = None
@@ -609,6 +688,9 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
                     current_liabilities=curr_liab,
                     long_term_debt=lt_debt_val,
                     stockholders_equity=stock_equity,
+                    cash_and_equivalents=cash_eq,
+                    minority_interest=minority,
+                    inventory=inventory_val,
                     shares_outstanding=shares_out,
                     source_tier="primary_best_effort",
                     period_type="annual",
@@ -656,6 +738,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         retrieval_timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         periods=periods,
         ttm_period=ttm_period,
+        trailing_quarters_growth=_trailing_quarters_yoy(q_financials),
         current_pe=current_pe,
         forward_pe=forward_pe,
         market_cap=market_cap,
@@ -676,8 +759,8 @@ def calculate_piotroski_f_score(
     sector: Optional[str] = None,
 ) -> PiotroskiFScoreBreakdown:
     """คำนวณ Piotroski F-Score 9 ข้อเต็มรูปแบบ (0-9) พร้อมกฎ Sector Exclusion และ Data Status ชัดเจน"""
-    excluded_sectors = ["financials", "financial services", "real estate", "banks", "insurance", "reit"]
-    if sector and sector.strip().lower() in excluded_sectors:
+    # Same predicate as the DCF exclusion (substring match, so "Banks - Regional" is caught too).
+    if is_balance_sheet_sector(sector):
         return PiotroskiFScoreBreakdown(
             f_score=None,
             status="not_applicable",
@@ -714,8 +797,13 @@ def calculate_piotroski_f_score(
         accrual = t0.operating_cash_flow > t0.net_income
 
     delta_lev = None
-    lt_debt0 = t0.long_term_debt if t0.long_term_debt is not None else t0.total_debt
-    lt_debt1 = t1.long_term_debt if t1.long_term_debt is not None else t1.total_debt
+    # Compare like with like: long-term debt in both years, else total debt in both years.
+    if t0.long_term_debt is not None and t1.long_term_debt is not None:
+        lt_debt0, lt_debt1 = t0.long_term_debt, t1.long_term_debt
+    elif t0.total_debt is not None and t1.total_debt is not None:
+        lt_debt0, lt_debt1 = t0.total_debt, t1.total_debt
+    else:
+        lt_debt0 = lt_debt1 = None
     if lt_debt0 is not None and lt_debt1 is not None:
         if t0.total_assets and t0.total_assets > 0 and t1.total_assets and t1.total_assets > 0:
             lev0 = lt_debt0 / t0.total_assets

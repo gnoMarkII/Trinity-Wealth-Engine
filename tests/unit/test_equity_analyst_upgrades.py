@@ -110,7 +110,7 @@ def test_bank_and_reit_alternative_valuation():
     alt_model, alt_intrinsic, alt_target, alt_upside, implied_roe, alt_flags = compute_sector_alternative_valuation(
         sector="Financial Services - Banks",
         current_price=100.0,
-        market="TH",
+        market="US",
         roe_pct=10.5,
         book_value_per_share=120.0,
     )
@@ -124,7 +124,7 @@ def test_bank_and_reit_alternative_valuation():
         compute_sector_alternative_valuation(
             sector="Real Estate - REIT",
             current_price=10.0,
-            market="TH",
+            market="US",
             dividend_yield_pct=8.5,
         )
     )
@@ -134,8 +134,8 @@ def test_bank_and_reit_alternative_valuation():
 
     # 3. Integration into compute_institutional_reverse_dcf() for Bank
     rd, flags = compute_institutional_reverse_dcf(
-        ticker="SCB.BK",
-        market="TH",
+        ticker="USB",
+        market="US",
         sector="Financial Services - Banks",
         current_price=100.0,
         shares_outstanding=3_300_000_000,
@@ -148,6 +148,12 @@ def test_bank_and_reit_alternative_valuation():
     assert rd.alternative_valuation_model == "justified_pbv"
     assert rd.alternative_target_price_12m is not None
     assert rd.alternative_upside_12m_pct is not None
+
+    # 4. Thai banks/REITs: justified P/BV and DDM are switched off (THB rf ~2 % inflates them).
+    th_out = compute_sector_alternative_valuation(
+        sector="Financial Services - Banks", current_price=100.0, market="TH", roe_pct=10.5, book_value_per_share=120.0,
+    )
+    assert th_out[0] is None and "th_alt_valuation_disabled:dcf" in th_out[5]
 
 
 # =====================================================================

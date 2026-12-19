@@ -21,6 +21,7 @@ TRANSACTION_CODE_WEIGHTS = {
     "A": 0.1,                    # Grant/Award
     "F": 0.05,                   # Tax withholding
     "G": 0.05,                   # Gift
+    "UNKNOWN": 0.0,              # Missing transaction code: carries no signal
 }
 
 
@@ -125,7 +126,8 @@ def parse_form4_xml(
     for i, tx_node in enumerate(root.findall(".//nonDerivativeTransaction")):
         security_title = tx_node.findtext(".//securityTitle/value", default="Common Stock").strip()
         tx_date = tx_node.findtext(".//transactionDate/value", default="").strip()
-        tx_code = tx_node.findtext(".//transactionCoding/transactionCode", default="P").strip().upper()
+        # No code must never read as an open-market purchase ("P" is the strongest bullish signal).
+        tx_code = tx_node.findtext(".//transactionCoding/transactionCode", default="").strip().upper()
         shares_str = tx_node.findtext(".//transactionAmounts/transactionShares/value", default="0").strip()
         price_str = tx_node.findtext(".//transactionAmounts/transactionPricePerShare/value", default="0").strip()
         acq_disp = tx_node.findtext(".//transactionAmounts/transactionAcquiredDisposedCode/value", default="A").strip().upper()
@@ -179,7 +181,7 @@ def parse_form4_xml(
         elif tx_code == "M":
             granular_type = "M_EXERCISE"
         else:
-            granular_type = tx_code
+            granular_type = tx_code or "UNKNOWN"
 
         tx_id = f"{accession_number}_nd_{i}"
         weight = TRANSACTION_CODE_WEIGHTS.get(granular_type, 0.2)

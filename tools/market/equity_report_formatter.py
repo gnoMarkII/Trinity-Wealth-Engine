@@ -17,6 +17,116 @@ def _fmt(value) -> str:
 
 
 DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
+    # dcf_valuation.py — phase B (US)
+    "erp_policy_constant:dcf": (
+        "ใช้ ERP ตามค่า implied ERP ของ Damodaran",
+        "ไม่มีข้อมูล ERP แบบ CAPM ในระบบ จึงใช้ค่า implied ERP รายเดือนที่ Damodaran เผยแพร่ (ระบุวันที่ใน observable_refs)",
+    ),
+    "blume_adjusted_beta:dcf": (
+        "ใช้ Blume-adjusted Beta ในการคิดต้นทุนส่วนทุน",
+        "ปรับ Beta ดิบเข้าหาตลาด (0.67 × Beta + 0.33) เพราะ Beta จากราคาย้อนหลังมีความคลาดเคลื่อนสูง โดยเฉพาะหุ้นที่แทบไม่เคลื่อนไหวตามดัชนี",
+    ),
+    "partial_session_bar_excluded:volume": (
+        "ไม่นับแท่งราคาวันนี้ที่ตลาดยังไม่ปิด",
+        "ยืนยัน volume ของ breakout ด้วยวันทำการล่าสุดที่ปิดแล้ว เพราะ volume ระหว่างวันยังไม่ครบ",
+    ),
+    "th_alt_valuation_disabled:dcf": (
+        "ปิด P/BV และ DDM สำหรับหุ้นไทยชั่วคราว",
+        "ต้นทุนส่วนทุนที่ได้จาก rf ไทยราว 2% ต่ำจนมูลค่าตาม P/BV และ DDM สูงเกินจริง จึงใช้ value score แทน",
+    ),
+    "beta_assumed_market:dcf": (
+        "สมมติ Beta = 1.0",
+        "ไม่มี Beta ของหุ้นตัวนี้ การประเมินแบบ P/BV หรือ DDM จึงใช้ค่าเท่าตลาด",
+    ),
+    "exit_multiple_unavailable:dcf": (
+        "คำนวณ Exit Multiple ไม่ได้",
+        "ไม่มี EBIT หรือค่าเสื่อมราคาของงวดเดียวกัน จึงไม่รายงาน EV/EBITDA ปลายทาง (เดิมประมาณจาก FCF)",
+    ),
+    "th_dcf_disabled:dcf": (
+        "ปิด DCF สำหรับหุ้นไทยชั่วคราว",
+        "rf ไทยราว 2% ทำให้ WACC ลบ g แคบมาก มูลค่าปลายทางครอบงำผลลัพธ์ จึงใช้ value score จาก P/E, P/BV, EV/EBITDA ประเมินมูลค่าแทน",
+    ),
+    "minority_interest_deducted:dcf": (
+        "หักส่วนของผู้ถือหุ้นส่วนน้อยออกจากมูลค่า",
+        "กระแสเงินสดในงบรวมมีส่วนของผู้ถือหุ้นส่วนน้อยในบริษัทลูกอยู่ด้วย จึงหักมูลค่าตามบัญชีของส่วนนี้ออกเหมือนหนี้",
+    ),
+    "fcf_metrics_not_applicable:financials": (
+        "ไม่ใช้ตัวชี้วัด FCF / OCF / ROIC กับธุรกิจการเงิน",
+        "เงินฝากและสินเชื่อไหลผ่านกระแสเงินสดจากการดำเนินงาน และหนี้คือวัตถุดิบของธนาคาร ตัวชี้วัดเหล่านี้จึงไม่มีความหมาย ใช้ ROE และ P/BV แทน",
+    ),
+    "beta_benchmark_proxy:beta": (
+        "ใช้ TDEX.BK แทนดัชนี SET ในการคำนวณ Beta",
+        "Yahoo ไม่มีราคาย้อนหลังของ ^SET.BK จึงใช้ ETF ที่ตาม SET50 เป็นตัวแทนตลาด ดู metric_basis.beta_benchmark",
+    ),
+    "fundamental_pillar_unavailable:scorecard": (
+        "ไม่มีข้อมูลคุณภาพพื้นฐาน",
+        "ตัดเสาหลัก Fundamental Quality ออกจากคะแนน Conviction และเกลี่ยน้ำหนักให้เสาที่เหลือแทนการใส่ค่ากลาง 50",
+    ),
+    "expectations_pillar_unavailable:scorecard": (
+        "ไม่มีข้อมูล Guidance หรือ EPS Revision",
+        "ตัดเสาหลัก Guidance & Expectations ออกจากคะแนน Conviction และเกลี่ยน้ำหนักให้เสาที่เหลือแทนการใส่ค่ากลาง 50",
+    ),
+    "bottom_up_beta:dcf": (
+        "ใช้ Bottom-up Beta ของกลุ่มอุตสาหกรรม",
+        "Beta จากราคาย้อนหลังแทบไม่สัมพันธ์กับดัชนี จึงใช้ unlevered beta ของอุตสาหกรรม (Damodaran) ปรับด้วยหนี้ต่อทุนของบริษัท ดูรายละเอียดใน metric_basis",
+    ),
+    "beta_low_correlation:beta": (
+        "ราคาหุ้นแทบไม่เคลื่อนไหวตามดัชนี",
+        "ความสัมพันธ์ของผลตอบแทนรายวันกับดัชนีต่ำกว่า 0.30 ค่า Beta จาก regression จึงเชื่อถือไม่ได้",
+    ),
+    "industry_beta_unmapped:dcf": (
+        "จับคู่อุตสาหกรรมเพื่อหา Bottom-up Beta ไม่ได้",
+        "Beta จากราคาย้อนหลังเชื่อถือไม่ได้ แต่ไม่พบกลุ่มอุตสาหกรรมที่ตรงกัน จึงยังใช้ Blume-adjusted Beta",
+    ),
+    "industry_beta_stale:dcf": (
+        "ตาราง Industry Beta เก่าเกิน 15 เดือน",
+        "ควรอัปเดตตาราง Damodaran ใน core/equity_analytics/industry_betas.py",
+    ),
+    "kd_floored_to_marginal:dcf": (
+        "ปรับ Cost of Debt ขึ้นเป็นต้นทุนกู้ใหม่",
+        "ดอกเบี้ยจ่ายจริงต่อหนี้ต่ำกว่าอัตราไร้ความเสี่ยงบวกส่วนต่างเครดิต จึงใช้ต้นทุนกู้ใหม่ตามอันดับเครดิตสังเคราะห์แทน",
+    ),
+    "erp_policy_stale:dcf": (
+        "ค่า ERP อ้างอิงเก่าเกิน 60 วัน",
+        "ควรอัปเดตค่า implied ERP ของ Damodaran ใน core/equity_analytics/erp_policy.py",
+    ),
+    "fcff_interest_unavailable:dcf": (
+        "ไม่มีข้อมูลดอกเบี้ยจ่าย จึงแปลง FCF เป็น FCFF ไม่ได้",
+        "บริษัทมีหนี้แต่ไม่พบดอกเบี้ยจ่าย DCF จึงใช้ FCF หลังดอกเบี้ย ซึ่งอาจประเมินมูลค่าต่ำไปเล็กน้อย",
+    ),
+    "reinvestment_fixed_fallback:dcf": (
+        "ใช้อัตรา Reinvestment คงที่ 10%",
+        "ไม่มี ROIC ที่ใช้ได้ จึงผูกการลงทุนเพิ่มกับการเติบโตไม่ได้",
+    ),
+    "revenue_consensus_unavailable:growth": (
+        "ไม่มี consensus รายได้ของนักวิเคราะห์",
+        "ประมาณการเติบโตใช้ข้อมูลในอดีตและค่าพื้นฐานแทน",
+    ),
+    # fundamentals_currency.py
+    "currency_converted:fundamentals": (
+        "แปลงสกุลเงินงบการเงินเป็นสกุลราคาหุ้นแล้ว",
+        "งบการเงินรายงานคนละสกุลกับราคาซื้อขาย ระบบแปลงด้วยอัตราแลกเปลี่ยนตลาดล่าสุดก่อนคำนวณมูลค่า",
+    ),
+    "currency_mismatch_fx_unavailable:fundamentals": (
+        "งบการเงินคนละสกุลกับราคา และไม่มีอัตราแลกเปลี่ยน",
+        "ดึงอัตราแลกเปลี่ยนจริงไม่ได้ จึงงดคำนวณ DCF, FCF Yield และ ROIC แทนการใช้ตัวเลขผสมสกุล",
+    ),
+    "statement_currency_unknown:fundamentals": (
+        "ระบุสกุลเงินของงบการเงินไม่ได้",
+        "รายได้ในงบไม่ตรงกับทั้งสกุลรายงานและสกุลราคา จึงงดคำนวณ DCF, FCF Yield และ ROIC",
+    ),
+    "financial_currency_unreported:fundamentals": (
+        "ผู้ให้ข้อมูลไม่ระบุสกุลเงินงบการเงิน",
+        "ถือว่างบการเงินเป็นสกุลเดียวกับราคาซื้อขาย ควรตรวจสอบก่อนใช้ตัวเลขมูลค่า",
+    ),
+    "currency_basis_unusable:dcf": (
+        "งด DCF เพราะสกุลเงินงบการเงินใช้ไม่ได้",
+        "ไม่สามารถแปลงกระแสเงินสดเป็นสกุลราคาหุ้นได้อย่างน่าเชื่อถือ",
+    ),
+    "currency_basis_unusable:reverse_dcf": (
+        "งด Reverse DCF เพราะสกุลเงินงบการเงินใช้ไม่ได้",
+        "ไม่สามารถแปลงรายได้และหนี้สินเป็นสกุลราคาหุ้นได้อย่างน่าเชื่อถือ",
+    ),
     # dcf_valuation.py
     "negative_fcf_dcf_unavailable:dcf": (
         "ไม่สามารถคำนวณ DCF ได้ (FCF ติดลบ)",
@@ -54,9 +164,13 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "WACC ต่ำกว่าอัตราเติบโต Terminal Growth",
         "WACC มีค่าน้อยกว่าหรือเท่ากับอัตราการเติบโตระยะยาว ไม่สามารถใช้ Gordon Growth Model โดยตรง",
     ),
+    "revenue_consensus_base_growth:dcf": (
+        "ใช้ consensus รายได้ปีหน้าเป็นการเติบโตปีแรกของ DCF",
+        "ปีที่ 1-2 โตตาม consensus รายได้ (เพดาน 20%) แล้วค่อยๆ ลดลงจนเท่าอัตราเติบโตระยะยาวในปีที่ 5",
+    ),
     "eps_proxy_base_growth:dcf": (
         "ใช้ YoY EPS Growth เป็นตัวแทน FCF Base Growth",
-        "ประมาณการการเติบโต 5 ปีของ Free Cash Flow จากอัตราการเติบโต EPS",
+        "ไม่มี consensus รายได้ จึงใช้ EPS ปีหน้าเทียบ EPS ย้อนหลังเป็นการเติบโตปีแรก (เพดาน 20%) แล้วค่อยๆ ลดลงจนเท่าอัตราเติบโตระยะยาวในปีที่ 5",
     ),
     "generic_base_growth_assumption:dcf": (
         "ใช้ Base Growth อ้างอิง 5.0%",
@@ -255,7 +369,9 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
     s = output.sentiment_context
     display_name = f"{q.company_name} ({output.ticker})" if q.company_name else output.ticker
 
-    benchmark_label = "^SET.BK" if output.market == "TH" else "^GSPC"
+    benchmark_label = (getattr(q, "metric_basis", None) or {}).get("beta_benchmark") or (
+        "^SET.BK" if output.market == "TH" else "^GSPC"
+    )
     currency_label = "THB" if output.market == "TH" else "USD"
 
     lines = [
@@ -306,8 +422,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             "",
             "| Pillar | Score | Weight | หมายเหตุ |",
             "|---|---|---|---|",
-            f"| **Pillar 1: Fundamental Quality** | {sc.fundamental_quality_score} / 100 | 40% | งบการเงิน, Piotroski F-Score, OCF/NI |",
-            f"| **Pillar 2: Guidance & Expectation Gap** | {sc.guidance_expectation_score} / 100 | 30% | สรุป Guidance & EPS Revisions |",
+            f"| **Pillar 1: Fundamental Quality** | {_fmt(sc.fundamental_quality_score)} / 100 | 40% | งบการเงิน, Piotroski F-Score, OCF/NI |",
+            f"| **Pillar 2: Guidance & Expectation Gap** | {_fmt(sc.guidance_expectation_score)} / 100 | 30% | สรุป Guidance & EPS Revisions |",
             f"| **Pillar 3: Valuation Margin of Safety** | {sc.valuation_margin_score} / 100 | 30% | 12M DCF Upside & Implied Growth Gap |",
             "",
         ])
@@ -384,7 +500,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         f"| **Price Z-Score (5Y)** | {_fmt(q.price_zscore_5y)} | |",
         "",
         "### 🎯 Price Target Outlook (Consensus)\n",
-        f"- Target Upside: {_fmt(q.upside_pct)}%",
+        f"- Consensus Target Upside (mean): {_fmt(q.upside_pct)}%",
         f"- Target Downside: {_fmt(q.downside_pct)}%",
     ])
     ref_price = q.raw_analysis_price or (q.atomic_market_snapshot.analysis_price if q.atomic_market_snapshot else None)
@@ -470,9 +586,9 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         d = q.dcf_result
         lines.extend([
             "### 🎯 DCF Target Price & Fair Value Engine (Legacy Proxy)\n",
-            f"- **Real WACC:** {d.wacc_pct}%",
+            f"- **WACC (nominal):** {d.wacc_pct}%",
             f"- **Valuation Verdict:** `{d.valuation_verdict.upper()}`",
-            f"- Base Case Target Price: ${d.scenarios['base'].target_price} (Upside: {d.scenarios['base'].upside_pct}%)",
+            f"- Base Case Fair Value (today, not a 12M target): ${d.scenarios['base'].target_price} (Upside: {d.scenarios['base'].upside_pct}%)",
             "",
         ])
 

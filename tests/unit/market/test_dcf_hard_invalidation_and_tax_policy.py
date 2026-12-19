@@ -23,7 +23,7 @@ def _create_obs(obs_id: str, indicator: str, value: str, observed_at: str) -> Ma
 def test_dcf_hard_invalidation_non_positive_erp():
     macro_reg = {
         "obs_dgs10": _create_obs("obs_dgs10", "DGS10", "4.25", "2026-08-20"),
-        "obs_erp_gspc": _create_obs("obs_erp_gspc", "ERP", "-0.50", "2026-08-01"),
+        "obs_capm_erp": _create_obs("obs_capm_erp", "ERP", "-0.50", "2026-08-01"),
     }
 
     res, flags = compute_dcf_valuation(
@@ -50,7 +50,7 @@ def test_dcf_hard_invalidation_non_positive_erp():
 def test_dcf_rate_domain_error_wacc_spread():
     macro_reg = {
         "obs_dgs10": _create_obs("obs_dgs10", "DGS10", "2.00", "2026-08-20"),
-        "obs_erp_gspc": _create_obs("obs_erp_gspc", "ERP", "0.10", "2026-08-01"),
+        "obs_capm_erp": _create_obs("obs_capm_erp", "ERP", "0.10", "2026-08-01"),
     }
 
     res, flags = compute_dcf_valuation(
@@ -75,7 +75,7 @@ def test_dcf_rate_domain_error_wacc_spread():
 def test_reverse_dcf_target_suppression_when_non_actionable():
     macro_reg = {
         "obs_dgs10": _create_obs("obs_dgs10", "DGS10", "4.25", "2026-08-20"),
-        "obs_erp_gspc": _create_obs("obs_erp_gspc", "ERP", "-1.00", "2026-08-01"),
+        "obs_capm_erp": _create_obs("obs_capm_erp", "ERP", "-1.00", "2026-08-01"),
     }
 
     rev_res, flags = compute_institutional_reverse_dcf(
@@ -103,7 +103,7 @@ def test_reverse_dcf_target_suppression_when_non_actionable():
 def test_tax_policy_fallback_us_domestic_only():
     macro_reg = {
         "obs_dgs10": _create_obs("obs_dgs10", "DGS10", "4.25", "2026-08-20"),
-        "obs_erp_gspc": _create_obs("obs_erp_gspc", "ERP", "4.50", "2026-08-01"),
+        "obs_capm_erp": _create_obs("obs_capm_erp", "ERP", "4.50", "2026-08-01"),
     }
 
     # US Domestic company with missing tax_rate (0) -> applies 21% US Federal Statutory

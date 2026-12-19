@@ -1,6 +1,7 @@
 from typing import Optional, Tuple, List, Literal
 from langsmith import traceable
-from datetime import datetime, timedelta
+from datetime import datetime, time as dt_time, timedelta
+from zoneinfo import ZoneInfo
 import pandas as pd
 import yfinance as yf
 from langchain_core.tools import tool
@@ -182,6 +183,22 @@ def ingest_stock_momentum(ticker: str, market: Market = "US") -> str:
         return f"Error: {exc}"
 
 
+_SESSION_CLOSE = {"US": ("America/New_York", dt_time(16, 0)), "TH": ("Asia/Bangkok", dt_time(16, 30))}
+
+
+def _last_bar_is_unclosed(index_last: object, market: str, now: Optional[datetime] = None) -> bool:
+    """True when the latest daily bar is today's session and the exchange has not closed yet."""
+    tz_name, close_at = _SESSION_CLOSE.get(market, _SESSION_CLOSE["US"])
+    tz = ZoneInfo(tz_name)
+    local_now = (now or datetime.now(tz)).astimezone(tz)
+    try:
+        bar_day = pd.Timestamp(index_last)
+        bar_day = bar_day.tz_convert(tz).date() if bar_day.tzinfo is not None else bar_day.date()
+    except (TypeError, ValueError):
+        return False
+    return bar_day == local_now.date() and local_now.time() < close_at
+
+
 @traceable(run_type="parser")
 def compute_tactical_setup(
     ticker: str,
@@ -221,7 +238,7 @@ def compute_tactical_setup(
     tr2 = (high - prev_close).abs()
     tr3 = (low - prev_close).abs()
     tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-    atr14_series = tr.rolling(14).mean()
+    atr14_series = tr.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()  # Wilder ATR
     atr14 = float(atr14_series.iloc[-1]) if len(atr14_series.dropna()) > 0 else max(0.5, curr_p * 0.02)
 
     # 3. Price Stage Determination
@@ -316,6 +333,10 @@ def compute_tactical_setup(
     volume_confirmed: Optional[bool] = None
     if "Volume" in df.columns:
         vol_clean = df["Volume"].dropna()
+        if len(vol_clean) > 1 and _last_bar_is_unclosed(vol_clean.index[-1], market):
+            # Intraday partial bar: its volume is a fraction of a day, so confirm on the last full session.
+            vol_clean = vol_clean.iloc[:-1]
+            flags.append("partial_session_bar_excluded:volume")
         if len(vol_clean) >= 21:
             avg_vol_20d = float(vol_clean.iloc[-21:-1].mean())
             latest_vol = float(vol_clean.iloc[-1])

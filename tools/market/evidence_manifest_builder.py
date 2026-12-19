@@ -196,7 +196,10 @@ def replay_analysis_from_manifest(
     val_params = loaded_payloads.get("valuation_parameters") or {}
     macro_val = loaded_payloads.get("macro_valuation") or {}
     rf_pct = macro_val.get("risk_free_rate_pct", 2.75 if market == "TH" else 4.25)
-    erp_pct = macro_val.get("erp_pct", 5.50)
+    erp_pct = macro_val.get("capm_erp_pct")
+    if erp_pct is None and market == "US":
+        erp_pct = macro_val.get("erp_pct")  # older US manifests: total ERP == CAPM ERP
+    # None -> the DCF falls back to the dated ERP policy
 
     rev = val_params.get("base_revenue") or (market_info.get("totalRevenue") if isinstance(market_info, dict) else 0.0) or 0.0
     ebit_margin = val_params.get("base_ebit_margin_pct") or 0.0
@@ -205,11 +208,17 @@ def replay_analysis_from_manifest(
     debt = val_params.get("total_debt") or (market_info.get("totalDebt") if isinstance(market_info, dict) else 0.0) or 0.0
     beta = val_params.get("beta") or (market_info.get("beta") if isinstance(market_info, dict) else 1.0) or 1.0
 
+    # Fail closed when the live run could not put fundamentals in the trading currency.
+    currency_basis = val_params.get("currency_basis")
+    currency_usable = currency_basis in (None, "same", "converted", "financial_currency_unreported")
+
     reverse_dcf = None
-    if rev > 0 and ebit_margin > 0:
+    if currency_usable and not val_params.get("dcf_disabled") and rev > 0 and ebit_margin > 0:
         from schemas.macro_schemas import MarketObservable
-        erp_obs_key = "obs_erp_gspc" if market == "US" else "obs_th_erp"
-        rf_obs_key = "obs_dgs10" if market == "US" else "obs_th_10y_yield"
+        # The recorded ERP is the CAPM premium the live run used, not the Fed-model gap.
+        # Both markets start from the mature-market premium; the DCF adds the Thai CRP itself.
+        erp_obs_key = "obs_capm_erp"
+        rf_obs_key = "obs_dgs10" if market == "US" else "obs_th_gov_yield_10y"
         macro_reg = {
             rf_obs_key: MarketObservable(
                 observable_id=rf_obs_key,
@@ -223,19 +232,20 @@ def replay_analysis_from_manifest(
                 provider="FRED" if market == "US" else "ThaiBMA",
                 is_valid=True,
             ),
-            erp_obs_key: MarketObservable(
+        }
+        if erp_pct is not None:
+            macro_reg[erp_obs_key] = MarketObservable(
                 observable_id=erp_obs_key,
                 asset_bucket="equities",
                 region=market,
-                indicator="ERP_GSPC" if market == "US" else "ERP_SET",
+                indicator="CAPM_ERP",
                 value=str(erp_pct),
                 unit="%",
                 observed_at=as_of_date,
                 source_file="manifest_replay",
                 provider="MacroEngine",
                 is_valid=True,
-            ),
-        }
+            )
         reverse_dcf, _ = compute_institutional_reverse_dcf(
             ticker=ticker,
             market=market,
@@ -247,6 +257,9 @@ def replay_analysis_from_manifest(
             total_debt=float(debt),
             beta=float(beta),
             macro_registry=macro_reg,
+            base_roic_pct=val_params.get("base_roic_pct"),
+            cost_of_equity_beta_override=val_params.get("cost_of_equity_beta"),
+            minority_interest=float(val_params.get("minority_interest") or 0.0),
         )
 
     # 4. Replay Quant Metrics from OHLCV and market data

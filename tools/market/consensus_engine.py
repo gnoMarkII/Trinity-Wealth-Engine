@@ -4,6 +4,7 @@ Probes runtime analyst consensus capabilities (EPS revisions, growth forecasts),
 enforces horizon matching for Expectation Gap against Reverse DCF implied metrics,
 and applies graceful sparse-coverage degradation without synthetic proxies.
 """
+import math
 import time
 from typing import Any, Dict, Literal, Optional, Tuple
 
@@ -21,6 +22,24 @@ _CONSENSUS_CACHE: Dict[str, Tuple[Optional[dict], float]] = {}
 _CONSENSUS_ERROR_CACHE: Dict[str, float] = {}
 _CONSENSUS_SUCCESS_TTL_SECONDS = 6 * 3600
 _CONSENSUS_ERROR_TTL_SECONDS = 60.0
+
+
+def _table_value(table: Any, row: str, column: str) -> Optional[float]:
+    """Finite float at (row, column) of a yfinance estimate table, else None."""
+    if not isinstance(table, pd.DataFrame) or table.empty:
+        return None
+    if row not in table.index or column not in table.columns:
+        return None
+    try:
+        val = float(table.loc[row, column])
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _fraction_to_pct(value: Optional[float]) -> Optional[float]:
+    """yfinance estimate tables report growth as a fraction (0.0807 = 8.07 %)."""
+    return None if value is None else round(value * 100.0, 2)
 
 
 def probe_consensus_runtime(
@@ -42,16 +61,29 @@ def probe_consensus_runtime(
             revisions = _with_retry(lambda: tk.eps_revisions)
         if trend is None:
             trend = _with_retry(lambda: tk.eps_trend)
-        growth = _with_retry(lambda: getattr(tk, "growth_estimates", None))
     except Exception as e:
         log.warning("probe_consensus_runtime: yfinance fetch failed for %s: %s", provider_symbol, e)
         return None, ["consensus_fetch_error"]
+
+    def _optional_table(attr: str) -> Any:
+        # Growth tables are enrichment: one missing table must not drop the EPS consensus.
+        try:
+            return _with_retry(lambda: getattr(tk, attr, None))
+        except Exception as e:
+            log.debug("probe_consensus_runtime: %s unavailable for %s: %s", attr, provider_symbol, e)
+            flags.append(f"consensus_table_unavailable:{attr}")
+            return None
+
+    growth = _optional_table("growth_estimates")
+    revenue_est = _optional_table("revenue_estimate")
+    earnings_est = _optional_table("earnings_estimate")
 
     data: dict[str, Any] = {
         "provider_symbol": provider_symbol,
         "revisions_0y": None,
         "trend_0y": None,
         "revenue_growth_next_year_pct": None,
+        "earnings_growth_next_year_pct": None,
         "earnings_growth_next_5y_pct": None,
         "analyst_count": 0,
         "coverage_level": "zero",
@@ -62,14 +94,15 @@ def probe_consensus_runtime(
         rev_row = revisions.loc["0y"]
         up_30d = rev_row.get("upLast30days")
         down_30d = rev_row.get("downLast30days")
-        up_int = int(up_30d) if up_30d is not None and pd.notna(up_30d) else 0
-        down_int = int(down_30d) if down_30d is not None and pd.notna(down_30d) else 0
-        data["revisions_0y"] = {
-            "up_last_30d": up_int,
-            "down_last_30d": down_int,
-            "net_30d": up_int - down_int,
-        }
-        data["analyst_count"] = max(data["analyst_count"], up_int + down_int)
+        up_int = int(up_30d) if up_30d is not None and pd.notna(up_30d) else None
+        down_int = int(down_30d) if down_30d is not None and pd.notna(down_30d) else None
+        # Missing counts are unknown, not zero revisions.
+        if up_int is not None or down_int is not None:
+            data["revisions_0y"] = {
+                "up_last_30d": up_int or 0,
+                "down_last_30d": down_int or 0,
+                "net_30d": (up_int or 0) - (down_int or 0),
+            }
 
     # 2. EPS Trend
     if trend is not None and not trend.empty and "0y" in trend.index:
@@ -89,16 +122,20 @@ def probe_consensus_runtime(
             "change_30d_pct": change_pct,
         }
 
-    # 3. Growth Estimates (Horizon matching)
-    if isinstance(growth, pd.DataFrame) and not growth.empty:
-        # Check Next Year revenue/earnings growth
-        if "+1y" in growth.index:
-            g_1y = growth.loc["+1y"].get(provider_symbol)
-            if g_1y is not None and pd.notna(g_1y):
-                try:
-                    data["revenue_growth_next_year_pct"] = float(g_1y) * 100.0 if float(g_1y) < 2.0 else float(g_1y)
-                except (ValueError, TypeError):
-                    pass
+    # Coverage = analysts publishing a current-year EPS estimate. Revision counts are activity in
+    # the last 30 days, not coverage (MSFT: 5 revisions vs 54 analysts).
+    n_analysts = _table_value(earnings_est, "0y", "numberOfAnalysts")
+    if n_analysts is None:
+        n_analysts = _table_value(revenue_est, "0y", "numberOfAnalysts")
+    if n_analysts is not None and n_analysts > 0:
+        data["analyst_count"] = int(n_analysts)
+
+    # 3. Revenue consensus (horizon matching): next fiscal year vs current fiscal year estimate.
+    data["revenue_growth_next_year_pct"] = _fraction_to_pct(_table_value(revenue_est, "+1y", "growth"))
+
+    # 4. EPS growth estimates: yfinance labels the company column "stockTrend".
+    data["earnings_growth_next_year_pct"] = _fraction_to_pct(_table_value(growth, "+1y", "stockTrend"))
+    data["earnings_growth_next_5y_pct"] = _fraction_to_pct(_table_value(growth, "LTG", "stockTrend"))
 
     if data["analyst_count"] >= 5:
         data["coverage_level"] = "high"

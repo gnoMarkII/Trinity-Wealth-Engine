@@ -18,6 +18,8 @@ from tools.market.equity_quant_tool import (
     _INFO_CACHE,
     _INFO_ERROR_CACHE,
 )
+from schemas.macro_schemas import MarketObservable
+from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 from schemas.micro_quant_schemas import QuantSignals, SmartMoneyFlags
 
 
@@ -141,6 +143,8 @@ class TestComputeEquityQuantSignalsHappyPath:
         }, index=dates)
         mock_info.return_value = {
             "shortName": "Apple Inc.",
+            "currency": "USD",
+            "financialCurrency": "USD",
             "sector": "Technology",
             "trailingPE": 18.0,
             "priceToBook": 5.0,
@@ -173,8 +177,23 @@ class TestComputeEquityQuantSignalsHappyPath:
         mock_tech.return_value = ({"rsi_14": 65.0, "macd": 1.2, "macd_signal_line": 0.9, "macd_signal": "bullish"}, _VALID_QUALITY)
         mock_peers.return_value = [{"symbol": "MSFT", "pe": 20.0}, {"symbol": "GOOGL", "pe": 22.0}]
         mock_pctile.return_value = (72.5, 1.1, _VALID_QUALITY)
-        mock_revisions.return_value = ({"up_last_30d": 3, "down_last_30d": 1, "estimate_current": 9.0, "estimate_30d_ago": 8.5}, None)
-        mock_macro_reg.return_value = {}
+        mock_revisions.return_value = (
+            {"up_last_30d": 3, "down_last_30d": 1, "estimate_current": 9.0, "estimate_30d_ago": 8.5,
+             "revenue_growth_next_year_pct": 8.0},
+            None,
+        )
+        mock_macro_reg.return_value = {
+            "obs_capm_erp": MarketObservable(
+                observable_id="obs_capm_erp", asset_bucket="equities", region="US", indicator="CAPM ERP",
+                value="4.62", unit="%", observed_at=pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d"),
+                source_file="test", provider="test", is_valid=True,
+            ),
+            "obs_us_dgs10": MarketObservable(
+                observable_id="obs_us_dgs10", asset_bucket="fixed_income", region="US", indicator="10-Year Treasury Yield",
+                value="4.25", unit="%", observed_at=pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d"),
+                source_file="test", provider="test", is_valid=True,
+            ),
+        }
         mock_dcf.return_value = (None, [])
         mock_smart_money.return_value = (SmartMoneyFlags(), [])
 
@@ -191,7 +210,7 @@ class TestComputeEquityQuantSignalsHappyPath:
         assert signals.value_score is not None
         assert signals.quality_score is not None
         assert signals.momentum_score is not None
-        assert signals.upside_pct == 20.0  # (240-200)/200*100
+        assert signals.upside_pct == 10.0  # mean target: (220-200)/200*100, not the high target
         assert signals.downside_pct == -5.0  # (190-200)/200*100
 
         # 5 Pillars ใหม่
@@ -215,7 +234,10 @@ class TestComputeEquityQuantSignalsHappyPath:
         assert signals.eps_estimate_change_30d_pct == pytest.approx(5.88, abs=0.01)
         assert signals.earnings_momentum_score is not None
 
-        assert signals.data_quality_flags == []
+        # Complete inputs: only informational model-shape notes may remain, no gaps or assumptions.
+        assert all(
+            categorize_equity_flag(f) == EquityFlagCategory.INFO for f in signals.data_quality_flags
+        ), signals.data_quality_flags
 
     @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
     @patch("tools.market.equity_quant_tool.compute_price_percentile")

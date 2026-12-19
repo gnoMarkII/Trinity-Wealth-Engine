@@ -35,8 +35,8 @@ def mock_macro_registry():
             source_file="DGS10.csv",
             is_valid=True,
         ),
-        "obs_erp_gspc": MarketObservable(
-            observable_id="obs_erp_gspc",
+        "obs_capm_erp": MarketObservable(
+            observable_id="obs_capm_erp",
             asset_bucket="equities",
             region="US",
             indicator="Equity Risk Premium",

@@ -29,6 +29,8 @@ class PriceSeriesQuality(BaseModel):
     trading_days: int
     is_valid: bool
     stale_reason: Optional[str] = None
+    # Only set by compute_beta: Pearson correlation of stock vs benchmark daily returns.
+    correlation: Optional[float] = None
 
 
 # --- Shared price-history cache (ลด .history() call ซ้ำระหว่าง beta/vol/mdd/technical ของ ticker เดียวกัน) ---
@@ -155,7 +157,9 @@ def compute_beta(provider_symbol: str, benchmark: str = "^GSPC", period: str = "
 
     covariance = aligned["stock"].cov(aligned["bench"])
     beta = float(covariance / variance)
-    return round(beta, 2), PriceSeriesQuality(trading_days=overlapping_days, is_valid=True)
+    corr = aligned["stock"].corr(aligned["bench"])
+    correlation = round(float(corr), 3) if pd.notna(corr) else None
+    return round(beta, 2), PriceSeriesQuality(trading_days=overlapping_days, is_valid=True, correlation=correlation)
 
 
 @traceable(run_type="tool")
@@ -180,7 +184,10 @@ def compute_volatility(provider_symbol: str, period: str = "1y") -> Tuple[Option
 
 @traceable(run_type="tool")
 def compute_mdd(provider_symbol: str, period: str = "3y") -> Tuple[Optional[float], PriceSeriesQuality]:
-    """Maximum Drawdown (%) จาก running peak-to-trough ของราคาปิด"""
+    """Maximum Drawdown (%) จาก running peak-to-trough ของราคาปรับปันผล/แตกพาร์ (Adj Close)
+
+    ใช้ราคาปิดดิบไม่ได้: วัน XD ราคาลดลงตามปันผลที่จ่ายออกไป ซึ่งไม่ใช่การขาดทุนของผู้ถือ
+    """
     try:
         df = _get_price_history(provider_symbol, period)
     except Exception:
@@ -190,7 +197,9 @@ def compute_mdd(provider_symbol: str, period: str = "3y") -> Tuple[Optional[floa
     if not quality.is_valid or "Close" not in df or df["Close"].empty:
         return None, quality
 
-    close = df["Close"]
+    close = _select_return_price_series(df)
+    if close.empty:
+        return None, quality
     running_max = close.cummax()
     drawdown = (close - running_max) / running_max
     mdd_pct = float(drawdown.min() * 100)
@@ -214,8 +223,10 @@ def compute_technical_indicators(provider_symbol: str, period: str = "1y") -> Tu
     delta = close.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
-    avg_gain = gain.rolling(window=14).mean()
-    avg_loss = loss.rolling(window=14).mean()
+    # Wilder's smoothing (alpha = 1/14): the RSI every charting platform shows. A 14-day simple
+    # mean (Cutler's RSI) diverged by up to ~18 points on PTT/CPALL.
+    avg_gain = gain.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    avg_loss = loss.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
     rs = avg_gain / avg_loss.replace(0, float("nan"))
     rsi = 100 - (100 / (1 + rs))
     # avg_loss==0 ทำให้ rs หารด้วย NaN แล้วได้ NaN ทั้งที่ทางคณิตศาสตร์ RSI ต้องเป็นค่าปลายสุด

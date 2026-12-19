@@ -130,7 +130,15 @@ def compute_deterministic_scorecard(
     # -------------------------------------------------------------
     fund_scores = []
     if piotroski and piotroski.is_eligible and piotroski.f_score is not None:
-        fund_scores.append((piotroski.f_score / 9.0) * 100.0)
+        # A partial F-Score counts passes among the criteria with data; scale by those, not by 9,
+        # so missing statements are not scored as failed tests.
+        pio_criteria = [
+            piotroski.roa_positive, piotroski.cfo_positive, piotroski.delta_roa_positive,
+            piotroski.accrual_quality, piotroski.delta_leverage_improved, piotroski.delta_liquidity_improved,
+            piotroski.no_share_dilution, piotroski.delta_gross_margin_improved, piotroski.delta_asset_turnover_improved,
+        ]
+        pio_available = sum(1 for c in pio_criteria if c is not None) or 9
+        fund_scores.append((piotroski.f_score / pio_available) * 100.0)
     elif quant_signals.quality_score is not None:
         fund_scores.append(quant_signals.quality_score)
 
@@ -156,7 +164,8 @@ def compute_deterministic_scorecard(
         else:
             fund_scores.append(30.0)
 
-    fund_quality_score = (sum(fund_scores) / len(fund_scores)) if fund_scores else 50.0
+    # Missing data is not neutral evidence: an absent pillar is excluded and the rest reweighted.
+    fund_quality_score: Optional[float] = (sum(fund_scores) / len(fund_scores)) if fund_scores else None
 
     # -------------------------------------------------------------
     # 2. Pillar 2: Guidance & Expectation Gap Score (0 - 100)
@@ -182,21 +191,20 @@ def compute_deterministic_scorecard(
             else:
                 mgmt_scores.append(30.0)
 
+    # The 30-day drift of the consensus EPS estimate is the primary signal (continuous: -5 % -> 0,
+    # +5 % -> 100). Revision counts are a fallback; no revisions at all is neutral, not positive.
     analyst_scores = []
-    if quant_signals.eps_revision_net_30d is not None:
+    if quant_signals.eps_estimate_change_30d_pct is not None:
+        chg = quant_signals.eps_estimate_change_30d_pct
+        analyst_scores.append(round(max(0.0, min(100.0, 50.0 + chg * 10.0)), 1))
+    elif quant_signals.eps_revision_net_30d is not None:
         rev_net = quant_signals.eps_revision_net_30d
         if rev_net > 2:
             analyst_scores.append(90.0)
-        elif rev_net >= 0:
+        elif rev_net > 0:
             analyst_scores.append(65.0)
-        else:
-            analyst_scores.append(35.0)
-    elif quant_signals.eps_estimate_change_30d_pct is not None:
-        chg = quant_signals.eps_estimate_change_30d_pct
-        if chg >= 5.0:
-            analyst_scores.append(90.0)
-        elif chg >= 0.0:
-            analyst_scores.append(65.0)
+        elif rev_net == 0:
+            analyst_scores.append(50.0)
         else:
             analyst_scores.append(35.0)
     else:
@@ -215,7 +223,7 @@ def compute_deterministic_scorecard(
     elif analyst_expectations_score is not None:
         guidance_expectation_score = analyst_expectations_score
     else:
-        guidance_expectation_score = 50.0
+        guidance_expectation_score = None
 
     # -------------------------------------------------------------
     # 3. Pillar 3: Valuation Margin of Safety Score (0 - 100)
@@ -268,29 +276,54 @@ def compute_deterministic_scorecard(
     # -------------------------------------------------------------
     # Dual Conviction Scores (Business vs Investment)
     # -------------------------------------------------------------
-    business_conviction = round(
-        max(1.0, min(10.0, ((fund_quality_score * 0.55) + (guidance_expectation_score * 0.45)) / 10.0)),
-        1,
-    )
+    def _weighted_conviction(parts: List[Tuple[str, Optional[float], float]]) -> Tuple[Optional[float], dict[str, float]]:
+        present = [(name, score, w) for name, score, w in parts if score is not None]
+        if not present:
+            return None, {}
+        total_w = sum(w for _, _, w in present)
+        blended = sum(score * w for _, score, w in present) / total_w
+        weights = {name: round(w / total_w, 4) for name, _, w in present}
+        return round(max(1.0, min(10.0, blended / 10.0)), 1), weights
+
+    excluded_pillars: List[str] = []
+    if fund_quality_score is None:
+        excluded_pillars.append("fundamental")
+        data_quality_flags.append("fundamental_pillar_unavailable:scorecard")
+    if guidance_expectation_score is None:
+        excluded_pillars.append("expectations")
+        data_quality_flags.append("expectations_pillar_unavailable:scorecard")
+
+    business_conviction, business_weights = _weighted_conviction([
+        ("fundamental", fund_quality_score, 0.55),
+        ("expectations", guidance_expectation_score, 0.45),
+    ])
 
     if valuation_margin_score is not None:
-        investment_conviction = round(
-            max(1.0, min(10.0, ((fund_quality_score * 0.40) + (guidance_expectation_score * 0.30) + (valuation_margin_score * 0.30)) / 10.0)),
-            1,
+        investment_conviction, investment_weights = _weighted_conviction([
+            ("fundamental", fund_quality_score, 0.40),
+            ("expectations", guidance_expectation_score, 0.30),
+            ("valuation", valuation_margin_score, 0.30),
+        ])
+        reweighting_metadata = (
+            {
+                "excluded_pillars": excluded_pillars,
+                "weights_used": investment_weights,
+                "reason": "pillar_data_unavailable",
+            }
+            if excluded_pillars
+            else None
         )
-        reweighting_metadata = None
         core_conviction = investment_conviction
     else:
         investment_conviction = None
         reweighting_metadata = {
-            "excluded_pillars": ["valuation"],
-            "weights_used": {
-                "fundamental": 0.55,
-                "expectations": 0.45,
-            },
+            "excluded_pillars": ["valuation", *excluded_pillars],
+            "weights_used": business_weights,
             "reason": dcf.actionability_reason if (dcf and getattr(dcf, "actionability_reason", None)) else "non_actionable_macro_anomaly",
         }
         core_conviction = business_conviction
+    if core_conviction is None:
+        core_conviction = 5.0  # schema default; stance is forced to INSUFFICIENT_DATA below
 
     # -------------------------------------------------------------
     # 4. Pillar 4: Execution Readiness Score (0 - 100 -> 1.0 - 10.0)
@@ -395,7 +428,7 @@ def compute_deterministic_scorecard(
 
     # Pillar 2: Guidance
     total_applicable += 1
-    if (guidance and guidance.status in ("available", "partial")) or quant_signals.eps_revision_net_30d is not None:
+    if (guidance and guidance.status in ("available", "partial")) or quant_signals.eps_revision_net_30d is not None or quant_signals.eps_estimate_change_30d_pct is not None:
         usable_count += 1
     if guidance and guidance.status == "available":
         verified_count += 1
@@ -433,10 +466,10 @@ def compute_deterministic_scorecard(
     # 5. Deterministic Action Stance Truth Table Gating (Phase 5)
     # -------------------------------------------------------------
     MIN_ACTIONABLE_RR = 1.50
-    if coverage_pct < 60.0 or not tactical or tactical.status != "available":
+    if coverage_pct < 60.0 or not tactical or tactical.status != "available" or business_conviction is None:
         action_stance = "INSUFFICIENT_DATA"
         stance_mode = "wait"
-        stance_reason = "Coverage ต่ำกว่าเกณฑ์ 60% หรือข้อมูล Tactical ไม่พร้อมใช้งาน"
+        stance_reason = "Coverage ต่ำกว่าเกณฑ์ 60% หรือข้อมูล Tactical ไม่พร้อมใช้งาน หรือไม่มีข้อมูลพื้นฐานและ Expectations เลย"
     elif freshness_status == "stale_multiple_sessions":
         action_stance = "HOLD_WAIT"
         stance_mode = "wait"
@@ -589,8 +622,8 @@ def compute_deterministic_scorecard(
         stance_mode=stance_mode,
         setup_readiness_score=round(setup_readiness_score, 1) if setup_readiness_score is not None else None,
         execution_score_breakdown=execution_score_breakdown,
-        fundamental_quality_score=round(fund_quality_score, 1),
-        guidance_expectation_score=round(guidance_expectation_score, 1),
+        fundamental_quality_score=round(fund_quality_score, 1) if fund_quality_score is not None else None,
+        guidance_expectation_score=round(guidance_expectation_score, 1) if guidance_expectation_score is not None else None,
         analyst_expectations_score=round(analyst_expectations_score, 1) if analyst_expectations_score is not None else None,
         management_guidance_score=round(management_guidance_score, 1) if management_guidance_score is not None else None,
         valuation_margin_score=round(valuation_margin_score, 1) if valuation_margin_score is not None else None,

@@ -37,12 +37,19 @@ def _avg_sub_scores(sub_scores: list[float]) -> Optional[float]:
     return round(sum(sub_scores) / len(sub_scores), 1)
 
 
+# SET trades on ~14x forward earnings vs ~22x for the S&P 500 (book ~1.3x vs ~4x), so US bands
+# make every Thai stock look cheap. Thai bands are the US bands scaled to the local market level.
+TH_EARNINGS_MULTIPLE_SCALE = 0.65  # P/E and EV/EBITDA
+TH_BOOK_MULTIPLE_SCALE = 0.60  # P/B
+
+
 @traceable(run_type="parser")
 def compute_value_score(
     pe: Optional[float],
     pb: Optional[float] = None,
     ev_ebitda: Optional[float] = None,
     sector: Optional[str] = None,
+    market: str = "US",
 ) -> Tuple[Optional[float], Optional[str]]:
     """Normalize P/E (หลัก) + P/B + EV/EBITDA (เสริม) เป็นคะแนน 0-100 — P/E ต่ำ = ถูก = คะแนนสูง
     
@@ -51,6 +58,7 @@ def compute_value_score(
     - Financial Services / Banks / Insurance: P/E: 7..18, P/B: 0.7..2.2 (ข้าม EV/EBITDA)
     - Energy / Basic Materials / Cyclicals: P/E: 6..18, P/B: 0.8..2.5, EV/EBITDA: 4..10
     - Default / General: P/E: 10..40, P/B: 1..5, EV/EBITDA: 8..20
+    - market="TH" (เฉพาะช่วง General และ Tech/Health): คูณ TH_EARNINGS_MULTIPLE_SCALE (P/E, EV/EBITDA) / TH_BOOK_MULTIPLE_SCALE (P/B)
 
     Returns:
         (score, flag) — flag ไม่ใช่ None เมื่อข้อมูลไม่พอ/ผิดปกติ เช่น
@@ -62,6 +70,9 @@ def compute_value_score(
     san_sec = (sector or "").strip().lower()
     sub_scores = []
 
+    # Financial and energy/cyclical bands are already set at low, value-sector multiples that SET
+    # names trade near; only the general and growth bands carry the US market premium.
+    scale_for_th = True
     if any(k in san_sec for k in ("tech", "software", "semi", "hardware", "health")):
         pe_best, pe_worst = 15.0, 50.0
         pb_best, pb_worst = 2.0, 10.0
@@ -72,16 +83,23 @@ def compute_value_score(
         pb_best, pb_worst = 0.7, 2.2
         ev_best, ev_worst = 0.0, 0.0
         use_ev = False
+        scale_for_th = False
     elif any(k in san_sec for k in ("energy", "oil", "gas", "basic material", "cyclical", "mining")):
         pe_best, pe_worst = 6.0, 18.0
         pb_best, pb_worst = 0.8, 2.5
         ev_best, ev_worst = 4.0, 10.0
         use_ev = True
+        scale_for_th = False
     else:
         pe_best, pe_worst = 10.0, 40.0
         pb_best, pb_worst = 1.0, 5.0
         ev_best, ev_worst = 8.0, 20.0
         use_ev = True
+
+    if market == "TH" and scale_for_th:
+        pe_best, pe_worst = pe_best * TH_EARNINGS_MULTIPLE_SCALE, pe_worst * TH_EARNINGS_MULTIPLE_SCALE
+        ev_best, ev_worst = ev_best * TH_EARNINGS_MULTIPLE_SCALE, ev_worst * TH_EARNINGS_MULTIPLE_SCALE
+        pb_best, pb_worst = pb_best * TH_BOOK_MULTIPLE_SCALE, pb_worst * TH_BOOK_MULTIPLE_SCALE
 
     if pe is not None:
         s = _linear_score(pe, best=pe_best, worst=pe_worst)
@@ -162,6 +180,19 @@ def compute_quality_score(
     return score, None
 
 
+def _rsi_momentum_score(rsi: float) -> float:
+    """Trend strength from RSI that peaks at 55-65 and fades in overbought territory."""
+    if rsi <= 30.0:
+        return 0.0
+    if rsi < 55.0:
+        return round((rsi - 30.0) / 25.0 * 100.0, 2)
+    if rsi <= 65.0:
+        return 100.0
+    if rsi < 80.0:
+        return round(100.0 - (rsi - 65.0) / 15.0 * 50.0, 2)
+    return 50.0
+
+
 @traceable(run_type="parser")
 def compute_momentum_score(
     rsi_14: Optional[float],
@@ -175,8 +206,9 @@ def compute_momentum_score(
     analysis convention ทั่วไปหมายถึง Overbought (ราคาขึ้นเร็ว เสี่ยงปรับฐาน) ไม่ใช่ 'สัญญาณซื้อ'
     momentum_score สูงจึงอาจหมายถึงทั้ง 'ขาขึ้นแข็งแกร่ง' และ 'เสี่ยง overbought' พร้อมกัน
 
-    Threshold: RSI>=70 → 100, RSI<=30 → 0 (เชิงเส้น) | MACD bullish → 100, bearish → 0
-    | MA50/MA200: golden_cross → 100, death_cross → 0, อื่นๆ → 50
+    RSI: <=30 → 0, ขึ้นเชิงเส้นถึง 100 ที่ 55-65 (โมเมนตัมแข็งแต่ยังไม่ overbought), แล้วลดลงเหลือ
+    50 ที่ RSI >= 80 — ไม่ให้รางวัลเต็มกับภาวะ overbought | MACD bullish → 100, bearish → 0
+    | MA50/MA200: ma50_above_ma200 (หรือ golden_cross เดิม) → 100, ma50_below_ma200 (death_cross) → 0, อื่นๆ → 50
     """
     # Guard: หากไม่มีทั้ง RSI และ MACD (มีเพียง MA Cross โดดๆ จาก summary info ซึ่งไม่พอสะท้อน technical momentum)
     # ให้ถือว่าข้อมูลไม่เพียงพอ เพื่อไม่ให้เกิดคะแนน false 100.0 หรือ false 0.0
@@ -185,15 +217,13 @@ def compute_momentum_score(
 
     sub_scores = []
     if rsi_14 is not None:
-        s = _linear_score(rsi_14, best=70, worst=30)
-        if s is not None:
-            sub_scores.append(s)
+        sub_scores.append(_rsi_momentum_score(rsi_14))
     if macd_signal is not None:
         sub_scores.append(100.0 if macd_signal == "bullish" else 0.0)
     if ma50_vs_ma200 is not None:
-        if ma50_vs_ma200 == "golden_cross":
+        if ma50_vs_ma200 in ("ma50_above_ma200", "golden_cross"):
             sub_scores.append(100.0)
-        elif ma50_vs_ma200 == "death_cross":
+        elif ma50_vs_ma200 in ("ma50_below_ma200", "death_cross"):
             sub_scores.append(0.0)
         else:
             sub_scores.append(50.0)
@@ -211,7 +241,10 @@ def compute_price_target_outlook(
     target_high: Optional[float] = None,
     target_low: Optional[float] = None,
 ) -> Tuple[Optional[float], Optional[float]]:
-    """คำนวณ upside_pct (จาก target_high, fallback target_mean) และ downside_pct (จาก target_low)
+    """คำนวณ upside_pct จากราคาเป้าเฉลี่ย (target_mean) และ downside_pct จากเป้าต่ำสุด (target_low)
+
+    ไม่ใช้ target_high เป็น upside: เป้าสูงสุดมาจากนักวิเคราะห์คนเดียวที่มองบวกที่สุด
+    ไม่ใช่ความเห็นรวมของตลาด (target_high คงไว้ใน signature เพื่อความเข้ากันได้ของผู้เรียก)
 
     คืน (None, None) ถ้าไม่มี current_price หรือไม่มี target price เลย (พบบ่อยกับหุ้นไทยใน yfinance)
     """
@@ -219,9 +252,7 @@ def compute_price_target_outlook(
         return None, None
 
     upside_pct = None
-    if target_high is not None:
-        upside_pct = round((target_high - current_price) / current_price * 100, 2)
-    elif target_mean is not None:
+    if target_mean is not None:
         upside_pct = round((target_mean - current_price) / current_price * 100, 2)
 
     downside_pct = None

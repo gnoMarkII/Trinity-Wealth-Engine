@@ -42,6 +42,14 @@ def _to_decimal(val: Any) -> Optional[Decimal]:
         return None
 
 
+def _first_present(*values: Any) -> Any:
+    """First value that is not None (a genuine 0 upside/target must not be skipped)."""
+    for v in values:
+        if v is not None:
+            return v
+    return None
+
+
 def _resolve_opportunity_sidecar(
     cand: OpportunityCandidate,
     sidecars: Dict[str, Any],
@@ -203,23 +211,25 @@ class OpportunityEvaluator:
             reverse_dcf = quant.get("reverse_dcf_result") if isinstance(quant.get("reverse_dcf_result"), dict) else {}
             dcf_res = quant.get("dcf_result") if isinstance(quant.get("dcf_result"), dict) else {}
 
-            raw_upside = (
-                val_workbench.get("upside_pct")
-                or quant.get("upside_pct")
-                or reverse_dcf.get("upside_12m_pct")
-                or dcf_res.get("upside_12m_pct")
-                or dcf_res.get("upside_pct")
+            # Same source order as the target price below, so upside and target describe one model.
+            # quant["upside_pct"] is the Street-consensus upside: last resort, not a valuation.
+            raw_upside = _first_present(
+                val_workbench.get("upside_pct"),
+                reverse_dcf.get("upside_12m_pct"),
+                dcf_res.get("upside_12m_pct"),
+                dcf_res.get("upside_pct"),
+                quant.get("upside_pct"),
             )
             valuation_upside_pct = _to_decimal(raw_upside)
 
-            raw_target = (
-                val_workbench.get("target_price")
-                or quant.get("target_price")
-                or reverse_dcf.get("target_price_12m")
-                or reverse_dcf.get("intrinsic_value_today")
-                or dcf_res.get("target_price_12m")
-                or dcf_res.get("fair_value_per_share")
-                or dcf_res.get("target_price")
+            raw_target = _first_present(
+                val_workbench.get("target_price"),
+                quant.get("target_price"),
+                reverse_dcf.get("target_price_12m"),
+                reverse_dcf.get("intrinsic_value_today"),
+                dcf_res.get("target_price_12m"),
+                dcf_res.get("fair_value_per_share"),
+                dcf_res.get("target_price"),
             )
             target_price = _to_decimal(raw_target)
             target_price_basis = (

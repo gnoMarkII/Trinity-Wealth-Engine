@@ -64,9 +64,9 @@ export interface DeterministicScorecardDTO {
   core_conviction_score: number
   execution_readiness_score: number
   action_stance: 'ACCUMULATE_NOW' | 'ACCUMULATE_ON_DIP' | 'BREAKOUT_BUY' | 'HOLD_WAIT' | 'REDUCE' | 'INSUFFICIENT_DATA'
-  fundamental_quality_score: number
-  guidance_expectation_score: number
-  valuation_margin_score: number
+  fundamental_quality_score: number | null
+  guidance_expectation_score: number | null
+  valuation_margin_score: number | null
   coverage_pct: number
   usable_coverage_pct?: number
   verified_coverage_pct?: number
@@ -202,9 +202,9 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
             />
           </div>
           <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-slate-600 font-medium">
-            <div>Quality: <span className="font-bold text-slate-900">{scorecard.fundamental_quality_score}</span></div>
-            <div>Guidance: <span className="font-bold text-slate-900">{scorecard.guidance_expectation_score}</span></div>
-            <div>Valuation: <span className="font-bold text-slate-900">{scorecard.valuation_margin_score}</span></div>
+            <div>Quality: <span className="font-bold text-slate-900">{scorecard.fundamental_quality_score ?? 'N/A'}</span></div>
+            <div>Guidance: <span className="font-bold text-slate-900">{scorecard.guidance_expectation_score ?? 'N/A'}</span></div>
+            <div>Valuation: <span className="font-bold text-slate-900">{scorecard.valuation_margin_score ?? 'N/A'}</span></div>
           </div>
         </div>
 

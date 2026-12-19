@@ -1,4 +1,6 @@
 """Unit tests สำหรับ tools/market/quant_scoring.py"""
+import pytest
+
 from tools.market.quant_scoring import (
     compute_value_score,
     compute_quality_score,
@@ -63,10 +65,17 @@ class TestQualityScore:
 
 
 class TestMomentumScore:
-    def test_high_rsi_bullish_macd_golden_cross_scores_high(self):
-        score, flag = compute_momentum_score(rsi_14=75.0, macd_signal="bullish", ma50_vs_ma200="golden_cross")
+    def test_strong_rsi_bullish_macd_golden_cross_scores_high(self):
+        score, flag = compute_momentum_score(rsi_14=60.0, macd_signal="bullish", ma50_vs_ma200="golden_cross")
         assert flag is None
         assert score == 100.0
+
+    def test_overbought_rsi_is_not_rewarded_fully(self):
+        # RSI 75 -> 66.67 (fades from 100 at 65 to 50 at 80); RSI 85 -> 50.
+        score, _ = compute_momentum_score(rsi_14=75.0, macd_signal="bullish", ma50_vs_ma200="golden_cross")
+        assert score == pytest.approx((66.67 + 100 + 100) / 3, abs=0.05)
+        score_hot, _ = compute_momentum_score(rsi_14=85.0, macd_signal="bullish", ma50_vs_ma200="golden_cross")
+        assert score_hot == pytest.approx((50 + 100 + 100) / 3, abs=0.05)
 
     def test_low_rsi_bearish_macd_death_cross_scores_low(self):
         score, flag = compute_momentum_score(rsi_14=20.0, macd_signal="bearish", ma50_vs_ma200="death_cross")
@@ -97,14 +106,17 @@ class TestPriceTargetOutlook:
         assert upside is None
         assert downside is None
 
-    def test_computes_upside_from_target_high(self):
-        upside, downside = compute_price_target_outlook(current_price=100.0, target_high=120.0, target_low=80.0)
-        assert upside == 20.0
+    def test_upside_uses_mean_target_not_high(self):
+        upside, downside = compute_price_target_outlook(
+            current_price=100.0, target_mean=110.0, target_high=150.0, target_low=80.0
+        )
+        assert upside == 10.0
         assert downside == -20.0
 
-    def test_upside_falls_back_to_target_mean_when_no_high(self):
-        upside, _ = compute_price_target_outlook(current_price=100.0, target_mean=110.0)
-        assert upside == 10.0
+    def test_high_target_alone_gives_no_upside(self):
+        upside, downside = compute_price_target_outlook(current_price=100.0, target_high=120.0, target_low=80.0)
+        assert upside is None
+        assert downside == -20.0
 
 
 class TestGrowthScore:

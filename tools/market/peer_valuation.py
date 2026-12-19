@@ -122,9 +122,11 @@ def compute_peer_relative_score(
     own_pe: Optional[float],
     peer_metrics: List[dict],
 ) -> Tuple[Optional[float], Optional[float], Optional[int], Optional[str]]:
-    """เปรียบเทียบ P/E ของหุ้นกับค่าเฉลี่ย peer ใน sector เดียวกัน
+    """เปรียบเทียบ P/E ของหุ้นกับค่ามัธยฐาน (median) ของ peer ใน sector เดียวกัน
 
-    Threshold: ถูกกว่า peer เฉลี่ย 20% ขึ้นไป → 100, แพงกว่า peer เฉลี่ย 50% ขึ้นไป → 0 (เชิงเส้น)
+    ใช้ median แทน mean เพราะ peer ไม่กี่ตัวที่ P/E สูงผิดปกติ (กำไรตกชั่วคราว) ดึงค่าเฉลี่ยจนเพี้ยน
+    ชื่อฟิลด์ pe_vs_peer_avg_pct คงเดิมเพื่อไม่ทำลาย API contract
+    Threshold: ถูกกว่า peer median 20% ขึ้นไป → 100, แพงกว่า 50% ขึ้นไป → 0 (เชิงเส้น)
 
     Returns:
         (peer_relative_score, pe_vs_peer_avg_pct, peer_count, flag)
@@ -148,7 +150,9 @@ def compute_peer_relative_score(
         return None, None, len(valid_pes), "insufficient_peers:peer_relative"
 
     own_pe_d = own_pe if isinstance(own_pe, Decimal) else Decimal(str(own_pe))
-    peer_avg_pe_d = sum(valid_pes, Decimal("0")) / Decimal(len(valid_pes))
+    ordered = sorted(valid_pes)
+    mid = len(ordered) // 2
+    peer_avg_pe_d = ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / Decimal("2")
     pe_vs_peer_d = (((own_pe_d - peer_avg_pe_d) / peer_avg_pe_d) * Decimal("100")).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
