@@ -75,6 +75,18 @@ describe('EquityDetail', () => {
     expect(screen.getByRole('button', { name: '📑 Financials' })).toBeInTheDocument()
   })
 
+  it('says the options data is unavailable when the Cboe fetch fails', async () => {
+    vi.mocked(api.getNasdaqConsensus).mockResolvedValue({
+      symbol: 'AAPL', coverage_status: 'available', has_earnings_surprise: false, has_analyst_ratings: false,
+      upcoming_earnings: null, ratings: null, surprise_history: [],
+    } as any)
+    vi.mocked(api.getOptionsChain).mockRejectedValue(new Error('502'))
+    render(<EquityDetail status="success" data={mockEquityDetailAAPL} />)
+    const toggle = await screen.findByText('▼ ดูข้อมูลอนุพันธ์')
+    await userEvent.click(toggle)
+    expect(await screen.findByText(/ข้อมูล Options จาก Cboe ไม่พร้อมใช้งาน/)).toBeInTheDocument()
+  })
+
   it('renders InstitutionalThesisCard, VariantPerceptionCard, and opens PositionReviewModal on click', async () => {
     vi.mocked(api.getVariantPerception).mockResolvedValue({
       ticker: 'AAPL',

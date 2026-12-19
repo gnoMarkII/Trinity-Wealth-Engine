@@ -18,6 +18,7 @@ import type {
   MacroSensitivityMatrixDTO,
   SensitivityMatrixDTO,
 } from '../../api/types'
+import { formatPiotroskiScore } from './piotroskiFormat'
 
 export interface ReverseDcfProps extends Partial<ReverseDCFResultDTO> {
   shares_outstanding?: number | null
@@ -283,12 +284,12 @@ export default function ValuationWorkbenchCard({
             </div>
           )}
 
-          {/* DCF Fair Value (Base Case, Selected Scenario, or Exit Multiple) */}
+          {/* Base = reverse-DCF 12M target; Bear/Bull = generic-DCF value today */}
           <div className="text-right">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               {selectedScenarioKey === 'base'
-                ? (dcf?.scenarios?.base?.target_price != null ? 'DCF Fair Value (Base)' : 'DCF 12M Outlook')
-                : `DCF Fair Value (${selectedScenarioKey.toUpperCase()})`}
+                ? 'Reverse DCF 12M Target'
+                : `DCF Fair Value Today (${selectedScenarioKey.toUpperCase()})`}
             </div>
             {targetPrice != null ? (
               <div className="flex items-center gap-2 justify-end">
@@ -1059,7 +1060,7 @@ export default function ValuationWorkbenchCard({
 
           {dcf && (
             <div className="rounded-xl border border-edge/60 bg-surface/50 px-4 py-2">
-              <DCFScenariosChart dcf={dcf} />
+              <DCFScenariosChart dcf={dcf} currencySymbol={currency} />
             </div>
           )}
         </div>
@@ -1875,7 +1876,7 @@ export default function ValuationWorkbenchCard({
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-slate-600 font-medium">Piotroski F-Score:</span>
                 <span className="px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800 text-xs font-bold border border-sky-200">
-                  {piotroski.f_score} / 9
+                  {formatPiotroskiScore(piotroski as unknown as Record<string, unknown>)}
                 </span>
                 <span className="text-[11px] text-slate-500 font-semibold uppercase">
                   ({piotroski.status || 'AVAILABLE'})

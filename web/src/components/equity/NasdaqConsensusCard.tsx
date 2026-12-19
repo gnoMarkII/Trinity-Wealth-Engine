@@ -128,9 +128,11 @@ export const NasdaqConsensusCard: React.FC<NasdaqConsensusCardProps> = ({
                 <span className="font-mono text-lg font-black text-emerald-600">
                   {ratings.consensus}
                 </span>
-                <span className="text-xs text-slate-500">
-                  from <span className="font-mono font-semibold">{ratings.analyst_count}</span> analysts
-                </span>
+                {ratings.analyst_count > 0 && (
+                  <span className="text-xs text-slate-500">
+                    from <span className="font-mono font-semibold">{ratings.analyst_count}</span> analysts
+                  </span>
+                )}
               </div>
             </div>
 

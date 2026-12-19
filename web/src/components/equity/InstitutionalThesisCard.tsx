@@ -74,6 +74,7 @@ export interface DeterministicScorecardDTO {
 }
 
 import { EvidenceProvenanceDrawer, type AnalysisEvidenceSnapshotDTO } from './EvidenceProvenanceDrawer'
+import { formatPiotroskiScore, piotroskiGroupPoints } from './piotroskiFormat'
 
 interface InstitutionalThesisCardProps {
   scorecard?: DeterministicScorecardDTO | null
@@ -83,6 +84,7 @@ interface InstitutionalThesisCardProps {
   insider?: InsiderConvictionDTO | null
   falsifiers?: ThesisFalsifierDTO[] | null
   evidenceSnapshot?: AnalysisEvidenceSnapshotDTO | null
+  currencySymbol?: string
 }
 
 const STANCE_CONFIG: Record<
@@ -141,6 +143,7 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
   insider,
   falsifiers,
   evidenceSnapshot,
+  currencySymbol = '$',
 }) => {
   if (!scorecard) return null
 
@@ -238,14 +241,14 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
           <div className="text-[11px] font-medium text-slate-500">Piotroski F-Score</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-xl font-bold text-slate-900">
-              {piotroski?.is_eligible && piotroski?.f_score !== null && piotroski?.f_score !== undefined ? `${piotroski.f_score} / 9` : 'N/A'}
+              {piotroski?.is_eligible ? formatPiotroskiScore(piotroski as unknown as Record<string, unknown>) : 'N/A'}
             </span>
             <span className="text-[11px] uppercase text-slate-500 font-medium">
               {piotroski?.status === 'not_applicable' ? 'Exempt' : piotroski?.status}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500 leading-tight">
-            {piotroski?.exclusion_reason || `Prof: ${piotroski?.profitability_points || 0}/4 | Lev: ${piotroski?.leverage_liquidity_points || 0}/3`}
+            {piotroski?.exclusion_reason || `Prof: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'profitability')}/4 | Lev: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'leverage_liquidity')}/3`}
           </p>
         </div>
 
@@ -254,7 +257,7 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
           <div className="text-[11px] font-medium text-slate-500">12M Target & Implied Growth</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-xl font-bold text-slate-900">
-              {reverseDcf?.target_price_12m ? `$${reverseDcf.target_price_12m}` : 'N/A'}
+              {reverseDcf?.target_price_12m ? `${currencySymbol}${reverseDcf.target_price_12m}` : 'N/A'}
             </span>
             {reverseDcf?.upside_12m_pct !== undefined && reverseDcf?.upside_12m_pct !== null && (
               <span className={`text-xs font-bold ${reverseDcf.upside_12m_pct >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
@@ -272,11 +275,11 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
           <div className="text-[11px] font-medium text-slate-500">Optimal Buy Zone</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-base font-bold text-slate-900">
-              {tactical?.buy_zone_min && tactical?.buy_zone_max ? `$${tactical.buy_zone_min} - $${tactical.buy_zone_max}` : 'N/A'}
+              {tactical?.buy_zone_min && tactical?.buy_zone_max ? `${currencySymbol}${tactical.buy_zone_min} - ${currencySymbol}${tactical.buy_zone_max}` : 'N/A'}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500 leading-tight">
-            Stop: <span className="font-semibold text-rose-700">${tactical?.invalidation_stop_loss || 'N/A'}</span> | Target: <span className="font-semibold text-emerald-700">${tactical?.tactical_target_price || 'N/A'}</span>
+            Stop: <span className="font-semibold text-rose-700">{tactical?.invalidation_stop_loss ? `${currencySymbol}${tactical.invalidation_stop_loss}` : 'N/A'}</span> | Target: <span className="font-semibold text-emerald-700">{tactical?.tactical_target_price ? `${currencySymbol}${tactical.tactical_target_price}` : 'N/A'}</span>
           </p>
         </div>
 

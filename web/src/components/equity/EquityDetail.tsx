@@ -110,6 +110,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
   const [nasdaqConsensus, setNasdaqConsensus] = useState<NasdaqConsensusResponseDTO | null>(null)
   const [optionsChain, setOptionsChain] = useState<OptionsChainResponseDTO | null>(null)
   const [maxPain, setMaxPain] = useState<OptionsMaxPainResponseDTO | null>(null)
+  const [optionsUnavailable, setOptionsUnavailable] = useState(false)
   const [variantPerception, setVariantPerception] = useState<VariantPerceptionSnapshotDTO | null>(null)
   const [isPositionReviewModalOpen, setIsPositionReviewModalOpen] = useState(false)
   const [isGlossaryOpen, setIsGlossaryOpen] = useState(false)
@@ -178,7 +179,13 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
     // Keyless US Institutional Intelligence
     if (data.market === 'US' || !sym.includes('.')) {
       api.getNasdaqConsensus?.(sym)?.then((res) => { if (!cancelled) setNasdaqConsensus(res) })?.catch(() => { if (!cancelled) setNasdaqConsensus(null) })
-      api.getOptionsChain?.(sym)?.then((res) => { if (!cancelled) setOptionsChain(res) })?.catch(() => { if (!cancelled) setOptionsChain(null) })
+      setOptionsUnavailable(false)
+      api.getOptionsChain?.(sym)?.then((res) => { if (!cancelled) setOptionsChain(res) })?.catch(() => {
+        if (!cancelled) {
+          setOptionsChain(null)
+          setOptionsUnavailable(true)
+        }
+      })
       api.getOptionsMaxPain?.(sym)?.then((res) => { if (!cancelled) setMaxPain(res) })?.catch(() => { if (!cancelled) setMaxPain(null) })
     } else {
       setNasdaqConsensus(null)
@@ -547,6 +554,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               insider={insider}
               falsifiers={falsifiers}
               evidenceSnapshot={evidenceSnapshot}
+              currencySymbol={currencySymbol}
             />
           </div>
 
@@ -733,6 +741,11 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                           />
                         )}
                       </div>
+                      {optionsUnavailable && (
+                        <p className="text-xs text-slate-500 rounded-lg border border-edge/60 bg-slate-50 px-3 py-2">
+                          ข้อมูล Options จาก Cboe ไม่พร้อมใช้งานขณะนี้ (แหล่งข้อมูลปฏิเสธการเชื่อมต่อ) — จึงไม่แสดง OI Ladder และ Volatility Smile
+                        </p>
+                      )}
                       {optionsChain?.contracts && optionsChain.contracts.length > 0 && (
                         <OptionsVolSmile
                           symbol={data.ticker}

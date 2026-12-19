@@ -1765,8 +1765,9 @@ export const api = {
     }),
 
   getVariantPerception: (ticker: string, period: string = '2026Q2', metricName: string = 'revenue', reported?: string) => {
-    const params = new URLSearchParams({ period, metric_name: metricName })
-    if (reported) params.append('reported', reported)
+    // The endpoint rejects a request without the reported result (422); with nothing to compare there is no snapshot.
+    if (!reported || !reported.trim()) return Promise.resolve<VariantPerceptionSnapshotDTO | null>(null)
+    const params = new URLSearchParams({ period, metric_name: metricName, reported })
     return request<VariantPerceptionSnapshotDTO>(`/api/equity/${encodeURIComponent(ticker)}/variant-perception?${params.toString()}`, { cache: 'no-store' })
   },
 

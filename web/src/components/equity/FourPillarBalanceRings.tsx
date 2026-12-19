@@ -197,7 +197,7 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
       weightText: 'Timing & Risk Gate',
       weightBadgeType: 'timing',
       drivers: executionBreakdown?.stage
-        ? `Stage ${executionBreakdown.stage} (${executionBreakdown.setup_reason || 'Timing Filter'})`
+        ? `Stage score ${executionBreakdown.stage}/100 (${executionBreakdown.setup_reason || 'Timing Filter'})`
         : 'Stage Setup, S/R Levels, SEC Flow',
       isExcluded: false,
     },

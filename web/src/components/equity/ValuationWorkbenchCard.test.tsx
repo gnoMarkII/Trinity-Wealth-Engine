@@ -422,10 +422,10 @@ describe('ValuationWorkbenchCard', () => {
     expect(bearBtn).toBeInTheDocument()
 
     fireEvent.click(bearBtn)
-    expect(screen.getByText('DCF Fair Value (BEAR)')).toBeInTheDocument()
+    expect(screen.getByText('DCF Fair Value Today (BEAR)')).toBeInTheDocument()
 
     fireEvent.click(bullBtn)
-    expect(screen.getByText('DCF Fair Value (BULL)')).toBeInTheDocument()
+    expect(screen.getByText('DCF Fair Value Today (BULL)')).toBeInTheDocument()
 
     // WACC Inspector button and modal
     const waccBtn = screen.getByTitle(/คลิกเพื่อดูการแจกแจงส่วนประกอบ WACC/i)
@@ -845,7 +845,7 @@ describe('ValuationWorkbenchCard', () => {
       />
     )
 
-    expect(screen.getByText('Scenarios Target Price')).toBeInTheDocument()
+    expect(screen.getByText('Scenarios Fair Value Today')).toBeInTheDocument()
     expect(screen.getByText(/Ke: 10\.2%, Kd: 5%/i)).toBeInTheDocument()
     expect(screen.getByText('-45%')).toBeInTheDocument()
     expect(screen.getByText('+15%')).toBeInTheDocument()

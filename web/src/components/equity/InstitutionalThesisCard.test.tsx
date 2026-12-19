@@ -85,6 +85,45 @@ describe('InstitutionalThesisCard', () => {
     expect(screen.getAllByText(/Operating Margin/i).length).toBeGreaterThanOrEqual(1)
   })
 
+  it('uses the listing currency symbol for a Thai stock', () => {
+    render(
+      <InstitutionalThesisCard
+        scorecard={mockScorecard}
+        reverseDcf={mockReverseDcf}
+        tactical={mockTactical}
+        currencySymbol="฿"
+      />
+    )
+    expect(screen.getByText('฿95.5')).toBeInTheDocument()
+    expect(screen.getByText('฿76 - ฿82')).toBeInTheDocument()
+    expect(screen.getByText('฿72')).toBeInTheDocument()
+    expect(screen.queryByText('$95.5')).not.toBeInTheDocument()
+  })
+
+  it('scores a partial Piotroski out of the criteria that were tested', () => {
+    const partial = {
+      ...mockPiotroski,
+      f_score: 6,
+      roa_positive: true, cfo_positive: true, delta_roa_positive: true, accrual_quality: true,
+      delta_leverage_improved: null, delta_liquidity_improved: null, no_share_dilution: true,
+      delta_gross_margin_improved: true, delta_asset_turnover_improved: null,
+    }
+    render(<InstitutionalThesisCard scorecard={mockScorecard} piotroski={partial} />)
+    expect(screen.getByText('6 / 6 (partial)')).toBeInTheDocument()
+  })
+
+  it('counts Piotroski sub-scores from the stored criteria when the sums are absent', () => {
+    const stored = {
+      f_score: 4, is_eligible: true, status: 'available',
+      roa_positive: true, cfo_positive: true, delta_roa_positive: false, accrual_quality: false,
+      delta_leverage_improved: true, delta_liquidity_improved: false, no_share_dilution: true,
+      delta_gross_margin_improved: false, delta_asset_turnover_improved: false,
+    }
+    render(<InstitutionalThesisCard scorecard={mockScorecard} piotroski={stored} />)
+    expect(screen.getByText('4 / 9')).toBeInTheDocument()
+    expect(screen.getByText('Prof: 2/4 | Lev: 2/3')).toBeInTheDocument()
+  })
+
   it('renders null if scorecard is missing', () => {
     const { container } = render(<InstitutionalThesisCard scorecard={null} />)
     expect(container.firstChild).toBeNull()

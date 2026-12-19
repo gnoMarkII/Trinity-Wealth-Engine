@@ -22,6 +22,12 @@ afterEach(() => {
 })
 
 describe('api client', () => {
+  it('variant perception without a reported result returns null without calling the API', async () => {
+    const fetchMock = mockFetchOnce({ jsonBody: {} })
+    await expect(api.getVariantPerception('NVDA')).resolves.toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('response สำเร็จคืน JSON ที่ parse แล้ว', async () => {
     mockFetchOnce({ jsonBody: { overall_regime: 'Reflation' } })
     const data = await api.getMacroDashboard()
