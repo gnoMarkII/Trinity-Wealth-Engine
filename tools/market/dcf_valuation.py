@@ -1365,7 +1365,12 @@ def classify_company_archetype_and_normalization(
     )
     is_cyclical_sector = any(k in sec_lower for k in cyclical_keywords)
     margin_spread = (max(hist_margins) - min(hist_margins)) if len(hist_margins) >= 2 else 0.0
-    has_high_margin_volatility = margin_spread >= 8.0
+    # Volatility means the margin went both ways: a steady expansion (NFLX, LLY) is operating
+    # leverage, not a cycle, and must not be pulled back to its historical median.
+    has_margin_reversal = any(
+        later < earlier - 1.0 for earlier, later in zip(hist_margins, hist_margins[1:])
+    )
+    has_high_margin_volatility = margin_spread >= 8.0 and has_margin_reversal
 
     if is_cyclical_sector or (has_high_margin_volatility and not is_tech_sector and len(hist_margins) >= 3):
         archetype = "cyclical"
@@ -1413,25 +1418,24 @@ def classify_company_archetype_and_normalization(
             "Depressed current margins (<3.0%) or historical operating losses indicate restructuring/recovery phase."
         )
 
-    # 3. High-Growth Tech Test
-    tech_keywords = ("tech", "software", "information technology", "cloud", "saas", "internet", "semiconductor", "cyber")
-    is_tech_sector = any(k in sec_lower for k in tech_keywords)
+    # 3. High-Growth Test: growth itself decides; a tech sector or R&D budget alone does not
+    # (ROP, AAPL, ADBE grow at high single digits).
     avg_hist_growth = (sum(hist_growths) / len(hist_growths)) if hist_growths else 0.0
     has_high_growth = (forecast_revenue_growth_pct is not None and forecast_revenue_growth_pct >= 15.0) or avg_hist_growth >= 15.0
-    has_rd_intensity = any(h.rd_pct_of_rev is not None and h.rd_pct_of_rev >= 8.0 for h in hist_items)
 
-    if (is_tech_sector or has_high_growth or has_rd_intensity) and (base_ebit_margin_pct is not None and base_ebit_margin_pct >= 3.0):
+    if has_high_growth and (base_ebit_margin_pct is not None and base_ebit_margin_pct >= 3.0):
         growth_show = forecast_revenue_growth_pct if forecast_revenue_growth_pct is not None else avg_hist_growth
         return (
             "high_growth_tech",
             None,
             False,
-            f"Rapid top-line expansion (Growth: {growth_show:.1f}%) or R&D focus indicates high-growth tech archetype with operating leverage."
+            f"Rapid top-line expansion (Growth: {growth_show:.1f}%) indicates a high-growth archetype with operating leverage."
         )
 
     # 4. Mature Cash Cow Test
     growth_val = forecast_revenue_growth_pct if forecast_revenue_growth_pct is not None else avg_hist_growth
-    if 0.0 <= growth_val <= 8.0 and (base_ebit_margin_pct is not None and base_ebit_margin_pct >= 12.0):
+    # Mature franchises can shrink slightly in a year (KO consensus -0.7 %) without being turnarounds.
+    if -3.0 <= growth_val <= 8.0 and (base_ebit_margin_pct is not None and base_ebit_margin_pct >= 12.0):
         return (
             "mature_cash_cow",
             None,
@@ -1715,6 +1719,11 @@ def compute_institutional_reverse_dcf(
         historical_financials=historical_financials,
         roe_pct=roe_pct,
     )
+    if archetype == "turnaround" and base_roic is not None and base_roic < wacc_dec:
+        # A trough-year ROIC (INTC 0.8 %) makes g / ROIC reinvest ~90 % of NOPAT forever. A
+        # recovery is valued at least as value-neutral growth: reinvestment priced at WACC.
+        base_roic = wacc_dec
+        flags.append("turnaround_roic_floored_at_wacc:dcf")
     if is_mid_cycle_norm and mid_cycle_margin_pct is not None:
         if base_ebit_margin_pct and base_ebit_margin_pct > mid_cycle_margin_pct:
             flags.append("cyclical_peak_margin_normalized:dcf")

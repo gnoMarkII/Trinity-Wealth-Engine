@@ -48,7 +48,7 @@ from tools.market.quant_scoring import (
     compute_net_shareholder_yield,
 )
 from core.equity_analytics.cash_earnings import amortization_addback_pct, fcf_after_sbc, operating_invested_capital
-from core.equity_analytics.sector_policy import is_asset_light_financial, is_balance_sheet_business
+from core.equity_analytics.sector_policy import is_asset_light_financial, is_balance_sheet_business, is_managed_care
 from core.equity_analytics.dupont_accrual import (
     compute_dupont_3factor,
     compute_sloan_accrual_ratio,
@@ -460,6 +460,14 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # has it; the reported roic_pct stays the all-in figure for quality scoring and display.
         reinvestment_roic_pct = roic_operating_pct if roic_operating_pct is not None else roic_pct
         roic_basis_flag = "roic_operating_capital_reinvestment:dcf" if roic_operating_pct is not None else None
+        if is_managed_care(info.get("industry")):
+            # Premium growth needs statutory capital: with goodwill removed, operating capital is
+            # near zero (ELV ROIC ~680 %) and growth would look free. Price it on ROE instead.
+            if roe_pct is not None and roe_pct > 0:
+                reinvestment_roic_pct = round(roe_pct, 2)
+                roic_basis_flag = "reinvestment_on_regulatory_equity:dcf"
+            else:
+                roic_basis_flag = "regulatory_equity_roe_unavailable:dcf"
 
         # Lenders: deposits/loans run through operating cash flow and debt is raw material, so FCF,
         # OCF/NI and ROIC say nothing about a bank or insurer. Drop them instead of scoring noise.

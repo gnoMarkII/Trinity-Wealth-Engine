@@ -36,6 +36,17 @@ def is_asset_light_financial(ticker: Optional[str]) -> bool:
     return bool(ticker) and ticker.strip().upper() in ASSET_LIGHT_FINANCIAL_TICKERS
 
 
+# Yahoo industry for managed-care insurers (UNH, ELV, CI, HUM, CNC, MOH, CVS). They sit in the
+# Healthcare sector, so the industrial models apply, but growth needs statutory capital (equity
+# tied to premiums), not operating assets: reinvestment is priced on ROE.
+MANAGED_CARE_INDUSTRIES = frozenset({"healthcare plans"})
+
+
+def is_managed_care(industry: Optional[str]) -> bool:
+    """True for a managed-care insurer, whose growth capital is regulatory equity."""
+    return bool(industry) and industry.strip().lower() in MANAGED_CARE_INDUSTRIES
+
+
 def is_balance_sheet_business(sector: Optional[str], ticker: Optional[str] = None) -> bool:
     """Sector predicate, minus the named asset-light financials that are valued like industrials."""
     if is_asset_light_financial(ticker):
