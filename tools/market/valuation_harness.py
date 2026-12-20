@@ -176,7 +176,12 @@ def replay_capture(record: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def actual_ttm_fcf(record: Optional[Dict[str, Any]], quant: Dict[str, Any]) -> Optional[Decimal]:
-    """TTM free cash flow: FCF/share x shares from the generic-DCF inputs, else FCF margin x revenue."""
+    """TTM free cash flow after stock compensation when the capture has it (same basis as the
+    model's NOPAT); otherwise reported FCF/share x shares, else FCF margin x revenue."""
+    rev_kwargs = (record or {}).get("reverse_dcf_kwargs") or {}
+    after_sbc = _dec(rev_kwargs.get("ttm_fcf_after_sbc"))
+    if after_sbc is not None:
+        return after_sbc
     gen = (record or {}).get("generic_dcf_kwargs") or {}
     fcf_ps, mcap, price = _dec(gen.get("fcf_per_share")), _dec(gen.get("market_cap")), _dec(gen.get("current_price"))
     if fcf_ps is not None and mcap is not None and price is not None and price > 0 and fcf_ps != 0:
@@ -186,6 +191,18 @@ def actual_ttm_fcf(record: Optional[Dict[str, Any]], quant: Dict[str, Any]) -> O
     if margin is not None and revenue is not None:
         return margin / Decimal("100") * revenue
     return None
+
+
+def model_nopat_ttm(record: Optional[Dict[str, Any]]) -> Optional[Decimal]:
+    """Revenue x (EBIT margin + amortisation add-back) x (1 - tax): the NOPAT the reverse DCF projects from."""
+    k = (record or {}).get("reverse_dcf_kwargs") or {}  # base_ebit_margin_pct here is the reported input
+    if "ttm_fcf_after_sbc" not in k:
+        return None  # capture predates the cash-earnings inputs
+    revenue, margin, tax = _dec(k.get("base_revenue")), _dec(k.get("base_ebit_margin_pct")), _dec(k.get("tax_rate"))
+    if revenue is None or margin is None or tax is None:
+        return None
+    addback = _dec(k.get("acquired_amortization_pct")) or Decimal("0")
+    return revenue * (margin + max(addback, Decimal("0"))) / Decimal("100") * (Decimal("1") - tax)
 
 
 def build_snapshot(ticker: str, quant: Dict[str, Any], record: Optional[Dict[str, Any]] = None) -> ValuationSnapshot:
@@ -217,6 +234,7 @@ def build_snapshot(ticker: str, quant: Dict[str, Any], record: Optional[Dict[str
         actual_ttm_fcf=actual_ttm_fcf(record, quant),
         tax_rate=(tax_pct / Decimal("100")) if tax_pct is not None else None,
         history=tuple(history),
+        model_nopat_ttm=model_nopat_ttm(record),
         consensus_target=_dec(r.get("consensus_target_price")),
         analyst_count=r.get("analyst_count"),
         generic_base_target=_dec(base.get("target_price")),

@@ -48,6 +48,7 @@ def _autopsy_result(ticker="AAPL", market="US", two_periods=False):
             interest_expense=50.0,
             tax_expense=150.0,
             income_before_tax=750.0,
+            stock_based_compensation=40.0,
             source_tier="primary_best_effort",
             period_type="annual",
         )

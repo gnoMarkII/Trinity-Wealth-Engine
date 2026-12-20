@@ -75,6 +75,7 @@ class ValuationSnapshot:
     actual_ttm_fcf: Optional[Decimal] = None
     tax_rate: Optional[Decimal] = None
     history: Tuple[HistoricalYear, ...] = ()
+    model_nopat_ttm: Optional[Decimal] = None  # NOPAT on the margin basis the model projects from
     consensus_target: Optional[Decimal] = None
     analyst_count: Optional[int] = None
     generic_base_target: Optional[Decimal] = None
@@ -157,6 +158,15 @@ def evaluate_valuation(snapshot: ValuationSnapshot, thresholds: SanityThresholds
                 "C1", "high", "cash_conversion", fcf_ratio, f"{t.fcf_anchor_low}-{t.fcf_anchor_high}x",
                 f"FCF ปีแรกที่ประมาณได้เป็น {fcf_ratio} เท่าของ FCF จริง (TTM)",
             ))
+    elif (
+        snapshot.actual_ttm_fcf is not None and snapshot.actual_ttm_fcf <= 0
+        and snapshot.projected_fcf_year1 is not None and snapshot.projected_fcf_year1 > 0
+    ):
+        # No ratio exists, but a positive year-1 FCF against negative cash today is the same gap.
+        findings.append(SanityFinding(
+            "C1", "high", "cash_conversion", None, "FCF จริง > 0 หรือ FCF ปีแรก <= 0",
+            "FCF จริง (TTM) ติดลบหรือเป็นศูนย์ แต่โมเดลประมาณ FCF ปีแรกเป็นบวก",
+        ))
 
     # C2: the implied-growth solver hit its search bound, so no growth level explains the price.
     g = snapshot.implied_growth_pct
@@ -169,13 +179,20 @@ def evaluate_valuation(snapshot: ValuationSnapshot, thresholds: SanityThresholds
             f"Implied growth ชนกรอบ solver ({g}%): โมเดลอธิบายราคาตลาดไม่ได้",
         ))
 
-    # C3: free cash flow well above NOPAT means EBIT understates cash earnings
-    # (acquired-intangible amortisation, deferred revenue, stock compensation).
-    conversion = historical_cash_conversion(snapshot.history, snapshot.tax_rate)
+    # C3: free cash flow well above the NOPAT the model projects from means its earnings base
+    # understates cash earnings (acquired-intangible amortisation, deferred revenue, SBC). With the
+    # model's own TTM NOPAT this compares like for like; older captures fall back to reported years.
+    conversion = None
+    if snapshot.model_nopat_ttm is not None and snapshot.model_nopat_ttm > 0 and snapshot.actual_ttm_fcf is not None:
+        conversion = (snapshot.actual_ttm_fcf / snapshot.model_nopat_ttm).quantize(_Q2, rounding=ROUND_HALF_UP)
+        basis = "TTM ของโมเดล"
+    else:
+        conversion = historical_cash_conversion(snapshot.history, snapshot.tax_rate)
+        basis = "ย้อนหลัง"
     if conversion is not None and conversion > t.cash_conversion_high:
         findings.append(SanityFinding(
             "C3", "medium", "cash_conversion", conversion, f"<= {t.cash_conversion_high}x",
-            f"FCF ย้อนหลังเป็น {conversion} เท่าของ NOPAT: EBIT ต่ำกว่าเงินสดที่ทำได้จริง",
+            f"FCF เป็น {conversion} เท่าของ NOPAT ({basis}): ฐานกำไรต่ำกว่าเงินสดที่ทำได้จริง",
         ))
 
     # C4: far from a well-covered consensus target.

@@ -76,6 +76,10 @@ class FinancialAutopsyPeriod(BaseModel):
     inventory: Optional[float] = None
     minority_interest: Optional[float] = None  # book value of non-controlling interests (claim on consolidated cash flow)
     goodwill: Optional[float] = None  # acquisition premium; excluded from capital that organic growth must earn on
+    other_intangible_assets: Optional[float] = None  # acquired intangibles net of amortisation (balance sheet)
+    stock_based_compensation: Optional[float] = None  # non-cash in OCF, so reported FCF is before this expense
+    amortization_of_intangibles: Optional[float] = None  # acquired-intangible amortisation inside EBIT
+    acquisitions: Optional[float] = None  # cash paid for businesses (positive number); not in capex
     shares_outstanding: Optional[float] = None
     source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
     period_type: Optional[Literal["annual", "quarterly", "ttm", "unknown"]] = None
@@ -351,6 +355,12 @@ def _build_rolling_ttm_period(
     ttm_deprec = 0.0
     ttm_div = 0.0
     n_div = 0
+    ttm_sbc = 0.0
+    n_sbc = 0
+    ttm_amort = 0.0
+    n_amort = 0
+    ttm_acq = 0.0
+    n_acq = 0
 
     n_op_inc = 0
     n_ebit = 0
@@ -414,6 +424,18 @@ def _build_rolling_ttm_period(
         if deprec is not None:
             ttm_deprec += abs(deprec)
             n_deprec += 1
+        sbc = _extract_df_val(q_cashflow, cf_col, ["Stock Based Compensation"]) if cf_col is not None else None
+        if sbc is not None:
+            ttm_sbc += abs(sbc)
+            n_sbc += 1
+        amort = _extract_df_val(q_cashflow, cf_col, ["Amortization Of Intangibles", "Amortization Cash Flow"]) if cf_col is not None else None
+        if amort is not None:
+            ttm_amort += abs(amort)
+            n_amort += 1
+        acq = _extract_df_val(q_cashflow, cf_col, ["Purchase Of Business", "Net Business Purchase And Sale"]) if cf_col is not None else None
+        if acq is not None:
+            ttm_acq += max(0.0, -acq)
+            n_acq += 1
         div = _extract_df_val(q_cashflow, cf_col, ["Common Stock Dividend Paid", "Cash Dividends Paid", "Dividends Paid"]) if cf_col is not None else None
         if div is not None:
             ttm_div += abs(div)
@@ -451,6 +473,11 @@ def _build_rolling_ttm_period(
         net_income=round(ttm_net_inc, 2) if has_net_inc else None,
         dividends_paid=-round(ttm_div, 2) if n_div == 4 else None,
         payout_ratio_pct=ttm_payout,
+        # A line absent in every quarter means the company does not report it (0 downstream);
+        # a line present in only some quarters cannot form a TTM figure.
+        stock_based_compensation=round(ttm_sbc, 2) if n_sbc == 4 else None,
+        amortization_of_intangibles=round(ttm_amort, 2) if n_amort == 4 else (0.0 if n_amort == 0 else None),
+        acquisitions=round(ttm_acq, 2) if n_acq == 4 else (0.0 if n_acq == 0 else None),
         source_tier="filing_authoritative",
         period_type="ttm",
     )
@@ -640,6 +667,10 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         cash_eq = _extract_df_val_aligned(balance_sheet, col, ["Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents"])
         minority = _extract_df_val_aligned(balance_sheet, col, ["Minority Interest"])
         goodwill_val = _extract_df_val_aligned(balance_sheet, col, ["Goodwill"])
+        intangibles_val = _extract_df_val_aligned(balance_sheet, col, ["Other Intangible Assets"])
+        sbc_val = _extract_df_val_aligned(cashflow, col, ["Stock Based Compensation"])
+        amort_val = _extract_df_val_aligned(cashflow, col, ["Amortization Of Intangibles", "Amortization Cash Flow"])
+        acq_val = _extract_df_val_aligned(cashflow, col, ["Purchase Of Business", "Net Business Purchase And Sale"])
         inventory_val = _extract_df_val_aligned(balance_sheet, col, ["Inventory"])
         # "Common Stock" is the par-value dollar line, not a share count.
         shares_out = _extract_df_val_aligned(balance_sheet, col, ["Ordinary Shares Number", "Share Issued"])
@@ -693,6 +724,10 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
                     cash_and_equivalents=cash_eq,
                     minority_interest=minority,
                     goodwill=goodwill_val,
+                    other_intangible_assets=intangibles_val,
+                    stock_based_compensation=abs(sbc_val) if sbc_val is not None else None,
+                    amortization_of_intangibles=abs(amort_val) if amort_val is not None else None,
+                    acquisitions=max(0.0, -acq_val) if acq_val is not None else None,
                     inventory=inventory_val,
                     shares_outstanding=shares_out,
                     source_tier="primary_best_effort",

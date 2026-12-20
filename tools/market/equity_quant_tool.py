@@ -47,6 +47,7 @@ from tools.market.quant_scoring import (
     compute_debt_quality_score,
     compute_net_shareholder_yield,
 )
+from core.equity_analytics.cash_earnings import amortization_addback_pct, fcf_after_sbc, operating_invested_capital
 from core.equity_analytics.sector_policy import is_asset_light_financial, is_balance_sheet_business
 from core.equity_analytics.dupont_accrual import (
     compute_dupont_3factor,
@@ -110,6 +111,17 @@ def _get_info_cached(provider_symbol: str) -> dict:
 
     _INFO_CACHE[provider_symbol] = (info, now)
     return info
+
+
+def _to_dec(value: Optional[float]) -> Optional[Decimal]:
+    """Statement value as Decimal; None for missing or non-finite numbers."""
+    if value is None:
+        return None
+    try:
+        d = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return d if d.is_finite() else None
 
 
 def _ma_cross_label(ma50: Optional[float], ma200: Optional[float]) -> Optional[str]:
@@ -405,7 +417,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # ROIC Formula: NOPAT / Invested Capital using GAAP Operating Income
         roic_pct = None
-        roic_ex_goodwill_pct = None
+        roic_operating_pct = None
         tot_eq = (latest_p.stockholders_equity if latest_p else None) or info.get("totalStockholderEquity") or info.get("stockholderEquity")
         # ROIC mixes statement income with info debt/cash, so it needs a usable currency basis.
         # Invested capital comes from the same fiscal year-end as the operating income; current
@@ -427,24 +439,33 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                         roic_pct = round((nopat / op_inv_cap) * 100.0, 2)
             elif tot_eq is not None and tot_eq > 0:
                 roic_pct = round((nopat / tot_eq) * 100.0, 2)
-            # Organic growth earns on operating capital: goodwill is the premium paid for past
-            # acquisitions, so ROIC including it understates the return on new capital and the
-            # g / ROIC reinvestment rate eats most of a serial acquirer's NOPAT ("ROIC ex-goodwill").
-            goodwill_val = latest_p.goodwill if (latest_p and latest_p.goodwill and latest_p.goodwill > 0) else None
-            if goodwill_val is not None and roic_debt is not None and roic_eq is not None and roic_cash is not None:
-                op_cap_ex_gw = roic_debt + roic_eq - roic_cash - goodwill_val
-                if op_cap_ex_gw > 0:
-                    roic_ex_goodwill_pct = round((nopat / op_cap_ex_gw) * 100.0, 2)
-        # Reverse DCF reinvestment (g / ROIC) uses ROIC ex-goodwill when the balance sheet has it;
-        # the reported roic_pct stays the all-in figure for quality scoring and display.
-        reinvestment_roic_pct = roic_ex_goodwill_pct if roic_ex_goodwill_pct is not None else roic_pct
-        roic_basis_flag = "roic_ex_goodwill_reinvestment:dcf" if roic_ex_goodwill_pct is not None else None
+            # Organic growth earns on operating capital: goodwill and acquired intangibles are the
+            # price of past acquisitions, so ROIC including them understates the return on new
+            # capital and g / ROIC eats most of a serial acquirer's NOPAT. Same-year EBITA
+            # (operating income + acquired-intangible amortisation) is the matching numerator.
+            if latest_p and (latest_p.goodwill or latest_p.other_intangible_assets):
+                # When acquired intangibles exceed the remaining book capital (ROP-style roll-ups),
+                # excluding them leaves nothing to divide by; fall back to excluding goodwill only.
+                op_capital = operating_invested_capital(
+                    _to_dec(roic_debt), _to_dec(roic_eq), _to_dec(roic_cash),
+                    _to_dec(latest_p.goodwill), _to_dec(latest_p.other_intangible_assets),
+                ) or operating_invested_capital(
+                    _to_dec(roic_debt), _to_dec(roic_eq), _to_dec(roic_cash), _to_dec(latest_p.goodwill),
+                )
+                amort_annual = latest_p.amortization_of_intangibles or 0.0
+                if op_capital is not None:
+                    ebita_nopat = Decimal(str(op_income_val + amort_annual)) * (Decimal("1") - Decimal(str(tax_rate)))
+                    roic_operating_pct = float((ebita_nopat / op_capital * Decimal("100")).quantize(Decimal("0.01")))
+        # Reverse DCF reinvestment (g / ROIC) uses ROIC on operating capital when the balance sheet
+        # has it; the reported roic_pct stays the all-in figure for quality scoring and display.
+        reinvestment_roic_pct = roic_operating_pct if roic_operating_pct is not None else roic_pct
+        roic_basis_flag = "roic_operating_capital_reinvestment:dcf" if roic_operating_pct is not None else None
 
         # Lenders: deposits/loans run through operating cash flow and debt is raw material, so FCF,
         # OCF/NI and ROIC say nothing about a bank or insurer. Drop them instead of scoring noise.
         financials_flags: list[str] = []
         if is_lender:
-            fcf_yield_pct = fcf_margin_pct = fcf_cagr_3y = ocf_to_net_income = roic_pct = roic_ex_goodwill_pct = None
+            fcf_yield_pct = fcf_margin_pct = fcf_cagr_3y = ocf_to_net_income = roic_pct = roic_operating_pct = None
             financials_flags.append("fcf_metrics_not_applicable:financials")
         fcf_quality_score, fcf_q_flag = compute_fcf_quality_score(fcf_yield_pct, ocf_to_net_income)
         if financials_flags:
@@ -913,6 +934,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             except Exception:
                 pass
 
+        cash_earnings_flags: list[str] = []
         if currency_blocked:
             reverse_dcf_result = ReverseDCFResult(
                 status="unavailable",
@@ -938,6 +960,23 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             )
             rdcf_flags = []
         else:
+            # Cash-earnings inputs from one period: TTM when the revenue base is TTM, else the latest year.
+            ce_period = ttm_p if (base_revenue_period_type == "ttm" and ttm_p is not None) else latest_p
+            ce_addback = None
+            ce_fcf_after_sbc = None
+            if ce_period is not None and not currency_blocked:
+                # Goodwill is a balance-sheet item: TTM periods carry none, so use the latest annual.
+                ce_goodwill = ce_period.goodwill if ce_period.goodwill is not None else (latest_p.goodwill if latest_p else None)
+                addback_dec = amortization_addback_pct(
+                    _to_dec(ce_period.amortization_of_intangibles), _to_dec(ce_period.total_revenue), _to_dec(ce_goodwill),
+                )
+                ce_addback = float(addback_dec) if addback_dec is not None else None
+                if addback_dec is None and (ce_period.amortization_of_intangibles or 0) > 0:
+                    cash_earnings_flags.append("amortization_addback_rejected_no_goodwill:dcf")
+                fcf_sbc_dec = fcf_after_sbc(_to_dec(ce_period.free_cash_flow), _to_dec(ce_period.stock_based_compensation))
+                ce_fcf_after_sbc = float(fcf_sbc_dec) if fcf_sbc_dec is not None else None
+                if fcf_sbc_dec is not None and ce_period.stock_based_compensation is None:
+                    cash_earnings_flags.append("sbc_unavailable_treated_as_zero:dcf")
             reverse_dcf_result, rdcf_flags = compute_institutional_reverse_dcf(
                 ticker=resolved.raw_symbol.strip().upper(),
                 market=market,
@@ -970,6 +1009,8 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 historical_financials=historical_3y if historical_3y else None,
                 base_roic_pct=reinvestment_roic_pct,
                 cost_of_equity_beta_override=ke_beta_override,
+                acquired_amortization_pct=ce_addback,
+                ttm_fcf_after_sbc=ce_fcf_after_sbc,
             )
 
         # 4. Tactical Setup (S/R, ATR, Stage, Tactical R:R) with shared price history
@@ -1038,7 +1079,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 dividend_flag, solvency_flag, liquidity_flag, composite_flag, peer_flag,
                 revision_fetch_flag or revision_score_flag, fcf_q_flag, debt_q_flag,
                 fundamentals_ccy.flag, *dcf_flags, *ownership_flags, *rdcf_flags, *tac_flags, *ins_flags, *margin_flags, *beta_basis_flags, *beta_benchmark_flags, *financials_flags,
-                tax_policy_flag, dilution_flag, *dupont_sloan_flags, *signal_audit_flags, roic_basis_flag,
+                tax_policy_flag, dilution_flag, *dupont_sloan_flags, *signal_audit_flags, roic_basis_flag, *cash_earnings_flags,
             ] if f
         ]
         for name, q in [

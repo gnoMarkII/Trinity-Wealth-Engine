@@ -71,6 +71,11 @@ PERIOD_MONEY_FIELDS: Tuple[str, ...] = (
     "cash_and_equivalents",
     "minority_interest",
     "inventory",
+    "goodwill",
+    "other_intangible_assets",
+    "stock_based_compensation",
+    "amortization_of_intangibles",
+    "acquisitions",
 )
 
 CURRENCY_FLAG_BY_STATUS: Dict[str, str] = {

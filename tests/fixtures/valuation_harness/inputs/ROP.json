@@ -94,8 +94,10 @@
     "reinvestment_lifecycle_phase": "underinvestment_warning"
    }
   ],
-  "base_roic_pct": 23.36,
-  "cost_of_equity_beta_override": 1.46
+  "base_roic_pct": 32.33,
+  "cost_of_equity_beta_override": 1.46,
+  "acquired_amortization_pct": 10.51,
+  "ttm_fcf_after_sbc": 2312200000.0
  },
  "generic_dcf_kwargs": {
   "sector": "Technology",

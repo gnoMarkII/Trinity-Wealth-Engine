@@ -31,6 +31,7 @@ from schemas.micro_quant_schemas import (
     SensitivitySummary,
     ValuationSanityAudit,
 )
+from core.equity_analytics.cash_earnings import actual_reinvestment_rate, blend_reinvestment_rate
 from core.equity_analytics.sector_policy import is_balance_sheet_business
 from core.equity_analytics.erp_policy import TH_COUNTRY_RISK_PREMIUM_PCT, us_erp_policy
 from tools.macro.valuation import _find_dgs10_in_observables, VALUATION_RICH_ERP_THRESHOLD
@@ -1068,30 +1069,6 @@ def _growth_reinvestment_rate(growth: float, return_on_capital: float) -> float:
     return max(0.0, min(MAX_REINVESTMENT_RATE, growth / return_on_capital))
 
 
-def historical_reinvestment_rate(
-    historical_financials: Optional[List[HistoricalFinancialItem]], tax_rate: float
-) -> Optional[float]:
-    """Share of NOPAT the company actually reinvested over the reported years: 1 - sum(FCF) / sum(NOPAT).
-
-    Needs at least two years with EBIT and FCF and positive total NOPAT; floored at 0 (FCF above
-    NOPAT, e.g. amortisation-heavy acquirers) and capped at MAX_REINVESTMENT_RATE. Acquisitions are
-    not in capex, so for serial acquirers this is a lower bound on true reinvestment.
-    """
-    if not historical_financials:
-        return None
-    rows = [h for h in historical_financials if h.fcf is not None and h.ebit is not None]
-    if len(rows) < 2:
-        return None
-    tax = Decimal(str(min(max(tax_rate, 0.0), 0.5)))
-    nopat_sum = sum((Decimal(str(h.ebit)) * (Decimal("1") - tax) for h in rows), Decimal("0"))
-    if nopat_sum <= 0:
-        return None
-    fcf_sum = sum((Decimal(str(h.fcf)) for h in rows), Decimal("0"))
-    rate = Decimal("1") - (fcf_sum / nopat_sum)
-    rate = max(Decimal("0"), min(Decimal(str(MAX_REINVESTMENT_RATE)), rate))
-    return float(rate.quantize(Decimal("0.0001")))
-
-
 def _calculate_per_share_value(
     revenue_growth: float,
     ebit_margin: float,
@@ -1110,7 +1087,7 @@ def _calculate_per_share_value(
     target_terminal_margin: Optional[float] = None,
     base_da_pct: Optional[float] = None,
     base_roic: Optional[float] = None,
-    max_reinvestment_rate: Optional[float] = None,
+    anchor_reinvestment_rate: Optional[float] = None,
 ) -> Tuple[float, List[ExplicitFCFProjection], float, float, Optional[float]]:
     """Helper คำนวณ Intrinsic Value per share จาก Forecast 5 ปีเต็ม พร้อม Staged Fade, Reinvestment Breakdown, Functional OpEx, และ Dual TV"""
     projections: List[ExplicitFCFProjection] = []
@@ -1195,10 +1172,12 @@ def _calculate_per_share_value(
         delta_nwc = round(max(0.0, delta_rev) * 0.02, 2)
         # Growth is not free: reinvestment rate = g / ROIC (fixed rate only when ROIC is unknown).
         rr_t = _growth_reinvestment_rate(g_t, base_roic) if base_roic else reinvestment_rate
-        if max_reinvestment_rate is not None:
-            # Explicit years never reinvest more of NOPAT than the company actually has; the
-            # terminal year below still pays g / RONIC for steady-state growth.
-            rr_t = min(rr_t, max_reinvestment_rate)
+        if anchor_reinvestment_rate is not None:
+            # Year 1 reinvests what the company reinvests today (TTM, after stock compensation),
+            # converging on g / ROIC by year 5; the terminal year below still pays g / RONIC.
+            rr_t = float(blend_reinvestment_rate(
+                Decimal(str(anchor_reinvestment_rate)), Decimal(str(rr_t)), t,
+            ))
         tot_reinvest = round(nopat * rr_t, 2)
         net_capex = round(max(0.0, tot_reinvest - delta_nwc), 2)
         reinvest_currency = net_capex + delta_nwc
@@ -1501,6 +1480,8 @@ def compute_institutional_reverse_dcf(
     base_roic_pct: Optional[float] = None,
     cost_of_equity_beta_override: Optional[float] = None,
     minority_interest: float = 0.0,
+    acquired_amortization_pct: Optional[float] = None,
+    ttm_fcf_after_sbc: Optional[float] = None,
 ) -> Tuple[ReverseDCFResult, List[str]]:
     """คำนวณ Explicit 5-Year Forward DCF และ Bounded Reverse DCF Solver พร้อม Sector Exclusion และ Robust Margin Guards"""
     flags: List[str] = []
@@ -1623,14 +1604,29 @@ def compute_institutional_reverse_dcf(
     if minority_claim > 0:
         flags.append("minority_interest_deducted:dcf")
     net_cash_debt = cash_and_equivalents - total_debt - minority_claim
-    base_ebit_margin = max(0.01, base_ebit_margin_pct / 100.0)
+    # Operating margin for the projection: EBITA (reported EBIT plus acquired-intangible
+    # amortisation, which no capex replaces); the reported EBIT margin is still what is displayed.
+    addback_pct = acquired_amortization_pct if (
+        acquired_amortization_pct is not None and math.isfinite(acquired_amortization_pct) and acquired_amortization_pct > 0
+    ) else 0.0
+    if addback_pct > 0:
+        flags.append("ebita_margin_basis:dcf")
+    base_ebit_margin = max(0.01, min(0.70, (base_ebit_margin_pct + addback_pct) / 100.0))
     reinvest_rate = max(0.0, min(0.40, reinvestment_rate_pct / 100.0))
     base_roic: Optional[float] = None
     if base_roic_pct is not None and math.isfinite(base_roic_pct) and base_roic_pct > 0:
         base_roic = min(1.0, base_roic_pct / 100.0)
     else:
         flags.append("reinvestment_fixed_fallback:dcf")
-    hist_reinvest_cap = historical_reinvestment_rate(historical_financials, tax_rate)
+    # Anchor year-1 reinvestment on what the company actually reinvests today: 1 - FCF after
+    # stock compensation / NOPAT on the same EBITA basis. Without TTM FCF, g / ROIC alone applies.
+    anchor_rr: Optional[float] = None
+    if ttm_fcf_after_sbc is not None and math.isfinite(ttm_fcf_after_sbc):
+        ttm_nopat = Decimal(str(base_revenue)) * Decimal(str(base_ebit_margin)) * (Decimal("1") - Decimal(str(tax_rate)))
+        anchor_dec = actual_reinvestment_rate(ttm_nopat, Decimal(str(ttm_fcf_after_sbc)))
+        if anchor_dec is not None:  # NOPAT is positive here: the margin is floored at 1 %
+            anchor_rr = float(anchor_dec)
+            flags.append("reinvestment_cash_anchored:dcf")
     # 4.1 Actionability Check
     is_actionable = True
     actionability_reason = None
@@ -1725,7 +1721,10 @@ def compute_institutional_reverse_dcf(
         else:
             flags.append("cyclical_trough_margin_normalized:dcf")
 
-    target_term_m = (mid_cycle_margin_pct / 100.0) if (is_mid_cycle_norm and mid_cycle_margin_pct is not None) else None
+    target_term_m = (
+        min(0.70, (mid_cycle_margin_pct + addback_pct) / 100.0)
+        if (is_mid_cycle_norm and mid_cycle_margin_pct is not None) else None
+    )
 
     # 5. Explicit 5-Year Forward DCF Calculation
     intrinsic_today, projections, sum_pv_fcf, tv_pv, intrinsic_exit = _calculate_per_share_value(
@@ -1746,12 +1745,8 @@ def compute_institutional_reverse_dcf(
         target_terminal_margin=target_term_m,
         base_da_pct=base_da_pct,
         base_roic=base_roic,
-        max_reinvestment_rate=hist_reinvest_cap,
+        anchor_reinvestment_rate=anchor_rr,
     )
-    if hist_reinvest_cap is not None:
-        year1_rr = _growth_reinvestment_rate(base_growth, base_roic) if base_roic else reinvest_rate
-        if year1_rr > hist_reinvest_cap:
-            flags.append("reinvestment_capped_by_history:dcf")
 
     # Multi-Scenario 5Y Explicit Forecasts (Bear, Base, Bull)
     bear_growth = max(-0.10, base_growth - 0.04)
@@ -1774,7 +1769,7 @@ def compute_institutional_reverse_dcf(
         target_terminal_margin=target_term_m,
         base_da_pct=base_da_pct,
         base_roic=base_roic,
-        max_reinvestment_rate=hist_reinvest_cap,
+        anchor_reinvestment_rate=anchor_rr,
     )
 
     bull_growth = base_growth + 0.04
@@ -1797,7 +1792,7 @@ def compute_institutional_reverse_dcf(
         target_terminal_margin=target_term_m,
         base_da_pct=base_da_pct,
         base_roic=base_roic,
-        max_reinvestment_rate=hist_reinvest_cap,
+        anchor_reinvestment_rate=anchor_rr,
     )
 
     explicit_forecast_5y_scenarios = {
@@ -1845,7 +1840,7 @@ def compute_institutional_reverse_dcf(
             target_terminal_margin=target_term_m,
             base_da_pct=base_da_pct,
             base_roic=base_roic,
-            max_reinvestment_rate=hist_reinvest_cap,
+            anchor_reinvestment_rate=anchor_rr,
         )
         return val
 
@@ -1917,7 +1912,12 @@ def compute_institutional_reverse_dcf(
         "terminal_growth_pct": round(g_terminal * 100.0, 2),
         "tax_rate_pct": round(tax_rate * 100.0, 2),
         "base_revenue_usd": base_revenue,
-        "base_ebit_margin_pct": round(base_ebit_margin * 100.0, 2),
+        # Reported EBIT margin (the kill-switch falsifier reads this as the GAAP figure);
+        # the projection runs on projection_margin_pct = EBIT + acquired-intangible amortisation.
+        "base_ebit_margin_pct": round(base_ebit_margin * 100.0 - addback_pct, 2),
+        "projection_margin_pct": round(base_ebit_margin * 100.0, 2),
+        "acquired_amortization_pct": round(addback_pct, 2),
+        "anchor_reinvestment_rate_pct": round(anchor_rr * 100.0, 2) if anchor_rr is not None else None,
         "net_cash_debt_usd": net_cash_debt,
     }
 
@@ -1996,9 +1996,10 @@ def compute_institutional_reverse_dcf(
         return max(0.0, round((val_today * (1.0 + ke_dec)) - expected_dividend_per_share, 2))
 
     def _calc_operating_tp(g_d: float, m_d: float) -> float:
+        # The matrix axis is the reported EBIT margin; the projection runs on EBITA.
         if m_d <= 0.0:
             return 0.0
-        val_today = _eval_solver(g_d, m_d, wacc_dec, g_terminal)
+        val_today = _eval_solver(g_d, min(0.70, m_d + addback_pct / 100.0), wacc_dec, g_terminal)
         return max(0.0, round((val_today * (1.0 + ke_dec)) - expected_dividend_per_share, 2))
 
     def _calc_macro_tp(w_d: float) -> float:
@@ -2018,7 +2019,7 @@ def compute_institutional_reverse_dcf(
 
     operating_matrix = generate_operating_sensitivity_matrix(
         base_growth_pct=round(base_growth * 100.0, 2),
-        base_margin_pct=round(base_ebit_margin * 100.0, 2),
+        base_margin_pct=round(base_ebit_margin * 100.0 - addback_pct, 2),
         current_price=current_price,
         calc_target_price_fn=_calc_operating_tp,
     )

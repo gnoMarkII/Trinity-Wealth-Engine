@@ -34,7 +34,9 @@
   "dividend_yield_pct": 1.8904708,
   "historical_financials": null,
   "base_roic_pct": null,
-  "cost_of_equity_beta_override": null
+  "cost_of_equity_beta_override": null,
+  "acquired_amortization_pct": 0.0,
+  "ttm_fcf_after_sbc": 25533000000.0
  },
  "generic_dcf_kwargs": {
   "sector": "Financial Services",

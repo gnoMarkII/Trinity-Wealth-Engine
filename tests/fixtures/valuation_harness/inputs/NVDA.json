@@ -94,8 +94,10 @@
     "reinvestment_lifecycle_phase": "aggressive_expansion"
    }
   ],
-  "base_roic_pct": 130.29,
-  "cost_of_equity_beta_override": null
+  "base_roic_pct": 135.57,
+  "cost_of_equity_beta_override": null,
+  "acquired_amortization_pct": 0.0,
+  "ttm_fcf_after_sbc": 119765000000.0
  },
  "generic_dcf_kwargs": {
   "sector": "Technology",

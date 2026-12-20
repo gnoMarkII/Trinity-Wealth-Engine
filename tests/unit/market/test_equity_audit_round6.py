@@ -1,7 +1,8 @@
 """Round 6 equity audit regressions (2026-12-19).
 
-1. Reverse DCF reinvestment: ROIC ex-goodwill input and a cap at the company's actual
-   historical reinvestment (serial acquirers such as ROP were valued at ~17 % of price).
+1. Reverse DCF reinvestment: ROIC on operating capital, EBITA margin basis and a year-1
+   reinvestment anchored on TTM cash after SBC (serial acquirers such as ROP were valued at
+   ~17 % of price; AI-capex names such as GOOGL were projected at 6x their actual FCF).
 2. Asset-light financials (V/MA/PYPL, exchanges, rating agencies) get the industrial models;
    lenders filed under the same Yahoo industry (COF/SYF/AXP) stay excluded.
 3. A deeply overvalued name no longer earns ACCUMULATE_ON_DIP from Stage 2 alone.
@@ -26,7 +27,6 @@ from schemas.micro_quant_schemas import (
 from tools.market.dcf_valuation import (
     _calculate_per_share_value,
     compute_institutional_reverse_dcf,
-    historical_reinvestment_rate,
     is_dcf_excluded_sector,
 )
 from tools.market.equity_rules_engine import compute_deterministic_scorecard
@@ -65,65 +65,74 @@ MACRO = {
 
 
 # ---------------------------------------------------------------------------
-# 1. Historical reinvestment cap
+# 1. Reverse DCF reinvestment (stage B: cash-anchored path replaced the historical cap)
 # ---------------------------------------------------------------------------
 
-def test_historical_reinvestment_rate_floors_at_zero_when_fcf_exceeds_nopat():
-    assert historical_reinvestment_rate(ROP_HISTORY, 0.21) == 0.0
+ACQUIRER = dict(
+    ticker="ROPX", market="US", current_price=455.0, shares_outstanding=99_036_429.0,
+    base_revenue=7_902.5e6, base_ebit_margin_pct=28.3, beta=0.8, total_debt=9_000e6,
+    cash_and_equivalents=300e6, macro_registry=MACRO, sector="Technology",
+    forecast_revenue_growth_pct=9.0, base_roic_pct=30.0, historical_financials=ROP_HISTORY,
+)
 
 
-def test_historical_reinvestment_rate_is_one_minus_fcf_over_nopat():
-    hist = _hist([
-        ("2024A", 1000.0, 200.0, 50.0, 80.0, 79.0),
-        ("2025A", 1100.0, 220.0, 55.0, 90.0, 87.0),
-    ])
-    # NOPAT = 420 x 0.79 = 331.8; FCF = 166 -> 1 - 166 / 331.8 = 0.4997
-    assert historical_reinvestment_rate(hist, 0.21) == pytest.approx(0.4997, abs=1e-4)
-
-
-@pytest.mark.parametrize("hist", [None, [], _hist([("2025A", 1000.0, 200.0, 50.0, 80.0, 90.0)])])
-def test_historical_reinvestment_rate_needs_two_years(hist):
-    assert historical_reinvestment_rate(hist, 0.21) is None
-
-
-def test_historical_reinvestment_rate_none_when_nopat_not_positive():
-    hist = _hist([
-        ("2024A", 1000.0, -50.0, 50.0, 80.0, 10.0),
-        ("2025A", 1000.0, -20.0, 50.0, 80.0, 10.0),
-    ])
-    assert historical_reinvestment_rate(hist, 0.21) is None
-
-
-def test_projection_reinvestment_never_exceeds_cap_in_explicit_years():
+def test_projection_year1_uses_anchor_and_converges_on_fundamental_rate():
     common = dict(
         revenue_growth=0.10, ebit_margin=0.28, base_revenue=8e9, tax_rate=0.21, reinvestment_rate=0.10,
-        wacc_dec=0.10, g_terminal=0.025, net_cash_debt=-8e9, shares_out=1e8, staged_fade=True, base_roic=0.06,
+        wacc_dec=0.10, g_terminal=0.025, net_cash_debt=-8e9, shares_out=1e8, staged_fade=True, base_roic=0.25,
     )
-    _, uncapped, _, _, _ = _calculate_per_share_value(**common)
-    value_capped, capped, _, _, _ = _calculate_per_share_value(**common, max_reinvestment_rate=0.05)
-    value_uncapped = _calculate_per_share_value(**common)[0]
-    for p in capped:
-        assert p.projected_reinvestment_currency <= p.projected_nopat * 0.05 + 1.0
-    assert uncapped[0].projected_reinvestment_currency > capped[0].projected_reinvestment_currency
-    assert value_capped > value_uncapped
+    _, free, _, _, _ = _calculate_per_share_value(**common)
+    _, anchored, _, _, _ = _calculate_per_share_value(**common, anchor_reinvestment_rate=0.85)
+
+    def rate(p):
+        return p.projected_reinvestment_currency / p.projected_nopat
+
+    assert rate(anchored[0]) == pytest.approx(0.85, abs=0.01)
+    assert rate(anchored[4]) == pytest.approx(rate(free[4]), abs=0.01)
+    assert rate(anchored[0]) > rate(anchored[1]) > rate(anchored[2]) > rate(anchored[3])
 
 
-def test_reverse_dcf_history_cap_lowers_implied_growth_for_acquirer():
-    kwargs = dict(
-        ticker="ROPX", market="US", current_price=455.0, shares_outstanding=99_036_429.0,
-        base_revenue=7_902.5e6, base_ebit_margin_pct=28.3, beta=0.8, total_debt=9_000e6,
-        cash_and_equivalents=300e6, macro_registry=MACRO, sector="Technology",
-        forecast_revenue_growth_pct=9.0, base_roic_pct=6.1,
-    )
-    without, flags_without = compute_institutional_reverse_dcf(**kwargs)
-    with_hist, flags_with = compute_institutional_reverse_dcf(**kwargs, historical_financials=ROP_HISTORY)
+def test_reverse_dcf_anchor_follows_ttm_cash_after_sbc():
+    heavy_capex, flags = compute_institutional_reverse_dcf(**ACQUIRER, ttm_fcf_after_sbc=-500e6)
+    cash_rich, _ = compute_institutional_reverse_dcf(**ACQUIRER, ttm_fcf_after_sbc=2_300e6)
+    assert "reinvestment_cash_anchored:dcf" in flags
+    assert heavy_capex.fixed_parameters["anchor_reinvestment_rate_pct"] == 90.0  # bounded
+    assert heavy_capex.explicit_forecast_5y[0].projected_fcf < cash_rich.explicit_forecast_5y[0].projected_fcf
+    assert heavy_capex.intrinsic_value_today < cash_rich.intrinsic_value_today
+    assert heavy_capex.market_implied_growth_pct > cash_rich.market_implied_growth_pct
 
-    assert with_hist.intrinsic_value_today > without.intrinsic_value_today
-    assert with_hist.market_implied_growth_pct < without.market_implied_growth_pct
-    assert "reinvestment_capped_by_history:dcf" in flags_with
-    assert "reinvestment_capped_by_history:dcf" not in flags_without
-    year1 = with_hist.explicit_forecast_5y[0]
-    assert year1.projected_fcf >= year1.projected_nopat * 0.99
+
+def test_reverse_dcf_without_ttm_fcf_keeps_fundamental_rate():
+    result, flags = compute_institutional_reverse_dcf(**ACQUIRER)
+    assert "reinvestment_cash_anchored:dcf" not in flags
+    assert result.fixed_parameters["anchor_reinvestment_rate_pct"] is None
+
+
+def test_reverse_dcf_anchor_on_thin_margin_uses_floored_nopat():
+    thin = {**ACQUIRER, "base_ebit_margin_pct": 0.5}
+    result, flags = compute_institutional_reverse_dcf(**thin, ttm_fcf_after_sbc=100e6)
+    assert "reinvestment_cash_anchored:dcf" in flags  # margin floored at 1 %, NOPAT still positive
+    assert result.fixed_parameters["anchor_reinvestment_rate_pct"] == 0.0  # FCF above NOPAT
+
+
+def test_ebita_addback_raises_value_but_keeps_reported_margin():
+    base, _ = compute_institutional_reverse_dcf(**ACQUIRER)
+    ebita, flags = compute_institutional_reverse_dcf(**ACQUIRER, acquired_amortization_pct=10.5)
+    assert "ebita_margin_basis:dcf" in flags
+    assert ebita.intrinsic_value_today > base.intrinsic_value_today
+    assert ebita.reported_ebit_margin_pct == base.reported_ebit_margin_pct == 28.3
+    # The kill-switch falsifier reads base_ebit_margin_pct as the GAAP margin: it must stay reported.
+    assert ebita.fixed_parameters["base_ebit_margin_pct"] == pytest.approx(28.3)
+    assert ebita.fixed_parameters["projection_margin_pct"] == pytest.approx(38.8)
+    assert ebita.fixed_parameters["acquired_amortization_pct"] == 10.5
+
+
+def test_negative_or_missing_addback_is_ignored():
+    base, _ = compute_institutional_reverse_dcf(**ACQUIRER)
+    for addback in (None, -3.0, float("nan")):
+        other, flags = compute_institutional_reverse_dcf(**ACQUIRER, acquired_amortization_pct=addback)
+        assert "ebita_margin_basis:dcf" not in flags
+        assert other.intrinsic_value_today == base.intrinsic_value_today
 
 
 # ---------------------------------------------------------------------------

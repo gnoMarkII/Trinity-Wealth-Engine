@@ -57,8 +57,7 @@ def test_c1_projected_fcf_against_actual(projected, flagged):
     assert ("C1" in _ids(_snap(projected_fcf_year1=D(projected)))) is flagged
 
 
-def test_c1_skipped_when_actual_fcf_not_positive():
-    assert "C1" not in _ids(_snap(actual_ttm_fcf=D("-5"), projected_fcf_year1=D("1")))
+def test_c1_skipped_without_actual_fcf():
     assert "C1" not in _ids(_snap(actual_ttm_fcf=None))
 
 
@@ -162,8 +161,41 @@ def _replayed_ids(ticker: str):
     return evaluate_valuation(build_snapshot(ticker, replay_capture(record), record)).check_ids
 
 
-def test_replay_detects_acquirer_cash_conversion_gap():
-    assert "C3" in _replayed_ids("ROP")
+def test_replay_acquirer_cash_gap_closed_by_ebita_basis():
+    # Before stage B ROP failed C3 (FCF 1.4x NOPAT); the EBITA add-back closes it.
+    record = _fixture("ROP")
+    assert record["reverse_dcf_kwargs"]["acquired_amortization_pct"] > 5
+    assert "C3" not in _replayed_ids("ROP")
+
+
+def test_c1_flags_positive_projection_against_negative_cash():
+    # GOOGL-like: capex pushes FCF after SBC below zero while the model projects positive FCF.
+    finding = next(f for f in evaluate_valuation(
+        _snap(actual_ttm_fcf=D("-10"), projected_fcf_year1=D("50"))
+    ).findings if f.check_id == "C1")
+    assert finding.value is None and finding.severity == "high"
+    assert "C1" not in _ids(_snap(actual_ttm_fcf=D("-10"), projected_fcf_year1=D("-5")))
+
+
+def test_replay_still_detects_cash_conversion_gap_on_real_data():
+    # FTNT: deferred-revenue cash well above operating earnings even after SBC.
+    assert "C3" in _replayed_ids("FTNT")
+
+
+def test_c3_uses_model_ttm_nopat_when_available():
+    acquirer_history = (HistoricalYear(D("10"), D("20")), HistoricalYear(D("10"), D("20")))
+    # Same reported years, but the model's own NOPAT already matches cash: no finding.
+    assert "C3" not in _ids(_snap(history=acquirer_history, model_nopat_ttm=D("10"), actual_ttm_fcf=D("10")))
+    assert "C3" in _ids(_snap(model_nopat_ttm=D("10"), actual_ttm_fcf=D("14"), projected_fcf_year1=D("14")))
+    # Older captures without the model NOPAT fall back to the reported years.
+    assert "C3" in _ids(_snap(history=acquirer_history, model_nopat_ttm=None))
+
+
+def test_actual_fcf_prefers_capture_after_sbc():
+    record = _fixture("NVDA")
+    snap = build_snapshot("NVDA", replay_capture(record), record)
+    assert snap.actual_ttm_fcf == D(str(record["reverse_dcf_kwargs"]["ttm_fcf_after_sbc"]))
+    assert snap.model_nopat_ttm is not None and snap.model_nopat_ttm > 0
 
 
 def test_replay_detects_hypergrowth_solver_bound():
@@ -178,9 +210,11 @@ def test_replay_values_card_network_and_excludes_lender_without_c8():
     assert evaluate_valuation(snap).check_ids == ()
 
 
-def test_actual_fcf_comes_from_generic_dcf_inputs():
+def test_actual_fcf_falls_back_to_generic_dcf_inputs_for_old_captures():
     record = _fixture("PG")
+    record["reverse_dcf_kwargs"].pop("ttm_fcf_after_sbc")
     snap = build_snapshot("PG", replay_capture(record), record)
+    assert snap.model_nopat_ttm is None
     gen = record["generic_dcf_kwargs"]
     expected = D(str(gen["fcf_per_share"])) * D(str(gen["market_cap"])) / D(str(gen["current_price"]))
     assert snap.actual_ttm_fcf == expected
