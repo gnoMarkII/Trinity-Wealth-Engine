@@ -396,7 +396,94 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "WACC ต่ำกว่า Terminal Growth ใน Reverse DCF",
         "ต้นทุนทางการเงินต่ำกว่าสมมติฐานการเติบโตระยะยาวในการถอดรหัสราคาตลาด",
     ),
+    "cyclical_peak_margin_normalized:dcf": (
+        "ปรับอัตรากำไรจากจุดสูงสุดวัฏจักรเป็นค่าเฉลี่ยกึ่งกลาง",
+        "หุ้นวัฏจักรอยู่ในช่วงกำไรสูงสุด จึงปรับลดอัตรากำไรเข้าหาค่าเฉลี่ย Mid-Cycle เพื่อกันกับดัก Peak Earnings",
+    ),
+    "cyclical_trough_margin_normalized:dcf": (
+        "ปรับอัตรากำไรจากจุดต่ำสุดวัฏจักรเป็นค่าเฉลี่ยกึ่งกลาง",
+        "หุ้นวัฏจักรอยู่ในช่วงกำไรต่ำสุด จึงปรับเพิ่มอัตรากำไรเข้าหาค่าเฉลี่ย Mid-Cycle เพื่อกันกับดัก Trough",
+    ),
+    "execution_exception": (
+        "เกิดข้อผิดพลาดระหว่างคำนวณโมดูลย่อย",
+        "บางขั้นตอนการวิเคราะห์ขัดข้องและถูกจับข้อผิดพลาดไว้ ควรตรวจสอบข้อมูลผลลัพธ์ประกอบ",
+    ),
+    "missing_operating_margin:dcf": (
+        "ไม่พบข้อมูล Operating Margin สำหรับคำนวณ DCF",
+        "ข้อมูลอัตรากำไรจากการดำเนินงานไม่พร้อมใช้งาน ทำให้แบบจำลอง DCF ขาดตัวแปรตั้งต้น",
+    ),
+    "non_actionable_dcf:valuation": (
+        "ผลประเมิน DCF ไม่เหมาะสำหรับใช้ตัดสินใจซื้อขายโดยตรง",
+        "แบบจำลองติดข้อจำกัดด้านโครงสร้างข้อมูลหรือสมมติฐาน จึงแสดงไว้เพื่ออ้างอิงเท่านั้น",
+    ),
+    "non_actionable_macro_anomaly:reverse_dcf": (
+        "ระงับ Reverse DCF จากความผิดปกติของตัวแปรมหภาค",
+        "ตัวแปรมหภาค (เช่น ERP ≤ 0 หรือ Ke < Rf) ผิดปกติ ทำให้ไม่สามารถถอดรหัสราคาตลาดได้อย่างน่าเชื่อถือ",
+    ),
+    "stale_ohlcv:market_data": (
+        "ข้อมูลราคา OHLCV ล่าช้า",
+        "ราคาปิดล่าสุดไม่ใช่รอบซื้อขายล่าสุด ควรตรวจสอบความสดของข้อมูลก่อนดำเนินการ",
+    ),
+    "stale_ohlcv:stale_one_session": (
+        "ข้อมูลราคา OHLCV ล่าช้า 1 รอบซื้อขาย",
+        "ข้อมูลราคาปิดยังขาดรอบการซื้อขายล่าสุด 1 วันทำการ ระบบจึงระงับสัญญาณซื้อเชิงรุกชั่วคราว",
+    ),
+    "stale_ohlcv:target_eod_missing": (
+        "ยังไม่พบราคาปิด EOD ของวันล่าสุด",
+        "ผู้ให้บริการข้อมูลยังไม่ส่งราคาปิดของวันเป้าหมาย ทำให้ใช้ข้อมูลรอบก่อนหน้าแทน",
+    ),
+    "unknown_financial_period_type:dcf": (
+        "ไม่ทราบประเภทงวดบัญชีของข้อมูลตั้งต้น DCF",
+        "ไม่ระบุชัดว่างบการเงินที่ใช้เป็นแบบ TTM, Annual หรือ Quarterly",
+    ),
+    "unknown_financial_source_tier:dcf": (
+        "ไม่ทราบระดับแหล่งที่มาของข้อมูลตั้งต้น DCF",
+        "ไม่สามารถยืนยันลำดับความน่าเชื่อถือของแหล่งข้อมูลอัตรากำไรที่ใช้ในโมเดลได้",
+    ),
+    "valuation_not_actionable:scorecard": (
+        "ตัดเสา Valuation ออกจากน้ำหนัก Scorecard",
+        "มูลค่าประเมินไม่พร้อมใช้งานจริง ระบบจึงปรับน้ำหนักไปที่ Fundamental และ Expectations แทน",
+    ),
 }
+
+_MARKET_WARNING_FLAGS = frozenset({
+    "rich_market_valuation_low_erp:dcf",
+    "macro_regime_headwind:scorecard",
+    "high_leverage_risk:solvency",
+    "unsustainable_payout:dividend",
+    "price_above_dcf_range:scorecard",
+    "aggressive_implied_exit_multiple:dcf",
+    "extreme_terminal_exit_ebitda:dcf",
+    "depressed_terminal_exit_ebitda:dcf",
+})
+
+
+def build_data_quality_flag_labels(flags: list[str]) -> dict[str, dict[str, str]]:
+    """Build UI-ready Thai labels, subtexts, and categories from the backend single source of truth."""
+    from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
+
+    labels: dict[str, dict[str, str]] = {}
+    for raw in flags or []:
+        clean = str(raw or "").strip()
+        if not clean or clean not in DATA_QUALITY_FLAG_TRANSLATIONS:
+            continue
+        label, subtext = DATA_QUALITY_FLAG_TRANSLATIONS[clean]
+        if clean in _MARKET_WARNING_FLAGS:
+            ui_category = "market_warning"
+        else:
+            reg_cat = categorize_equity_flag(clean)
+            if reg_cat in (EquityFlagCategory.ISSUE, EquityFlagCategory.DATA_GAP):
+                ui_category = "critical_fallback"
+            elif reg_cat == EquityFlagCategory.ASSUMPTION:
+                ui_category = "model_methodology"
+            else:
+                ui_category = "low_impact_fallback"
+        labels[clean] = {
+            "label": label,
+            "subtext": subtext,
+            "category": ui_category,
+        }
+    return labels
 
 _STALE_REASON_LABELS = {
     "insufficient_trading_history": "ประวัติราคาซื้อขายไม่เพียงพอ",

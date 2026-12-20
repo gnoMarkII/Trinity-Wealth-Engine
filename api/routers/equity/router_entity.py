@@ -7,6 +7,7 @@ from application.equity.query_service import (
     EquityDataCorruptError,
     EquityResearchQueryService,
 )
+from tools.market.equity_report_formatter import build_data_quality_flag_labels
 
 router = APIRouter()
 
@@ -27,6 +28,11 @@ def get_equity_detail(
         ) from exc
     if payload is None:
         raise HTTPException(status_code=404, detail="Equity not found")
+    if isinstance(payload, dict) and not payload.get("data_quality_flag_labels"):
+        payload = dict(payload)
+        payload["data_quality_flag_labels"] = build_data_quality_flag_labels(
+            payload.get("data_quality_flags") or []
+        )
     return EquityDetailDTO.model_validate(payload)
 
 

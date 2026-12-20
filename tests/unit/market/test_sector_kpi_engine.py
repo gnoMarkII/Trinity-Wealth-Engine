@@ -309,3 +309,23 @@ def test_gap_rejected_ttm_does_not_publish_gross_margin_and_quarter_fallback_is_
     gross_margin = next(kpi for kpi in fallback.kpis if kpi.name == kpi_name)
     assert gross_margin.status == "available"
     assert gross_margin.period_basis == "quarterly"
+
+
+def test_default_sector_operating_margin_prefers_gaap_operating_income_and_sets_period_basis():
+    ttm = FinancialAutopsyPeriod(
+        fiscal_period_end="2026-09-30 (TTM)",
+        period_type="ttm",
+        total_revenue=100.0,
+        operating_income=31.3,
+        ebit=37.3,
+    )
+    summary = compute_sector_kpis(
+        sector="Communication Services",
+        periods=[],
+        industry="Entertainment",
+        ttm_period=ttm,
+    )
+    kpi = summary.kpis[0]
+    assert kpi.name == "Operating Margin (GAAP)"
+    assert kpi.value == 31.3
+    assert kpi.period_basis == "ttm"

@@ -990,6 +990,7 @@ export interface EquitySummaryDTO {
   evaluated_at: string
   market_sentiment: 'bullish' | 'neutral' | 'bearish'
   composite_score: number | null
+  action_stance?: string | null
   data_quality_flags: string[]
   source_file: string
   sidecar_file: string
@@ -1331,6 +1332,7 @@ export interface DeterministicScorecardDTO {
   guidance_expectation_score?: number | null
   analyst_expectations_score?: number | null
   management_guidance_score?: number | null
+  management_credibility_score?: number | null
   valuation_margin_score?: number | null
   coverage_pct: number
   usable_coverage_pct?: number
@@ -1473,7 +1475,14 @@ export interface QuantSignalsDTO {
   composite_score_waterfall?: Record<string, unknown> | null
 }
 
+export interface DataQualityFlagLabelDTO {
+  label: string
+  subtext?: string | null
+  category: 'critical_fallback' | 'model_methodology' | 'market_warning' | 'low_impact_fallback'
+}
+
 export interface EquityDetailDTO extends EquitySummaryDTO {
+  data_quality_flag_labels?: Record<string, DataQualityFlagLabelDTO>
   quant_signals: QuantSignalsDTO
   sentiment_context: EquitySentimentContextDTO
   narrative_analysis: string
@@ -2481,7 +2490,7 @@ export interface PromiseItemDTO {
   due_precision: 'explicit' | 'inferred'
   notes?: string
   notes_th?: string
-  status: 'Delivered' | 'Partial' | 'Missed' | 'Restated' | 'Quietly dropped' | 'Pending' | 'Unverifiable'
+  status: 'Delivered' | 'Partial' | 'Missed' | 'Restated' | 'Quietly dropped' | 'Not mentioned' | 'Pending' | 'Unverifiable'
   restated_direction?: 'raised' | 'lowered' | null
   supersedes?: string | null
   resolved_in?: string | null

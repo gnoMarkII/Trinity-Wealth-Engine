@@ -609,6 +609,11 @@ class EquityVaultQueryAdapter:
             "evaluated_at": model.quant_signals.evaluated_at,
             "market_sentiment": model.sentiment_context.market_sentiment,
             "composite_score": model.quant_signals.composite_score,
+            "action_stance": (
+                (quant.get("deterministic_scorecard") or {}).get("action_stance")
+                if isinstance(quant.get("deterministic_scorecard"), dict)
+                else None
+            ),
             "data_quality_flags": getattr(model.quant_signals, "data_quality_flags", []),
             "source_file": source_file_rel,
             "sidecar_file": relative,

@@ -6591,6 +6591,18 @@ export interface components {
              */
             remedy_hint: string;
         };
+        /** DataQualityFlagLabelDTO */
+        DataQualityFlagLabelDTO: {
+            /** Label */
+            label: string;
+            /** Subtext */
+            subtext?: string | null;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "critical_fallback" | "model_methodology" | "market_warning" | "low_impact_fallback";
+        };
         /** DebatePillarCoverageDTO */
         DebatePillarCoverageDTO: {
             /** Pillars */
@@ -7505,6 +7517,8 @@ export interface components {
             market_sentiment: "bullish" | "neutral" | "bearish";
             /** Composite Score */
             composite_score?: number | null;
+            /** Action Stance */
+            action_stance?: string | null;
             /**
              * Data Quality Flags
              * @default []
@@ -7536,6 +7550,10 @@ export interface components {
             thesis_delta?: {
                 [key: string]: unknown;
             } | null;
+            /** Data Quality Flag Labels */
+            data_quality_flag_labels?: {
+                [key: string]: components["schemas"]["DataQualityFlagLabelDTO"];
+            };
         };
         /** EquityNewsDTO */
         EquityNewsDTO: {
@@ -7845,6 +7863,8 @@ export interface components {
             market_sentiment: "bullish" | "neutral" | "bearish";
             /** Composite Score */
             composite_score?: number | null;
+            /** Action Stance */
+            action_stance?: string | null;
             /**
              * Data Quality Flags
              * @default []
@@ -11685,7 +11705,7 @@ export interface components {
              * @default Pending
              * @enum {string}
              */
-            status: "Delivered" | "Partial" | "Missed" | "Restated" | "Quietly dropped" | "Pending" | "Unverifiable";
+            status: "Delivered" | "Partial" | "Missed" | "Restated" | "Quietly dropped" | "Not mentioned" | "Pending" | "Unverifiable";
             /**
              * Restated Direction
              * @description Direction if restated before due date

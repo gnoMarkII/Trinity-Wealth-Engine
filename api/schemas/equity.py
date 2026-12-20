@@ -2,6 +2,12 @@
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
+
+class DataQualityFlagLabelDTO(BaseModel):
+    label: str
+    subtext: Optional[str] = None
+    category: Literal["critical_fallback", "model_methodology", "market_warning", "low_impact_fallback"]
+
 class EquitySummaryDTO(BaseModel):
     ticker: str
     market: Literal["TH", "US"]
@@ -10,6 +16,7 @@ class EquitySummaryDTO(BaseModel):
     evaluated_at: str
     market_sentiment: Literal["bullish", "neutral", "bearish"]
     composite_score: Optional[float] = None
+    action_stance: Optional[str] = None
     data_quality_flags: list[str] = []
     source_file: Optional[str] = None
     sidecar_file: Optional[str] = None
@@ -32,6 +39,7 @@ class EquityDetailDTO(EquitySummaryDTO):
     generated_by: str = "equity_intel"
     portfolio_context: Optional[dict[str, Any]] = None
     thesis_delta: Optional[dict[str, Any]] = None
+    data_quality_flag_labels: dict[str, DataQualityFlagLabelDTO] = Field(default_factory=dict)
 
 
 class EquityYouTubeMentionDTO(BaseModel):

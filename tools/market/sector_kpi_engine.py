@@ -338,17 +338,17 @@ def compute_sector_kpis(
             )
             else latest
         )
-        latest_ebit = getattr(ebit_src, "ebit", None)
-        if latest_ebit is None:
-            latest_ebit = getattr(ebit_src, "operating_income", None)
+        latest_op_inc = getattr(ebit_src, "operating_income", None)
+        latest_ebit = latest_op_inc if latest_op_inc is not None else getattr(ebit_src, "ebit", None)
         latest_rev = _rev(ebit_src)
         ebit_m = (latest_ebit / latest_rev * 100.0) if (latest_ebit is not None and latest_rev and latest_rev > 0) else None
         kpis.append(SectorKPIItem(
-            name="Operating (EBIT) Margin",
+            name="Operating Margin (GAAP)" if latest_op_inc is not None else "Operating (EBIT) Margin",
             value=round(ebit_m, 1) if ebit_m is not None else None,
             unit="%",
             benchmark=">= 15% healthy",
             status="available" if ebit_m is not None else "unavailable",
+            period_basis=_period_basis(ebit_src),
         ))
         if ebit_m is not None:
             scores.append(90.0 if ebit_m >= 20.0 else (75.0 if ebit_m >= 10.0 else 40.0))
