@@ -462,6 +462,7 @@ class DeterministicScorecard(BaseModel):
     guidance_expectation_score: Optional[float] = None  # 0-100 (Aggregate of analyst + guidance)
     analyst_expectations_score: Optional[float] = None  # 0-100 (from EPS revisions/consensus)
     management_guidance_score: Optional[float] = None  # 0-100 (from verified guidance claims)
+    management_credibility_score: Optional[float] = None  # 0-100 promise-ledger credibility (penalty only below 70)
     valuation_margin_score: Optional[float] = None  # 0-100
     coverage_pct: float = 100.0
     usable_coverage_pct: float = 100.0

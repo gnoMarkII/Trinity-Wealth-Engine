@@ -23,6 +23,12 @@ from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equ
 from schemas.micro_quant_schemas import QuantSignals, SmartMoneyFlags
 
 
+@pytest.fixture(autouse=True)
+def _no_local_promise_ledger(monkeypatch):
+    """Pipeline tests must not depend on earnings-call ledgers cached under data/ on this machine."""
+    monkeypatch.setattr("tools.market.equity_quant_tool._management_credibility_assessment", lambda ticker: None)
+
+
 def _resolved_asset(ticker="AAPL", market="US"):
     return ResolvedAsset(
         raw_symbol=ticker,

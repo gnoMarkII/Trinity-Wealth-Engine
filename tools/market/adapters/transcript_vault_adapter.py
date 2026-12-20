@@ -88,6 +88,19 @@ def load_promise_ledger(
     return None
 
 
+def read_promise_ledger_if_present(ticker: str, base_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Read-only ledger lookup: unlike load_promise_ledger it never creates the ticker directory."""
+    clean = "".join(c for c in ticker.strip().upper() if c.isalnum() or c in ".-_")
+    file_path = (base_dir or DEFAULT_TRANSCRIPT_CACHE_DIR) / clean / "promise_ledger.json"
+    if not file_path.is_file():
+        return None
+    try:
+        return json.loads(file_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        log.warning("Failed to read promise ledger at %s: %s", file_path, exc)
+        return None
+
+
 def list_cached_transcripts(
     ticker: str,
     base_dir: Optional[Path] = None,

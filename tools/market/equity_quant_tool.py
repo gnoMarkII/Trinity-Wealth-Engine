@@ -48,6 +48,7 @@ from tools.market.quant_scoring import (
     compute_net_shareholder_yield,
 )
 from core.equity_analytics.cash_earnings import amortization_addback_pct, fcf_after_sbc, operating_invested_capital
+from core.equity_analytics.management_credibility import CredibilityAssessment, assess_management_credibility
 from core.equity_analytics.sector_policy import is_asset_light_financial, is_balance_sheet_business, is_managed_care
 from core.equity_analytics.dupont_accrual import (
     compute_dupont_3factor,
@@ -112,6 +113,33 @@ def _get_info_cached(provider_symbol: str) -> dict:
 
     _INFO_CACHE[provider_symbol] = (info, now)
     return info
+
+
+def _management_credibility_assessment(ticker: str) -> Optional[CredibilityAssessment]:
+    """Promise-ledger credibility for the scorecard (penalty only); None when no ledger is cached."""
+    from core.promise_check.scoring import compute_promise_scores
+    from tools.market.adapters.transcript_vault_adapter import read_promise_ledger_if_present
+
+    ledger = read_promise_ledger_if_present(ticker)
+    if not ledger:
+        return None
+    try:
+        scores = compute_promise_scores(ledger)
+    except Exception as exc:  # a malformed ledger must not break the analysis
+        log.warning("[CREDIBILITY] | ledger scoring failed | %s: %s", ticker, exc)
+        return None
+    call_dates = []
+    for call in ledger.get("calls") or []:
+        if call.get("retired") or call.get("status") != "ok":
+            continue
+        try:
+            call_dates.append(datetime.strptime(str(call.get("date"))[:10], "%Y-%m-%d").date())
+        except ValueError:
+            continue
+    return assess_management_credibility(
+        scores.get("credibility"), scores.get("confidence"),
+        max(call_dates) if call_dates else None, datetime.now(timezone.utc).date(),
+    )
 
 
 def _to_dec(value: Optional[float]) -> Optional[Decimal]:
@@ -1399,6 +1427,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # 6. Deterministic Scorecard & Falsifiers
         macro_context = load_latest_macro_regime_context()
+        management_credibility = _management_credibility_assessment(resolved.raw_symbol.strip().upper())
         scorecard, falsifiers, sc_flags = compute_deterministic_scorecard(
             ticker=resolved.raw_symbol.strip().upper(),
             market=market,
@@ -1409,6 +1438,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             tactical=tactical_setup,
             insider=insider_conviction,
             macro_context=macro_context,
+            management_credibility=management_credibility,
         )
         signals.deterministic_scorecard = scorecard
         signals.thesis_falsifiers = falsifiers

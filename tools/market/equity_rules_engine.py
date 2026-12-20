@@ -18,6 +18,7 @@ from schemas.micro_quant_schemas import (
     TacticalSetup,
     ThesisFalsifier,
 )
+from core.equity_analytics.management_credibility import CredibilityAssessment
 from core.equity_analytics.valuation_bands import (
     BELOW_DCF_RANGE_MAX_VALUATION_SCORE,
     IMPLIED_GROWTH_LOWER_BOUND_PCT,
@@ -126,6 +127,7 @@ def compute_deterministic_scorecard(
     tactical: Optional[TacticalSetup] = None,
     insider: Optional[InsiderConviction] = None,
     macro_context: Optional[dict[str, Any]] = None,
+    management_credibility: Optional[CredibilityAssessment] = None,
 ) -> Tuple[DeterministicScorecard, List[ThesisFalsifier], List[str]]:
     """คำนวณคะแนน 4 เสาหลักและสร้าง Thesis Falsifiers พร้อม Source References บังคับ"""
     flags: List[str] = []
@@ -230,6 +232,29 @@ def compute_deterministic_scorecard(
         guidance_expectation_score = analyst_expectations_score
     else:
         guidance_expectation_score = None
+
+    # Earnings-call promise ledger (core.equity_analytics.management_credibility): broken promises
+    # add a management item, but the pillar keeps the lower of with/without it, so the item can only
+    # pull the score down -- never lift a weak pillar or create one where no expectations data exists.
+    if management_credibility is not None:
+        if management_credibility.status == "low_confidence":
+            data_quality_flags.append("management_credibility_low_confidence:scorecard")
+        elif (
+            management_credibility.status == "penalty"
+            and management_credibility.penalty_score is not None
+            and guidance_expectation_score is not None
+        ):
+            penalised_mgmt_scores = mgmt_scores + [management_credibility.penalty_score]
+            penalised_mgmt = round(sum(penalised_mgmt_scores) / len(penalised_mgmt_scores), 1)
+            penalised_expectation = (
+                round((penalised_mgmt * 0.5) + (analyst_expectations_score * 0.5), 1)
+                if analyst_expectations_score is not None
+                else penalised_mgmt
+            )
+            if penalised_expectation < guidance_expectation_score:
+                management_guidance_score = penalised_mgmt
+                guidance_expectation_score = penalised_expectation
+                data_quality_flags.append("management_credibility_penalty:scorecard")
 
     # -------------------------------------------------------------
     # 3. Pillar 3: Valuation Margin of Safety Score (0 - 100)
@@ -693,6 +718,9 @@ def compute_deterministic_scorecard(
         guidance_expectation_score=round(guidance_expectation_score, 1) if guidance_expectation_score is not None else None,
         analyst_expectations_score=round(analyst_expectations_score, 1) if analyst_expectations_score is not None else None,
         management_guidance_score=round(management_guidance_score, 1) if management_guidance_score is not None else None,
+        management_credibility_score=(
+            management_credibility.credibility if management_credibility is not None else None
+        ),
         valuation_margin_score=round(valuation_margin_score, 1) if valuation_margin_score is not None else None,
         coverage_pct=coverage_pct,
         usable_coverage_pct=usable_coverage_pct,
