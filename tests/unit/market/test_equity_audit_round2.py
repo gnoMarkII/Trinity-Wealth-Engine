@@ -1,5 +1,5 @@
 """Regression tests for the second equity audit (scores, technicals, consensus, sector KPIs)."""
-from datetime import date
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -18,7 +18,7 @@ from tools.market.quant_scoring import compute_momentum_score, compute_value_sco
 from tools.market.sector_kpi_engine import compute_sector_kpis
 from tools.market.technical import compute_tactical_setup
 
-_TODAY = date.today().isoformat()
+_TODAY = datetime.now(timezone.utc).date().isoformat()  # the DCF freshness check runs in UTC
 
 
 def _obs(obs_id, value, indicator="x"):

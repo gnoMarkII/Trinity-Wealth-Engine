@@ -64,6 +64,7 @@ from schemas.macro_schemas import MarketObservable
 from tools.market.dcf_valuation import (
     capm_erp_pct,
     compute_dcf_valuation,
+    derive_dcf_result,
     compute_institutional_reverse_dcf,
     is_dcf_excluded_sector,
 )
@@ -583,35 +584,6 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # so terminal value dominates and every name reads deeply undervalued. Lenders/REITs keep
         # their P/BV alternative valuation; everyone else falls back to the multiples value score.
         th_dcf_disabled = market == "TH" and not is_dcf_excluded_sector(peer_sector or info.get("sector"))
-        if currency_blocked:
-            # Fundamentals cannot be expressed in the trading currency: no target price.
-            dcf_result, dcf_flags = None, ["currency_basis_unusable:dcf"]
-        elif th_dcf_disabled:
-            dcf_result, dcf_flags = None, ["th_dcf_disabled:dcf"]
-        else:
-            dcf_result, dcf_flags = compute_dcf_valuation(
-                sector=peer_sector or info.get("sector"),
-                ticker=resolved.raw_symbol.strip().upper(),
-                market=market,
-                current_price=analysis_price or 0.0,
-                beta=beta,
-                fcf_per_share=fcf_per_share,
-                market_cap=analysis_mcap or 0.0,
-                total_debt=total_debt_raw or 0.0,
-                minority_interest=minority_interest_raw,
-                interest_expense=interest_exp,
-                tax_rate=tax_rate,
-                fcf_cagr_3y=fcf_cagr_3y,
-                macro_registry=macro_registry,
-                forward_eps=info.get("forwardEps"),
-                trailing_eps=info.get("trailingEps"),
-                cash_and_equivalents=cash_raw or 0.0,
-                ebit=dcf_ebit,
-                depreciation=dcf_depreciation,
-                consensus_revenue_growth_pct=(revision_data or {}).get("revenue_growth_next_year_pct"),
-                cost_of_equity_beta_override=ke_beta_override,
-            )
-
         # Canonical SEC Form 4 Insider Conviction & Smart Money Integration
         insider_conviction, ins_flags = compute_canonical_insider_conviction(provider_symbol, market=market)
         has_filtered_form4 = bool(
@@ -1021,6 +993,41 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 ttm_fcf_after_sbc=ce_fcf_after_sbc,
             )
 
+        if currency_blocked:
+            # Fundamentals cannot be expressed in the trading currency: no target price.
+            dcf_result, dcf_flags = None, ["currency_basis_unusable:dcf"]
+        elif th_dcf_disabled:
+            dcf_result, dcf_flags = None, ["th_dcf_disabled:dcf"]
+        elif (derived_dcf := derive_dcf_result(reverse_dcf_result)) is not None:
+            # One engine: the forward DCF view is the reverse DCF's own bear / base / bull values.
+            dcf_result, dcf_flags = derived_dcf, ["dcf_unified_with_reverse:dcf"]
+        else:
+            # No reverse valuation (e.g. negative EBIT): the FCF-growth model is the only forward view.
+            dcf_result, dcf_flags = compute_dcf_valuation(
+                sector=peer_sector or info.get("sector"),
+                ticker=resolved.raw_symbol.strip().upper(),
+                market=market,
+                current_price=analysis_price or 0.0,
+                beta=beta,
+                fcf_per_share=fcf_per_share,
+                market_cap=analysis_mcap or 0.0,
+                total_debt=total_debt_raw or 0.0,
+                minority_interest=minority_interest_raw,
+                interest_expense=interest_exp,
+                tax_rate=tax_rate,
+                fcf_cagr_3y=fcf_cagr_3y,
+                macro_registry=macro_registry,
+                forward_eps=info.get("forwardEps"),
+                trailing_eps=info.get("trailingEps"),
+                cash_and_equivalents=cash_raw or 0.0,
+                ebit=dcf_ebit,
+                depreciation=dcf_depreciation,
+                consensus_revenue_growth_pct=(revision_data or {}).get("revenue_growth_next_year_pct"),
+                cost_of_equity_beta_override=ke_beta_override,
+            )
+            if dcf_result is not None:
+                dcf_flags = [*dcf_flags, "generic_fcf_growth_fallback:dcf"]
+
         # 4. Tactical Setup (S/R, ATR, Stage, Tactical R:R) with shared price history
         tactical_setup, tac_flags = compute_tactical_setup(
             provider_symbol, market=market, current_price=analysis_price, price_history_df=df_1y
@@ -1334,8 +1341,8 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "insider_transactions": insider_conviction.model_dump() if insider_conviction else None,
             },
             "macro_valuation": {
-                "risk_free_rate_pct": (dcf_result.risk_free_rate_pct if dcf_result else (2.75 if market == "TH" else 4.25)),
-                "erp_pct": (dcf_result.erp_pct if dcf_result else float(us_erp_policy().erp_pct)),
+                "risk_free_rate_pct": (dcf_result.risk_free_rate_pct if (dcf_result and dcf_result.risk_free_rate_pct is not None) else (2.75 if market == "TH" else 4.25)),
+                "erp_pct": (dcf_result.erp_pct if (dcf_result and dcf_result.erp_pct is not None) else float(us_erp_policy().erp_pct)),
                 # Mature-market premium before country risk, so a TH replay does not add the CRP twice.
                 "capm_erp_pct": capm_erp_pct(macro_registry),
                 "observable_refs": (dcf_result.observable_refs if dcf_result else []),
@@ -1357,7 +1364,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "base_roic_pct": reinvestment_roic_pct,
                 "reinvestment_rate_pct": 10.0,
                 "terminal_growth_cap_pct": 2.5,
-                "terminal_growth_effective_pct": round(min(0.025, (dcf_result.risk_free_rate_pct if dcf_result else 4.25) / 100.0) * 100.0, 2),
+                "terminal_growth_effective_pct": round(min(0.025, (dcf_result.risk_free_rate_pct if (dcf_result and dcf_result.risk_free_rate_pct is not None) else 4.25) / 100.0) * 100.0, 2),
                 "valuation_thresholds": {
                     "undervalued_upside_min": 15.0,
                     "overvalued_upside_max": -15.0,

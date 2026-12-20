@@ -1,5 +1,5 @@
 """Regression tests for the 2026-12 equity data audit (independent recomputation vs tool output)."""
-from datetime import date
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import numpy as np
@@ -16,7 +16,7 @@ from tools.market.peer_valuation import compute_peer_relative_score
 from tools.market.quant_engine import compute_mdd
 from tools.market.sec_form4_pipeline import parse_form4_xml
 
-_TODAY = date.today().isoformat()
+_TODAY = datetime.now(timezone.utc).date().isoformat()  # the DCF freshness check runs in UTC
 
 
 def _obs(obs_id, value, indicator="x"):

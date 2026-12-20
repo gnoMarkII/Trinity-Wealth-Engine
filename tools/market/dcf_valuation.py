@@ -1553,10 +1553,12 @@ def compute_institutional_reverse_dcf(
 
     # 4. Macro & WACC Resolution
     macro_reg = macro_registry or {}
+    rdcf_observable_refs: List[str] = []
     if market == "TH":
         th_rf_obs = _th_risk_free_observable(macro_reg)
         if th_rf_obs and getattr(th_rf_obs, "is_valid", True):
             rf = float(th_rf_obs.value)
+            rdcf_observable_refs.append(th_rf_obs.observable_id)
         else:
             rf = 2.75
             flags.append("hardcoded_th_risk_free:dcf")
@@ -1569,14 +1571,18 @@ def compute_institutional_reverse_dcf(
         us_erp, erp_id = _extract_obs_erp(macro_reg)
         erp = us_erp + crp
     else:
-        dgs10_val, _ = _find_dgs10_in_observables(list(macro_reg.values()))
+        dgs10_val, dgs10_id = _find_dgs10_in_observables(list(macro_reg.values()))
         if dgs10_val is not None:
             rf = dgs10_val
+            if dgs10_id:
+                rdcf_observable_refs.append(dgs10_id)
         else:
             rf = 4.25
             flags.append("hardcoded_us_risk_free:dcf")
         us_erp, erp_id = _extract_obs_erp(macro_reg)
         erp = us_erp
+    if erp_id:
+        rdcf_observable_refs.append(erp_id)
 
     ke_beta_dec, ke_beta_flags = cost_of_equity_beta(beta, cost_of_equity_beta_override)
     ke_beta = float(ke_beta_dec)
@@ -1760,7 +1766,7 @@ def compute_institutional_reverse_dcf(
     # Multi-Scenario 5Y Explicit Forecasts (Bear, Base, Bull)
     bear_growth = max(-0.10, base_growth - 0.04)
     bear_margin = max(0.01, base_ebit_margin - 0.03)
-    _, projections_bear, _, _, _ = _calculate_per_share_value(
+    bear_today, projections_bear, _, _, _ = _calculate_per_share_value(
         revenue_growth=bear_growth,
         ebit_margin=bear_margin,
         base_revenue=base_revenue,
@@ -1783,7 +1789,7 @@ def compute_institutional_reverse_dcf(
 
     bull_growth = base_growth + 0.04
     bull_margin = min(0.70, base_ebit_margin + 0.03)
-    _, projections_bull, _, _, _ = _calculate_per_share_value(
+    bull_today, projections_bull, _, _, _ = _calculate_per_share_value(
         revenue_growth=bull_growth,
         ebit_margin=bull_margin,
         base_revenue=base_revenue,
@@ -1928,6 +1934,15 @@ def compute_institutional_reverse_dcf(
         "acquired_amortization_pct": round(addback_pct, 2),
         "anchor_reinvestment_rate_pct": round(anchor_rr * 100.0, 2) if anchor_rr is not None else None,
         "net_cash_debt_usd": net_cash_debt,
+        "risk_free_rate_pct": round(rf, 2),
+        "erp_pct": round(erp, 2),
+        "observable_refs": rdcf_observable_refs,
+        # Same engine, same scenarios: the forward DCF view (derive_dcf_result) reads these.
+        "scenario_intrinsic_today": {
+            "bear": round(max(0.0, bear_today), 2),
+            "base": round(max(0.0, intrinsic_today), 2),
+            "bull": round(max(0.0, bull_today), 2),
+        },
     }
 
     raw_wacc = round(wacc_pct, 2)
@@ -2145,3 +2160,83 @@ def compute_institutional_reverse_dcf(
         required_pullback_pct=req_pullback,
     )
     return result, flags
+
+
+def derive_dcf_result(reverse: Optional[ReverseDCFResult]) -> Optional[DCFResult]:
+    """Forward DCF view built from the reverse DCF's own engine (one model, one set of inputs).
+
+    The scenarios are the reverse DCF's bear / base / bull values today, so "fair value today"
+    and the 12-month target no longer come from two models that disagree. Returns None when the
+    reverse DCF produced no valuation; callers then fall back to the FCF-growth model.
+    """
+    if reverse is None or reverse.status != "available":
+        return None
+    params = reverse.fixed_parameters or {}
+    common = dict(
+        wacc_pct=reverse.effective_wacc_pct if reverse.effective_wacc_pct is not None else params.get("wacc_pct"),
+        cost_of_equity_pct=params.get("cost_of_equity_pct"),
+        cost_of_debt_pct=params.get("cost_of_debt_pct"),
+        risk_free_rate_pct=params.get("risk_free_rate_pct"),
+        erp_pct=params.get("erp_pct"),
+        observable_refs=list(params.get("observable_refs") or []),
+        synthetic_credit_rating=reverse.synthetic_credit_rating,
+        interest_coverage_ratio=reverse.interest_coverage_ratio,
+        credit_spread_bps=reverse.credit_spread_bps,
+        benchmark_cost_of_debt_pct=reverse.benchmark_cost_of_debt_pct,
+        discounting_convention=reverse.discounting_convention,
+    )
+    values = params.get("scenario_intrinsic_today") or {}
+    price = reverse.current_stock_price
+    if reverse.is_actionable and (not values or common["risk_free_rate_pct"] is None):
+        return None  # incomplete reverse output (no engine values): nothing to derive from
+    if not reverse.is_actionable or not price or price <= 0:
+        return DCFResult(
+            **common,
+            scenarios={},
+            valuation_verdict="unavailable",
+            is_actionable=False,
+            actionability_reason=reverse.actionability_reason or "reverse_dcf_not_actionable",
+            invalidation_reasons=["reverse_dcf_not_actionable"],
+        )
+
+    price_dec = Decimal(str(price))
+    q1, q2 = Decimal("0.1"), Decimal("0.01")
+    scenarios: Dict[str, DCFScenario] = {}
+    for key in ("bear", "base", "bull"):
+        if values.get(key) is None:
+            continue
+        tp = max(Decimal("0"), Decimal(str(values[key])).quantize(q2, rounding=ROUND_HALF_UP))
+        upside = ((tp - price_dec) / price_dec * Decimal("100")).quantize(q1, rounding=ROUND_HALF_UP)
+        mos = ((tp - price_dec) / tp * Decimal("100")).quantize(q1, rounding=ROUND_HALF_UP) if tp > 0 else Decimal("0")
+        is_base = key == "base"
+        scenarios[key] = DCFScenario(
+            target_price=float(tp),
+            upside_pct=float(upside),
+            margin_of_safety_pct=float(mos),
+            implied_exit_ebitda_multiple=reverse.implied_exit_ebitda_multiple if is_base else None,
+            terminal_ebitda=reverse.terminal_ebitda if is_base else None,
+        )
+
+    base = scenarios.get("base")
+    if base is None or base.upside_pct is None:
+        verdict: Literal["undervalued", "fairly_valued", "overvalued", "unavailable"] = "unavailable"
+    elif base.upside_pct > 15.0:
+        verdict = "undervalued"
+    elif base.upside_pct < -15.0:
+        verdict = "overvalued"
+    else:
+        verdict = "fairly_valued"
+
+    return DCFResult(
+        **common,
+        scenarios=scenarios,
+        valuation_verdict=verdict,
+        is_actionable=True,
+        valuation_sanity_audit=reverse.valuation_sanity_audit,
+        sensitivity_matrix=reverse.sensitivity_matrix,
+        sensitivity_summary=reverse.sensitivity_summary,
+        terminal_ebitda=reverse.terminal_ebitda,
+        implied_exit_ebitda_multiple=reverse.implied_exit_ebitda_multiple,
+        implied_exit_fcf_multiple=reverse.implied_exit_fcf_multiple,
+        implied_perpetual_growth_from_exit_pct=reverse.implied_perpetual_growth_from_exit_pct,
+    )

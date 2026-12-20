@@ -156,18 +156,23 @@ def share_macro_registry(record: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def replay_capture(record: Dict[str, Any]) -> Dict[str, Any]:
-    """Re-run both DCF engines from a capture record; returns a quant-signals-shaped dict."""
-    from tools.market.dcf_valuation import compute_dcf_valuation, compute_institutional_reverse_dcf
+    """Re-run the DCF engine from a capture record the way production does; returns a
+    quant-signals-shaped dict. The forward view comes from the reverse DCF when it produced a
+    valuation, otherwise from the FCF-growth fallback (when the capture recorded its inputs)."""
+    from tools.market.dcf_valuation import compute_dcf_valuation, compute_institutional_reverse_dcf, derive_dcf_result
 
     quant: Dict[str, Any] = {"ticker": record.get("ticker"), "peer_sector": record.get("sector")}
+    reverse = None
     if record.get("reverse_dcf_kwargs"):
-        result, _ = compute_institutional_reverse_dcf(
+        reverse, _ = compute_institutional_reverse_dcf(
             **_decode_kwargs(record["reverse_dcf_kwargs"], record.get("macro_registry"))
         )
-        quant["reverse_dcf_result"] = result.model_dump(mode="json") if result else None
-    if record.get("generic_dcf_kwargs"):
-        result, _ = compute_dcf_valuation(**_decode_kwargs(record["generic_dcf_kwargs"], record.get("macro_registry")))
-        quant["dcf_result"] = result.model_dump(mode="json") if result else None
+        quant["reverse_dcf_result"] = reverse.model_dump(mode="json") if reverse else None
+    forward = derive_dcf_result(reverse)
+    if forward is None and record.get("generic_dcf_kwargs"):
+        forward, _ = compute_dcf_valuation(**_decode_kwargs(record["generic_dcf_kwargs"], record.get("macro_registry")))
+    if forward is not None or "generic_dcf_kwargs" in record:
+        quant["dcf_result"] = forward.model_dump(mode="json") if forward else None
     return quant
 
 

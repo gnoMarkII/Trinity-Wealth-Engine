@@ -54,6 +54,8 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "ebita_margin_basis:dcf": EquityFlagCategory.INFO,
     "amortization_addback_rejected_no_goodwill:dcf": EquityFlagCategory.INFO,
     "turnaround_roic_floored_at_wacc:dcf": EquityFlagCategory.INFO,
+    "dcf_unified_with_reverse:dcf": EquityFlagCategory.INFO,
+    "generic_fcf_growth_fallback:dcf": EquityFlagCategory.ASSUMPTION,
     "reinvestment_on_regulatory_equity:dcf": EquityFlagCategory.INFO,
     "regulatory_equity_roe_unavailable:dcf": EquityFlagCategory.ASSUMPTION,
     "sbc_unavailable_treated_as_zero:dcf": EquityFlagCategory.ASSUMPTION,
