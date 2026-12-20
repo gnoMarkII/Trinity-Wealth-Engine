@@ -137,3 +137,21 @@ class StockAnalysisTranscriptScraperAdapter:
     def fetch_transcript(self, call: Any) -> tuple[str, int]:
         from tools.market.transcript_scraper import fetch_transcript_text
         return fetch_transcript_text(call)
+
+
+class YFinanceFiscalCalendarAdapter:
+    """Fiscal year-end month from Yahoo Finance `lastFiscalYearEnd` (epoch seconds)."""
+
+    def fiscal_year_end_month(self, ticker: str) -> Optional[int]:
+        from datetime import datetime, timezone
+
+        import yfinance as yf
+
+        try:
+            epoch = yf.Ticker(ticker.strip().upper()).info.get("lastFiscalYearEnd")
+        except Exception as exc:  # provider outage: the service falls back to the stored / default month
+            log.warning("[FISCAL CALENDAR] | yfinance lookup failed | %s: %s", ticker, exc)
+            return None
+        if not isinstance(epoch, (int, float)) or epoch <= 0:
+            return None
+        return datetime.fromtimestamp(epoch, tz=timezone.utc).month

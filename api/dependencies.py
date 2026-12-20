@@ -2324,11 +2324,13 @@ def get_promise_service():
     from tools.market.adapters.transcript_vault_adapter import (
         StockAnalysisTranscriptScraperAdapter,
         ObsidianTranscriptVaultAdapter,
+        YFinanceFiscalCalendarAdapter,
     )
     return PromiseApplicationService(
         extractor_port=PromiseExtractorAdapter(),
         scraper_port=StockAnalysisTranscriptScraperAdapter(),
         vault_port=ObsidianTranscriptVaultAdapter(),
+        fiscal_calendar_port=YFinanceFiscalCalendarAdapter(),
     )
 
 

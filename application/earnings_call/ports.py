@@ -178,6 +178,14 @@ class TranscriptScraperPort(Protocol):
         ...
 
 
+class FiscalCalendarPort(Protocol):
+    """Abstract port for a company's fiscal calendar."""
+
+    def fiscal_year_end_month(self, ticker: str) -> Optional[int]:
+        """Month (1-12) the company's fiscal year ends; None when unknown."""
+        ...
+
+
 class TranscriptVaultPort(Protocol):
     """Abstract port for caching transcripts and storing promise ledgers in Vault."""
 

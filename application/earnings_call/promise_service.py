@@ -20,6 +20,7 @@ from core.promise_check.scoring import (
     FRAMEWORK_VERSION,
 )
 from application.earnings_call.ports import (
+    FiscalCalendarPort,
     PromiseExtractorPort,
     TranscriptScraperPort,
     TranscriptVaultPort,
@@ -35,6 +36,12 @@ from schemas.promise_schemas import (
 log = logging.getLogger(__name__)
 
 
+_MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
 class PromiseApplicationService:
     """Orchestrates 8-quarter transcript fetching, promise extraction, and deterministic scoring."""
 
@@ -43,10 +50,32 @@ class PromiseApplicationService:
         extractor_port: Optional[PromiseExtractorPort] = None,
         scraper_port: Optional[TranscriptScraperPort] = None,
         vault_port: Optional[TranscriptVaultPort] = None,
+        fiscal_calendar_port: Optional[FiscalCalendarPort] = None,
     ) -> None:
         self._extractor = extractor_port
         self._scraper = scraper_port
         self._vault = vault_port
+        self._fiscal_calendar = fiscal_calendar_port
+
+    def _resolve_fy_end_month(self, ticker: str, ledger: Dict[str, Any]) -> int:
+        """Fiscal year-end month from the calendar port, else the ledger's stored value, else December.
+
+        The extraction prompt maps "by year end" to fiscal quarters with it: NVDA (January), MSFT and
+        PG (June), V (September) and ORCL (May) do not end in December.
+        """
+        month: Optional[int] = None
+        if self._fiscal_calendar is not None:
+            try:
+                month = self._fiscal_calendar.fiscal_year_end_month(ticker)
+            except Exception as exc:  # calendar lookup is best effort; the stored or default month applies
+                log.warning("[PROMISE SYNC] | fiscal calendar lookup failed | %s: %s", ticker, exc)
+        if month is None:
+            stored = ledger.get("fiscal_year_end_month")
+            month = stored if isinstance(stored, int) else None
+        if month is None or not 1 <= month <= 12:
+            log.warning("[PROMISE SYNC] | fiscal year end unknown | %s: assuming December", ticker)
+            month = 12
+        return month
 
     def _get_scraper(self) -> TranscriptScraperPort:
         if self._scraper:
@@ -96,6 +125,7 @@ class PromiseApplicationService:
         ledger_dto = PromiseLedgerDTO(
             ticker=clean_ticker,
             company=raw.get("company", clean_ticker),
+            fiscal_year_end_month=raw.get("fiscal_year_end_month", 12),
             framework_version=raw.get("framework_version", FRAMEWORK_VERSION),
             run_date=raw.get("run_date", ""),
             calls=[TranscriptCallDTO.model_validate(c) for c in raw.get("calls", [])],
@@ -149,6 +179,10 @@ class PromiseApplicationService:
             "promises": [],
         }
 
+        ledger["run_date"] = datetime.utcnow().strftime("%Y-%m-%d")
+        fy_end_month = self._resolve_fy_end_month(clean_ticker, ledger)
+        ledger["fiscal_year_end_month"] = fy_end_month
+
         # 2. Discover calls on StockAnalysis
         discovered_calls = self._get_scraper().discover_calls(clean_ticker, limit=limit_calls)
         
@@ -173,6 +207,9 @@ class PromiseApplicationService:
             active_calls = sorted_calls[-limit_calls:]
         else:
             active_calls = sorted_calls
+        for c in active_calls:
+            # A call back inside the window (a later sync with a wider limit) is active again.
+            c.pop("retired", None)
 
         ledger["calls"] = sorted_calls
         
@@ -212,7 +249,7 @@ class PromiseApplicationService:
                     ticker=clean_ticker,
                     fiscal_quarter=quarter,
                     call_date=date_str,
-                    fy_end_month="December",
+                    fy_end_month=_MONTH_NAMES[fy_end_month - 1],
                     open_promises=open_promises,
                     transcript_text=text,
                 )
@@ -329,6 +366,7 @@ class PromiseApplicationService:
         ledger_dto = PromiseLedgerDTO(
             ticker=clean_ticker,
             company=ledger.get("company", clean_ticker),
+            fiscal_year_end_month=ledger.get("fiscal_year_end_month", 12),
             framework_version=FRAMEWORK_VERSION,
             run_date=ledger.get("run_date", datetime.utcnow().strftime("%Y-%m-%d")),
             calls=[TranscriptCallDTO.model_validate(c) for c in ledger.get("calls", [])],
