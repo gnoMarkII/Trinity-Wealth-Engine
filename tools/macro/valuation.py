@@ -370,3 +370,51 @@ def build_credit_spread_observable(
         return obs_hy
 
     return None
+
+
+def _default_damodaran_page_fetcher(url: str) -> Optional[str]:
+    """GET the page HTML (10 s timeout); None on any network or HTTP failure."""
+    import requests
+
+    try:
+        resp = requests.get(url, timeout=10, headers={"User-Agent": "invest-agents-macro/1.0"})
+        resp.raise_for_status()
+        return resp.text
+    except Exception as e:  # network is optional: the DCF falls back to the dated policy constant
+        log.info("[DAMODARAN ERP] | fetch failed | %s", e)
+        return None
+
+
+def build_damodaran_erp_observable(
+    page_fetcher: Optional[Callable[[str], Optional[str]]] = None,
+) -> Optional[MarketObservable]:
+    """Monthly implied ERP from Damodaran's home page as the CAPM premium observable.
+
+    Returns None when the page cannot be read or the line does not parse; the DCF then uses the
+    dated policy constant in core.equity_analytics.erp_policy (with its lineage flag).
+    """
+    from core.equity_analytics.erp_policy import DAMODARAN_HOME_URL, parse_damodaran_implied_erp
+
+    html = (page_fetcher or _default_damodaran_page_fetcher)(DAMODARAN_HOME_URL)
+    if not html:
+        return None
+    parsed = parse_damodaran_implied_erp(re.sub(r"<[^>]+>", " ", html))
+    if parsed is None:
+        log.warning("[DAMODARAN ERP] | implied ERP line not found | page layout may have changed")
+        return None
+    value, as_of = parsed
+    log.info("[DAMODARAN ERP] | %s%% | as of %s", value, as_of.isoformat())
+    return MarketObservable(
+        observable_id="obs_us_damodaran_erp",
+        asset_bucket="equities",
+        region="US",
+        indicator="US Implied ERP (Damodaran, trailing 12m, adjusted payout)",
+        value=str(value),
+        unit="%",
+        observed_at=as_of.isoformat(),
+        source_file="valuation.py",
+        provider="Damodaran Online",
+        observable_type="valuation",
+        calculation_method="Damodaran monthly implied ERP, read from home page",
+        metadata={"source_url": DAMODARAN_HOME_URL, "publication_cadence": "monthly"},
+    )

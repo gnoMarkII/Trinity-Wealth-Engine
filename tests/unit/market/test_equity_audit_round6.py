@@ -218,3 +218,74 @@ def test_deeply_overvalued_stage2_name_waits_instead_of_dip_buy():
 
 def test_fairly_valued_stage2_name_keeps_dip_buy_plan():
     assert _scorecard_with_upside(-5.0).action_stance == "ACCUMULATE_ON_DIP"
+
+
+def test_overvalued_name_in_buy_zone_does_not_get_buy_now():
+    # Stage E: the valuation gate covers ACCUMULATE_NOW too (it used to cover the dip plan only).
+    import tools.market.equity_rules_engine as engine
+    from core.equity_analytics.valuation_bands import OVERVALUED_UPSIDE_PCT, upside_verdict
+
+    assert engine.OVERVALUED_UPSIDE_PCT == OVERVALUED_UPSIDE_PCT == -15.0
+    assert upside_verdict(-15.1) == "overvalued" and upside_verdict(-15.0) == "fairly_valued"
+    signals = QuantSignals(
+        ticker="TST", market="US", currency="USD", company_name="Test Co", as_of_date="2026-12-19",
+        evaluated_at="2026-12-19T10:00:00Z", quality_score=90.0, roic_pct=30.0, ocf_to_net_income=1.1,
+        eps_revision_net_30d=40,
+    )
+    tactical = TacticalSetup(
+        status="available", price_stage="STAGE_1_BASE", current_price=155.0, atr_14=6.14,
+        key_support_level=154.46, key_resistance_level=169.91, buy_zone_min=154.0, buy_zone_max=157.5,
+        invalidation_stop_loss=149.855, tactical_target_price=169.91, current_rr_ratio=2.5,
+        pullback_entry_status="in_buy_zone", is_in_buy_zone=True,
+    )
+
+    def stance(upside):
+        dcf = ReverseDCFResult(
+            status="available", is_eligible=True, is_actionable=True, target_price_12m=100.0,
+            upside_12m_pct=upside, market_implied_growth_pct=6.0,
+        )
+        card, _, _ = compute_deterministic_scorecard(
+            ticker="TST", market="US", quant_signals=signals,
+            piotroski=PiotroskiFScoreBreakdown(status="available", f_score=9), dcf=dcf, tactical=tactical,
+        )
+        return card
+
+    overvalued = stance(-40.0)
+    assert overvalued.action_stance == "HOLD_WAIT"
+    assert "-40.0%" in overvalued.action_stance_reason
+    assert stance(40.0).action_stance == "ACCUMULATE_NOW"  # same setup, fair valuation: buy now
+
+
+def test_overvalued_breakout_blocked_at_moderate_business_conviction():
+    # The gate no longer needs business conviction >= 6.5: moderate-conviction names with a strong
+    # investment score could reach BREAKOUT_BUY / ACCUMULATE_NOW past it.
+    signals = QuantSignals(
+        ticker="TST", market="US", currency="USD", company_name="Test Co", as_of_date="2026-12-19",
+        evaluated_at="2026-12-19T10:00:00Z", quality_score=30.0, roic_pct=8.0, ocf_to_net_income=0.9,
+        eps_revision_net_30d=0,
+    )
+    tactical = TacticalSetup(
+        status="available", price_stage="STAGE_2_MARKUP", current_price=171.0, atr_14=6.14,
+        key_support_level=154.46, key_resistance_level=169.91, buy_zone_min=154.46, buy_zone_max=157.53,
+        invalidation_stop_loss=149.855, tactical_target_price=169.91, current_rr_ratio=None,
+        pullback_entry_status="at_or_above_target", is_in_buy_zone=False, breakout_trigger_price=170.524,
+        breakout_target_price=190.0, breakout_stop_loss=166.0, breakout_planned_rr=4.0,
+        breakout_current_rr=3.8, max_breakout_chase_price=173.594, breakout_entry_status="eligible",
+        breakout_entry_eligible=True,
+    )
+
+    def card(upside):
+        dcf = ReverseDCFResult(
+            status="available", is_eligible=True, is_actionable=True, target_price_12m=100.0,
+            upside_12m_pct=upside, market_implied_growth_pct=6.0,
+        )
+        c, _, _ = compute_deterministic_scorecard(
+            ticker="TST", market="US", quant_signals=signals,
+            piotroski=PiotroskiFScoreBreakdown(status="available", f_score=6), dcf=dcf, tactical=tactical,
+        )
+        return c
+
+    blocked = card(-40.0)
+    assert 5.0 <= blocked.business_conviction_score < 6.5
+    assert blocked.action_stance == "HOLD_WAIT" and "-40.0%" in blocked.action_stance_reason
+    assert card(40.0).action_stance == "BREAKOUT_BUY"  # same setup, fair valuation

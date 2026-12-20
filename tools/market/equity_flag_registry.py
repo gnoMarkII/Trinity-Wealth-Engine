@@ -88,6 +88,7 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "currency_basis_unusable:dcf": EquityFlagCategory.DATA_GAP,
     "currency_basis_unusable:reverse_dcf": EquityFlagCategory.DATA_GAP,
     "erp_policy_stale:dcf": EquityFlagCategory.DATA_GAP,
+    "erp_observable_stale:dcf": EquityFlagCategory.DATA_GAP,
     "industry_beta_unmapped:dcf": EquityFlagCategory.DATA_GAP,
     "industry_beta_stale:dcf": EquityFlagCategory.DATA_GAP,
     "fcff_interest_unavailable:dcf": EquityFlagCategory.DATA_GAP,

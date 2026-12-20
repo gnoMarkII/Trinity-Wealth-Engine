@@ -472,7 +472,7 @@ def evaluate_macro_matrix() -> str:
 
             # Build & merge Valuation Observables (Pillar 1)
             try:
-                from .valuation import build_valuation_observables, build_credit_spread_observable
+                from .valuation import build_valuation_observables, build_credit_spread_observable, build_damodaran_erp_observable
                 val_info_getter = (lambda sym: {}) if is_test_env else None
                 val_obs = build_valuation_observables(
                     existing_observables=market_observables,
@@ -482,6 +482,10 @@ def evaluate_macro_matrix() -> str:
                 hy_obs = build_credit_spread_observable(existing_observables=market_observables)
                 if hy_obs and not any(o.observable_id == hy_obs.observable_id for o in market_observables):
                     market_observables.append(hy_obs)
+                # CAPM premium: Damodaran's monthly implied ERP (no network in tests/offline runs).
+                erp_obs = build_damodaran_erp_observable(page_fetcher=(lambda url: None) if is_test_env else None)
+                if erp_obs and not any(o.observable_id == erp_obs.observable_id for o in market_observables):
+                    market_observables.append(erp_obs)
             except Exception as e:
                 log.warning(f"Could not build valuation observables: {e}")
 

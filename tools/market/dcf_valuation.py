@@ -33,7 +33,8 @@ from schemas.micro_quant_schemas import (
 )
 from core.equity_analytics.cash_earnings import actual_reinvestment_rate, blend_reinvestment_rate
 from core.equity_analytics.sector_policy import is_balance_sheet_business
-from core.equity_analytics.erp_policy import TH_COUNTRY_RISK_PREMIUM_PCT, us_erp_policy
+from core.equity_analytics.valuation_bands import SCENARIO_MARGIN_SHOCK_MAX, scenario_margin_shock, upside_verdict
+from core.equity_analytics.erp_policy import TH_COUNTRY_RISK_PREMIUM_PCT, is_erp_observation_stale, us_erp_policy
 from tools.macro.valuation import _find_dgs10_in_observables, VALUATION_RICH_ERP_THRESHOLD
 
 log = get_logger(__name__)
@@ -69,9 +70,17 @@ def _extract_obs_erp(macro_registry: Dict[str, MarketObservable]) -> Tuple[float
     return float(policy.erp_pct), policy.reference_id
 
 
-def _erp_lineage_flags(erp_id: Optional[str]) -> List[str]:
-    """Flags that disclose when the ERP is the dated policy constant rather than an observable."""
-    if not erp_id or not erp_id.startswith("erp_policy:"):
+def _erp_lineage_flags(erp_id: Optional[str], macro_registry: Optional[Dict[str, MarketObservable]] = None) -> List[str]:
+    """Flags that disclose the ERP's lineage: the dated policy constant, or a stale observable."""
+    if erp_id and not erp_id.startswith("erp_policy:"):
+        obs = next((o for o in (macro_registry or {}).values() if o and o.observable_id == erp_id), None)
+        observed = getattr(obs, "observed_at", None) if obs else None
+        try:
+            as_of = datetime.strptime(str(observed)[:10], "%Y-%m-%d").date() if observed else None
+        except ValueError:
+            as_of = None
+        return ["erp_observable_stale:dcf"] if (as_of and is_erp_observation_stale(as_of)) else []
+    if not erp_id:
         return []
     flags = ["erp_policy_constant:dcf"]
     if us_erp_policy().is_stale:
@@ -657,7 +666,7 @@ def compute_dcf_valuation(
             observable_refs.append(erp_id)
         erp_pct = us_erp
 
-    flags.extend(_erp_lineage_flags(erp_id))
+    flags.extend(_erp_lineage_flags(erp_id, macro_registry))
     # Market richness comes from the Fed-model gap, not from the CAPM premium.
     fed_gap = _fed_model_gap_pct(macro_registry)
     if fed_gap is not None and fed_gap < (VALUATION_RICH_ERP_THRESHOLD * 100.0):
@@ -926,12 +935,7 @@ def compute_dcf_valuation(
     #    The 20 % margin-of-safety buy zone is a separate entry signal, not the verdict.
     if base_tp_dec is not None and cur_price_dec > 0:
         base_upside_dec = (base_tp_dec - cur_price_dec) / cur_price_dec * Decimal("100")
-        if base_upside_dec > Decimal("15"):
-            verdict = "undervalued"
-        elif base_upside_dec < Decimal("-15"):
-            verdict = "overvalued"
-        else:
-            verdict = "fairly_valued"
+        verdict = upside_verdict(float(base_upside_dec))
     else:
         verdict = "unavailable"
 
@@ -1088,6 +1092,7 @@ def _calculate_per_share_value(
     base_da_pct: Optional[float] = None,
     base_roic: Optional[float] = None,
     anchor_reinvestment_rate: Optional[float] = None,
+    scenario_margin_shock_pts: float = SCENARIO_MARGIN_SHOCK_MAX,
 ) -> Tuple[float, List[ExplicitFCFProjection], float, float, Optional[float]]:
     """Helper คำนวณ Intrinsic Value per share จาก Forecast 5 ปีเต็ม พร้อม Staged Fade, Reinvestment Breakdown, Functional OpEx, และ Dual TV"""
     projections: List[ExplicitFCFProjection] = []
@@ -1114,17 +1119,20 @@ def _calculate_per_share_value(
             # Staged Margin Operating Leverage Fade (or Mid-Cycle Normalization Convergence)
             if target_terminal_margin is not None:
                 weight_target = (t - 1) / 4.0
+                # Target shift scales with the scenario shock (3 pts -> 2 pts, as before).
+                target_shift = scenario_margin_shock_pts * 2.0 / 3.0
                 if scenario == "bear":
-                    target_m = max(0.01, target_terminal_margin - 0.02)
+                    target_m = max(0.01, target_terminal_margin - target_shift)
                 elif scenario == "bull":
-                    target_m = min(0.70, target_terminal_margin + 0.02)
+                    target_m = min(0.70, target_terminal_margin + target_shift)
                 else:
                     target_m = target_terminal_margin
                 m_t = round(max(0.01, min(0.70, ((1.0 - weight_target) * ebit_margin) + (weight_target * target_m))), 4)
             elif scenario == "bear":
-                m_t = max(0.01, ebit_margin - ((t - 1) * 0.0050))
+                # Yearly drift scales with the scenario shock (3 pts -> 50 / 60 bps a year).
+                m_t = max(0.01, ebit_margin - ((t - 1) * scenario_margin_shock_pts / 6.0))
             elif scenario == "bull":
-                m_t = min(0.70, ebit_margin + ((t - 1) * 0.0060))
+                m_t = min(0.70, ebit_margin + ((t - 1) * scenario_margin_shock_pts / 5.0))
             else:
                 m_t = min(0.70, ebit_margin + ((t - 1) * 0.0025))
         else:
@@ -1588,7 +1596,7 @@ def compute_institutional_reverse_dcf(
     ke_beta = float(ke_beta_dec)
     ke = rf + (ke_beta * erp)
     flags.extend(ke_beta_flags)
-    flags.extend(_erp_lineage_flags(erp_id))
+    flags.extend(_erp_lineage_flags(erp_id, macro_reg))
     synth_rating, icr_ratio, credit_spread_bps, benchmark_kd = calculate_synthetic_credit_rating(
         ebit=base_revenue * (base_ebit_margin_pct / 100.0) if (base_ebit_margin_pct and base_ebit_margin_pct > 0) else None,
         interest_expense=interest_expense,
@@ -1765,7 +1773,8 @@ def compute_institutional_reverse_dcf(
 
     # Multi-Scenario 5Y Explicit Forecasts (Bear, Base, Bull)
     bear_growth = max(-0.10, base_growth - 0.04)
-    bear_margin = max(0.01, base_ebit_margin - 0.03)
+    margin_shock = scenario_margin_shock(base_ebit_margin)
+    bear_margin = max(0.01, base_ebit_margin - margin_shock)
     bear_today, projections_bear, _, _, _ = _calculate_per_share_value(
         revenue_growth=bear_growth,
         ebit_margin=bear_margin,
@@ -1779,6 +1788,7 @@ def compute_institutional_reverse_dcf(
         exit_multiple=default_exit_mult,
         staged_fade=True,
         scenario="bear",
+        scenario_margin_shock_pts=margin_shock,
         base_rd_pct=base_rd_pct,
         base_sga_pct=base_sga_pct,
         target_terminal_margin=target_term_m,
@@ -1788,7 +1798,7 @@ def compute_institutional_reverse_dcf(
     )
 
     bull_growth = base_growth + 0.04
-    bull_margin = min(0.70, base_ebit_margin + 0.03)
+    bull_margin = min(0.70, base_ebit_margin + margin_shock)
     bull_today, projections_bull, _, _, _ = _calculate_per_share_value(
         revenue_growth=bull_growth,
         ebit_margin=bull_margin,
@@ -1802,6 +1812,7 @@ def compute_institutional_reverse_dcf(
         exit_multiple=default_exit_mult,
         staged_fade=True,
         scenario="bull",
+        scenario_margin_shock_pts=margin_shock,
         base_rd_pct=base_rd_pct,
         base_sga_pct=base_sga_pct,
         target_terminal_margin=target_term_m,
@@ -1909,12 +1920,7 @@ def compute_institutional_reverse_dcf(
         implied_margin = round(((a_m + b_m) / 2.0) * 100.0, 2)
 
     # 8. Single Source of Truth Valuation Verdict (Policy Methodology v2.1.0)
-    if upside_12m > 15.0:
-        verdict: Literal["overvalued", "fairly_valued", "undervalued", "unavailable"] = "undervalued"
-    elif upside_12m < -15.0:
-        verdict = "overvalued"
-    else:
-        verdict = "fairly_valued"
+    verdict: Literal["overvalued", "fairly_valued", "undervalued", "unavailable"] = upside_verdict(upside_12m)
 
     fixed_params = {
         "wacc_pct": round(wacc_pct, 2),
@@ -2220,12 +2226,8 @@ def derive_dcf_result(reverse: Optional[ReverseDCFResult]) -> Optional[DCFResult
     base = scenarios.get("base")
     if base is None or base.upside_pct is None:
         verdict: Literal["undervalued", "fairly_valued", "overvalued", "unavailable"] = "unavailable"
-    elif base.upside_pct > 15.0:
-        verdict = "undervalued"
-    elif base.upside_pct < -15.0:
-        verdict = "overvalued"
     else:
-        verdict = "fairly_valued"
+        verdict = upside_verdict(base.upside_pct)
 
     return DCFResult(
         **common,

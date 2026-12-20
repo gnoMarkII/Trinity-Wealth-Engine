@@ -18,9 +18,13 @@ def _fmt(value) -> str:
 
 DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
     # dcf_valuation.py — phase B (US)
+    "erp_observable_stale:dcf": (
+        "ค่า ERP รายเดือนของ Damodaran เก่าเกิน 60 วัน",
+        "ระบบยังไม่ได้ค่าเดือนใหม่ (หน้าเว็บอาจเปลี่ยนรูปแบบหรือดึงไม่ได้) ต้นทุนส่วนทุนจึงอาจไม่สะท้อนตลาดปัจจุบัน",
+    ),
     "erp_policy_constant:dcf": (
-        "ใช้ ERP ตามค่า implied ERP ของ Damodaran",
-        "ไม่มีข้อมูล ERP แบบ CAPM ในระบบ จึงใช้ค่า implied ERP รายเดือนที่ Damodaran เผยแพร่ (ระบุวันที่ใน observable_refs)",
+        "ใช้ ERP สำรองที่บันทึกไว้ในโค้ด",
+        "macro snapshot ยังไม่มีค่า implied ERP รายเดือนของ Damodaran (ดึงไม่ได้หรือยังไม่ได้รัน) จึงใช้ค่าล่าสุดที่บันทึกไว้ในโค้ด (ระบุวันที่ใน observable_refs)",
     ),
     "blume_adjusted_beta:dcf": (
         "ใช้ Blume-adjusted Beta ในการคิดต้นทุนส่วนทุน",
