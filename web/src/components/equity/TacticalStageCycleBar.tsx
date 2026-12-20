@@ -3,11 +3,13 @@ import { ContextTooltip } from './explainer'
 
 export interface TacticalStageCycleBarProps {
   currentStage?: string | null
+  isHeld?: boolean
   className?: string
 }
 
 export const TacticalStageCycleBar: React.FC<TacticalStageCycleBarProps> = ({
   currentStage = 'UNKNOWN',
+  isHeld = false,
   className = '',
 }) => {
   const stage = (currentStage || 'UNKNOWN').toUpperCase()
@@ -49,7 +51,9 @@ export const TacticalStageCycleBar: React.FC<TacticalStageCycleBarProps> = ({
       num: 4,
       title: 'Stage 4: Markdown',
       sub: 'ช่วงขาลง (แรงเทขายต่อเนื่อง หลุดเส้น MA200 เป็นแนวโน้มลง)',
-      action: 'อันตรายสูงสุด: ถือเงินสด ห้ามรับมีดหรือถัวเฉลี่ยเด็ดขาด',
+      action: isHeld
+        ? 'ผู้ถือหุ้นอยู่: ห้ามถัวเฉลี่ยขาลง เฝ้าระวังจุด Stop Loss อย่างเคร่งครัด'
+        : 'อันตรายสูงสุด: ถือเงินสด ห้ามรับมีดหรือถัวเฉลี่ยเด็ดขาด',
       isActive: isStage4,
       activeColor: 'bg-rose-600 text-white border-rose-700 shadow-[0_0_12px_rgba(244,63,94,0.5)]',
       barColor: isStage4 ? 'bg-rose-500' : 'bg-slate-200',

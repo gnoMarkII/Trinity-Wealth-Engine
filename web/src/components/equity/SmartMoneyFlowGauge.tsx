@@ -126,6 +126,11 @@ export const SmartMoneyFlowGauge: React.FC<SmartMoneyFlowGaugeProps> = ({
           <span className="text-[11px] text-slate-500 block">
             C-Suite: {insider?.c_suite_p_count || 0} รายการ (CEO/CFO Conviction)
           </span>
+          {insider && ((insider.open_market_s_count_90d ?? 0) > 0 || (insider.open_market_s_value_usd ?? 0) > 0) && (
+            <span className="text-[11px] text-rose-700 font-semibold block pt-1 border-t border-edge/40">
+              ขาย (Code S 90D): {insider.open_market_s_count_90d || 0} รายการ ({formatLargeNum(insider.open_market_s_value_usd, currency)})
+            </span>
+          )}
         </div>
 
         {/* Metric 3: Short Interest & Squeeze Risk Gauge */}

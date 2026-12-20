@@ -24,12 +24,12 @@ describe('ExpectationGapCard', () => {
     // Revenue Growth
     expect(screen.getByText('10.39%')).toBeInTheDocument()
     expect(screen.getByText('15.85%')).toBeInTheDocument()
-    expect(screen.getByText('+5.46% Beat')).toBeInTheDocument()
+    expect(screen.getByText('สูงกว่าที่ราคาสะท้อน +5.5 จุด')).toBeInTheDocument()
 
     // Operating Margin
     expect(screen.getByText('23.77%')).toBeInTheDocument()
     expect(screen.getByText('29.68%')).toBeInTheDocument()
-    expect(screen.getByText('+5.91% Beat')).toBeInTheDocument()
+    expect(screen.getByText('สูงกว่าที่ราคาสะท้อน +5.9 จุด')).toBeInTheDocument()
 
     // Enterprise Value Breakdown
     expect(screen.getByText(/Enterprise Value Breakdown: \$304.20B/)).toBeInTheDocument()

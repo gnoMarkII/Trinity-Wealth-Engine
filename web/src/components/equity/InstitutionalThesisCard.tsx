@@ -1,4 +1,5 @@
 import React from 'react'
+import { formatPriceStageLabel } from '../../lib/stageLabels'
 
 export interface ThesisFalsifierDTO {
   falsifier_id: string
@@ -86,6 +87,7 @@ interface InstitutionalThesisCardProps {
   falsifiers?: ThesisFalsifierDTO[] | null
   evidenceSnapshot?: AnalysisEvidenceSnapshotDTO | null
   currencySymbol?: string
+  compactFalsifiersHref?: string
 }
 
 const STANCE_CONFIG: Record<
@@ -145,6 +147,7 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
   falsifiers,
   evidenceSnapshot,
   currencySymbol = '$',
+  compactFalsifiersHref,
 }) => {
   if (!scorecard) return null
 
@@ -229,7 +232,7 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
             />
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-600 font-medium">
-            <div>Stage: <span className="font-bold text-slate-900">{tactical?.price_stage || 'N/A'}</span></div>
+            <div>Stage: <span className="font-bold text-slate-900">{formatPriceStageLabel(tactical?.price_stage)}</span></div>
             <div>Tactical R:R: <span className="font-bold text-slate-900">{tactical?.tactical_risk_reward_ratio ? `${tactical.tactical_risk_reward_ratio}:1` : 'N/A'}</span></div>
           </div>
         </div>
@@ -249,13 +252,13 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500 leading-tight">
-            {piotroski?.exclusion_reason || `Prof: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'profitability')}/4 | Lev: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'leverage_liquidity')}/3`}
+            {piotroski?.exclusion_reason || `Prof: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'profitability')}/4 | Lev: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'leverage_liquidity')}/3 | Eff: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'operating_efficiency')}/2`}
           </p>
         </div>
 
         {/* Pillar 2: Reverse DCF */}
         <div className="rounded-xl border border-edge/60 bg-surface/80 p-3.5">
-          <div className="text-[11px] font-medium text-slate-500">12M Target & Implied Growth</div>
+          <div className="text-[11px] font-medium text-slate-500">เป้ามูลค่า 12M (DCF) & Implied Growth</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-xl font-bold text-slate-900">
               {reverseDcf?.target_price_12m ? `${currencySymbol}${reverseDcf.target_price_12m}` : 'N/A'}
@@ -280,7 +283,7 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500 leading-tight">
-            Stop: <span className="font-semibold text-rose-700">{tactical?.invalidation_stop_loss ? `${currencySymbol}${tactical.invalidation_stop_loss}` : 'N/A'}</span> | Target: <span className="font-semibold text-emerald-700">{tactical?.tactical_target_price ? `${currencySymbol}${tactical.tactical_target_price}` : 'N/A'}</span>
+            Stop: <span className="font-semibold text-rose-700">{tactical?.invalidation_stop_loss ? `${currencySymbol}${tactical.invalidation_stop_loss}` : 'N/A'}</span> | เป้าเทรด 1-3M (Tactical): <span className="font-semibold text-emerald-700">{tactical?.tactical_target_price ? `${currencySymbol}${tactical.tactical_target_price}` : 'N/A'}</span>
           </p>
         </div>
 
@@ -300,19 +303,35 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
 
       {/* Thesis Falsifiers (Kill-Switches) */}
       {falsifiers && falsifiers.length > 0 && (
-        <div className="mt-6 rounded-xl border border-rose-200 bg-rose-50/70 p-4">
-          <div className="flex items-center gap-2 text-rose-800 text-xs font-bold uppercase tracking-wider">
-            <span>🛑 Thesis Falsifiers & Invalidation Criteria</span>
+        compactFalsifiersHref ? (
+          <div className="mt-5 rounded-xl border border-rose-200/80 bg-rose-50/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-rose-700 font-bold shrink-0">🛑 Thesis Falsifiers ({falsifiers.length}):</span>
+              <span className="text-slate-700 truncate">
+                {falsifiers[0]?.metric_name}: <strong className="text-rose-700">{falsifiers[0]?.condition}</strong>
+              </span>
+            </div>
+            <a
+              href={compactFalsifiersHref}
+              className="text-rose-700 hover:text-rose-900 font-semibold whitespace-nowrap hover:underline"
+            >
+              ดูครบทุกข้อ (Tier 5) ↓
+            </a>
           </div>
-          <div className="mt-3 space-y-2.5">
-            {falsifiers.map((f) => (
-              <div key={f.falsifier_id} className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-rose-200/60 pb-2 last:border-0 last:pb-0">
-                <div>
-                  <div className="text-xs font-semibold text-slate-900">
-                    {f.metric_name}: <span className="text-rose-700 font-bold">{f.condition}</span>
+        ) : (
+          <div className="mt-6 rounded-xl border border-rose-200 bg-rose-50/70 p-4">
+            <div className="flex items-center gap-2 text-rose-800 text-xs font-bold uppercase tracking-wider">
+              <span>🛑 Thesis Falsifiers & Invalidation Criteria</span>
+            </div>
+            <div className="mt-3 space-y-2.5">
+              {falsifiers.map((f) => (
+                <div key={f.falsifier_id} className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-rose-200/60 pb-2 last:border-0 last:pb-0">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      {f.metric_name}: <span className="text-rose-700 font-bold">{f.condition}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">{f.narrative_explanation}</div>
                   </div>
-                  <div className="text-[11px] text-slate-600 mt-0.5">{f.narrative_explanation}</div>
-                </div>
                 {f.source_ref && (
                   <div className="text-[11px] font-mono text-slate-500 shrink-0">
                     Ref: {f.source_ref}
@@ -322,6 +341,7 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
             ))}
           </div>
         </div>
+        )
       )}
 
       {/* Manifest-Level Evidence Provenance (Phase 0-5) */}

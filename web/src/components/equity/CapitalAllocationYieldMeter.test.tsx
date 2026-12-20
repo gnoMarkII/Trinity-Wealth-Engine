@@ -20,4 +20,16 @@ describe('CapitalAllocationYieldMeter', () => {
     expect(screen.getByText('Zero Dividend (Pure Reinvestment / Buybacks)')).toBeInTheDocument()
     expect(screen.getByText('FCF Yield: 3.8%')).toBeInTheDocument()
   })
+
+  it('shows ไม่มีข้อมูล for SBC Dilution when dilution data is unavailable', () => {
+    render(
+      <CapitalAllocationYieldMeter
+        dividendYieldPct={0}
+        buybackYieldPct={1.5}
+        netShareholderYieldPct={1.5}
+      />
+    )
+
+    expect(screen.getByText('ไม่มีข้อมูล')).toBeInTheDocument()
+  })
 })

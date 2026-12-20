@@ -257,7 +257,7 @@ describe('ValuationWorkbenchCard', () => {
     expect(screen.getByText(/Dual Valuation Method Comparison/i)).toBeInTheDocument()
     expect(screen.getByText(/1\. Perpetuity Growth DCF \(Gordon Model\)/i)).toBeInTheDocument()
     expect(screen.getAllByText(/\$152\.40/i).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText(/2\. Exit Multiple Method \(22x EV\/EBITDA\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Cross-check: Exit Multiple \(22x EV\/EBITDA\)/i)).toBeInTheDocument()
     expect(screen.getAllByText(/\$148\.50/i).length).toBeGreaterThanOrEqual(1)
   })
 
@@ -286,7 +286,7 @@ describe('ValuationWorkbenchCard', () => {
     expect(screen.getByText(/\(80\.2% of EV\)/i)).toBeInTheDocument()
     expect(screen.getByText(/\(=\) 3\. Enterprise Value/i)).toBeInTheDocument()
     expect(screen.getAllByText(/\$178\.00B/i).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText(/\(\+\) 4\. Net Cash/i)).toBeInTheDocument()
+    expect(screen.getByText(/\(\+\) 4\. เงินสดสุทธิ \(Net Cash\)/i)).toBeInTheDocument()
     expect(screen.getAllByText(/\+\$12\.50B/i).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/\(=\) 5\. Equity Value/i)).toBeInTheDocument()
     expect(screen.getAllByText(/\$190\.50B/i).length).toBeGreaterThanOrEqual(1)
@@ -804,11 +804,11 @@ describe('ValuationWorkbenchCard', () => {
     )
 
     // Header badge
-    expect(screen.getByText('Buy Below (15% MoS)')).toBeInTheDocument()
+    expect(screen.getByText('ราคาต่ำกว่าเกณฑ์ MoS 15%')).toBeInTheDocument()
     expect(screen.getByText('-18%')).toBeInTheDocument()
 
     // Gordon card
-    expect(screen.getByText(/🎯 Buy Below \(15% MoS\):/i)).toBeInTheDocument()
+    expect(screen.getByText(/🎯 เกณฑ์ส่วนเผื่อปลอดภัย \(15% MoS\):/i)).toBeInTheDocument()
     expect(screen.getByText(/Pullback -18%/i)).toBeInTheDocument()
     expect(screen.getAllByText('$92.23').length).toBeGreaterThanOrEqual(1)
   })
@@ -832,9 +832,34 @@ describe('ValuationWorkbenchCard', () => {
     )
 
     // Header and Gordon card badges
-    expect(screen.getByText('🟢 Buy Zone')).toBeInTheDocument()
-    expect(screen.getByText('In Buy Zone')).toBeInTheDocument()
+    expect(screen.getByText('🟢 ต่ำกว่าเกณฑ์ MoS')).toBeInTheDocument()
+    expect(screen.getByText('ต่ำกว่าเกณฑ์ MoS 15%')).toBeInTheDocument()
     expect(screen.getAllByText('$120.00').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('warns when Exit Multiple target diverges more than 50% from primary target and formats negative net debt without double minus', () => {
+    const divergentDcf = {
+      ...mockReverseDcf,
+      target_price_12m: 80.04,
+      target_price_exit_multiple_12m: 171.55,
+      exit_multiple_used: 20,
+      current_stock_price: 61.5,
+      net_cash_debt: -9310000000,
+    }
+
+    render(
+      <ValuationWorkbenchCard
+        reverseDcf={divergentDcf}
+        dcf={mockDcf}
+      />
+    )
+
+    expect(
+      screen.getByText(/ห่างจากวิธีหลัก \(Perpetuity Growth\) เกิน 50%/)
+    ).toBeInTheDocument()
+    expect(screen.getAllByText(/หนี้สุทธิ \(Net Debt\)/).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('$9.31B').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('$-9.31B')).not.toBeInTheDocument()
   })
 
   it('renders embedded DCFScenariosChart breakdown inside Right Pane when dcf scenarios exist', () => {

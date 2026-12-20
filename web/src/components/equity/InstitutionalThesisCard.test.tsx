@@ -78,6 +78,7 @@ describe('InstitutionalThesisCard', () => {
     expect(screen.getByText('8.2')).toBeInTheDocument()
     expect(screen.getByText('7.5')).toBeInTheDocument()
     expect(screen.getByText('8 / 9')).toBeInTheDocument()
+    expect(screen.getByText(/Prof: 4\/4 \| Lev: 2\/3 \| Eff: 2\/2/)).toBeInTheDocument()
     expect(screen.getByText('$95.5')).toBeInTheDocument()
     expect(screen.getByText('+19.4%')).toBeInTheDocument()
     expect(screen.getByText('$76 - $82')).toBeInTheDocument()
@@ -121,7 +122,7 @@ describe('InstitutionalThesisCard', () => {
     }
     render(<InstitutionalThesisCard scorecard={mockScorecard} piotroski={stored} />)
     expect(screen.getByText('4 / 9')).toBeInTheDocument()
-    expect(screen.getByText('Prof: 2/4 | Lev: 2/3')).toBeInTheDocument()
+    expect(screen.getByText('Prof: 2/4 | Lev: 2/3 | Eff: 0/2')).toBeInTheDocument()
   })
 
   it('renders null if scorecard is missing', () => {

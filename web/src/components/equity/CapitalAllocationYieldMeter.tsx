@@ -5,6 +5,7 @@ export interface CapitalAllocationYieldMeterProps {
   buybackYieldPct?: number | null
   netShareholderYieldPct?: number | null
   fcfYieldPct?: number | null
+  sbcDilutionPct?: number | null
   className?: string
 }
 
@@ -13,15 +14,26 @@ export const CapitalAllocationYieldMeter: React.FC<CapitalAllocationYieldMeterPr
   buybackYieldPct,
   netShareholderYieldPct,
   fcfYieldPct,
+  sbcDilutionPct,
   className = '',
 }) => {
   const divYield = dividendYieldPct ?? 0
   const bbYield = buybackYieldPct ?? 0
   const netYield = netShareholderYieldPct ?? (divYield + bbYield)
 
-  // Estimated dilution if netYield < divYield + bbYield
+  // Estimated dilution if netYield < divYield + bbYield when both components are present
   const grossYield = divYield + bbYield
-  const estimatedDilutionPct = grossYield > netYield ? grossYield - netYield : 0
+  const hasExplicitSbc = sbcDilutionPct != null
+  const hasEstimatedGap =
+    !hasExplicitSbc &&
+    netShareholderYieldPct != null &&
+    buybackYieldPct != null &&
+    grossYield > netYield
+  const estimatedDilutionPct = hasExplicitSbc
+    ? Math.abs(sbcDilutionPct!)
+    : hasEstimatedGap
+      ? grossYield - netYield
+      : null
 
   const isZeroDividend = divYield === 0 || divYield < 0.01
 
@@ -85,10 +97,18 @@ export const CapitalAllocationYieldMeter: React.FC<CapitalAllocationYieldMeterPr
           </span>
           <span
             className={`font-bold text-sm ${
-              estimatedDilutionPct > 0 ? 'text-rose-600' : 'text-slate-600'
+              estimatedDilutionPct == null
+                ? 'text-slate-500 font-medium text-xs'
+                : estimatedDilutionPct > 0
+                  ? 'text-rose-600'
+                  : 'text-slate-600'
             }`}
           >
-            {estimatedDilutionPct > 0 ? `-${estimatedDilutionPct.toFixed(2)}%` : '0.00%'}
+            {estimatedDilutionPct == null
+              ? 'ไม่มีข้อมูล'
+              : estimatedDilutionPct > 0
+                ? `-${estimatedDilutionPct.toFixed(2)}%`
+                : '0.00%'}
           </span>
           <span className="text-[11px] text-slate-500 block -mt-0.5">Stock Compensation</span>
         </div>
@@ -131,7 +151,7 @@ export const CapitalAllocationYieldMeter: React.FC<CapitalAllocationYieldMeterPr
               title={`Buyback: ${bbYield.toFixed(2)}%`}
             />
           )}
-          {estimatedDilutionPct > 0 && (
+          {estimatedDilutionPct != null && estimatedDilutionPct > 0 && (
             <div
               className="h-full bg-rose-400"
               style={{ width: `${Math.min(40, Math.max(10, estimatedDilutionPct * 15))}%` }}

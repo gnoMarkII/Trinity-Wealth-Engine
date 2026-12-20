@@ -24,18 +24,27 @@ export const PriceActionDepthLadder: React.FC<PriceActionDepthLadderProps> = ({
   className = '',
 }) => {
   const resistance = keyResistance ?? tacticalTarget ?? currentPrice * 1.15
-  const support = keySupport ?? stopLoss ?? currentPrice * 0.9
+  const hasDistinctLevels =
+    keySupport != null && stopLoss != null && Math.abs(keySupport - stopLoss) >= 0.01
+  const floor =
+    keySupport != null && stopLoss != null
+      ? Math.min(keySupport, stopLoss)
+      : (keySupport ?? stopLoss ?? currentPrice * 0.9)
 
   // Calculate distance percentages from current price
   const distResistancePct = currentPrice > 0 ? ((resistance - currentPrice) / currentPrice) * 100 : 0
-  const distSupportPct = currentPrice > 0 ? ((currentPrice - support) / currentPrice) * 100 : 0
+  const distFloorPct = currentPrice > 0 ? ((currentPrice - floor) / currentPrice) * 100 : 0
+  const distKeySupportPct =
+    currentPrice > 0 && keySupport != null ? ((currentPrice - keySupport) / currentPrice) * 100 : 0
+  const distStopLossPct =
+    currentPrice > 0 && stopLoss != null ? ((currentPrice - stopLoss) / currentPrice) * 100 : 0
 
   const isInBuyZone =
     buyZoneMin != null && buyZoneMax != null && currentPrice >= buyZoneMin && currentPrice <= buyZoneMax
 
-  // Ladder position percentage for current price between support and resistance
-  const range = Math.max(0.01, resistance - support)
-  const currentPosPct = Math.min(95, Math.max(5, ((currentPrice - support) / range) * 100))
+  // Ladder position percentage for current price between floor and resistance
+  const range = Math.max(0.01, resistance - floor)
+  const currentPosPct = Math.min(95, Math.max(5, ((currentPrice - floor) / range) * 100))
   const isBelowBuyZone = buyZoneMin != null && currentPrice < buyZoneMin
   const isAboveBuyZone = buyZoneMax != null && currentPrice > buyZoneMax
 
@@ -116,25 +125,63 @@ export const PriceActionDepthLadder: React.FC<PriceActionDepthLadderProps> = ({
           </span>
         </div>
 
-        {/* Level 4: Stop Loss / Structural Support */}
-        <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/80 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 uppercase">
-            <span>🛑 Key Support / Stop Loss</span>
-            <span className="text-rose-600">-{distSupportPct.toFixed(1)}%</span>
-          </div>
-          <div className="mt-2 font-mono font-black text-xl text-slate-900">
-            {currency}{support.toFixed(2)}
-          </div>
-          <span className="text-[11px] text-slate-500 mt-1">
-            Invalidation Floor (Gap / Pivot S1)
-          </span>
+        {/* Level 4: Key Support & Stop Loss (distinct lines when both exist and differ) */}
+        <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/80 flex flex-col justify-between gap-2">
+          {hasDistinctLevels ? (
+            <>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 uppercase">
+                  <span>🛡️ แนวรับสำคัญ</span>
+                  <span className="text-slate-600">-{distKeySupportPct.toFixed(1)}%</span>
+                </div>
+                <div className="font-mono font-bold text-base text-slate-900">
+                  {currency}{keySupport!.toFixed(2)}
+                </div>
+              </div>
+              <div className="pt-1.5 border-t border-slate-200/80 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold text-rose-700 uppercase">
+                  <span>🛑 Stop Loss</span>
+                  <span className="text-rose-600">-{distStopLossPct.toFixed(1)}%</span>
+                </div>
+                <div className="font-mono font-black text-base text-rose-900">
+                  {currency}{stopLoss!.toFixed(2)}
+                </div>
+              </div>
+            </>
+          ) : stopLoss != null ? (
+            <>
+              <div className="flex items-center justify-between text-[11px] font-bold text-rose-700 uppercase">
+                <span>🛑 Stop Loss (จุดตัดขาดทุน)</span>
+                <span className="text-rose-600">-{distStopLossPct.toFixed(1)}%</span>
+              </div>
+              <div className="mt-2 font-mono font-black text-xl text-slate-900">
+                {currency}{stopLoss.toFixed(2)}
+              </div>
+              <span className="text-[11px] text-slate-500 mt-1">
+                Invalidation Floor (จุดตัดขาดทุน)
+              </span>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 uppercase">
+                <span>🛡️ แนวรับสำคัญ (Key Support)</span>
+                <span className="text-rose-600">-{distFloorPct.toFixed(1)}%</span>
+              </div>
+              <div className="mt-2 font-mono font-black text-xl text-slate-900">
+                {currency}{floor.toFixed(2)}
+              </div>
+              <span className="text-[11px] text-slate-500 mt-1">
+                Support Floor (Gap / Pivot S1)
+              </span>
+            </>
+          )}
         </div>
       </div>
 
       {/* Channel Relative Depth Bar */}
       <div className="space-y-1.5 pt-1">
         <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-          <span>FLOOR ({currency}{support.toFixed(2)})</span>
+          <span>FLOOR ({currency}{floor.toFixed(2)})</span>
           <span className="text-sky-700 font-mono">CURRENT: {currency}{currentPrice.toFixed(2)}</span>
           <span>CEILING ({currency}{resistance.toFixed(2)})</span>
         </div>
@@ -145,7 +192,7 @@ export const PriceActionDepthLadder: React.FC<PriceActionDepthLadderProps> = ({
             <div
               className="absolute top-0 bottom-0 bg-emerald-500/30 border-x border-emerald-500/50"
               style={{
-                left: `${Math.max(0, ((buyZoneMin - support) / range) * 100)}%`,
+                left: `${Math.max(0, ((buyZoneMin - floor) / range) * 100)}%`,
                 width: `${Math.min(100, Math.max(5, ((buyZoneMax - buyZoneMin) / range) * 100))}%`,
               }}
               title="Optimal Buy Zone Range"

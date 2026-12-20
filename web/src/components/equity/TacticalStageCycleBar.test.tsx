@@ -18,4 +18,9 @@ describe('TacticalStageCycleBar', () => {
     const stage2Step = screen.getByTestId('stage-step-2')
     expect(stage2Step).toHaveClass('bg-emerald-600')
   })
+
+  it('uses holder-specific Stage 4 action copy when isHeld is true', () => {
+    render(<TacticalStageCycleBar currentStage="STAGE_4_MARKDOWN" isHeld={true} />)
+    expect(screen.getByText(/ผู้ถือหุ้นอยู่: ห้ามถัวเฉลี่ยขาลง/)).toBeInTheDocument()
+  })
 })

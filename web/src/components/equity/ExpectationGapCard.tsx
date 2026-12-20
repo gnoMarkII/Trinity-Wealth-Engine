@@ -126,7 +126,9 @@ export const ExpectationGapCard: React.FC<ExpectationGapCardProps> = ({
                       : 'bg-rose-50 text-rose-700 border-rose-300'
                   }`}
                 >
-                  {growthGap >= 0 ? `+${growthGap.toFixed(2)}% Beat` : `${growthGap.toFixed(2)}% Miss`}
+                  {growthGap >= 0
+                    ? `สูงกว่าที่ราคาสะท้อน +${growthGap.toFixed(1)} จุด`
+                    : `ต่ำกว่าที่ราคาสะท้อน ${growthGap.toFixed(1)} จุด`}
                 </span>
               )}
             </div>
@@ -200,7 +202,9 @@ export const ExpectationGapCard: React.FC<ExpectationGapCardProps> = ({
                       : 'bg-rose-50 text-rose-700 border-rose-300'
                   }`}
                 >
-                  {marginGap >= 0 ? `+${marginGap.toFixed(2)}% Beat` : `${marginGap.toFixed(2)}% Miss`}
+                  {marginGap >= 0
+                    ? `สูงกว่าที่ราคาสะท้อน +${marginGap.toFixed(1)} จุด`
+                    : `ต่ำกว่าที่ราคาสะท้อน ${marginGap.toFixed(1)} จุด`}
                 </span>
               )}
             </div>

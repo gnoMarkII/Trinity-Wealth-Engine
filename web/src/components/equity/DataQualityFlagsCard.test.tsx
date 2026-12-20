@@ -32,4 +32,22 @@ describe('DataQualityFlagsCard', () => {
     const { container } = render(<DataQualityFlagsCard flags={[]} />)
     expect(container.firstChild).toBeNull()
   })
+
+  it('prefers backend flagLabels over local KNOWN_FLAGS fallback', () => {
+    render(
+      <DataQualityFlagsCard
+        flags={['dcf_unified_with_reverse:dcf']}
+        flagLabels={{
+          'dcf_unified_with_reverse:dcf': {
+            label: 'ปรับใช้ฐาน DCF เดียวกับ Reverse DCF',
+            subtext: 'ใช้ชุดสมมติฐานกระแสเงินสดเดียวกันเพื่อให้ตัวเลขสอดคล้องกัน',
+            category: 'low_impact_fallback',
+          },
+        }}
+      />
+    )
+
+    expect(screen.getByText('ปรับใช้ฐาน DCF เดียวกับ Reverse DCF')).toBeInTheDocument()
+    expect(screen.getByText('ใช้ชุดสมมติฐานกระแสเงินสดเดียวกันเพื่อให้ตัวเลขสอดคล้องกัน')).toBeInTheDocument()
+  })
 })

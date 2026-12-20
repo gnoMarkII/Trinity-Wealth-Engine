@@ -58,6 +58,7 @@ export interface Props {
   reverseDcf?: any
   tactical?: any
   currencySymbol?: string
+  dataQualityFlags?: string[]
 }
 
 import { getStanceBadgeStyle } from './executiveThesisHelpers'
@@ -77,6 +78,7 @@ export default function ExecutiveThesisHero({
   reverseDcf,
   tactical,
   currencySymbol = '$',
+  dataQualityFlags,
 }: Props) {
   const [isNarrativeExpanded, setIsNarrativeExpanded] = useState(false)
   const stanceInfo = getStanceBadgeStyle(scorecard?.action_stance)
@@ -250,7 +252,18 @@ export default function ExecutiveThesisHero({
           <div className="flex items-center gap-2">
             <ScaleIcon className="h-4 w-4 text-section-accent shrink-0" />
             <span>
-              <strong>Scorecard Reweighted:</strong> {scorecard.reweighting_metadata.reason || 'Valuation non-actionable'} — Weighting dynamically adjusted to Fundamental <strong>55%</strong> / Expectations <strong>45%</strong>.
+              <strong>Scorecard Reweighted:</strong> {scorecard.reweighting_metadata.reason || 'Valuation non-actionable'} — Weighting dynamically adjusted to Fundamental{' '}
+              <strong>
+                {scorecard.reweighting_metadata.weights_used?.fundamental != null
+                  ? `${scorecard.reweighting_metadata.weights_used.fundamental <= 1 ? Math.round(scorecard.reweighting_metadata.weights_used.fundamental * 100) : Math.round(scorecard.reweighting_metadata.weights_used.fundamental)}%`
+                  : '55%'}
+              </strong>{' '}
+              / Expectations{' '}
+              <strong>
+                {scorecard.reweighting_metadata.weights_used?.expectations != null
+                  ? `${scorecard.reweighting_metadata.weights_used.expectations <= 1 ? Math.round(scorecard.reweighting_metadata.weights_used.expectations * 100) : Math.round(scorecard.reweighting_metadata.weights_used.expectations)}%`
+                  : '45%'}
+              </strong>.
             </span>
           </div>
           <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-[11px] font-bold uppercase">
@@ -288,11 +301,18 @@ export default function ExecutiveThesisHero({
                   <div className="font-bold flex items-center gap-2">
                     <span>Portfolio Holding</span>
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 font-semibold border border-sky-200">
-                      {portfolioContext.position_action_hint?.replace(/_/g, ' ') || 'HELD'}
+                      {(() => {
+                        const hint = (portfolioContext.position_action_hint || '').toUpperCase()
+                        if (hint === 'WAIT_DO_NOT_ENTER' || hint === 'HOLD_WAIT') return 'ถือต่อ — ยังไม่เพิ่ม'
+                        if (hint === 'ACCUMULATE' || hint === 'BUY' || hint === 'ADD_ON_DIP') return 'ทยอยสะสมเพิ่มได้'
+                        if (hint === 'REDUCE' || hint === 'TRIM' || hint === 'TAKE_PROFIT') return 'พิจารณาทยอยลดสัดส่วน'
+                        if (hint === 'EXIT' || hint === 'SELL' || hint === 'CUT_LOSS') return 'พิจารณาลด/ปิดสถานะ'
+                        return portfolioContext.position_action_hint?.replace(/_/g, ' ') || 'HELD'
+                      })()}
                     </span>
                   </div>
                   <div className="font-mono tabular-nums text-[11px] text-sky-800/80 mt-0.5">
-                    {portfolioContext.units} units @ {portfolioContext.avg_cost != null ? `${currencySymbol}${portfolioContext.avg_cost.toFixed(2)}` : 'N/A'} • Weight: {portfolioContext.current_weight_pct != null ? `${portfolioContext.current_weight_pct.toFixed(1)}%` : 'N/A'}
+                    {portfolioContext.units != null ? Number(portfolioContext.units.toFixed(4)).toLocaleString('en-US', { maximumFractionDigits: 4 }) : 'N/A'} units @ {portfolioContext.avg_cost != null ? `${currencySymbol}${portfolioContext.avg_cost.toFixed(2)}` : 'N/A'} • Weight: {portfolioContext.current_weight_pct != null ? `${portfolioContext.current_weight_pct.toFixed(1)}%` : 'N/A'}
                   </div>
                 </div>
               </div>
@@ -354,6 +374,9 @@ export default function ExecutiveThesisHero({
         reweightingMetadata={scorecard?.reweighting_metadata}
         hasAnalystRevisionOnly={scorecard?.management_guidance_score == null && scorecard?.analyst_expectations_score != null}
         executionBreakdown={scorecard?.execution_score_breakdown}
+        managementCredibilityScore={scorecard?.management_credibility_score}
+        dataQualityFlags={dataQualityFlags}
+        onViewEarningsCall={onViewEarningsCall}
       />
 
       {/* AI Synthesis & Narrative Analysis Block */}

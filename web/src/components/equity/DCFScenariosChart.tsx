@@ -4,9 +4,24 @@ import type { DCFResultDTO, DCFScenarioDTO } from '../../api/types'
 interface DCFScenariosChartProps {
   dcf: DCFResultDTO
   currencySymbol?: string
+  dataQualityFlags?: string[]
 }
 
-export const DCFScenariosChart: React.FC<DCFScenariosChartProps> = ({ dcf, currencySymbol = '$' }) => {
+export const DCFScenariosChart: React.FC<DCFScenariosChartProps> = ({
+  dcf,
+  currencySymbol = '$',
+  dataQualityFlags,
+}) => {
+  const erpIsPolicyConstant = dataQualityFlags?.includes('erp_policy_constant:dcf') ?? false
+  const erpIsStale = dataQualityFlags?.includes('erp_observable_stale:dcf') ?? false
+  const erpRef = (dcf.observable_refs || []).find((r) => /damodaran|erp/i.test(r))
+  const erpDateMatch = erpRef?.match(/\d{4}-\d{2}-\d{2}|\d{4}-\d{2}/)
+  const erpSourceLabel = erpIsPolicyConstant
+    ? 'ค่าคงที่นโยบาย'
+    : erpRef
+      ? `Damodaran${erpDateMatch ? ` (${erpDateMatch[0]})` : ''}`
+      : null
+
   const scenarios = dcf.scenarios
     ? [
         { key: 'bear', label: 'Bear Case', barColor: 'bg-rose-500', data: dcf.scenarios.bear },
@@ -27,11 +42,26 @@ export const DCFScenariosChart: React.FC<DCFScenariosChartProps> = ({ dcf, curre
 
   return (
     <div className="space-y-4 my-3">
-      <div className="flex items-center justify-between text-xs text-slate-500">
-        <span>Scenarios Fair Value Today</span>
-        <span>
-          WACC: <strong className="text-slate-900 font-semibold">{dcf.wacc_pct ?? 'N/A'}%</strong> (Ke: {dcf.cost_of_equity_pct ?? 'N/A'}%, Kd: {dcf.cost_of_debt_pct ?? 'N/A'}%)
-        </span>
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-slate-500">
+          <span>Scenarios Fair Value Today</span>
+          <span>
+            WACC: <strong className="text-slate-900 font-semibold">{dcf.wacc_pct ?? 'N/A'}%</strong> (Ke: {dcf.cost_of_equity_pct ?? 'N/A'}%, Kd: {dcf.cost_of_debt_pct ?? 'N/A'}%)
+          </span>
+        </div>
+        {(dcf.erp_pct != null || erpSourceLabel) && (
+          <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-slate-500">
+            <span>
+              ERP: <strong className="text-slate-700 font-mono">{dcf.erp_pct != null ? `${dcf.erp_pct}%` : 'N/A'}</strong>
+              {erpSourceLabel ? ` · ${erpSourceLabel}` : ''}
+            </span>
+            {(erpIsPolicyConstant || erpIsStale) && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                ⚠️ macro snapshot ยังไม่อัปเดต
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="space-y-3.5">

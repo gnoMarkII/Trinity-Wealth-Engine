@@ -12,6 +12,8 @@ import type {
 } from '../../api/types'
 import ScoreRing from './ScoreRing'
 import { sentimentClass } from '../../lib/sentiment'
+import { formatThaiShortDate } from '../../lib/dateFormat'
+import { getStanceBadgeStyle } from './executiveThesisHelpers'
 import { DataQualityFlagsCard } from './DataQualityFlagsCard'
 import ExecutiveThesisHero from './ExecutiveThesisHero'
 import { InstitutionalThesisCard } from './InstitutionalThesisCard'
@@ -236,11 +238,16 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                 <p className="text-slate-600 font-medium text-sm sm:text-base">{summaryPreview.company_name}</p>
               )}
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className={`px-2.5 py-0.5 rounded-full border text-xs font-semibold uppercase tracking-wider ${sentimentClass(summaryPreview.market_sentiment)}`}>
-                  {summaryPreview.market_sentiment}
+                {summaryPreview.action_stance && (
+                  <span className={`px-2.5 py-0.5 rounded-full border text-xs font-bold uppercase tracking-wider ${getStanceBadgeStyle(summaryPreview.action_stance).bg}`}>
+                    {getStanceBadgeStyle(summaryPreview.action_stance).label}
+                  </span>
+                )}
+                <span className={`px-2.5 py-0.5 rounded-full border text-xs font-medium ${sentimentClass(summaryPreview.market_sentiment)}`}>
+                  มุมมองข่าว: {summaryPreview.market_sentiment}
                 </span>
                 <span className="text-xs text-slate-500">
-                  ประเมินเมื่อ {new Date(summaryPreview.evaluated_at).toLocaleString('th-TH')}
+                  ประเมินเมื่อ {formatThaiShortDate(summaryPreview.evaluated_at)}
                 </span>
               </div>
             </div>
@@ -349,11 +356,16 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
           )}
           {data.company_name && <p className="text-slate-600 font-medium text-sm sm:text-base">{data.company_name}</p>}
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className={`px-2.5 py-0.5 rounded-full border text-xs font-semibold uppercase tracking-wider ${sentimentClass(data.market_sentiment)}`}>
-              {data.market_sentiment}
+            {scorecard?.action_stance && (
+              <span className={`px-2.5 py-0.5 rounded-full border text-xs font-bold uppercase tracking-wider ${getStanceBadgeStyle(scorecard.action_stance).bg}`}>
+                {getStanceBadgeStyle(scorecard.action_stance).label}
+              </span>
+            )}
+            <span className={`px-2.5 py-0.5 rounded-full border text-xs font-medium ${sentimentClass(data.market_sentiment)}`}>
+              มุมมองข่าว: {data.market_sentiment}
             </span>
             <span className="text-xs text-slate-500">
-              ประเมินเมื่อ {new Date(data.evaluated_at).toLocaleString('th-TH')}
+              ประเมินเมื่อ {formatThaiShortDate(data.evaluated_at)}
             </span>
           </div>
         </div>
@@ -388,6 +400,49 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
         companyName={data.company_name}
         market={data.market}
       />
+
+      {/* Compact Top Decision Strip */}
+      {scorecard && (
+        <div
+          data-testid="equity-decision-strip"
+          className="rounded-2xl border border-edge/80 bg-panel/90 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className={`px-2.5 py-0.5 rounded-full border font-bold uppercase tracking-wider shrink-0 ${getStanceBadgeStyle(scorecard.action_stance).bg}`}>
+              {getStanceBadgeStyle(scorecard.action_stance).label}
+            </span>
+            {scorecard.action_stance_reason && (
+              <span className="text-slate-600 truncate max-w-md" title={scorecard.action_stance_reason}>
+                {scorecard.action_stance_reason}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums text-[11px] text-slate-700 shrink-0">
+            {tactical?.buy_zone_min != null && tactical?.buy_zone_max != null && (
+              <span>
+                Buy Zone: <strong className="text-emerald-700">{currencySymbol}{tactical.buy_zone_min.toFixed(2)}–{currencySymbol}{tactical.buy_zone_max.toFixed(2)}</strong>
+              </span>
+            )}
+            {tactical?.invalidation_stop_loss != null && (
+              <span>
+                Stop: <strong className="text-rose-700">{currencySymbol}{tactical.invalidation_stop_loss.toFixed(2)}</strong>
+              </span>
+            )}
+            {reverseDcf?.target_price_12m != null && (
+              <span>
+                เป้า 12M (DCF): <strong className="text-sky-800">{currencySymbol}{reverseDcf.target_price_12m.toFixed(2)}</strong>
+              </span>
+            )}
+            <span className="border-l border-edge/60 pl-3 text-slate-600">
+              Biz <strong>{scorecard.business_conviction_score != null ? scorecard.business_conviction_score.toFixed(1) : 'N/A'}</strong>
+              {' · '}
+              Inv <strong>{scorecard.core_conviction_score != null ? scorecard.core_conviction_score.toFixed(1) : 'N/A'}</strong>
+              {' · '}
+              Exec <strong>{scorecard.execution_readiness_score != null ? scorecard.execution_readiness_score.toFixed(1) : 'N/A'}</strong>
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Sub-nav Tab Switcher */}
       <div className="flex overflow-x-auto border-b border-edge gap-6 text-sm font-medium">
@@ -536,6 +591,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               reverseDcf={reverseDcf}
               tactical={tactical}
               currencySymbol={currencySymbol}
+              dataQualityFlags={data.data_quality_flags}
             />
 
             {/* Evidence Provenance Drawer (If Opened) */}
@@ -553,6 +609,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               tactical={tactical as React.ComponentProps<typeof InstitutionalThesisCard>['tactical']}
               insider={insider}
               falsifiers={falsifiers}
+              compactFalsifiersHref="#tier-5-falsifiers"
               evidenceSnapshot={evidenceSnapshot}
               currencySymbol={currencySymbol}
             />
@@ -640,6 +697,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                 solvency_score: quant.solvency_score,
               }}
               currency={currencySymbol}
+              dataQualityFlags={data.data_quality_flags}
             />
           </div>
 
@@ -660,13 +718,14 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               smartMoney={quant.smart_money_flags}
               sentiment={data.sentiment_context}
               currency={currencySymbol}
+              isHeld={Boolean(data.portfolio_context?.is_held)}
             />
           </div>
 
           {/* =========================================================
               TIER 5: Thesis Falsifiers & Exit Safeguards
              ========================================================= */}
-          <div className="space-y-6">
+          <div id="tier-5-falsifiers" className="space-y-6 scroll-mt-4">
             <SectionWaypointHeader
               tierNumber={5}
               icon="🛡️"
@@ -700,7 +759,9 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                         Institutional Derivatives & Sell-Side Consensus
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Cboe Options Open Interest Ladder, Volatility Smile & Nasdaq Analyst Consensus
+                        {optionsUnavailable && strikeLadderData.length === 0
+                          ? 'Nasdaq Analyst Consensus (ข้อมูล Cboe Options ไม่พร้อมใช้งานขณะนี้)'
+                          : 'Cboe Options Open Interest Ladder, Volatility Smile & Nasdaq Analyst Consensus'}
                       </p>
                     </div>
                   </div>
@@ -763,7 +824,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
 
             {/* Risk Governance & Data Safeguards */}
             {data.data_quality_flags && data.data_quality_flags.length > 0 && (
-              <DataQualityFlagsCard flags={data.data_quality_flags} />
+              <DataQualityFlagsCard flags={data.data_quality_flags} flagLabels={data.data_quality_flag_labels} />
             )}
           </div>
         </div>

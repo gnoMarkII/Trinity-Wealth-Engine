@@ -5,6 +5,8 @@ import type { EquitySummaryDTO, EquityDetailDTO } from '../api/types'
 import type { StockOption } from '../components/equity/RunEquityAnalysisModal'
 import { EquityDetail } from '../components/equity/EquityDetail'
 import { sentimentClass } from '../lib/sentiment'
+import { formatThaiShortDate } from '../lib/dateFormat'
+import { getStanceBadgeStyle } from '../components/equity/executiveThesisHelpers'
 import TextInput from '../components/ui/TextInput'
 import ScoreRing from '../components/equity/ScoreRing'
 import RunEquityAnalysisModal from '../components/equity/RunEquityAnalysisModal'
@@ -418,7 +420,7 @@ export default function Equity() {
                   </span>
                 </div>
                 <span className="text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
-                  {new Date(report.evaluated_at).toLocaleDateString('th-TH', { month: 'short', day: 'numeric' })}
+                  {formatThaiShortDate(report.evaluated_at)}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-xs">
@@ -427,9 +429,15 @@ export default function Equity() {
                     {item.label}
                   </span>
                 )}
-                <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ml-auto ${sentimentClass(report.market_sentiment)}`}>
-                  {report.market_sentiment}
-                </span>
+                {report.action_stance ? (
+                  <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ml-auto ${getStanceBadgeStyle(report.action_stance).bg}`}>
+                    {report.action_stance.replace(/_/g, ' ')}
+                  </span>
+                ) : (
+                  <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ml-auto ${sentimentClass(report.market_sentiment)}`}>
+                    {report.market_sentiment}
+                  </span>
+                )}
               </div>
             </div>
             <div className="shrink-0 flex items-center justify-center">
@@ -525,7 +533,7 @@ export default function Equity() {
               ? 'bg-sky-50 border-sky-300 ring-2 ring-sky-300 shadow-sm'
               : 'bg-panel border-edge hover:border-sky-200 hover:bg-surface-strong'
           }`}
-          title={`${item.symbol} (${item.market})${item.label ? ` - ${item.label}` : ''}${hasReport ? ` • Score: ${report.composite_score} • ${report.market_sentiment}` : ' • ยังไม่วิเคราะห์'}`}
+          title={`${item.symbol} (${item.market})${item.label ? ` - ${item.label}` : ''}${hasReport ? ` • Score: ${report.composite_score} • ${report.action_stance ? report.action_stance.replace(/_/g, ' ') : report.market_sentiment}` : ' • ยังไม่วิเคราะห์'}`}
         >
           {/* Market indicator dot */}
           <span

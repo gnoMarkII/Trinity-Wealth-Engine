@@ -23,4 +23,19 @@ describe('SmartMoneyFlowGauge', () => {
     expect(screen.getByText('2.10%')).toBeInTheDocument()
     expect(screen.getByText('🟢 Smart Money Accumulation')).toBeInTheDocument()
   })
+
+  it('shows insider open-market selling count and value when present', () => {
+    render(
+      <SmartMoneyFlowGauge
+        smartMoney={mockSmartMoney}
+        insider={{
+          open_market_p_count_90d: 0,
+          open_market_p_value_usd: 0,
+          open_market_s_count_90d: 4,
+          open_market_s_value_usd: 2500000,
+        }}
+      />
+    )
+    expect(screen.getByText(/ขาย \(Code S 90D\): 4 รายการ \(\$2\.50M\)/)).toBeInTheDocument()
+  })
 })

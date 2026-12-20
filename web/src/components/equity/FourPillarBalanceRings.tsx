@@ -1,5 +1,6 @@
 import React from 'react'
 import { ContextTooltip } from '../macro/explainer/ContextTooltip'
+import { formatSetupReasonLabel } from '../../lib/stageLabels'
 
 export interface PillarItem {
   id: string
@@ -80,6 +81,9 @@ export interface FourPillarBalanceRingsProps {
     insider?: number
     setup_reason?: string | null
   } | null
+  managementCredibilityScore?: number | null
+  dataQualityFlags?: string[]
+  onViewEarningsCall?: () => void
   className?: string
 }
 
@@ -141,9 +145,23 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
   reweightingMetadata,
   hasAnalystRevisionOnly,
   executionBreakdown,
+  managementCredibilityScore,
+  dataQualityFlags,
+  onViewEarningsCall,
   className = '',
 }) => {
   const isValuationExcluded = isReweighted || (reweightingMetadata?.excluded_pillars?.includes('valuation') ?? false)
+  const weightsUsed = reweightingMetadata?.weights_used
+  const fmtWeight = (key: string, fallbackPct: number): string => {
+    const raw = weightsUsed?.[key]
+    if (raw == null) return `${fallbackPct}%`
+    const pct = raw <= 1 ? Math.round(raw * 100) : Math.round(raw)
+    return `${pct}%`
+  }
+
+  const hasCredPenalty = dataQualityFlags?.includes('management_credibility_penalty:scorecard') ?? false
+  const hasCredLowConf = dataQualityFlags?.includes('management_credibility_low_confidence:scorecard') ?? false
+  const showCredibility = managementCredibilityScore != null || hasCredPenalty || hasCredLowConf
 
   // Execution score scaled to 100 for consistent visualization (readiness is 0-10 in DTO)
   const executionScore100 = executionReadiness != null ? Math.round(executionReadiness * 10) : null
@@ -155,7 +173,7 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
       score: fundamentalScore ?? null,
       displayScore: fundamentalScore != null ? fundamentalScore.toFixed(1) : 'N/A',
       maxScore: 100,
-      weightText: isReweighted ? '55% Wt (Reweighted)' : '40% Wt',
+      weightText: isReweighted ? `${fmtWeight('fundamental', 55)} Wt (Reweighted)` : 'Inv 40% · Biz 55%',
       weightBadgeType: isReweighted ? 'reweighted' : 'normal',
       drivers: 'งบการเงิน, FCF Quality, Piotroski F-Score',
       isExcluded: false,
@@ -166,11 +184,11 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
       score: guidanceScore ?? null,
       displayScore: guidanceScore != null ? guidanceScore.toFixed(1) : 'N/A',
       maxScore: 100,
-      weightText: isReweighted ? '45% Wt (Reweighted)' : '30% Wt',
+      weightText: isReweighted ? `${fmtWeight('expectations', 45)} Wt (Reweighted)` : 'Inv 30% · Biz 45%',
       weightBadgeType: isReweighted ? 'reweighted' : 'normal',
       drivers: hasAnalystRevisionOnly
-        ? 'EPS Consensus Revisions'
-        : 'Guidance Delivery & Institutional Revisions',
+        ? 'Analyst Revisions & Management Credibility'
+        : 'Analyst Revisions, Guidance & Credibility',
       isExcluded: false,
     },
     {
@@ -181,7 +199,7 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
         ? 'Info'
         : (valuationScore != null ? valuationScore.toFixed(1) : 'N/A'),
       maxScore: 100,
-      weightText: isValuationExcluded ? '0% (Excluded)' : '30% Wt',
+      weightText: isValuationExcluded ? '0% (Excluded)' : 'Inv 30% · Biz 0%',
       weightBadgeType: isValuationExcluded ? 'excluded' : 'normal',
       drivers: isValuationExcluded
         ? 'Macro Anomaly (ERP ≤ 0 / Ke < Rf)'
@@ -197,7 +215,7 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
       weightText: 'Timing & Risk Gate',
       weightBadgeType: 'timing',
       drivers: executionBreakdown?.stage
-        ? `Stage score ${executionBreakdown.stage}/100 (${executionBreakdown.setup_reason || 'Timing Filter'})`
+        ? `Stage score ${executionBreakdown.stage}/100 (${formatSetupReasonLabel(executionBreakdown.setup_reason)})`
         : 'Stage Setup, S/R Levels, SEC Flow',
       isExcluded: false,
     },
@@ -344,6 +362,40 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Pillar 2 Management Credibility strip */}
+            {pillar.id === 'pillar-2-guidance' && showCredibility && (
+              <div className="mt-2 rounded-lg border border-edge/50 bg-slate-50/70 px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-slate-600 font-medium">
+                    ความน่าเชื่อถือผู้บริหาร:{' '}
+                    <strong className="font-mono text-slate-900">
+                      {managementCredibilityScore != null ? `${managementCredibilityScore.toFixed(0)}/100` : 'N/A'}
+                    </strong>
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-semibold border ${
+                      hasCredPenalty
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : hasCredLowConf
+                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}
+                  >
+                    {hasCredPenalty ? 'หักคะแนน' : hasCredLowConf ? 'หลักฐานน้อย' : 'ไม่หักคะแนน'}
+                  </span>
+                </div>
+                {onViewEarningsCall && (
+                  <button
+                    type="button"
+                    onClick={onViewEarningsCall}
+                    className="text-sky-700 hover:text-sky-900 font-semibold hover:underline"
+                  >
+                    ดู Earnings Call →
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Bottom: Subtle Status Indicator Bar */}
             <div className="mt-2.5 pt-2 border-t border-edge/40 flex items-center justify-between text-[11px] text-slate-500">

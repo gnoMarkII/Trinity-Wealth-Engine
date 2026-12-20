@@ -7,16 +7,37 @@ export interface StockWayfinderBannerProps {
   market?: string
 }
 
+const WAYFINDER_COLLAPSED_KEY = 'equity_wayfinder_collapsed:v1'
+
 export const StockWayfinderBanner: React.FC<StockWayfinderBannerProps> = ({
   ticker,
   companyName,
   market = 'US',
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState(false)
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(WAYFINDER_COLLAPSED_KEY)
+      return stored === null ? true : stored === 'true'
+    } catch {
+      return true
+    }
+  })
+
+  const toggleCollapsed = () => {
+    setIsCollapsed((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(WAYFINDER_COLLAPSED_KEY, String(next))
+      } catch {
+        // Ignore storage errors
+      }
+      return next
+    })
+  }
 
   return (
-    <div className="rounded-2xl border border-sky-200/80 bg-gradient-to-r from-sky-50/90 via-white to-blue-50/60 p-4 shadow-sm">
-      <div className="flex items-center justify-between border-b border-sky-100 pb-2.5">
+    <div className={`rounded-2xl border border-sky-200/80 bg-gradient-to-r from-sky-50/90 via-white to-blue-50/60 shadow-sm ${isCollapsed ? 'px-4 py-2.5' : 'p-4'}`}>
+      <div className={`flex items-center justify-between ${isCollapsed ? '' : 'border-b border-sky-100 pb-2.5'}`}>
         <div className="flex items-center gap-2 min-w-0">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-section-accent text-white shadow-sm">
             <BoltStrategyIcon className="h-3.5 w-3.5" />
@@ -34,10 +55,11 @@ export const StockWayfinderBanner: React.FC<StockWayfinderBannerProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => setIsCollapsed((prev) => !prev)}
+          onClick={toggleCollapsed}
+          aria-expanded={!isCollapsed}
           className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 hover:text-sky-900 transition-colors shrink-0"
         >
-          <span>{isCollapsed ? 'แสดงคำแนะนำ' : 'ซ่อนคำแนะนำ'}</span>
+          <span>{isCollapsed ? 'วิธีอ่านหน้านี้' : 'ซ่อนคำแนะนำ'}</span>
           {isCollapsed ? <ChevronDownIcon className="h-3 w-3" /> : <ChevronUpIcon className="h-3 w-3" />}
         </button>
       </div>

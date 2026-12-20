@@ -380,7 +380,26 @@ const METRIC_LABELS_TH: Record<string, string> = {
   price_percentile: 'Price Percentile',
 }
 
-export function parseDataQualityFlag(rawFlag: string): FormattedFlag {
+export interface BackendFlagLabel {
+  label: string
+  subtext?: string | null
+  category: FlagCategory
+}
+
+export function parseDataQualityFlag(
+  rawFlag: string,
+  backendLabels?: Record<string, BackendFlagLabel> | null
+): FormattedFlag {
+  const fromBackend = backendLabels?.[rawFlag]
+  if (fromBackend && fromBackend.label) {
+    return {
+      rawCode: rawFlag,
+      label: fromBackend.label,
+      subtext: fromBackend.subtext ?? undefined,
+      category: fromBackend.category,
+    }
+  }
+
   const known = KNOWN_FLAGS[rawFlag]
   if (known) {
     return {

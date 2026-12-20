@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
-import { parseDataQualityFlag, type FlagCategory, type FormattedFlag } from '../../lib/dataQualityFlags'
+import { parseDataQualityFlag, type BackendFlagLabel, type FlagCategory, type FormattedFlag } from '../../lib/dataQualityFlags'
 
 interface DataQualityFlagsCardProps {
   flags: string[]
+  flagLabels?: Record<string, BackendFlagLabel> | null
 }
 
 const CATEGORY_DOT: Record<FlagCategory, string> = {
@@ -42,12 +43,12 @@ const CATEGORY_ACCENT: Record<
   },
 }
 
-export const DataQualityFlagsCard: React.FC<DataQualityFlagsCardProps> = ({ flags }) => {
+export const DataQualityFlagsCard: React.FC<DataQualityFlagsCardProps> = ({ flags, flagLabels }) => {
   const [isExpanded, setIsExpanded] = useState(true)
 
   if (!flags || flags.length === 0) return null
 
-  const parsedFlags = flags.map(parseDataQualityFlag)
+  const parsedFlags = flags.map((flag) => parseDataQualityFlag(flag, flagLabels))
 
   // Group by category while preserving priority order
   const categoryOrder: FlagCategory[] = ['critical_fallback', 'model_methodology', 'market_warning', 'low_impact_fallback']

@@ -25,9 +25,9 @@ describe('PriceSpectrumGauge', () => {
     expect(screen.getByText('$67.05')).toBeInTheDocument()
 
     // 12M Target Price & Upside
-    expect(screen.getByText('12M Target Price (Reverse DCF)')).toBeInTheDocument()
+    expect(screen.getByText('เป้ามูลค่า 12M (DCF)')).toBeInTheDocument()
     expect(screen.getByText('$77.36')).toBeInTheDocument()
-    expect(screen.getByText('+15.4% Upside')).toBeInTheDocument()
+    expect(screen.getByText('+15.4% (DCF 12M)')).toBeInTheDocument()
 
     // Action Stance
     expect(screen.getByText('HOLD WAIT')).toBeInTheDocument()

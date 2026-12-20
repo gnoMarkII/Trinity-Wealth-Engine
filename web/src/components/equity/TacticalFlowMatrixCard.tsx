@@ -3,6 +3,7 @@ import TacticalStageCycleBar from './TacticalStageCycleBar'
 import PriceActionDepthLadder from './PriceActionDepthLadder'
 import SmartMoneyFlowGauge from './SmartMoneyFlowGauge'
 import { ContextTooltip } from './explainer'
+import { formatPriceStageLabel } from '../../lib/stageLabels'
 
 export interface TacticalSetupProps extends Partial<TacticalSetupDTO> {
   current_price?: number | null
@@ -26,6 +27,7 @@ interface Props {
   smartMoney?: SmartMoneyFlagsDTO | null
   sentiment?: EquitySentimentContextDTO | null
   currency?: string
+  isHeld?: boolean
 }
 
 export default function TacticalFlowMatrixCard({
@@ -34,6 +36,7 @@ export default function TacticalFlowMatrixCard({
   smartMoney,
   sentiment,
   currency = '$',
+  isHeld = false,
 }: Props) {
   // If neither tactical nor flow data exists
   if (!tactical && !insider && !smartMoney && !sentiment) return null
@@ -72,7 +75,7 @@ export default function TacticalFlowMatrixCard({
                 : 'bg-sky-50 text-sky-700 border-sky-200 shadow-sm'
             }`}
           >
-            {stage.replace(/_/g, ' ')}
+            {formatPriceStageLabel(stage)}
           </span>
         </div>
       </div>
@@ -81,7 +84,7 @@ export default function TacticalFlowMatrixCard({
       {tactical && (
         <div className="space-y-4">
           {/* Infographic: 4-Stage Market Cycle Bar */}
-          <TacticalStageCycleBar currentStage={tactical.price_stage} />
+          <TacticalStageCycleBar currentStage={tactical.price_stage} isHeld={isHeld} />
 
           {/* Beginner Trading Discipline Tip */}
           <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs text-amber-900">
@@ -153,7 +156,7 @@ export default function TacticalFlowMatrixCard({
             <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 p-3">
               <div className="flex items-center gap-1">
                 <span className="text-sky-800 font-semibold block text-[11px] uppercase">
-                  Tactical Target
+                  เป้าเทรด 1-3M (Tactical Target)
                 </span>
                 <ContextTooltip
                   title="ราคาเป้าหมายเชิงกลยุทธ์ (Tactical Target Price)"

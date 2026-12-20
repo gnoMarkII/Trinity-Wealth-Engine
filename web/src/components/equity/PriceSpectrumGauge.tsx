@@ -95,8 +95,8 @@ export const PriceSpectrumGauge: React.FC<PriceSpectrumGaugeProps> = ({
           {targetPrice12m != null && (
             <div className="pr-2 border-l border-edge/60 pl-6 sm:pl-8">
               <span className="text-[11px] font-bold uppercase tracking-widest text-slate-500 block mb-0.5">
-                <span>12M Target Price (Reverse DCF)</span>
-                <span className="font-normal text-slate-500 ml-1.5 lowercase tracking-normal">(เป้าหมาย 12 เดือน)</span>
+                <span>เป้ามูลค่า 12M (DCF)</span>
+                <span className="font-normal text-slate-500 ml-1.5 lowercase tracking-normal">(12M Target Price — Reverse DCF)</span>
               </span>
               <div className="flex items-baseline gap-2">
                 <span className="font-mono text-3xl sm:text-4xl font-extrabold tracking-tight text-emerald-600">
@@ -110,7 +110,7 @@ export const PriceSpectrumGauge: React.FC<PriceSpectrumGaugeProps> = ({
                         : 'bg-rose-50 text-rose-700 border-rose-300'
                     }`}
                   >
-                    {upside12mPct >= 0 ? '+' : ''}{upside12mPct.toFixed(1)}% Upside
+                    {upside12mPct >= 0 ? '+' : ''}{upside12mPct.toFixed(1)}% (DCF 12M)
                   </span>
                 )}
               </div>
