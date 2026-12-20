@@ -696,6 +696,156 @@ describe('EarningsCallTab', () => {
     expect(readLink).toHaveAttribute('href', 'https://stockanalysis.com/stocks/googl/transcripts/2025-q4/')
     expect(readLink).toHaveAttribute('target', '_blank')
   })
+
+  it('renders Not mentioned status badge, counter, and excludes it from broken filter', async () => {
+    vi.mocked(api.getPromiseLedger).mockResolvedValue({
+      ledger: {
+        ticker: 'NFLX',
+        company: 'Netflix Inc.',
+        framework_version: '0.1',
+        run_date: '2026-12-20',
+        calls: [
+          {
+            quarter: 'FY2026Q3',
+            date: '2026-10-20',
+            status: 'ok',
+            source: 'stockanalysis',
+          },
+        ],
+        promises: [
+          {
+            id: 'P-NFLX-FY2024Q4-04',
+            made_in: 'FY2024Q4',
+            speaker: 'Spencer Neumann, CFO',
+            section: 'prepared',
+            type: 'B_milestone',
+            category: 'product',
+            scope: 'company',
+            quote: 'in July, our earnings report will also include our engagement report',
+            metric: 'Engagement report publication',
+            target_kind: 'milestone',
+            due: 'FY2025Q3',
+            due_precision: 'explicit',
+            status: 'Not mentioned',
+            resolved_in: 'FY2025Q4',
+            notes: 'Searched calls FY2025Q3 through FY2025Q4 transcripts; commitment was not mentioned.',
+            retired: false,
+          },
+        ],
+      },
+      scores: {
+        framework_version: '0.1',
+        ticker: 'NFLX',
+        company: 'Netflix Inc.',
+        run_date: '2026-12-20',
+        window: { from: 'FY25 Q4', to: 'FY26 Q3', calls: 4, missing: [] },
+        credibility: 100.0,
+        grade: 'A',
+        confidence: 'Medium',
+        delivery: 100.0,
+        transparency: 100.0,
+        n_promises: 1,
+        n_resolved: 0,
+        counts: { 'Not mentioned': 1, 'Quietly dropped': 0 },
+        bias: { label: 'Insufficient', code: 'insufficient', message: '', n: 0, min_n: 5 },
+        milestone_slip_quarters: null,
+        milestone_slip_n: 0,
+        trend: { verdict: 'insufficient data', cohorts: [] },
+      },
+      from_cache: true,
+    })
+
+    render(
+      <MemoryRouter>
+        <EarningsCallTab ticker="NFLX" />
+      </MemoryRouter>
+    )
+
+    // Counter badge in ManagementCredibilityCard
+    expect(await screen.findByText(/ไม่พบใน call 1/)).toBeInTheDocument()
+    // Row badge in PromiseLedgerTable
+    expect(await screen.findByText(/🔇 ไม่พบใน call$/)).toBeInTheDocument()
+
+    // Open modal and confirm Not mentioned copy (not Quietly dropped copy)
+    fireEvent.click(screen.getByRole('button', { name: /ดูคำพูดต้นฉบับ/ }))
+    expect(
+      await screen.findByText(/ไม่พบการพูดถึงคำสัญญานี้ในบทสนทนาของ call ที่ตรวจสอบ/)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'ปิดหน้าต่าง' })[0]!)
+
+    // Broken filter excludes Not mentioned
+    const brokenTab = screen.getByRole('button', { name: /พลาด \/ ทิ้งสัญญา/ })
+    fireEvent.click(brokenTab)
+    expect(screen.queryByText(/Engagement report publication/)).not.toBeInTheDocument()
+  })
+
+  it('shows dynamic window call count, cohort resolved/made wording, and outside-window badge for retired promises', async () => {
+    vi.mocked(api.getPromiseLedger).mockResolvedValue({
+      ledger: {
+        ticker: 'NFLX',
+        company: 'Netflix Inc.',
+        framework_version: '0.1',
+        run_date: '2026-12-20',
+        calls: [
+          { quarter: 'FY2025Q4', date: '2026-01-20', status: 'ok', source: 'stockanalysis' },
+        ],
+        promises: [
+          {
+            id: 'P-NFLX-FY2024Q4-01',
+            made_in: 'FY2024Q4',
+            speaker: 'Spencer Neumann, CFO',
+            section: 'qa',
+            type: 'A_numeric',
+            category: 'opex',
+            scope: 'company',
+            quote: 'Content spend will rise to $18B in 2025',
+            metric: '2025 cash content spend',
+            target_kind: 'point',
+            due: 'FY2025Q4',
+            due_precision: 'explicit',
+            status: 'Not mentioned',
+            retired: true,
+          },
+        ],
+      },
+      scores: {
+        framework_version: '0.1',
+        ticker: 'NFLX',
+        company: 'Netflix Inc.',
+        run_date: '2026-12-20',
+        window: { from: 'FY25 Q4', to: 'FY26 Q3', calls: 4, missing: [] },
+        credibility: 100.0,
+        grade: 'A',
+        confidence: 'Medium',
+        delivery: 100.0,
+        transparency: 100.0,
+        n_promises: 1,
+        n_resolved: 0,
+        counts: { 'Not mentioned': 1 },
+        bias: { label: 'Insufficient', code: 'insufficient', message: '', n: 0, min_n: 5 },
+        milestone_slip_quarters: null,
+        milestone_slip_n: 0,
+        trend: {
+          verdict: 'insufficient data',
+          cohorts: [
+            { quarter: 'FY2025Q4', label: 'FY25 Q4', status: 'ok', made: 6, resolved: 1, delivered: 0, pending: 5, hit_rate: 0 },
+          ],
+        },
+      },
+      from_cache: true,
+    })
+
+    render(
+      <MemoryRouter>
+        <EarningsCallTab ticker="NFLX" />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText(/ย้อนหลัง 4 ไตรมาส/)).toBeInTheDocument()
+    expect(screen.getByText(/ตัดสินแล้ว 1 จาก 6/)).toBeInTheDocument()
+    expect(screen.getByText(/สำเร็จ 0\/1/)).toBeInTheDocument()
+    expect(screen.getByText('นอก window')).toBeInTheDocument()
+  })
 })
 
 

@@ -34,6 +34,7 @@ STATUSES = [
     "Missed",
     "Restated",
     "Quietly dropped",
+    "Not mentioned",
     "Pending",
     "Unverifiable",
 ]
@@ -163,7 +164,7 @@ def validate_ledger(ledger: Dict[str, Any]) -> Tuple[List[str], List[str]]:
             if dk <= latest and p.get("type") == "B_milestone" and dk + 1 <= latest:
                 errors.append(f"{pid}: Pending milestone but due+1 is within the window")
         else:
-            if status in ("Quietly dropped", "Unverifiable"):
+            if status in ("Not mentioned", "Unverifiable"):
                 if not p.get("notes"):
                     errors.append(f"{pid}: {status} requires a note saying which transcripts were searched")
             elif not p.get("evidence_quote"):
@@ -185,8 +186,8 @@ def validate_ledger(ledger: Dict[str, Any]) -> Tuple[List[str], List[str]]:
         if status == "Restated" and p.get("restated_direction") not in ("raised", "lowered"):
             errors.append(f"{pid}: Restated without restated_direction")
 
-        if status == "Quietly dropped" and dk + 1 > latest:
-            errors.append(f"{pid}: Quietly dropped but grace period (due+1) has not expired in window")
+        if status in ("Quietly dropped", "Not mentioned") and dk + 1 > latest:
+            errors.append(f"{pid}: {status} but grace period (due+1) has not expired in window")
 
         if p.get("extraction_method") == "webfetch":
             warnings.append(f"{pid}: extracted via WebFetch — quote not verified against saved text")

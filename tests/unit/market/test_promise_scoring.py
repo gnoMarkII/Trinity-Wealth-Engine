@@ -152,6 +152,7 @@ def test_score_key():
     assert score_key({"status": "Restated", "restated_direction": "lowered"}) == "Restated-lowered"
     assert score_key({"status": "Restated", "restated_direction": "raised"}) is None
     assert score_key({"status": "Pending"}) is None
+    assert score_key({"status": "Not mentioned"}) is None
     assert score_key({"status": "Unverifiable"}) is None
 
 
@@ -198,18 +199,82 @@ def test_validate_ledger_quietly_dropped_rules():
         "due_precision": "explicit",
         "status": "Quietly dropped",
         "resolved_in": "FY2025Q4",
-        "notes": "Searched calls but item was omitted.",
+        "evidence_quote": "Updated roadmap omits the software portal launch without explanation.",
+        "notes": "Searched calls and confirmed omission in updated roadmap.",
     }
     ledger["promises"].append(dropped_p)
     errors, _ = validate_ledger(ledger)
     assert any("grace period (due+1) has not expired" in e for e in errors)
 
-    # If due is FY2024Q4 (which is well before latest FY2025Q4), it passes if notes are present
+    # Without evidence_quote, Quietly dropped is rejected
     dropped_p["due"] = "FY2024Q3"
     dropped_p["resolved_in"] = "FY2024Q4"
-    dropped_p["notes"] = "Searched calls FY2024Q3, FY2024Q4, FY2025Q1 transcripts but item was dropped."
+    dropped_p["evidence_quote"] = ""
+    errors_no_quote, _ = validate_ledger(ledger)
+    assert any("status Quietly dropped without evidence_quote" in e for e in errors_no_quote)
+
+    # With positive evidence_quote and expired grace period, Quietly dropped passes
+    dropped_p["evidence_quote"] = "Updated roadmap omits the software portal launch without explanation."
     errors_cleared, _ = validate_ledger(ledger)
     assert not any("Quietly dropped" in e for e in errors_cleared)
+
+
+def test_validate_and_score_not_mentioned():
+    ledger = _make_sample_ledger()
+    # Not mentioned requires notes (not evidence_quote) and expired grace period (due+1 <= latest)
+    nm = {
+        "id": "P-NVDA-FY2024Q1-03",
+        "made_in": "FY2024Q1",
+        "speaker": "Colette Kress, CFO",
+        "section": "prepared",
+        "type": "B_milestone",
+        "category": "product",
+        "scope": "segment",
+        "quote": "We plan to release an engagement report in Q3.",
+        "metric": "Engagement Report",
+        "target_kind": "milestone",
+        "due": "FY2024Q3",
+        "due_precision": "explicit",
+        "status": "Not mentioned",
+        "resolved_in": "FY2024Q4",
+        "notes": "Searched calls FY2024Q3 through FY2024Q4; not mentioned.",
+    }
+    ledger["promises"].append(nm)
+    errors, _ = validate_ledger(ledger)
+    assert errors == []
+
+    # Missing notes should fail validation
+    nm_no_notes = dict(nm, id="P-NVDA-FY2024Q1-04", notes="")
+    ledger_missing_notes = _make_sample_ledger()
+    ledger_missing_notes["promises"].append(nm_no_notes)
+    errs_notes, _ = validate_ledger(ledger_missing_notes)
+    assert any("Not mentioned requires a note" in e for e in errs_notes)
+
+    # Grace not expired should fail validation
+    nm_early = dict(nm, id="P-NVDA-FY2024Q1-05", due="FY2025Q4", resolved_in="FY2025Q4")
+    ledger_early = _make_sample_ledger()
+    ledger_early["promises"].append(nm_early)
+    errs_early, _ = validate_ledger(ledger_early)
+    assert any("grace period (due+1) has not expired" in e for e in errs_early)
+
+    # Scoring excludes Not mentioned from delivery, transparency, n_resolved, and top_broken
+    scores = compute_promise_scores(ledger)
+    assert scores["counts"]["Not mentioned"] == 1
+    assert scores["n_resolved"] == 2
+    assert scores["delivery"] == 100.0
+    assert scores["transparency"] == 100.0
+    assert scores["credibility"] == 100.0
+    assert "P-NVDA-FY2024Q1-03" not in scores["top_broken"]
+
+    # Ledger with ONLY Not mentioned promises -> transparency 100.0, delivery None
+    only_nm_ledger = _make_sample_ledger()
+    only_nm_ledger["promises"] = [nm]
+    only_nm_scores = compute_promise_scores(only_nm_ledger)
+    assert only_nm_scores["transparency"] == 100.0
+    assert only_nm_scores["delivery"] is None
+    assert only_nm_scores["credibility"] is None
+    assert only_nm_scores["n_resolved"] == 0
+    assert only_nm_scores["counts"]["Not mentioned"] == 1
 
 
 def test_compute_promise_scores_and_transparency():

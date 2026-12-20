@@ -2131,7 +2131,7 @@ def format_earnings_calls(snapshot: EquityCorpusSnapshot) -> str:
                 "### Summary of Commitment Outcomes",
                 f"- **Delivered:** `{scores.get('counts', {}).get('Delivered', 0)}`",
                 f"- **Partial / Missed / Restated:** `{scores.get('counts', {}).get('Partial', 0)}` Partial, `{scores.get('counts', {}).get('Missed', 0)}` Missed, `{scores.get('counts', {}).get('Restated', 0)}` Restated",
-                f"- **Quietly Dropped / Unverifiable:** `{scores.get('counts', {}).get('Quietly dropped', 0)}` Dropped, `{scores.get('counts', {}).get('Unverifiable', 0)}` Unverifiable",
+                f"- **Quietly Dropped / Not Mentioned / Unverifiable:** `{scores.get('counts', {}).get('Quietly dropped', 0)}` Dropped, `{scores.get('counts', {}).get('Not mentioned', 0)}` Not mentioned, `{scores.get('counts', {}).get('Unverifiable', 0)}` Unverifiable",
                 f"- **Pending (Future Quarters):** `{scores.get('counts', {}).get('Pending', 0)}`",
             ])
             if scores.get("top_kept"):

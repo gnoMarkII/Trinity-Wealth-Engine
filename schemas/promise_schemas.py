@@ -56,7 +56,7 @@ class PromiseItemDTO(BaseModel):
     notes_th: Optional[str] = Field(default="", description="Explanatory notes in Thai")
     
     # Resolution state
-    status: Literal["Delivered", "Partial", "Missed", "Restated", "Quietly dropped", "Pending", "Unverifiable"] = Field(
+    status: Literal["Delivered", "Partial", "Missed", "Restated", "Quietly dropped", "Not mentioned", "Pending", "Unverifiable"] = Field(
         default="Pending", description="Resolution outcome"
     )
     restated_direction: Optional[Literal["raised", "lowered"]] = Field(

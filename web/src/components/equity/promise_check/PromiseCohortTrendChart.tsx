@@ -33,7 +33,7 @@ export const PromiseCohortTrendChart: React.FC<PromiseCohortTrendChartProps> = (
         <div>
   <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
             <span>📊</span>
-            <span>แนวโน้มการส่งมอบตามรุ่นสัญญา 8 ไตรมาส (8-Quarter Cohort Trend)</span>
+            <span>แนวโน้มการส่งมอบตามรุ่นสัญญา {cohorts.length} ไตรมาส (Cohort Trend)</span>
           </h4>
           <p className="text-xs text-slate-500 mt-0.5">
             อัตราความสำเร็จ (Hit Rate) ของสัญญาที่ให้ไว้ในแต่ละไตรมาส เปรียบเทียบครึ่งแรก vs ครึ่งหลัง
@@ -95,9 +95,13 @@ export const PromiseCohortTrendChart: React.FC<PromiseCohortTrendChartProps> = (
 
               <div className="text-[11px] text-slate-500 border-t border-edge/30 pt-1">
                 {c.resolved === 0 ? (
-                  <span className="text-slate-500">ยังไม่ถึงกำหนด</span>
+                  <span className="text-slate-500">ยังไม่ตัดสิน (0/{c.made})</span>
                 ) : (
-                  <span>สำเร็จ {c.delivered}/{c.resolved}</span>
+                  <span className="leading-snug block">
+                    ตัดสินแล้ว {c.resolved} จาก {c.made}
+                    <br />
+                    สำเร็จ {c.delivered}/{c.resolved}
+                  </span>
                 )}
               </div>
             </div>

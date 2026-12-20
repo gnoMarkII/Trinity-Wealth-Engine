@@ -92,6 +92,21 @@ export const PromiseLedgerTable: React.FC<PromiseLedgerTableProps> = ({ promises
             👻 ละทิ้งเงียบๆ
           </span>
         )
+      case 'Not mentioned':
+        return (
+  <span
+    className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200"
+    title="ไม่พบการพูดถึงใน earnings call (ไม่นับหักคะแนน)"
+  >
+            🔇 ไม่พบใน call
+          </span>
+        )
+      case 'Unverifiable':
+        return (
+  <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-600">
+            ❓ ยืนยันไม่ได้
+          </span>
+        )
       case 'Pending':
         return (
   <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-100 text-blue-800">
@@ -268,9 +283,19 @@ export const PromiseLedgerTable: React.FC<PromiseLedgerTableProps> = ({ promises
                   className="hover:bg-surface-muted/30 transition-colors group"
                 >
                   <td className="py-3 px-3">
-  <span className="font-bold text-slate-900 block">
-                      {p.made_in}
-                    </span>
+  <div className="flex items-center gap-1.5 flex-wrap">
+    <span className="font-bold text-slate-900">
+      {p.made_in}
+    </span>
+    {p.retired && (
+      <span
+        className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+        title="คำสัญญาจาก call ที่หลุดกรอบ window แล้ว แต่ยังติดตามผลอยู่"
+      >
+        นอก window
+      </span>
+    )}
+  </div>
                     <span className="text-[11px] text-slate-500 font-mono">
                       {p.id}
                     </span>

@@ -7,7 +7,9 @@ Coordinates:
 - Core Scoring (100% deterministic Python scoring, validation, guidance bias, milestone slips)
 """
 from datetime import datetime
+from difflib import SequenceMatcher
 import logging
+import re
 import threading
 from typing import Any, Dict, List, Optional
 
@@ -40,6 +42,45 @@ _MONTH_NAMES = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 )
+
+_SPEAKER_SPLIT_RE = re.compile(r"\s*[,(\-–]\s*")
+
+
+def _normalize_speaker_name(raw: str, known_speakers: List[str]) -> str:
+    """Canonicalize minor typos/truncations in extracted speaker names against known speakers."""
+    cleaned = " ".join(str(raw or "").split())
+    if not cleaned:
+        return cleaned
+
+    def _name_part(s: str) -> str:
+        return _SPEAKER_SPLIT_RE.split(s, maxsplit=1)[0].strip()
+
+    raw_name = _name_part(cleaned)
+    raw_tokens = raw_name.lower().split()
+    if len(raw_tokens) < 2:
+        return cleaned
+
+    raw_first, raw_last = raw_tokens[0], raw_tokens[-1]
+    best_match: Optional[str] = None
+    best_len = len(raw_name)
+
+    for candidate in known_speakers:
+        cand_clean = " ".join(str(candidate or "").split())
+        cand_name = _name_part(cand_clean)
+        cand_tokens = cand_name.lower().split()
+        if len(cand_tokens) < 2:
+            continue
+        cand_first, cand_last = cand_tokens[0], cand_tokens[-1]
+        if cand_last != raw_last:
+            continue
+        first_is_prefix = cand_first.startswith(raw_first) or raw_first.startswith(cand_first)
+        similarity = SequenceMatcher(None, raw_name.lower(), cand_name.lower()).ratio()
+        if first_is_prefix or similarity >= 0.85:
+            if len(cand_name) > best_len or (len(cand_name) == best_len and cand_clean != cleaned and best_match is None):
+                best_match = cand_clean
+                best_len = len(cand_name)
+
+    return best_match or cleaned
 
 
 class PromiseApplicationService:
@@ -255,11 +296,15 @@ class PromiseApplicationService:
                 )
                 
                 raw_extracted = extraction_result.get("promises", [])
+                known_speakers = [p.get("speaker", "") for p in ledger.get("promises", []) if p.get("speaker")]
                 for idx, p in enumerate(raw_extracted[:12], start=1):
                     p["id"] = f"P-{clean_ticker}-{quarter}-{idx:02d}"
                     p["made_in"] = quarter
                     p["status"] = "Pending"
                     p["extraction_method"] = "direct_http"
+                    if p.get("speaker"):
+                        p["speaker"] = _normalize_speaker_name(p["speaker"], known_speakers)
+                        known_speakers.append(p["speaker"])
                     ledger["promises"].append(p)
                     new_promises_count += 1
 
@@ -307,6 +352,7 @@ class PromiseApplicationService:
                         transcript_text=text,
                     )
                     status = resolution.get("status")
+                    evidence_quote = (resolution.get("evidence_quote") or "").strip()
                     if status and status in ("Delivered", "Partial", "Missed", "Restated"):
                         p["status"] = status
                         p["resolved_in"] = quarter
@@ -324,6 +370,15 @@ class PromiseApplicationService:
                         if resolution.get("notes_th"):
                             p["notes_th"] = resolution.get("notes_th")
                         resolved_promises_count += 1
+                    elif status == "Quietly dropped" and evidence_quote:
+                        p["status"] = "Quietly dropped"
+                        p["resolved_in"] = quarter
+                        p["evidence_quote"] = evidence_quote
+                        if resolution.get("notes"):
+                            p["notes"] = resolution.get("notes")
+                        if resolution.get("notes_th"):
+                            p["notes_th"] = resolution.get("notes_th")
+                        resolved_promises_count += 1
                     elif status == "Unverifiable":
                         p["status"] = "Unverifiable"
                         p["resolved_in"] = quarter
@@ -332,16 +387,16 @@ class PromiseApplicationService:
                         p["notes_th"] = resolution.get("notes_th") or f"ตรวจสอบบทสนทนาตั้งแต่ {p.get('due')} ถึง {quarter} แต่ไม่สามารถยืนยันผลลัพธ์ได้"
                         resolved_promises_count += 1
                     elif due_k + 1 <= call_k:
-                        # Grace period (due + 1) has expired without resolution -> Quietly dropped
-                        p["status"] = "Quietly dropped"
+                        # Grace period (due + 1) has expired with no mention -> Not mentioned (unconfirmed, not penalized)
+                        p["status"] = "Not mentioned"
                         p["resolved_in"] = quarter
                         p["notes"] = (
-                            f"Searched calls {p.get('due')} through {quarter} transcripts "
-                            "but commitment was omitted without restatement."
+                            f"Searched calls {p.get('due')} through {quarter} transcripts; "
+                            "commitment was not mentioned (unconfirmed, excluded from scoring)."
                         )
                         p["notes_th"] = (
                             f"ตรวจสอบบทสนทนาตั้งแต่ {p.get('due')} ถึง {quarter} "
-                            "แต่ไม่มีการเอ่ยถึงหรือแถลงเป้าหมายใหม่"
+                            "แล้วไม่พบการพูดถึงคำสัญญานี้ (ยังไม่ยืนยันผล จึงไม่นับหักคะแนน)"
                         )
                         resolved_promises_count += 1
 

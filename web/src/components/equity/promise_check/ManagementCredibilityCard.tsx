@@ -35,7 +35,7 @@ export const ManagementCredibilityCard: React.FC<ManagementCredibilityCardProps>
               Management Credibility Score
             </h4>
             <p className="text-xs text-slate-500">
-              ความน่าเชื่อถือของผู้บริหาร ย้อนหลัง 8 ไตรมาส ({scores.window.from} – {scores.window.to})
+              ความน่าเชื่อถือของผู้บริหาร ย้อนหลัง {scores.window.calls || 0} ไตรมาส ({scores.window.from} – {scores.window.to})
             </p>
           </div>
         </div>
@@ -132,6 +132,12 @@ export const ManagementCredibilityCard: React.FC<ManagementCredibilityCardProps>
         </span>
   <span className="px-2.5 py-1 rounded-lg bg-slate-500/10 text-slate-700 font-medium border border-slate-500/20">
           👻 ทิ้งสัญญาเงียบๆ {scores.counts['Quietly dropped'] || 0}
+        </span>
+  <span
+    className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 font-medium border border-slate-300/70"
+    title="ไม่พบการพูดถึงใน earnings call (ยังไม่ยืนยันผล จึงไม่นับหักคะแนน)"
+  >
+          🔇 ไม่พบใน call {scores.counts['Not mentioned'] || 0}
         </span>
   <span className="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-700 font-medium border border-blue-500/20 ml-auto">
           ⏳ รอสรุปผล {scores.counts['Pending'] || 0}

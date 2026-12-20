@@ -109,7 +109,11 @@ export const VerbatimQuoteModal: React.FC<VerbatimQuoteModalProps> = ({ promise,
               </blockquote>
             ) : (
   <div className="p-3 rounded-xl bg-slate-100 text-xs text-slate-500 italic">
-                ไม่มีหลักฐานระบุชัดเจน หรือถูกละทิ้งโดยไม่มีการแถลงต่อสาธารณะ (Quietly dropped)
+                {promise.status === 'Not mentioned'
+                  ? 'ไม่พบการพูดถึงคำสัญญานี้ในบทสนทนาของ call ที่ตรวจสอบ (ยังไม่ยืนยันผล — ไม่นับหักคะแนน)'
+                  : promise.status === 'Unverifiable'
+                    ? 'บทสนทนามีข้อมูลไม่เพียงพอสำหรับยืนยันผลลัพธ์ของคำสัญญานี้ (ไม่นับหักคะแนน)'
+                    : 'ไม่มีหลักฐานระบุชัดเจน หรือถูกละทิ้งโดยไม่มีการแถลงต่อสาธารณะ (Quietly dropped)'}
               </div>
             )}
           </div>
