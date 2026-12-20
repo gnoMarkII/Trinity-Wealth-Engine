@@ -493,6 +493,32 @@ def compute_deterministic_scorecard(
         if (dcf and dcf.is_eligible and dcf.status == "available" and dcf_is_actionable)
         else None
     )
+    price_stage_labels = {
+        "STAGE_1_BASE": "Stage 1 (สะสมฐาน)",
+        "STAGE_3_DISTRIBUTION": "Stage 3 (ระยะแจกจ่าย)",
+        "STAGE_4_MARKDOWN": "Stage 4 (ขาลง)",
+        "UNKNOWN": "ยังระบุไม่ได้",
+    }
+
+    def _hold_wait_reason() -> str:
+        """Why a name with conviction >= 5.0 waits: moderate conviction, or a strong business whose
+        price trend is not Stage 2 (and, in the buy zone, what kept it from a buy-now)."""
+        if business_conviction < 6.5:
+            return f"Business Conviction {business_conviction:.1f}/10 ปานกลาง (ต่ำกว่า 6.5) — ถือหรือรอความชัดเจน"
+        stage = price_stage_labels.get(tactical.price_stage, tactical.price_stage)
+        reason = (
+            f"Business Conviction {business_conviction:.1f}/10 แข็งแรง แต่แนวโน้มราคาอยู่ใน {stage} ไม่ใช่ Stage 2 "
+            "— ถือหรือรอให้แนวโน้มกลับเป็นขาขึ้นก่อนวางแผนซื้อ"
+        )
+        if tactical.is_in_buy_zone and has_actionable_valuation:
+            ic = f"{investment_conviction:.1f}" if investment_conviction is not None else "N/A"
+            rr = f"{tactical.current_rr_ratio:.2f}" if tactical.current_rr_ratio is not None else "N/A"
+            reason += (
+                f" (ราคาอยู่ใน Buy Zone แต่ Investment Conviction {ic} / R:R {rr}:1 "
+                f"ยังไม่ถึงเกณฑ์ซื้อทันที 7.5 / {MIN_ACTIONABLE_RR:.2f}:1)"
+            )
+        return reason
+
     if coverage_pct < 60.0 or not tactical or tactical.status != "available" or business_conviction is None:
         action_stance = "INSUFFICIENT_DATA"
         stance_mode = "wait"
@@ -514,7 +540,7 @@ def compute_deterministic_scorecard(
         elif business_conviction >= 5.0:
             action_stance = "HOLD_WAIT"
             stance_mode = "wait"
-            stance_reason = "Valuation ไม่เป็น Actionable และ Business Conviction ปานกลาง — ถือหรือรอความชัดเจน"
+            stance_reason = f"Valuation ไม่เป็น Actionable — {_hold_wait_reason()}"
         else:
             action_stance = "REDUCE"
             stance_mode = "reduce"
@@ -573,7 +599,7 @@ def compute_deterministic_scorecard(
     elif business_conviction >= 5.0:
         action_stance = "HOLD_WAIT"
         stance_mode = "wait"
-        stance_reason = "Business Conviction ปานกลาง — ถือหรือรอความชัดเจน"
+        stance_reason = _hold_wait_reason()
     else:
         action_stance = "REDUCE"
         stance_mode = "reduce"

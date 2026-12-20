@@ -340,3 +340,49 @@ def test_solver_bounds_come_from_the_shared_policy():
     from core.equity_analytics.valuation_bands import IMPLIED_GROWTH_LOWER_BOUND_PCT, IMPLIED_GROWTH_UPPER_BOUND_PCT
 
     assert (IMPLIED_GROWTH_LOWER_BOUND_PCT, IMPLIED_GROWTH_UPPER_BOUND_PCT) == (-20.0, 60.0)
+
+
+# ---------------------------------------------------------------------------
+# 5. HOLD_WAIT reason names the real block
+# ---------------------------------------------------------------------------
+
+def _hold_card(stage: str, in_zone: bool, quality: float):
+    signals = QuantSignals(
+        ticker="TST", market="US", currency="USD", company_name="Test Co", as_of_date="2026-12-19",
+        evaluated_at="2026-12-19T10:00:00Z", quality_score=quality, roic_pct=30.0 if quality > 50 else 8.0,
+        ocf_to_net_income=1.0, eps_revision_net_30d=40 if quality > 50 else 0,
+    )
+    tactical = TacticalSetup(
+        status="available", price_stage=stage, current_price=155.0, atr_14=6.14,
+        key_support_level=154.46, key_resistance_level=169.91, buy_zone_min=154.0, buy_zone_max=157.5,
+        invalidation_stop_loss=149.855, tactical_target_price=169.91, current_rr_ratio=2.6 if in_zone else None,
+        pullback_entry_status="in_buy_zone" if in_zone else "between_zone_and_target", is_in_buy_zone=in_zone,
+    )
+    dcf = ReverseDCFResult(
+        status="available", is_eligible=True, is_actionable=True, target_price_12m=100.0,
+        upside_12m_pct=-5.0, market_implied_growth_pct=25.0,
+    )
+    card, _, _ = compute_deterministic_scorecard(
+        ticker="TST", market="US", quant_signals=signals,
+        piotroski=PiotroskiFScoreBreakdown(status="available", f_score=8 if quality > 50 else 6), dcf=dcf,
+        tactical=tactical,
+    )
+    return card
+
+
+def test_strong_business_in_markdown_says_trend_not_conviction():
+    card = _hold_card("STAGE_4_MARKDOWN", in_zone=False, quality=90.0)
+    assert card.business_conviction_score >= 6.5 and card.action_stance == "HOLD_WAIT"
+    assert "Stage 4" in card.action_stance_reason and "ปานกลาง" not in card.action_stance_reason
+
+
+def test_strong_business_in_buy_zone_explains_missing_buy_now():
+    card = _hold_card("STAGE_3_DISTRIBUTION", in_zone=True, quality=90.0)
+    assert card.action_stance == "HOLD_WAIT"
+    assert "Stage 3" in card.action_stance_reason and "Buy Zone" in card.action_stance_reason
+
+
+def test_moderate_conviction_keeps_moderate_reason():
+    card = _hold_card("STAGE_4_MARKDOWN", in_zone=False, quality=30.0)
+    assert 5.0 <= card.business_conviction_score < 6.5 and card.action_stance == "HOLD_WAIT"
+    assert "ปานกลาง" in card.action_stance_reason
