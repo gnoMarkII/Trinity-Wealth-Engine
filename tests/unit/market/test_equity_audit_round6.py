@@ -289,3 +289,54 @@ def test_overvalued_breakout_blocked_at_moderate_business_conviction():
     assert 5.0 <= blocked.business_conviction_score < 6.5
     assert blocked.action_stance == "HOLD_WAIT" and "-40.0%" in blocked.action_stance_reason
     assert card(40.0).action_stance == "BREAKOUT_BUY"  # same setup, fair valuation
+
+
+# ---------------------------------------------------------------------------
+# 4. Solver at its bound: price outside what the DCF can explain
+# ---------------------------------------------------------------------------
+
+def _card_with_reverse(upside: float, implied_g: float, solver_status: str):
+    signals = QuantSignals(
+        ticker="TST", market="US", currency="USD", company_name="Test Co", as_of_date="2026-12-19",
+        evaluated_at="2026-12-19T10:00:00Z", quality_score=90.0, roic_pct=30.0, ocf_to_net_income=1.1,
+        eps_revision_net_30d=40,
+    )
+    tactical = TacticalSetup(
+        status="available", price_stage="STAGE_1_BASE", current_price=155.0, atr_14=6.14,
+        key_support_level=154.46, key_resistance_level=169.91, buy_zone_min=154.0, buy_zone_max=157.5,
+        invalidation_stop_loss=149.855, tactical_target_price=169.91, current_rr_ratio=2.5,
+        pullback_entry_status="in_buy_zone", is_in_buy_zone=True,
+    )
+    dcf = ReverseDCFResult(
+        status="available", is_eligible=True, is_actionable=True, target_price_12m=100.0,
+        upside_12m_pct=upside, market_implied_growth_pct=implied_g, solver_status=solver_status,
+    )
+    card, _, _ = compute_deterministic_scorecard(
+        ticker="TST", market="US", quant_signals=signals,
+        piotroski=PiotroskiFScoreBreakdown(status="available", f_score=9), dcf=dcf, tactical=tactical,
+    )
+    return card
+
+
+def test_price_below_dcf_range_caps_valuation_score_at_neutral():
+    solved = _card_with_reverse(150.0, -12.0, "converged")
+    bounded = _card_with_reverse(150.0, -20.0, "bounded_extreme")
+    assert solved.valuation_margin_score == 90.0  # (95 + 85) / 2
+    assert bounded.valuation_margin_score == 60.0
+    assert "valuation_capped_price_below_dcf_range:scorecard" in bounded.data_quality_flags
+    assert bounded.investment_conviction_score < solved.investment_conviction_score
+
+
+def test_price_above_dcf_range_keeps_score_and_explains_the_wait():
+    bounded = _card_with_reverse(-80.0, 60.0, "bounded_extreme")
+    solved = _card_with_reverse(-80.0, 45.0, "converged")
+    assert bounded.valuation_margin_score == solved.valuation_margin_score == 30.0  # direction is robust
+    assert "price_above_dcf_range:scorecard" in bounded.data_quality_flags
+    assert bounded.action_stance == "HOLD_WAIT"
+    assert "อธิบายได้" in bounded.action_stance_reason and "อธิบายได้" not in solved.action_stance_reason
+
+
+def test_solver_bounds_come_from_the_shared_policy():
+    from core.equity_analytics.valuation_bands import IMPLIED_GROWTH_LOWER_BOUND_PCT, IMPLIED_GROWTH_UPPER_BOUND_PCT
+
+    assert (IMPLIED_GROWTH_LOWER_BOUND_PCT, IMPLIED_GROWTH_UPPER_BOUND_PCT) == (-20.0, 60.0)

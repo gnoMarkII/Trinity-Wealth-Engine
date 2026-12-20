@@ -75,6 +75,7 @@ export interface DeterministicScorecardDTO {
 
 import { EvidenceProvenanceDrawer, type AnalysisEvidenceSnapshotDTO } from './EvidenceProvenanceDrawer'
 import { formatPiotroskiScore, piotroskiGroupPoints } from './piotroskiFormat'
+import { formatImpliedGrowth } from './impliedGrowth'
 
 interface InstitutionalThesisCardProps {
   scorecard?: DeterministicScorecardDTO | null
@@ -266,7 +267,7 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
             )}
           </div>
           <p className="mt-1 text-[11px] text-slate-500 leading-tight">
-            Market Implied Growth: <span className="font-bold text-slate-800">{reverseDcf?.market_implied_growth_pct !== null && reverseDcf?.market_implied_growth_pct !== undefined ? `${reverseDcf.market_implied_growth_pct}%` : 'N/A'}</span>
+            Market Implied Growth: <span className="font-bold text-slate-800">{formatImpliedGrowth(reverseDcf?.market_implied_growth_pct, reverseDcf?.solver_status)}</span>
           </p>
         </div>
 

@@ -18,7 +18,12 @@ from schemas.micro_quant_schemas import (
     TacticalSetup,
     ThesisFalsifier,
 )
-from core.equity_analytics.valuation_bands import OVERVALUED_UPSIDE_PCT
+from core.equity_analytics.valuation_bands import (
+    BELOW_DCF_RANGE_MAX_VALUATION_SCORE,
+    IMPLIED_GROWTH_LOWER_BOUND_PCT,
+    IMPLIED_GROWTH_UPPER_BOUND_PCT,
+    OVERVALUED_UPSIDE_PCT,
+)
 from core.portfolio_advisory.sector_mapping import (
     normalize_to_canonical_sector,
     map_etf_to_canonical_sector,
@@ -231,6 +236,12 @@ def compute_deterministic_scorecard(
     # -------------------------------------------------------------
     val_scores = []
     dcf_is_actionable = getattr(dcf, "is_actionable", True) if dcf else True
+    # The implied-growth solver hit a bound: the price sits outside what the DCF can explain. The
+    # base-case upside is still the model's value at consensus growth; the implied growth is censored.
+    solver_bounded = bool(dcf) and getattr(dcf, "solver_status", None) == "bounded_extreme"
+    implied_g_val = getattr(dcf, "market_implied_growth_pct", None) if dcf else None
+    price_above_dcf_range = solver_bounded and implied_g_val is not None and implied_g_val >= IMPLIED_GROWTH_UPPER_BOUND_PCT
+    price_below_dcf_range = solver_bounded and implied_g_val is not None and implied_g_val <= IMPLIED_GROWTH_LOWER_BOUND_PCT
     if dcf and dcf.is_eligible and dcf.status == "available" and dcf.upside_12m_pct is not None and dcf_is_actionable:
         upside = dcf.upside_12m_pct
         if upside >= 30.0:
@@ -253,6 +264,13 @@ def compute_deterministic_scorecard(
                 val_scores.append(65.0)
             else:
                 val_scores.append(40.0)
+        if price_below_dcf_range:
+            # The market prices a decline steeper than -20 %/yr: likely distress the model does not
+            # see. The cheapness signal stays capped at neutral instead of driving a buy.
+            val_scores = [min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE) for s in val_scores]
+            data_quality_flags.append("valuation_capped_price_below_dcf_range:scorecard")
+        elif price_above_dcf_range:
+            data_quality_flags.append("price_above_dcf_range:scorecard")
     elif dcf and dcf.status == "not_applicable" and getattr(dcf, "alternative_upside_12m_pct", None) is not None:
         alt_upside = dcf.alternative_upside_12m_pct
         if alt_upside >= 30.0:
@@ -510,6 +528,11 @@ def compute_deterministic_scorecard(
             f"Business Conviction {business_conviction:.1f}/10 แต่ Reverse DCF 12M upside ({reverse_dcf_upside:+.1f}%) "
             f"ต่ำกว่าเกณฑ์ {MIN_BUY_UPSIDE_PCT:+.0f}% (overvalued) — รอราคาหรือ valuation ดีขึ้นก่อนวางแผนซื้อ"
         )
+        if price_above_dcf_range:
+            stance_reason += (
+                f" (ราคาสูงเกินกว่าที่ DCF อธิบายได้ แม้สมมติโตปีละ {IMPLIED_GROWTH_UPPER_BOUND_PCT:.0f}% "
+                "— ส่วนที่เกินคือความคาดหวังที่โมเดลไม่ได้รวม)"
+            )
     elif (
         investment_conviction is not None
         and investment_conviction >= 7.5

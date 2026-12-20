@@ -78,6 +78,8 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "extreme_terminal_exit_ebitda:dcf": EquityFlagCategory.INFO,
     "depressed_terminal_exit_ebitda:dcf": EquityFlagCategory.INFO,
     "valuation_not_actionable:scorecard": EquityFlagCategory.INFO,
+    "price_above_dcf_range:scorecard": EquityFlagCategory.INFO,
+    "valuation_capped_price_below_dcf_range:scorecard": EquityFlagCategory.ASSUMPTION,
     "non_actionable_dcf:valuation": EquityFlagCategory.INFO,
     "macro_regime_headwind:scorecard": EquityFlagCategory.INFO,
 

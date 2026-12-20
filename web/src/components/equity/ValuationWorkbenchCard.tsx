@@ -19,6 +19,7 @@ import type {
   SensitivityMatrixDTO,
 } from '../../api/types'
 import { formatPiotroskiScore } from './piotroskiFormat'
+import { formatImpliedGrowth } from './impliedGrowth'
 
 export interface ReverseDcfProps extends Partial<ReverseDCFResultDTO> {
   shares_outstanding?: number | null
@@ -833,9 +834,7 @@ export default function ValuationWorkbenchCard({
               </div>
               <div className="flex items-baseline gap-1 mt-1">
                 <span className="text-2xl font-bold text-slate-900">
-                  {reverseDcf?.market_implied_growth_pct != null
-                    ? `${reverseDcf.market_implied_growth_pct.toFixed(1)}%`
-                    : 'N/A'}
+                  {formatImpliedGrowth(reverseDcf?.market_implied_growth_pct, reverseDcf?.solver_status)}
                 </span>
                 <span className="text-xs text-slate-500">CAGR</span>
               </div>

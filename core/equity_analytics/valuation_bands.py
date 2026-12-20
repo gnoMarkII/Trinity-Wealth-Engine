@@ -20,6 +20,14 @@ def upside_verdict(upside_pct: float) -> str:
     return "fairly_valued"
 
 
+# Reverse DCF implied-growth solver range (percent a year). A price outside it is "bounded_extreme":
+# the implied growth reported is the bound itself, not a measurement.
+IMPLIED_GROWTH_LOWER_BOUND_PCT = -20.0
+IMPLIED_GROWTH_UPPER_BOUND_PCT = 60.0
+# A price below what even -20 %/yr explains is a distress question the model cannot answer: its
+# valuation score never rises above neutral (no buy strength from it).
+BELOW_DCF_RANGE_MAX_VALUATION_SCORE = 60.0
+
 SCENARIO_MARGIN_SHOCK_MAX = 0.03     # 3 margin points for margins of 20 % and above
 SCENARIO_MARGIN_SHOCK_MIN = 0.01     # never less than 1 point
 SCENARIO_MARGIN_SHOCK_SHARE = 0.15   # otherwise 15 % of the margin itself

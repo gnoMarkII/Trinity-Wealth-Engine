@@ -33,7 +33,13 @@ from schemas.micro_quant_schemas import (
 )
 from core.equity_analytics.cash_earnings import actual_reinvestment_rate, blend_reinvestment_rate
 from core.equity_analytics.sector_policy import is_balance_sheet_business
-from core.equity_analytics.valuation_bands import SCENARIO_MARGIN_SHOCK_MAX, scenario_margin_shock, upside_verdict
+from core.equity_analytics.valuation_bands import (
+    IMPLIED_GROWTH_LOWER_BOUND_PCT,
+    IMPLIED_GROWTH_UPPER_BOUND_PCT,
+    SCENARIO_MARGIN_SHOCK_MAX,
+    scenario_margin_shock,
+    upside_verdict,
+)
 from core.equity_analytics.erp_policy import TH_COUNTRY_RISK_PREMIUM_PCT, is_erp_observation_stale, us_erp_policy
 from tools.macro.valuation import _find_dgs10_in_observables, VALUATION_RICH_ERP_THRESHOLD
 
@@ -1871,7 +1877,7 @@ def compute_institutional_reverse_dcf(
         return val
 
     # Target: P_model(g) - current_price = 0 over bound g in [-0.20, +0.60]
-    low_g, high_g = -0.20, 0.60
+    low_g, high_g = IMPLIED_GROWTH_LOWER_BOUND_PCT / 100.0, IMPLIED_GROWTH_UPPER_BOUND_PCT / 100.0
     val_low = _eval_solver(low_g, base_ebit_margin)
     val_high = _eval_solver(high_g, base_ebit_margin)
 
