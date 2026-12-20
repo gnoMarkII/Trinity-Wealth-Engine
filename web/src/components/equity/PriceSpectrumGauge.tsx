@@ -153,17 +153,36 @@ export const PriceSpectrumGauge: React.FC<PriceSpectrumGaugeProps> = ({
           )}
         </div>
 
-        {/* The Track Container */}
-        <div className="relative pt-7 pb-8 px-2">
-          {/* Background Track */}
-          <div className="h-3 w-full rounded-full bg-slate-200/80 relative overflow-hidden">
+        {/* The Track Container — single shared 0%-100% coordinate space (no horizontal padding) */}
+        <div className="relative pt-9 pb-2">
+          {/* CURRENT PRICE PIN PILL (edge-aware so it never clips outside card) */}
+          <div
+            className="absolute top-0 z-20 pointer-events-none"
+            style={{
+              left: `${currentPct}%`,
+              transform:
+                currentPct < 15
+                  ? 'translateX(0%)'
+                  : currentPct > 85
+                    ? 'translateX(-100%)'
+                    : 'translateX(-50%)',
+            }}
+          >
+            <div className="px-2.5 py-0.5 rounded-full bg-slate-900 text-white font-mono text-[11px] font-bold shadow-md border border-white/20 whitespace-nowrap flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping" />
+              <span>Now: {currency}{currentPrice.toFixed(2)} <span className="font-sans font-normal text-[11px] text-slate-300">(ราคาปัจจุบัน)</span></span>
+            </div>
+          </div>
+
+          {/* Background Track & Exact Percentage-Aligned Ticks */}
+          <div className="relative h-3.5 w-full rounded-full bg-slate-200/80">
             {/* Optimal Buy Zone Highlight on Track */}
             {buyMinPct != null && buyMaxPct != null && (
               <div
-                className="absolute top-0 bottom-0 bg-emerald-400/50 border-x border-emerald-500/60"
+                className="absolute top-0 bottom-0 bg-emerald-400/50 border-x border-emerald-600/70 rounded-sm"
                 style={{
                   left: `${buyMinPct}%`,
-                  width: `${Math.max(1, buyMaxPct - buyMinPct)}%`,
+                  width: `${Math.max(0.8, buyMaxPct - buyMinPct)}%`,
                 }}
                 title={`Optimal Buy Zone: ${currency}${buyZoneMin?.toFixed(2)} - ${currency}${buyZoneMax?.toFixed(2)}`}
               />
@@ -171,92 +190,137 @@ export const PriceSpectrumGauge: React.FC<PriceSpectrumGaugeProps> = ({
             {/* Intrinsic to Target Upside Shading */}
             {intrinsicPct != null && targetPct != null && (
               <div
-                className="absolute top-0 bottom-0 bg-sky-300/30"
+                className="absolute top-0 bottom-0 bg-sky-300/35"
                 style={{
                   left: `${Math.min(intrinsicPct, targetPct)}%`,
                   width: `${Math.abs(targetPct - intrinsicPct)}%`,
                 }}
               />
             )}
+
+            {/* Tick: Stop Loss */}
+            {stopLoss != null && stopLossPct != null && (
+              <div
+                data-testid="spectrum-tick-stop"
+                className="absolute -top-1.5 -bottom-1.5 w-0.5 bg-rose-500 -translate-x-1/2 rounded-full z-10"
+                style={{ left: `${stopLossPct}%` }}
+                title={`Stop ${currency}${stopLoss.toFixed(2)} (ตัดขาดทุน)`}
+              />
+            )}
+
+            {/* Ticks: Buy Min & Buy Max */}
+            {buyZoneMin != null && buyMinPct != null && (
+              <div
+                data-testid="spectrum-tick-buy"
+                className="absolute -top-1 -bottom-1 w-0.5 bg-emerald-600 -translate-x-1/2 rounded-full z-10"
+                style={{ left: `${buyMinPct}%` }}
+                title={`Buy ${currency}${buyZoneMin.toFixed(2)} (เริ่มซื้อ)`}
+              />
+            )}
+            {buyZoneMax != null && buyMaxPct != null && (
+              <div
+                data-testid="spectrum-tick-max"
+                className="absolute -top-1 -bottom-1 w-0.5 bg-emerald-700 -translate-x-1/2 rounded-full z-10"
+                style={{ left: `${buyMaxPct}%` }}
+                title={`Max ${currency}${buyZoneMax.toFixed(2)} (เพดานซื้อ)`}
+              />
+            )}
+
+            {/* Tick: Intrinsic Value */}
+            {intrinsicValue != null && intrinsicPct != null && (
+              <div
+                data-testid="spectrum-tick-intrinsic"
+                className="absolute -top-1.5 -bottom-1.5 w-0.5 bg-sky-500 -translate-x-1/2 rounded-full z-10"
+                style={{ left: `${intrinsicPct}%` }}
+                title={`Intrinsic ${currency}${intrinsicValue.toFixed(2)} (มูลค่าจริง)`}
+              />
+            )}
+
+            {/* Tick: 12M Target */}
+            {targetPrice12m != null && targetPct != null && (
+              <div
+                data-testid="spectrum-tick-target"
+                className="absolute -top-1.5 -bottom-1.5 w-0.5 bg-emerald-600 -translate-x-1/2 rounded-full z-10"
+                style={{ left: `${targetPct}%` }}
+                title={`Target ${currency}${targetPrice12m.toFixed(2)} (เป้าหมาย 12M)`}
+              />
+            )}
+
+            {/* Exact Current Price Dot + thin stem connecting up to pill */}
+            <div
+              className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none"
+              style={{ left: `${currentPct}%` }}
+            >
+              <div className="w-0.5 h-3 bg-slate-900 -mt-3 mb-0" />
+              <div className="w-3.5 h-3.5 bg-slate-900 border-2 border-white rounded-full shadow-md" />
+            </div>
           </div>
+        </div>
 
-          {/* Marker 1: Invalidation Stop Loss (Rose) */}
-          {stopLoss != null && stopLossPct != null && (
-            <div
-              className="absolute top-2 -translate-x-1/2 flex flex-col items-center group cursor-pointer"
-              style={{ left: `${stopLossPct}%` }}
-              title={`Invalidation Stop Loss: ${currency}${stopLoss.toFixed(2)} (จุดตัดขาดทุนเมื่อสมมติฐานผิด)`}
-            >
-              <span className="text-[11px] font-bold font-mono text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 whitespace-nowrap shadow-sm">
-                Stop {currency}{stopLoss.toFixed(2)} <span className="font-sans font-normal text-[11px] text-rose-500">(ตัดขาดทุน)</span>
-              </span>
-              <div className="w-0.5 h-4 bg-rose-500 mt-0.5" />
-            </div>
-          )}
-
-          {/* Marker 2: Optimal Buy Zone Range Labels (Below track) */}
-          {buyMinPct != null && buyMaxPct != null && (
-            <div
-              className="absolute top-10 flex justify-between text-[11px] font-bold font-mono text-emerald-800"
-              style={{
-                left: `${buyMinPct}%`,
-                width: `${Math.max(buyMaxPct - buyMinPct, 1)}%`,
-              }}
-            >
-              <div className="flex flex-col items-start -translate-x-1/2">
-                <div className="w-0.5 h-2 bg-emerald-600" />
-                <span className="bg-emerald-50 px-1 py-0.5 rounded border border-emerald-200 shadow-sm whitespace-nowrap mt-0.5">
-                  Buy {currency}{buyZoneMin?.toFixed(2)} <span className="font-sans font-normal text-[11px] text-emerald-600">(เริ่มซื้อ)</span>
-                </span>
+        {/* Zero-Collision Structured Price Levels Legend */}
+        <div
+          data-testid="spectrum-levels-legend"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-1"
+        >
+          {stopLoss != null && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-[11px] flex flex-col">
+              <div className="flex items-center gap-1.5 text-rose-700 font-bold font-mono tabular-nums whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                <span>Stop {currency}{stopLoss.toFixed(2)}</span>
               </div>
-              <div className="flex flex-col items-end translate-x-1/2">
-                <div className="w-0.5 h-2 bg-emerald-600" />
-                <span className="bg-emerald-50 px-1 py-0.5 rounded border border-emerald-200 shadow-sm whitespace-nowrap mt-0.5">
-                  Max {currency}{buyZoneMax?.toFixed(2)} <span className="font-sans font-normal text-[11px] text-emerald-600">(เพดานซื้อ)</span>
-                </span>
+              <span className="text-rose-600/90 text-[10px]">
+                ตัดขาดทุน ({(((stopLoss - currentPrice) / currentPrice) * 100).toFixed(1)}%)
+              </span>
+            </div>
+          )}
+
+          {buyZoneMin != null && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] flex flex-col">
+              <div className="flex items-center gap-1.5 text-emerald-800 font-bold font-mono tabular-nums whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                <span>Buy {currency}{buyZoneMin.toFixed(2)}</span>
               </div>
-            </div>
-          )}
-
-          {/* Marker 3: Intrinsic Value (Sky) */}
-          {intrinsicValue != null && intrinsicPct != null && (
-            <div
-              className="absolute top-2 -translate-x-1/2 flex flex-col items-center group cursor-pointer"
-              style={{ left: `${intrinsicPct}%` }}
-              title={`Intrinsic Value Today: ${currency}${intrinsicValue.toFixed(2)} (มูลค่าพื้นฐานวันนี้)`}
-            >
-              <span className="text-[11px] font-bold font-mono text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200 whitespace-nowrap shadow-sm">
-                Intrinsic {currency}{intrinsicValue.toFixed(2)} <span className="font-sans font-normal text-[11px] text-sky-600">(มูลค่าจริง)</span>
+              <span className="text-emerald-700/90 text-[10px]">
+                เริ่มซื้อ ({(((buyZoneMin - currentPrice) / currentPrice) * 100).toFixed(1)}%)
               </span>
-              <div className="w-0.5 h-4 bg-sky-400 mt-0.5" />
             </div>
           )}
 
-          {/* Marker 4: 12M Target Price (Emerald) */}
-          {targetPrice12m != null && targetPct != null && (
-            <div
-              className="absolute top-2 -translate-x-1/2 flex flex-col items-center group cursor-pointer z-10"
-              style={{ left: `${targetPct}%` }}
-              title={`12M Target Price: ${currency}${targetPrice12m.toFixed(2)} (ราคาเป้าหมาย 12 เดือน)`}
-            >
-              <span className="text-[11px] font-bold font-mono text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300 whitespace-nowrap shadow-sm">
-                Target {currency}{targetPrice12m.toFixed(2)} <span className="font-sans font-normal text-[11px] text-emerald-700">(เป้าหมาย)</span>
+          {buyZoneMax != null && (
+            <div className="rounded-lg border border-emerald-300/80 bg-emerald-50/90 px-2.5 py-1.5 text-[11px] flex flex-col">
+              <div className="flex items-center gap-1.5 text-emerald-900 font-bold font-mono tabular-nums whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-emerald-700 shrink-0" />
+                <span>Max {currency}{buyZoneMax.toFixed(2)}</span>
+              </div>
+              <span className="text-emerald-700/90 text-[10px]">
+                เพดานซื้อ ({buyZoneMax >= currentPrice ? '+' : ''}{(((buyZoneMax - currentPrice) / currentPrice) * 100).toFixed(1)}%)
               </span>
-              <div className="w-0.5 h-4 bg-emerald-600 mt-0.5" />
             </div>
           )}
 
-          {/* CURRENT PRICE PIN (Prominent Glowing Indicator) */}
-          <div
-            className="absolute top-0 -translate-x-1/2 flex flex-col items-center z-20"
-            style={{ left: `${currentPct}%` }}
-          >
-            <div className="px-2 py-0.5 rounded-full bg-slate-900 text-white font-mono text-[11px] font-bold shadow-md border border-white/20 whitespace-nowrap flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping" />
-              <span>Now: {currency}{currentPrice.toFixed(2)} <span className="font-sans font-normal text-[11px] text-slate-300">(ราคาปัจจุบัน)</span></span>
+          {intrinsicValue != null && (
+            <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px] flex flex-col">
+              <div className="flex items-center gap-1.5 text-sky-800 font-bold font-mono tabular-nums whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0" />
+                <span>Intrinsic {currency}{intrinsicValue.toFixed(2)}</span>
+              </div>
+              <span className="text-sky-700/90 text-[10px]">
+                มูลค่าจริง ({intrinsicValue >= currentPrice ? '+' : ''}{(((intrinsicValue - currentPrice) / currentPrice) * 100).toFixed(1)}%)
+              </span>
             </div>
-            <div className="w-3 h-3 bg-slate-900 border-2 border-white rounded-full shadow-md -mt-0.5" />
-          </div>
+          )}
+
+          {targetPrice12m != null && (
+            <div className="rounded-lg border border-emerald-300 bg-emerald-100/70 px-2.5 py-1.5 text-[11px] flex flex-col">
+              <div className="flex items-center gap-1.5 text-emerald-900 font-bold font-mono tabular-nums whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                <span>Target {currency}{targetPrice12m.toFixed(2)}</span>
+              </div>
+              <span className="text-emerald-800/90 text-[10px]">
+                เป้าหมาย 12M ({targetPrice12m >= currentPrice ? '+' : ''}{(((targetPrice12m - currentPrice) / currentPrice) * 100).toFixed(1)}%)
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>

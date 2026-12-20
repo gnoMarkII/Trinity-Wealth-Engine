@@ -43,4 +43,34 @@ describe('PriceSpectrumGauge', () => {
     const { container } = render(<PriceSpectrumGauge currentPrice={0} />)
     expect(container.firstChild).toBeNull()
   })
+
+  it('keeps clustered price levels readable in the legend grid with exact aligned ticks', () => {
+    render(
+      <PriceSpectrumGauge
+        currentPrice={282.49}
+        stopLoss={264.0}
+        buyZoneMin={271.01}
+        buyZoneMax={286.08}
+        intrinsicValue={455.77}
+        targetPrice12m={500.75}
+        upside12mPct={77.3}
+        isInBuyZone={true}
+        currency="$"
+      />
+    )
+
+    expect(screen.getByTestId('spectrum-levels-legend')).toBeInTheDocument()
+    expect(screen.getByTestId('spectrum-tick-stop')).toBeInTheDocument()
+    expect(screen.getByTestId('spectrum-tick-buy')).toBeInTheDocument()
+    expect(screen.getByTestId('spectrum-tick-max')).toBeInTheDocument()
+    expect(screen.getByTestId('spectrum-tick-intrinsic')).toBeInTheDocument()
+    expect(screen.getByTestId('spectrum-tick-target')).toBeInTheDocument()
+
+    expect(screen.getByText(/Now: \$282\.49/)).toBeInTheDocument()
+    expect(screen.getByText('Stop $264.00')).toBeInTheDocument()
+    expect(screen.getByText('Buy $271.01')).toBeInTheDocument()
+    expect(screen.getByText('Max $286.08')).toBeInTheDocument()
+    expect(screen.getByText('Intrinsic $455.77')).toBeInTheDocument()
+    expect(screen.getByText('Target $500.75')).toBeInTheDocument()
+  })
 })
