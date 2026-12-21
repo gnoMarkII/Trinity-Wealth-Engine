@@ -10,6 +10,7 @@ const Portfolio = lazy(() => import('./pages/Portfolio'))
 const PortfolioAdvisory = lazy(() => import('./pages/PortfolioAdvisory'))
 const Macro = lazy(() => import('./pages/Macro'))
 const Equity = lazy(() => import('./pages/Equity'))
+const Funds = lazy(() => import('./pages/Funds'))
 const DailyDigest = lazy(() => import('./pages/DailyDigest'))
 const ManagerAdvisor = lazy(() => import('./pages/ManagerAdvisor'))
 const RoundtableStudio = lazy(() => import('./pages/RoundtableStudio'))
@@ -43,6 +44,8 @@ function App() {
                 <Route path="/macro" element={<Macro />} />
                 <Route path="/equity" element={<Equity />} />
                 <Route path="/equity/:ticker" element={<Equity />} />
+                <Route path="/funds" element={<Funds />} />
+                <Route path="/funds/*" element={<Funds />} />
               </Route>
               <Route path="*" element={<Navigate to="/manager" replace />} />
             </Routes>

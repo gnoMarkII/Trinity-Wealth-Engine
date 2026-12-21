@@ -14,6 +14,7 @@ function resolveSectionKey(pathname: string): string {
   if (pathname.startsWith('/advisory')) return 'advisory'
   if (pathname.startsWith('/macro')) return 'macro'
   if (pathname.startsWith('/equity')) return 'equity'
+  if (pathname.startsWith('/funds')) return 'funds'
   return 'default'
 }
 
@@ -25,6 +26,7 @@ const SECTION_LABELS: Record<string, string> = {
   advisory: 'Advisory Desk',
   macro: 'Macroeconomic',
   equity: 'Equity Analysis',
+  funds: 'Fund Analysis',
   default: 'Money ReRoute',
 }
 
@@ -35,6 +37,7 @@ export default function Layout() {
   const sectionLabel = SECTION_LABELS[sectionKey] || 'Money ReRoute'
   const isFullHeightPage =
     location.pathname.startsWith('/equity') ||
+    location.pathname.startsWith('/funds') ||
     location.pathname.startsWith('/manager') ||
     location.pathname.startsWith('/roundtable')
 

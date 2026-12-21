@@ -589,7 +589,7 @@ describe('PvdAllocationStudio', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
-      expect(api.getFundConstituents).toHaveBeenCalledWith('B-GLOBAL')
+      expect(api.getFundConstituents).toHaveBeenCalledWith('B-GLOBAL', 'port_pvd')
       expect(screen.getByText('Microsoft Corp')).toBeInTheDocument()
     })
 
@@ -599,7 +599,7 @@ describe('PvdAllocationStudio', () => {
     fireEvent.click(quickSwitchBtn)
 
     await waitFor(() => {
-      expect(api.getFundConstituents).toHaveBeenCalledWith('BTP')
+      expect(api.getFundConstituents).toHaveBeenCalledWith('BTP', 'port_pvd')
       expect(screen.getByText('PTT PCL')).toBeInTheDocument()
     })
 
@@ -620,7 +620,7 @@ describe('PvdAllocationStudio', () => {
       expect(api.savePvdMenu).toHaveBeenCalledTimes(1)
       expect(onMenuPersisted).toHaveBeenCalledTimes(1)
       expect(api.recommendPvdQuant).toHaveBeenCalledTimes(2)
-      expect(api.getFundConstituents).toHaveBeenCalledWith('K-CHANGE-A(A)')
+      expect(api.getFundConstituents).toHaveBeenCalledWith('K-CHANGE-A(A)', 'port_pvd', true)
       expect(screen.getByText('Taiwan Semiconductor')).toBeInTheDocument()
     })
   })

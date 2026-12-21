@@ -255,7 +255,7 @@ export default function PvdAllocationStudio({
       try {
         const matchedFund = menuRef.current.funds?.find((f) => f.fund_code === fundCode)
         const fetchSym = matchedFund?.proxy_symbol?.trim() || fundCode
-        const res = await api.getFundConstituents(fetchSym)
+        const res = await api.getFundConstituents(fetchSym, portfolioId)
         if (res) {
           const nextEntry = { ...res, symbol: fundCode }
           constituentsCacheRef.current = { ...constituentsCacheRef.current, [fundCode]: nextEntry }
@@ -268,7 +268,7 @@ export default function PvdAllocationStudio({
         setConstituentsLoading((prev) => ({ ...prev, [fundCode]: false }))
       }
     }
-  }, [])
+  }, [portfolioId])
 
   const handleSaveProxyFromDrawer = async (
     fundCode: string,
@@ -306,10 +306,11 @@ export default function PvdAllocationStudio({
     setConstituentsCache(nextCache)
 
     if (typeof api.getFundConstituents === 'function') {
+      api.invalidateFundApiCache?.()
       constituentsLoadingRef.current = { ...constituentsLoadingRef.current, [fundCode]: true }
       setConstituentsLoading((prev) => ({ ...prev, [fundCode]: true }))
       try {
-        const refreshed = await api.getFundConstituents(nextProxy || fundCode)
+        const refreshed = await api.getFundConstituents(nextProxy || fundCode, portfolioId, true)
         if (refreshed) {
           const nextEntry = { ...refreshed, symbol: fundCode }
           constituentsCacheRef.current = { ...constituentsCacheRef.current, [fundCode]: nextEntry }
@@ -521,6 +522,7 @@ export default function PvdAllocationStudio({
         availableFunds={availableLookThroughFunds}
         constituentsData={drawerFundCode ? constituentsCache[drawerFundCode] : null}
         loading={drawerFundCode ? Boolean(constituentsLoading[drawerFundCode]) : false}
+        portfolioId={portfolioId}
         isPvdFund={true}
         currentProxySymbol={drawerCurrentProxy}
         onSaveProxyMapping={handleSaveProxyFromDrawer}

@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
-import type { FundConstituentsDTO, PvdFundSearchItemDTO } from '../../api/types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useInRouterContext } from 'react-router-dom'
+import { api, ApiError } from '../../api/client'
+import type { FundConstituentsDTO, FundPerformanceDTO, PvdFundSearchItemDTO } from '../../api/types'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
+import FundNavChart from '../funds/FundNavChart'
+import type { FundTimeframe } from '../funds/fundConstants'
+import FundPerformanceCards from '../funds/FundPerformanceCards'
 import { BriefcasePortfolioIcon, ChartTrendIcon, CloseIcon, GlobeMacroIcon, SearchIcon, StarIcon } from '../ui/AppIcons'
+import { TopLoadingRibbon } from '../ui/FlowSkeleton'
 import type { WatchlistDraft } from './Modals/WatchlistModal'
 import PvdProxySearchInput from './pvd/PvdProxySearchInput'
 
@@ -10,6 +16,8 @@ export interface AvailableFundItem {
   name?: string
   asset_type?: string
 }
+
+type DrawerTab = 'look_through' | 'performance'
 
 interface FundLookThroughDrawerProps {
   isOpen: boolean
@@ -22,6 +30,7 @@ interface FundLookThroughDrawerProps {
   onQuickAddToWatchlist?: (draft: WatchlistDraft) => void
   directHoldingsSymbols?: string[]
   watchlistedSymbols?: string[]
+  portfolioId?: string
   isPvdFund?: boolean
   currentProxySymbol?: string | null
   onSaveProxyMapping?: (
@@ -43,19 +52,87 @@ export default function FundLookThroughDrawer({
   onQuickAddToWatchlist,
   directHoldingsSymbols,
   watchlistedSymbols,
+  portfolioId,
   isPvdFund = false,
   currentProxySymbol = null,
   onSaveProxyMapping,
   savingProxy = false,
 }: FundLookThroughDrawerProps) {
   const panelRef = useFocusTrap<HTMLDivElement>(isOpen, onClose)
+  const inRouter = useInRouterContext()
   const [isEditingProxy, setIsEditingProxy] = useState(false)
   const [proxyFeedback, setProxyFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [activeTab, setActiveTab] = useState<DrawerTab>('look_through')
+  const [perfTimeframe, setPerfTimeframe] = useState<FundTimeframe>('3Y')
+  const [perfData, setPerfData] = useState<FundPerformanceDTO | null>(null)
+  const [perfLoading, setPerfLoading] = useState(false)
+  const [perfError, setPerfError] = useState<{ status: number | null; message: string } | null>(null)
+  const [perfReloadTick, setPerfReloadTick] = useState(0)
+  const [forcePerfRefresh, setForcePerfRefresh] = useState(false)
+  const perfSeqRef = useRef(0)
 
   useEffect(() => {
     setIsEditingProxy(false)
     setProxyFeedback(null)
   }, [selectedFundSymbol, isOpen])
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'performance' || !selectedFundSymbol) return
+    if (typeof api.getFundPerformance !== 'function') return
+
+    const reqId = ++perfSeqRef.current
+    const shouldForce = forcePerfRefresh
+    if (shouldForce) {
+      setForcePerfRefresh(false)
+    }
+
+    setPerfLoading(true)
+    setPerfError(null)
+    api
+      .getFundPerformance(selectedFundSymbol, perfTimeframe, portfolioId, shouldForce)
+      .then((res) => {
+        if (perfSeqRef.current !== reqId) return
+        setPerfData(res)
+      })
+      .catch((err: unknown) => {
+        if (perfSeqRef.current !== reqId) return
+        setPerfData(null)
+        if (err instanceof ApiError && err.status === 404) {
+          setPerfError({
+            status: 404,
+            message: `ไม่พบข้อมูลประวัติ NAV ของกองทุน ${selectedFundSymbol}`,
+          })
+        } else {
+          const status = err instanceof ApiError ? err.status : null
+          setPerfError({
+            status,
+            message:
+              err instanceof Error && err.message
+                ? `แหล่งข้อมูล NAV ไม่พร้อมใช้งาน: ${err.message}`
+                : 'แหล่งข้อมูล NAV ไม่พร้อมใช้งานในขณะนี้',
+          })
+        }
+      })
+      .finally(() => {
+        if (perfSeqRef.current === reqId) {
+          setPerfLoading(false)
+        }
+      })
+  }, [
+    isOpen,
+    activeTab,
+    selectedFundSymbol,
+    portfolioId,
+    perfTimeframe,
+    currentProxySymbol,
+    perfReloadTick,
+    forcePerfRefresh,
+  ])
+
+  const handleRetryPerf = useCallback(() => {
+    setForcePerfRefresh(true)
+    setPerfReloadTick((t) => t + 1)
+  }, [])
 
   if (!isOpen) return null
 
@@ -64,11 +141,15 @@ export default function FundLookThroughDrawer({
     setProxyFeedback(null)
     try {
       await onSaveProxyMapping(selectedFundSymbol, nextProxy, pickedItem)
+      api.invalidateFundApiCache?.()
+      setPerfData(null)
+      setForcePerfRefresh(true)
+      setPerfReloadTick((t) => t + 1)
       setIsEditingProxy(false)
       setProxyFeedback({
         type: 'success',
         text: nextProxy
-          ? `บันทึก Proxy เป็น ${nextProxy} และโหลดไส้ในใหม่แล้ว`
+          ? `บันทึก Proxy เป็น ${nextProxy} และโหลดข้อมูลใหม่แล้ว`
           : 'คืนค่า Proxy เป็นค่าเริ่มต้นระบบแล้ว',
       })
     } catch (err: unknown) {
@@ -156,6 +237,58 @@ export default function FundLookThroughDrawer({
             </div>
           )}
 
+          {/* 2.5 Segmented View Tabs (Look-Through vs Performance) */}
+          <div className="border-b border-edge bg-white px-6 py-2 shrink-0 flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex rounded-xl bg-slate-100 p-1 gap-1"
+              role="tablist"
+              aria-label="มุมมองข้อมูลกองทุน"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'look_through'}
+                onClick={() => setActiveTab('look_through')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                  activeTab === 'look_through'
+                    ? 'bg-white text-sky-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ไส้ในกองทุน
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'performance'}
+                onClick={() => setActiveTab('performance')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                  activeTab === 'performance'
+                    ? 'bg-white text-sky-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ผลตอบแทน &amp; ความเสี่ยง
+              </button>
+            </div>
+            {selectedFundSymbol && (() => {
+              const targetHref = `/funds/${encodeURIComponent(selectedFundSymbol)}${
+                portfolioId ? `?portfolio=${encodeURIComponent(portfolioId)}` : ''
+              }`
+              const cls =
+                'inline-flex items-center rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100 transition-colors whitespace-nowrap'
+              return inRouter ? (
+                <Link to={targetHref} onClick={onClose} className={cls}>
+                  วิเคราะห์เจาะลึก / เปรียบเทียบ →
+                </Link>
+              ) : (
+                <a href={targetHref} className={cls}>
+                  วิเคราะห์เจาะลึก / เปรียบเทียบ →
+                </a>
+              )
+            })()}
+          </div>
+
           {/* 3. Drawer Body (Scrollable) */}
           <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-5 text-left bg-white">
             {isPvdFund && selectedFundSymbol && onSaveProxyMapping && (
@@ -211,7 +344,40 @@ export default function FundLookThroughDrawer({
               </div>
             )}
 
-            {loading ? (
+            {activeTab === 'performance' ? (
+              <div className="space-y-4">
+                {perfLoading && (
+                  <TopLoadingRibbon label={`กำลังดึงผลตอบแทนของ ${selectedFundSymbol ?? ''}...`} />
+                )}
+                {perfLoading && !perfData ? (
+                  <div className="space-y-3" aria-label="กำลังโหลดข้อมูลผลตอบแทน">
+                    <div className="h-12 rounded-xl animate-shimmer" />
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {Array.from({ length: 7 }).map((_, i) => (
+                        <div key={i} className="h-14 rounded-lg animate-shimmer" />
+                      ))}
+                    </div>
+                  </div>
+                ) : perfData ? (
+                  <div className={perfLoading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
+                    <FundPerformanceCards data={perfData} compact />
+                  </div>
+                ) : null}
+
+                <FundNavChart
+                  points={perfData?.nav_series ?? []}
+                  timeframe={perfTimeframe}
+                  onTimeframeChange={setPerfTimeframe}
+                  currency={perfData?.currency ?? 'THB'}
+                  loading={perfLoading}
+                  loadingLabel={`กำลังดึงกราฟ NAV (${perfTimeframe})...`}
+                  errorMessage={perfError?.message ?? null}
+                  errorStatus={perfError?.status ?? null}
+                  onRetry={handleRetryPerf}
+                  height={190}
+                />
+              </div>
+            ) : loading ? (
               <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500">
                 <div className="w-6 h-6 border-2 border-section-accent border-t-transparent rounded-full animate-spin" />
                 <span className="text-xs font-medium">

@@ -381,7 +381,7 @@ describe('PortfolioHoldingsTab', () => {
     // Click to open drawer
     fireEvent.click(lookThroughBtn)
 
-    expect(api.getFundConstituents).toHaveBeenCalledWith('SCBS&P500E')
+    expect(api.getFundConstituents).toHaveBeenCalledWith('SCBS&P500E', 'default')
 
     await waitFor(() => {
       expect(screen.getByText(/Glass-Box Look-Through: ไส้ในกองทุน \[SCBS&P500E\]/i)).toBeInTheDocument()
@@ -588,7 +588,7 @@ describe('PortfolioHoldingsTab', () => {
 
     await waitFor(() => {
       expect(api.getPvdMenu).toHaveBeenCalledWith('port_pvd')
-      expect(api.getFundConstituents).toHaveBeenCalledWith('OLD-PROXY')
+      expect(api.getFundConstituents).toHaveBeenCalledWith('OLD-PROXY', 'port_pvd')
       expect(screen.getByText('OLD-PROXY')).toBeInTheDocument()
       expect(screen.getByText('Old Co')).toBeInTheDocument()
     })
@@ -608,7 +608,7 @@ describe('PortfolioHoldingsTab', () => {
 
     await waitFor(() => {
       expect(api.savePvdMenu).toHaveBeenCalledTimes(1)
-      expect(api.getFundConstituents).toHaveBeenCalledWith('B-ASEAN')
+      expect(api.getFundConstituents).toHaveBeenCalledWith('B-ASEAN', 'port_pvd', true)
       expect(screen.getByText('Sea Limited')).toBeInTheDocument()
       expect(onPvdMenuUpdated).toHaveBeenCalledTimes(1)
     })

@@ -204,6 +204,24 @@ class PortfolioAdvisoryResponseDTO(BaseModel):
     macro_regime_summary: Optional[dict[str, Any]] = None
     cached_narrative: Optional[PortfolioAdvisoryNarrativeDTO] = None
     look_through_summary: Optional[PortfolioLookThroughReportDTO] = None
+    fund_performance_summary: list[HeldFundAdvisoryMetricsDTO] = Field(default_factory=list)
+
+
+class HeldFundAdvisoryMetricsDTO(BaseModel):
+    """Compact held mutual fund / PVD performance & risk snapshot for Portfolio Advisory."""
+    symbol: str
+    name_th: Optional[str] = None
+    resolved_proxy_symbol: Optional[str] = None
+    currency: str = "THB"
+    weight_pct: Optional[float] = None
+    return_1y_pct: Optional[float] = None
+    cagr_3y_pct: Optional[float] = None
+    annualized_vol_pct: Optional[float] = None
+    max_drawdown_pct: Optional[float] = None
+    sharpe_proxy: Optional[float] = None
+    dividend_policy: str = "UNKNOWN"
+    data_quality: str = "INSUFFICIENT"
+    is_stale: bool = False
 
 
 class SynthesizeAdvisoryPlaybookRequest(BaseModel):
@@ -225,3 +243,4 @@ class AdvisorySidecarRecord(BaseModel):
     anomaly_warnings: list[DataAnomalyWarningDTO] = Field(default_factory=list)
     narrative: Optional[PortfolioAdvisoryNarrativeDTO] = None
     look_through_summary: Optional[PortfolioLookThroughReportDTO] = None
+    fund_performance_summary: list[HeldFundAdvisoryMetricsDTO] = Field(default_factory=list)

@@ -1324,6 +1324,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/funds/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Thai mutual fund catalog by short code or Thai/English name
+         * @description Searches the Thai mutual fund directory. Declared before {symbol:path} routes.
+         */
+        get: operations["search_funds_endpoint_api_portfolio_funds_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/funds/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare 2 to 4 mutual funds (Base-100 chart, weekly correlations, overlaps)
+         * @description Compares 2-4 unique funds using aligned NAV series and ISO-week correlations.
+         */
+        post: operations["compare_funds_endpoint_api_portfolio_funds_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/funds/{symbol}/performance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get single fund NAV performance, risk metrics, provenance, and chart series
+         * @description Returns deterministic Decimal-backed NAV returns, risk metrics, and downsampled curve.
+         */
+        get: operations["get_fund_performance_endpoint_api_portfolio_funds__symbol__performance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/funds/{symbol}/constituents": {
         parameters: {
             query?: never;
@@ -8498,6 +8558,134 @@ export interface components {
             /** Stale Reason */
             stale_reason?: string | null;
         };
+        /**
+         * FundBenchmarkPointDTO
+         * @description Aligned Base-100 point comparing a Thai mutual fund against its master ETF.
+         */
+        FundBenchmarkPointDTO: {
+            /** Date */
+            date: string;
+            /** Fund Base100 */
+            fund_base100: number;
+            /** Benchmark Base100 */
+            benchmark_base100: number;
+        };
+        /**
+         * FundCompareItemDTO
+         * @description Per-fund summary inside a multi-fund comparison response.
+         */
+        FundCompareItemDTO: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "OK" | "STALE" | "NO_DATA" | "NOT_FOUND" | "UNAVAILABLE";
+            /** Name Th */
+            name_th?: string | null;
+            /** Resolved Proxy Symbol */
+            resolved_proxy_symbol?: string | null;
+            /** Resolution Source */
+            resolution_source?: ("EXACT" | "PLAN_OVERRIDE" | "BUILTIN_PVD") | null;
+            /**
+             * Currency
+             * @default THB
+             */
+            currency: string;
+            /**
+             * Is Stale
+             * @default false
+             */
+            is_stale: boolean;
+            /**
+             * Dividend Policy
+             * @default UNKNOWN
+             * @enum {string}
+             */
+            dividend_policy: "PAYING" | "NON_PAYING" | "UNKNOWN" | "NOT_INDICATED";
+            /**
+             * Data Quality
+             * @default INSUFFICIENT
+             * @enum {string}
+             */
+            data_quality: "FULL" | "LIMITED" | "INSUFFICIENT";
+            returns?: components["schemas"]["FundReturnMetricsDTO"];
+            risk?: components["schemas"]["FundRiskMetricsDTO"];
+            /** Master Fund Ticker */
+            master_fund_ticker?: string | null;
+        };
+        /**
+         * FundCompareRequestDTO
+         * @description Request payload for comparing 2-4 Thai mutual funds or PVD symbols.
+         */
+        FundCompareRequestDTO: {
+            /**
+             * Symbols
+             * @description 2 to 4 unique fund symbols
+             */
+            symbols: string[];
+            /**
+             * Timeframe
+             * @description Comparison window timeframe
+             * @default 3Y
+             * @enum {string}
+             */
+            timeframe: "3M" | "6M" | "YTD" | "1Y" | "3Y" | "5Y" | "MAX";
+            /**
+             * Portfolio Id
+             * @description Optional portfolio ID for PVD proxy overrides
+             */
+            portfolio_id?: string | null;
+        };
+        /**
+         * FundCompareResponseDTO
+         * @description Multi-fund comparison payload with aligned Base-100 chart, weekly correlations, and overlaps.
+         */
+        FundCompareResponseDTO: {
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "3M" | "6M" | "YTD" | "1Y" | "3Y" | "5Y" | "MAX";
+            /**
+             * Correlation Window
+             * @enum {string}
+             */
+            correlation_window: "3M" | "6M" | "YTD" | "1Y" | "3Y" | "5Y" | "MAX";
+            /** Aligned Start Date */
+            aligned_start_date?: string | null;
+            /** Aligned End Date */
+            aligned_end_date?: string | null;
+            /** Currency Warning Th */
+            currency_warning_th?: string | null;
+            /** Funds */
+            funds?: components["schemas"]["FundCompareItemDTO"][];
+            /** Normalized Series */
+            normalized_series?: components["schemas"]["FundCompareSeriesPointDTO"][];
+            /** Correlations */
+            correlations?: components["schemas"]["FundPairwiseCorrelationDTO"][];
+            /** Overlapping Holdings */
+            overlapping_holdings?: components["schemas"]["FundOverlapItemDTO"][];
+        };
+        /**
+         * FundCompareSeriesPointDTO
+         * @description Single point on an aligned Base-100 multi-fund comparison series.
+         */
+        FundCompareSeriesPointDTO: {
+            /**
+             * Date
+             * @description Date (YYYY-MM-DD)
+             */
+            date: string;
+            /**
+             * Values
+             * @description Base-100 value per fund symbol
+             */
+            values?: {
+                [key: string]: number;
+            };
+        };
         /** FundConstituentsDTO */
         FundConstituentsDTO: {
             /** Fund Id */
@@ -8532,6 +8720,303 @@ export interface components {
              * @default EQUITY
              */
             asset_type: string;
+        };
+        /**
+         * FundNavPointDTO
+         * @description Single downsampled point on the fund NAV and underwater drawdown curve.
+         */
+        FundNavPointDTO: {
+            /**
+             * Date
+             * @description Date (YYYY-MM-DD)
+             */
+            date: string;
+            /**
+             * Nav
+             * @description NAV per unit
+             */
+            nav: number;
+            /**
+             * Drawdown Pct
+             * @description Drawdown from running peak (%)
+             */
+            drawdown_pct: number;
+        };
+        /**
+         * FundOverlapItemDTO
+         * @description Constituent holding held across 2+ compared funds.
+         */
+        FundOverlapItemDTO: {
+            /** Name */
+            name: string;
+            /** Ticker */
+            ticker?: string | null;
+            /** Weights By Symbol */
+            weights_by_symbol?: {
+                [key: string]: number;
+            };
+            /**
+             * Overlap Weight Pct
+             * @default 0
+             */
+            overlap_weight_pct: number;
+        };
+        /**
+         * FundPairwiseCorrelationDTO
+         * @description ISO-week Pearson correlation between a pair of funds.
+         */
+        FundPairwiseCorrelationDTO: {
+            /** Symbol A */
+            symbol_a: string;
+            /** Symbol B */
+            symbol_b: string;
+            /** Correlation */
+            correlation?: number | null;
+            /**
+             * Common Weeks
+             * @default 0
+             */
+            common_weeks: number;
+            /** Warning Th */
+            warning_th?: string | null;
+        };
+        /**
+         * FundPerformanceDTO
+         * @description Complete single-fund performance, risk, provenance, and chart payload.
+         */
+        FundPerformanceDTO: {
+            /**
+             * Symbol
+             * @description Requested fund or PVD symbol
+             */
+            symbol: string;
+            /**
+             * Name Th
+             * @description Full Thai/English display name
+             */
+            name_th?: string | null;
+            /**
+             * Resolved Proxy Symbol
+             * @description Underlying proxy fund symbol when resolved via PVD mapping
+             */
+            resolved_proxy_symbol?: string | null;
+            /**
+             * Resolution Source
+             * @description How the symbol was resolved (EXACT, PLAN_OVERRIDE, BUILTIN_PVD)
+             */
+            resolution_source?: ("EXACT" | "PLAN_OVERRIDE" | "BUILTIN_PVD") | null;
+            /**
+             * Latest Nav
+             * @description Latest NAV per unit from history series
+             */
+            latest_nav?: number | null;
+            /**
+             * Latest Nav Date
+             * @description Date of latest NAV (YYYY-MM-DD)
+             */
+            latest_nav_date?: string | null;
+            /**
+             * Daily Percent Change
+             * @description Daily percent change derived from the last two NAV points
+             */
+            daily_percent_change?: number | null;
+            /**
+             * Currency
+             * @description Fund share-class currency
+             * @default THB
+             */
+            currency: string;
+            /**
+             * Currency Source
+             * @description Whether currency was inferred
+             * @default DEFAULT
+             * @enum {string}
+             */
+            currency_source: "INFERRED" | "DEFAULT";
+            /**
+             * Timeframe
+             * @description Selected timeframe for risk metrics and chart
+             * @default 3Y
+             * @enum {string}
+             */
+            timeframe: "3M" | "6M" | "YTD" | "1Y" | "3Y" | "5Y" | "MAX";
+            /**
+             * Effective Start Date
+             * @description First NAV date in selected timeframe
+             */
+            effective_start_date?: string | null;
+            /**
+             * Effective End Date
+             * @description Last NAV date in selected timeframe
+             */
+            effective_end_date?: string | null;
+            /**
+             * Observations
+             * @description Number of NAV observations in selected timeframe
+             * @default 0
+             */
+            observations: number;
+            /**
+             * Data Quality
+             * @description Data coverage quality level
+             * @default INSUFFICIENT
+             * @enum {string}
+             */
+            data_quality: "FULL" | "LIMITED" | "INSUFFICIENT";
+            /**
+             * Is Stale
+             * @description True if served from expired cache during upstream failure
+             * @default false
+             */
+            is_stale: boolean;
+            /**
+             * Fetched At
+             * @description ISO UTC timestamp of cached/fetched history
+             */
+            fetched_at?: string | null;
+            /**
+             * Return Basis
+             * @description Return basis (always excludes cash dividends)
+             * @default NAV_PRICE_ONLY
+             * @constant
+             */
+            return_basis: "NAV_PRICE_ONLY";
+            /**
+             * Dividend Policy
+             * @description Dividend distribution policy classification
+             * @default UNKNOWN
+             * @enum {string}
+             */
+            dividend_policy: "PAYING" | "NON_PAYING" | "UNKNOWN" | "NOT_INDICATED";
+            /**
+             * Caveat Message Th
+             * @description Thai disclaimer message if applicable
+             */
+            caveat_message_th?: string | null;
+            /**
+             * Is Held In Portfolio
+             * @description True if requested symbol is held in portfolio_id (null when omitted)
+             */
+            is_held_in_portfolio?: boolean | null;
+            /**
+             * Portfolio Weight Pct
+             * @description Holding weight (%) in portfolio_id (null when omitted or not held)
+             */
+            portfolio_weight_pct?: number | null;
+            returns?: components["schemas"]["FundReturnMetricsDTO"];
+            risk?: components["schemas"]["FundRiskMetricsDTO"];
+            /** Nav Series */
+            nav_series?: components["schemas"]["FundNavPointDTO"][];
+            benchmark_overlay?: components["schemas"]["MasterBenchmarkOverlayDTO"] | null;
+        };
+        /**
+         * FundReturnMetricsDTO
+         * @description Fixed-horizon trailing return percentages computed on the full NAV series.
+         */
+        FundReturnMetricsDTO: {
+            /**
+             * Return 1M Pct
+             * @description 1-month NAV return (%)
+             */
+            return_1m_pct?: number | null;
+            /**
+             * Return 3M Pct
+             * @description 3-month NAV return (%)
+             */
+            return_3m_pct?: number | null;
+            /**
+             * Return 6M Pct
+             * @description 6-month NAV return (%)
+             */
+            return_6m_pct?: number | null;
+            /**
+             * Return Ytd Pct
+             * @description Year-to-date NAV return (%)
+             */
+            return_ytd_pct?: number | null;
+            /**
+             * Return 1Y Pct
+             * @description 1-year NAV return (%)
+             */
+            return_1y_pct?: number | null;
+            /**
+             * Cagr 3Y Pct
+             * @description 3-year annualized return CAGR (%)
+             */
+            cagr_3y_pct?: number | null;
+            /**
+             * Cagr 5Y Pct
+             * @description 5-year annualized return CAGR (%)
+             */
+            cagr_5y_pct?: number | null;
+            /**
+             * Since Inception Cagr Pct
+             * @description Since-inception CAGR (%) when span >= 365 days
+             */
+            since_inception_cagr_pct?: number | null;
+        };
+        /**
+         * FundRiskMetricsDTO
+         * @description Risk metrics calculated over the selected timeframe window.
+         */
+        FundRiskMetricsDTO: {
+            /**
+             * Annualized Vol Pct
+             * @description Annualized volatility (%)
+             */
+            annualized_vol_pct?: number | null;
+            /**
+             * Max Drawdown Pct
+             * @description Maximum peak-to-trough drawdown (%)
+             */
+            max_drawdown_pct?: number | null;
+            /**
+             * Max Drawdown Peak Date
+             * @description Peak date before max drawdown
+             */
+            max_drawdown_peak_date?: string | null;
+            /**
+             * Max Drawdown Trough Date
+             * @description Trough date of max drawdown
+             */
+            max_drawdown_trough_date?: string | null;
+            /**
+             * Recovery Days
+             * @description Calendar days from trough to recover prior peak (null if unrecovered)
+             */
+            recovery_days?: number | null;
+            /**
+             * Sharpe Proxy
+             * @description Annualized return minus risk-free rate divided by annualized volatility
+             */
+            sharpe_proxy?: number | null;
+            /**
+             * Risk Free Rate Pct
+             * @description Assumed risk-free rate (%) used for Sharpe proxy
+             * @default 2
+             */
+            risk_free_rate_pct: number;
+        };
+        /**
+         * FundSearchItemDTO
+         * @description Search result item from the Thai mutual fund catalog.
+         */
+        FundSearchItemDTO: {
+            /**
+             * Symbol
+             * @description Fund short code / symbol
+             */
+            symbol: string;
+            /**
+             * Name
+             * @description Thai/English display name
+             */
+            name: string;
+            /**
+             * Fund Id
+             * @description Provider fund ID
+             */
+            fund_id: string;
         };
         /** FundSectorItemDTO */
         FundSectorItemDTO: {
@@ -8771,6 +9256,50 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HeldFundAdvisoryMetricsDTO
+         * @description Compact held mutual fund / PVD performance & risk snapshot for Portfolio Advisory.
+         */
+        HeldFundAdvisoryMetricsDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name Th */
+            name_th?: string | null;
+            /** Resolved Proxy Symbol */
+            resolved_proxy_symbol?: string | null;
+            /**
+             * Currency
+             * @default THB
+             */
+            currency: string;
+            /** Weight Pct */
+            weight_pct?: number | null;
+            /** Return 1Y Pct */
+            return_1y_pct?: number | null;
+            /** Cagr 3Y Pct */
+            cagr_3y_pct?: number | null;
+            /** Annualized Vol Pct */
+            annualized_vol_pct?: number | null;
+            /** Max Drawdown Pct */
+            max_drawdown_pct?: number | null;
+            /** Sharpe Proxy */
+            sharpe_proxy?: number | null;
+            /**
+             * Dividend Policy
+             * @default UNKNOWN
+             */
+            dividend_policy: string;
+            /**
+             * Data Quality
+             * @default INSUFFICIENT
+             */
+            data_quality: string;
+            /**
+             * Is Stale
+             * @default false
+             */
+            is_stale: boolean;
         };
         /** HermesSyncStatusDTO */
         HermesSyncStatusDTO: {
@@ -10186,6 +10715,54 @@ export interface components {
             /** Stale Reason */
             stale_reason?: string | null;
         };
+        /**
+         * MasterBenchmarkOverlayDTO
+         * @description FX-converted, dividend-adjusted master fund benchmark comparison overlay.
+         */
+        MasterBenchmarkOverlayDTO: {
+            /** Master Ticker */
+            master_ticker: string;
+            /** Master Name */
+            master_name?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "AVAILABLE" | "UNAVAILABLE_NO_FX" | "UNAVAILABLE_NO_DATA";
+            /**
+             * Target Currency
+             * @default THB
+             */
+            target_currency: string;
+            /**
+             * Fx Converted
+             * @default false
+             */
+            fx_converted: boolean;
+            /**
+             * Price Basis
+             * @default DIVIDEND_ADJUSTED_CLOSE
+             * @constant
+             */
+            price_basis: "DIVIDEND_ADJUSTED_CLOSE";
+            /** Aligned Start Date */
+            aligned_start_date?: string | null;
+            /** Aligned End Date */
+            aligned_end_date?: string | null;
+            /** Fund Window Return Pct */
+            fund_window_return_pct?: number | null;
+            /** Benchmark Window Return Pct */
+            benchmark_window_return_pct?: number | null;
+            /** Tracking Difference Pct */
+            tracking_difference_pct?: number | null;
+            /**
+             * Note Th
+             * @default
+             */
+            note_th: string;
+            /** Aligned Series */
+            aligned_series?: components["schemas"]["FundBenchmarkPointDTO"][];
+        };
         /** MemoryFilePreviewDTO */
         MemoryFilePreviewDTO: {
             /** Filename */
@@ -11198,6 +11775,8 @@ export interface components {
             } | null;
             cached_narrative?: components["schemas"]["PortfolioAdvisoryNarrativeDTO"] | null;
             look_through_summary?: components["schemas"]["PortfolioLookThroughReportDTO"] | null;
+            /** Fund Performance Summary */
+            fund_performance_summary?: components["schemas"]["HeldFundAdvisoryMetricsDTO"][];
         };
         /** PortfolioAwareTriggerDTO */
         PortfolioAwareTriggerDTO: {
@@ -18251,9 +18830,112 @@ export interface operations {
             };
         };
     };
-    get_fund_constituents_endpoint_api_portfolio_funds__symbol__constituents_get: {
+    search_funds_endpoint_api_portfolio_funds_search_get: {
+        parameters: {
+            query?: {
+                /** @description Search query (code or name) */
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundSearchItemDTO"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_funds_endpoint_api_portfolio_funds_compare_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FundCompareRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundCompareResponseDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_fund_performance_endpoint_api_portfolio_funds__symbol__performance_get: {
+        parameters: {
+            query?: {
+                timeframe?: "3M" | "6M" | "YTD" | "1Y" | "3Y" | "5Y" | "MAX";
+                portfolio_id?: string | null;
+                include_benchmark?: boolean;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundPerformanceDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_fund_constituents_endpoint_api_portfolio_funds__symbol__constituents_get: {
+        parameters: {
+            query?: {
+                portfolio_id?: string | null;
+            };
             header?: never;
             path: {
                 symbol: string;

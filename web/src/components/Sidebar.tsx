@@ -90,6 +90,11 @@ const navSections: NavSection[] = [
         label: 'Equity Analysis',
         Icon: ChartTrendIcon,
       },
+      {
+        to: '/funds',
+        label: 'Fund Analysis',
+        Icon: ChartTrendIcon,
+      },
     ],
   },
 ]

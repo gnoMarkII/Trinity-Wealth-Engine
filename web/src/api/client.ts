@@ -123,6 +123,10 @@ import type {
   PvdSeedRequestDTO,
   PvdRecommendRequestDTO,
   PvdRecommendationResponseDTO,
+  FundPerformanceDTO,
+  FundSearchItemDTO,
+  FundCompareRequestDTO,
+  FundCompareResponseDTO,
 } from './types'
 
 export class ApiError extends Error {
@@ -522,8 +526,40 @@ export const api = {
     })
   },
 
-  getFundConstituents: (symbol: string) =>
-    cachedGet<FundConstituentsDTO>(`/api/portfolio/funds/${encodeURIComponent(symbol)}/constituents`, 60_000),
+  invalidateFundApiCache: () => invalidateApiCache('/api/portfolio/funds/'),
+
+  getFundConstituents: (symbol: string, portfolioId?: string, forceRefresh: boolean = false) => {
+    const params = new URLSearchParams()
+    if (portfolioId) params.set('portfolio_id', portfolioId)
+    const qs = params.toString()
+    const url = `/api/portfolio/funds/${encodeURIComponent(symbol)}/constituents${qs ? `?${qs}` : ''}`
+    return forceRefresh ? request<FundConstituentsDTO>(url) : cachedGet<FundConstituentsDTO>(url, 60_000)
+  },
+
+  getFundPerformance: (
+    symbol: string,
+    timeframe: string = '3Y',
+    portfolioId?: string,
+    forceRefresh: boolean = false,
+    includeBenchmark: boolean = false,
+  ) => {
+    const params = new URLSearchParams({ timeframe })
+    if (portfolioId) params.set('portfolio_id', portfolioId)
+    if (includeBenchmark) params.set('include_benchmark', 'true')
+    const url = `/api/portfolio/funds/${encodeURIComponent(symbol)}/performance?${params.toString()}`
+    return forceRefresh ? request<FundPerformanceDTO>(url) : cachedGet<FundPerformanceDTO>(url, 60_000)
+  },
+
+  searchFunds: (q: string, limit: number = 20) => {
+    const params = new URLSearchParams({ q, limit: String(limit) })
+    return request<FundSearchItemDTO[]>(`/api/portfolio/funds/search?${params.toString()}`)
+  },
+
+  compareFunds: (payload: FundCompareRequestDTO) =>
+    request<FundCompareResponseDTO>('/api/portfolio/funds/compare', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getPortfolioLookThrough: (portfolioId: string = 'default') =>
     cachedGet<PortfolioLookThroughReportDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/look-through`, 45_000),

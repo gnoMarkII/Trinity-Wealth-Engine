@@ -171,3 +171,126 @@ def test_get_fund_id_throttles_miss_refreshes_within_cooldown(tmp_path, sample_c
         assert adapter_stale.get_fund_id("NVDA") is None
         assert adapter_stale.get_fund_id("UNKNOWN_PVD") is None
         assert mock_get2.call_count == 1
+
+
+def test_fetch_nav_history_statuses_and_provenance(tmp_path):
+    catalog = [
+        {"id": "FID_BGLOBAL", "short_code": "B-GLOBAL", "name_th": "บัวหลวงโกลบอล"},
+        {"id": "FID_EMPTY", "short_code": "NEW-FUND", "name_th": "กองเปิดใหม่"},
+    ]
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path), catalog_ttl=60.0)
+
+    def make_resp(payload):
+        r = MagicMock()
+        r.json.return_value = payload
+        r.raise_for_status.return_value = None
+        return r
+
+    nav_payload = {
+        "data": {
+            "navs": [
+                {"date": "2026-01-01T00:00:00Z", "value": 10.0},
+                {"date": "2026-01-02T00:00:00Z", "value": 10.25},
+                {"date": "2026-01-03T00:00:00Z", "value": 0.0},  # filtered out
+            ]
+        }
+    }
+
+    # 1. Exact hit -> OK, EXACT, positive ascending series
+    with patch.object(
+        adapter._session,
+        "get",
+        side_effect=lambda url, *a, **kw: make_resp(catalog if "public/list" in url else nav_payload),
+    ):
+        res = adapter.fetch_nav_history("B-GLOBAL")
+        assert res.status == "OK"
+        assert res.resolution_source == "EXACT"
+        assert res.resolved_symbol == "B-GLOBAL"
+        assert res.fund_id == "FID_BGLOBAL"
+        assert len(res.series) == 2
+        assert res.fetched_at is not None
+
+    # 2. Suffix fallback is forbidden in fetch_nav_history -> NOT_FOUND
+    res_missing = adapter.fetch_nav_history("B-GLOBAL-D")
+    assert res_missing.status == "NOT_FOUND"
+    assert res_missing.series == ()
+
+    # Legacy fetch_nav_series keeps suffix fallback for backward compatibility
+    legacy_series = adapter.fetch_nav_series("B-GLOBAL-D", lookback_days=0)
+    assert len(legacy_series) == 2
+
+    # 3. Built-in PVD mapping -> BUILTIN_PVD
+    with patch(
+        "tools.portfolio.adapters.thai_fund.finnomena_adapter.resolve_pvd_symbol",
+        return_value=("B-GLOBAL", True),
+    ):
+        res_pvd = adapter.fetch_nav_history("PVD_SINSA_GLOB")
+        assert res_pvd.status == "OK"
+        assert res_pvd.resolution_source == "BUILTIN_PVD"
+        assert res_pvd.resolved_symbol == "B-GLOBAL"
+
+    # 4. Empty response -> NO_DATA, NOT cached as fresh 24h
+    empty_payload = {"data": {"navs": []}}
+    with patch.object(adapter._session, "get", return_value=make_resp(empty_payload)) as mock_get:
+        res_empty_1 = adapter.fetch_nav_history("NEW-FUND")
+        res_empty_2 = adapter.fetch_nav_history("NEW-FUND")
+        assert res_empty_1.status == "NO_DATA"
+        assert res_empty_2.status == "NO_DATA"
+        assert mock_get.call_count == 2
+        assert "FID_EMPTY" not in adapter._nav_history_cache
+
+    # 5. Network failure with expired cache -> STALE (and existing cache preserved)
+    adapter._nav_history_cached_at["FID_BGLOBAL"] = 1.0  # expired
+    with patch.object(adapter._session, "get", side_effect=RuntimeError("timeout")):
+        res_stale = adapter.fetch_nav_history("B-GLOBAL")
+        assert res_stale.status == "STALE"
+        assert len(res_stale.series) == 2
+
+    # 6. Network failure with NO cache -> UNAVAILABLE
+    with patch.object(adapter._session, "get", side_effect=RuntimeError("timeout")):
+        res_unavail = adapter.fetch_nav_history("NEW-FUND")
+        assert res_unavail.status == "UNAVAILABLE"
+
+    # 7. Catalog load failure when empty -> UNAVAILABLE
+    adapter_no_cat = FinnomenaFundAdapter(cache_dir=str(tmp_path / "empty_cat"))
+    with patch.object(adapter_no_cat._session, "get", side_effect=RuntimeError("dns error")):
+        res_cat_fail = adapter_no_cat.fetch_nav_history("B-GLOBAL")
+        assert res_cat_fail.status == "UNAVAILABLE"
+
+
+def test_per_fund_nav_cache_and_legacy_fallback(tmp_path):
+    # 1. Writing creates nav_history/<fund_id>.json
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    adapter._catalog = {"FUND-A": "FID_A", "FUND-B": "FID_B"}
+    adapter._catalog_loaded_at = 9999999999.0
+
+    nav_resp = MagicMock()
+    nav_resp.raise_for_status.return_value = None
+    nav_resp.json.return_value = {
+        "data": {"navs": [{"date": "2026-05-01T00:00:00Z", "value": 11.25}]}
+    }
+    with patch.object(adapter._session, "get", return_value=nav_resp):
+        res_a = adapter.fetch_nav_history("FUND-A")
+        assert res_a.status == "OK"
+
+    assert (tmp_path / "nav_history" / "FID_A.json").exists()
+
+    # 2. Legacy combined cache file fallback when per-fund file is absent
+    import time
+    legacy_payload = {
+        "FID_B": {
+            "cached_at": time.time(),
+            "navs": {"2026-05-01": 9.8, "2026-05-02": 10.1},
+        }
+    }
+    (tmp_path / "finnomena_nav_history_cache.json").write_text(
+        json.dumps(legacy_payload), encoding="utf-8"
+    )
+    adapter2 = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    adapter2._catalog = {"FUND-A": "FID_A", "FUND-B": "FID_B"}
+    adapter2._catalog_loaded_at = 9999999999.0
+    with patch.object(adapter2._session, "get", side_effect=AssertionError("Should read cache")):
+        res_a2 = adapter2.fetch_nav_history("FUND-A")
+        res_b2 = adapter2.fetch_nav_history("FUND-B")
+        assert res_a2.status == "OK" and len(res_a2.series) == 1
+        assert res_b2.status == "OK" and len(res_b2.series) == 2

@@ -3768,6 +3768,198 @@
         }
       }
     },
+    "/api/portfolio/funds/search": {
+      "get": {
+        "tags": [
+          "Portfolio Funds"
+        ],
+        "summary": "Search Thai mutual fund catalog by short code or Thai/English name",
+        "description": "Searches the Thai mutual fund directory. Declared before {symbol:path} routes.",
+        "operationId": "search_funds_endpoint_api_portfolio_funds_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Search query (code or name)",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Search query (code or name)"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FundSearchItemDTO"
+                  },
+                  "title": "Response Search Funds Endpoint Api Portfolio Funds Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/funds/compare": {
+      "post": {
+        "tags": [
+          "Portfolio Funds"
+        ],
+        "summary": "Compare 2 to 4 mutual funds (Base-100 chart, weekly correlations, overlaps)",
+        "description": "Compares 2-4 unique funds using aligned NAV series and ISO-week correlations.",
+        "operationId": "compare_funds_endpoint_api_portfolio_funds_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FundCompareRequestDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundCompareResponseDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/funds/{symbol}/performance": {
+      "get": {
+        "tags": [
+          "Portfolio Funds"
+        ],
+        "summary": "Get single fund NAV performance, risk metrics, provenance, and chart series",
+        "description": "Returns deterministic Decimal-backed NAV returns, risk metrics, and downsampled curve.",
+        "operationId": "get_fund_performance_endpoint_api_portfolio_funds__symbol__performance_get",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "3M",
+                "6M",
+                "YTD",
+                "1Y",
+                "3Y",
+                "5Y",
+                "MAX"
+              ],
+              "type": "string",
+              "default": "3Y",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "include_benchmark",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Benchmark"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundPerformanceDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/funds/{symbol}/constituents": {
       "get": {
         "tags": [
@@ -3784,6 +3976,22 @@
             "schema": {
               "type": "string",
               "title": "Symbol"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Portfolio Id"
             }
           }
         ],
@@ -21610,6 +21818,310 @@
         ],
         "title": "FinraShortVolumeResponse"
       },
+      "FundBenchmarkPointDTO": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "fund_base100": {
+            "type": "number",
+            "title": "Fund Base100"
+          },
+          "benchmark_base100": {
+            "type": "number",
+            "title": "Benchmark Base100"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "fund_base100",
+          "benchmark_base100"
+        ],
+        "title": "FundBenchmarkPointDTO",
+        "description": "Aligned Base-100 point comparing a Thai mutual fund against its master ETF."
+      },
+      "FundCompareItemDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "STALE",
+              "NO_DATA",
+              "NOT_FOUND",
+              "UNAVAILABLE"
+            ],
+            "title": "Status"
+          },
+          "name_th": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Th"
+          },
+          "resolved_proxy_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Proxy Symbol"
+          },
+          "resolution_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "EXACT",
+                  "PLAN_OVERRIDE",
+                  "BUILTIN_PVD"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Source"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "THB"
+          },
+          "is_stale": {
+            "type": "boolean",
+            "title": "Is Stale",
+            "default": false
+          },
+          "dividend_policy": {
+            "type": "string",
+            "enum": [
+              "PAYING",
+              "NON_PAYING",
+              "UNKNOWN",
+              "NOT_INDICATED"
+            ],
+            "title": "Dividend Policy",
+            "default": "UNKNOWN"
+          },
+          "data_quality": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "LIMITED",
+              "INSUFFICIENT"
+            ],
+            "title": "Data Quality",
+            "default": "INSUFFICIENT"
+          },
+          "returns": {
+            "$ref": "#/components/schemas/FundReturnMetricsDTO"
+          },
+          "risk": {
+            "$ref": "#/components/schemas/FundRiskMetricsDTO"
+          },
+          "master_fund_ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Master Fund Ticker"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "status"
+        ],
+        "title": "FundCompareItemDTO",
+        "description": "Per-fund summary inside a multi-fund comparison response."
+      },
+      "FundCompareRequestDTO": {
+        "properties": {
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 2,
+            "title": "Symbols",
+            "description": "2 to 4 unique fund symbols"
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "3M",
+              "6M",
+              "YTD",
+              "1Y",
+              "3Y",
+              "5Y",
+              "MAX"
+            ],
+            "title": "Timeframe",
+            "description": "Comparison window timeframe",
+            "default": "3Y"
+          },
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id",
+            "description": "Optional portfolio ID for PVD proxy overrides"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbols"
+        ],
+        "title": "FundCompareRequestDTO",
+        "description": "Request payload for comparing 2-4 Thai mutual funds or PVD symbols."
+      },
+      "FundCompareResponseDTO": {
+        "properties": {
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "3M",
+              "6M",
+              "YTD",
+              "1Y",
+              "3Y",
+              "5Y",
+              "MAX"
+            ],
+            "title": "Timeframe"
+          },
+          "correlation_window": {
+            "type": "string",
+            "enum": [
+              "3M",
+              "6M",
+              "YTD",
+              "1Y",
+              "3Y",
+              "5Y",
+              "MAX"
+            ],
+            "title": "Correlation Window"
+          },
+          "aligned_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aligned Start Date"
+          },
+          "aligned_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aligned End Date"
+          },
+          "currency_warning_th": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency Warning Th"
+          },
+          "funds": {
+            "items": {
+              "$ref": "#/components/schemas/FundCompareItemDTO"
+            },
+            "type": "array",
+            "title": "Funds"
+          },
+          "normalized_series": {
+            "items": {
+              "$ref": "#/components/schemas/FundCompareSeriesPointDTO"
+            },
+            "type": "array",
+            "title": "Normalized Series"
+          },
+          "correlations": {
+            "items": {
+              "$ref": "#/components/schemas/FundPairwiseCorrelationDTO"
+            },
+            "type": "array",
+            "title": "Correlations"
+          },
+          "overlapping_holdings": {
+            "items": {
+              "$ref": "#/components/schemas/FundOverlapItemDTO"
+            },
+            "type": "array",
+            "title": "Overlapping Holdings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "timeframe",
+          "correlation_window"
+        ],
+        "title": "FundCompareResponseDTO",
+        "description": "Multi-fund comparison payload with aligned Base-100 chart, weekly correlations, and overlaps."
+      },
+      "FundCompareSeriesPointDTO": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "description": "Date (YYYY-MM-DD)"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Values",
+            "description": "Base-100 value per fund symbol"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date"
+        ],
+        "title": "FundCompareSeriesPointDTO",
+        "description": "Single point on an aligned Base-100 multi-fund comparison series."
+      },
       "FundConstituentsDTO": {
         "properties": {
           "fund_id": {
@@ -21709,6 +22221,591 @@
           "percent"
         ],
         "title": "FundHoldingItemDTO"
+      },
+      "FundNavPointDTO": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "description": "Date (YYYY-MM-DD)"
+          },
+          "nav": {
+            "type": "number",
+            "title": "Nav",
+            "description": "NAV per unit"
+          },
+          "drawdown_pct": {
+            "type": "number",
+            "title": "Drawdown Pct",
+            "description": "Drawdown from running peak (%)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "nav",
+          "drawdown_pct"
+        ],
+        "title": "FundNavPointDTO",
+        "description": "Single downsampled point on the fund NAV and underwater drawdown curve."
+      },
+      "FundOverlapItemDTO": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          },
+          "weights_by_symbol": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Weights By Symbol"
+          },
+          "overlap_weight_pct": {
+            "type": "number",
+            "title": "Overlap Weight Pct",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "FundOverlapItemDTO",
+        "description": "Constituent holding held across 2+ compared funds."
+      },
+      "FundPairwiseCorrelationDTO": {
+        "properties": {
+          "symbol_a": {
+            "type": "string",
+            "title": "Symbol A"
+          },
+          "symbol_b": {
+            "type": "string",
+            "title": "Symbol B"
+          },
+          "correlation": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation"
+          },
+          "common_weeks": {
+            "type": "integer",
+            "title": "Common Weeks",
+            "default": 0
+          },
+          "warning_th": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Th"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol_a",
+          "symbol_b"
+        ],
+        "title": "FundPairwiseCorrelationDTO",
+        "description": "ISO-week Pearson correlation between a pair of funds."
+      },
+      "FundPerformanceDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "Requested fund or PVD symbol"
+          },
+          "name_th": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Th",
+            "description": "Full Thai/English display name"
+          },
+          "resolved_proxy_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Proxy Symbol",
+            "description": "Underlying proxy fund symbol when resolved via PVD mapping"
+          },
+          "resolution_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "EXACT",
+                  "PLAN_OVERRIDE",
+                  "BUILTIN_PVD"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Source",
+            "description": "How the symbol was resolved (EXACT, PLAN_OVERRIDE, BUILTIN_PVD)"
+          },
+          "latest_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Nav",
+            "description": "Latest NAV per unit from history series"
+          },
+          "latest_nav_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Nav Date",
+            "description": "Date of latest NAV (YYYY-MM-DD)"
+          },
+          "daily_percent_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Percent Change",
+            "description": "Daily percent change derived from the last two NAV points"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "description": "Fund share-class currency",
+            "default": "THB"
+          },
+          "currency_source": {
+            "type": "string",
+            "enum": [
+              "INFERRED",
+              "DEFAULT"
+            ],
+            "title": "Currency Source",
+            "description": "Whether currency was inferred",
+            "default": "DEFAULT"
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "3M",
+              "6M",
+              "YTD",
+              "1Y",
+              "3Y",
+              "5Y",
+              "MAX"
+            ],
+            "title": "Timeframe",
+            "description": "Selected timeframe for risk metrics and chart",
+            "default": "3Y"
+          },
+          "effective_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Start Date",
+            "description": "First NAV date in selected timeframe"
+          },
+          "effective_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective End Date",
+            "description": "Last NAV date in selected timeframe"
+          },
+          "observations": {
+            "type": "integer",
+            "title": "Observations",
+            "description": "Number of NAV observations in selected timeframe",
+            "default": 0
+          },
+          "data_quality": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "LIMITED",
+              "INSUFFICIENT"
+            ],
+            "title": "Data Quality",
+            "description": "Data coverage quality level",
+            "default": "INSUFFICIENT"
+          },
+          "is_stale": {
+            "type": "boolean",
+            "title": "Is Stale",
+            "description": "True if served from expired cache during upstream failure",
+            "default": false
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At",
+            "description": "ISO UTC timestamp of cached/fetched history"
+          },
+          "return_basis": {
+            "type": "string",
+            "const": "NAV_PRICE_ONLY",
+            "title": "Return Basis",
+            "description": "Return basis (always excludes cash dividends)",
+            "default": "NAV_PRICE_ONLY"
+          },
+          "dividend_policy": {
+            "type": "string",
+            "enum": [
+              "PAYING",
+              "NON_PAYING",
+              "UNKNOWN",
+              "NOT_INDICATED"
+            ],
+            "title": "Dividend Policy",
+            "description": "Dividend distribution policy classification",
+            "default": "UNKNOWN"
+          },
+          "caveat_message_th": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caveat Message Th",
+            "description": "Thai disclaimer message if applicable"
+          },
+          "is_held_in_portfolio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Held In Portfolio",
+            "description": "True if requested symbol is held in portfolio_id (null when omitted)"
+          },
+          "portfolio_weight_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Weight Pct",
+            "description": "Holding weight (%) in portfolio_id (null when omitted or not held)"
+          },
+          "returns": {
+            "$ref": "#/components/schemas/FundReturnMetricsDTO"
+          },
+          "risk": {
+            "$ref": "#/components/schemas/FundRiskMetricsDTO"
+          },
+          "nav_series": {
+            "items": {
+              "$ref": "#/components/schemas/FundNavPointDTO"
+            },
+            "type": "array",
+            "title": "Nav Series"
+          },
+          "benchmark_overlay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MasterBenchmarkOverlayDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "FundPerformanceDTO",
+        "description": "Complete single-fund performance, risk, provenance, and chart payload."
+      },
+      "FundReturnMetricsDTO": {
+        "properties": {
+          "return_1m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 1M Pct",
+            "description": "1-month NAV return (%)"
+          },
+          "return_3m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 3M Pct",
+            "description": "3-month NAV return (%)"
+          },
+          "return_6m_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 6M Pct",
+            "description": "6-month NAV return (%)"
+          },
+          "return_ytd_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Ytd Pct",
+            "description": "Year-to-date NAV return (%)"
+          },
+          "return_1y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 1Y Pct",
+            "description": "1-year NAV return (%)"
+          },
+          "cagr_3y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr 3Y Pct",
+            "description": "3-year annualized return CAGR (%)"
+          },
+          "cagr_5y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr 5Y Pct",
+            "description": "5-year annualized return CAGR (%)"
+          },
+          "since_inception_cagr_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Inception Cagr Pct",
+            "description": "Since-inception CAGR (%) when span >= 365 days"
+          }
+        },
+        "type": "object",
+        "title": "FundReturnMetricsDTO",
+        "description": "Fixed-horizon trailing return percentages computed on the full NAV series."
+      },
+      "FundRiskMetricsDTO": {
+        "properties": {
+          "annualized_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annualized Vol Pct",
+            "description": "Annualized volatility (%)"
+          },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct",
+            "description": "Maximum peak-to-trough drawdown (%)"
+          },
+          "max_drawdown_peak_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Peak Date",
+            "description": "Peak date before max drawdown"
+          },
+          "max_drawdown_trough_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Trough Date",
+            "description": "Trough date of max drawdown"
+          },
+          "recovery_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Days",
+            "description": "Calendar days from trough to recover prior peak (null if unrecovered)"
+          },
+          "sharpe_proxy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe Proxy",
+            "description": "Annualized return minus risk-free rate divided by annualized volatility"
+          },
+          "risk_free_rate_pct": {
+            "type": "number",
+            "title": "Risk Free Rate Pct",
+            "description": "Assumed risk-free rate (%) used for Sharpe proxy",
+            "default": 2.0
+          }
+        },
+        "type": "object",
+        "title": "FundRiskMetricsDTO",
+        "description": "Risk metrics calculated over the selected timeframe window."
+      },
+      "FundSearchItemDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol",
+            "description": "Fund short code / symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Thai/English display name"
+          },
+          "fund_id": {
+            "type": "string",
+            "title": "Fund Id",
+            "description": "Provider fund ID"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "fund_id"
+        ],
+        "title": "FundSearchItemDTO",
+        "description": "Search result item from the Thai mutual fund catalog."
       },
       "FundSectorItemDTO": {
         "properties": {
@@ -22107,6 +23204,128 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HeldFundAdvisoryMetricsDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name_th": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Th"
+          },
+          "resolved_proxy_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Proxy Symbol"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "THB"
+          },
+          "weight_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Pct"
+          },
+          "return_1y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 1Y Pct"
+          },
+          "cagr_3y_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr 3Y Pct"
+          },
+          "annualized_vol_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annualized Vol Pct"
+          },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
+          },
+          "sharpe_proxy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe Proxy"
+          },
+          "dividend_policy": {
+            "type": "string",
+            "title": "Dividend Policy",
+            "default": "UNKNOWN"
+          },
+          "data_quality": {
+            "type": "string",
+            "title": "Data Quality",
+            "default": "INSUFFICIENT"
+          },
+          "is_stale": {
+            "type": "boolean",
+            "title": "Is Stale",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "HeldFundAdvisoryMetricsDTO",
+        "description": "Compact held mutual fund / PVD performance & risk snapshot for Portfolio Advisory."
       },
       "HermesSyncStatusDTO": {
         "properties": {
@@ -25412,6 +26631,124 @@
         ],
         "title": "MarketValuationResponse"
       },
+      "MasterBenchmarkOverlayDTO": {
+        "properties": {
+          "master_ticker": {
+            "type": "string",
+            "title": "Master Ticker"
+          },
+          "master_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Master Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AVAILABLE",
+              "UNAVAILABLE_NO_FX",
+              "UNAVAILABLE_NO_DATA"
+            ],
+            "title": "Status"
+          },
+          "target_currency": {
+            "type": "string",
+            "title": "Target Currency",
+            "default": "THB"
+          },
+          "fx_converted": {
+            "type": "boolean",
+            "title": "Fx Converted",
+            "default": false
+          },
+          "price_basis": {
+            "type": "string",
+            "const": "DIVIDEND_ADJUSTED_CLOSE",
+            "title": "Price Basis",
+            "default": "DIVIDEND_ADJUSTED_CLOSE"
+          },
+          "aligned_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aligned Start Date"
+          },
+          "aligned_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aligned End Date"
+          },
+          "fund_window_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Window Return Pct"
+          },
+          "benchmark_window_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Window Return Pct"
+          },
+          "tracking_difference_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Difference Pct"
+          },
+          "note_th": {
+            "type": "string",
+            "title": "Note Th",
+            "default": ""
+          },
+          "aligned_series": {
+            "items": {
+              "$ref": "#/components/schemas/FundBenchmarkPointDTO"
+            },
+            "type": "array",
+            "title": "Aligned Series"
+          }
+        },
+        "type": "object",
+        "required": [
+          "master_ticker",
+          "status"
+        ],
+        "title": "MasterBenchmarkOverlayDTO",
+        "description": "FX-converted, dividend-adjusted master fund benchmark comparison overlay."
+      },
       "MemoryFilePreviewDTO": {
         "properties": {
           "filename": {
@@ -27771,6 +29108,13 @@
                 "type": "null"
               }
             ]
+          },
+          "fund_performance_summary": {
+            "items": {
+              "$ref": "#/components/schemas/HeldFundAdvisoryMetricsDTO"
+            },
+            "type": "array",
+            "title": "Fund Performance Summary"
           }
         },
         "type": "object",

@@ -44,6 +44,8 @@ _equity_report_provider: Optional[Callable[[str], str]] = None
 _equity_promises_provider: Optional[Callable[[str], str]] = None
 _portfolio_provider: Optional[Callable[[], str]] = None
 _look_through_provider: Optional[Callable[[], str]] = None
+_fund_performance_provider: Optional[Callable[[str, str], str]] = None
+_fund_compare_provider: Optional[Callable[[list[str], str], str]] = None
 _advisory_provider: Optional[Callable[[], str]] = None
 _opportunity_provider: Optional[Callable[[], str]] = None
 _essence_buckets_provider: Optional[Callable[[], str]] = None
@@ -187,6 +189,16 @@ def set_portfolio_provider(provider: Callable[[], str]) -> None:
 def set_look_through_provider(provider: Callable[[], str]) -> None:
     global _look_through_provider
     _look_through_provider = provider
+
+
+def set_fund_performance_provider(provider: Callable[[str, str], str]) -> None:
+    global _fund_performance_provider
+    _fund_performance_provider = provider
+
+
+def set_fund_compare_provider(provider: Callable[[list[str], str], str]) -> None:
+    global _fund_compare_provider
+    _fund_compare_provider = provider
 
 
 def set_advisory_provider(provider: Callable[[], str]) -> None:
@@ -386,6 +398,51 @@ def get_portfolio_look_through() -> str:
     except Exception as exc:
         log.warning("look_through_provider error: %s", exc)
         return f"Error: portfolio look-through service unavailable ({exc})"
+
+
+@tool
+def get_fund_performance(symbol: str, timeframe: str = "3Y") -> str:
+    """ดึงผลตอบแทนย้อนหลัง ความเสี่ยง (Volatility, Max Drawdown, Sharpe Proxy) และข้อมูลที่มา/คำเตือนปันผลของกองทุนรวมไทยหรือ PVD.
+
+    Args:
+        symbol: รหัสกองทุนรวมไทยหรือรหัส PVD เช่น 'B-GLOBAL', 'K-USXNDQ-A(A)', 'PVD_US_EQ'.
+        timeframe: ช่วงเวลาสำหรับคำนวณความเสี่ยง ('3M', '6M', 'YTD', '1Y', '3Y', '5Y', 'MAX'). ค่าเริ่มต้น '3Y'.
+
+    Returns:
+        str: JSON ข้อมูลผลตอบแทน ความเสี่ยง วันที่ข้อมูล สถานะ cache และคำเตือน หรือข้อความ 'Error: ...'.
+    """
+    clean_sym = (symbol or "").strip()
+    if not clean_sym:
+        return "Error: symbol is required"
+    try:
+        if _fund_performance_provider is not None:
+            return _fund_performance_provider(clean_sym, timeframe or "3Y")
+        return "Error: fund performance service unavailable (provider not connected)"
+    except Exception as exc:
+        log.warning("fund_performance_provider error for %s: %s", clean_sym, exc)
+        return f"Error: fund performance service unavailable ({exc})"
+
+
+@tool
+def compare_mutual_funds(symbols: list[str], timeframe: str = "3Y") -> str:
+    """เปรียบเทียบกองทุนรวมไทยหรือ PVD จำนวน 2–4 กองทุน ทั้งผลตอบแทน ความเสี่ยง สหสัมพันธ์รายสัปดาห์ และไส้ในที่ถือซ้ำซ้อน.
+
+    Args:
+        symbols: รายชื่อรหัสกองทุน 2–4 กองทุน เช่น ['B-GLOBAL', 'K-CHANGE-A(A)'].
+        timeframe: ช่วงเวลาเปรียบเทียบ ('3M', '6M', 'YTD', '1Y', '3Y', '5Y', 'MAX'). ค่าเริ่มต้น '3Y'.
+
+    Returns:
+        str: JSON ผลการเปรียบเทียบ คำเตือนสกุลเงิน/ปันผล สหสัมพันธ์รายสัปดาห์ และ overlapping holdings หรือข้อความ 'Error: ...'.
+    """
+    if not isinstance(symbols, list) or len(symbols) < 2 or len(symbols) > 4:
+        return "Error: compare_mutual_funds requires 2 to 4 fund symbols"
+    try:
+        if _fund_compare_provider is not None:
+            return _fund_compare_provider(symbols, timeframe or "3Y")
+        return "Error: fund compare service unavailable (provider not connected)"
+    except Exception as exc:
+        log.warning("fund_compare_provider error for %s: %s", symbols, exc)
+        return f"Error: fund compare service unavailable ({exc})"
 
 
 @tool
@@ -963,7 +1020,7 @@ def batch_synthesize_portfolio_theses(portfolio_id: str = "default", dry_run: bo
         return f"Error: เกิดข้อผิดพลาดในการรัน Batch สังเคราะห์ Theses ({e})"
 
 
-# All 29 Tools across 8 Domains
+# All 31 Tools across 8 Domains
 ALL_TRINITY_TOOLS = [
     # Domain 1: Macro & Geopolitics
     get_latest_macro_summary,
@@ -978,6 +1035,8 @@ ALL_TRINITY_TOOLS = [
     # Domain 3: Portfolio & Advisory
     get_portfolio_overview,
     get_portfolio_look_through,
+    get_fund_performance,
+    compare_mutual_funds,
     get_portfolio_advisory_and_alerts,
     get_portfolio_opportunities,
     get_morning_delta_briefing,
@@ -1028,13 +1087,27 @@ TRINITY_TOOL_GROUPS: tuple[ToolGroupSpec, ...] = (
         tools=(
             get_portfolio_overview,
             get_portfolio_look_through,
+            get_fund_performance,
+            compare_mutual_funds,
             get_portfolio_advisory_and_alerts,
             get_portfolio_opportunities,
             get_morning_delta_briefing,
             get_investor_essence_and_buckets,
         ),
-        keywords=("portfolio", "holding", "nav", "rebalance", "bucket", "risk", "พอร์ต", "จัดสรร"),
-        description="Portfolio positions, look-through exposure, morning delta, and investor identity",
+        keywords=(
+            "portfolio",
+            "holding",
+            "nav",
+            "rebalance",
+            "bucket",
+            "risk",
+            "fund",
+            "drawdown",
+            "พอร์ต",
+            "จัดสรร",
+            "กองทุน",
+        ),
+        description="Portfolio positions, look-through exposure, mutual fund performance/comparison, morning delta, and investor identity",
     ),
     ToolGroupSpec(
         name="market_screener",
@@ -1089,7 +1162,7 @@ def get_wrapped_trinity_tools():
 
 
 def create_mcp_server() -> Any:
-    """Construct a FastMCP server instance exposing all 29 Trinity tools."""
+    """Construct a FastMCP server instance exposing all 31 Trinity tools."""
     try:
         from fastmcp import FastMCP
         server = FastMCP(

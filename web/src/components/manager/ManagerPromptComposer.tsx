@@ -22,6 +22,8 @@ interface ManagerPromptComposerProps {
   onClearPinnedCards?: () => void
   focusSignal?: number
   compact?: boolean
+  prefillPrompt?: string | null
+  onPrefillConsumed?: () => void
 }
 
 const CONTEXT_PILLS = [
@@ -69,6 +71,8 @@ export default function ManagerPromptComposer({
   onClearPinnedCards,
   focusSignal = 0,
   compact = false,
+  prefillPrompt = null,
+  onPrefillConsumed,
 }: ManagerPromptComposerProps) {
   const [input, setInput] = useState('')
   const [selectedPills, setSelectedPills] = useState<string[]>([])
@@ -80,6 +84,16 @@ export default function ManagerPromptComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fillGlowTimerRef = useRef<number | null>(null)
   const cursorTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!prefillPrompt || !prefillPrompt.trim()) return
+    setInput(prefillPrompt)
+    setJustFilled(true)
+    if (fillGlowTimerRef.current !== null) window.clearTimeout(fillGlowTimerRef.current)
+    fillGlowTimerRef.current = window.setTimeout(() => setJustFilled(false), 1200)
+    textareaRef.current?.focus()
+    onPrefillConsumed?.()
+  }, [prefillPrompt, onPrefillConsumed])
 
   useEffect(() => {
     return () => {

@@ -29,6 +29,7 @@ from schemas.portfolio_advisory_schemas import (
     AdvisorySidecarRecord,
     DataAnomalyWarningDTO,
     DualCurrencyCashPlanDTO,
+    HeldFundAdvisoryMetricsDTO,
     HoldingAdvisoryDTO,
     LotSizingDTO,
     PortfolioAdvisoryNarrativeDTO,
@@ -180,6 +181,11 @@ def _convert_report_to_dto(
         for w in report.anomaly_warnings
     ]
 
+    fund_perf_dtos = [
+        HeldFundAdvisoryMetricsDTO(**row)
+        for row in (getattr(report, "fund_performance_summary", None) or [])
+    ]
+
     return PortfolioAdvisoryResponseDTO(
         evaluated_at=report.evaluated_at,
         data_mode=report.data_mode.value,
@@ -194,6 +200,7 @@ def _convert_report_to_dto(
         macro_regime_summary=report.macro_regime_summary,
         cached_narrative=narrative,
         look_through_summary=look_through_summary,
+        fund_performance_summary=fund_perf_dtos,
     )
 
 
@@ -228,6 +235,7 @@ class PortfolioAdvisoryService:
         synthesizer_port: AdvisorySynthesizerPort,
         look_through_service: Optional[Any] = None,
         action_engine: Optional[PortfolioActionEnginePort] = None,
+        fund_performance_service: Optional[Any] = None,
     ) -> None:
         self._portfolio_reader = portfolio_reader
         self._macro_reader = macro_reader
@@ -236,6 +244,7 @@ class PortfolioAdvisoryService:
         self._synthesizer_port = synthesizer_port
         self._look_through_service = look_through_service
         self._action_engine = action_engine
+        self._fund_performance_service = fund_performance_service
         self._synth_locks_guard = threading.Lock()
         self._synth_locks: Dict[str, threading.Lock] = {}
 
@@ -269,7 +278,7 @@ class PortfolioAdvisoryService:
             except Exception as e:
                 log.warning("Could not calculate look-through summary for %s: %s", portfolio_id, e)
 
-        return evaluate_portfolio_advisory(
+        report = evaluate_portfolio_advisory(
             portfolio_state=portfolio_state,
             macro_direction=macro_strategy,
             sector_rotation_snapshot=sector_rotation,
@@ -277,6 +286,52 @@ class PortfolioAdvisoryService:
             watchlist_sidecars=watchlist_sidecars,
             look_through_summary=lt_summary,
         )
+
+        if self._fund_performance_service is not None:
+            try:
+                from decimal import Decimal
+                holdings = getattr(portfolio_state, "holdings", None) or []
+                total_val = Decimal("0")
+                fund_vals: Dict[str, Decimal] = {}
+                for h in holdings:
+                    if getattr(h, "status", "active") != "active":
+                        continue
+                    try:
+                        val = Decimal(str(getattr(h, "market_value_thb", 0) or 0))
+                    except Exception:
+                        val = Decimal("0")
+                    if val > Decimal("0"):
+                        total_val += val
+                    sym = str(getattr(h, "symbol", "") or "").strip()
+                    a_type = str(getattr(h, "asset_type", "") or "").strip().upper()
+                    if sym and (
+                        a_type in ("FUND", "MUTUAL_FUND", "PVD")
+                        or sym.upper().startswith("PVD_")
+                    ):
+                        fund_vals[sym] = fund_vals.get(sym, Decimal("0")) + val
+
+                if fund_vals:
+                    weights = {
+                        s: ((v / total_val) * Decimal("100")).quantize(Decimal("0.01"))
+                        for s, v in fund_vals.items()
+                        if total_val > Decimal("0") and v > Decimal("0")
+                    }
+                    fund_summary, fund_warnings = self._fund_performance_service.evaluate_held_funds_for_advisory(
+                        symbols=list(fund_vals.keys()),
+                        portfolio_id=portfolio_id,
+                        weights_by_symbol=weights,
+                    )
+                    report.fund_performance_summary = fund_summary
+                    existing_keys = {(w.guardrail_code, w.ticker) for w in report.anomaly_warnings}
+                    for fw in fund_warnings:
+                        key = (fw.guardrail_code, fw.ticker)
+                        if key not in existing_keys:
+                            report.anomaly_warnings.append(fw)
+                            existing_keys.add(key)
+            except Exception as e:
+                log.warning("Fail-open held-fund enrichment failed for %s: %s", portfolio_id, e)
+
+        return report
 
     def get_portfolio_advisory(
         self,
@@ -358,6 +413,7 @@ class PortfolioAdvisoryService:
             anomaly_warnings=response_dto.anomaly_warnings,
             narrative=narrative,
             look_through_summary=lt_summary,
+            fund_performance_summary=response_dto.fund_performance_summary,
         )
         try:
             self._vault_port.save_advisory_sidecar(sidecar_record, portfolio_id=portfolio_id)

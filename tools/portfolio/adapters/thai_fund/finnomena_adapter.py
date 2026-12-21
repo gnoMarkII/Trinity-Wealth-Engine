@@ -11,6 +11,11 @@ from typing import Optional, Dict, Any, List, Tuple
 import requests
 
 from core.logger import get_logger
+from core.portfolio.fund_performance_models import (
+    FundNavHistory,
+    NavHistoryStatus,
+    NavResolutionSource,
+)
 from core.portfolio.sector_taxonomy import normalize_sector_name
 from tools._atomic_io import _atomic_write_to
 from tools.portfolio.adapters.thai_fund.master_fund_catalog import find_master_fund
@@ -72,8 +77,11 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         self._names_cache_file = self._cache_dir / "finnomena_funds_names.json"
         self._constituents_cache_file = self._cache_dir / "finnomena_constituents_cache.json"
         self._nav_history_cache_file = self._cache_dir / "finnomena_nav_history_cache.json"
-        
+        self._nav_history_dir = self._cache_dir / "nav_history"
+
         self._lock = threading.RLock()
+        self._owner_thread_id = threading.get_ident()
+        self._thread_local = threading.local()
         self._catalog: Dict[str, str] = {}  # normalized_code -> fund_id
         self._fund_names: Dict[str, str] = {}  # normalized_code -> full fund name (Thai/English)
         self._catalog_loaded_at: float = 0.0
@@ -85,6 +93,21 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         self._constituents_loaded: bool = False
         self._session = requests.Session()
         self._session.headers.update({"User-Agent": _USER_AGENT})
+
+    def _get_http_session(self) -> requests.Session:
+        """Return main session on creating thread (preserving test mocks) or thread-local session on workers."""
+        if threading.get_ident() == self._owner_thread_id:
+            return self._session
+        sess = getattr(self._thread_local, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            sess.headers.update({"User-Agent": _USER_AGENT})
+            self._thread_local.session = sess
+        return sess
+
+    def _per_fund_nav_cache_path(self, fund_id: str) -> Path:
+        safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(fund_id).strip()) or "unknown"
+        return self._nav_history_dir / f"{safe_id}.json"
 
     def _normalize_code(self, symbol: str) -> str:
         """Normalize symbol for consistent lookup."""
@@ -317,6 +340,42 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             log.warning("Failed to fetch NAV for %s (id=%s): %s", clean_sym, fund_id, e)
             return None
 
+    def _load_nav_history_for_fund(self, fund_id: str) -> None:
+        """Load per-fund cache file first, falling back to legacy combined cache file."""
+        with self._lock:
+            if fund_id in self._nav_history_cache:
+                return
+        per_fund_path = self._per_fund_nav_cache_path(fund_id)
+        if per_fund_path.exists():
+            try:
+                with open(per_fund_path, "r", encoding="utf-8") as f:
+                    entry = json.load(f)
+                if isinstance(entry, dict) and isinstance(entry.get("navs"), dict):
+                    navs = {str(k): float(v) for k, v in entry["navs"].items()}
+                    cached_at = float(entry.get("cached_at", 0.0))
+                    with self._lock:
+                        if fund_id not in self._nav_history_cache:
+                            self._nav_history_cache[fund_id] = navs
+                            self._nav_history_cached_at[fund_id] = cached_at
+                    return
+            except Exception as e:
+                log.warning("Failed to load per-fund NAV cache for %s: %s", fund_id, e)
+        self._load_nav_history_disk_cache()
+
+    def _save_nav_history_for_fund(self, fund_id: str, navs: Dict[str, float], cached_at: float) -> None:
+        """Atomically persist a single fund's NAV history file under nav_history/<fund_id>.json."""
+        try:
+            from tools.archivist.maintenance_guard import assert_write_allowed
+            assert_write_allowed(self._cache_dir)
+            self._nav_history_dir.mkdir(parents=True, exist_ok=True)
+            payload = {"cached_at": cached_at, "navs": navs}
+            _atomic_write_to(
+                self._per_fund_nav_cache_path(fund_id),
+                json.dumps(payload, ensure_ascii=False),
+            )
+        except Exception as e:
+            log.warning("Failed to save per-fund NAV cache for %s: %s", fund_id, e)
+
     def _load_nav_history_disk_cache(self) -> None:
         with self._lock:
             if self._nav_history_disk_loaded:
@@ -327,13 +386,17 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                         raw = json.load(f)
                         if isinstance(raw, dict):
                             for fid, entry in raw.items():
-                                if isinstance(entry, dict) and isinstance(entry.get("navs"), dict):
+                                if (
+                                    fid not in self._nav_history_cache
+                                    and isinstance(entry, dict)
+                                    and isinstance(entry.get("navs"), dict)
+                                ):
                                     self._nav_history_cache[fid] = {
                                         str(k): float(v) for k, v in entry["navs"].items()
                                     }
                                     self._nav_history_cached_at[fid] = float(entry.get("cached_at", 0.0))
                 except Exception as e:
-                    log.warning("Failed to load NAV history cache: %s", e)
+                    log.warning("Failed to load legacy NAV history cache: %s", e)
             self._nav_history_disk_loaded = True
 
     def _save_nav_history_disk_cache(self) -> None:
@@ -369,6 +432,78 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                 fund_id = self.get_fund_id(resolved_sym[:-1] + "(E)") or self.get_fund_id(resolved_sym[:-1] + "-E")
         return fund_id
 
+    @staticmethod
+    def _epoch_to_iso(epoch: float) -> Optional[str]:
+        if epoch <= 0.0:
+            return None
+        return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def _fetch_or_load_nav_history_by_id(
+        self,
+        fund_id: str,
+        label: str,
+    ) -> Tuple[NavHistoryStatus, Dict[str, float], Optional[str]]:
+        """Fetch or load cached NAV history dict by fund_id without caching empty responses."""
+        self._load_nav_history_for_fund(fund_id)
+        now = time.time()
+        with self._lock:
+            cached = self._nav_history_cache.get(fund_id)
+            cached_at = self._nav_history_cached_at.get(fund_id, 0.0)
+            has_cached = bool(cached)
+            is_fresh = has_cached and (cached_at == 0.0 or (now - cached_at) < self._catalog_ttl)
+            if is_fresh and cached is not None:
+                return "OK", dict(cached), self._epoch_to_iso(cached_at)
+
+        url = _NAV_HISTORY_URL_TEMPLATE.format(fund_id=fund_id)
+        try:
+            log.info("Fetching historical NAV series for %s (id=%s)...", label, fund_id)
+            resp = self._get_http_session().get(url, timeout=self._timeout)
+            resp.raise_for_status()
+            res_data = resp.json()
+
+            nav_items = []
+            if isinstance(res_data, dict):
+                inner_data = res_data.get("data")
+                if isinstance(inner_data, dict):
+                    nav_items = inner_data.get("navs", [])
+                elif isinstance(inner_data, list):
+                    nav_items = inner_data
+
+            history_dict: Dict[str, float] = {}
+            for item in nav_items:
+                if not isinstance(item, dict):
+                    continue
+                raw_d = item.get("date", "")
+                raw_v = item.get("value")
+                if raw_d and raw_v is not None:
+                    try:
+                        val_f = float(raw_v)
+                    except (TypeError, ValueError):
+                        continue
+                    if val_f > 0.0:
+                        history_dict[str(raw_d)[:10]] = val_f
+
+            fetched_iso = self._epoch_to_iso(now)
+            if not history_dict:
+                # Never cache empty responses as fresh or overwrite valid cached history.
+                if has_cached and cached is not None:
+                    return "STALE", dict(cached), self._epoch_to_iso(cached_at)
+                return "NO_DATA", {}, fetched_iso
+
+            with self._lock:
+                self._nav_history_cache[fund_id] = history_dict
+                self._nav_history_cached_at[fund_id] = now
+            self._save_nav_history_for_fund(fund_id, history_dict, now)
+            return "OK", dict(history_dict), fetched_iso
+        except Exception as e:
+            log.warning("Failed to fetch historical NAV for %s (id=%s): %s", label, fund_id, e)
+            with self._lock:
+                cached_after = self._nav_history_cache.get(fund_id)
+                cached_at_after = self._nav_history_cached_at.get(fund_id, 0.0)
+            if cached_after:
+                return "STALE", dict(cached_after), self._epoch_to_iso(cached_at_after)
+            return "UNAVAILABLE", {}, None
+
     def _ensure_nav_history(self, symbol: str) -> Optional[Dict[str, float]]:
         clean_sym = symbol.strip()
         fund_id = self._resolve_fund_id_with_fallbacks(clean_sym)
@@ -376,46 +511,58 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             log.debug("Symbol '%s' not found for historical NAV query.", clean_sym)
             return None
 
-        self._load_nav_history_disk_cache()
-        now = time.time()
-        cached_at = self._nav_history_cached_at.get(fund_id, 0.0)
-        is_fresh = fund_id in self._nav_history_cache and (
-            cached_at == 0.0 or (now - cached_at) < self._catalog_ttl
+        status, history_dict, _ = self._fetch_or_load_nav_history_by_id(fund_id, clean_sym)
+        if status in ("UNAVAILABLE", "NOT_FOUND"):
+            return None
+        return history_dict
+
+    def fetch_nav_history(self, symbol: str) -> FundNavHistory:
+        """Fetch full NAV history with explicit status and provenance (no suffix fallback)."""
+        clean_sym = (symbol or "").strip()
+        if not clean_sym:
+            return FundNavHistory(status="NOT_FOUND", requested_symbol=clean_sym)
+
+        self._ensure_catalog()
+        if not self._catalog:
+            return FundNavHistory(status="UNAVAILABLE", requested_symbol=clean_sym)
+
+        norm = self._normalize_code(clean_sym)
+        fund_id = self.get_fund_id(clean_sym)
+        resolved_symbol: Optional[str] = None
+        resolution_source: Optional[NavResolutionSource] = None
+
+        if fund_id:
+            resolved_symbol = norm
+            resolution_source = "EXACT"
+        else:
+            pvd_sym, is_pvd = resolve_pvd_symbol(clean_sym)
+            if is_pvd and pvd_sym:
+                pvd_norm = self._normalize_code(pvd_sym)
+                pvd_fid = self.get_fund_id(pvd_norm)
+                if pvd_fid:
+                    fund_id = pvd_fid
+                    resolved_symbol = pvd_norm
+                    resolution_source = "BUILTIN_PVD"
+
+        if not fund_id:
+            return FundNavHistory(status="NOT_FOUND", requested_symbol=clean_sym)
+
+        status, history_dict, fetched_at = self._fetch_or_load_nav_history_by_id(fund_id, clean_sym)
+        series_list: List[Tuple[str, Decimal]] = []
+        for d_str in sorted(history_dict.keys()):
+            val = history_dict[d_str]
+            if val is not None and val > 0.0:
+                series_list.append((d_str, Decimal(str(round(val, 4)))))
+
+        return FundNavHistory(
+            status=status,
+            requested_symbol=clean_sym,
+            resolved_symbol=resolved_symbol,
+            fund_id=fund_id,
+            resolution_source=resolution_source,
+            series=tuple(series_list),
+            fetched_at=fetched_at,
         )
-        if not is_fresh:
-            url = _NAV_HISTORY_URL_TEMPLATE.format(fund_id=fund_id)
-            try:
-                log.info("Fetching historical NAV series for %s (id=%s)...", clean_sym, fund_id)
-                resp = self._session.get(url, timeout=self._timeout)
-                resp.raise_for_status()
-                res_data = resp.json()
-
-                nav_items = []
-                if isinstance(res_data, dict):
-                    inner_data = res_data.get("data")
-                    if isinstance(inner_data, dict):
-                        nav_items = inner_data.get("navs", [])
-                    elif isinstance(inner_data, list):
-                        nav_items = inner_data
-
-                history_dict: Dict[str, float] = {}
-                for item in nav_items:
-                    raw_d = item.get("date", "")
-                    raw_v = item.get("value")
-                    if raw_d and raw_v is not None:
-                        d_str = str(raw_d)[:10]
-                        history_dict[d_str] = float(raw_v)
-
-                with self._lock:
-                    self._nav_history_cache[fund_id] = history_dict
-                    self._nav_history_cached_at[fund_id] = now
-                    self._save_nav_history_disk_cache()
-            except Exception as e:
-                log.warning("Failed to fetch historical NAV for %s (id=%s): %s", clean_sym, fund_id, e)
-                if fund_id not in self._nav_history_cache:
-                    return None
-
-        return self._nav_history_cache.get(fund_id, {})
 
     def fetch_historical_nav(self, symbol: str, target_date: str) -> Optional[float]:
         """Fetch historical NAV for a Thai mutual fund on a specific date (YYYY-MM-DD).
@@ -539,7 +686,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             url = _PORTFOLIO_URL_TEMPLATE.format(fund_id=fund_id)
             try:
                 log.info("Fetching fund portfolio for %s (id=%s) from %s", resolved_sym, fund_id, url)
-                resp = self._session.get(url, timeout=self._timeout)
+                resp = self._get_http_session().get(url, timeout=self._timeout)
                 resp.raise_for_status()
                 res_json = resp.json()
                 if isinstance(res_json, dict):

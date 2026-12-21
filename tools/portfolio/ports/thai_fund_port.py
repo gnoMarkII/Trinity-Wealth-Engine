@@ -3,6 +3,8 @@ from decimal import Decimal
 from typing import Optional, Dict, List, Tuple
 from pydantic import BaseModel, Field
 
+from core.portfolio.fund_performance_models import FundNavHistory
+
 
 class FundNavData(BaseModel):
     """Normalized NAV data for a mutual fund."""
@@ -81,4 +83,8 @@ class ThaiFundPricePort(ABC):
     def fetch_nav_series(self, symbol: str, lookback_days: int = 756) -> List[Tuple[str, Decimal]]:
         """Fetch sorted ascending (YYYY-MM-DD, Decimal_nav) history series for a fund."""
         return []
+
+    def fetch_nav_history(self, symbol: str) -> FundNavHistory:
+        """Fetch full NAV history with explicit status and resolution provenance."""
+        return FundNavHistory(status="NOT_FOUND", requested_symbol=symbol)
 

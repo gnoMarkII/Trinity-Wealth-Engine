@@ -14,6 +14,8 @@ from tools.hermes_bridge.trinity_mcp_server import (
     get_equity_promises_and_reviews,
     get_portfolio_overview,
     get_portfolio_look_through,
+    get_fund_performance,
+    compare_mutual_funds,
     get_portfolio_advisory_and_alerts,
     get_portfolio_opportunities,
     get_investor_essence_and_buckets,
@@ -33,6 +35,8 @@ from tools.hermes_bridge.trinity_mcp_server import (
     set_equity_report_provider,
     set_equity_promises_provider,
     set_look_through_provider,
+    set_fund_performance_provider,
+    set_fund_compare_provider,
     set_essence_buckets_provider,
     set_screener_provider,
     set_research_job_dispatcher,
@@ -41,9 +45,9 @@ from api.dependencies import get_manager_chat_service, get_hermes_sync_service
 
 
 def test_wrapped_trinity_tools_count_and_names():
-    """Verify that all 29 tools across 8 domains are registered and wrapped."""
+    """Verify that all 31 tools across 8 domains are registered and wrapped."""
     tools = get_wrapped_trinity_tools()
-    assert len(tools) == 29
+    assert len(tools) == 31
     tool_names = {t.name for t in tools}
     expected_names = {
         "get_latest_macro_summary",
@@ -56,6 +60,8 @@ def test_wrapped_trinity_tools_count_and_names():
         "batch_synthesize_portfolio_theses",
         "get_portfolio_overview",
         "get_portfolio_look_through",
+        "get_fund_performance",
+        "compare_mutual_funds",
         "get_portfolio_advisory_and_alerts",
         "get_portfolio_opportunities",
         "get_morning_delta_briefing",
@@ -211,14 +217,43 @@ def test_get_manager_chat_service_wiring():
 
 
 def test_create_mcp_server_fastmcp():
-    """Verify FastMCP server instance creates and registers all 29 tools."""
+    """Verify FastMCP server instance creates and registers all 31 tools."""
     import asyncio
     from tools.hermes_bridge.trinity_mcp_server import create_mcp_server
 
     server = create_mcp_server()
     assert server is not None
     tools = asyncio.run(server.list_tools())
-    assert len(tools) == 29
+    assert len(tools) == 31
+
+
+def test_fund_performance_and_compare_mcp_tools():
+    """Verify fund performance & compare MCP tools delegate to injected providers and handle errors."""
+    set_fund_performance_provider(
+        lambda sym, tf: json.dumps({"symbol": sym, "timeframe": tf, "return_basis": "NAV_PRICE_ONLY"})
+    )
+    set_fund_compare_provider(
+        lambda syms, tf: json.dumps({"symbols": syms, "timeframe": tf, "correlation_window": tf})
+    )
+
+    perf_out = get_fund_performance.invoke({"symbol": "B-GLOBAL", "timeframe": "3Y"})
+    assert "NAV_PRICE_ONLY" in perf_out
+    assert "B-GLOBAL" in perf_out
+
+    assert "Error:" in get_fund_performance.invoke({"symbol": "  ", "timeframe": "3Y"})
+
+    cmp_out = compare_mutual_funds.invoke({"symbols": ["B-GLOBAL", "K-CHANGE-A(A)"], "timeframe": "1Y"})
+    assert "correlation_window" in cmp_out
+
+    assert "Error:" in compare_mutual_funds.invoke({"symbols": ["ONLY_ONE"], "timeframe": "3Y"})
+
+    def boom(*_args):
+        raise RuntimeError("upstream down")
+
+    set_fund_performance_provider(boom)
+    assert "upstream down" in get_fund_performance.invoke({"symbol": "B-GLOBAL", "timeframe": "3Y"})
+    set_fund_compare_provider(boom)
+    assert "upstream down" in compare_mutual_funds.invoke({"symbols": ["A", "B"], "timeframe": "3Y"})
 
 
 def test_hermes_sync_service_singleton():

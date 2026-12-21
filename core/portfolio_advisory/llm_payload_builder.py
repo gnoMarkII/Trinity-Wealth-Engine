@@ -165,4 +165,8 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
             ],
         }
 
+    held_funds = getattr(report, "fund_performance_summary", None)
+    if held_funds:
+        payload["held_funds_performance"] = held_funds
+
     return payload

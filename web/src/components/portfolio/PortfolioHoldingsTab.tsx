@@ -118,7 +118,7 @@ export default function PortfolioHoldingsTab({
           (f) => f.fund_code.trim().toUpperCase() === symbol.trim().toUpperCase(),
         )
         const proxyOverride = matchedFund?.proxy_symbol?.trim() || null
-        const res = await api.getFundConstituents(proxyOverride || symbol)
+        const res = await api.getFundConstituents(proxyOverride || symbol, portfolioId)
         if (res) {
           setFundConstituentsCache((prev) => ({ ...prev, [symbol]: { ...res, symbol } }))
         }
@@ -192,9 +192,10 @@ export default function PortfolioHoldingsTab({
         delete next[fundCode]
         return next
       })
+      api.invalidateFundApiCache?.()
       setFundLoadingMap((prev) => ({ ...prev, [fundCode]: true }))
       try {
-        const refreshed = await api.getFundConstituents(nextProxy || fundCode)
+        const refreshed = await api.getFundConstituents(nextProxy || fundCode, portfolioId, true)
         if (refreshed) {
           setFundConstituentsCache((prev) => ({ ...prev, [fundCode]: { ...refreshed, symbol: fundCode } }))
         }
@@ -1242,6 +1243,7 @@ export default function PortfolioHoldingsTab({
         directHoldingsSymbols={directHoldingsSymbols}
         watchlistedSymbols={watchlistedSymbols}
         onQuickAddToWatchlist={(draft) => setWatchlistDraft(draft)}
+        portfolioId={portfolioId}
         isPvdFund={drawerFundSymbol ? isPvdFundSymbol(drawerFundSymbol) : false}
         currentProxySymbol={
           drawerFundSymbol

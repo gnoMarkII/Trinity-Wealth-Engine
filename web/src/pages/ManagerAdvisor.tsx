@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, streamAdvisorChat } from '../api/client'
 import type {
   ActiveAgentStatusDTO,
@@ -72,8 +72,24 @@ export default function ManagerAdvisor() {
 
   // URL Search Params (e.g. ?view=kanban&card=<id>&job=<id>&tab=log)
   const [searchParams, setSearchParams] = useSearchParams()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [pendingPrefillPrompt, setPendingPrefillPrompt] = useState<string | null>(null)
   const initialView = searchParams.get('view')
   const hasInitialCardOrJob = Boolean(searchParams.get('card') || searchParams.get('job'))
+
+  useEffect(() => {
+    const stateObj = location.state as { prefillPrompt?: string } | null
+    const incoming = stateObj?.prefillPrompt
+    if (typeof incoming === 'string' && incoming.trim()) {
+      setPendingPrefillPrompt(incoming)
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+    }
+  }, [location.pathname, location.search, location.state, navigate])
+
+  const handlePrefillConsumed = useCallback(() => {
+    setPendingPrefillPrompt(null)
+  }, [])
 
   // 3-Mode Fluid Workspace State (Chat Focus | Split Desk | Board Focus)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() =>
@@ -970,6 +986,8 @@ export default function ManagerAdvisor() {
               onClearPinnedCards={handleClearPinnedCards}
               focusSignal={composerFocusSignal}
               compact={isBoardFocus}
+              prefillPrompt={pendingPrefillPrompt}
+              onPrefillConsumed={handlePrefillConsumed}
             />
           </footer>
         </section>

@@ -3762,6 +3762,7 @@ export interface PortfolioAdvisoryResponseDTO {
   } | null
   cached_narrative?: PortfolioAdvisoryNarrativeDTO | null
   look_through_summary?: PortfolioLookThroughReportDTO | null
+  fund_performance_summary?: HeldFundAdvisoryMetricsDTO[]
 }
 
 export interface SynthesizeAdvisoryPlaybookRequest {
@@ -4854,3 +4855,19 @@ export type PvdExposureSnapshotDTO = components['schemas']['PvdExposureSnapshotD
 export type PvdDataReadinessDTO = components['schemas']['PvdDataReadinessDTO']
 export type PvdExternalPortfolioMetaDTO = components['schemas']['PvdExternalPortfolioMetaDTO']
 export type PvdRecommendationResponseDTO = components['schemas']['PvdRecommendationResponseDTO']
+
+// === Mutual Fund Performance DTOs ===
+export type FundReturnMetricsDTO = components['schemas']['FundReturnMetricsDTO']
+export type FundRiskMetricsDTO = components['schemas']['FundRiskMetricsDTO']
+export type FundNavPointDTO = components['schemas']['FundNavPointDTO']
+export type FundPerformanceDTO = components['schemas']['FundPerformanceDTO']
+export type FundSearchItemDTO = components['schemas']['FundSearchItemDTO']
+export type FundCompareRequestDTO = components['schemas']['FundCompareRequestDTO']
+export type FundCompareSeriesPointDTO = components['schemas']['FundCompareSeriesPointDTO']
+export type FundCompareItemDTO = components['schemas']['FundCompareItemDTO']
+export type FundPairwiseCorrelationDTO = components['schemas']['FundPairwiseCorrelationDTO']
+export type FundOverlapItemDTO = components['schemas']['FundOverlapItemDTO']
+export type FundCompareResponseDTO = components['schemas']['FundCompareResponseDTO']
+export type FundBenchmarkPointDTO = components['schemas']['FundBenchmarkPointDTO']
+export type MasterBenchmarkOverlayDTO = components['schemas']['MasterBenchmarkOverlayDTO']
+export type HeldFundAdvisoryMetricsDTO = components['schemas']['HeldFundAdvisoryMetricsDTO']

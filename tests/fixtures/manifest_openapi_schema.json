@@ -4231,6 +4231,60 @@
         ]
       }
     },
+    "/api/portfolio/funds/compare": {
+      "post": {
+        "operationId": "compare_funds_endpoint_api_portfolio_funds_compare_post",
+        "tags": [
+          "Portfolio Funds"
+        ],
+        "summary": "Compare 2 to 4 mutual funds (Base-100 chart, weekly correlations, overlaps)",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/funds/search": {
+      "get": {
+        "operationId": "search_funds_endpoint_api_portfolio_funds_search_get",
+        "tags": [
+          "Portfolio Funds"
+        ],
+        "summary": "Search Thai mutual fund catalog by short code or Thai/English name",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Search query (code or name)",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/portfolio/funds/{symbol}/constituents": {
       "get": {
         "operationId": "get_fund_constituents_endpoint_api_portfolio_funds__symbol__constituents_get",
@@ -4246,6 +4300,92 @@
             "schema": {
               "type": "string",
               "title": "Symbol"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/funds/{symbol}/performance": {
+      "get": {
+        "operationId": "get_fund_performance_endpoint_api_portfolio_funds__symbol__performance_get",
+        "tags": [
+          "Portfolio Funds"
+        ],
+        "summary": "Get single fund NAV performance, risk metrics, provenance, and chart series",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "3M",
+                "6M",
+                "YTD",
+                "1Y",
+                "3Y",
+                "5Y",
+                "MAX"
+              ],
+              "type": "string",
+              "default": "3Y",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Portfolio Id"
+            }
+          },
+          {
+            "name": "include_benchmark",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Benchmark"
             }
           }
         ],

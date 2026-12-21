@@ -414,7 +414,7 @@ def test_stream_engine_slash_commands_compression_and_evolution_events(tmp_path:
     # Tool discovery & delegation safety
     assert "delegate_subagent_tasks" in DELEGATE_BLOCKED_TOOLS
     assert "update_advisor_memory" in DELEGATE_BLOCKED_TOOLS
-    assert len(ALL_TRINITY_TOOLS) == 29
+    assert len(ALL_TRINITY_TOOLS) == 31
     found_json = search_trinity_tools.invoke({"query": "macro"})
     assert "get_latest_macro_summary" in found_json
 

@@ -2454,6 +2454,8 @@ def get_bucket_planning_service():
 
 _FUND_LOOK_THROUGH_CACHE_KEY: Optional[tuple[str, str]] = None
 _FUND_LOOK_THROUGH_SERVICE = None
+_FUND_PERFORMANCE_CACHE_KEY: Optional[tuple[str, str]] = None
+_FUND_PERFORMANCE_SERVICE = None
 
 
 def get_fund_look_through_service():
@@ -2470,6 +2472,26 @@ def get_fund_look_through_service():
         )
         _FUND_LOOK_THROUGH_CACHE_KEY = current_key
     return _FUND_LOOK_THROUGH_SERVICE
+
+
+def get_fund_performance_service():
+    """Dependency provider for FundPerformanceService (cached singleton per vault/cache dir)."""
+    global _FUND_PERFORMANCE_SERVICE, _FUND_PERFORMANCE_CACHE_KEY
+    current_key = (str(_get_vault_path()), os.environ.get("FINNOMENA_CACHE_DIR", ""))
+    if _FUND_PERFORMANCE_SERVICE is None or _FUND_PERFORMANCE_CACHE_KEY != current_key:
+        from application.portfolio.fund_performance_service import FundPerformanceService
+        from tools.portfolio.adapters.advisory_vault_adapter import PortfolioStateAdapter
+        from tools.portfolio.adapters.thai_fund.benchmark_history_adapter import (
+            YFinanceBenchmarkHistoryAdapter,
+        )
+
+        _FUND_PERFORMANCE_SERVICE = FundPerformanceService(
+            portfolio_reader=PortfolioStateAdapter(),
+            fund_port=_get_pvd_finnomena_adapter(),
+            benchmark_port=YFinanceBenchmarkHistoryAdapter(),
+        )
+        _FUND_PERFORMANCE_CACHE_KEY = current_key
+    return _FUND_PERFORMANCE_SERVICE
 
 
 def get_portfolio_advisory_service():
@@ -2494,6 +2516,7 @@ def get_portfolio_advisory_service():
         synthesizer_port=AdvisorySynthesizerAdapter(),
         look_through_service=get_fund_look_through_service(),
         action_engine=DefaultPortfolioActionEngineAdapter(),
+        fund_performance_service=get_fund_performance_service(),
     )
 
 
@@ -2973,6 +2996,8 @@ def get_manager_chat_service(request: Request = None):
         set_equity_promises_provider,
         set_equity_report_provider,
         set_essence_buckets_provider,
+        set_fund_compare_provider,
+        set_fund_performance_provider,
         set_kanban_routine_provider,
         set_look_through_provider,
         set_macro_provider,
@@ -3321,6 +3346,51 @@ def get_manager_chat_service(request: Request = None):
             pass
         return "ข้อมูล Look-Through: สัดส่วนการลงทุนทางอ้อมกระจายตัวอยู่ในกองทุนดัชนีชั้นนำ"
 
+    def _get_fund_performance_data(symbol: str, timeframe: str = "3Y") -> str:
+        from application.portfolio.fund_performance_ports import (
+            FundDataUnavailableError,
+            FundNotFoundError,
+        )
+        tf = str(timeframe or "3Y").upper()
+        if tf not in ("3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"):
+            tf = "3Y"
+        try:
+            perf_svc = get_fund_performance_service()
+            dto = perf_svc.get_fund_performance_dto(
+                symbol=symbol,
+                timeframe=tf,  # type: ignore[arg-type]
+                portfolio_id="default",
+            )
+            payload = dto.model_dump(exclude={"nav_series"})
+            return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        except (FundNotFoundError, FundDataUnavailableError) as exc:
+            return f"Error: {exc}"
+        except Exception as exc:
+            return f"Error: ไม่สามารถดึงผลตอบแทนกองทุน '{symbol}' ได้ ({exc})"
+
+    def _compare_mutual_funds_data(symbols: list[str], timeframe: str = "3Y") -> str:
+        from application.portfolio.fund_performance_ports import (
+            FundCompareValidationError,
+            FundDataUnavailableError,
+            FundNotFoundError,
+        )
+        tf = str(timeframe or "3Y").upper()
+        if tf not in ("3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"):
+            tf = "3Y"
+        try:
+            perf_svc = get_fund_performance_service()
+            dto = perf_svc.compare_funds_dto(
+                symbols=symbols,
+                timeframe=tf,  # type: ignore[arg-type]
+                portfolio_id="default",
+            )
+            payload = dto.model_dump(exclude={"normalized_series"})
+            return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        except (FundCompareValidationError, FundNotFoundError, FundDataUnavailableError) as exc:
+            return f"Error: {exc}"
+        except Exception as exc:
+            return f"Error: ไม่สามารถเปรียบเทียบกองทุนได้ ({exc})"
+
     def _get_essence_buckets_data() -> str:
         try:
             from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
@@ -3404,6 +3474,8 @@ def get_manager_chat_service(request: Request = None):
     set_equity_report_provider(_get_equity_report_data)
     set_equity_promises_provider(_get_equity_promises_data)
     set_look_through_provider(_get_look_through_data)
+    set_fund_performance_provider(_get_fund_performance_data)
+    set_fund_compare_provider(_compare_mutual_funds_data)
     set_essence_buckets_provider(_get_essence_buckets_data)
     set_screener_provider(_get_screener_data)
     set_search_vault_provider(_search_vault_data)

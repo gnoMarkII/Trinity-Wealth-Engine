@@ -179,6 +179,7 @@ class PortfolioAdvisoryQuantReport:
     macro_regime_summary: Optional[dict[str, Any]] = None
     cached_narrative: Optional[dict[str, Any]] = None
     look_through_summary: Optional[Any] = None
+    fund_performance_summary: list[dict[str, Any]] = field(default_factory=list)
     synthesis_input_hash: str = ""
 
 
