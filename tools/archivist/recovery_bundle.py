@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Collection, Iterable, Mapping, Optional
 
 from tools.archivist.runtime_layout import VaultRuntimeLayout, runtime_layout, vault_id
 from tools.archivist.schema_registry import load_default_registry
@@ -85,12 +85,15 @@ def sqlite_online_backup(source: Path, destination: Path) -> dict[str, Any]:
     return {"source": str(source), "destination": str(destination), "sha256": sha256_file(destination), "table_counts": table_counts}
 
 
-def _copy_runtime_tree(source_root: Path, destination_root: Path) -> dict[str, Any]:
+def _copy_runtime_tree(
+    source_root: Path, destination_root: Path, exclude: Collection[str] = ()
+) -> dict[str, Any]:
     if not source_root.is_dir():
         return {"source_root": str(source_root), "present": False, "files": [], "databases": []}
     files: list[dict[str, Any]] = []
     databases: list[dict[str, Any]] = []
-    for source in sorted(source_root.rglob("*")):
+    top_level = [item for item in sorted(source_root.iterdir()) if item.name not in exclude]
+    for source in [path for item in top_level for path in ([item] if item.is_file() else sorted(item.rglob("*")))]:
         if not source.is_file():
             continue
         if any(source.name.endswith(suffix) for suffix in _TRANSIENT_SUFFIXES):
@@ -346,9 +349,14 @@ def create_recovery_bundle(
     output_dir: str | Path,
     runtime_base: str | Path | None = None,
     extra_runtime_roots: Optional[Mapping[str, str | Path]] = None,
+    runtime_exclude: Collection[str] = (),
+    extra_runtime_exclude: Optional[Mapping[str, Collection[str]]] = None,
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Create a hashed Vault-platform recovery bundle without mutating source state."""
+    """Create a hashed Vault-platform recovery bundle without mutating source state.
+
+    ``runtime_exclude`` and ``extra_runtime_exclude`` (by label) name top-level entries to leave out.
+    """
 
     vault = Path(vault_root).resolve()
     if not vault.is_dir():
@@ -360,11 +368,15 @@ def create_recovery_bundle(
     bundle_root.mkdir(parents=True, exist_ok=False)
     snapshot_path, snapshot_sha = create_vault_snapshot(vault_root=vault, backup_dir=bundle_root / "vault")
     runtime_records: dict[str, Any] = {
-        "canonical": _copy_runtime_tree(layout.root, bundle_root / "runtime" / layout.vault_id),
+        "canonical": _copy_runtime_tree(layout.root, bundle_root / "runtime" / layout.vault_id, runtime_exclude),
     }
     for label, source in (extra_runtime_roots or {}).items():
         safe_label = "".join(character if character.isalnum() or character in "-_" else "_" for character in str(label)) or "legacy"
-        runtime_records[safe_label] = _copy_runtime_tree(Path(source).resolve(), bundle_root / "runtime" / safe_label)
+        runtime_records[safe_label] = _copy_runtime_tree(
+            Path(source).resolve(),
+            bundle_root / "runtime" / safe_label,
+            (extra_runtime_exclude or {}).get(label, ()),
+        )
     contract = _copy_contract_snapshot(vault, bundle_root / "metadata")
     runtime_state = capture_runtime_state(vault, runtime_base=runtime_base)
     manifest: dict[str, Any] = {
