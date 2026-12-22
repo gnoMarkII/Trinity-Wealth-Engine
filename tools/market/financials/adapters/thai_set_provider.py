@@ -16,6 +16,7 @@ from tools.market.financials.domain.constants import (
     YFINANCE_CONCEPT_MAP,
 )
 from tools.market.financials.domain.models import (
+    FINANCIALS_SCHEMA_VERSION,
     FinancialCellDTO,
     FinancialPeriodDTO,
     FinancialStatementCategoryDTO,
@@ -254,7 +255,7 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
             chart_q, ratios_q = compute_ratios_and_charts(q_inc_p, q_bs_p, q_cf_p)
 
             return FinancialStatementsDTO(
-                schema_version=6,
+                schema_version=FINANCIALS_SCHEMA_VERSION,
                 ticker=ticker.upper(),
                 market=self._market,
                 currency=currency,

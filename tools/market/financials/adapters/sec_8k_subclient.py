@@ -1,24 +1,126 @@
 """Sub-client for parsing 8-K Exhibit 99.1 Press Releases (Non-GAAP FCF and Q4 EPS)."""
 import logging
-from typing import Any, Optional
+import re
+from typing import Any, Iterable, Optional
 import pandas as pd
+from tools.market.financials.domain.fiscal_calendar import parse_period_date
 from tools.market.financials.domain.normalizer import table_to_grid, validate_sec_url
 
 log = logging.getLogger(__name__)
+
+# Parsed press releases of one load, keyed by the identity of the filing object.
+ExhibitCache = dict[int, tuple[Optional[str], list[tuple[Any, str]]]]
+
+_MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_FULL_DATE = re.compile(_MONTH + r"\s+\d{1,2}\s*,?\s*(20\d{2})", re.IGNORECASE)
+
+
+def _find_period_column(rows: list[Any], table_text: str, period_end: Any) -> Optional[int]:
+    """Return the position of the period among the table's value columns, or None if it is not named."""
+    # The quarter's columns must come first; otherwise the first match would be the full year.
+    text = table_text.lower()
+    quarter_at = re.search(r"three months|quarter ended", text)
+    year_at = re.search(r"twelve months|year ended", text)
+    if year_at and (not quarter_at or year_at.start() < quarter_at.start()):
+        return None
+
+    target = (period_end.strftime("%b").lower(), str(period_end.year))
+    for row in rows:
+        cells = [c.get_text(" ").replace("\xa0", " ") for c in row.find_all(["td", "th"])]
+        dates = [(m.group(1).lower(), m.group(2)) for cell in cells if (m := _FULL_DATE.search(cell))]
+        if target in dates:
+            return dates.index(target)
+
+    # Day and year sit in separate header rows ("Quarter Ended December 31," above "2024 | 2025").
+    month = re.search(_MONTH + r"\s+\d{1,2}\b", table_text, re.IGNORECASE)
+    if not month or month.group(1).lower() != target[0]:
+        return None
+    for row in rows:
+        cells = [c.get_text(" ").strip() for c in row.find_all(["td", "th"])]
+        years = [m.group(0) for cell in cells if (m := re.match(r"20\d{2}\b", cell))]
+        if years:
+            return years.index(target[1]) if target[1] in years else None
+    return None
+
+
+def _parse_eps(cell_text: str) -> Optional[float]:
+    """Parse one per-share cell. "(0.12)" is a loss; a value with a thousands comma is a share count."""
+    cleaned = cell_text.replace("$", "").strip()
+    negative = cleaned.startswith("(")
+    try:
+        value = float(cleaned.strip("() "))
+    except ValueError:
+        return None
+    return -value if negative else value
+
+
+def _read_eps_rows(rows: list[Any], column: int) -> tuple[Optional[float], Optional[float]]:
+    """Return GAAP (basic, diluted) EPS from the given value column, skipping share-count rows."""
+    basic: Optional[float] = None
+    diluted: Optional[float] = None
+    counting_shares = False
+    for row in rows:
+        cells = [t for c in row.find_all(["td", "th"]) if (t := c.get_text(" ").replace("\xa0", " ").strip())]
+        if not cells:
+            continue
+        label = cells[0].lower()
+        is_share_count = "weighted" in label or "shares used" in label or "outstanding" in label
+        if len(cells) == 1:
+            counting_shares = is_share_count
+            continue
+        if counting_shares or is_share_count or "non-gaap" in label:
+            continue
+        values = [v for cell in cells[1:] if (v := _parse_eps(cell)) is not None]
+        if len(values) <= column:
+            continue
+        if "diluted" in label and diluted is None:
+            diluted = values[column]
+        elif "basic" in label and basic is None:
+            basic = values[column]
+    return basic, diluted
+
+
+def filed_near(filing: Any, period_ends: Iterable[Any], max_days: int = 120) -> bool:
+    """Tell whether a filing came 5 to ``max_days`` days after one of the period ends."""
+    filed = parse_period_date(getattr(filing, "filing_date", None))
+    return filed is not None and any(5 <= (filed - end).days <= max_days for end in period_ends)
 
 
 class Sec8KSubclient:
     """Sub-client สำหรับการสกัดข้อมูลเฉพาะจาก 8-K Press Release (Q4 EPS และ Non-GAAP FCF Reconciliation)"""
 
+    @staticmethod
+    def _load_exhibit(filing: Any, exhibits: Optional[ExhibitCache]) -> tuple[Optional[str], list[tuple[Any, str]]]:
+        """Return the press release's URL and its tables with their text, parsing each filing once per ``exhibits``."""
+        if exhibits is not None and id(filing) in exhibits:
+            return exhibits[id(filing)]
+
+        from bs4 import BeautifulSoup
+
+        loaded: tuple[Optional[str], list[tuple[Any, str]]] = (None, [])
+        for att in getattr(filing, "attachments", []) or []:
+            doc_name = str(getattr(att, "document", "")).lower()
+            desc_name = str(getattr(att, "description", "")).lower()
+            if "99" in doc_name or "ex-99" in desc_name or "press release" in desc_name or "earnings" in desc_name:
+                content = att.download()
+                if content:
+                    url = validate_sec_url(getattr(att, "url", None) or getattr(filing, "url", None))
+                    soup = BeautifulSoup(content, "html.parser")
+                    loaded = (url, [(table, table.get_text(" ")) for table in soup.find_all("table")])
+                break
+        if exhibits is not None:
+            exhibits[id(filing)] = loaded
+        return loaded
+
     def extract_q4_eps(
-        self, filings_8k: list[Any], fiscal_year: int, fy_period_end_date: str
+        self, filings_8k: list[Any], fiscal_year: int, fy_period_end_date: str,
+        exhibits: Optional[ExhibitCache] = None,
     ) -> tuple[Optional[float], Optional[float], Optional[str]]:
         """ค้นหา Basic EPS และ Diluted EPS ของ Q4 จาก 8-K Filing (Item 2.02 / Exhibit 99.1 Press Release)"""
         if not filings_8k:
             return None, None, None
 
         try:
-            from bs4 import BeautifulSoup
             target_dt = pd.to_datetime(fy_period_end_date)
 
             for filing in filings_8k:
@@ -28,32 +130,13 @@ class Sec8KSubclient:
                 f_dt = pd.to_datetime(str(f_date_raw)[:10])
                 days_diff = (f_dt - target_dt).days
 
-                # 8-K earnings release is usually published 15 to 100 days after FY end
-                if not (15 <= days_diff <= 100):
+                # 8-K earnings release is usually published 5 to 100 days after FY end
+                if not (5 <= days_diff <= 100):
                     continue
 
-                attachments = getattr(filing, "attachments", []) or []
-                exhibit_att = None
-                for att in attachments:
-                    doc_name = str(getattr(att, "document", "")).lower()
-                    desc_name = str(getattr(att, "description", "")).lower()
-                    if "99" in doc_name or "ex-99" in desc_name or "99.1" in doc_name or "press release" in desc_name:
-                        exhibit_att = att
-                        break
+                exhibit_url, tables = self._load_exhibit(filing, exhibits)
 
-                if not exhibit_att:
-                    continue
-
-                content = exhibit_att.download()
-                if not content:
-                    continue
-
-                exhibit_url = validate_sec_url(getattr(exhibit_att, "url", None) or getattr(filing, "url", None))
-                soup = BeautifulSoup(content, "html.parser")
-                tables = soup.find_all("table")
-
-                for t in tables:
-                    text_t = t.get_text(" ")
+                for t, text_t in tables:
                     if ("Three Months Ended" not in text_t and "Quarter Ended" not in text_t) or (
                         "per share" not in text_t.lower() and "diluted" not in text_t.lower()
                     ):
@@ -61,53 +144,11 @@ class Sec8KSubclient:
 
                     rows = t.find_all("tr")
 
-                    # 1. ระบุ Header row ที่มี date tokens
-                    header_dates: list[str] = []
-                    for r in rows:
-                        cells = [c.get_text(" ").strip().replace("\xa0", " ") for c in r.find_all(["td", "th"]) if c.get_text(" ").strip()]
-                        date_matches = []
-                        for cell in cells:
-                            for m in ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]:
-                                if m in cell.lower() and str(target_dt.year) in cell:
-                                    date_matches.append(cell)
-                        if len(date_matches) >= 1 and not header_dates:
-                            header_dates = cells
-                            break
-
-                    target_col_idx: Optional[int] = None
-                    for c_idx, h_text in enumerate(header_dates):
-                        if str(target_dt.year) in h_text and ("12" in h_text or "december" in h_text.lower() or "31" in h_text):
-                            target_col_idx = c_idx
-                            break
-
+                    target_col_idx = _find_period_column(rows, text_t, target_dt)
                     if target_col_idx is None:
-                        target_col_idx = 0
+                        continue
 
-                    found_basic = None
-                    found_diluted = None
-
-                    for r in rows:
-                        cells = [c.get_text(" ").strip().replace("\xa0", " ") for c in r.find_all(["td", "th"]) if c.get_text(" ").strip()]
-                        if not cells:
-                            continue
-
-                        row_label = cells[0].lower()
-                        numeric_tokens = []
-                        for cell_text in cells[1:]:
-                            cleaned = cell_text.replace("$", "").replace(",", "").strip()
-                            try:
-                                f_val = float(cleaned)
-                                numeric_tokens.append(f_val)
-                            except ValueError:
-                                pass
-
-                        if not numeric_tokens or len(numeric_tokens) <= target_col_idx:
-                            continue
-
-                        if "diluted" in row_label and found_diluted is None:
-                            found_diluted = numeric_tokens[target_col_idx]
-                        elif "basic" in row_label and found_basic is None:
-                            found_basic = numeric_tokens[target_col_idx]
+                    found_basic, found_diluted = _read_eps_rows(rows, target_col_idx)
 
                     if found_diluted is not None or found_basic is not None:
                         log.info(
@@ -131,13 +172,13 @@ class Sec8KSubclient:
         period_end_date: str,
         is_quarterly: bool = False,
         fiscal_quarter: Optional[int] = None,
+        exhibits: Optional[ExhibitCache] = None,
     ) -> tuple[Optional[float], Optional[float], Optional[float], Optional[str], Optional[str], Optional[str]]:
         """Table-aware 5-step Non-GAAP Free Cash Flow Reconciliation Extractor from 8-K Press Releases (Item 2.02 / Exhibit 99.1)."""
         if not filings_8k:
             return None, None, None, None, None, "FCF_RECONCILIATION_NOT_FOUND"
 
         try:
-            from bs4 import BeautifulSoup
             target_dt = pd.to_datetime(period_end_date)
             month_names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
             month_abbrs = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -156,28 +197,10 @@ class Sec8KSubclient:
                 if not (10 <= days_diff <= 120):
                     continue
 
-                attachments = getattr(filing, "attachments", []) or []
-                exhibit_att = None
-                for att in attachments:
-                    doc_name = str(getattr(att, "document", "")).lower()
-                    desc_name = str(getattr(att, "description", "")).lower()
-                    if "99" in doc_name or "ex-99" in desc_name or "99.1" in doc_name or "press release" in desc_name or "earnings" in desc_name:
-                        exhibit_att = att
-                        break
+                exhibit_url, tables = self._load_exhibit(filing, exhibits)
 
-                if not exhibit_att:
-                    continue
-
-                content = exhibit_att.download()
-                if not content:
-                    continue
-
-                exhibit_url = validate_sec_url(getattr(exhibit_att, "url", None) or getattr(filing, "url", None))
-                soup = BeautifulSoup(content, "html.parser")
-                tables = soup.find_all("table")
-
-                for t in tables:
-                    text_t = t.get_text(" ").lower()
+                for t, table_text in tables:
+                    text_t = table_text.lower()
                     # Step 1: Heading/Table Filter
                     if ("operating activities" not in text_t and "operating cash flow" not in text_t) or "free cash flow" not in text_t:
                         continue

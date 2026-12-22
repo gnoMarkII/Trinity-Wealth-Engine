@@ -21241,7 +21241,7 @@
           "schema_version": {
             "type": "integer",
             "title": "Schema Version",
-            "default": 6
+            "default": 7
           },
           "ticker": {
             "type": "string",

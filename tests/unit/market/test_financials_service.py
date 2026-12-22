@@ -81,3 +81,25 @@ def test_legacy_financials_entrypoint_uses_composition_root(monkeypatch):
         provider_symbol="AAPL-US",
         force_refresh=False,
     )
+
+
+@pytest.mark.parametrize(("answer", "fetches"), [(False, 0), (True, 1), (None, 1), (OSError("down"), 1)])
+def test_expired_statements_are_fetched_again_only_when_sec_may_have_something_new(answer, fetches):
+    from tools.market.financials.adapters.in_memory_cache_adapter import InMemoryCacheAdapter
+
+    symbol = f"RENEW{type(answer).__name__}{answer}".upper()
+    old = FinancialStatementsDTO(ticker=symbol, provider_symbol=symbol, currency="USD", market="US", data_status="ok")
+    synced = time.time() - 2 * 86400
+    cache = InMemoryCacheAdapter()
+    cache.save("US", symbol, CacheEntry(statements=old, provider="edgartools", synced_at=synced))
+    provider = MagicMock(spec=FinancialStatementProviderPort)
+    provider.has_new_filings.side_effect = [answer]
+    provider.fetch_statements.return_value = None
+    service = FinancialsService(cache_port=cache, us_provider=provider)
+
+    assert service.get_financial_statements(symbol, "US").ticker == symbol
+    assert provider.fetch_statements.call_count == fetches
+    assert (cache.get("US", symbol).synced_at > synced) is (fetches == 0)
+    if fetches == 0:  # renewed: the next view asks nobody
+        service.get_financial_statements(symbol, "US")
+        provider.has_new_filings.assert_called_once()

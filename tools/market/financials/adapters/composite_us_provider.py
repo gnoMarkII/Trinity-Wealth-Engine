@@ -4,17 +4,24 @@ Composes EdgarSubclient and Sec8KSubclient to fetch 10-K, 10-Q, and 8-K filings,
 delegating all parsing, normalization, validation, and calculations to domain services.
 """
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
-from tools.market.financials.adapters.edgar_subclient import EdgarSubclient
-from tools.market.financials.adapters.sec_8k_subclient import Sec8KSubclient
+from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, statement_to_dataframe
+from tools.market.financials.adapters.sec_8k_subclient import ExhibitCache, Sec8KSubclient, filed_near
 from tools.market.financials.domain.calculations import (
     calc_yoy_growth,
     compute_ratios_and_charts,
 )
 from tools.market.financials.domain.constants import CANONICAL_LINE_ITEMS
+from tools.market.financials.domain.fiscal_calendar import (
+    fiscal_year_of,
+    parse_period_date,
+    resolve_fiscal_quarter,
+)
 from tools.market.financials.domain.models import (
+    FINANCIALS_SCHEMA_VERSION,
     FinancialCellDTO,
     FinancialPeriodDTO,
     FinancialStatementCategoryDTO,
@@ -37,6 +44,10 @@ from tools.market.financials.ports.provider_port import FinancialStatementProvid
 log = logging.getLogger(__name__)
 
 
+def _newest(filings: list[Any], count: int) -> list[Any]:
+    return sorted(filings, key=lambda f: str(getattr(f, "filing_date", "")), reverse=True)[:count]
+
+
 class CompositeUsFinancialProvider(FinancialStatementProviderPort):
     """Implementation of FinancialStatementProviderPort for US Market (SEC EDGAR + 8-K Press Release)."""
 
@@ -55,12 +66,23 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             return None
 
         all_10k, all_10q, all_8k = filings_tuple
+        # Newest first, with room for amendments; selecting by period reads each document.
+        self._edgar_client.prefetch(_newest(all_10k, 6) + _newest(all_10q, 13))
         authoritative_10k = collect_distinct_authoritative_filings(all_10k, target_distinct_count=5)
         authoritative_10q = collect_distinct_authoritative_filings(all_10q, target_distinct_count=12)
 
         if not authoritative_10k and not authoritative_10q:
             log.warning("No 10-K or 10-Q filings found for %s", ticker)
             return None
+
+        period_ends = [
+            end
+            for f in authoritative_10k + authoritative_10q
+            if (end := parse_period_date(getattr(f, "period_of_report", ""))) is not None
+        ]
+        all_8k = [f for f in all_8k if filed_near(f, period_ends)]
+        self._edgar_client.prefetch(all_8k)
+        exhibits: ExhibitCache = {}
 
         filing_meta_map: dict[str, dict[str, Any]] = {}
         for f in authoritative_10k + authoritative_10q:
@@ -80,12 +102,10 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         # 1. 10-K Processing (Annual Statements)
         for filing in authoritative_10k:
             end_date = str(getattr(filing, "period_of_report", ""))[:10]
-            if not end_date:
+            period_end = parse_period_date(end_date)
+            if period_end is None:
                 continue
-            try:
-                f_year = int(end_date[:4])
-            except Exception:
-                f_year = 2024
+            f_year = fiscal_year_of(period_end)
             p_key = f"{f_year}-FY"
             f_meta = filing_meta_map.get(end_date, {})
             filing_url = f_meta.get("filing_url")
@@ -130,7 +150,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                 if xb and xb.statements:
                     inc_stmt = xb.statements.income_statement()
                     if inc_stmt:
-                        df = inc_stmt.to_dataframe()
+                        df = statement_to_dataframe(inc_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=False)
                         if target_col:
                             for meta in CANONICAL_LINE_ITEMS["income"]:
@@ -146,7 +166,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
                     bs_stmt = xb.statements.balance_sheet()
                     if bs_stmt:
-                        df = bs_stmt.to_dataframe()
+                        df = statement_to_dataframe(bs_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "balance_sheet", is_quarterly=False)
                         if target_col:
                             for meta in CANONICAL_LINE_ITEMS["balance_sheet"]:
@@ -162,7 +182,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
                     cf_stmt = xb.statements.cash_flow_statement()
                     if cf_stmt:
-                        df = cf_stmt.to_dataframe()
+                        df = statement_to_dataframe(cf_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "cash_flow", is_quarterly=False)
                         if target_col:
                             for meta in CANONICAL_LINE_ITEMS["cash_flow"]:
@@ -201,7 +221,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
                             # 8-K Exhibit 99.1 Non-GAAP FCF Reconciliation for FY
                             _, adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                                all_8k, f_year, end_date, is_quarterly=False
+                                all_8k, f_year, end_date, is_quarterly=False, exhibits=exhibits
                             )
                             if rep_fcf is not None:
                                 p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -263,20 +283,23 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         bs_quarterly_dict: dict[str, FinancialPeriodDTO] = {}
         cf_quarterly_dict: dict[str, FinancialPeriodDTO] = {}
         raw_ytd_cf: dict[tuple[int, int], dict[str, dict[str, Any]]] = {}
+        year_ends = [
+            end for f in authoritative_10k if (end := parse_period_date(getattr(f, "period_of_report", ""))) is not None
+        ]
+        if not year_ends and authoritative_10q:
+            year_ends = [date(datetime.now(timezone.utc).year, 12, 31)]
+            warnings.append("No annual report filed yet: quarters assume a fiscal year ending in December.")
 
         for filing in authoritative_10q:
             end_date = str(getattr(filing, "period_of_report", ""))[:10]
-            if not end_date:
+            period_end = parse_period_date(end_date)
+            if period_end is None:
                 continue
-            try:
-                f_year = int(end_date[:4])
-                month = int(end_date[5:7])
-                q_num = (month - 1) // 3 + 1
-            except Exception:
-                f_year = 2024
-                q_num = 1
-            if q_num == 4:
+            fiscal_period = resolve_fiscal_quarter(period_end, year_ends)
+            if fiscal_period is None:
+                warnings.append(f"Skipped the 10-Q for {end_date}: it does not fit the company's fiscal year.")
                 continue
+            f_year, q_num = fiscal_period
 
             p_key = f"{f_year}-Q{q_num}"
             f_meta = filing_meta_map.get(end_date, {})
@@ -322,7 +345,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                 if xb and xb.statements:
                     inc_stmt = xb.statements.income_statement()
                     if inc_stmt:
-                        df = inc_stmt.to_dataframe()
+                        df = statement_to_dataframe(inc_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=True, fiscal_quarter=q_num)
                         if target_col:
                             for meta in CANONICAL_LINE_ITEMS["income"]:
@@ -338,7 +361,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
                     bs_stmt = xb.statements.balance_sheet()
                     if bs_stmt:
-                        df = bs_stmt.to_dataframe()
+                        df = statement_to_dataframe(bs_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "balance_sheet", is_quarterly=True, fiscal_quarter=q_num)
                         if target_col:
                             for meta in CANONICAL_LINE_ITEMS["balance_sheet"]:
@@ -354,7 +377,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
                     cf_stmt = xb.statements.cash_flow_statement()
                     if cf_stmt:
-                        df = cf_stmt.to_dataframe()
+                        df = statement_to_dataframe(cf_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "cash_flow", is_quarterly=True, fiscal_quarter=q_num)
                         if target_col:
                             ytd_vals: dict[str, dict[str, Any]] = {}
@@ -445,7 +468,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
             # 8-K Exhibit 99.1 Non-GAAP FCF for Q1-Q3
             _, adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                all_8k, f_year, p_cf.period_end_date, is_quarterly=True, fiscal_quarter=q_num
+                all_8k, f_year, p_cf.period_end_date, is_quarterly=True, fiscal_quarter=q_num, exhibits=exhibits
             )
             if rep_fcf is not None:
                 p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -552,7 +575,9 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                         )
 
                 # Q4 EPS resolution
-                basic_eps, diluted_eps, eps_url = self._sec_8k_client.extract_q4_eps(all_8k, f_year, p_inc_fy.period_end_date)
+                basic_eps, diluted_eps, eps_url = self._sec_8k_client.extract_q4_eps(
+                    all_8k, f_year, p_inc_fy.period_end_date, exhibits=exhibits
+                )
                 if diluted_eps is not None:
                     p_q4_inc.items["eps_diluted"] = FinancialCellDTO(
                         value=diluted_eps,
@@ -680,7 +705,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
                     # 8-K Exhibit 99.1 Non-GAAP FCF for Q4
                     _, adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                        all_8k, f_year, p_cf_fy.period_end_date, is_quarterly=True, fiscal_quarter=4
+                        all_8k, f_year, p_cf_fy.period_end_date, is_quarterly=True, fiscal_quarter=4, exhibits=exhibits
                     )
                     if rep_fcf is not None:
                         p_q4_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -753,8 +778,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         val_ann, core_w_ann, exp_w_ann = validate_periods(annual_inc, annual_bs, annual_cf, is_quarter=False)
         val_q, core_w_q, exp_w_q = validate_periods(quarterly_inc, quarterly_bs, quarterly_cf, is_quarter=True)
 
-        validation_warnings = list(set(core_w_ann + core_w_q))
-        expanded_validation_warnings = list(set(exp_w_ann + exp_w_q))
+        validation_warnings = sorted(set(core_w_ann + core_w_q))
+        expanded_validation_warnings = sorted(set(exp_w_ann + exp_w_q))
 
         # Build Categories
         ann_cat_inc = FinancialStatementCategoryDTO(statement_type="income", period_kind="duration", periods=annual_inc, line_items=[LineItemMetaDTO(canonical_key=m["key"], display_label=m["label"], unit_type=m["unit_type"], is_primary_highlight=m["is_primary"]) for m in CANONICAL_LINE_ITEMS["income"]])
@@ -780,7 +805,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         chart_q, ratios_q = compute_ratios_and_charts(quarterly_inc, quarterly_bs, quarterly_cf)
 
         return FinancialStatementsDTO(
-            schema_version=6,
+            schema_version=FINANCIALS_SCHEMA_VERSION,
             ticker=ticker.upper(),
             market="US",
             currency="USD",
@@ -807,6 +832,15 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             ratios_quarterly=ratios_q,
             synced_at=datetime.now(timezone.utc).isoformat(),
         )
+
+    def has_new_filings(self, ticker: str, since: datetime) -> Optional[bool]:
+        filings = self._edgar_client.get_company_filings(ticker)
+        if not filings:
+            return None
+        # SEC dates filings in New York time. One dated on the day of the sync may have come after it.
+        since_day = since.astimezone(ZoneInfo("America/New_York")).date()
+        dates = [parse_period_date(getattr(f, "filing_date", None)) for group in filings for f in group]
+        return any(day is not None and day >= since_day for day in dates)
 
     def _calculate_yoy_growth_for_categories(
         self,

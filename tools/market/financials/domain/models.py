@@ -2,6 +2,10 @@
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
+# Stored statements with another version are fetched again.
+# 7: quarters follow the fiscal year instead of the calendar year.
+FINANCIALS_SCHEMA_VERSION = 7
+
 
 class LineItemMetaDTO(BaseModel):
     canonical_key: str
@@ -70,7 +74,7 @@ class FinancialRatioPointDTO(BaseModel):
 
 
 class FinancialStatementsDTO(BaseModel):
-    schema_version: int = 6
+    schema_version: int = FINANCIALS_SCHEMA_VERSION
     ticker: str
     market: Literal["US", "TH"]
     currency: str

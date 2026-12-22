@@ -8,14 +8,14 @@ import threading
 import time
 from typing import Literal, Optional
 
-from tools.market.financials.domain.models import FinancialStatementsDTO
+from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
 from tools.market.financials.ports.cache_port import CacheEntry, FinancialCachePort
 from tools.market.financials.ports.provider_port import FinancialStatementProviderPort
 
 log = logging.getLogger(__name__)
 
 # Cache TTLs & Constants
-EDGAR_CACHE_TTL_SECONDS = 7 * 86400.0        # 7 Days
+EDGAR_CACHE_TTL_SECONDS = 86400.0            # 1 Day, then renewed while SEC lists nothing new
 US_FALLBACK_CACHE_TTL_SECONDS = 3600.0        # 1 Hour
 TH_CACHE_TTL_SECONDS = 7 * 86400.0           # 7 Days
 MAX_STALE_AGE_SECONDS = 30 * 86400.0         # 30 Days
@@ -33,6 +33,10 @@ def get_symbol_lock(symbol: str) -> threading.Lock:
         if sym not in _SYMBOL_LOCKS:
             _SYMBOL_LOCKS[sym] = threading.Lock()
         return _SYMBOL_LOCKS[sym]
+
+
+def _format_synced_at(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class FinancialsService:
@@ -100,6 +104,12 @@ class FinancialsService:
                     if age < ttl:
                         return cached_entry.statements
 
+            if cached_entry and cached_entry.provider == "edgartools" and self._has_no_new_filings(ticker, cached_entry):
+                cached_entry.synced_at = now_ts
+                cached_entry.statements.synced_at = _format_synced_at(now_ts)
+                self._cache.save(mkt, sym, cached_entry)
+                return cached_entry.statements
+
             # Check burst cooldown
             burst_key = ("us" if mkt == "US" else "th", sym)
             last_fail = _BURST_FAIL_CACHE.get(burst_key)
@@ -137,7 +147,7 @@ class FinancialsService:
 
             # 4. Save to Cache if fetch succeeded
             if fresh_dto and fresh_dto.annual and fresh_dto.quarterly:
-                fresh_dto.synced_at = datetime.fromtimestamp(now_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                fresh_dto.synced_at = _format_synced_at(now_ts)
                 entry = CacheEntry(
                     statements=fresh_dto,
                     provider=fresh_dto.provider or ("edgartools" if mkt == "US" else "yfinance"),
@@ -161,9 +171,19 @@ class FinancialsService:
 
             return self._create_empty_dto(ticker, mkt, sym, "Data fetch failed and no cache available")
 
+    def _has_no_new_filings(self, ticker: str, entry: CacheEntry) -> bool:
+        if self._us_provider is None:
+            return False
+        try:
+            since = datetime.fromtimestamp(entry.synced_at, timezone.utc)
+            return self._us_provider.has_new_filings(ticker, since) is False
+        except Exception as exc:
+            log.warning("Could not check for new filings of %s: %s", ticker, exc)
+            return False
+
     def _create_empty_dto(self, ticker: str, market: str, provider_symbol: str, error_msg: str) -> FinancialStatementsDTO:
         return FinancialStatementsDTO(
-            schema_version=6,
+            schema_version=FINANCIALS_SCHEMA_VERSION,
             ticker=ticker.upper(),
             market="US" if market == "US" else "TH",
             currency="USD" if market == "US" else "THB",

@@ -8,7 +8,7 @@ from tools.market.financials.adapters.composite_us_provider import CompositeUsFi
 from tools.market.financials.adapters.edgar_subclient import EdgarSubclient
 from tools.market.financials.adapters.in_memory_cache_adapter import InMemoryCacheAdapter
 from tools.market.financials.adapters.sec_8k_subclient import Sec8KSubclient
-from tools.market.financials.domain.models import FinancialStatementsDTO
+from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
 from tools.market.financials.service import FinancialsService
 
 
@@ -120,7 +120,7 @@ def test_hexagonal_ftnt_pipeline_golden_invariants():
     result = composite_provider.fetch_statements("FTNT", "FTNT")
     assert result is not None
     assert result.ticker == "FTNT"
-    assert result.schema_version == 6
+    assert result.schema_version == FINANCIALS_SCHEMA_VERSION
 
     # 2. Check Golden Invariants
     q_cat_cf = next((c for c in result.quarterly if c.statement_type == "cash_flow"), None)

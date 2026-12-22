@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from tools.market.financials.adapters.sqlite_cache_adapter import SQLiteCacheAdapter
-from tools.market.financials.domain.models import FinancialStatementsDTO
+from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
 from tools.market.financials.ports.cache_port import CacheEntry
 
 
@@ -33,7 +33,7 @@ def test_valid_read_only_cache_preserves_file_and_closes_connection(cache_databa
     ):
         entry = adapter.get_read_only("us", "zztest")
     assert entry.statements.ticker == "ZZTEST"
-    assert entry.statements.schema_version == 6
+    assert entry.statements.schema_version == FINANCIALS_SCHEMA_VERSION
     assert entry.statements.synced_at == "2023-11-14T22:13:20Z"
     assert path.read_bytes() == before
     # Windows refuses renaming an SQLite database when the reader leaked a handle.
@@ -42,7 +42,7 @@ def test_valid_read_only_cache_preserves_file_and_closes_connection(cache_databa
     moved.rename(path)
 
 
-@pytest.mark.parametrize("payload", ["{broken", "[]", '{"schema_version":5}', '{"schema_version":6}'])
+@pytest.mark.parametrize("payload", ["{broken", "[]", '{"schema_version":5}', '{"schema_version":7}'])
 def test_invalid_cache_read_reports_failure_without_deleting_or_rewriting(cache_database, payload):
     path, adapter = cache_database
     with closing(sqlite3.connect(path)) as conn, conn:

@@ -1,9 +1,50 @@
 """Sub-client for SEC EDGAR Filings Query and Retrieval."""
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
 log = logging.getLogger(__name__)
+
+# edgartools itself holds all threads together to 9 requests per second, below SEC's limit.
+_PREFETCH_WORKERS = 6
+
+
+def is_earnings_release(filing: Any) -> bool:
+    """Tell whether an 8-K reports results (Item 2.02). One without item data is kept."""
+    items = getattr(filing, "items", None)
+    return not items or "2.02" in str(items)
+
+
+def statement_to_dataframe(statement: Any) -> Any:
+    """Convert an XBRL statement, looking up only the display sign of each line.
+
+    edgartools also runs a fact query per line for balance, weight and parents, which nothing here
+    uses and which takes most of the conversion time. If its internals change, its own full
+    conversion is used.
+    """
+    def add_display_sign(df: Any) -> Any:
+        signs: dict[str, Any] = {}
+        for item in statement.get_raw_data():
+            concept = item.get("concept")
+            if concept and concept not in signs:
+                signs[concept] = next(iter((item.get("preferred_signs") or {}).values()), None)
+        df["preferred_sign"] = df["concept"].map(signs)
+        return df
+
+    if not hasattr(statement, "_add_metadata_columns"):
+        return statement.to_dataframe()
+    original = statement._add_metadata_columns
+
+    def add_columns(df: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return add_display_sign(df)
+        except Exception as exc:
+            log.warning("Falling back to the full statement conversion: %s", exc)
+            return original(df, *args, **kwargs)
+
+    statement._add_metadata_columns = add_columns
+    return statement.to_dataframe()
 
 
 class EdgarSubclient:
@@ -50,9 +91,21 @@ class EdgarSubclient:
 
             filings_10k = list(filings_10k_raw) if filings_10k_raw else []
             filings_10q = list(filings_10q_raw) if filings_10q_raw else []
-            filings_8k = list(filings_8k_raw) if filings_8k_raw else []
+            filings_8k = [f for f in filings_8k_raw or [] if is_earnings_release(f)]
 
             return filings_10k, filings_10q, filings_8k
         except Exception as e:
             log.warning("Failed to fetch SEC EDGAR filings for %s: %s", ticker, e)
             return None
+
+    def prefetch(self, filings: list[Any]) -> None:
+        """Download the filings' documents at the same time. One that fails is fetched again when it is read."""
+        def load(filing: Any) -> None:
+            try:
+                filing.sgml()
+            except Exception as exc:
+                log.warning("Could not prefetch SEC filing %s: %s", getattr(filing, "accession_no", "N/A"), exc)
+
+        if filings:
+            with ThreadPoolExecutor(max_workers=_PREFETCH_WORKERS) as executor:
+                list(executor.map(load, filings))

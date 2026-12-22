@@ -2,13 +2,13 @@
 import sqlite3
 from tools.market.financials.adapters.in_memory_cache_adapter import InMemoryCacheAdapter
 from tools.market.financials.adapters.sqlite_cache_adapter import SQLiteCacheAdapter
-from tools.market.financials.domain.models import FinancialStatementsDTO
+from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
 from tools.market.financials.ports.cache_port import CacheEntry
 
 
 def _make_sample_dto(ticker: str = "FTNT") -> FinancialStatementsDTO:
     return FinancialStatementsDTO(
-        schema_version=6,
+        schema_version=FINANCIALS_SCHEMA_VERSION,
         ticker=ticker,
         market="US",
         currency="USD",
@@ -73,5 +73,5 @@ def test_sqlite_cache_adapter_crud_and_schema_version():
     corrupted_entry = CacheEntry(statements=corrupted_dto, provider="edgartools", synced_at=1700000000.0)
     adapter.save("US", "OLD", corrupted_entry)
 
-    # get() must automatically reject and delete schema_version != 6
+    # get() must automatically reject and delete another schema_version
     assert adapter.get("US", "OLD") is None

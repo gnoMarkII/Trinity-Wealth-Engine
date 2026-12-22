@@ -3,6 +3,7 @@ import time
 from typing import Optional
 from tools.market.financials.adapters.in_memory_cache_adapter import InMemoryCacheAdapter
 from tools.market.financials.domain.models import (
+    FINANCIALS_SCHEMA_VERSION,
     FinancialCellDTO,
     FinancialPeriodDTO,
     FinancialStatementCategoryDTO,
@@ -28,7 +29,7 @@ class FakeUsFinancialProvider(FinancialStatementProviderPort):
         )
         cat_inc = FinancialStatementCategoryDTO(statement_type="income", period_kind="duration", periods=[p_inc], line_items=[])
         return FinancialStatementsDTO(
-            schema_version=6,
+            schema_version=FINANCIALS_SCHEMA_VERSION,
             ticker=ticker,
             market="US",
             currency="USD",

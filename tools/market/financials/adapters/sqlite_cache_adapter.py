@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import json
 import logging
 from typing import Any, Optional
-from tools.market.financials.domain.models import FinancialStatementsDTO
+from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
 from tools.market.financials.ports.cache_port import CacheEntry, FinancialCachePort
 
 log = logging.getLogger(__name__)
@@ -66,9 +66,9 @@ class SQLiteCacheAdapter(FinancialCachePort):
 
         try:
             parsed = json.loads(data_json)
-            # ตรวจสอบ Schema Version V6
-            if parsed.get("schema_version") != 6:
-                log.info("Invalidating legacy/corrupted cache (schema_version != 6) for %s:%s", market, provider_symbol)
+            # ตรวจสอบ Schema Version ปัจจุบัน
+            if parsed.get("schema_version") != FINANCIALS_SCHEMA_VERSION:
+                log.info("Invalidating legacy/corrupted cache (schema_version != %s) for %s:%s", FINANCIALS_SCHEMA_VERSION, market, provider_symbol)
                 self.delete(market, provider_symbol)
                 return None
 
@@ -109,8 +109,8 @@ class SQLiteCacheAdapter(FinancialCachePort):
             return None
         try:
             parsed = json.loads(row["data_json"])
-            if not isinstance(parsed, dict) or parsed.get("schema_version") != 6:
-                raise ValueError("Expected retained financial cache schema version 6")
+            if not isinstance(parsed, dict) or parsed.get("schema_version") != FINANCIALS_SCHEMA_VERSION:
+                raise ValueError(f"Expected retained financial cache schema version {FINANCIALS_SCHEMA_VERSION}")
             dto = FinancialStatementsDTO.model_validate(parsed)
             synced_at = float(row["synced_at"])
             if not dto.synced_at and synced_at > 0:

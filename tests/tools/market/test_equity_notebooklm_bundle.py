@@ -1093,6 +1093,7 @@ def test_equity_corpus_adapter_live_portfolio_cik_expired_cache_sqlite_v6_and_pa
         'tools.market.adapters.equity_corpus_adapter.datetime', snapshot_clock
     )
     from tools.market.financials.domain.models import (
+        FINANCIALS_SCHEMA_VERSION,
         FinancialCellDTO,
         FinancialPeriodDTO,
         FinancialRatioPointDTO,
@@ -1165,7 +1166,7 @@ def test_equity_corpus_adapter_live_portfolio_cik_expired_cache_sqlite_v6_and_pa
     state_db = tmp_path / "webui_state.db"
     monkeypatch.setenv("WEBUI_STATE_DB_PATH", str(state_db))
     dto = FinancialStatementsDTO(
-        schema_version=6,
+        schema_version=FINANCIALS_SCHEMA_VERSION,
         ticker="NVDA",
         market="US",
         currency="USD",
@@ -1339,7 +1340,7 @@ def test_equity_corpus_adapter_live_portfolio_cik_expired_cache_sqlite_v6_and_pa
     assert snap.portfolio_holding["units"] == 12.5
     # SQLite v6 offline financials
     assert snap.financials is not None
-    assert snap.financials["schema_version"] == 6
+    assert snap.financials["schema_version"] == FINANCIALS_SCHEMA_VERSION
     assert snap.financials["annual"][0]["periods"][0]["items"]["revenue"]["value"] == 130_500_000_000.0
     # Expired SEC CIK + Insider + Prefix News
     assert snap.sec_financials is not None and snap.sec_financials["cik"] == "0001045810"

@@ -145,7 +145,17 @@ def validate_periods(
                 core_warn.append(f"Cash flow validation gap in {p.period_key}: Calculated FCF (${calc_fcf_d:,.0f}) != OCF - CapEx (${exp_fcf:,.0f})")
 
         # Non-GAAP FCF Fail-Closed Validation
-        if rep_fcf_d is not None:
+        if rep_fcf_d is not None and calc_fcf_d is None:
+            # Nothing to reconcile against: a press-release figure can belong to another period.
+            p.items["reported_free_cash_flow"] = FinancialCellDTO(
+                value=None,
+                source_type="unavailable",
+                unavailable_reason="FCF_RECONCILIATION_FAILED",
+                source_filing_url=rep_fcf_cell.source_filing_url,
+                is_derived=False,
+            )
+            exp_warn.append(f"Reported FCF in {p.period_key} could not be checked: no calculated FCF")
+        elif rep_fcf_d is not None:
             # Check 1: Percentage check
             if abs(rep_fcf_d) < Decimal("1000000") and (ocf_d is not None and abs(ocf_d) > Decimal("50000000")):
                 p.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -156,7 +166,7 @@ def validate_periods(
                     is_derived=False,
                 )
                 exp_warn.append(f"FCF margin percentage rejected in {p.period_key}: Extracted value (${rep_fcf_d:,.2f}) appears to be margin %")
-            elif calc_fcf_d is not None:
+            else:
                 # Check 2: Mathematical reconciliation check
                 exp_rep_fcf = calc_fcf_d + (adj_fcf_d or _ZERO)
                 fcf_gap = abs(rep_fcf_d - exp_rep_fcf)

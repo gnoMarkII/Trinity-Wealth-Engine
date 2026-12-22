@@ -159,9 +159,10 @@ def select_xbrl_column(
 
     elif statement_type == "cash_flow":
         if fiscal_quarter == 1:
-            col_q1 = [c for c in matching_cols if "(3m)" in c.lower() or "3m" in c.lower() or "ytd" not in c.lower()]
-            target = col_q1[0] if col_q1 else matching_cols[0]
-            return target, 91, target
+            col_q1 = [c for c in matching_cols if "3m" in c.lower() or "ytd" not in c.lower()]
+            if not col_q1:  # only a year-to-date total: never show it as one quarter
+                return None, None, None
+            return col_q1[0], 91, col_q1[0]
         elif fiscal_quarter == 2:
             col_q2 = [c for c in matching_cols if "6m" in c.lower() or "ytd" in c.lower() or "6 months" in c.lower()]
             target = col_q2[0] if col_q2 else matching_cols[0]
