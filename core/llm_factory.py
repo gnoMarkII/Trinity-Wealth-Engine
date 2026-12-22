@@ -1,17 +1,17 @@
+# Provider SDKs and langchain_core.language_models (which loads torch) are imported
+# only when a model is built, so backend startup does not pay for them.
+from __future__ import annotations
+
 import os
 import time
-from typing import Optional, Any
-
-import anthropic
-import google.genai as genai
-from langchain_anthropic import ChatAnthropic
-from langchain_core.language_models import BaseChatModel
-from langchain_core.runnables import RunnableWithFallbacks
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_openai import ChatOpenAI
+from typing import TYPE_CHECKING, Any, Optional
 
 from core.logger import get_logger
 from core.model_registry import REGISTRY, get_model_name
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.runnables import RunnableWithFallbacks
 
 log = get_logger(__name__)
 
@@ -44,10 +44,16 @@ def detect_provider(model_name: str) -> str:
 def _build_primary(provider: str, model_name: str, temperature: float, max_output_tokens: Optional[int] = None) -> BaseChatModel:
     model_name = model_name.strip()
     if provider == "google":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
         return ChatGoogleGenerativeAI(model=model_name, temperature=temperature, max_output_tokens=max_output_tokens, api_key=os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"))
     if provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
         return ChatAnthropic(model=model_name, temperature=temperature, max_tokens=max_output_tokens)
     if provider == "openrouter":
+        from langchain_openai import ChatOpenAI
+
         return ChatOpenAI(
             api_key=os.getenv("OPENROUTER_API_KEY"),
             base_url="https://openrouter.ai/api/v1",
@@ -138,6 +144,8 @@ def invoke_structured_llm(
 
 def _fetch_google_models() -> list[str]:
     try:
+        import google.genai as genai
+
         api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
         client = genai.Client(api_key=api_key)
         return [
@@ -152,6 +160,8 @@ def _fetch_google_models() -> list[str]:
 
 def _fetch_anthropic_models() -> list[str]:
     try:
+        import anthropic
+
         client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         return [m.id for m in client.models.list().data]
     except Exception as e:

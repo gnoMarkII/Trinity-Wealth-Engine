@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
 from langchain_core.documents import Document
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from core.logger import get_logger
 from tools.archivist.catalog_adapter import SqliteNoteCatalogAdapter
@@ -88,6 +87,9 @@ class IndexingWorker:
         self._embeddings = embeddings
         self._sync_catalog = bool(sync_catalog)
         self._schema_registry: SchemaRegistry = load_default_registry()
+        # Imported on use: this package pulls in torch and takes seconds to load.
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
+
         self._text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=int(DEFAULT_CHUNKER_CONFIG["chunk_size"]),
             chunk_overlap=int(DEFAULT_CHUNKER_CONFIG["chunk_overlap"]),

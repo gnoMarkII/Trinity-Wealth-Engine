@@ -11,9 +11,7 @@ from pathlib import Path
 
 import frontmatter as fm
 from filelock import FileLock
-from langchain_chroma import Chroma
 from langchain_core.tools import tool
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from core.logger import get_logger
 from schemas.pkm_models import MemoryEntry
@@ -283,6 +281,9 @@ def _current_vector_results(keyword: str, catalog) -> list:
     if vectorstore is not None and _vs_cache.get("generation_id", active_generation_id) != active_generation_id:
         vectorstore = None
     if vectorstore is None:
+        # Imported on use: chromadb and the splitters add seconds to backend startup.
+        from langchain_chroma import Chroma
+
         vectorstore = Chroma(
             collection_name=collection_name,
             persist_directory=str(query_runtime),
@@ -375,6 +376,8 @@ def _search_registered_v2(keyword: str) -> str:
         vectorstore = None
     if vectorstore is None:
         try:
+            from langchain_chroma import Chroma
+
             vectorstore = Chroma(
                 collection_name=collection_name,
                 persist_directory=str(query_runtime),
@@ -488,6 +491,8 @@ def _search_legacy_index(keyword: str) -> str:
         vectorstore = _vs_cache["vs"]
     else:
         try:
+            from langchain_chroma import Chroma
+
             vectorstore = _vs_cache.get("vs") or Chroma(
                 collection_name="obsidian_vault_v2",
                 persist_directory=str(CHROMA_PATH),
@@ -504,6 +509,8 @@ def _search_legacy_index(keyword: str) -> str:
             except Exception as exc:
                 log.warning("Legacy Chroma delete failed: %s", exc)
         if added_or_changed:
+            from langchain_text_splitters import RecursiveCharacterTextSplitter
+
             splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
             all_texts: list[str] = []
             all_metas: list[dict] = []

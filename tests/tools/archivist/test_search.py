@@ -23,7 +23,7 @@ def test_vault(tmp_path, monkeypatch):
     search_m._vs_cache.clear()
     return vault_dir
 
-@patch("tools.archivist.search.Chroma")
+@patch("langchain_chroma.Chroma")
 @patch("tools.archivist.search.get_embeddings")
 def test_search_all_memories_basic(mock_embeddings, mock_chroma_class, test_vault):
     mock_embeddings.return_value = MagicMock()
@@ -62,7 +62,7 @@ def test_search_all_memories_basic(mock_embeddings, mock_chroma_class, test_vaul
     res_fail = search_all_memories.func("test")
     assert "เกิดข้อผิดพลาดในการเปิด vectorstore" in res_fail
 
-@patch("tools.archivist.search.Chroma")
+@patch("langchain_chroma.Chroma")
 @patch("tools.archivist.search.get_embeddings")
 def test_search_all_memories_updates(mock_embeddings, mock_chroma_class, test_vault):
     # Test modified and removed

@@ -71,7 +71,7 @@ def test_get_llm():
         assert res3 == mock_primary
         assert mock_build.call_count == 1
 
-@patch("core.llm_factory.genai.Client")
+@patch("google.genai.Client")
 def test_fetch_google_models(mock_client_cls):
     mock_client = MagicMock()
     mock_model = MagicMock()
@@ -88,7 +88,7 @@ def test_fetch_google_models(mock_client_cls):
     mock_client_cls.side_effect = Exception("API error")
     assert _fetch_google_models() == []
 
-@patch("core.llm_factory.anthropic.Anthropic")
+@patch("anthropic.Anthropic")
 def test_fetch_anthropic_models(mock_anthropic_cls):
     mock_client = MagicMock()
     mock_model = MagicMock()

@@ -5,9 +5,8 @@ import json
 import logging
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from core.financial_parsers import extract_json_block
@@ -38,6 +37,9 @@ from application.investor_essence.ports import (
     EssenceGeneratorPort,
     InterviewGeneratorPort,
 )
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
 
 logger = logging.getLogger(__name__)
 

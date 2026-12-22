@@ -10,9 +10,7 @@ from pathlib import Path
 
 import frontmatter as fm
 from filelock import FileLock
-from langchain_chroma import Chroma
 from langchain_core.tools import tool
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from core.logger import get_logger
 from schemas.pkm_models import MemoryEntry

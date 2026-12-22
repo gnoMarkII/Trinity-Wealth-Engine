@@ -6,16 +6,17 @@ import tempfile
 from datetime import datetime, timezone, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional, Any
+from typing import TYPE_CHECKING, Optional, Any
 
 import frontmatter as fm
 from filelock import FileLock
-from langchain_chroma import Chroma
 from langchain_core.tools import tool
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from core.logger import get_logger
 from schemas.pkm_models import MemoryEntry
+
+if TYPE_CHECKING:
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 log = get_logger(__name__)
 _ASSET_TICKER_RE = re.compile(r"(?i)\b(?:[A-Z]+-[A-Z]+|[A-Z]{2,5})\b")
@@ -129,7 +130,7 @@ def _extract_asset_tickers(text: str) -> list[tuple[str, str]]:
     return result
 
 
-def _chunk_file(file_path: Path, splitter: RecursiveCharacterTextSplitter) -> tuple[list[str], list[dict], list[str]]:
+def _chunk_file(file_path: Path, splitter: "RecursiveCharacterTextSplitter") -> tuple[list[str], list[dict], list[str]]:
     """Chunk หนึ่งไฟล์ → คืน (texts, metas, ids) ที่พร้อม upsert เข้า Chroma"""
     content = file_path.read_text(encoding="utf-8")
     rel = str(file_path.relative_to(VAULT_PATH))
