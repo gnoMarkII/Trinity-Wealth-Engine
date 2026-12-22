@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EquityNews } from './EquityNews'
 import { api } from '../../api/client'
@@ -82,6 +82,41 @@ describe('EquityNews', () => {
       expect(screen.getByText('2 sources')).toBeInTheDocument()
       expect(screen.getByText('อ่านต่อบน Reuters')).toBeInTheDocument()
     })
+  })
+
+  it('shows 50 news items at a time and starts over for another ticker', async () => {
+    const newsFor = (ticker: string) => ({
+      ticker,
+      market: 'US' as const,
+      last_updated: '2026-12-20',
+      news_date: '2026-12-20',
+      items: Array.from({ length: 120 }, (_, i) => ({
+        title: `${ticker} news ${i + 1}`,
+        source: 'Reuters',
+        link: '',
+        published_at: '2026-12-20',
+        age_hours: 2,
+        freshness_reason: 'Fresh',
+        is_stale: false,
+        sources_count: 1,
+        summary: 'Summary',
+      })),
+    })
+    vi.mocked(api.getEquityNews).mockImplementation(async (ticker) => newsFor(ticker))
+    const { rerender } = render(<EquityNews ticker="NVDA" />)
+
+    expect(await screen.findByText('NVDA news 50')).toBeInTheDocument()
+    expect(screen.queryByText('NVDA news 51')).not.toBeInTheDocument()
+    expect(screen.getByText(/\(120\)/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /แสดง 50 จาก 120/ }))
+    fireEvent.click(screen.getByRole('button', { name: /แสดง 100 จาก 120/ }))
+    expect(screen.getByText('NVDA news 120')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ดูข่าวเพิ่ม/ })).not.toBeInTheDocument()
+
+    rerender(<EquityNews ticker="AAPL" />)
+    expect(await screen.findByText('AAPL news 50')).toBeInTheDocument()
+    expect(screen.queryByText('AAPL news 51')).not.toBeInTheDocument()
   })
 
   it('renders discovery candidates even if Vault news is 404', async () => {

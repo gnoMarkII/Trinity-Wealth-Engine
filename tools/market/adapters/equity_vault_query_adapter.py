@@ -65,11 +65,28 @@ _FileSignature = tuple[str, int, int]
 _SCAN_CACHE_FOLDERS = frozenset({"News", "YouTube_Summaries"})
 _MAX_UNMATCHED_TICKERS = 64
 _MAX_EVALUATED_AT_ENTRIES = 4096
+_MAX_NEWS_MEDIA_TICKERS = 16
 _cache_lock = threading.Lock()
 _evaluated_at_cache: OrderedDict[_FileSignature, str] = OrderedDict()
 _unmatched_notes_cache: OrderedDict[tuple[str, str, bool], set[_FileSignature]] = OrderedDict()
+# Parsed news and videos of matching notes: (vault, ticker) -> path -> (signature, media).
+_news_media_cache: OrderedDict[tuple[str, str], dict[str, tuple[_FileSignature, Optional[_NoteMedia]]]] = OrderedDict()
+# Lower-case ASCII text of every note, shared by all tickers to rule notes out without reading them:
+# folder -> path -> (signature, text).
+_note_ascii_cache: OrderedDict[str, dict[str, tuple[_FileSignature, bytes]]] = OrderedDict()
+_MAX_NOTE_ASCII_FOLDERS = 4
 # Shares one signature tuple per file between all cached tickers.
 _note_signatures: dict[str, _FileSignature] = {}
+
+
+@dataclass(frozen=True)
+class _NoteMedia:
+    """News or video content parsed from one note, independent of the current time."""
+
+    kind: str  # "article", "news_list" or "youtube"
+    payload: dict[str, Any]
+    last_updated: Optional[str] = None
+    news_date: Optional[str] = None
 
 
 def _file_signature(path: Path) -> _FileSignature:
@@ -87,8 +104,11 @@ def _scan_signatures(root: Path) -> dict[str, _FileSignature]:
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False):
                         pending.append(entry.path)
-                    elif entry.name.endswith(".md") and not entry.is_symlink():
-                        stat = entry.stat()
+                    elif entry.name.lower().endswith(".md"):
+                        try:
+                            stat = entry.stat()
+                        except OSError:
+                            continue
                         signatures[entry.path] = (entry.path, stat.st_mtime_ns, stat.st_size)
         except OSError:
             continue
@@ -119,6 +139,43 @@ def _remember_unmatched(key: tuple[str, str, bool], found: list[_FileSignature])
             known.add(shared)
         while len(_unmatched_notes_cache) > _MAX_UNMATCHED_TICKERS:
             _unmatched_notes_cache.popitem(last=False)
+
+
+def _load_news_media(key: tuple[str, str]) -> dict[str, tuple[_FileSignature, Optional[_NoteMedia]]]:
+    with _cache_lock:
+        known = _news_media_cache.get(key)
+        if known is None:
+            return {}
+        _news_media_cache.move_to_end(key)
+        return known
+
+
+def _remember_news_media(
+    key: tuple[str, str], entries: dict[str, tuple[_FileSignature, Optional[_NoteMedia]]]
+) -> None:
+    """Replace the whole mapping, so readers of the previous one are never affected."""
+    with _cache_lock:
+        _news_media_cache[key] = entries
+        _news_media_cache.move_to_end(key)
+        while len(_news_media_cache) > _MAX_NEWS_MEDIA_TICKERS:
+            _news_media_cache.popitem(last=False)
+
+
+def _load_note_ascii(folder: str) -> dict[str, tuple[_FileSignature, bytes]]:
+    with _cache_lock:
+        return dict(_note_ascii_cache.get(folder, {}))
+
+
+def _remember_note_ascii(folder: str, entries: dict[str, tuple[_FileSignature, bytes]]) -> None:
+    with _cache_lock:
+        _note_ascii_cache[folder] = entries
+        _note_ascii_cache.move_to_end(folder)
+        while len(_note_ascii_cache) > _MAX_NOTE_ASCII_FOLDERS:
+            _note_ascii_cache.popitem(last=False)
+
+
+def _copy_item(item: dict[str, Any]) -> dict[str, Any]:
+    return {key: list(value) if isinstance(value, list) else value for key, value in item.items()}
 
 
 @dataclass(frozen=True)
@@ -261,23 +318,39 @@ def _extract_yaml_list(fm_block: str, *keys: str) -> list[str]:
     return values
 
 
+def _parse_published(published: Any) -> Optional[datetime]:
+    """Parse an ISO timestamp or date as UTC, or return None."""
+    if not published:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(published).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def _newest_first_key(item: dict[str, Any]) -> datetime:
+    """Sort key for ``reverse=True``: undated items go last."""
+    return _parse_published(item.get("published_at")) or datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _newer_stamp(current: Optional[str], candidate: Any) -> Optional[str]:
+    """Return the later of two date strings, keeping ``current`` when they cannot be compared."""
+    if not candidate:
+        return current
+    if not current:
+        return str(candidate)
+    current_dt, candidate_dt = _parse_published(current), _parse_published(candidate)
+    if candidate_dt is not None and (current_dt is None or candidate_dt > current_dt):
+        return str(candidate)
+    return current
+
+
 def _compute_age_freshness(
     published: Any, item: dict[str, Any], now_utc: datetime
 ) -> tuple[int, str, bool]:
     """Compute (age_hours, freshness_reason, is_stale) from ISO/date timestamps."""
-    published_dt = None
-    if published:
-        raw_pub = str(published).strip()
-        try:
-            published_dt = datetime.fromisoformat(raw_pub.replace("Z", "+00:00"))
-            if published_dt.tzinfo is None:
-                published_dt = published_dt.replace(tzinfo=timezone.utc)
-        except Exception:
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_pub):
-                try:
-                    published_dt = datetime.strptime(raw_pub, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                except Exception:
-                    published_dt = None
+    published_dt = _parse_published(published)
     if published_dt is not None:
         age_hours = max(0, int((now_utc - published_dt).total_seconds() / 3600))
         _, freshness_reason = calculate_freshness(age_hours, ThemeCategory.RISK_SENTIMENT)
@@ -426,6 +499,32 @@ def _parse_youtube_md_mention(
         "alignment_note": None,
         "mentioned_tickers": mentioned,
     }
+
+
+def _strip_comments(body_text: str) -> str:
+    return re.sub(r"<!--[\s\S]*?-->", " ", body_text).strip()
+
+
+def _extract_note_media(
+    folder_name: str, path: Path, content: str, fm_block: str, clean_body: str, now_utc: datetime
+) -> Optional[_NoteMedia]:
+    """Parse the news items or video mention held by one matching note."""
+    if folder_name == "YouTube_Summaries":
+        video = _parse_youtube_md_mention(path, fm_block, clean_body)
+        return _NoteMedia("youtube", video) if video is not None else None
+    if "สรุปย่อ:" in content or re.search(r"(?m)^\s*\d+\.\s+\*\*", clean_body):
+        candidate = parse_company_news_items(content)
+        if isinstance(candidate, dict) and candidate.get("items"):
+            return _NoteMedia("news_list", candidate)
+    article = _parse_article_md_news_item(path, fm_block, clean_body, now_utc)
+    if article is None:
+        return None
+    return _NoteMedia(
+        "article",
+        article,
+        last_updated=_extract_yaml_field(fm_block, "last_updated", "date"),
+        news_date=_extract_yaml_field(fm_block, "date"),
+    )
 
 
 def _could_match_note(
@@ -951,13 +1050,11 @@ class EquityVaultQueryAdapter:
     ) -> None:
         if not vault_meta["market"] and candidate.get("market") in ("TH", "US"):
             vault_meta["market"] = str(candidate["market"])
-        if not vault_meta["last_updated"] and candidate.get("last_updated"):
-            vault_meta["last_updated"] = str(candidate["last_updated"])
-        if not vault_meta["news_date"] and candidate.get("date"):
-            vault_meta["news_date"] = str(candidate["date"])
+        vault_meta["last_updated"] = _newer_stamp(vault_meta["last_updated"], candidate.get("last_updated"))
+        vault_meta["news_date"] = _newer_stamp(vault_meta["news_date"], candidate.get("date"))
         for y in candidate.get("youtube_mentions") or []:
             if isinstance(y, dict):
-                vault_yt.append(y)
+                vault_yt.append(_copy_item(y))
         for item in candidate.get("items") or []:
             if not isinstance(item, dict):
                 continue
@@ -983,6 +1080,99 @@ class EquityVaultQueryAdapter:
                 "youtube_corroboration": item.get("youtube_corroboration"),
                 "affected_tickers": item.get("affected_tickers") or item.get("tickers"),
             })
+
+    def _add_note_media(
+        self,
+        media: Optional[_NoteMedia],
+        vault_items: list[dict[str, Any]],
+        vault_yt: list[dict[str, Any]],
+        vault_meta: dict[str, Optional[str]],
+        now_utc: datetime,
+    ) -> None:
+        """Append copies of parsed media, with ages computed for ``now_utc``."""
+        if media is None:
+            return
+        if media.kind == "news_list":
+            self._ingest_vault_news_candidate(media.payload, vault_items, vault_yt, vault_meta, now_utc)
+        elif media.kind == "youtube":
+            vault_yt.append(_copy_item(media.payload))
+        else:
+            item = _copy_item(media.payload)
+            item["age_hours"], item["freshness_reason"], item["is_stale"] = _compute_age_freshness(
+                item["published_at"], {"age_hours": 9999, "is_stale": True}, now_utc
+            )
+            vault_items.append(item)
+            vault_meta["last_updated"] = _newer_stamp(vault_meta["last_updated"], media.last_updated)
+            vault_meta["news_date"] = _newer_stamp(vault_meta["news_date"], media.news_date)
+
+    def _scan_news_media(
+        self, spec: _TickerMatchSpec, now_utc: datetime
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Optional[str]]]:
+        """Collect news and videos for one ticker, reading only notes that are new or changed."""
+        vault_items: list[dict[str, Any]] = []
+        vault_yt: list[dict[str, Any]] = []
+        vault_meta: dict[str, Optional[str]] = {"last_updated": None, "news_date": None, "market": None}
+        media_key = (str(self.vault_path), spec.clean)
+        known = _load_news_media(media_key)
+        current: dict[str, tuple[_FileSignature, Optional[_NoteMedia]]] = {}
+        for folder_name in ("News", "YouTube_Summaries"):
+            target_dir = self.vault_path / "30_Knowledge_Base" / folder_name
+            unmatched_key = (str(target_dir), spec.clean, False)
+            unmatched = _load_unmatched(unmatched_key)
+            newly_unmatched: list[_FileSignature] = []
+            # Dropping non-ASCII characters can only join words, so a symbol missing here is missing in the note.
+            symbols = [variant.casefold().encode("ascii") for variant in spec.mention_variants]
+            signatures = _scan_signatures(target_dir)
+            note_ascii = _load_note_ascii(str(target_dir))
+            ascii_changed = False
+            for path_str, signature in sorted(signatures.items()):
+                if signature in unmatched:
+                    continue
+                entry = known.get(path_str)
+                if entry is None or entry[0] != signature:
+                    path = Path(path_str)
+                    if "Revisions" in path.parts or path.name.startswith(".") or path.name == "index.md":
+                        continue
+                    seen_text = note_ascii.get(path_str)
+                    if (
+                        seen_text is not None
+                        and seen_text[0] == signature
+                        and not any(symbol in seen_text[1] for symbol in symbols)
+                    ):
+                        newly_unmatched.append(signature)
+                        continue
+                    try:
+                        content = path.read_text(encoding="utf-8", errors="ignore")
+                    except OSError as exc:
+                        log.warning("Failed to inspect Equity note %s: %s", path, exc)
+                        continue
+                    if seen_text is None or seen_text[0] != signature:
+                        note_ascii[path_str] = (signature, content.casefold().encode("ascii", "ignore"))
+                        ascii_changed = True
+                    matched = False
+                    if _could_match_note(spec, folder_name, path.name, content, include_extended=False):
+                        fm_block, body_text = _split_frontmatter_header_and_body(content)
+                        matched = bool(_match_note_content(
+                            spec, folder_name, path.name, content, fm_block, body_text, include_extended=False
+                        ))
+                    if not matched:
+                        newly_unmatched.append(signature)
+                        continue
+                    entry = (
+                        signature,
+                        _extract_note_media(
+                            folder_name, path, content, fm_block, _strip_comments(body_text), now_utc
+                        ),
+                    )
+                current[path_str] = entry
+                self._add_note_media(entry[1], vault_items, vault_yt, vault_meta, now_utc)
+            if ascii_changed:
+                _remember_note_ascii(
+                    str(target_dir), {path: entry for path, entry in note_ascii.items() if path in signatures}
+                )
+            _remember_unmatched(unmatched_key, newly_unmatched)
+        _remember_news_media(media_key, current)
+        return vault_items, vault_yt, vault_meta
 
     def _build_merged_news_payload(
         self,
@@ -1047,6 +1237,10 @@ class EquityVaultQueryAdapter:
             seen_yt_keys.add(k)
             merged_yt.append(yt)
 
+        # Readers such as the Roundtable take only the first items as "latest news".
+        merged_items.sort(key=_newest_first_key, reverse=True)
+        merged_yt.sort(key=_newest_first_key, reverse=True)
+
         out: dict[str, Any] = {
             "ticker": spec.clean,
             "market": (
@@ -1054,7 +1248,7 @@ class EquityVaultQueryAdapter:
                 if digest_result and digest_result.get("market") in ("TH", "US")
                 else ("TH" if vault_meta["market"] == "TH" else "US")
             ),
-            "last_updated": (digest_result or {}).get("last_updated") or vault_meta["last_updated"],
+            "last_updated": _newer_stamp((digest_result or {}).get("last_updated"), vault_meta["last_updated"]),
             "news_date": (digest_result or {}).get("news_date") or vault_meta["news_date"],
             "items": merged_items,
         }
@@ -1068,13 +1262,7 @@ class EquityVaultQueryAdapter:
         now_utc = datetime.now(timezone.utc)
         digest_result = self._read_digest_store_news(spec)
         all_json_files, all_md_files = self._collect_structured_news_files(spec, skip_root_news_md=True)
-        _, vault_items, vault_yt, vault_meta = self._scan_vault_notes_and_media(
-            spec,
-            days=0,
-            include_extended=False,
-            collect_news_media=True,
-            folder_filter={"News", "YouTube_Summaries"},
-        )
+        vault_items, vault_yt, vault_meta = self._scan_news_media(spec, now_utc)
         return self._build_merged_news_payload(
             spec, digest_result, all_json_files, all_md_files, vault_items, vault_yt, vault_meta, now_utc
         )
@@ -1100,7 +1288,6 @@ class EquityVaultQueryAdapter:
         *,
         include_extended: bool = False,
         collect_news_media: bool = False,
-        folder_filter: Optional[set[str]] = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Optional[str]]]:
         now_utc = datetime.now(timezone.utc)
         cutoff = (now_utc - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0) if days > 0 else None
@@ -1136,8 +1323,6 @@ class EquityVaultQueryAdapter:
             ])
 
         for folder_name, target_dir in search_targets:
-            if folder_filter is not None and folder_name not in folder_filter:
-                continue
             if not target_dir.exists():
                 continue
             use_cache = folder_name in _SCAN_CACHE_FOLDERS
@@ -1207,7 +1392,7 @@ class EquityVaultQueryAdapter:
                     elif folder_name == "News" or "/News/" in relative or "news" in path.stem.lower():
                         matched_by = "news"
 
-                    clean_body = re.sub(r"<!--[\s\S]*?-->", " ", body_text).strip()
+                    clean_body = _strip_comments(body_text)
                     lines: list[str] = []
                     for raw_line in clean_body.splitlines():
                         ln = raw_line.strip()
@@ -1229,23 +1414,9 @@ class EquityVaultQueryAdapter:
                         "matched_by": matched_by,
                     })
 
-                    if collect_news_media and folder_name == "News":
-                        if "สรุปย่อ:" in content or re.search(r"(?m)^\s*\d+\.\s+\*\*", clean_body):
-                            candidate = parse_company_news_items(content)
-                            if isinstance(candidate, dict) and candidate.get("items"):
-                                self._ingest_vault_news_candidate(candidate, vault_items, vault_yt, vault_meta, now_utc)
-                                continue
-                        article_item = _parse_article_md_news_item(path, fm_block, clean_body, now_utc)
-                        if article_item is not None:
-                            vault_items.append(article_item)
-                            if not vault_meta["last_updated"]:
-                                vault_meta["last_updated"] = _extract_yaml_field(fm_block, "last_updated", "date")
-                            if not vault_meta["news_date"]:
-                                vault_meta["news_date"] = _extract_yaml_field(fm_block, "date")
-                    elif collect_news_media and folder_name == "YouTube_Summaries":
-                        yt_item = _parse_youtube_md_mention(path, fm_block, clean_body)
-                        if yt_item is not None:
-                            vault_yt.append(yt_item)
+                    if collect_news_media and folder_name in _SCAN_CACHE_FOLDERS:
+                        media = _extract_note_media(folder_name, path, content, fm_block, clean_body, now_utc)
+                        self._add_note_media(media, vault_items, vault_yt, vault_meta, now_utc)
                 except OSError as exc:
                     log.warning("Failed to inspect Equity note %s: %s", path, exc)
             _remember_unmatched(cache_key, newly_unmatched)

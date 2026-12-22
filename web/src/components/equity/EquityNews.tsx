@@ -3,6 +3,8 @@ import { api } from '../../api/client'
 import type { EquityNewsDTO, NewsDiscoverySnapshotDTO } from '../../api/types'
 import { NewsCardListSkeleton } from '../ui/FlowSkeleton'
 
+const NEWS_PAGE_SIZE = 50
+
 interface EquityNewsProps {
   ticker: string
 }
@@ -13,6 +15,7 @@ export const EquityNews: React.FC<EquityNewsProps> = ({ ticker }) => {
   const [loadingPrimary, setLoadingPrimary] = useState<boolean>(true)
   const [loadingDiscovery, setLoadingDiscovery] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
+  const [visibleCount, setVisibleCount] = useState<number>(NEWS_PAGE_SIZE)
   const [is404, setIs404] = useState<boolean>(false)
 
   useEffect(() => {
@@ -23,6 +26,7 @@ export const EquityNews: React.FC<EquityNewsProps> = ({ ticker }) => {
     setLoadingDiscovery(true)
     setError(null)
     setIs404(false)
+    setVisibleCount(NEWS_PAGE_SIZE)
 
     // Stage 1: Load Vault / Pre-indexed Digest News (~20ms) decoupled
     api.getEquityNews(ticker)
@@ -156,7 +160,7 @@ export const EquityNews: React.FC<EquityNewsProps> = ({ ticker }) => {
           </div>
 
           <div className="grid grid-cols-1 gap-4">
-            {news!.items.map((item, idx) => (
+            {news!.items.slice(0, visibleCount).map((item, idx) => (
               <div
                 key={idx}
                 className="flex flex-col justify-between rounded-xl border border-edge bg-panel p-4 shadow-sm shadow-black/5 hover:border-sky-200 transition-colors"
@@ -231,6 +235,16 @@ export const EquityNews: React.FC<EquityNewsProps> = ({ ticker }) => {
               </div>
             ))}
           </div>
+
+          {news!.items.length > visibleCount && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((count) => count + NEWS_PAGE_SIZE)}
+              className="w-full rounded-lg border border-edge bg-panel px-4 py-2.5 text-sm font-medium text-sky-600 hover:border-sky-200 hover:text-sky-700 transition-colors"
+            >
+              ดูข่าวเพิ่ม (แสดง {visibleCount} จาก {news!.items.length})
+            </button>
+          )}
         </div>
       )}
 
