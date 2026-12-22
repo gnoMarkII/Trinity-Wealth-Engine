@@ -240,3 +240,60 @@ def test_dispatch_with_require_approval_waits_in_approval_and_supports_approve_a
     cards_after_reject = authed_client.get("/api/kanban/cards").json()
     card2_after = next(c for c in cards_after_reject if c["card_id"] == card_id_2)
     assert card2_after["column_name"] == "backlog"
+
+
+def test_card_list_returns_304_until_something_changes(authed_client):
+    def fetch(etag=None):
+        headers = {"If-None-Match": etag} if etag else {}
+        return authed_client.get("/api/kanban/cards", headers=headers)
+
+    first = fetch()
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "private, no-cache"
+    etag = first.headers["etag"]
+    assert fetch(f'"other", W/{etag}').status_code == 304
+    same = fetch(etag)
+    assert same.status_code == 304 and same.content == b"" and same.headers["etag"] == etag
+
+    card_id = authed_client.post("/api/kanban/cards", json={"title": "ETag"}).json()["card"]["card_id"]
+    body = {"title": "ETag", "flow": "manager", "scope": "both"}
+    changes = [
+        lambda: None,  # การสร้างการ์ดด้านบน
+        lambda: authed_client.patch(f"/api/kanban/cards/{card_id}", json={**body, "prompt": "prompt ใหม่"}),
+        lambda: authed_client.patch(f"/api/kanban/cards/{card_id}/discord", json={"enabled": False}),
+        lambda: authed_client.put("/api/kanban/move", json={"card_id": card_id, "column_name": "done"}),
+        lambda: authed_client.delete(f"/api/kanban/cards/{card_id}"),
+    ]
+    for change in changes:
+        change()
+        response = fetch(etag)
+        assert response.status_code == 200
+        assert response.headers["etag"] != etag
+        etag = response.headers["etag"]
+        assert fetch(etag).status_code == 304
+
+
+def test_card_list_304_still_requires_login(client):
+    assert client.get("/api/kanban/cards", headers={"If-None-Match": '"x"'}).status_code == 401
+
+
+def test_card_version_query_covers_every_exported_field(authed_client):
+    """ฟิลด์ใหม่ที่ส่งออกแต่ลืมใส่ในเวอร์ชัน จะทำให้หน้าเว็บค้างข้อมูลเก่า"""
+    from api.dependencies import get_kanban_service
+    from api.schemas.kanban import KanbanCardDTO
+
+    authed_client.post("/api/kanban/cards", json={"title": "ฟิลด์"})
+    row = get_kanban_service()._repo.list_kanban_card_versions()[0]
+    assert set(KanbanCardDTO.model_fields) - set(row) == {"prompt"}
+
+
+def test_hermes_kanban_tool_lists_cards(authed_client):
+    import json
+
+    import tools.hermes_bridge.trinity_mcp_server as mcp_server
+    from api import dependencies
+
+    dependencies.get_manager_chat_service()
+    card_id = authed_client.post("/api/kanban/cards", json={"title": "การ์ดของ Hermes"}).json()["card"]["card_id"]
+    payload = json.loads(mcp_server._kanban_routine_provider("kanban"))
+    assert [(c["id"], c["title"]) for c in payload["kanban_cards"]] == [(card_id, "การ์ดของ Hermes")]

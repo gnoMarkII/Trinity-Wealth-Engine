@@ -3544,7 +3544,7 @@ def get_manager_chat_service(request: Request = None):
                 cards = get_kanban_service().list_cards()
                 payload["kanban_cards"] = [
                     {
-                        "id": c.id,
+                        "id": c.card_id,
                         "title": c.title,
                         "column": getattr(c, "column_name", getattr(c, "column", "")),
                         "ticker": getattr(c, "ticker", ""),
