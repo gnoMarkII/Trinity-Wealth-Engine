@@ -132,6 +132,9 @@ const SAMPLE_QUANT_REC: PvdRecommendationResponseDTO = {
         summary_reason: 'ฐาน 70% · Macro +5%',
       },
       ai_signal: null,
+      return_basis: 'TOTAL_RETURN',
+      dividend_data_quality: 'COMPLETE',
+      dividend_note: null,
     },
     {
       fund_code: 'PVD_SINSA_BTP',
@@ -162,6 +165,9 @@ const SAMPLE_QUANT_REC: PvdRecommendationResponseDTO = {
         summary_reason: 'ฐาน 25%',
       },
       ai_signal: null,
+      return_basis: 'TOTAL_RETURN',
+      dividend_data_quality: 'COMPLETE',
+      dividend_note: null,
     },
   ],
   existing_weights_pct: { PVD_SINSA_GLOB: 75, PVD_SINSA_BTP: 25 },
@@ -180,6 +186,29 @@ describe('PvdAllocationStudio', () => {
     vi.mocked(api.savePvdMenu).mockImplementation(async (cfg) => cfg)
     vi.mocked(api.recommendPvdQuant).mockResolvedValue(SAMPLE_QUANT_REC)
     vi.mocked(api.getLatestPvdNotebookLMExport).mockResolvedValue(null)
+  })
+
+  it('labels only funds whose dividend data is partial or missing', async () => {
+    const [glob, btp] = SAMPLE_QUANT_REC.recommendations!
+    vi.mocked(api.recommendPvdQuant).mockResolvedValue({
+      ...SAMPLE_QUANT_REC,
+      recommendations: [
+        { ...glob!, dividend_data_quality: 'PARTIAL', dividend_note: 'ผลตอบแทนปี 2024 ไม่ตรงกับแหล่งอ้างอิง' },
+        btp!,
+        {
+          ...btp!,
+          fund_code: 'PVD_SINSA_X',
+          return_basis: 'NAV_PRICE_ONLY',
+          dividend_data_quality: 'UNAVAILABLE',
+          dividend_note: 'ดึงประวัติปันผลไม่ได้',
+        },
+      ],
+    })
+    render(<PvdAllocationStudio portfolioId="port_pvd" />)
+
+    expect(await screen.findAllByText('ข้อมูลปันผลอาจไม่ครบ')).toHaveLength(1)
+    expect(screen.getByText('ข้อมูลปันผลอาจไม่ครบ')).toHaveAttribute('title', 'ผลตอบแทนปี 2024 ไม่ตรงกับแหล่งอ้างอิง')
+    expect(screen.getAllByText('ผลตอบแทนไม่รวมปันผล')).toHaveLength(1)
   })
 
   it('loads bank menu and quant recommendations, and allows excluding a fund', async () => {
@@ -781,6 +810,7 @@ describe('PvdAllocationStudio', () => {
             summary_reason: 'ตัดออกเพื่อคุมจำนวนกอง',
           },
           ai_signal: null,
+          dividend_data_quality: 'COMPLETE',
         },
       ],
     })

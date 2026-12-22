@@ -224,6 +224,9 @@ def _sample_snapshot(portfolio_id: str = "port_b9daad") -> PvdCorpusSnapshot:
                 "return_multi_year_pct": 5.03,
                 "return_1y_pct": 2.58,
                 "max_drawdown_pct": -13.12,
+                "return_basis": "TOTAL_RETURN",
+                "dividend_data_quality": "PARTIAL",
+                "dividend_note": "ผลตอบแทนปี 2024 ไม่ตรงกับแหล่งอ้างอิง",
                 "master_fund_name": "Wellington Global Quality Growth Fund",
                 "master_fund_ticker": "WELLINGTON-GQG",
                 "look_through_as_of": "2026-10-31",
@@ -368,6 +371,8 @@ def test_pvd_export_bundle_repo_service_and_worker_lifecycle(tmp_path):
 
     md_02 = (sources_dir / "02-fund-menu-and-metrics.md").read_text(encoding="utf-8")
     assert "Euler Risk Contribution TRC%" in md_02
+    assert "| 1.38% | รวมปันผล (ข้อมูลอาจไม่ครบ) |" in md_02
+    assert "- `PVD_SINSA_GLOB`: ผลตอบแทนปี 2024 ไม่ตรงกับแหล่งอ้างอิง" in md_02
     assert "| `PVD_SINSA_GLOB` | `PVD_SINSA_IRFO` | 0.0900 |" in md_02
     corr_section = md_02.split("## Correlation Matrix", 1)[1]
     for corr_line in corr_section.splitlines():
@@ -491,7 +496,13 @@ def test_pvd_corpus_reader_captures_tickerless_holdings_and_master_fund():
         monthly_contribution_thb=Decimal("10000"),
         funds=funds,
         metrics_by_code={
-            "PVD_SINSA_USA": PvdFundMetrics(fund_code="PVD_SINSA_USA", has_look_through=True, nav_observations=500),
+            "PVD_SINSA_USA": PvdFundMetrics(
+                fund_code="PVD_SINSA_USA",
+                has_look_through=True,
+                nav_observations=500,
+                return_basis="NAV_PRICE_ONLY",
+                dividend_note="ไม่รวมปันผล",
+            ),
             "PVD_SINSA_GLOB": PvdFundMetrics(fund_code="PVD_SINSA_GLOB", has_look_through=True, nav_observations=500),
         },
     )
@@ -518,6 +529,7 @@ def test_pvd_corpus_reader_captures_tickerless_holdings_and_master_fund():
         "axis_snap": {"basic_policy": "Core-Satellite"},
         "all_top_tickers": ["MSFT"],
         "constituents_by_code": constituents_by_code,
+        "dividend_warnings": ["PVD_SINSA_USA: ไม่รวมปันผล"],
     }
     mock_svc._build_optimization_context.return_value = (opt_input, readiness, [], raw_meta)
 
@@ -551,6 +563,9 @@ def test_pvd_corpus_reader_captures_tickerless_holdings_and_master_fund():
 
     by_code = {row["fund_code"]: row for row in snap.fund_metrics}
     assert by_code["PVD_SINSA_USA"]["risk_level"] == 6
+    assert by_code["PVD_SINSA_USA"]["return_basis"] == "NAV_PRICE_ONLY"
+    assert by_code["PVD_SINSA_USA"]["dividend_note"] == "ไม่รวมปันผล"
+    assert "PVD_SINSA_USA: ไม่รวมปันผล" in snap.metadata["warnings"]
     assert by_code["PVD_SINSA_USA"]["look_through_as_of"] == "2026-10-31"
     assert by_code["PVD_SINSA_USA"]["top_holdings"] == [
         {

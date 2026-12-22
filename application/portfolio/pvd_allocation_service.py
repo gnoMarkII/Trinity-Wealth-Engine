@@ -7,6 +7,7 @@ Adheres strictly to Hexagonal Architecture (AST rules):
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -25,6 +26,8 @@ from application.portfolio.pvd_ports import (
     PvdResearchIntelReaderPort,
     PvdSidecarPort,
 )
+from core.portfolio.fund_performance_calculator import build_fund_return_series
+from core.portfolio.fund_performance_models import FundFacts, FundReturnSeries
 from core.portfolio.look_through_calculator import LookThroughCalculator
 from core.portfolio.look_through_models import (
     FundConstituentHolding,
@@ -32,9 +35,12 @@ from core.portfolio.look_through_models import (
     FundConstituentsDomain,
 )
 from core.portfolio_advisory.pvd_allocator import (
+    build_dividend_warnings,
     compute_nav_risk_metrics,
+    describe_dividend_gap,
     evaluate_custom_pvd_weights,
     optimize_pvd_allocation,
+    trim_fund_return_series,
 )
 from core.portfolio_advisory.pvd_models import (
     AiFundSignal,
@@ -79,6 +85,9 @@ from tools.portfolio.domain.pvd_plan_models import (
 from core.portfolio.security_identity import with_thai_suffix
 
 log = logging.getLogger(__name__)
+
+_RETURN_LOOKBACK_DAYS = 756
+_FUND_FETCH_WORKERS = 4
 
 
 def _to_dec(val: Any, default: Decimal = Decimal("0")) -> Decimal:
@@ -531,6 +540,36 @@ class PvdAllocationService:
     # Context Gathering & Enriching
     # ------------------------------------------------------------------
 
+    def _load_return_series(self, symbol: str) -> Tuple[Optional[FundReturnSeries], Optional[str]]:
+        """Load a fund's dividend-inclusive series and a note when its dividends are unreliable."""
+        history = None
+        try:
+            history = self._fund_port.fetch_nav_history(symbol)
+        except Exception as e:
+            log.debug("Failed to fetch NAV history for %s: %s", symbol, e)
+
+        facts: Optional[FundFacts] = None
+        if history is not None and history.status in ("OK", "STALE") and history.series:
+            nav = history.series
+            if history.fund_id:
+                try:
+                    facts = self._fund_port.fetch_fund_facts(history.fund_id)
+                except Exception as e:
+                    log.warning("Fail-open fund facts fetch failed for %s: %s", symbol, e)
+        else:
+            # Only this path resolves share-class suffixes; it has no fund id, so no dividends.
+            try:
+                nav = tuple(self._fund_port.fetch_nav_series(symbol, lookback_days=_RETURN_LOOKBACK_DAYS) or ())
+            except Exception as e:
+                log.debug("Failed to fetch NAV series for %s: %s", symbol, e)
+                nav = ()
+        if not nav:
+            return None, None
+
+        returns = trim_fund_return_series(build_fund_return_series(nav, facts), _RETURN_LOOKBACK_DAYS)
+        policy = (facts.dividend_policy if facts is not None else None) or "UNKNOWN"
+        return returns, describe_dividend_gap(returns, policy)
+
     def _build_optimization_context(
         self,
         portfolio_id: str,
@@ -610,6 +649,9 @@ class PvdAllocationService:
             pvd_total_nav = _to_dec(getattr(getattr(pvd_state, "summary", None), "total_value_thb", 0))
 
         # Enrich each selectable fund with Look-Through + NAV History
+        lookup_symbols = list(dict.fromkeys(f.proxy_symbol or f.fund_code for f in funds_cfg))
+        with ThreadPoolExecutor(max_workers=_FUND_FETCH_WORKERS) as executor:
+            returns_by_symbol = dict(zip(lookup_symbols, executor.map(self._load_return_series, lookup_symbols)))
         nav_series_map: Dict[str, List[Tuple[str, Decimal]]] = {}
         constituents_by_code: Dict[str, Any] = {}
         lt_count = 0
@@ -623,12 +665,9 @@ class PvdAllocationService:
             except Exception as e:
                 log.debug("Failed to fetch constituents for %s: %s", lookup_sym, e)
 
-            try:
-                series = self._fund_port.fetch_nav_series(lookup_sym, lookback_days=756)
-                if series:
-                    nav_series_map[f.fund_code] = series
-            except Exception as e:
-                log.debug("Failed to fetch NAV series for %s: %s", lookup_sym, e)
+            returns, _ = returns_by_symbol[lookup_sym]
+            if returns is not None:
+                nav_series_map[f.fund_code] = list(returns.series)
 
         nav_metrics_map, pairwise_corr = compute_nav_risk_metrics(nav_series_map)
 
@@ -660,6 +699,7 @@ class PvdAllocationService:
                 }
 
             nav_m = nav_metrics_map.get(code)
+            returns, dividend_note = returns_by_symbol[f.proxy_symbol or code] if nav_m else (None, None)
             if nav_m and nav_m.get("annualized_vol_pct") is not None:
                 ann_vol = nav_m["annualized_vol_pct"]
                 is_est = False
@@ -707,6 +747,9 @@ class PvdAllocationService:
                 asset_allocation_pct=alloc_pct,
                 has_look_through=bool(const_data),
                 nav_observations=obs,
+                return_basis=returns.return_basis if returns else None,
+                dividend_data_quality=returns.dividend_data_quality if returns else "UNAVAILABLE",
+                dividend_note=dividend_note,
             )
 
         # Gather External Portfolios for Total-Wealth Completion
@@ -860,6 +903,7 @@ class PvdAllocationService:
             "axis_snap": axis_snap,
             "all_top_tickers": sorted(all_top_tickers),
             "constituents_by_code": constituents_by_code,
+            "dividend_warnings": build_dividend_warnings(fund_specs, metrics_by_code),
         }
         return opt_input, readiness, ext_portfolios_meta, raw_context_meta
 
@@ -923,6 +967,9 @@ class PvdAllocationService:
                         summary_reason=r.attribution.summary_reason,
                     ),
                     ai_signal=sig_dto,
+                    return_basis=r.return_basis,
+                    dividend_data_quality=r.dividend_data_quality,
+                    dividend_note=r.dividend_note,
                 )
             )
 
@@ -958,7 +1005,7 @@ class PvdAllocationService:
         portfolio_id: str = "default",
         req: Optional[PvdRecommendRequestDTO] = None,
     ) -> PvdRecommendationResponseDTO:
-        opt_input, readiness, ext_portfolios, _ = self._build_optimization_context(portfolio_id, req)
+        opt_input, readiness, ext_portfolios, raw_meta = self._build_optimization_context(portfolio_id, req)
 
         if req and req.custom_weights_pct is not None:
             custom_dec = {
@@ -976,6 +1023,7 @@ class PvdAllocationService:
             mode=mode,
             readiness=readiness,
             ext_portfolios=ext_portfolios,
+            extra_warnings=raw_meta["dividend_warnings"],
         )
         if mode == "quant" and self._sidecar_port is not None:
             try:
@@ -1003,6 +1051,7 @@ class PvdAllocationService:
         opt_input, readiness, ext_portfolios, raw_meta = self._build_optimization_context(portfolio_id, req)
         quant_res = optimize_pvd_allocation(opt_input)
         quant_baseline_weights = {k: float(v) for k, v in quant_res.existing_weights_pct.items()}
+        dividend_warnings: List[str] = raw_meta["dividend_warnings"]
 
         if not quant_res.is_valid:
             return self._result_to_response_dto(
@@ -1010,6 +1059,7 @@ class PvdAllocationService:
                 mode="quant",
                 readiness=readiness,
                 ext_portfolios=ext_portfolios,
+                extra_warnings=dividend_warnings,
             )
 
         # Gather system-wide intelligence for included funds
@@ -1091,7 +1141,7 @@ class PvdAllocationService:
                     readiness=readiness,
                     ext_portfolios=ext_portfolios,
                     quant_baseline_weights=quant_baseline_weights,
-                    extra_warnings=["ยังไม่ได้เชื่อมต่อ AI Signal Analyst ระบบแสดงผล Quant Baseline"],
+                    extra_warnings=[*dividend_warnings, "ยังไม่ได้เชื่อมต่อ AI Signal Analyst ระบบแสดงผล Quant Baseline"],
                 )
 
             # Build compact, structured context payload for AI Signal Analyst
@@ -1137,6 +1187,8 @@ class PvdAllocationService:
                     "return_multi_year_pct": float(m.return_multi_year_pct) if m.return_multi_year_pct is not None else None,
                     "return_1y_pct": float(m.return_1y_pct) if m.return_1y_pct is not None else None,
                     "max_drawdown_pct": float(m.max_drawdown_pct) if m.max_drawdown_pct is not None else None,
+                    "return_basis": m.return_basis,
+                    "dividend_data_quality": m.dividend_data_quality,
                     "expense_ratio_pct": float(resolved_ter),
                     "top_sectors": {k: float(v) for k, v in list(m.sector_weights_pct.items())[:5]},
                     "top_holdings_intel": fund_intel,
@@ -1199,7 +1251,7 @@ class PvdAllocationService:
                     readiness=readiness,
                     ext_portfolios=ext_portfolios,
                     quant_baseline_weights=quant_baseline_weights,
-                    extra_warnings=["ไม่สามารถเชื่อมต่อ AI Signal ได้ชั่วคราว ระบบใช้ผลคำนวณ Quant Baseline แทน"],
+                    extra_warnings=[*dividend_warnings, "ไม่สามารถเชื่อมต่อ AI Signal ได้ชั่วคราว ระบบใช้ผลคำนวณ Quant Baseline แทน"],
                 )
 
         # Run Deterministic Optimizer with bounded AI signals (preserving identical Quant base inputs)
@@ -1213,4 +1265,5 @@ class PvdAllocationService:
             ext_portfolios=ext_portfolios,
             quant_baseline_weights=quant_baseline_weights,
             ai_summary=ai_summary,
+            extra_warnings=dividend_warnings,
         )

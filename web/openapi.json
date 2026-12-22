@@ -31295,6 +31295,42 @@
                 "type": "null"
               }
             ]
+          },
+          "return_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "TOTAL_RETURN",
+                  "NAV_PRICE_ONLY"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Basis"
+          },
+          "dividend_data_quality": {
+            "type": "string",
+            "enum": [
+              "COMPLETE",
+              "PARTIAL",
+              "UNAVAILABLE"
+            ],
+            "title": "Dividend Data Quality",
+            "default": "UNAVAILABLE"
+          },
+          "dividend_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Note"
           }
         },
         "type": "object",

@@ -287,6 +287,18 @@ def _compute_return_since_pct(
     return _q2((ratio - _ONE) * _HUNDRED)
 
 
+def compute_trailing_1y_return_pct(raw_series: Sequence[Tuple[str, Decimal]]) -> Optional[Decimal]:
+    """Return the 1Y return of a (YYYY-MM-DD, value) series.
+
+    The window opens at the last value on or before the same calendar day one year earlier;
+    None when history does not reach that day.
+    """
+    series = _normalize_series(raw_series)
+    if not series:
+        return None
+    return _compute_return_since_pct(series, _shift_months(series[-1][0], 12))
+
+
 def _compute_cagr_pct(
     start_date: date,
     start_val: Decimal,

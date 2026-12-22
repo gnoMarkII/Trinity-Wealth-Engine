@@ -9,6 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Protocol, Tuple
 
+from core.portfolio.fund_performance_models import FundFacts, FundNavHistory
 from core.portfolio_advisory.pvd_models import AiFundSignal
 from schemas.pvd_allocation_schemas import PvdAiSidecarRecord
 from tools.portfolio.domain.pvd_plan_models import PvdPlanConfig
@@ -52,6 +53,12 @@ class PvdFundDataPort(Protocol):
         ...
 
     def fetch_nav_series(self, symbol: str, lookback_days: int = 756) -> List[Tuple[str, Decimal]]:
+        ...
+
+    def fetch_nav_history(self, symbol: str) -> FundNavHistory:
+        ...
+
+    def fetch_fund_facts(self, fund_id: str) -> FundFacts:
         ...
 
 

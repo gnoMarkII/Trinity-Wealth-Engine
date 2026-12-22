@@ -2,10 +2,13 @@
 from decimal import Decimal
 import pytest
 
+from core.portfolio.fund_performance_calculator import build_fund_return_series
+from core.portfolio.fund_performance_models import FundFacts
 from core.portfolio_advisory.pvd_allocator import (
     compute_nav_risk_metrics,
     evaluate_custom_pvd_weights,
     optimize_pvd_allocation,
+    trim_fund_return_series,
 )
 from core.portfolio_advisory.pvd_models import (
     AiFundSignal,
@@ -1279,3 +1282,38 @@ def test_high_sharpe_global_infra_outranks_low_return_reit_in_macro_tilted_while
     assert rp_res.is_valid is True
     assert rp_res.existing_weights_pct["PVD_SINSA_IRFO"] > Decimal("0")
     assert rp_res.existing_weights_pct["PVD_SINSA_GINF"] == Decimal("0.00")
+
+
+def test_trim_fund_return_series_keeps_gaps_that_overlap_the_window():
+    nav = [("2023-12-29", Decimal("10")), ("2024-06-28", Decimal("10")), ("2024-12-30", Decimal("10")),
+           ("2025-12-30", Decimal("11")), ("2026-12-18", Decimal("12"))]
+    facts = FundFacts(dividends=(), annual_returns_pct=((2024, Decimal("5")),))
+    full = build_fund_return_series(nav, facts)
+
+    # Trimming before building loses the 2023 year-end needed to see the 2024 gap.
+    assert build_fund_return_series(nav[2:], facts).dividend_data_quality == "COMPLETE"
+    overlapping = trim_fund_return_series(full, 756)
+    assert (overlapping.dividend_data_quality, overlapping.mismatched_years) == ("PARTIAL", (2024,))
+    assert [d for d, _ in overlapping.series] == ["2024-12-30", "2025-12-30", "2026-12-18"]
+    # A gap that ended before the window cannot affect the metrics.
+    recent = trim_fund_return_series(full, 400)
+    assert (recent.dividend_data_quality, recent.mismatched_years) == ("COMPLETE", ())
+
+
+def test_nav_risk_metrics_1y_matches_fund_page_window():
+    """No NAV on the anniversary: use the last NAV before it, never a closer one after it."""
+    from core.portfolio.fund_performance_calculator import compute_single_fund_performance
+
+    nav = [
+        ("2025-12-15", Decimal("10")),  # last NAV before the 2025-12-18 anniversary
+        ("2025-12-19", Decimal("12")),  # nearer to it, but inside the year
+        *((f"2026-{month:02d}-15", Decimal("11")) for month in range(1, 12)),
+        ("2026-12-18", Decimal("13")),
+    ]
+    metrics, _ = compute_nav_risk_metrics({"A": nav}, min_observations=5)
+    assert metrics["A"]["return_1y_pct"] == Decimal("30.00")
+    assert compute_single_fund_performance("A", nav, min_observations=5).returns.return_1y_pct == Decimal("30.00")
+
+    # History that starts after the anniversary has no 1Y return, as on the fund page.
+    metrics, _ = compute_nav_risk_metrics({"A": nav[1:]}, min_observations=5)
+    assert metrics["A"]["return_1y_pct"] is None

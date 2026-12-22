@@ -202,6 +202,9 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
                 "max_drawdown_pct": float(m.max_drawdown_pct) if m.max_drawdown_pct is not None else None,
                 "has_look_through": m.has_look_through,
                 "nav_observations": m.nav_observations,
+                "return_basis": m.return_basis,
+                "dividend_data_quality": m.dividend_data_quality,
+                "dividend_note": m.dividend_note,
                 "master_fund_name": getattr(const_data, "master_fund_name", None) if const_data is not None else None,
                 "master_fund_ticker": getattr(const_data, "master_fund_ticker", None) if const_data is not None else None,
                 "look_through_as_of": getattr(const_data, "as_of_date", None) if const_data is not None else None,
@@ -385,6 +388,7 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
         readiness_dict = readiness_dto.model_dump()
         ext_list = [p.model_dump() for p in ext_portfolios]
 
+        warnings.extend(raw_meta.get("dividend_warnings") or [])
         if not readiness_dto.has_investor_axis:
             warnings.append("ยังไม่ได้ยืนยัน Investor Axis สำหรับพอร์ตนี้ (ใช้ Risk Profile สำรองแทน)")
         if not readiness_dto.has_macro_strategy:
@@ -566,13 +570,16 @@ def _format_pvd_fund_menu_and_metrics(snapshot: PvdCorpusSnapshot) -> str:
     lines = [
         "# รายละเอียดกองทุนในเมนู PVD และข้อมูลสถิติความเสี่ยง–ผลตอบแทน",
         "",
-        "| รหัส | ชื่อกองทุน | Proxy | กลุ่มสินทรัพย์ | ภูมิภาค | FX | Risk | สถานะ | เดิม (%) | Vol (ปี) | CAGR | 1Y | Max DD | TER |",
-        "|---|---|---|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|",
+        "| รหัส | ชื่อกองทุน | Proxy | กลุ่มสินทรัพย์ | ภูมิภาค | FX | Risk | สถานะ | เดิม (%) | Vol (ปี) | CAGR | 1Y | Max DD | TER | ผลตอบแทน |",
+        "|---|---|---|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|---|",
     ]
     for m in snapshot.fund_metrics:
         cagr = f"{m['return_multi_year_pct']:.2f}%" if m.get("return_multi_year_pct") is not None else "N/A"
         r1y = f"{m['return_1y_pct']:.2f}%" if m.get("return_1y_pct") is not None else "N/A"
         mdd = f"{m['max_drawdown_pct']:.2f}%" if m.get("max_drawdown_pct") is not None else "N/A"
+        basis_lbl = {"TOTAL_RETURN": "รวมปันผล", "NAV_PRICE_ONLY": "ไม่รวมปันผล"}.get(m.get("return_basis") or "", "N/A")
+        if m.get("dividend_data_quality") == "PARTIAL":
+            basis_lbl += " (ข้อมูลอาจไม่ครบ)"
         risk_lbl = str(m["risk_level"]) if m.get("risk_level") is not None else "-"
         mode_lbl = m.get("selection_mode", "include")
         if mode_lbl == "lock" and m.get("locked_weight_pct") is not None:
@@ -583,8 +590,16 @@ def _format_pvd_fund_menu_and_metrics(snapshot: PvdCorpusSnapshot) -> str:
             f"| `{m['fund_code']}` | {m['display_name']} | `{m.get('proxy_symbol') or '-'}` | "
             f"{m['asset_class']} | {m['region']} | {m['fx_hedged']} | {risk_lbl} | {mode_lbl} | "
             f"{m['current_weight_pct']:.2f}% | {m['annualized_vol_pct']:.2f}% | {cagr} | {r1y} | {mdd} | "
-            f"{m['expense_ratio_pct']:.2f}% |"
+            f"{m['expense_ratio_pct']:.2f}% | {basis_lbl} |"
         )
+
+    notes = [f"- `{m['fund_code']}`: {m['dividend_note']}" for m in snapshot.fund_metrics if m.get("dividend_note")]
+    lines.extend([
+        "",
+        "> Vol, CAGR, 1Y และ Max DD ของกองที่ระบุว่า \"รวมปันผล\" คำนวณโดยนำปันผลก่อนหักภาษีไปลงทุนต่อที่ NAV วัน XD",
+    ])
+    if notes:
+        lines.extend(["", "### ข้อจำกัดของข้อมูลปันผล", *notes])
 
     lines.extend(["", "## ไส้ในรายกองทุน (Look-Through Sectors, Master Fund & Top Holdings)"])
     for m in snapshot.fund_metrics:

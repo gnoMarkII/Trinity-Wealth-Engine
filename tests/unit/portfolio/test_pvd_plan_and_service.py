@@ -5,6 +5,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from application.portfolio.pvd_allocation_service import PvdAllocationService
+from core.portfolio.fund_performance_models import FundFacts, FundNavHistory
+from core.portfolio_advisory.pvd_allocator import compute_nav_risk_metrics
 from core.portfolio_advisory.pvd_models import AiFundSignal
 from schemas.pvd_allocation_schemas import PvdPlanConfigDTO, PvdRecommendRequestDTO, PvdSelectableFundDTO
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
@@ -617,3 +619,145 @@ def test_extract_macro_context_supports_regional_assessments_and_skips_none_scor
         None,
     )
     assert legacy_scores == {"US": Decimal("0.75")}
+
+
+def _dividend_service(tmp_path, *, histories, facts, legacy=None, ai_analyst=None):
+    """PVD service over in-memory fund data; ``facts`` values may be exceptions."""
+    pvd_state = PortfolioState(
+        last_updated=_now_iso(),
+        summary=Summary(total_value_thb=400000.0),
+        holdings=[Holding(symbol="PVD_A", asset_type="PVD", units=1, market_value_thb=400000.0)],
+    )
+    plan_port = MagicMock()
+    plan_port.get_plan_config.return_value = PvdPlanConfig(
+        plan_name="Test PVD",
+        funds=[
+            PvdSelectableFundConfig(
+                fund_code=code, display_name=code, proxy_symbol=proxy, asset_class="EQUITY_GLOBAL", region="Global"
+            )
+            for code, proxy in (("PVD_A", "FUND-A"), ("PVD_B", "FUND-B"))
+        ],
+    )
+    reader = MagicMock()
+    reader.list_portfolios.return_value = []
+    reader.get_portfolio_state.return_value = pvd_state
+
+    def fetch_facts(fund_id):
+        value = facts[fund_id]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    fund_port = MagicMock()
+    fund_port.fetch_constituents.return_value = None
+    fund_port.fetch_nav_history.side_effect = lambda sym: (
+        FundNavHistory(status="OK", requested_symbol=sym, fund_id=sym, series=tuple(histories[sym]))
+        if sym in histories
+        else FundNavHistory(status="NOT_FOUND", requested_symbol=sym)
+    )
+    fund_port.fetch_nav_series.side_effect = lambda sym, lookback_days=756: (legacy or {}).get(sym, [])
+    fund_port.fetch_fund_facts.side_effect = fetch_facts
+    macro_reader = MagicMock()
+    macro_reader.get_latest_macro_strategy.return_value = None
+    macro_reader.get_latest_sector_rotation.return_value = None
+    return PvdAllocationService(
+        plan_config_port=plan_port,
+        portfolio_reader=reader,
+        fund_data_port=fund_port,
+        macro_reader=macro_reader,
+        ai_analyst=ai_analyst,
+        sidecar_port=PvdSidecarRuntimeCacheAdapter(cache_dir=tmp_path / "pvd"),
+    )
+
+
+def _weekly_nav(ex_dividend_index=None, cash="0"):
+    """Three years of slowly rising weekly NAV that drops by ``cash`` from the ex-date onward."""
+    from datetime import date, timedelta
+
+    out = []
+    for i in range(157):
+        nav = Decimal("10") + Decimal(i) * Decimal("0.01")
+        if ex_dividend_index is not None and i >= ex_dividend_index:
+            nav -= Decimal(cash)
+        out.append(((date(2023, 12, 18) + timedelta(days=7 * i)).isoformat(), nav))
+    return out
+
+
+def test_pvd_metrics_include_dividends_and_leave_non_payers_unchanged(tmp_path):
+    payer, plain = _weekly_nav(130, "1"), _weekly_nav()
+    svc = _dividend_service(
+        tmp_path,
+        histories={"FUND-A": payer, "FUND-B": plain},
+        facts={"FUND-A": FundFacts(dividends=((payer[130][0], Decimal("1")),)), "FUND-B": FundFacts(dividends=())},
+    )
+    opt_input, _, _, meta = svc._build_optimization_context("p")
+    a, b = opt_input.metrics_by_code["PVD_A"], opt_input.metrics_by_code["PVD_B"]
+    window = lambda s: [p for p in s if p[0] >= "2024-11-22"]  # noqa: E731 - 756 days before the last NAV
+    nav_only, _ = compute_nav_risk_metrics({"A": window(payer), "B": window(plain)})
+
+    assert nav_only["A"]["return_1y_pct"] < 0 < a.return_1y_pct
+    assert a.max_drawdown_pct > nav_only["A"]["max_drawdown_pct"]
+    assert (a.return_basis, a.dividend_data_quality, a.dividend_note) == ("TOTAL_RETURN", "COMPLETE", None)
+    assert (b.return_1y_pct, b.return_multi_year_pct, b.annualized_vol_pct, b.max_drawdown_pct) == tuple(
+        nav_only["B"][k] for k in ("return_1y_pct", "return_multi_year_pct", "annualized_vol_pct", "max_drawdown_pct")
+    )
+    assert meta["dividend_warnings"] == []
+
+
+def test_pvd_labels_partial_unavailable_and_suffix_fallback(tmp_path):
+    nav = _weekly_nav()
+    # The provider's 2024 return disagrees, and 2024 lies partly inside the lookback window.
+    partial = FundFacts(dividends=(), annual_returns_pct=((2024, Decimal("20")),))
+    svc = _dividend_service(
+        tmp_path, histories={"FUND-A": nav, "FUND-B": nav}, facts={"FUND-A": partial, "FUND-B": RuntimeError("down")}
+    )
+    res = svc.recommend_quant("p")
+    recs = {r.fund_code: r for r in res.recommendations}
+    assert (recs["PVD_A"].return_basis, recs["PVD_A"].dividend_data_quality) == ("TOTAL_RETURN", "PARTIAL")
+    assert "2024" in recs["PVD_A"].dividend_note
+    assert (recs["PVD_B"].return_basis, recs["PVD_B"].dividend_data_quality) == ("NAV_PRICE_ONLY", "UNAVAILABLE")
+    assert any(w.startswith("PVD_A:") and "2024" in w for w in res.warnings)
+    assert any("ดึงประวัติปันผลไม่ได้ 1 กอง (PVD_B)" in w for w in res.warnings)
+
+    # A symbol only the suffix-tolerant lookup can resolve keeps its metrics; a known non-payer needs no warning.
+    svc = _dividend_service(
+        tmp_path,
+        histories={"FUND-B": nav},
+        facts={"FUND-B": FundFacts(dividend_policy="NON_PAYING")},
+        legacy={"FUND-A": nav[-100:]},
+    )
+    opt_input, readiness, _, meta = svc._build_optimization_context("p")
+    assert readiness.funds_with_nav_history_count == 2
+    assert opt_input.metrics_by_code["PVD_A"].return_basis == "NAV_PRICE_ONLY"
+    assert opt_input.metrics_by_code["PVD_A"].return_1y_pct is not None
+    assert opt_input.metrics_by_code["PVD_B"].dividend_note is None
+    assert len(meta["dividend_warnings"]) == 1 and "PVD_A" in meta["dividend_warnings"][0]
+
+
+def test_pvd_ai_cache_is_not_reused_when_return_basis_changes(tmp_path):
+    nav = _weekly_nav()
+    analyst = MagicMock()
+    analyst.analyze_fund_signals.return_value = (
+        {"PVD_A": AiFundSignal(fund_code="PVD_A", conviction_tilt_pct=Decimal("1"))},
+        "summary",
+    )
+    histories = {"FUND-A": nav, "FUND-B": nav}
+    complete = FundFacts(dividends=())
+    before = _dividend_service(
+        tmp_path, histories=histories, facts={"FUND-A": RuntimeError("down"), "FUND-B": complete}, ai_analyst=analyst
+    )
+    before.recommend_ai_assisted("p")
+    payload = {f["fund_code"]: f for f in analyst.analyze_fund_signals.call_args[0][0]["funds"]}
+    assert (payload["PVD_A"]["return_basis"], payload["PVD_A"]["dividend_data_quality"]) == (
+        "NAV_PRICE_ONLY",
+        "UNAVAILABLE",
+    )
+    assert payload["PVD_B"]["return_basis"] == "TOTAL_RETURN"
+
+    after = _dividend_service(
+        tmp_path, histories=histories, facts={"FUND-A": complete, "FUND-B": complete}, ai_analyst=analyst
+    )
+    after.recommend_ai_assisted("p")
+    assert analyst.analyze_fund_signals.call_count == 2
+    after.recommend_ai_assisted("p")
+    assert analyst.analyze_fund_signals.call_count == 2

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Dict, List, Literal, Optional, Tuple
 
+from core.portfolio.fund_performance_models import DividendDataQuality, ReturnBasis
 from core.portfolio_advisory.pvd_presets import FxHedgeMode
 
 
@@ -62,6 +63,10 @@ class PvdFundMetrics:
     asset_allocation_pct: Dict[str, Decimal] = field(default_factory=dict)
     has_look_through: bool = False
     nav_observations: int = 0
+    # None means no return history was available, so the return metrics above are empty.
+    return_basis: Optional[ReturnBasis] = None
+    dividend_data_quality: DividendDataQuality = "UNAVAILABLE"
+    dividend_note: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +149,9 @@ class PvdFundRecommendation:
     risk_contribution_pct: Optional[Decimal]
     attribution: PvdWeightAttribution
     ai_signal: Optional[AiFundSignal] = None
+    return_basis: Optional[ReturnBasis] = None
+    dividend_data_quality: DividendDataQuality = "UNAVAILABLE"
+    dividend_note: Optional[str] = None
 
 
 @dataclass(frozen=True)

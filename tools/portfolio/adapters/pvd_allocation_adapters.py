@@ -225,6 +225,7 @@ class PvdAiSignalAnalystAdapter:
             "2. For each fund in `funds`, emit a strictly bounded `conviction_tilt_pct` between -5.0 and +5.0 ONLY (positive = stronger conviction relative to peers; negative = headwinds/crowding/FX risk).",
             "3. Compare `fx_hedged` against `macro_fx_view` to set `fx_alignment` ('favorable', 'neutral', or 'unfavorable').",
             "4. Write `rationale` and `ai_summary` in concise Thai, referencing ONLY evidence present in the JSON context below.",
+            "5. Returns include dividends only when `return_basis` is 'TOTAL_RETURN'. When it is 'NAV_PRICE_ONLY', or `dividend_data_quality` is 'PARTIAL', returns may be understated: do not set a negative tilt because of low returns alone, and never estimate the missing dividends.",
             "",
             "SYSTEM CONTEXT JSON:",
             json.dumps(context_payload, ensure_ascii=False),

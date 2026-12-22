@@ -12809,6 +12809,16 @@ export interface components {
             risk_contribution_pct?: number | null;
             attribution: components["schemas"]["PvdWeightAttributionDTO"];
             ai_signal?: components["schemas"]["AiFundSignalDTO"] | null;
+            /** Return Basis */
+            return_basis?: ("TOTAL_RETURN" | "NAV_PRICE_ONLY") | null;
+            /**
+             * Dividend Data Quality
+             * @default UNAVAILABLE
+             * @enum {string}
+             */
+            dividend_data_quality: "COMPLETE" | "PARTIAL" | "UNAVAILABLE";
+            /** Dividend Note */
+            dividend_note?: string | null;
         };
         /** PvdFundSearchItemDTO */
         PvdFundSearchItemDTO: {

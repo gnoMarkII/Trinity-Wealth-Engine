@@ -5,13 +5,16 @@ Strict Pure Python — Decimal precision, zero LLM math, zero I/O or frameworks.
 """
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
 import hashlib
 import json
 import math
 from typing import Dict, List, Optional, Tuple
 
+from core.portfolio.fund_performance_calculator import compute_trailing_1y_return_pct
+from core.portfolio.fund_performance_models import DividendPolicy, FundReturnSeries
 from core.portfolio_advisory.pvd_models import (
     AiFundSignal,
     PvdActionCode,
@@ -232,6 +235,11 @@ def _compute_input_state_hash(inp: PvdOptimizationInput) -> str:
                 "ac": f.asset_class,
                 "fx": f.fx_hedged,
                 "cur": str(inp.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code)).current_weight_pct),
+                # Basis labels only: raw returns move daily and would invalidate the AI cache every day.
+                "ret_basis": inp.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code)).return_basis,
+                "div_quality": inp.metrics_by_code.get(
+                    f.fund_code, PvdFundMetrics(f.fund_code)
+                ).dividend_data_quality,
             }
             for f in sorted(inp.funds, key=lambda x: x.fund_code)
         ],
@@ -242,6 +250,68 @@ def _compute_input_state_hash(inp: PvdOptimizationInput) -> str:
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def trim_fund_return_series(returns: FundReturnSeries, lookback_days: int) -> FundReturnSeries:
+    """Keep the last ``lookback_days`` of a series built from full history.
+
+    Build first and trim second: a window that starts mid-year cannot cross-check that year's
+    dividends, so trimming first would hide a known gap. Issues before the window are dropped.
+    """
+    if not returns.series:
+        return returns
+    last = date.fromisoformat(returns.series[-1][0])
+    start = (last - timedelta(days=lookback_days)).isoformat()
+    window = tuple(p for p in returns.series if p[0] >= start)
+    years = tuple(y for y in returns.mismatched_years if y >= int(start[:4]))
+    removed = tuple(d for d in returns.removed_duplicate_dates if d >= start)
+    quality = returns.dividend_data_quality
+    if quality == "PARTIAL" and not years and not removed:
+        quality = "COMPLETE"
+    return replace(
+        returns,
+        series=window,
+        dividend_data_quality=quality,
+        mismatched_years=years,
+        removed_duplicate_dates=removed,
+    )
+
+
+def describe_dividend_gap(returns: FundReturnSeries, policy: DividendPolicy) -> Optional[str]:
+    """Explain in Thai why a fund's return metrics may be off, or None when they are reliable."""
+    if returns.dividend_data_quality == "PARTIAL":
+        reasons: List[str] = []
+        if returns.mismatched_years:
+            years = ", ".join(str(y) for y in returns.mismatched_years)
+            reasons.append(f"ผลตอบแทนปี {years} ไม่ตรงกับแหล่งอ้างอิง")
+        if returns.removed_duplicate_dates:
+            reasons.append(f"ตัดรายการปันผลที่น่าจะซ้ำ ({', '.join(returns.removed_duplicate_dates)})")
+        return "ข้อมูลปันผลอาจไม่ครบหรือคลาดเคลื่อน: " + "; ".join(reasons)
+    if returns.return_basis == "NAV_PRICE_ONLY" and policy != "NON_PAYING":
+        return "ดึงประวัติปันผลไม่ได้ ผลตอบแทนไม่รวมปันผล อันดับอาจต่ำเกินจริง"
+    return None
+
+
+def build_dividend_warnings(
+    funds: List[PvdFundSpec], metrics_by_code: Dict[str, PvdFundMetrics]
+) -> List[str]:
+    """List each selectable fund with partial dividends, and group those without dividend data."""
+    warnings: List[str] = []
+    unavailable: List[str] = []
+    for f in funds:
+        m = metrics_by_code.get(f.fund_code)
+        if f.selection_mode == "exclude" or m is None or not m.dividend_note:
+            continue
+        if m.dividend_data_quality == "PARTIAL":
+            warnings.append(f"{f.fund_code}: {m.dividend_note}")
+        else:
+            unavailable.append(f.fund_code)
+    if unavailable:
+        warnings.append(
+            f"ดึงประวัติปันผลไม่ได้ {len(unavailable)} กอง ({', '.join(unavailable)}) "
+            "ผลตอบแทนไม่รวมปันผล อันดับอาจต่ำเกินจริงเมื่อเทียบกับกองอื่น"
+        )
+    return warnings
 
 
 def compute_nav_risk_metrics(
@@ -312,23 +382,8 @@ def compute_nav_risk_metrics(
             if dd < max_dd:
                 max_dd = dd
 
-        # ~1Y return (latest vs closest date ~365 days ago)
-        return_1y: Optional[Decimal] = None
-        try:
-            latest_d = date.fromisoformat(dates[-1])
-            target_ts = latest_d.toordinal() - 365
-            best_idx = None
-            best_diff = 999999
-            for idx, d_str in enumerate(dates[:-1]):
-                diff = abs(date.fromisoformat(d_str).toordinal() - target_ts)
-                if diff < best_diff and diff <= 45:
-                    best_diff = diff
-                    best_idx = idx
-            if best_idx is not None and vals[best_idx] > 0.0:
-                r1y = ((vals[-1] / vals[best_idx]) - 1.0) * 100.0
-                return_1y = Decimal(str(round(r1y, 2)))
-        except ValueError:
-            pass
+        # Same calendar-year window as the fund pages, so both show one 1Y figure per fund
+        return_1y = compute_trailing_1y_return_pct(raw_series)
 
         returns_by_code[code] = log_rets
         metrics_map[code] = {
@@ -1368,6 +1423,9 @@ def _finalize_result(
                 risk_contribution_pct=after_exposure.risk_contributions_pct.get(code),
                 attribution=attr,
                 ai_signal=clamped_sig,
+                return_basis=metrics.return_basis,
+                dividend_data_quality=metrics.dividend_data_quality,
+                dividend_note=metrics.dividend_note,
             )
         )
 

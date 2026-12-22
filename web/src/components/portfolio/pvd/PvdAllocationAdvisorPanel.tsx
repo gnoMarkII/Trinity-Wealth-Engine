@@ -890,6 +890,14 @@ export default function PvdAllocationAdvisorPanel({
                           <div className="max-w-[240px] truncate text-xs text-slate-500">
                             {rec.display_name}
                           </div>
+                          {rec.dividend_note && (
+                            <div
+                              title={rec.dividend_note}
+                              className="mt-1 inline-block rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800"
+                            >
+                              {rec.return_basis === 'TOTAL_RETURN' ? 'ข้อมูลปันผลอาจไม่ครบ' : 'ผลตอบแทนไม่รวมปันผล'}
+                            </div>
+                          )}
                         </td>
                         <td className="px-2 py-3 align-top text-right font-mono tabular-nums text-slate-600">
                           {rec.current_weight_pct}%

@@ -123,6 +123,9 @@ class PvdFundRecommendationDTO(BaseModel):
     risk_contribution_pct: Optional[float] = None
     attribution: PvdWeightAttributionDTO
     ai_signal: Optional[AiFundSignalDTO] = None
+    return_basis: Optional[Literal["TOTAL_RETURN", "NAV_PRICE_ONLY"]] = None
+    dividend_data_quality: Literal["COMPLETE", "PARTIAL", "UNAVAILABLE"] = "UNAVAILABLE"
+    dividend_note: Optional[str] = None
 
 
 class PvdExposureSnapshotDTO(BaseModel):
