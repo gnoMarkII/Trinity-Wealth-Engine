@@ -129,7 +129,7 @@ def test_quant_signals_schema_still_loads():
 
 # ---------------------------------------------------------------- roundtable labels
 def test_roundtable_piotroski_partial_is_scored_out_of_tested_criteria():
-    from application.roundtable.context_assembler import _fmt_piotroski_score
+    from application.roundtable.context_equity import _fmt_piotroski_score
 
     full = {k: True for k in ("roa_positive", "cfo_positive", "delta_roa_positive", "accrual_quality",
                               "delta_leverage_improved", "delta_liquidity_improved", "no_share_dilution",
@@ -142,7 +142,7 @@ def test_roundtable_piotroski_partial_is_scored_out_of_tested_criteria():
 
 
 def test_roundtable_sloan_line_shows_high_accruals_not_manipulation():
-    from application.roundtable.context_assembler import _format_forensics_line
+    from application.roundtable.context_equity import _format_forensics_line
 
     line = _format_forensics_line({"earnings_quality_rating": "EARNINGS_MANIPULATION_WARNING",
                                    "sloan_accrual_ratio": 0.15}, None)

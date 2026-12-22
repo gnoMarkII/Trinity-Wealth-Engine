@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from application.roundtable.context_assembler import _extract_macro_structured_country_data
+from application.roundtable.context_macro import _extract_macro_structured_country_data
 from core.macro.vintage_engine import MacroVintageObservation, select_macro_as_of_vintage
 from schemas.macro_schemas import EconomicState, MarketObservable
 from tools.macro.adapters import thai_hard_data_adapter as thai

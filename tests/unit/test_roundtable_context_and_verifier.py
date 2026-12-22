@@ -2636,7 +2636,8 @@ def test_wp_s100_p2_watchdog_promise_analyst_insider_advisory_essence_and_privac
 def test_single_stock_then_vs_now_public_baseline_and_formatting_hygiene():
     from types import SimpleNamespace
     from application.equity.position_review_service import PositionReviewApplicationService
-    from application.roundtable.context_assembler import _format_falsifier_condition, _format_macro_brief
+    from application.roundtable.context_equity import _format_falsifier_condition
+    from application.roundtable.context_macro import _format_macro_brief
 
     # 1) _format_falsifier_condition deduplicates embedded numeric threshold
     assert _format_falsifier_condition("below 30.8%", 30.8) == "below 30.8%"
@@ -2803,7 +2804,7 @@ def test_single_stock_then_vs_now_public_baseline_and_formatting_hygiene():
     assert "Overall=bearish_signal | Insider Signal=selling (90d discretionary buys=0, sells=3)" in pkt_unf.equity_report_text
 
     # Suppress noisy Automated fallback blockquote in Vault Analysis excerpt
-    from application.roundtable.context_assembler import _extract_analysis_note_excerpt
+    from application.roundtable.context_equity import _extract_analysis_note_excerpt
     fallback_md = "## 📊 บทวิเคราะห์\nStrong cloud momentum.\n\n## Sentiment & Narrative\n**ธีมสำคัญ:** Sentiment analysis unavailable (LLM offline or pending)\n> Automated fallback: LLM narrative unavailable at run time.\n"
     assert _extract_analysis_note_excerpt(fallback_md, shown_narrative="Strong cloud momentum.", include_sentiment_context=True) == ""
 
@@ -2814,8 +2815,8 @@ def test_single_stock_then_vs_now_public_baseline_and_formatting_hygiene():
 
 def test_phase1_phase2_lossless_compaction_and_toon_tables():
     """Verify Phase 1-2 lossless compaction: Forensics, Quote Alias, Narrative Condenser, Vault Dedupe, @Essence, TOON."""
-    from application.roundtable.context_assembler import (
-        RoundtableContextAssembler,
+    from application.roundtable.context_assembler import RoundtableContextAssembler
+    from application.roundtable.context_equity import (
         _condense_repetitive_narrative,
         _format_exec_quotes_lines,
         _format_forensics_line,
