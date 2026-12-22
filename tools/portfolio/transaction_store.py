@@ -410,7 +410,36 @@ class PortfolioTransactionStore:
                 "created_at": str(row["created_at"]),
             }
 
+    def latest_sequence(self, portfolio_id: str) -> int:
+        """Return the newest sequence across all event types (0 when empty), without reading payloads."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(sequence), 0) AS sequence FROM portfolio_events WHERE portfolio_id=?",
+                (str(portfolio_id),),
+            ).fetchone()
+        return int(row["sequence"])
+
+    def has_events(self, portfolio_id: str) -> bool:
+        return self.latest_sequence(portfolio_id) > 0
+
+    def latest_event_sequence(self, portfolio_id: str, event_type: str) -> int:
+        """Return the newest sequence of one event type (0 when absent), without reading payloads."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT sequence FROM portfolio_events WHERE portfolio_id=? AND event_type=? "
+                "ORDER BY sequence DESC LIMIT 1",
+                (str(portfolio_id), str(event_type)),
+            ).fetchone()
+        return int(row["sequence"]) if row else 0
+
+    def is_deleted(self, portfolio_id: str) -> bool:
+        """True when the portfolio was deleted and no later snapshot recreated it."""
+        return self.latest_event_sequence(portfolio_id, "portfolio_deleted") > self.latest_event_sequence(
+            portfolio_id, "state_snapshot"
+        )
+
     def events(self, portfolio_id: str, *, through_sequence: Optional[int] = None) -> list[dict[str, Any]]:
+        """Return the full decoded stream; cost grows with history, so state reads must use ``replay``."""
         query = "SELECT * FROM portfolio_events WHERE portfolio_id=?"
         params: list[Any] = [str(portfolio_id)]
         if through_sequence is not None:
@@ -419,6 +448,43 @@ class PortfolioTransactionStore:
         query += " ORDER BY sequence ASC"
         with self._connect() as conn:
             rows = conn.execute(query, params).fetchall()
+        return self._decode_events(rows)
+
+    def _events_since_latest_snapshot(
+        self,
+        portfolio_id: str,
+        *,
+        through_sequence: Optional[int] = None,
+        require_ledger: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return the newest state snapshot and every later event.
+
+        Snapshots carry complete state, so earlier events cannot affect a replay.
+        ``require_ledger`` anchors on a snapshot that also carries ledger rows.
+        Without a usable snapshot the whole stream is returned.
+        """
+        bound = "" if through_sequence is None else " AND sequence <= ?"
+        bound_params: list[Any] = [] if through_sequence is None else [int(through_sequence)]
+        ledger_filter = " AND json_type(payload_json, '$.ledger_rows') IS NOT NULL" if require_ledger else ""
+        pid = str(portfolio_id)
+        with self._connect() as conn:
+            anchor = conn.execute(
+                "SELECT sequence FROM portfolio_events WHERE portfolio_id=? AND event_type='state_snapshot'"
+                + bound
+                + ledger_filter
+                + " ORDER BY sequence DESC LIMIT 1",
+                [pid, *bound_params],
+            ).fetchone()
+            rows = conn.execute(
+                "SELECT * FROM portfolio_events WHERE portfolio_id=? AND sequence >= ?"
+                + bound
+                + " ORDER BY sequence ASC",
+                [pid, int(anchor["sequence"]) if anchor else 0, *bound_params],
+            ).fetchall()
+        return self._decode_events(rows)
+
+    @staticmethod
+    def _decode_events(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
         return [
             {
                 "event_id": str(row["event_id"]),
@@ -433,7 +499,7 @@ class PortfolioTransactionStore:
 
     def replay(self, portfolio_id: str, *, through_sequence: Optional[int] = None) -> dict[str, Any]:
         state: dict[str, Any] = {}
-        for event in self.events(portfolio_id, through_sequence=through_sequence):
+        for event in self._events_since_latest_snapshot(portfolio_id, through_sequence=through_sequence):
             payload = event["payload"]
             if event["event_type"] == "state_snapshot":
                 state = dict(payload.get("state") or {})
@@ -446,7 +512,9 @@ class PortfolioTransactionStore:
     def replay_ledger(self, portfolio_id: str, *, through_sequence: Optional[int] = None) -> list[dict[str, Any]]:
         """Replay the transactional trade ledger kept beside portfolio state."""
         rows: list[dict[str, Any]] = []
-        for event in self.events(portfolio_id, through_sequence=through_sequence):
+        for event in self._events_since_latest_snapshot(
+            portfolio_id, through_sequence=through_sequence, require_ledger=True
+        ):
             payload = event["payload"]
             if event["event_type"] == "state_snapshot" and "ledger_rows" in payload:
                 rows = [dict(row) for row in (payload.get("ledger_rows") or [])]

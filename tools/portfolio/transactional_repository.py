@@ -48,7 +48,7 @@ class TransactionalPortfolioUnitOfWork(PortfolioUnitOfWork):
     def __enter__(self) -> "TransactionalPortfolioUnitOfWork":
         self.underlying.__enter__()
         self.acquired = True
-        self.sequence = self.repo.store.checkpoint(self.portfolio_id).sequence
+        self.sequence = self.repo.store.latest_sequence(self.portfolio_id)
         self.ledger_rows = self.repo._ledger_or_legacy(self.portfolio_id, self.underlying)
         return self
 
@@ -128,12 +128,7 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
         self.store = store or PortfolioTransactionStore()
 
     def _state_from_store(self, portfolio_id: str) -> Optional[PortfolioState]:
-        events = self.store.events(portfolio_id)
-        if not events:
-            return None
-        last_delete = max((i for i, event in enumerate(events) if event["event_type"] == "portfolio_deleted"), default=-1)
-        last_snapshot = max((i for i, event in enumerate(events) if event["event_type"] == "state_snapshot"), default=-1)
-        if last_delete > last_snapshot:
+        if not self.store.has_events(portfolio_id) or self.store.is_deleted(portfolio_id):
             return None
         state_dict = self.store.replay(portfolio_id)
         state = PortfolioState.model_validate(state_dict)
@@ -147,8 +142,11 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
         return state
 
     def _ledger_or_legacy(self, portfolio_id: str, underlying_uow: PortfolioUnitOfWork) -> list[dict[str, Any]]:
-        events = self.store.events(portfolio_id)
-        raw_rows = self.store.replay_ledger(portfolio_id) if events else underlying_uow.read_trade_log_locked()
+        raw_rows = (
+            self.store.replay_ledger(portfolio_id)
+            if self.store.has_events(portfolio_id)
+            else underlying_uow.read_trade_log_locked()
+        )
         rows: list[dict[str, Any]] = []
         for r in raw_rows:
             item_dict = {k.lower(): v for k, v in r.items()}
@@ -203,7 +201,7 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
 
     def read_trade_log(self, portfolio_id: str = "default", symbol: Optional[str] = None) -> List[Dict]:
         pid = validate_portfolio_id(portfolio_id)
-        raw_rows = self.store.replay_ledger(pid) if self.store.events(pid) else self.underlying_repo.read_trade_log(pid)
+        raw_rows = self.store.replay_ledger(pid) if self.store.has_events(pid) else self.underlying_repo.read_trade_log(pid)
         rows: List[Dict] = []
         for r in raw_rows:
             item_dict = {k.lower(): v for k, v in r.items()}
@@ -225,7 +223,7 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
             projected.pvd_import_epoch = state.pvd_import_epoch
             uow.commit(projected, LedgerChange(kind="unchanged"))
         state = projected
-        self.store.append_state(pid, state.model_dump(mode="json"), ledger_rows=[], expected_sequence=self.store.checkpoint(pid).sequence)
+        self.store.append_state(pid, state.model_dump(mode="json"), ledger_rows=[], expected_sequence=self.store.latest_sequence(pid))
         return state
 
     def list_portfolios(self) -> List[PortfolioMeta]:
@@ -244,7 +242,7 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
             validate_portfolio_id(portfolio_id),
             "portfolio_deleted",
             {"portfolio_id": validate_portfolio_id(portfolio_id)},
-            expected_sequence=self.store.checkpoint(portfolio_id).sequence,
+            expected_sequence=self.store.latest_sequence(portfolio_id),
         )
 
     def rename_portfolio(self, portfolio_id: str, new_name: str) -> PortfolioMeta:
@@ -255,8 +253,8 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
         self.store.append_state(
             pid,
             projected.model_dump(mode="json"),
-            ledger_rows=self.store.replay_ledger(pid) if self.store.events(pid) else self.underlying_repo.read_trade_log(pid),
-            expected_sequence=self.store.checkpoint(pid).sequence,
+            ledger_rows=self.store.replay_ledger(pid) if self.store.has_events(pid) else self.underlying_repo.read_trade_log(pid),
+            expected_sequence=self.store.latest_sequence(pid),
         )
         return meta
 
@@ -264,12 +262,8 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
         pid = validate_portfolio_id(portfolio_id)
         if pid == "default":
             return True
-        events = self.store.events(pid)
-        if events:
-            last_delete = max((i for i, event in enumerate(events) if event["event_type"] == "portfolio_deleted"), default=-1)
-            last_snapshot = max((i for i, event in enumerate(events) if event["event_type"] == "state_snapshot"), default=-1)
-            if last_delete > last_snapshot:
-                return False
-            if last_snapshot >= 0:
-                return True
+        if self.store.is_deleted(pid):
+            return False
+        if self.store.latest_event_sequence(pid, "state_snapshot") > 0:
+            return True
         return self.underlying_repo.portfolio_exists(pid)
