@@ -3,8 +3,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 # Stored statements with another version are fetched again.
-# 7: quarters follow the fiscal year instead of the calendar year.
-FINANCIALS_SCHEMA_VERSION = 7
+# 8: EPS is restated for later stock splits, and Yahoo quarters follow the fiscal year too.
+FINANCIALS_SCHEMA_VERSION = 8
 
 
 class LineItemMetaDTO(BaseModel):

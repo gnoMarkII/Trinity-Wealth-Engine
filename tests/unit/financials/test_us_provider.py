@@ -1,5 +1,6 @@
 """US statements: fiscal quarters, press-release EPS, and the work done per load."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from fractions import Fraction
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -9,6 +10,8 @@ import pytest
 from tools.market.financials.adapters.composite_us_provider import CompositeUsFinancialProvider
 from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, statement_to_dataframe
 from tools.market.financials.adapters.sec_8k_subclient import Sec8KSubclient
+from tools.market.financials.domain.models import FinancialCellDTO
+from tools.market.financials.domain.stock_splits import SPLITS_UNCHECKED_WARNING, parse_split, restate_per_share
 
 
 def _statement(rows):
@@ -21,6 +24,7 @@ def _filing(form, end, filed, column, revenue, cash_flow):
         balance_sheet=lambda: None,
         cash_flow_statement=lambda: _statement([
             {"concept": "us-gaap_NetCashProvidedByUsedInOperatingActivities", f"{end} ({column})": cash_flow},
+            {"concept": "us-gaap_PaymentsToAcquirePropertyPlantAndEquipment", f"{end} ({column})": 1.0},
         ]),
     )
     return SimpleNamespace(
@@ -87,6 +91,10 @@ def _table(*rows):
                     ("Loss per share-diluted", "(0.12)", "(0.03)", "(0.06)", "(4.38)"),
                     ("Weighted average shares outstanding:",), ("Basic", "856", "319", "530", "280"),
                     ("Diluted", "856", "319", "530", "280")], (-0.12, -0.12)),
+    # A heading row that mentions diluted shares: its years are not earnings.
+    ("2025-12-31", [("Three months ended December 31 (Quarter Ended)", "Twelve months ended December 31"),
+                    ("(In millions, diluted, per-share amounts)", "2025", "2024", "2025", "2024"),
+                    ("Earnings", "1,671", "1,429", "6,814", "5,009")], (None, None)),
     # Another period's table must not be used.
     ("2025-12-31", [("Three Months Ended September 30,",), ("2025", "2024"),
                     ("Diluted earnings per share", "1.00", "2.00")], (None, None)),
@@ -98,12 +106,12 @@ def _table(*rows):
 ])
 def test_q4_eps_comes_from_the_right_column(year_end, rows, expected):
     filed = "2026-01-25"
-    basic, diluted, _ = Sec8KSubclient().extract_q4_eps([_release(_table(*rows), filed)], 2025, year_end)
+    basic, diluted, _, _ = Sec8KSubclient().extract_q4_eps([_release(_table(*rows), filed)], 2025, year_end)
     assert (basic, diluted) == expected
 
 
 def test_press_release_is_parsed_once_per_load_and_far_ones_are_not_downloaded():
-    near = _release(_table(("nothing", "here")), "2026-04-05")
+    near = _release(_table(("nothing", "here")), "2026-03-20")  # within reach of two quarters
     far = _release(_table(("nothing", "here")), "2020-01-05")
     _provider(
         [_filing("10-K", "2026-05-31", "2026-06-20", "FY", 47.0, 32.0)], MAY_YEAR, [near, far],
@@ -172,3 +180,113 @@ def test_new_filing_check_is_unknown_when_sec_does_not_answer():
     provider = _provider([], [])
     provider._edgar_client.get_company_filings.return_value = None
     assert provider.has_new_filings("X", datetime.now(timezone.utc)) is None
+
+
+def _split(day, ratio):
+    return parse_split(date.fromisoformat(day), ratio)
+
+
+def test_eps_filed_before_a_split_is_restated_and_later_filings_are_not():
+    def filing(end, filed, eps):
+        made = _filing("10-Q", end, filed, "Q1", 10.0, 8.0)
+        income = _statement([{"concept": "us-gaap_EarningsPerShareDiluted", end: eps}])
+        statements = SimpleNamespace(
+            income_statement=lambda: income, balance_sheet=lambda: None, cash_flow_statement=lambda: None,
+        )
+        made.xbrl = lambda: SimpleNamespace(statements=statements)
+        return made
+
+    edgar = EdgarSubclient()
+    edgar.get_company_filings = MagicMock(return_value=([], [
+        filing("2025-09-30", "2025-10-22", 5.87), filing("2026-09-30", "2026-10-21", 0.87),
+    ], []))
+    provider = CompositeUsFinancialProvider(edgar_subclient=edgar, split_source=lambda s: [_split("2025-11-17", 10.0)])
+    income = next(c for c in provider.fetch_statements("X", "X").quarterly if c.statement_type == "income")
+    newer, older = (p.items["eps_diluted"] for p in income.periods)
+
+    assert (newer.value, newer.is_derived) == (0.87, False)
+    assert (older.value, older.is_derived) == (0.587, True)
+    assert older.derivation == "Filed as 5.87, restated for the 10-for-1 split on 2025-11-17"
+    assert newer.yoy_growth_pct == pytest.approx(48.2, abs=0.1)
+
+
+@pytest.mark.parametrize(("ratio", "expected"), [
+    (10.0, Fraction(10)), (1.5, Fraction(3, 2)), (0.125, Fraction(1, 8)),
+    (1.253, None), (1.061, None), (0.9535, None), (0.0, None),  # spin-offs and bad data
+])
+def test_only_real_splits_count(ratio, expected):
+    split = _split("2026-01-02", ratio)
+    assert (split and split.ratio) == expected
+
+
+def test_reverse_split_raises_eps_and_filing_on_the_split_day_is_left_alone():
+    items = {"eps_diluted": FinancialCellDTO(value=-0.5)}
+    restate_per_share(items, date(2026, 1, 2), [_split("2026-01-02", 0.125)])
+    assert items["eps_diluted"].value == -0.5
+    restate_per_share(items, date(2026, 1, 1), [_split("2026-01-02", 0.125)])
+    assert items["eps_diluted"].value == -4.0
+
+
+def test_unreadable_splits_are_reported_and_a_new_split_counts_as_news():
+    since = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    provider = _provider([], [_filing("10-Q", "2026-09-30", "2026-10-21", "Q3", 1.0, 1.0)])
+    provider._split_source = lambda symbol: None
+    assert SPLITS_UNCHECKED_WARNING in provider.fetch_statements("X", "X").warnings
+    # Unknown, not "nothing new": renewing would move the sync date past a split nobody saw.
+    assert provider.has_new_filings("X", since) is None
+    provider._split_source = lambda symbol: []
+    assert provider.has_new_filings("X", since) is False
+    provider._split_source = lambda symbol: [_split("2026-12-10", 4.0)]
+    assert provider.has_new_filings("X", since) is True
+
+
+def _fcf(rows, operating, calculated, filed="2025-10-29", end="2025-09-30"):
+    adjustments, reported, _, explanation, reason = Sec8KSubclient().extract_fcf_reconciliation(
+        [_release(_table(*rows), filed)], end, operating, calculated,
+    )
+    return reported, adjustments, explanation, reason
+
+
+def test_reported_fcf_is_read_from_the_column_with_the_same_operating_cash_flow():
+    # Quarters are named "Q3 2025", without a month.
+    rows = [("", "Q1 2025", "Q2 2025", "Q3 2025", "TTM"),
+            ("Net cash provided by operating activities", "36,150", "27,747", "48,414", "151,424"),
+            ("Less: purchases of property and equipment", "(17,197)", "(22,446)", "(23,953)", "(77,872)"),
+            ("Free cash flow", "18,953", "5,301", "24,461", "73,552")]
+    assert _fcf(rows, 48_414e6, 24_461e6)[:2] == (24_461e6, 0.0)
+    assert _fcf(rows, 40_000e6, 20_000e6)[3] == "FCF_RECONCILIATION_FAILED"  # the company states one, for other periods
+
+
+def test_release_without_a_free_cash_flow_amount_is_not_a_failure():
+    rows = [("Operating cash flow of $4.6 billion",), ("Free cash flow growth", "9%")]
+    assert _fcf(rows, 100e6, 50e6)[3] == "FCF_RECONCILIATION_NOT_FOUND"
+
+
+def test_every_line_between_operating_and_free_cash_flow_is_counted():
+    rows = [("GAAP net cash provided by operating activities", "813"),
+            ("Additions to property, plant, and equipment (gross capital expenditures)", "(6,203)"),
+            ("Proceeds from capital-related government incentives", "819"),
+            ("Partner contributions, net", "897"),
+            ("Net purchase of property, plant, and equipment (net capital expenditures)", "(4,487)"),
+            ("Payments on finance leases", "(6)"),
+            ("Adjusted free cash flow", "(3,680)"),
+            ("GAAP net cash used for investing activities", "81")]
+    reported, adjustments, explanation, _ = _fcf(rows, 813e6, -5_390e6)
+    assert (reported, adjustments) == (-3_680e6, 1_710e6)
+    assert "Partner contributions, net ($+897.0M)" in explanation
+
+
+@pytest.mark.parametrize(("less", "free_cash_flow"), [("(85)", "1,136"), ("(85)", "966"), ("85", "966")])
+def test_less_lines_are_read_the_way_that_adds_up(less, free_cash_flow):
+    rows = [("Cash flows from operating activities", "1,318"), ("Add: gross additions to property", "(267)"),
+            ("Less: Corporate restructuring", less), ("Free cash flow", free_cash_flow)]
+    assert _fcf(rows, 1_318e6, 1_051e6)[0] == float(free_cash_flow.replace(",", "")) * 1e6
+
+
+def test_fcf_that_does_not_add_up_is_unavailable_and_a_cash_flow_statement_above_is_ignored():
+    rows = [("Cash flows from operating activities:",), ("Adjustments to reconcile net income:", "999"),
+            ("Net cash provided by operating activities", "2,026,257"), ("Proceeds from issuance of debt", "35,746"),
+            ("Net cash provided by operating activities", "2,026,257"), ("Purchases of property and equipment", "(407,729"),
+            ("Non-GAAP free cash flow", "1,618,528")]
+    assert _fcf(rows, 2_026_257e3, 1_618_528e3)[:2] == (1_618_528e3, 0.0)
+    assert _fcf(rows[:-1] + [("Non-GAAP free cash flow", "900,000")], 2_026_257e3, 1_618_528e3)[3] == "FCF_RECONCILIATION_FAILED"

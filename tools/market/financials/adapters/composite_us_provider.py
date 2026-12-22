@@ -5,7 +5,7 @@ delegating all parsing, normalization, validation, and calculations to domain se
 """
 import logging
 from datetime import date, datetime, timezone
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, statement_to_dataframe
@@ -35,6 +35,11 @@ from tools.market.financials.domain.normalizer import (
     select_xbrl_column,
     validate_sec_url,
 )
+from tools.market.financials.domain.stock_splits import (
+    SPLITS_UNCHECKED_WARNING,
+    StockSplit,
+    restate_per_share,
+)
 from tools.market.financials.domain.validator import (
     compute_coverage_metrics,
     validate_periods,
@@ -55,9 +60,11 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         self,
         edgar_subclient: Optional[EdgarSubclient] = None,
         sec_8k_subclient: Optional[Sec8KSubclient] = None,
+        split_source: Optional[Callable[[str], Optional[list[StockSplit]]]] = None,
     ):
         self._edgar_client = edgar_subclient or EdgarSubclient()
         self._sec_8k_client = sec_8k_subclient or Sec8KSubclient()
+        self._split_source = split_source
 
     def fetch_statements(self, ticker: str, provider_symbol: str) -> Optional[FinancialStatementsDTO]:
         """ดึงข้อมูลงบการเงินของหุ้น US ผ่าน SEC EDGAR และ 8-K Press Release"""
@@ -95,6 +102,10 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                 }
 
         warnings: list[str] = []
+        splits = self._split_source(ticker) if self._split_source else []
+        if splits is None:
+            splits = []
+            warnings.append(SPLITS_UNCHECKED_WARNING)
         income_annual_dict: dict[str, FinancialPeriodDTO] = {}
         bs_annual_dict: dict[str, FinancialPeriodDTO] = {}
         cf_annual_dict: dict[str, FinancialPeriodDTO] = {}
@@ -163,6 +174,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                                     is_derived=False,
                                 )
                             resolve_sub_line_items("income", p_inc.items, df=df, target_col=target_col, filing_url=filing_url)
+                            restate_per_share(p_inc.items, parse_period_date(getattr(filing, "filing_date", None)), splits)
 
                     bs_stmt = xb.statements.balance_sheet()
                     if bs_stmt:
@@ -220,8 +232,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                                 )
 
                             # 8-K Exhibit 99.1 Non-GAAP FCF Reconciliation for FY
-                            _, adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                                all_8k, f_year, end_date, is_quarterly=False, exhibits=exhibits
+                            adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
+                                all_8k, end_date, ocf, calc_fcf, exhibits=exhibits
                             )
                             if rep_fcf is not None:
                                 p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -232,20 +244,20 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                                     is_derived=False,
                                 )
                                 p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
-                                    value=adj_val if adj_val is not None else 0.0,
-                                    source_type="reported",
-                                    source_concept=adj_expl or "8-K Disclosed Non-GAAP adjustments",
+                                    value=adj_val,
+                                    source_type="derived",
                                     source_filing_url=rep_url or filing_url,
-                                    is_derived=False,
+                                    derivation=f"Reported FCF - Calculated FCF: {adj_expl}",
+                                    is_derived=True,
                                 )
                             else:
-                                if calc_fcf is not None:
+                                if calc_fcf is not None and unavail_reason != "FCF_RECONCILIATION_FAILED":
                                     p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
                                         value=calc_fcf,
                                         source_type="derived",
                                         source_concept=None,
                                         source_filing_url=filing_url,
-                                        derivation="Equal to Calculated FCF (No Non-GAAP adjustments disclosed)",
+                                        derivation="Equal to Calculated FCF (no company figure for this period found in the earnings releases)",
                                         is_derived=True,
                                     )
                                     p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
@@ -253,7 +265,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                                         source_type="not_applicable",
                                         source_concept=None,
                                         source_filing_url=filing_url,
-                                        derivation="No Non-GAAP adjustments disclosed",
+                                        derivation="No company FCF for this period found in the earnings releases",
                                         is_derived=False,
                                     )
                                 else:
@@ -358,6 +370,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                                     is_derived=False,
                                 )
                             resolve_sub_line_items("income", p_inc.items, df=df, target_col=target_col, filing_url=filing_url)
+                            restate_per_share(p_inc.items, parse_period_date(getattr(filing, "filing_date", None)), splits)
 
                     bs_stmt = xb.statements.balance_sheet()
                     if bs_stmt:
@@ -467,8 +480,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                 )
 
             # 8-K Exhibit 99.1 Non-GAAP FCF for Q1-Q3
-            _, adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                all_8k, f_year, p_cf.period_end_date, is_quarterly=True, fiscal_quarter=q_num, exhibits=exhibits
+            adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
+                all_8k, p_cf.period_end_date, ocf, calc_fcf, exhibits=exhibits
             )
             if rep_fcf is not None:
                 p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -479,20 +492,20 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                     is_derived=False,
                 )
                 p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
-                    value=adj_val if adj_val is not None else 0.0,
-                    source_type="reported",
-                    source_concept=adj_expl or "8-K Disclosed Non-GAAP adjustments",
+                    value=adj_val,
+                    source_type="derived",
                     source_filing_url=rep_url or p_cf.filing_url,
-                    is_derived=False,
+                    derivation=f"Reported FCF - Calculated FCF: {adj_expl}",
+                    is_derived=True,
                 )
             else:
-                if calc_fcf is not None:
+                if calc_fcf is not None and unavail_reason != "FCF_RECONCILIATION_FAILED":
                     p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
                         value=calc_fcf,
                         source_type="derived",
                         source_concept=None,
                         source_filing_url=p_cf.filing_url,
-                        derivation="Equal to Calculated FCF (No Non-GAAP adjustments disclosed)",
+                        derivation="Equal to Calculated FCF (no company figure for this period found in the earnings releases)",
                         is_derived=True,
                     )
                     p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
@@ -500,7 +513,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                         source_type="not_applicable",
                         source_concept=None,
                         source_filing_url=p_cf.filing_url,
-                        derivation="No Non-GAAP adjustments disclosed",
+                        derivation="No company FCF for this period found in the earnings releases",
                         is_derived=False,
                     )
                 else:
@@ -575,7 +588,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                         )
 
                 # Q4 EPS resolution
-                basic_eps, diluted_eps, eps_url = self._sec_8k_client.extract_q4_eps(
+                basic_eps, diluted_eps, eps_url, eps_filed = self._sec_8k_client.extract_q4_eps(
                     all_8k, f_year, p_inc_fy.period_end_date, exhibits=exhibits
                 )
                 if diluted_eps is not None:
@@ -612,6 +625,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                         is_derived=False,
                     )
 
+                restate_per_share(p_q4_inc.items, eps_filed, splits)
                 income_quarterly_dict[q4_key] = p_q4_inc
 
                 # Q4 Balance Sheet (Snapshot from 10-K)
@@ -704,8 +718,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                         )
 
                     # 8-K Exhibit 99.1 Non-GAAP FCF for Q4
-                    _, adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                        all_8k, f_year, p_cf_fy.period_end_date, is_quarterly=True, fiscal_quarter=4, exhibits=exhibits
+                    adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
+                        all_8k, p_cf_fy.period_end_date, ocf, calc_fcf, exhibits=exhibits
                     )
                     if rep_fcf is not None:
                         p_q4_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -716,20 +730,20 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                             is_derived=False,
                         )
                         p_q4_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
-                            value=adj_val if adj_val is not None else 0.0,
-                            source_type="reported",
-                            source_concept=adj_expl or "8-K Disclosed Non-GAAP adjustments",
+                            value=adj_val,
+                            source_type="derived",
                             source_filing_url=rep_url or p_cf_fy.filing_url,
-                            is_derived=False,
+                            derivation=f"Reported FCF - Calculated FCF: {adj_expl}",
+                            is_derived=True,
                         )
                     else:
-                        if calc_fcf is not None:
+                        if calc_fcf is not None and unavail_reason != "FCF_RECONCILIATION_FAILED":
                             p_q4_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
                                 value=calc_fcf,
                                 source_type="derived",
                                 source_concept=None,
                                 source_filing_url=p_cf_fy.filing_url,
-                                derivation="Equal to Calculated FCF (No Non-GAAP adjustments disclosed)",
+                                derivation="Equal to Calculated FCF (no company figure for this period found in the earnings releases)",
                                 is_derived=True,
                             )
                             p_q4_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
@@ -737,7 +751,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                                 source_type="not_applicable",
                                 source_concept=None,
                                 source_filing_url=p_cf_fy.filing_url,
-                                derivation="No Non-GAAP adjustments disclosed",
+                                derivation="No company FCF for this period found in the earnings releases",
                                 is_derived=False,
                             )
                         else:
@@ -840,7 +854,13 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         # SEC dates filings in New York time. One dated on the day of the sync may have come after it.
         since_day = since.astimezone(ZoneInfo("America/New_York")).date()
         dates = [parse_period_date(getattr(f, "filing_date", None)) for group in filings for f in group]
-        return any(day is not None and day >= since_day for day in dates)
+        if any(day is not None and day >= since_day for day in dates):
+            return True
+        # A split changes the EPS of every earlier filing.
+        splits = self._split_source(ticker) if self._split_source else []
+        if splits is None:
+            return None
+        return any(split.effective >= since_day for split in splits)
 
     def _calculate_yoy_growth_for_categories(
         self,

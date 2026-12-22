@@ -28,8 +28,8 @@ def _in_year(day: date, year: int) -> date:
         return day.replace(year=year, day=28)
 
 
-def resolve_fiscal_quarter(period_end: date, year_ends: Iterable[date]) -> Optional[tuple[int, int]]:
-    """Return (fiscal_year, quarter 1-3) for a 10-Q period, or None when it fits no fiscal year.
+def resolve_fiscal_period(period_end: date, year_ends: Iterable[date]) -> Optional[tuple[int, int]]:
+    """Return (fiscal_year, quarter 1-4) for a quarter's end date, or None without any known year end.
 
     ``year_ends`` are the period ends of the company's annual reports. A quarter outside the
     reported years is measured against the nearest known year end moved by whole years.
@@ -45,8 +45,13 @@ def resolve_fiscal_quarter(period_end: date, year_ends: Iterable[date]) -> Optio
             for end in (_in_year(anchor, period_end.year + offset) for offset in range(3))
             if end > period_end
         )
-    days_left = (following - period_end).days
-    quarter = 4 - round(days_left / _QUARTER_DAYS)
-    if quarter not in (1, 2, 3):
-        return None
+    quarter = 4 - round((following - period_end).days / _QUARTER_DAYS)
+    if quarter == 0:  # a full year is left: this quarter closed the year before
+        return fiscal_year_of(period_end), 4
     return fiscal_year_of(following), quarter
+
+
+def resolve_fiscal_quarter(period_end: date, year_ends: Iterable[date]) -> Optional[tuple[int, int]]:
+    """Return (fiscal_year, quarter 1-3) for a 10-Q period, or None when it fits no fiscal year."""
+    resolved = resolve_fiscal_period(period_end, year_ends)
+    return resolved if resolved and resolved[1] != 4 else None

@@ -9,6 +9,7 @@ import time
 from typing import Literal, Optional
 
 from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
+from tools.market.financials.domain.stock_splits import SPLITS_UNCHECKED_WARNING
 from tools.market.financials.ports.cache_port import CacheEntry, FinancialCachePort
 from tools.market.financials.ports.provider_port import FinancialStatementProviderPort
 
@@ -172,7 +173,7 @@ class FinancialsService:
             return self._create_empty_dto(ticker, mkt, sym, "Data fetch failed and no cache available")
 
     def _has_no_new_filings(self, ticker: str, entry: CacheEntry) -> bool:
-        if self._us_provider is None:
+        if self._us_provider is None or SPLITS_UNCHECKED_WARNING in entry.statements.warnings:
             return False
         try:
             since = datetime.fromtimestamp(entry.synced_at, timezone.utc)

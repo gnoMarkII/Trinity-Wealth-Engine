@@ -1,6 +1,6 @@
 """Thai & Fallback Market Financial Statements Provider using yfinance."""
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Callable, Literal, Optional
 
 import pandas as pd
@@ -14,6 +14,11 @@ from tools.market.financials.domain.calculations import (
 from tools.market.financials.domain.constants import (
     CANONICAL_LINE_ITEMS,
     YFINANCE_CONCEPT_MAP,
+)
+from tools.market.financials.domain.fiscal_calendar import (
+    fiscal_year_of,
+    parse_period_date,
+    resolve_fiscal_period,
 )
 from tools.market.financials.domain.models import (
     FINANCIALS_SCHEMA_VERSION,
@@ -29,18 +34,17 @@ from tools.market.financials.ports.provider_port import FinancialStatementProvid
 log = logging.getLogger(__name__)
 
 
-def get_period_key_from_date(date_str: str, is_quarter: bool) -> tuple[str, int, Optional[int]]:
-    """แปลงวันที่ YYYY-MM-DD เป็น Period Key, Year, Quarter"""
-    try:
-        dt = pd.to_datetime(date_str)
-        yr = dt.year
-        mo = dt.month
-        if is_quarter:
-            q = (mo - 1) // 3 + 1
-            return f"{yr}-Q{q}", yr, q
-        return f"{yr}-FY", yr, None
-    except Exception:
-        return "2024-FY", 2024, None
+def name_period(end_date: str, is_quarter: bool, year_ends: list[date]) -> Optional[tuple[str, int, Optional[int]]]:
+    """Return (period key, fiscal year, quarter) of a statement column, or None when it is not a date."""
+    end = parse_period_date(end_date)
+    if end is None:
+        return None
+    if not is_quarter:
+        year = fiscal_year_of(end)
+        return f"{year}-FY", year, None
+    # Without annual statements the year is assumed to end in December.
+    resolved = resolve_fiscal_period(end, year_ends or [date(end.year, 12, 31)])
+    return (f"{resolved[0]}-Q{resolved[1]}", *resolved) if resolved else None
 
 
 def extract_cell_from_yf_df(df: pd.DataFrame, canonical_key: str, col_name: Any) -> tuple[Optional[float], Optional[str]]:
@@ -79,6 +83,11 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                 log.warning("yfinance returned empty financials for %s", provider_symbol)
                 return None
 
+            annual = next((df for df in (a_inc, a_bs, a_cf) if df is not None and not df.empty), None)
+            year_ends = [
+                end for col in (annual.columns if annual is not None else []) if (end := parse_period_date(col)) is not None
+            ]
+
             currency = "THB" if self._market == "TH" else "USD"
 
             def _extract_yf_category_periods(
@@ -94,7 +103,10 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                 if inc_df is not None and not inc_df.empty:
                     for col in inc_df.columns:
                         col_str = str(col)[:10]
-                        p_key, f_year, q_num = get_period_key_from_date(col_str, is_quarter)
+                        named = name_period(col_str, is_quarter, year_ends)
+                        if named is None:
+                            continue
+                        p_key, f_year, q_num = named
                         p_dto = FinancialPeriodDTO(
                             period_key=p_key,
                             fiscal_year=f_year,
@@ -119,7 +131,10 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                 if bs_df is not None and not bs_df.empty:
                     for col in bs_df.columns:
                         col_str = str(col)[:10]
-                        p_key, f_year, q_num = get_period_key_from_date(col_str, is_quarter)
+                        named = name_period(col_str, is_quarter, year_ends)
+                        if named is None:
+                            continue
+                        p_key, f_year, q_num = named
                         p_dto = FinancialPeriodDTO(
                             period_key=p_key,
                             fiscal_year=f_year,
@@ -161,7 +176,10 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                 if cf_df is not None and not cf_df.empty:
                     for col in cf_df.columns:
                         col_str = str(col)[:10]
-                        p_key, f_year, q_num = get_period_key_from_date(col_str, is_quarter)
+                        named = name_period(col_str, is_quarter, year_ends)
+                        if named is None:
+                            continue
+                        p_key, f_year, q_num = named
                         p_dto = FinancialPeriodDTO(
                             period_key=p_key,
                             fiscal_year=f_year,

@@ -103,3 +103,21 @@ def test_expired_statements_are_fetched_again_only_when_sec_may_have_something_n
     if fetches == 0:  # renewed: the next view asks nobody
         service.get_financial_statements(symbol, "US")
         provider.has_new_filings.assert_called_once()
+
+
+def test_statements_saved_without_a_split_check_are_not_renewed():
+    from tools.market.financials.adapters.in_memory_cache_adapter import InMemoryCacheAdapter
+    from tools.market.financials.domain.stock_splits import SPLITS_UNCHECKED_WARNING
+
+    old = FinancialStatementsDTO(
+        ticker="NOSPLIT", provider_symbol="NOSPLIT", currency="USD", market="US", data_status="ok",
+        warnings=[SPLITS_UNCHECKED_WARNING],
+    )
+    cache = InMemoryCacheAdapter()
+    cache.save("US", "NOSPLIT", CacheEntry(statements=old, provider="edgartools", synced_at=time.time() - 2 * 86400))
+    provider = MagicMock(spec=FinancialStatementProviderPort)
+    provider.has_new_filings.return_value = False
+    provider.fetch_statements.return_value = None
+
+    FinancialsService(cache_port=cache, us_provider=provider).get_financial_statements("NOSPLIT", "US")
+    provider.fetch_statements.assert_called_once()

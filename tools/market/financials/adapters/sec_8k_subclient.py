@@ -1,6 +1,8 @@
 """Sub-client for parsing 8-K Exhibit 99.1 Press Releases (Non-GAAP FCF and Q4 EPS)."""
 import logging
 import re
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, Optional
 import pandas as pd
 from tools.market.financials.domain.fiscal_calendar import parse_period_date
@@ -13,6 +15,15 @@ ExhibitCache = dict[int, tuple[Optional[str], list[tuple[Any, str]]]]
 
 _MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 _FULL_DATE = re.compile(_MONTH + r"\s+\d{1,2}\s*,?\s*(20\d{2})", re.IGNORECASE)
+
+_OCF_LABELS = ("operating activities", "operating cash flow")
+_CAPEX_LABELS = (
+    "purchases of property", "purchase of property", "purchases related to property", "payments for property",
+    "capital expenditures", "additions to property", "payments to acquire property",
+)
+_NOT_AN_AMOUNT = re.compile(r"%|\b(margins?|percent(age)?|per share|rates?|ratios?)\b")
+# Tables in billions are rounded too far to tell periods apart or to be shown as the company's figure.
+_SCALES = (Decimal(1_000_000), Decimal(1_000), Decimal(1))
 
 
 def _find_period_column(rows: list[Any], table_text: str, period_end: Any) -> Optional[int]:
@@ -44,8 +55,10 @@ def _find_period_column(rows: list[Any], table_text: str, period_end: Any) -> Op
 
 
 def _parse_eps(cell_text: str) -> Optional[float]:
-    """Parse one per-share cell. "(0.12)" is a loss; a value with a thousands comma is a share count."""
+    """Parse one per-share cell. "(0.12)" is a loss; "1,234" is a share count and "2025" a heading."""
     cleaned = cell_text.replace("$", "").strip()
+    if "." not in cleaned:
+        return None
     negative = cleaned.startswith("(")
     try:
         value = float(cleaned.strip("() "))
@@ -78,6 +91,105 @@ def _read_eps_rows(rows: list[Any], column: int) -> tuple[Optional[float], Optio
         elif "basic" in label and basic is None:
             basic = values[column]
     return basic, diluted
+
+
+def _parse_amount(cell_text: str) -> Optional[tuple[Decimal, Decimal]]:
+    """Return a table amount and the size of its last digit, or None. "(5" is negative: ")" can be its own cell."""
+    text = cell_text.strip()
+    if "%" in text:
+        return None
+    try:
+        value = Decimal(text.strip("$()- ").replace(",", ""))
+    except InvalidOperation:
+        return None
+    if not value.is_finite():
+        return None
+    negative = text.lstrip("$ ").startswith(("(", "-"))
+    return (-value if negative else value), Decimal(1).scaleb(int(value.as_tuple().exponent))
+
+
+def _row_label(row: list[str]) -> str:
+    return next((cell.strip() for cell in row[:2] if cell.strip()), "")
+
+
+def _find_period_and_scale(grid: list[list[str]], target: Decimal) -> Optional[tuple[int, int, Decimal]]:
+    """Locate the operating cash flow equal to ``target``: (row, column, dollars per table unit)."""
+    # The last matching row starts the reconciliation when a full cash flow statement comes before it.
+    for row_index in range(len(grid) - 1, -1, -1):
+        row = grid[row_index]
+        if not any(term in _row_label(row).lower() for term in _OCF_LABELS):
+            continue
+        for column in range(1, len(row)):
+            parsed = _parse_amount(row[column])
+            if parsed is None or not parsed[0]:
+                continue
+            amount, last_digit = parsed
+            for scale in _SCALES:
+                # A quarter derived from yearly totals can be off by one in the last printed digit.
+                tolerance = abs(target) / 1000 + last_digit * scale
+                if abs(amount * scale - target) <= tolerance:
+                    return row_index, column, scale
+    return None
+
+
+def _is_free_cash_flow(label: str) -> bool:
+    return "free cash flow" in label
+
+
+def _add_up(
+    rows: list[tuple[str, Decimal]], less_is_printed_signed: bool, unit: Decimal
+) -> Optional[tuple[Decimal, list[tuple[str, Decimal]]]]:
+    """Walk from operating cash flow down; return the last free cash flow line that equals the sum so far."""
+    total = rows[0][1]
+    steps: list[tuple[str, Decimal]] = []
+    found = None
+    for name, value in rows[1:]:
+        label = name.lower()
+        if _is_free_cash_flow(label):
+            if abs(total - value) <= unit * (len(steps) + 1):
+                found = value, list(steps)
+            continue
+        if len(steps) > 1 and abs(value - (total - rows[0][1])) <= unit * len(steps):
+            continue  # a subtotal of the lines above
+        if any(term in label for term in _CAPEX_LABELS):
+            value = -abs(value)
+        elif label.startswith(("less", "minus")) and not less_is_printed_signed:
+            value = -value
+        total += value
+        steps.append((name, value))
+    return found
+
+
+def _read_reconciliation(
+    grid: list[list[str]], operating: Decimal, calculated: Decimal
+) -> tuple[bool, Optional[tuple[Decimal, str]]]:
+    """Return (whether the table states a free cash flow, the period's (reported FCF, explanation) if it adds up)."""
+    amounts = [_row_label(row).lower() for row in grid if any(_parse_amount(cell) for cell in row[1:])]
+    if not any(_is_free_cash_flow(label) and not _NOT_AN_AMOUNT.search(label) for label in amounts):
+        return False, None
+    located = _find_period_and_scale(grid, operating)
+    if located is None:
+        return True, None
+    first_row, column, scale = located
+    rows = []
+    for row in grid[first_row:]:
+        name = _row_label(row)
+        parsed = _parse_amount(row[column]) if len(row) > column else None
+        if parsed is not None and not _NOT_AN_AMOUNT.search(name.lower()):
+            rows.append((name, parsed[0] * scale))
+            unit = parsed[1] * scale
+
+    # "Less: x (5)" subtracts 5 in some releases and takes back a negative 5 in others; only one adds up.
+    found = _add_up(rows, True, unit) or _add_up(rows, False, unit)
+    if found is None:
+        return True, None
+    reported, steps = found
+    named = [(name, value) for name, value in steps if value and not any(t in name.lower() for t in _CAPEX_LABELS)]
+    rest = reported - calculated - sum((value for _, value in named), Decimal(0))
+    if abs(rest) > Decimal(5_000_000):
+        named.append(("other differences, such as how the company counts capital expenditure", rest))
+    explanation = ", ".join(f"{name} (${value / 1_000_000:+.1f}M)" for name, value in named)
+    return True, (reported, explanation or "no other items listed")
 
 
 def filed_near(filing: Any, period_ends: Iterable[Any], max_days: int = 120) -> bool:
@@ -115,10 +227,14 @@ class Sec8KSubclient:
     def extract_q4_eps(
         self, filings_8k: list[Any], fiscal_year: int, fy_period_end_date: str,
         exhibits: Optional[ExhibitCache] = None,
-    ) -> tuple[Optional[float], Optional[float], Optional[str]]:
-        """ค้นหา Basic EPS และ Diluted EPS ของ Q4 จาก 8-K Filing (Item 2.02 / Exhibit 99.1 Press Release)"""
+    ) -> tuple[Optional[float], Optional[float], Optional[str], Optional[date]]:
+        """ค้นหา Basic EPS และ Diluted EPS ของ Q4 จาก 8-K Filing (Item 2.02 / Exhibit 99.1 Press Release)
+
+        Returns:
+            (basic, diluted, URL ของเอกสาร, วันที่ยื่น)
+        """
         if not filings_8k:
-            return None, None, None
+            return None, None, None, None
 
         try:
             target_dt = pd.to_datetime(fy_period_end_date)
@@ -158,225 +274,57 @@ class Sec8KSubclient:
                             found_basic,
                             found_diluted,
                         )
-                        return found_basic, found_diluted, exhibit_url
+                        return found_basic, found_diluted, exhibit_url, f_dt.date()
 
         except Exception as e:
             log.warning("Error parsing 8-K Q4 EPS for FY %s: %s", fiscal_year, e)
 
-        return None, None, None
+        return None, None, None, None
 
     def extract_fcf_reconciliation(
         self,
         filings_8k: list[Any],
-        fiscal_year: int,
         period_end_date: str,
-        is_quarterly: bool = False,
-        fiscal_quarter: Optional[int] = None,
+        operating_cash_flow: Optional[float],
+        calculated_fcf: Optional[float],
         exhibits: Optional[ExhibitCache] = None,
-    ) -> tuple[Optional[float], Optional[float], Optional[float], Optional[str], Optional[str], Optional[str]]:
-        """Table-aware 5-step Non-GAAP Free Cash Flow Reconciliation Extractor from 8-K Press Releases (Item 2.02 / Exhibit 99.1)."""
-        if not filings_8k:
-            return None, None, None, None, None, "FCF_RECONCILIATION_NOT_FOUND"
+    ) -> tuple[Optional[float], Optional[float], Optional[str], Optional[str], Optional[str]]:
+        """Read the company's own free cash flow for a period from its earnings releases.
 
-        try:
-            target_dt = pd.to_datetime(period_end_date)
-            month_names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
-            month_abbrs = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-            target_m_name = month_names[target_dt.month - 1]
-            target_m_abbr = month_abbrs[target_dt.month - 1]
-            target_yr_str = str(target_dt.year)
+        ``operating_cash_flow`` is the period's figure in the filed statements. The table column with
+        the same figure is the right period, whatever its heading says. The table must also add up from
+        there to the free cash flow it states. Adjustments are counted from ``calculated_fcf``.
 
-            for filing in filings_8k:
-                f_date_raw = getattr(filing, "filing_date", None)
-                if not f_date_raw:
-                    continue
-                f_dt = pd.to_datetime(str(f_date_raw)[:10])
-                days_diff = (f_dt - target_dt).days
+        Returns:
+            (adjustments, reported FCF, release URL, explanation of the adjustments, reason when not found)
+        """
+        not_found = (None, None, None, None, "FCF_RECONCILIATION_NOT_FOUND")
+        period_end = parse_period_date(period_end_date)
+        if period_end is None or not operating_cash_flow or calculated_fcf is None:
+            return not_found
+        operating, calculated = Decimal(str(operating_cash_flow)), Decimal(str(calculated_fcf))
+        outcome = not_found
 
-                # 8-K earnings releases are typically filed 10 to 120 days after period end
-                if not (10 <= days_diff <= 120):
-                    continue
-
+        # The period's own release first; later ones repeat it as a comparison.
+        dated = [(filed, f) for f in filings_8k if (filed := parse_period_date(getattr(f, "filing_date", None)))]
+        for filed, filing in sorted(dated, key=lambda pair: pair[0]):
+            if not 10 <= (filed - period_end).days <= 120:
+                continue
+            try:
                 exhibit_url, tables = self._load_exhibit(filing, exhibits)
-
-                for t, table_text in tables:
-                    text_t = table_text.lower()
-                    # Step 1: Heading/Table Filter
-                    if ("operating activities" not in text_t and "operating cash flow" not in text_t) or "free cash flow" not in text_t:
+                for table, table_text in tables:
+                    text = table_text.lower()
+                    if "free cash flow" not in text or not any(term in text for term in _OCF_LABELS):
                         continue
-
-                    # Detect unit multiplier
-                    unit_multiplier = 1_000_000.0
-                    if "in thousands" in text_t or "(in thousands)" in text_t or "$ in thousands" in text_t:
-                        unit_multiplier = 1_000.0
-                    elif "in billions" in text_t or "(in billions)" in text_t or "$ in billions" in text_t:
-                        unit_multiplier = 1_000_000_000.0
-                    elif "in millions" in text_t or "(in millions)" in text_t or "$ in millions" in text_t:
-                        unit_multiplier = 1_000_000.0
-
-                    # Step 2: 2D Grid with Rowspan/Colspan
-                    grid = table_to_grid(t)
-                    if len(grid) < 3 or not grid[0]:
+                    states_fcf, found = _read_reconciliation(table_to_grid(table), operating, calculated)
+                    if found is None:
+                        if states_fcf:
+                            outcome = (None, None, exhibit_url, None, "FCF_RECONCILIATION_FAILED")
                         continue
-
-                    num_cols = max(len(r) for r in grid)
-                    header_depth = min(6, len(grid))
-                    col_headers: dict[int, str] = {}
-                    for c_idx in range(num_cols):
-                        hdr_texts = []
-                        for r_idx in range(header_depth):
-                            if c_idx < len(grid[r_idx]):
-                                hdr_texts.append(grid[r_idx][c_idx])
-                        col_headers[c_idx] = " ".join(hdr_texts).lower()
-
-                    # Step 3: Deterministic Period Column Identification
-                    target_col_idx: Optional[int] = None
-                    for c_idx in range(1, num_cols):
-                        hdr = col_headers[c_idx]
-                        has_yr = target_yr_str in hdr
-                        has_mo = (
-                            target_m_name in hdr
-                            or target_m_abbr in hdr
-                            or f" {target_dt.month}/" in hdr
-                            or f"/{target_dt.month}/" in hdr
-                            or f"-{target_dt.month:02d}-" in hdr
-                            or f"-{target_dt.month:02d}" in hdr
-                            or "30" in hdr
-                            or "31" in hdr
-                        )
-
-                        if is_quarterly:
-                            is_q_dur = "three months" in hdr or "quarter ended" in hdr or "3m" in hdr or ("month ended" in hdr and "twelve" not in hdr and "year" not in hdr)
-                            if is_q_dur and has_yr and (has_mo or num_cols <= 4):
-                                target_col_idx = c_idx
-                                break
-                            elif has_yr and has_mo and "twelve" not in hdr and "year ended" not in hdr:
-                                target_col_idx = c_idx
-                                break
-                        else:
-                            is_a_dur = "year ended" in hdr or "twelve months" in hdr or "12m" in hdr or "full year" in hdr or "fy" in hdr
-                            if is_a_dur and has_yr:
-                                target_col_idx = c_idx
-                                break
-                            elif has_yr and ("three months" not in hdr and "quarter ended" not in hdr):
-                                target_col_idx = c_idx
-                                break
-
-                    # Fail-closed on period column
-                    if target_col_idx is None:
-                        continue
-
-                    calc_fcf: Optional[float] = None
-                    rep_fcf: Optional[float] = None
-                    adj_fcf: Optional[float] = None
-                    adj_val: Optional[float] = None
-                    adj_label = ""
-                    ocf_val: Optional[float] = None
-                    capex_val: Optional[float] = None
-                    base_fcf: Optional[float] = None
-                    adjustment_items: list[tuple[str, float]] = []
-
-                    # Step 4 & 5: Exact Semantic Row Matching & Strict Unit Parsing
-                    for r_idx in range(len(grid)):
-                        row = grid[r_idx]
-                        if len(row) <= target_col_idx:
-                            continue
-                        lbl = row[0].strip().lower()
-                        if not lbl and len(row) > 1:
-                            lbl = row[1].strip().lower()
-
-                        # REJECT ROWS with percentage / margin / share / rate
-                        if any(term in lbl for term in ["margin", "%", "percent", "per share", "rate", "ratio", "as a percentage", "percentage of"]):
-                            continue
-
-                        cell_text = row[target_col_idx].strip()
-                        if not cell_text or "%" in cell_text or "percent" in cell_text.lower():
-                            continue
-
-                        is_neg = False
-                        if ("(" in cell_text and ")" in cell_text) or cell_text.startswith("-"):
-                            is_neg = True
-                        cleaned = cell_text.replace("$", "").replace(",", "").replace("(", "").replace(")", "").strip()
-                        try:
-                            f_raw = float(cleaned)
-                        except ValueError:
-                            continue
-
-                        f_val = -abs(f_raw) if is_neg else f_raw
-
-                        # Unit scaling
-                        if 0 < abs(f_val) < 50_000:
-                            scaled_val = f_val * unit_multiplier
-                        elif 50_000 <= abs(f_val) < 50_000_000:
-                            scaled_val = f_val * 1_000.0
-                        else:
-                            scaled_val = f_val
-
-                        # Semantic row match
-                        if "operating activities" in lbl or "operating cash flow" in lbl:
-                            ocf_val = scaled_val
-                        elif "purchases of property" in lbl or "capital expenditures" in lbl or "additions to property" in lbl or "payments to acquire property" in lbl:
-                            capex_val = -abs(scaled_val)
-                        elif "adjusted free cash flow" in lbl or "non-gaap free cash flow" in lbl or "non gaap free cash flow" in lbl:
-                            adj_fcf = scaled_val
-                        elif "calculated free cash flow" in lbl or "free cash flow (gaap)" in lbl:
-                            calc_fcf = scaled_val
-                        elif "real estate" in lbl:
-                            re_val = abs(scaled_val) if (lbl.startswith("add") or lbl.startswith("plus") or not is_neg) else -abs(scaled_val)
-                            adjustment_items.append((row[0].strip(), re_val))
-                        elif "proceeds from" in lbl or "intellectual property" in lbl or "patent" in lbl or "settlement" in lbl or "litigation" in lbl:
-                            ip_val = -abs(scaled_val) if (lbl.startswith("less") or lbl.startswith("minus") or is_neg) else abs(scaled_val)
-                            adjustment_items.append((row[0].strip(), ip_val))
-                        elif lbl.startswith("add:") or lbl.startswith("plus:") or lbl.startswith("less:") or lbl.startswith("minus:") or "adjustment" in lbl:
-                            gen_val = -abs(scaled_val) if (lbl.startswith("less") or lbl.startswith("minus") or is_neg) else abs(scaled_val)
-                            adjustment_items.append((row[0].strip(), gen_val))
-                        elif "free cash flow" in lbl and "margin" not in lbl:
-                            base_fcf = scaled_val
-
-                    # Calculated FCF derivation
-                    if calc_fcf is None and ocf_val is not None and capex_val is not None:
-                        calc_fcf = round(ocf_val - abs(capex_val), 2)
-                    elif calc_fcf is None and base_fcf is not None:
-                        calc_fcf = base_fcf
-
-                    # Reported FCF and adjustments resolution
-                    if adj_fcf is not None:
-                        rep_fcf = adj_fcf
-                        if calc_fcf is not None and not adjustment_items:
-                            adj_val = round(adj_fcf - calc_fcf, 2)
-                    elif base_fcf is not None:
-                        rep_fcf = base_fcf
-                        if adj_fcf is not None and not adjustment_items:
-                            adj_val = round(adj_fcf - base_fcf, 2)
-                    elif calc_fcf is not None:
-                        rep_fcf = calc_fcf
-
-                    if adjustment_items:
-                        adj_val = round(sum(v for _, v in adjustment_items), 2)
-                        adj_label = ", ".join(f"{name} (${val/1e6:+.1f}M)" for name, val in adjustment_items)
-                    elif adj_val is not None and adj_val != 0.0:
-                        adj_label = "8-K Disclosed Non-GAAP adjustments"
-                    else:
-                        adj_val = 0.0
-
-                    # Fail-closed validation check
-                    if rep_fcf is not None:
-                        if abs(rep_fcf) < 1_000_000:
-                            log.warning("Extracted FCF %s was identified as percentage margin instead of currency", rep_fcf)
-                            return None, None, None, exhibit_url, None, "FCF_RECONCILIATION_FAILED"
-
-                        log.info(
-                            "Extracted 8-K FCF for %s (Q=%s): Calc=$%s, Rep=$%s, Adj=$%s (%s)",
-                            period_end_date,
-                            fiscal_quarter if is_quarterly else "FY",
-                            calc_fcf,
-                            rep_fcf,
-                            adj_val,
-                            adj_label or "Non-GAAP adjustments",
-                        )
-                        return calc_fcf, adj_val, rep_fcf, exhibit_url, adj_label or "8-K Disclosed Non-GAAP adjustments", None
-
-        except Exception as e:
-            log.warning("Error parsing 8-K Non-GAAP FCF for %s: %s", period_end_date, e)
-
-        return None, None, None, None, None, "FCF_RECONCILIATION_NOT_FOUND"
+                    reported, explanation = found
+                    adjustments = reported - calculated
+                    log.info("Extracted 8-K FCF for %s: reported=%s, adjustments=%s", period_end_date, reported, adjustments)
+                    return float(adjustments), float(reported), exhibit_url, explanation, None
+            except Exception as e:
+                log.warning("Error parsing 8-K Non-GAAP FCF for %s: %s", period_end_date, e)
+        return outcome
