@@ -84,7 +84,7 @@ def test_get_news_candidates_freshness_first_sorting(monkeypatch):
     ]
 
     monkeypatch.setattr("tools.macro.news_radar._fetch_feed_entries", lambda feed: fake_entries if "CNBC" in feed["name"] else [])
-    monkeypatch.setattr("tools.macro.news_radar._is_url_fetched", lambda link: False)
+    monkeypatch.setattr("tools.macro.news_radar._find_fetched_urls", lambda links: set())
 
     candidates = get_news_candidates(max_items=10)
     assert len(candidates) == 3

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import email.utils
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import feedparser
 from langchain_core.tools import tool
@@ -51,22 +51,27 @@ def _get_news_dir() -> Path:
     return Path(os.getenv("OBSIDIAN_VAULT_PATH", "./memories")).resolve() / "30_Knowledge_Base" / "News"
 
 
-def _is_url_fetched(url: str) -> bool:
-    """ตรวจสอบว่า URL นี้เคยถูก fetch และ save ไว้ใน 30_Knowledge_Base/News แล้วหรือไม่"""
+def _find_fetched_urls(urls: Iterable[str]) -> Set[str]:
+    """คืนเฉพาะ URL ที่เคยถูก fetch และ save ไว้ใน 30_Knowledge_Base/News แล้ว (อ่านไฟล์ทั้งหมดรอบเดียว)"""
+    pending = {url for url in urls if url}
+    found: Set[str] = set()
     news_dir = _get_news_dir()
-    if not news_dir.exists():
-        return False
+    if not pending or not news_dir.exists():
+        return found
 
     for md_file in news_dir.rglob("*.md"):
         if "Inbox" in md_file.parts or "Revisions" in md_file.parts:
             continue
         try:
             content = md_file.read_text(encoding="utf-8")
-            if url in content:
-                return True
         except Exception:
             continue
-    return False
+        matched = {url for url in pending if url in content}
+        found |= matched
+        pending -= matched
+        if not pending:
+            break
+    return found
 
 
 def _fetch_rss_with_retry(url: str):
@@ -220,8 +225,10 @@ def get_news_candidates(max_items: int = 40) -> List[Dict[str, Any]]:
 
     representatives.sort(key=_candidate_sort_key, reverse=True)
 
+    selected = representatives[:max_items]
+    fetched_urls = _find_fetched_urls(item["link"] for item in selected)
     candidates: List[Dict[str, Any]] = []
-    for item in representatives[:max_items]:
+    for item in selected:
         candidates.append({
             "title": item["title"],
             "summary": item.get("summary", ""),
@@ -231,7 +238,7 @@ def get_news_candidates(max_items: int = 40) -> List[Dict[str, Any]]:
             "age_hours": item.get("age_hours", 0),
             "freshness_reason": item.get("freshness_reason", "N/A"),
             "is_stale": item.get("is_stale", False),
-            "is_fetched": _is_url_fetched(item["link"]),
+            "is_fetched": item["link"] in fetched_urls,
         })
     return candidates
 
@@ -350,7 +357,6 @@ def fetch_fresh_news_candidates(
             "freshness_tier": item.get("freshness_tier", "fresh_today"),
             "freshness_label": item.get("freshness_label", ""),
             "is_stale": False,
-            "is_fetched": _is_url_fetched(item["link"]),
         })
 
     return candidates, stale_dropped_count
@@ -429,6 +435,7 @@ def ingest_news_candidates(candidates: list) -> List[Dict[str, Any]]:
     ใช้สำหรับเชื่อมต่อผลการค้นพบข่าวของ Terminal V2 เข้ากับจุดต่อเดิมของ News Radar โดยคงระบบ
     Human-in-the-loop และการ dedup เดิมไว้ ไม่สร้างระบบเขียนข่าวหรือ workflow อนุมัติซ้ำ
     """
+    fetched_urls = _find_fetched_urls(getattr(item, "article_url", "") for item in candidates)
     normalized = []
     for item in candidates:
         headline = getattr(item, "headline", "")
@@ -444,6 +451,6 @@ def ingest_news_candidates(candidates: list) -> List[Dict[str, Any]]:
             "age_hours": 0,
             "freshness_reason": "Terminal V2 Ticker RSS Discovery",
             "is_stale": is_stale,
-            "is_fetched": _is_url_fetched(url) if url else False,
+            "is_fetched": url in fetched_urls,
         })
     return normalized

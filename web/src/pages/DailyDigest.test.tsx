@@ -181,6 +181,27 @@ describe('DailyDigest Page', () => {
     expect(screen.getAllByText(/Money Coach/i).length).toBeGreaterThan(0)
   })
 
+  it('shows the saved digest while candidates are still loading', async () => {
+    let resolveCandidates: (value: any) => void = () => {}
+    vi.mocked(api.getDigestCandidates).mockReturnValue(new Promise((resolve) => { resolveCandidates = resolve }))
+    render(
+      <MemoryRouter>
+        <DailyDigest />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText(/เฟดส่งสัญญาณตรึงดอกเบี้ย/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByText(/เลือกข่าว\/คลิป/))
+    expect(screen.getByText('กำลังดึงรายการข่าวสาร...')).toBeInTheDocument()
+    const synthesize = screen.getByRole('button', { name: /ให้ AI สังเคราะห์ Daily Digest/ })
+    expect(synthesize).toBeDisabled()
+
+    resolveCandidates(mockCandidatesData)
+    expect(await screen.findByText('Fed signals rate pause')).toBeInTheDocument()
+    expect(synthesize).toBeEnabled()
+    expect(api.getDigestCandidates).toHaveBeenCalledTimes(1)
+  })
+
   it('allows toggling read state on news item', async () => {
     const user = userEvent.setup()
     render(

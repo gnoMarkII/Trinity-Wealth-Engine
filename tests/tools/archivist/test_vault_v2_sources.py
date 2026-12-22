@@ -17,7 +17,7 @@ from tools.knowledge.youtube import _find_existing_insight
 from tools.knowledge.youtube_monitor import load_recent_youtube_insights
 from tools.knowledge.search_youtube_insights import search_youtube_insights
 from tools.macro.content_references import recent_youtube_references
-from tools.macro.news_radar import _is_url_fetched
+from tools.macro.news_radar import _find_fetched_urls
 
 
 def _setup_vault(tmp_path: Path, layout_version: int) -> Path:
@@ -67,8 +67,7 @@ Source: {url}
     # Verify deduplication functions find the nested file
     assert _is_url_already_processed(url) is True
     assert _is_url_already_processed("https://example.com/unseen-article") is False
-    assert _is_url_fetched(url) is True
-    assert _is_url_fetched("https://example.com/unseen-article") is False
+    assert _find_fetched_urls([url, "https://example.com/unseen-article", ""]) == {url}
 
 
 def test_youtube_v2_routing_and_deduplication(tmp_path: Path, monkeypatch) -> None:

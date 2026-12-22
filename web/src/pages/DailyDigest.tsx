@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { getErrorMessage } from '../utils/errorUtils'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
@@ -44,7 +44,10 @@ export default function DailyDigest() {
   // UI & Loading states
   const [loading, setLoading] = useState<boolean>(true)
   const [synthesizing, setSynthesizing] = useState<boolean>(false)
-  const [candidatesLoading, setCandidatesLoading] = useState<boolean>(false)
+  const [candidatesLoadingByTab, setCandidatesLoadingByTab] = useState({ daily: false, weekly: false })
+  const candidatesInFlight = useRef({ daily: false, weekly: false })
+  const activeTabRef = useRef(activeTab)
+  activeTabRef.current = activeTab
   const [error, setError] = useState<string | null>(null)
   const [showSelectionGate, setShowSelectionGate] = useState<boolean>(false)
 
@@ -59,6 +62,7 @@ export default function DailyDigest() {
 
   // Computed candidates and exclusions for active tab
   const candidatesData = activeTab === 'daily' ? dailyCandidates : weeklyCandidates
+  const candidatesLoading = candidatesLoadingByTab[activeTab]
   const excludedNewsIds = activeTab === 'daily' ? dailyExcludedNewsIds : weeklyExcludedNewsIds
 
   // Journal Modal states
@@ -67,40 +71,55 @@ export default function DailyDigest() {
   const [journalSaving, setJournalSaving] = useState<boolean>(false)
   const [journalSuccess, setJournalSuccess] = useState<string | null>(null)
 
-  // 1. Initial Load: Fetch latest Daily Digest and Candidates
+  // 1. Initial Load: the saved digest and the candidates load separately, because candidates can take much longer
   useEffect(() => {
-    loadInitialData()
+    loadLatestDigest()
+    loadCandidates('daily', { selectVideos: true })
   }, [])
 
-  const loadInitialData = async () => {
+  const loadLatestDigest = async () => {
     setLoading(true)
     setError(null)
     try {
-      const [dailyRes, candRes] = await Promise.allSettled([
-        api.getDailyDigest(),
-        api.getDigestCandidates(1, false, 36),
-      ])
-
-      if (dailyRes.status === 'fulfilled') {
-        setDailyData(dailyRes.value)
-        // Auto open selection gate only when no digest exists yet; stale snapshots surface a compact warning banner
-        if (!dailyRes.value.has_digest) {
-          setShowSelectionGate(true)
-        }
-      }
-
-      if (candRes.status === 'fulfilled') {
-        setDailyCandidates(candRes.value)
-        // Default select top 3 most recent YouTube videos
-        const initialSelected = new Set(
-          candRes.value.youtube_candidates.slice(0, 3).map((y) => y.video_id)
-        )
-        setSelectedVideoIds(initialSelected)
+      const res = await api.getDailyDigest()
+      setDailyData(res)
+      // Auto open selection gate only when no digest exists yet; stale snapshots surface a compact warning banner
+      if (!res.has_digest) {
+        setShowSelectionGate(true)
       }
     } catch (err: unknown) {
       setError(getErrorMessage(err, 'เกิดข้อผิดพลาดในการโหลดข้อมูล'))
     } finally {
       setLoading(false)
+    }
+  }
+
+  const loadCandidates = async (
+    tab: 'daily' | 'weekly',
+    { force = false, selectVideos = false }: { force?: boolean; selectVideos?: boolean } = {}
+  ) => {
+    if (candidatesInFlight.current[tab]) return
+    candidatesInFlight.current[tab] = true
+    setCandidatesLoadingByTab((prev) => ({ ...prev, [tab]: true }))
+    try {
+      const res = await (tab === 'daily'
+        ? api.getDigestCandidates(1, force, 36)
+        : api.getDigestCandidates(7, force, 168))
+      if (tab === 'daily') setDailyCandidates(res)
+      else setWeeklyCandidates(res)
+      // Default select top 3 most recent YouTube videos; both tabs share one selection
+      if (selectVideos && activeTabRef.current === tab) {
+        setSelectedVideoIds(new Set(res.youtube_candidates.slice(0, 3).map((y) => y.video_id)))
+      }
+    } catch (err: unknown) {
+      if (force) {
+        setError('ไม่สามารถรีเฟรชรายการข้อมูลก่อนสังเคราะห์ได้: ' + getErrorMessage(err, 'Unknown error'))
+      } else {
+        console.error(`Failed to load ${tab} candidates`, err)
+      }
+    } finally {
+      candidatesInFlight.current[tab] = false
+      setCandidatesLoadingByTab((prev) => ({ ...prev, [tab]: false }))
     }
   }
 
@@ -117,56 +136,15 @@ export default function DailyDigest() {
         }
       }
       if (!weeklyCandidates) {
-        setCandidatesLoading(true)
-        try {
-          const res = await api.getDigestCandidates(7, false, 168)
-          setWeeklyCandidates(res)
-        } catch (err: unknown) {
-          console.error('Failed to load weekly candidates', err)
-        } finally {
-          setCandidatesLoading(false)
-        }
+        await loadCandidates('weekly')
       }
-    } else if (tab === 'daily') {
-      if (!dailyCandidates) {
-        setCandidatesLoading(true)
-        try {
-          const res = await api.getDigestCandidates(1, false, 36)
-          setDailyCandidates(res)
-        } catch (err: unknown) {
-          console.error('Failed to load daily candidates', err)
-        } finally {
-          setCandidatesLoading(false)
-        }
-      }
+    } else if (!dailyCandidates) {
+      await loadCandidates('daily')
     }
   }
 
   // Refresh candidates for current tab
-  const handleRefreshCandidates = async () => {
-    setCandidatesLoading(true)
-    try {
-      if (activeTab === 'daily') {
-        const res = await api.getDigestCandidates(1, true, 36)
-        setDailyCandidates(res)
-        const initialSelected = new Set(
-          res.youtube_candidates.slice(0, 3).map((y) => y.video_id)
-        )
-        setSelectedVideoIds(initialSelected)
-      } else {
-        const res = await api.getDigestCandidates(7, true, 168)
-        setWeeklyCandidates(res)
-        const initialSelected = new Set(
-          res.youtube_candidates.slice(0, 3).map((y) => y.video_id)
-        )
-        setSelectedVideoIds(initialSelected)
-      }
-    } catch (err: unknown) {
-      setError('ไม่สามารถรีเฟรชรายการข้อมูลก่อนสังเคราะห์ได้: ' + getErrorMessage(err, 'Unknown error'))
-    } finally {
-      setCandidatesLoading(false)
-    }
-  }
+  const handleRefreshCandidates = () => loadCandidates(activeTab, { force: true, selectVideos: true })
 
   // Toggle Video Selection
   const toggleVideoSelection = (videoId: string) => {
@@ -1004,7 +982,7 @@ export default function DailyDigest() {
 
             <button
               onClick={activeTab === 'daily' ? handleSynthesizeDaily : handleSynthesizeWeekly}
-              disabled={synthesizing}
+              disabled={synthesizing || candidatesLoading}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-600 to-flow-blue px-6 py-2.5 text-sm font-bold text-white shadow-md shadow-sky-500/20 hover:from-sky-700 hover:to-sky-800 transition-all disabled:opacity-50"
             >
               {synthesizing ? (
