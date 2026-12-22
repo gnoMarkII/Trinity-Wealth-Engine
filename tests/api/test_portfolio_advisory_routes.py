@@ -197,7 +197,6 @@ def test_get_portfolio_advisory_end_to_end_new_radar_and_holding_fields_survive_
     macro_reader.get_latest_sector_rotation.return_value = None
     sidecar_reader = MagicMock()
     sidecar_reader.get_all_equity_sidecars.return_value = sidecars
-    sidecar_reader.get_watchlist_sidecars.return_value = {}
     vault_port = MagicMock()
     vault_port.load_latest_advisory_sidecar.return_value = None
 

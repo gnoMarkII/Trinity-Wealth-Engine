@@ -101,7 +101,6 @@ def test_advisory_service_enrichment_is_fail_open():
     macro_reader.get_latest_sector_rotation.return_value = None
     sidecar_reader = MagicMock()
     sidecar_reader.get_all_equity_sidecars.return_value = {}
-    sidecar_reader.get_watchlist_sidecars.return_value = {}
     fund_perf_svc = MagicMock()
     fund_perf_svc.evaluate_held_funds_for_advisory.side_effect = RuntimeError("upstream boom")
 

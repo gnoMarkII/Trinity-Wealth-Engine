@@ -35,9 +35,6 @@ class EquitySidecarReaderPort(Protocol):
     def get_all_equity_sidecars(self) -> Dict[str, Any]:
         ...
 
-    def get_watchlist_sidecars(self) -> Dict[str, Any]:
-        ...
-
 
 class AdvisoryVaultPort(Protocol):
     """Port for persisting and retrieving Portfolio Advisory Sidecars."""

@@ -169,10 +169,6 @@ class EquitySidecarAdapter:
                     continue
         return sidecars
 
-    def get_watchlist_sidecars(self) -> Dict[str, Any]:
-        # Currently reuses all known sidecars
-        return self.get_all_equity_sidecars()
-
 
 class AdvisorySynthesizerAdapter:
     """Delegates playbook synthesis to the portfolio_synthesizer agent."""

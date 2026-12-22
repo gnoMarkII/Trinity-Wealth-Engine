@@ -570,7 +570,6 @@ def test_w04_synthesis_cache_invalidates_on_macro_sector_or_sidecar_changes():
     macro_reader.get_latest_sector_rotation.side_effect = lambda: sector_state["val"]
     sidecar_reader = MagicMock()
     sidecar_reader.get_all_equity_sidecars.side_effect = lambda: sidecar_state["val"]
-    sidecar_reader.get_watchlist_sidecars.return_value = {}
 
     saved_records: list[AdvisorySidecarRecord] = []
     vault_port = MagicMock()

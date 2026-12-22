@@ -269,7 +269,6 @@ class PortfolioAdvisoryService:
         macro_strategy = self._macro_reader.get_latest_macro_strategy()
         sector_rotation = self._macro_reader.get_latest_sector_rotation()
         equity_sidecars = self._sidecar_reader.get_all_equity_sidecars()
-        watchlist_sidecars = self._sidecar_reader.get_watchlist_sidecars()
 
         lt_summary = None
         if self._look_through_service:
@@ -283,7 +282,7 @@ class PortfolioAdvisoryService:
             macro_direction=macro_strategy,
             sector_rotation_snapshot=sector_rotation,
             equity_sidecars=equity_sidecars,
-            watchlist_sidecars=watchlist_sidecars,
+            watchlist_sidecars=equity_sidecars,
             look_through_summary=lt_summary,
         )
 

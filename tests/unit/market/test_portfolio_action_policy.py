@@ -262,9 +262,6 @@ def test_advisory_service_evaluate_holding_action_policy():
         def get_all_equity_sidecars(self):
             return {"PTT.BK": {"quant_signals": {"peer_sector": "Energy"}}}
 
-        def get_watchlist_sidecars(self):
-            return {}
-
     from tools.portfolio.adapters.portfolio_action_adapter import DefaultPortfolioActionEngineAdapter
 
     adv = PortfolioAdvisoryService(

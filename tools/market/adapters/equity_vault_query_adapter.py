@@ -10,6 +10,8 @@ import json
 import logging
 import os
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -55,6 +57,68 @@ _IMPACT_SCORE_RE = re.compile(
     r"\*\*Macro Impact:\*\*\s*(\d+(?:\.\d+)?)\s*/\s*10(?:\s*\|\s*\*\*Asset Impact:\*\*\s*(\d+(?:\.\d+)?)\s*/\s*10)?",
     re.IGNORECASE,
 )
+
+
+# The adapter is rebuilt per request, so both caches live at module level.
+# Entries are keyed by (path, mtime_ns, size) and therefore expire on any write.
+_FileSignature = tuple[str, int, int]
+_SCAN_CACHE_FOLDERS = frozenset({"News", "YouTube_Summaries"})
+_MAX_UNMATCHED_TICKERS = 64
+_MAX_EVALUATED_AT_ENTRIES = 4096
+_cache_lock = threading.Lock()
+_evaluated_at_cache: OrderedDict[_FileSignature, str] = OrderedDict()
+_unmatched_notes_cache: OrderedDict[tuple[str, str, bool], set[_FileSignature]] = OrderedDict()
+# Shares one signature tuple per file between all cached tickers.
+_note_signatures: dict[str, _FileSignature] = {}
+
+
+def _file_signature(path: Path) -> _FileSignature:
+    stat = path.stat()
+    return str(path), stat.st_mtime_ns, stat.st_size
+
+
+def _scan_signatures(root: Path) -> dict[str, _FileSignature]:
+    """Collect signatures from directory entries, avoiding one stat call per note."""
+    signatures: dict[str, _FileSignature] = {}
+    pending = [str(root)]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                    elif entry.name.endswith(".md") and not entry.is_symlink():
+                        stat = entry.stat()
+                        signatures[entry.path] = (entry.path, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            continue
+    return signatures
+
+
+def _load_unmatched(key: tuple[str, str, bool]) -> set[_FileSignature]:
+    with _cache_lock:
+        known = _unmatched_notes_cache.get(key)
+        if known is None:
+            return set()
+        _unmatched_notes_cache.move_to_end(key)
+        return set(known)
+
+
+def _remember_unmatched(key: tuple[str, str, bool], found: list[_FileSignature]) -> None:
+    if not found:
+        return
+    with _cache_lock:
+        known = _unmatched_notes_cache.setdefault(key, set())
+        _unmatched_notes_cache.move_to_end(key)
+        for signature in found:
+            shared = _note_signatures.get(signature[0])
+            if shared != signature:
+                if shared is not None:
+                    known.discard(shared)
+                _note_signatures[signature[0]] = shared = signature
+            known.add(shared)
+        while len(_unmatched_notes_cache) > _MAX_UNMATCHED_TICKERS:
+            _unmatched_notes_cache.popitem(last=False)
 
 
 @dataclass(frozen=True)
@@ -364,6 +428,20 @@ def _parse_youtube_md_mention(
     }
 
 
+def _could_match_note(
+    spec: _TickerMatchSpec, folder_name: str, filename: str, content: str, *, include_extended: bool
+) -> bool:
+    """Cheaply rule out notes that cannot satisfy any rule in ``_match_note_content``."""
+    if "Earnings_Calls" in folder_name:
+        return True
+    if include_extended and (
+        folder_name.startswith(("Stocks/", "20_Stocks/")) or spec.filename_re.search(filename)
+    ):
+        return True
+    folded = content.casefold()
+    return any(variant.casefold() in folded for variant in spec.mention_variants)
+
+
 def _match_note_content(
     spec: _TickerMatchSpec,
     folder_name: str,
@@ -462,11 +540,21 @@ class EquityVaultQueryAdapter:
         date_str = m.group(0) if m else ""
         eval_time = ""
         try:
-            with path.open("r", encoding="utf-8") as handle:
-                payload = json.load(handle)
-            evaluated_at = payload.get("quant_signals", {}).get("evaluated_at", "")
-            if evaluated_at:
-                eval_time = str(evaluated_at)
+            signature = _file_signature(path)
+            with _cache_lock:
+                cached = _evaluated_at_cache.get(signature)
+            if cached is not None:
+                eval_time = cached
+            else:
+                with path.open("r", encoding="utf-8") as handle:
+                    payload = json.load(handle)
+                evaluated_at = payload.get("quant_signals", {}).get("evaluated_at", "")
+                if evaluated_at:
+                    eval_time = str(evaluated_at)
+                with _cache_lock:
+                    _evaluated_at_cache[signature] = eval_time
+                    while len(_evaluated_at_cache) > _MAX_EVALUATED_AT_ENTRIES:
+                        _evaluated_at_cache.popitem(last=False)
         except Exception:
             pass
         effective_date = eval_time or date_str
@@ -1052,6 +1140,11 @@ class EquityVaultQueryAdapter:
                 continue
             if not target_dir.exists():
                 continue
+            use_cache = folder_name in _SCAN_CACHE_FOLDERS
+            cache_key = (str(target_dir), spec.clean, include_extended)
+            signatures = _scan_signatures(target_dir) if use_cache else {}
+            unmatched = _load_unmatched(cache_key) if use_cache else set()
+            newly_unmatched: list[_FileSignature] = []
             for path in target_dir.rglob("*.md"):
                 if "Revisions" in path.parts:
                     continue
@@ -1076,8 +1169,17 @@ class EquityVaultQueryAdapter:
                                 continue
                         except ValueError:
                             pass
+                signature = signatures.get(str(path))
+                if signature is not None and signature in unmatched:
+                    continue
                 try:
                     content = path.read_text(encoding="utf-8", errors="ignore")
+                    if not _could_match_note(
+                        spec, folder_name, path.name, content, include_extended=include_extended
+                    ):
+                        if signature is not None:
+                            newly_unmatched.append(signature)
+                        continue
                     fm_block, body_text = _split_frontmatter_header_and_body(content)
                     matched_by = _match_note_content(
                         spec,
@@ -1089,6 +1191,8 @@ class EquityVaultQueryAdapter:
                         include_extended=include_extended,
                     )
                     if not matched_by:
+                        if signature is not None:
+                            newly_unmatched.append(signature)
                         continue
                     note_dt = self._note_datetime(path.name, path.stat().st_mtime, content, fm_block=fm_block)
                     if cutoff is not None and note_dt < cutoff:
@@ -1144,6 +1248,7 @@ class EquityVaultQueryAdapter:
                             vault_yt.append(yt_item)
                 except OSError as exc:
                     log.warning("Failed to inspect Equity note %s: %s", path, exc)
+            _remember_unmatched(cache_key, newly_unmatched)
 
         folders_with_dated = {
             item["folder"]
