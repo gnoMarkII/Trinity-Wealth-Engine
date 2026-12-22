@@ -15,16 +15,18 @@ class YFinancePositionReviewAdapter:
     """Outbound adapter for querying company profile, EPS, and forward estimates."""
 
     def get_stock_profile(self, ticker: str) -> Dict[str, Any]:
-        """Fetches company metadata, EPS, P/E, revenue growth, and calendar events."""
+        """Fetches company metadata, EPS, P/E, revenue growth, and calendar events.
+
+        Values Yahoo does not supply stay None; they are never replaced with placeholders.
+        """
         clean_ticker = ticker.strip().upper()
         result: Dict[str, Any] = {
             "company_name": clean_ticker,
-            "trailing_eps": 5.0,
+            "trailing_eps": None,
             "forward_eps": None,
-            "trailing_pe": 20.0,
+            "trailing_pe": None,
             "forward_pe": None,
-            "pe_5y_high": 25.0,
-            "revenue_growth_pct": 10.0,
+            "revenue_growth_pct": None,
             "upcoming_earnings_date": None,
         }
 

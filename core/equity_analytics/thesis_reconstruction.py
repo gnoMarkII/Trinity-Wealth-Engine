@@ -81,7 +81,8 @@ class ThenVsNowReconstructionEngine:
             and then_pe_d > _ZERO
             and now_pe_d is not None
             and now_pe_d > then_pe_d * Decimal("1.25")
-            and (now_g_d if now_g_d is not None else _ZERO) <= (then_g_d if then_g_d is not None else _ZERO)
+            and now_g_d is not None
+            and now_g_d <= (then_g_d if then_g_d is not None else _ZERO)
         ):
             reflection = (
                 f"Stocks bought around this level in {period_label} were generally bought for growth acceleration. "

@@ -21,7 +21,7 @@ from core.equity_analytics.models import (
 )
 from core.equity_analytics.portfolio_triggers import PortfolioTriggerResolver
 from core.equity_analytics.thesis_reconstruction import ThenVsNowReconstructionEngine
-from core.portfolio.security_identity import resolve_market, same_security
+from core.portfolio.security_identity import resolve_market, same_security, with_thai_suffix
 
 log = logging.getLogger(__name__)
 
@@ -121,6 +121,7 @@ class PositionReviewApplicationService:
         curr_eps_d: Optional[Decimal] = None
         curr_pe_d: Optional[Decimal] = None
         pe_5y_high_d: Optional[Decimal] = None
+        uses_forward_pe = False
         rev_growth_d: Optional[Decimal] = None
         then_growth_d: Optional[Decimal] = None
         upcoming_earnings = None
@@ -129,10 +130,15 @@ class PositionReviewApplicationService:
         eps_3y_d: Optional[Decimal] = None
 
         if self._fundamentals_provider:
+            is_thai = resolve_market(clean_ticker, market) == "TH"
+            provider_symbol = with_thai_suffix(clean_ticker) if is_thai else clean_ticker
             try:
-                prof = self._fundamentals_provider.get_stock_profile(clean_ticker) or {}
+                prof = self._fundamentals_provider.get_stock_profile(provider_symbol) or {}
                 curr_eps_d = _parse_dec(prof.get("trailing_eps"))
-                curr_pe_d = _parse_dec(prof.get("trailing_pe")) or _parse_dec(prof.get("forward_pe"))
+                curr_pe_d = _parse_dec(prof.get("trailing_pe"))
+                if not curr_pe_d:
+                    curr_pe_d = _parse_dec(prof.get("forward_pe"))
+                    uses_forward_pe = curr_pe_d is not None
                 rev_growth_d = _parse_dec(prof.get("revenue_growth_pct"))
                 then_growth_d = _parse_dec(prof.get("then_growth_pct"))
                 upcoming_earnings = prof.get("upcoming_earnings_date")
@@ -153,6 +159,15 @@ class PositionReviewApplicationService:
             honest_gaps.append(
                 "Historical OHLCV market price data is unavailable; price move decomposition and Then-vs-Now comparison are omitted."
             )
+
+        if curr_pe_d is None:
+            honest_gaps.append("Current P/E is unavailable from fundamentals provider.")
+        elif uses_forward_pe:
+            honest_gaps.append("Trailing P/E is unavailable; the current P/E shown is a forward estimate.")
+        if rev_growth_d is None:
+            honest_gaps.append("Revenue growth is unavailable from fundamentals provider.")
+        if pe_5y_high_d is None:
+            honest_gaps.append("Historical 5-year P/E high is unavailable; the valuation ceiling check is omitted.")
 
         # Estimate historical EPS based on typical trajectory only when current trailing EPS is known
         if curr_eps_d is None:
@@ -312,19 +327,13 @@ class PositionReviewApplicationService:
                 },
             ]
 
-        resolved_pe_5y_high: Optional[float] = None
-        if pe_5y_high_d is not None and curr_pe_d is not None:
-            resolved_pe_5y_high = float(max(pe_5y_high_d, curr_pe_d * Decimal("1.1")))
-        elif pe_5y_high_d is not None:
-            resolved_pe_5y_high = float(pe_5y_high_d)
-
         triggers = PortfolioTriggerResolver.resolve_triggers(
             falsifiers=resolved_falsifiers,
             holding_context=holding_summary,
             technical_stage=(2 if decomp_1y.total_return_pct >= 0 else 4) if decomp_1y is not None else None,
             upcoming_earnings_date=upcoming_earnings,
             current_pe=float(curr_pe_d) if curr_pe_d is not None else None,
-            pe_5y_high=resolved_pe_5y_high,
+            pe_5y_high=float(pe_5y_high_d) if pe_5y_high_d is not None else None,
         )
 
         return PositionReviewReport(
