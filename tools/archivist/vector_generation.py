@@ -20,6 +20,8 @@ from tools.archivist.schema_registry import load_default_registry
 
 GENERATION_MANIFEST_VERSION = 2
 DEFAULT_COLLECTION_NAME = "obsidian_vault_v2"
+# Each generation built since 2026-12 has its own Chroma folder under this one.
+GENERATION_DATA_DIR = "builds"
 DEFAULT_CHUNKER_VERSION = "recursive-character-text-splitter-v1"
 DEFAULT_CHUNKER_CONFIG: dict[str, Any] = {
     "chunk_size": 1000,

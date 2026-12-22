@@ -29,6 +29,9 @@ from schemas.knowledge_metadata import (
     YouTubeSummaryMetadata,
 )
 
+# The C loader reads the same YAML about 8 times faster; search parses every note.
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 # Registry mapping canonical entity_type strings to Pydantic schema classes
 _TYPE_TO_MODEL = {
     "stock_hub": StockHubMetadata,
@@ -113,7 +116,7 @@ def parse_note(text: str) -> tuple[dict[str, Any], str, list[dict[str, str]]]:
 
     try:
         # Load using SafeLoader with duplicate key checking
-        class UniqueKeyLoader(yaml.SafeLoader):
+        class UniqueKeyLoader(_SAFE_LOADER):
             pass
 
         def construct_mapping(loader, node, deep=False):

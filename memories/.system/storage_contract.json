@@ -577,6 +577,15 @@
       "expires_on": "2027-09-30"
     },
     {
+      "source": "tools/archivist/index_refresh.py",
+      "profile": "external_runtime",
+      "owner": "vault-maintenance",
+      "reason": "builds, publishes and prunes rebuildable search index generations in the external runtime root",
+      "target_pattern": "data/vault_runtime/**",
+      "test_id": "test_index_refresh",
+      "expires_on": "2027-09-30"
+    },
+    {
       "source": "tools/archivist/runtime_layout.py",
       "profile": "external_runtime",
       "owner": "vault-contract",

@@ -49,7 +49,8 @@ def _terms(value: str) -> list[str]:
 
 @dataclass(frozen=True)
 class _RetiredTombstones:
-    stock_tickers: frozenset[str]
+    # Ticker -> day it was retired ("" if unknown). Notes written later are visible again.
+    stock_tickers: dict[str, str]
     relative_paths: frozenset[str]
     note_ids: frozenset[str]
     document_keys: frozenset[str]
@@ -59,8 +60,8 @@ class _RetiredTombstones:
 def _load_retired_tombstones(vault_root: Path) -> _RetiredTombstones:
     path = vault_root / ".system" / "retired_notes.jsonl"
     if not path.is_file():
-        return _RetiredTombstones(frozenset(), frozenset(), frozenset(), frozenset())
-    ticker_retired: dict[str, bool] = {}
+        return _RetiredTombstones({}, frozenset(), frozenset(), frozenset())
+    ticker_retired: dict[str, str] = {}
     retired_paths: set[str] = set()
     retired_note_ids: set[str] = set()
     retired_doc_keys: set[str] = set()
@@ -73,6 +74,8 @@ def _load_retired_tombstones(vault_root: Path) -> _RetiredTombstones:
                 continue
             status = str(value.get("status") or "retired").strip().lower()
             is_retired = status != "restored"
+            retired_on = str(value.get("retired_at") or value.get("changed_at") or "")[:10]
+            retired_here: set[str] = set()
             rel = str(value.get("relative_path") or "").replace("\\", "/").lstrip("/")
             if rel:
                 if is_retired:
@@ -81,10 +84,15 @@ def _load_retired_tombstones(vault_root: Path) -> _RetiredTombstones:
                     retired_paths.discard(rel)
                 parts = rel.split("/")
                 if len(parts) >= 4 and parts[:2] == ["30_Knowledge_Base", "Stocks"]:
-                    ticker_retired[parts[2].upper()] = is_retired
+                    retired_here.add(parts[2].upper())
             raw_ticker = str(value.get("ticker") or "").strip().upper()
             if raw_ticker:
-                ticker_retired[raw_ticker] = is_retired
+                retired_here.add(raw_ticker)
+            for ticker in retired_here:
+                if is_retired:
+                    ticker_retired[ticker] = retired_on
+                else:
+                    ticker_retired.pop(ticker, None)
             raw_note_id = str(value.get("note_id") or "").strip()
             if raw_note_id:
                 if is_retired:
@@ -98,18 +106,14 @@ def _load_retired_tombstones(vault_root: Path) -> _RetiredTombstones:
                 else:
                     retired_doc_keys.discard(raw_doc_key)
     except (OSError, UnicodeDecodeError, ValueError, TypeError):
-        return _RetiredTombstones(frozenset(), frozenset(), frozenset(), frozenset(), unreadable=True)
+        return _RetiredTombstones({}, frozenset(), frozenset(), frozenset(), unreadable=True)
     return _RetiredTombstones(
-        stock_tickers=frozenset(ticker for ticker, flag in ticker_retired.items() if flag),
+        stock_tickers=ticker_retired,
         relative_paths=frozenset(retired_paths),
         note_ids=frozenset(retired_note_ids),
         document_keys=frozenset(retired_doc_keys),
         unreadable=False,
     )
-
-
-def _retired_stock_tickers(vault_root: Path) -> set[str]:
-    return set(_load_retired_tombstones(vault_root).stock_tickers)
 
 
 def _tombstone_signature(vault_root: Path) -> tuple[int, int, int]:
@@ -123,14 +127,20 @@ def _tombstone_signature(vault_root: Path) -> tuple[int, int, int]:
     return (0, 0, 0)
 
 
-def _cache_key(vault_root: Path, catalog_path: Path) -> tuple[str, int, int, int, int, int]:
+def _cache_key(vault_root: Path, catalog_path: Path) -> tuple[Any, ...]:
     resolved_vault = vault_root.resolve()
     stat = catalog_path.stat()
-    tomb_sig = _tombstone_signature(resolved_vault)
-    return (str(resolved_vault), stat.st_mtime_ns, stat.st_size, *tomb_sig)
+    # A catalog still being written keeps its latest rows in the WAL file.
+    wal = catalog_path.with_name(catalog_path.name + "-wal")
+    wal_sig = (wal.stat().st_mtime_ns, wal.stat().st_size) if wal.is_file() else (0, 0)
+    return (
+        str(resolved_vault), str(catalog_path), stat.st_mtime_ns, stat.st_size, *wal_sig,
+        *_tombstone_signature(resolved_vault),
+    )
 
 
-_RECORD_CACHE_MAX = 4096
+# Must exceed the number of indexed notes, or every query reads them all from disk again.
+_RECORD_CACHE_MAX = 32768
 _RECORD_CACHE: dict[tuple[str, str, str], _Record] = {}
 
 
@@ -225,7 +235,6 @@ class HybridRetriever:
         self.records: list[_Record] = []
         self.by_path: dict[str, _Record] = {}
         self.tombstones = _load_retired_tombstones(self.vault_root)
-        self.retired_tickers = set(self.tombstones.stock_tickers)
         self._file_sigs: dict[str, tuple[Path, int, int]] = {}
         self._build()
 
@@ -241,11 +250,13 @@ class HybridRetriever:
         if entry_doc_key and entry_doc_key in self.tombstones.document_keys:
             return True
         parts = rel.split("/")
-        if len(parts) >= 4 and parts[:2] == ["30_Knowledge_Base", "Stocks"] and parts[2].upper() in self.retired_tickers:
-            return True
-        entry_ticker = str(getattr(entry, "ticker", "") or "").strip().upper()
-        if entry_ticker and entry_ticker in self.retired_tickers:
-            return True
+        tickers = {str(getattr(entry, "ticker", "") or "").strip().upper()}
+        if len(parts) >= 4 and parts[:2] == ["30_Knowledge_Base", "Stocks"]:
+            tickers.add(parts[2].upper())
+        note_date = str(getattr(entry, "date", "") or "")[:10]
+        for retired_on in (self.tombstones.stock_tickers.get(ticker) for ticker in tickers):
+            if retired_on is not None and (not retired_on or (note_date and note_date <= retired_on)):
+                return True
         return False
 
     def _records_still_current(self) -> bool:
@@ -514,7 +525,7 @@ class HybridRetriever:
         ]
 
 
-_CACHE: dict[tuple[str, int, int, int, int, int], HybridRetriever] = {}
+_CACHE: dict[tuple[Any, ...], HybridRetriever] = {}
 
 
 def get_retriever(vault_root: Path, catalog: Any, catalog_path: Path) -> HybridRetriever:
@@ -522,11 +533,7 @@ def get_retriever(vault_root: Path, catalog: Any, catalog_path: Path) -> HybridR
     resolved_catalog = catalog_path.resolve()
     key = _cache_key(resolved_vault, resolved_catalog)
     retriever = _CACHE.get(key)
-    if (
-        retriever is None
-        or retriever.catalog is not catalog
-        or not retriever._records_still_current()
-    ):
+    if retriever is None or not retriever._records_still_current():
         retriever = HybridRetriever(resolved_vault, catalog, resolved_catalog)
         _CACHE.clear()
         _CACHE[key] = retriever

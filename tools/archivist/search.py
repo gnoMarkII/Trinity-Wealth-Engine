@@ -5,7 +5,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -33,6 +33,7 @@ except Exception:
     # Keep import-time compatibility for tests that monkeypatch CHROMA_PATH.
     CHROMA_PATH = runtime_layout(VAULT_PATH, create=True).vector_root
 _CHROMA_MTIME_FILE = CHROMA_PATH / "legacy_index_state.json"
+_INDEX_STALE_AFTER = timedelta(days=3)
 _vs_cache: dict = {}  # {"cache_key": str, "vs": Chroma}
 
 
@@ -49,11 +50,13 @@ def get_query_vector_runtime(vault_root: Path, active_runtime: Path, manifest: d
         return active_runtime
     generation_id = str(manifest.get("generation_id") or "").strip()
     collection_name = str(manifest.get("collection_name") or "").strip()
-    source_db = Path(active_runtime).resolve() / "chroma.sqlite3"
+    query_root = Path(active_runtime).resolve() / "query_cache" / generation_id
+    # Generations with their own folder say where it is; older ones share the runtime root.
+    active_runtime = Path(active_runtime).resolve() / str(manifest.get("runtime_relative_path") or "")
+    source_db = active_runtime / "chroma.sqlite3"
     if not generation_id or not collection_name or not source_db.is_file():
         return active_runtime
 
-    query_root = Path(active_runtime).resolve() / "query_cache" / generation_id
     marker = query_root / "query-cache-manifest.json"
     if marker.is_file() and (query_root / "chroma.sqlite3").is_file():
         try:
@@ -254,6 +257,22 @@ def _format_search_results(keyword: str, results: list) -> str:
     return "\n".join(parts)
 
 
+def _stale_index_notice() -> str:
+    """Say so when notes from recent days cannot be in the results, or return an empty string."""
+    from tools.archivist.catalog_runtime import catalog_runtime_root, resolve_catalog_path
+    from tools.archivist.index_refresh import STATUS_FILENAME
+
+    status = catalog_runtime_root(VAULT_PATH) / STATUS_FILENAME
+    try:
+        source = status if status.is_file() else resolve_catalog_path(VAULT_PATH, require_exists=True)
+        updated = datetime.fromtimestamp(source.stat().st_mtime)
+    except OSError:
+        return ""
+    if datetime.now() - updated < _INDEX_STALE_AFTER:
+        return ""
+    return f"หมายเหตุ: ดัชนีค้นหาอัปเดตล่าสุด {updated:%Y-%m-%d} โน้ตที่เพิ่มหลังจากนั้นไม่อยู่ในผลลัพธ์\n\n"
+
+
 def _current_vector_results(keyword: str, catalog) -> list:
     """Read current vector chunks and join them to the immutable catalog."""
     from tools.archivist.vector_generation import (
@@ -445,7 +464,7 @@ def _search_registered_v2(keyword: str) -> str:
     except Exception as exc:
         log.warning("Hybrid retrieval fallback failed for %s: %s", keyword, exc)
         ranked = filtered
-    return _format_search_results(keyword, ranked)
+    return _stale_index_notice() + _format_search_results(keyword, ranked)
 
 
 def _search_legacy_index(keyword: str) -> str:
@@ -677,6 +696,9 @@ def search_memories_with_evidence(
             retrieval_namespace=namespace,
         )
         limitations = list(contract.get("limitations") or [])
+        stale_notice = _stale_index_notice().strip()
+        if stale_notice:
+            limitations.append(stale_notice)
         if any(item.get("content_truncated") for item in evidence):
             limitations.append("One or more results are previews; page the note before making a completeness claim.")
         return json.dumps(

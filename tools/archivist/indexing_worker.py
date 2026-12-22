@@ -12,8 +12,6 @@ import hashlib
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
-from langchain_core.documents import Document
-
 from core.logger import get_logger
 from tools.archivist.catalog_adapter import SqliteNoteCatalogAdapter
 from tools.archivist.maintenance_guard import assert_write_allowed
@@ -24,6 +22,7 @@ from tools.archivist.vector_generation import (
     DEFAULT_COLLECTION_NAME,
     DEFAULT_CHUNKER_CONFIG,
     DEFAULT_CHUNKER_VERSION,
+    GENERATION_DATA_DIR,
     VectorGenerationError,
     activate_manifest,
     build_manifest,
@@ -62,7 +61,7 @@ class FakeEmbeddings:
 class IndexingWorker:
     """Synchronize the catalog into a bounded, recoverable Chroma generation."""
 
-    MAX_BATCH_BYTES = 2 * 1024 * 1024
+    READ_PAGE = 2000
 
     def __init__(
         self,
@@ -82,7 +81,6 @@ class IndexingWorker:
             else vector_runtime_path(self._vault_root)
         )
         self._runtime_root.mkdir(parents=True, exist_ok=True)
-        self._chroma_dir = self._runtime_root
         self._state_file = self._runtime_root / "vector_index_state.json"
         self._embeddings = embeddings
         self._sync_catalog = bool(sync_catalog)
@@ -191,31 +189,19 @@ class IndexingWorker:
             )
         return embeddings
 
-    def _generation_for(self, embeddings: Any, entries) -> dict[str, Any]:
+    def _generation_for(self, embeddings: Any, entries, active: Optional[dict[str, Any]]) -> dict[str, Any]:
         model = describe_embeddings(embeddings)
         chunker = describe_chunker(version=DEFAULT_CHUNKER_VERSION, config=DEFAULT_CHUNKER_CONFIG)
-        try:
-            active = load_active_manifest(self._vault_root)
-        except VectorGenerationError as exc:
-            logger.warning("Active vector generation is unavailable; preparing a replacement: %s", exc)
-            active = None
-
         # Any non-no-op build is a new immutable generation, even when the
         # model/chunker are compatible with the active one.  Reusing the active
         # manifest path would turn a failed build into a failed active pointer.
-        base_generation_id = generation_id_for(model, chunker, DEFAULT_COLLECTION_NAME)
-        if active is None:
-            generation_id = base_generation_id
-            collection_name = DEFAULT_COLLECTION_NAME
-        else:
-            nonce = hashlib.sha256(os.urandom(16)).hexdigest()[:8]
-            generation_id = f"{base_generation_id}_{nonce}"
-            collection_name = f"{DEFAULT_COLLECTION_NAME}_{nonce}"
+        nonce = hashlib.sha256(os.urandom(16)).hexdigest()[:8]
+        generation_id = f"{generation_id_for(model, chunker, DEFAULT_COLLECTION_NAME)}_{nonce}"
 
-        return build_manifest(
+        manifest = build_manifest(
             vault_root=self._vault_root,
             embeddings=embeddings,
-            collection_name=collection_name,
+            collection_name=f"{DEFAULT_COLLECTION_NAME}_{nonce}",
             chunker_version=DEFAULT_CHUNKER_VERSION,
             chunker_config=DEFAULT_CHUNKER_CONFIG,
             corpus_scope="active_searchable_notes",
@@ -225,31 +211,91 @@ class IndexingWorker:
             generation_id=generation_id,
             dimension=getattr(embeddings, "size", None),
         )
+        manifest["runtime_relative_path"] = f"{GENERATION_DATA_DIR}/{generation_id}"
+        return manifest
 
-    def _add_bounded(
-        self,
-        vectorstore: Any,
-        documents: list[Document],
-        document_ids: list[str],
-        *,
-        batch_size: int,
+    def _stored_chunks(self, active: Optional[dict[str, Any]], manifest: dict[str, Any]) -> dict[str, tuple[str, Any]]:
+        """Return the active generation's chunks as id -> (text, vector), if this build can reuse them."""
+        if active is None or any(
+            active.get(field) != manifest.get(field)
+            for field in ("model_identifier", "chunker_fingerprint")
+        ):
+            return {}
+        from tools.archivist.search import get_query_vector_runtime
+
+        import chromadb
+
+        # Chroma writes to its database even when reading, so read the query copy.
+        source = get_query_vector_runtime(self._vault_root, self._runtime_root, active)
+        stored: dict[str, tuple[str, Any]] = {}
+        try:
+            with chromadb.PersistentClient(path=str(source)) as client:
+                collection = client.get_collection(str(active["collection_name"]), embedding_function=None)
+                for offset in range(0, collection.count(), self.READ_PAGE):
+                    page = collection.get(
+                        limit=self.READ_PAGE, offset=offset, include=["documents", "embeddings"]
+                    )
+                    stored.update(zip(page["ids"], zip(page["documents"], page["embeddings"])))
+        except Exception as exc:
+            logger.warning("Active vectors cannot be reused; every note will be embedded: %s", exc)
+            return {}
+        return stored
+
+    def _add_chunks(
+        self, collection: Any, embeddings: Any, chunks: list[tuple[str, str, dict[str, Any]]], stored: dict[str, tuple[str, Any]]
     ) -> None:
-        """Add documents while respecting both chunk and UTF-8 byte limits."""
-        batch: list[Document] = []
-        batch_ids: list[str] = []
-        byte_count = 0
-        for document, document_id in zip(documents, document_ids):
-            doc_bytes = len(document.page_content.encode("utf-8"))
-            if batch and (len(batch) >= batch_size or byte_count + doc_bytes > self.MAX_BATCH_BYTES):
-                vectorstore.add_documents(batch, ids=batch_ids)
-                batch = []
-                batch_ids = []
-                byte_count = 0
-            batch.append(document)
-            batch_ids.append(document_id)
-            byte_count += doc_bytes
-        if batch:
-            vectorstore.add_documents(batch, ids=batch_ids)
+        """Add (id, text, metadata) chunks, embedding only text the active generation does not have."""
+        vectors: dict[str, Any] = {}
+        missing: list[tuple[str, str]] = []
+        for chunk_id, text, _ in chunks:
+            known = stored.get(chunk_id)
+            if known is not None and known[0] == text:
+                vectors[chunk_id] = known[1]
+            else:
+                missing.append((chunk_id, text))
+        if missing:
+            computed = embeddings.embed_documents([text for _, text in missing])
+            vectors.update((chunk_id, vector) for (chunk_id, _), vector in zip(missing, computed))
+        import numpy as np
+
+        collection.add(
+            ids=[chunk_id for chunk_id, _, _ in chunks],
+            documents=[text for _, text, _ in chunks],
+            metadatas=[metadata for _, _, metadata in chunks],
+            embeddings=np.asarray([vectors[chunk_id] for chunk_id, _, _ in chunks], dtype=np.float32),
+        )
+
+    def _note_chunks(self, entry: Any) -> list[tuple[str, str, dict[str, Any]]]:
+        rel = str(entry.relative_path).replace("\\", "/")
+        body = _strip_frontmatter((self._vault_root / rel).read_text(encoding="utf-8"))
+        try:
+            entry_metadata = json.loads(str(getattr(entry, "metadata_json", "{}") or "{}"))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            entry_metadata = {}
+        metadata = {
+            "note_id": entry.note_id,
+            "document_key": entry.document_key,
+            "relative_path": rel,
+            "content_sha256": entry.content_sha256,
+            "current_revision_id": getattr(entry, "current_revision_id", None),
+            "current_revision": getattr(entry, "current_revision", None),
+            "entity_type": entry.entity_type,
+            "title": entry.title,
+            "ticker": entry.ticker or "",
+            "search_scope": str(entry_metadata.get("search_scope") or "included"),
+            "content_status": str(entry_metadata.get("content_status") or "published"),
+            "sensitivity": str(entry_metadata.get("sensitivity") or "internal"),
+            "verification_status": entry_metadata.get("verification_status")
+            or entry_metadata.get("content_verification_status"),
+            "registry_digest": self._schema_registry.digest(),
+            "policy_digest": self._schema_registry.policy_digest(),
+        }
+        metadata = {key: value for key, value in metadata.items() if value is not None}
+        texts = self._text_splitter.split_text(body) or [entry.title]
+        return [
+            (f"{entry.note_id}:{entry.content_sha256}:{index}", text, {**metadata, "chunk_index": index})
+            for index, text in enumerate(texts)
+        ]
 
     def sync_index(
         self,
@@ -257,217 +303,82 @@ class IndexingWorker:
         progress_callback: Optional[Callable[[int, int], None]] = None,
         limit: Optional[int] = None,
     ) -> dict[str, int]:
-        """Synchronize catalog entries into a validated active generation."""
+        """Build a complete new generation from the catalog and activate it.
+
+        Each generation has its own folder and holds every eligible note, so it can be deleted
+        or rolled back to on its own. Unchanged notes reuse the active generation's vectors.
+        ``limit`` indexes only the first notes and is for benchmarks.
+        """
         assert_write_allowed(self._vault_root)
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
 
-        from langchain_chroma import Chroma
-
-        # Catalog reconciliation is worker-owned maintenance.  Published R5
-        # catalog generations are immutable; callers that already rebuilt and
-        # activated a generation pass a read-only catalog with sync_catalog=False.
+        # Published R5 catalog generations are immutable; callers that already built one pass
+        # a read-only catalog with sync_catalog=False.
         if self._sync_catalog:
             self._catalog.sync_from_vault(self._vault_root)
 
-        state_payload = self._load_state()
-        indexed_state = dict(state_payload.get("indexed_files", {}))
-        indexed_chunks: dict[str, dict[str, Any]] = {
-            str(path): value
-            for path, value in (state_payload.get("indexed_chunks", {}) or {}).items()
-            if isinstance(value, dict)
-        }
-        # First pass is metadata-only and streaming.  Keep only the indexed
-        # path keys needed to detect deletions; note rows themselves are
-        # revisited from the catalog after the no-op decision.
-        current_count = 0
-        changed_count = 0
-        present_indexed_paths: set[str] = set()
-        for entry in self._iter_catalog_entries():
-            rel = str(entry.relative_path).replace("\\", "/")
-            current_count += 1
-            if rel in indexed_state:
-                present_indexed_paths.add(rel)
-            if indexed_state.get(rel) != entry.content_sha256:
-                changed_count += 1
-        to_delete_paths = [rel for rel in indexed_state if rel not in present_indexed_paths]
-        work_limit = max(0, limit) if limit is not None else None
-        total_work = min(changed_count, work_limit) if work_limit is not None else changed_count
+        previous = self._load_indexed_hashes()
+        entries = list(self._iter_catalog_entries())
+        if limit is not None:
+            entries = entries[: max(0, limit)]
+        current = {str(entry.relative_path).replace("\\", "/"): str(entry.content_sha256) for entry in entries}
+        added = sum(rel not in previous for rel in current)
+        updated = sum(rel in previous and previous[rel] != digest for rel, digest in current.items())
+        deleted = sum(rel not in current for rel in previous)
 
-        # Nothing changed and a valid active pointer exists: this is a true
-        # no-op, so avoid loading the model or opening Chroma.
         try:
             active = load_active_manifest(self._vault_root)
-        except VectorGenerationError:
+        except VectorGenerationError as exc:
+            logger.warning("Active vector generation is unavailable; preparing a replacement: %s", exc)
             active = None
-        if total_work == 0 and not to_delete_paths and active is not None:
-            return {"added": 0, "updated": 0, "deleted": 0, "total_indexed": len(indexed_state)}
-        if current_count == 0 and not to_delete_paths:
-            return {"added": 0, "updated": 0, "deleted": 0, "total_indexed": 0}
+        if not (added or updated or deleted) and (active is not None or not entries):
+            return {"added": 0, "updated": 0, "deleted": 0, "total_indexed": len(previous)}
 
         embeddings = self._resolve_embeddings()
-        # A fresh iterator keeps generation corpus accounting streaming and
-        # avoids retaining all catalog rows while embeddings are built.
-        manifest = self._generation_for(embeddings, self._iter_catalog_entries())
+        manifest = self._generation_for(embeddings, entries, active)
+        generation_dir = self._runtime_root / str(manifest["runtime_relative_path"])
         save_manifest(self._vault_root, manifest)
-        vectorstore = Chroma(
-            collection_name=str(manifest["collection_name"]),
-            embedding_function=embeddings,
-            persist_directory=str(self._chroma_dir),
-        )
+        indexed_chunks: dict[str, dict[str, Any]] = {}
+        try:
+            import chromadb
 
-        deleted_count = 0
-        pending_deletes: list[str] = []
-        for rel_path in to_delete_paths:
-            # Defer destructive deletes until every replacement has been
-            # embedded successfully.  A failed build must leave the currently
-            # active generation/query results intact.
-            pending_deletes.append(rel_path)
-
-        added_count = 0
-        updated_count = 0
-        indexed_chunk_count = 0
-        failed_count = 0
-        failures: list[str] = []
-        pending_replacements: list[tuple[str, list[str], list[str]]] = []
-        staged_new_ids: list[str] = []
-        original_indexed_count = len(indexed_state)
-        processed_candidates = 0
-        completed_work = 0
-        for entry in self._iter_catalog_entries():
-            rel = str(entry.relative_path).replace("\\", "/")
-            if indexed_state.get(rel) == entry.content_sha256:
-                continue
-            if work_limit is not None and processed_candidates >= work_limit:
-                break
-            processed_candidates += 1
-            file_path = self._vault_root / str(entry.relative_path)
-            if not file_path.exists():
-                continue
-            try:
-                raw_text = file_path.read_text(encoding="utf-8")
-                body = _strip_frontmatter(raw_text)
-                try:
-                    entry_metadata = json.loads(str(getattr(entry, "metadata_json", "{}") or "{}"))
-                except (TypeError, ValueError, json.JSONDecodeError):
-                    entry_metadata = {}
-                chunks = self._text_splitter.split_text(body) or [entry.title]
-                documents = [
-                    Document(
-                        page_content=chunk,
-                        metadata={
-                            "note_id": entry.note_id,
-                            "document_key": entry.document_key,
-                            "relative_path": str(entry.relative_path).replace("\\", "/"),
-                            "content_sha256": entry.content_sha256,
-                            "current_revision_id": getattr(entry, "current_revision_id", None),
-                            "current_revision": getattr(entry, "current_revision", None),
-                            "entity_type": entry.entity_type,
-                            "title": entry.title,
-                            "ticker": entry.ticker or "",
-                            "search_scope": str(entry_metadata.get("search_scope") or "included"),
-                            "content_status": str(entry_metadata.get("content_status") or "published"),
-                            "sensitivity": str(entry_metadata.get("sensitivity") or "internal"),
-                            "verification_status": entry_metadata.get("verification_status")
-                            or entry_metadata.get("content_verification_status"),
-                            "registry_digest": self._schema_registry.digest(),
-                            "policy_digest": self._schema_registry.policy_digest(),
-                            "chunk_index": chunk_idx,
-                        },
-                    )
-                    for chunk_idx, chunk in enumerate(chunks)
-                ]
-                old_hash = indexed_state.get(rel)
-                old_info = indexed_chunks.get(rel) or {}
-                old_count = int(old_info.get("chunk_count", 0) or 0)
-                old_note_id = str(old_info.get("note_id") or entry.note_id)
-                old_ids = [f"{old_note_id}:{old_hash}:{n}" for n in range(old_count)] if old_hash and old_count else []
-
-                # Add with deterministic ids. This lets a replacement be
-                # published before deleting the old ids; an embedding failure
-                # therefore leaves the previous indexed content available.
-                new_ids = [f"{entry.note_id}:{entry.content_sha256}:{n}" for n in range(len(documents))]
-                # Register the complete intended set before the first Chroma
-                # call so a provider that fails after a partial insert can be
-                # cleaned up on the failure path as well.
-                staged_new_ids.extend(new_ids)
-                self._add_bounded(vectorstore, documents, new_ids, batch_size=batch_size)
-                if rel in indexed_state:
-                    pending_replacements.append((rel, old_ids, new_ids))
-                    updated_count += 1
-                else:
-                    added_count += 1
-                indexed_state[rel] = entry.content_sha256
-                indexed_chunks[rel] = {
-                    "note_id": entry.note_id,
-                    "content_sha256": entry.content_sha256,
-                    "chunk_count": len(documents),
-                }
-                indexed_chunk_count += len(documents)
-                completed_work += 1
-                if progress_callback:
-                    progress_callback(completed_work, total_work)
-            except Exception as exc:
-                failed_count += 1
-                failures.append(f"{entry.relative_path}: {exc}")
-                logger.warning("Failed indexing note %s: %s", entry.relative_path, exc)
-
-        if failed_count:
-            # Remove successfully staged replacement IDs where possible and do
-            # not publish or persist the partial state.  The prior active
-            # pointer and its indexed state remain the source of truth.
-            # Remove every ID staged by this build, including brand-new notes
-            # that have no predecessor tuple.  The previous active generation
-            # remains the only readable source of truth after a failed build.
-            for new_id in staged_new_ids:
-                try:
-                    vectorstore.delete(ids=[new_id])
-                except Exception as exc:
-                    logger.warning("Could not clean failed staged id %s: %s", new_id, exc)
-            manifest["build_status"] = "failed"
-            manifest["validated_at"] = None
-            manifest["error"] = "; ".join(failures[:8])
+            stored = self._stored_chunks(active, manifest)
+            generation_dir.mkdir(parents=True)
+            with chromadb.PersistentClient(path=str(generation_dir)) as client:
+                collection = client.create_collection(str(manifest["collection_name"]), embedding_function=None)
+                batch: list[tuple[str, str, dict[str, Any]]] = []
+                for done, entry in enumerate(entries, 1):
+                    chunks = self._note_chunks(entry)
+                    indexed_chunks[str(entry.relative_path).replace("\\", "/")] = {
+                        "note_id": entry.note_id,
+                        "content_sha256": entry.content_sha256,
+                        "chunk_count": len(chunks),
+                    }
+                    batch.extend(chunks)
+                    while len(batch) >= batch_size:
+                        self._add_chunks(collection, embeddings, batch[:batch_size], stored)
+                        batch = batch[batch_size:]
+                    if progress_callback:
+                        progress_callback(done, len(entries))
+                if batch:
+                    self._add_chunks(collection, embeddings, batch, stored)
+                chunk_count = sum(item["chunk_count"] for item in indexed_chunks.values())
+                if collection.count() != chunk_count:
+                    raise VectorGenerationError(f"stored {collection.count()} of {chunk_count} chunks")
+        except Exception as exc:
+            # Nothing was published: the active generation keeps serving searches.
+            logger.exception("Vector generation %s failed", manifest["generation_id"])
+            manifest.update(build_status="failed", validated_at=None, error=str(exc))
             save_manifest(self._vault_root, manifest)
-            return {
-                "added": 0,
-                "updated": 0,
-                "deleted": 0,
-                "failed": failed_count,
-                "total_indexed": original_indexed_count,
-            }
+            return {"added": 0, "updated": 0, "deleted": 0, "failed": 1, "total_indexed": len(previous)}
 
-        # Commit deferred destructive operations only after all additions have
-        # succeeded, keeping one complete set visible to the active reader.
-        for rel, old_ids, _new_ids in pending_replacements:
-            try:
-                if old_ids:
-                    vectorstore.delete(ids=old_ids)
-                else:
-                    vectorstore.delete(where={"relative_path": rel})
-            except Exception as exc:
-                logger.warning("Could not remove superseded chunks for %s: %s", rel, exc)
-        for rel_path in pending_deletes:
-            try:
-                vectorstore.delete(where={"relative_path": rel_path})
-                indexed_state.pop(rel_path, None)
-                indexed_chunks.pop(rel_path, None)
-                deleted_count += 1
-            except Exception as exc:
-                logger.warning("Error deleting %s from Chroma: %s", rel_path, exc)
-
-        manifest["eligible_chunk_count"] = sum(
-            int(value.get("chunk_count", 0) or 0) for value in indexed_chunks.values()
+        manifest.update(
+            eligible_chunk_count=chunk_count,
+            build_status="validated",
+            validated_at=manifest.get("built_at"),
+            error=None,
         )
-        manifest["build_status"] = "validated"
-        manifest["validated_at"] = manifest.get("built_at")
-        manifest["error"] = None
-        save_manifest(self._vault_root, manifest)
         activate_manifest(self._vault_root, manifest)
-        self._save_index_state(indexed_state, indexed_chunks=indexed_chunks, generation=manifest)
-
-        return {
-            "added": added_count,
-            "updated": updated_count,
-            "deleted": deleted_count,
-            "total_indexed": len(indexed_state),
-        }
+        self._save_index_state(current, indexed_chunks=indexed_chunks, generation=manifest)
+        return {"added": added, "updated": updated, "deleted": deleted, "total_indexed": len(current)}
