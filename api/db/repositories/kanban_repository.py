@@ -13,6 +13,15 @@ def list_kanban_cards(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return cur.fetchall()
 
 
+def list_kanban_card_versions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """ทุกคอลัมน์ที่ส่งออก API ยกเว้น prompt (ก้อนใหญ่) — ทุกจุดที่แก้ prompt ต้องอัปเดต updated_at ด้วย"""
+    cur = conn.execute(
+        "SELECT card_id, title, column_name, job_id, flow, scope, display_seq, discord_notify,"
+        " is_verified, created_at, updated_at FROM kanban_cards ORDER BY created_at ASC"
+    )
+    return cur.fetchall()
+
+
 def create_kanban_card(
     conn: sqlite3.Connection,
     card_id: str,

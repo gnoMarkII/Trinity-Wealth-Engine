@@ -1,7 +1,9 @@
 """GET/POST /api/kanban/cards, PUT /api/kanban/move — state เก็บใน SQLite ของ Web UI เอง
 ไม่สร้างไฟล์ลง Obsidian Vault (ดู Rev.2 1.1 — Vault ต้องคงความสะอาดเป็น institutional archive)
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+import hashlib
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from api.auth import require_session
 from api.dependencies import get_kanban_service
@@ -19,6 +21,9 @@ router = APIRouter(dependencies=[Depends(require_session)])
 
 _VALID_COLUMNS = {"backlog", "approval", "executing", "done"}
 
+# A changed response shape must also invalidate copies cached by browsers.
+_CARD_SHAPE = hashlib.sha256(",".join(KanbanCardDTO.model_fields).encode("utf-8")).hexdigest()[:8]
+
 
 def _to_api_card(card) -> KanbanCardDTO:
     """Map application DTO to the transport DTO (separate bounded contexts)."""
@@ -27,8 +32,17 @@ def _to_api_card(card) -> KanbanCardDTO:
 
 @router.get("/api/kanban/cards", response_model=list[KanbanCardDTO])
 def list_cards(
+    request: Request,
+    response: Response,
     service: KanbanApplicationService = Depends(get_kanban_service),
-) -> list[KanbanCardDTO]:
+) -> list[KanbanCardDTO] | Response:
+    # Read the version first: a write in between only makes the next poll refetch.
+    etag = f'"{_CARD_SHAPE}-{service.cards_version()}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    known = {tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")}
+    if etag in known:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    response.headers.update(headers)
     return [_to_api_card(card) for card in service.list_cards()]
 
 

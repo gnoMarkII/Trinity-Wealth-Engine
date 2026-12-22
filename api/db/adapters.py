@@ -232,6 +232,10 @@ class SqliteKanbanRepositoryAdapter(_SqliteAdapterBase, KanbanRepositoryPort):
             rows = kanban_repo_dao.list_kanban_cards(conn)
             return [dict(r) for r in rows]
 
+    def list_kanban_card_versions(self) -> List[Dict[str, Any]]:
+        with self._connection() as conn:
+            return [dict(row) for row in kanban_repo_dao.list_kanban_card_versions(conn)]
+
     def get_kanban_card(self, card_id: str) -> Optional[Dict[str, Any]]:
         with self._connection() as conn:
             row = kanban_repo_dao.get_kanban_card(conn, card_id)

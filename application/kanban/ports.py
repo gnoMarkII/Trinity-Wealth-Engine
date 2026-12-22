@@ -8,6 +8,10 @@ class KanbanRepositoryPort(Protocol):
     def list_kanban_cards(self) -> List[Dict[str, Any]]:
         ...
 
+    def list_kanban_card_versions(self) -> List[Dict[str, Any]]:
+        """Return every exported field except the large prompt body."""
+        ...
+
     def get_kanban_card(self, card_id: str) -> Optional[Dict[str, Any]]:
         ...
 

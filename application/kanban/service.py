@@ -1,4 +1,6 @@
 """Application Layer Service for Kanban Cards Lifecycle."""
+import hashlib
+import json
 import uuid
 from typing import Optional, List, Tuple, Dict, Any
 
@@ -33,6 +35,11 @@ class KanbanApplicationService:
     def list_cards(self) -> List[KanbanCardDTO]:
         rows = self._repo.list_kanban_cards()
         return [_dict_to_dto(r) for r in rows]
+
+    def cards_version(self) -> str:
+        """Hash that changes whenever ``list_cards`` would return different data."""
+        rows = self._repo.list_kanban_card_versions()
+        return hashlib.sha256(json.dumps(rows, sort_keys=True).encode("utf-8")).hexdigest()
 
     def get_card(self, card_id: str) -> Optional[KanbanCardDTO]:
         row = self._repo.get_kanban_card(card_id)
