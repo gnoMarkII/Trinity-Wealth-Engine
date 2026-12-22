@@ -9,6 +9,7 @@ import requests
 import yfinance as yf
 from pydantic import BaseModel
 from core.logger import get_logger
+from tools.market.yahoo_session import get_yahoo_session
 
 log = get_logger(__name__)
 
@@ -108,18 +109,8 @@ _VERIFY_FAILED_CACHE: Dict[str, float] = {}
 _FAILED_CACHE_TTL_SECONDS = 60.0
 
 
-def _fetch_yf_info_blocking(symbol: str, timeout: float = 3.0) -> dict:
-    session = None
-    try:
-        from curl_cffi import requests as c_requests
-        # impersonate="chrome" จำเป็น — Session เปล่าไม่มี browser TLS fingerprint ทำให้ Yahoo
-        # ตรวจจับเป็น bot และคืน YFRateLimitError ทันทีตั้งแต่ request แรก (ไม่เกี่ยวกับจำนวนครั้งที่ยิงจริง)
-        session = c_requests.Session(timeout=timeout, impersonate="chrome")
-    except Exception:
-        pass
-    if session is not None:
-        return yf.Ticker(symbol, session=session).info
-    return yf.Ticker(symbol).info
+def _fetch_yf_info_blocking(symbol: str) -> dict:
+    return yf.Ticker(symbol, session=get_yahoo_session()).info
 
 
 def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
@@ -144,7 +135,7 @@ def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
             del _VERIFY_FAILED_CACHE[clean_sym]
 
     try:
-        info = _run_with_deadline(_fetch_yf_info_blocking, (clean_sym, 3.0), timeout_sec=3.0, admission_timeout=0.2)
+        info = _run_with_deadline(_fetch_yf_info_blocking, (clean_sym,), timeout_sec=3.0, admission_timeout=0.2)
     except ProviderBusyError as e:
         log.debug("verify_asset_metadata busy for %s: %s", clean_sym, e)
         return None

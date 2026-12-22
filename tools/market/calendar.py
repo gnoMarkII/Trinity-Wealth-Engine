@@ -8,6 +8,7 @@ import time
 from typing import Dict, Tuple
 import yfinance as yf
 from core.retry import with_retry as _with_retry
+from tools.market.yahoo_session import get_yahoo_session
 
 # yfinance ใช้ crumb/session แบบ global ต่อ process ที่ไม่ thread-safe — ยิง .calendar
 # พร้อมกันมากกว่า 1 ตัว (แม้ ticker จะถูกต้องทั้งคู่) มีโอกาส race กันจน Yahoo ตอบ
@@ -31,17 +32,10 @@ def _is_empty_calendar(cal: dict) -> bool:
     return not cal.get("Earnings Date") and not cal.get("Ex-Dividend Date")
 
 
-def _fetch_yf_calendar_blocking(provider_symbol: str, timeout: float = 5.0) -> dict:
+def _fetch_yf_calendar_blocking(provider_symbol: str) -> dict:
     """Fetch calendar dict with curl_cffi to bypass YFRateLimitError"""
-    session = None
-    try:
-        from curl_cffi import requests as c_requests
-        session = c_requests.Session(timeout=timeout, impersonate="chrome")
-    except Exception:
-        pass
-
     def _call():
-        t = yf.Ticker(provider_symbol, session=session)
+        t = yf.Ticker(provider_symbol, session=get_yahoo_session())
         cal = t.calendar
         return cal if isinstance(cal, dict) else {}
 

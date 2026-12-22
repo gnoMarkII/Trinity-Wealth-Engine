@@ -174,3 +174,38 @@ def test_get_portfolio_calendar_empty_state(authed_client, empty_calendar_portfo
     assert data["events"] == []
     assert data["tickers_fetched"] == 0
     assert data["tickers_failed"] == []
+
+
+def test_calendar_resolves_symbols_at_the_same_time():
+    """A slow symbol lookup must not hold up the others (first load took 9 s one by one)."""
+    from threading import Barrier
+    from types import SimpleNamespace as NS
+
+    from application.macro.service import PortfolioCalendarApplicationService
+
+    together = Barrier(3, timeout=5)
+
+    class Resolver:
+        def resolve(self, symbol):
+            together.wait()
+            return NS(confidence="low" if symbol == "FUND" else "high", provider_symbol=f"{symbol}.BK")
+
+    class Portfolio:
+        def get_state(self, portfolio_id):
+            return NS(holdings=[NS(symbol=s, company_name=s, asset_type="Stock") for s in ("AAA", "BBB", "FUND")])
+
+        def get_watchlist(self, portfolio_id):
+            return NS(items=[])
+
+    fetched = []
+
+    class Calendar:
+        def fetch(self, provider_symbol):
+            fetched.append(provider_symbol)
+            return {"Ex-Dividend Date": "2026-09-01"}
+
+    result = PortfolioCalendarApplicationService(Portfolio(), Resolver(), Calendar()).get_calendar()
+
+    assert sorted(fetched) == ["AAA.BK", "BBB.BK"]
+    assert result["tickers_fetched"] == 2
+    assert result["tickers_failed"] == []

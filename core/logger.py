@@ -85,8 +85,8 @@ def setup_logging(level: str | None = None) -> None:
             existing_handler.addFilter(redaction_filter)
 
         # เพิ่ม file handler — capture WARNING+ ลง system.log
-        log_dir = Path(__file__).resolve().parents[1] / "logs"
-        log_dir.mkdir(exist_ok=True)
+        log_dir = Path(os.getenv("SYSTEM_LOG_DIR") or Path(__file__).resolve().parents[1] / "logs")
+        log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / "system.log"
 
         file_handler = WindowsSafeTimedRotatingFileHandler(

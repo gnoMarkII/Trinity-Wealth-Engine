@@ -75,7 +75,7 @@ def test_live_provider_dividend_and_split_adjustment_semantics():
     
     1. Dividend event: SPY on 2026-09-18 ($1.889 dividend).
        - auto_adjust=True Close matches auto_adjust=False Adj Close within 1e-4.
-       - auto_adjust=False Close pre-dividend is higher by dividend amount.
+       - The adjustment factor steps by 1 - dividend / prior close on the ex-date.
     2. Split event: XLK on 2025-12-05 (2:1 split).
        - auto_adjust=True Close matches auto_adjust=False Adj Close within 1e-4.
        - No double adjustment or 50% cliff jump exists across the event boundary.
@@ -96,12 +96,13 @@ def test_live_provider_dividend_and_split_adjustment_semantics():
         adj_close_raw = float(df_spy_raw.loc[dt, "Adj Close"])
         assert abs(close_adj - adj_close_raw) < 1e-4, f"Mismatch at {dt}: {close_adj} vs {adj_close_raw}"
 
-    # Pre-dividend (2026-09-17) raw Close reflects unadjusted settlement, differing by ~1.889
-    dt_pre = [d for d in df_spy_adj.index if "2026-09-17" in str(d)][0]
+    # Later dividends scale both days alike, so only the step across the ex-date is stable.
+    dt_pre = [d for d in df_spy_raw.index if "2026-09-17" in str(d)][0]
+    dt_ex = [d for d in df_spy_raw.index if "2026-09-18" in str(d)][0]
+    factor = df_spy_raw["Adj Close"] / df_spy_raw["Close"]
     raw_close_pre = float(df_spy_raw.loc[dt_pre, "Close"])
-    adj_close_pre = float(df_spy_raw.loc[dt_pre, "Adj Close"])
-    diff_pre = raw_close_pre - adj_close_pre
-    assert 1.80 < diff_pre < 1.95, f"Expected ~1.889 dividend adjustment diff, got {diff_pre}"
+    dividend = raw_close_pre * (1 - float(factor.loc[dt_pre]) / float(factor.loc[dt_ex]))
+    assert 1.88 < dividend < 1.90, f"Expected the $1.889 dividend, got {dividend}"
 
     # 2. XLK Split Check
     xlk = yf.Ticker("XLK")

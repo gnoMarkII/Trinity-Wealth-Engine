@@ -23,6 +23,8 @@ os.environ["NEWS_FUNNEL_STORE_PATH"] = str(_GLOBAL_TEST_TEMP / "news_funnel_stat
 os.environ["FINNOMENA_CACHE_DIR"] = str(_GLOBAL_TEST_TEMP / "finnomena_cache")
 os.environ["TELEMETRY_EVENTS_PATH"] = str(_GLOBAL_TEST_TEMP / "probe_events.jsonl")
 os.environ["AUDIT_STATE_DIR"] = str(_GLOBAL_TEST_TEMP / "audit_state")
+# Errors that tests provoke must not look like real failures in logs/system.log.
+os.environ["SYSTEM_LOG_DIR"] = str(_GLOBAL_TEST_TEMP / "logs")
 # Never start production background workers/schedulers during tests.  The
 # application lifespan still constructs queue objects for dependency shape
 # compatibility, but no task is started and no durable work is re-enqueued.

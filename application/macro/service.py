@@ -111,12 +111,8 @@ class PortfolioCalendarApplicationService:
             if not clean or clean in seen or clean in self._CASH_SYMBOLS:
                 return
             seen.add(clean)
-            resolved = self._resolver.resolve(clean)
-            if resolved is not None and getattr(resolved, "confidence", None) == "low":
-                return
             tracked.append({
                 "symbol": clean,
-                "provider_symbol": getattr(resolved, "provider_symbol", None) or clean,
                 "company_name": company_name,
                 "bucket": bucket,
             })
@@ -135,22 +131,34 @@ class PortfolioCalendarApplicationService:
 
         events: list[dict[str, Any]] = []
         failed: list[str] = []
+        fetched = 0
         today = date.today()
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-            futures = {executor.submit(self._calendar.fetch, item["provider_symbol"]): item for item in tracked}
+            futures = {executor.submit(self._load, item["symbol"]): item for item in tracked}
             for future in concurrent.futures.as_completed(futures):
                 item = futures[future]
                 try:
-                    self._append_events(events, item, future.result(), today)
+                    calendar = future.result()
+                    if calendar is None:
+                        continue
+                    self._append_events(events, item, calendar, today)
+                    fetched += 1
                 except Exception:
                     failed.append(item["symbol"])
         events.sort(key=lambda value: value["event_date"])
         return {
             "generated_at": now,
             "events": events,
-            "tickers_fetched": len(tracked) - len(failed),
+            "tickers_fetched": fetched,
             "tickers_failed": failed,
         }
+
+    def _load(self, symbol: str) -> Optional[Dict[str, Any]]:
+        """Return the symbol's calendar, or None when it is not a listed asset."""
+        resolved = self._resolver.resolve(symbol)
+        if resolved is not None and getattr(resolved, "confidence", None) == "low":
+            return None
+        return self._calendar.fetch(getattr(resolved, "provider_symbol", None) or symbol)
 
     @staticmethod
     def _coerce_date(value: Any) -> Optional[date]:
