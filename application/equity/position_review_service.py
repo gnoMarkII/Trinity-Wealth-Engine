@@ -6,10 +6,10 @@ and core analytics engines (Price Move Decomposition, Then vs Now, and Portfolio
 Architecture Rule (Layer 2 - Application):
 Depends only on Ports and Domain. Never imports infrastructure (yfinance, sqlite, etc.).
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
-from typing import Any, Dict, List, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol, Tuple
 from zoneinfo import ZoneInfo
 
 from core.equity_analytics.decomposition_engine import PriceMoveDecompositionEngine
@@ -21,6 +21,7 @@ from core.equity_analytics.models import (
 )
 from core.equity_analytics.portfolio_triggers import PortfolioTriggerResolver
 from core.equity_analytics.thesis_reconstruction import ThenVsNowReconstructionEngine
+from core.equity_analytics.trailing_pe import ReportedEpsHistory
 from core.portfolio.security_identity import resolve_market, same_security, with_thai_suffix
 
 log = logging.getLogger(__name__)
@@ -101,24 +102,26 @@ class PositionReviewApplicationService:
             current_price_d = _parse_dec(latest.close)
             local_tz = ZoneInfo("Asia/Bangkok") if resolve_market(clean_ticker, market) == "TH" else timezone.utc
             dt_latest = datetime.fromtimestamp(latest.timestamp / 1000.0, tz=local_tz)
-            date_today = dt_latest.strftime("%Y-%m-%d")
+            day_today = dt_latest.date()
+            date_today = day_today.isoformat()
 
             # Approx 252 trading days for 1Y
             idx_1y = max(0, len(candles) - 253)
             bar_1y = candles[idx_1y]
             p_1y_d = _parse_dec(bar_1y.close)
             dt_1y = datetime.fromtimestamp(bar_1y.timestamp / 1000.0, tz=local_tz)
-            date_1y = dt_1y.strftime("%Y-%m-%d")
+            day_1y = dt_1y.date()
+            date_1y = day_1y.isoformat()
 
             # Approx 756 trading days for 3Y
             idx_3y = max(0, len(candles) - 757)
             bar_3y = candles[idx_3y]
             p_3y_d = _parse_dec(bar_3y.close)
             dt_3y = datetime.fromtimestamp(bar_3y.timestamp / 1000.0, tz=local_tz)
-            date_3y = dt_3y.strftime("%Y-%m-%d")
+            day_3y = dt_3y.date()
+            date_3y = day_3y.isoformat()
 
         # 2. Query fundamentals via Port (Strictly zero yfinance in application layer)
-        curr_eps_d: Optional[Decimal] = None
         curr_pe_d: Optional[Decimal] = None
         pe_5y_high_d: Optional[Decimal] = None
         uses_forward_pe = False
@@ -126,15 +129,14 @@ class PositionReviewApplicationService:
         then_growth_d: Optional[Decimal] = None
         upcoming_earnings = None
         company_name = clean_ticker
-        eps_1y_d: Optional[Decimal] = None
-        eps_3y_d: Optional[Decimal] = None
+        eps_history = ReportedEpsHistory([])
+        closes: List[Tuple[date, Decimal]] = []
 
         if self._fundamentals_provider:
             is_thai = resolve_market(clean_ticker, market) == "TH"
             provider_symbol = with_thai_suffix(clean_ticker) if is_thai else clean_ticker
             try:
                 prof = self._fundamentals_provider.get_stock_profile(provider_symbol) or {}
-                curr_eps_d = _parse_dec(prof.get("trailing_eps"))
                 curr_pe_d = _parse_dec(prof.get("trailing_pe"))
                 if not curr_pe_d:
                     curr_pe_d = _parse_dec(prof.get("forward_pe"))
@@ -142,12 +144,27 @@ class PositionReviewApplicationService:
                 rev_growth_d = _parse_dec(prof.get("revenue_growth_pct"))
                 then_growth_d = _parse_dec(prof.get("then_growth_pct"))
                 upcoming_earnings = prof.get("upcoming_earnings_date")
-                pe_5y_high_d = _parse_dec(prof.get("pe_5y_high"))
                 company_name = prof.get("company_name") or company_name
-                eps_1y_d = _parse_dec(prof.get("eps_1y"))
-                eps_3y_d = _parse_dec(prof.get("eps_3y"))
+                eps_history = ReportedEpsHistory(
+                    [(day, _parse_dec(eps)) for day, eps in prof.get("reported_eps") or []]
+                )
+                closes = [(day, Decimal(str(close))) for day, close in prof.get("unadjusted_closes") or []]
             except Exception as e:
                 log.warning("Fundamentals provider failed for %s: %s", clean_ticker, e)
+
+        # Past and present ratios must share one EPS basis: reported EPS for both, or no comparison.
+        eps_now_d = eps_1y_d = eps_3y_d = then_pe_d = None
+        if current_price_d is not None:
+            eps_now_d = eps_history.trailing_eps(day_today)
+            eps_1y_d = eps_history.trailing_eps(day_1y)
+            eps_3y_d = eps_history.trailing_eps(day_3y)
+        if eps_now_d is not None:
+            pe_5y_high_d = eps_history.five_year_pe_high(closes)
+            curr_pe_d = eps_history.trailing_pe(day_today, current_price_d)
+            uses_forward_pe = False
+            close_1y_d = next((close for day, close in reversed(closes) if day <= day_1y), None)
+            if close_1y_d is not None:
+                then_pe_d = eps_history.trailing_pe(day_1y, close_1y_d)
 
         honest_gaps = [
             "Historical 3Y exact quarterly backlog is inferred from annual filings.",
@@ -161,7 +178,11 @@ class PositionReviewApplicationService:
             )
 
         if curr_pe_d is None:
-            honest_gaps.append("Current P/E is unavailable from fundamentals provider.")
+            honest_gaps.append(
+                "Current P/E is not meaningful because trailing reported EPS is zero or negative."
+                if eps_now_d is not None
+                else "Current P/E is unavailable from fundamentals provider."
+            )
         elif uses_forward_pe:
             honest_gaps.append("Trailing P/E is unavailable; the current P/E shown is a forward estimate.")
         if rev_growth_d is None:
@@ -169,22 +190,20 @@ class PositionReviewApplicationService:
         if pe_5y_high_d is None:
             honest_gaps.append("Historical 5-year P/E high is unavailable; the valuation ceiling check is omitted.")
 
-        # Estimate historical EPS based on typical trajectory only when current trailing EPS is known
-        if curr_eps_d is None:
+        if eps_now_d is None:
             honest_gaps.append(
-                "Trailing EPS data is unavailable from fundamentals provider; EPS vs. multiple decomposition is omitted."
+                "Reported EPS for the last four quarters is unavailable; EPS vs. multiple decomposition is omitted."
             )
         else:
-            if eps_1y_d is None:
-                eps_1y_d = (curr_eps_d * Decimal("0.90")).quantize(_Q2, rounding=ROUND_HALF_UP)
-                honest_gaps.append(
-                    "Historical 1Y EPS is estimated due to unavailability of historical point-in-time filing data."
-                )
-            if eps_3y_d is None:
-                eps_3y_d = (curr_eps_d * Decimal("0.75")).quantize(_Q2, rounding=ROUND_HALF_UP)
-                honest_gaps.append(
-                    "Historical 3Y EPS is estimated due to unavailability of historical point-in-time filing data."
-                )
+            honest_gaps.append(
+                "EPS and P/E use company-reported EPS, which can exclude one-off items and differ from GAAP figures."
+            )
+            honest_gaps.append(
+                "Price returns include reinvested dividends, so the multiple change includes the dividend contribution."
+            )
+            for label, eps in (("1Y", eps_1y_d), ("3Y", eps_3y_d)):
+                if eps is None:
+                    honest_gaps.append(f"Reported EPS {label} ago is unavailable; the {label} decomposition is omitted.")
 
         # 3. Load portfolio holding context
         holding_summary = {
@@ -242,8 +261,7 @@ class PositionReviewApplicationService:
 
         # 4. Price Move Decompositions (1Y and 3Y) — omitted if real price or EPS is unavailable
         decompositions: List[PriceMoveDecomposition] = []
-        decomp_1y: Optional[PriceMoveDecomposition] = None
-        if current_price_d is not None and curr_eps_d is not None:
+        if current_price_d is not None and eps_now_d is not None:
             if p_1y_d is not None and eps_1y_d is not None:
                 decomp_1y = PriceMoveDecompositionEngine.evaluate(
                     horizon_label="1Y",
@@ -252,7 +270,7 @@ class PositionReviewApplicationService:
                     start_price=p_1y_d,
                     end_price=current_price_d,
                     start_eps=eps_1y_d,
-                    end_eps=curr_eps_d,
+                    end_eps=eps_now_d,
                 )
                 decompositions.append(decomp_1y)
             if p_3y_d is not None and eps_3y_d is not None:
@@ -263,7 +281,7 @@ class PositionReviewApplicationService:
                     start_price=p_3y_d,
                     end_price=current_price_d,
                     start_eps=eps_3y_d,
-                    end_eps=curr_eps_d,
+                    end_eps=eps_now_d,
                 )
                 decompositions.append(decomp_3y)
 
@@ -274,15 +292,12 @@ class PositionReviewApplicationService:
 
         then_now_snap: Optional[ThenVsNowSnapshot] = None
         if current_price_d is not None and (entry_price is not None or p_1y_d is not None):
-            then_pe_est: Optional[float] = None
-            if p_1y_d is not None and eps_1y_d is not None and eps_1y_d > _ZERO:
-                then_pe_est = float((p_1y_d / eps_1y_d).quantize(_Q1, rounding=ROUND_HALF_UP))
             then_now_snap = ThenVsNowReconstructionEngine.evaluate(
                 is_held=is_held,
                 entry_date=entry_date if is_held else None,
                 entry_price=entry_price if is_held else (float(p_1y_d) if p_1y_d is not None else None),
                 current_price=float(current_price_d),
-                then_pe=then_pe_est,
+                then_pe=float(then_pe_d.quantize(_Q1, rounding=ROUND_HALF_UP)) if then_pe_d is not None else None,
                 now_pe=float(curr_pe_d.quantize(_Q1, rounding=ROUND_HALF_UP)) if curr_pe_d is not None else None,
                 then_growth_pct=float(then_growth_d.quantize(_Q1, rounding=ROUND_HALF_UP)) if then_growth_d is not None else None,
                 now_growth_pct=float(rev_growth_d.quantize(_Q1, rounding=ROUND_HALF_UP)) if rev_growth_d is not None else None,
@@ -330,7 +345,7 @@ class PositionReviewApplicationService:
         triggers = PortfolioTriggerResolver.resolve_triggers(
             falsifiers=resolved_falsifiers,
             holding_context=holding_summary,
-            technical_stage=(2 if decomp_1y.total_return_pct >= 0 else 4) if decomp_1y is not None else None,
+            technical_stage=(2 if current_price_d >= p_1y_d else 4) if current_price_d is not None and p_1y_d is not None else None,
             upcoming_earnings_date=upcoming_earnings,
             current_pe=float(curr_pe_d) if curr_pe_d is not None else None,
             pe_5y_high=float(pe_5y_high_d) if pe_5y_high_d is not None else None,

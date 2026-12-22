@@ -97,6 +97,13 @@ describe('PositionReviewCard', () => {
     expect(screen.getByText('7.85%')).toBeInTheDocument()
     expect(screen.getByText('หากวันนี้ไม่มีหุ้น NVDA คุณจะยังซื้อที่ราคานี้หรือไม่?')).toBeInTheDocument()
     expect(screen.getByText('Margin Compression Alert')).toBeInTheDocument()
+    expect(screen.queryByTestId('position-review-gaps')).not.toBeInTheDocument()
+  })
+
+  it('lists data gaps when the review reports any', () => {
+    const gap = 'Revenue growth is unavailable from fundamentals provider.'
+    render(<PositionReviewCard ticker="NVDA" initialData={{ ...mockReviewHeld, honest_gaps: [gap] }} />)
+    expect(screen.getByTestId('position-review-gaps')).toHaveTextContent(gap)
   })
 
   it('renders watchlist simulation banner when stock is not held in portfolio', () => {

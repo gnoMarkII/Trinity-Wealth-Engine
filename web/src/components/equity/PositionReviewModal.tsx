@@ -4,6 +4,7 @@ import type { PositionReviewResponseDTO } from '../../api/types'
 import { BulbIcon, CloseIcon } from '../ui/AppIcons'
 import { InPlaceDialog } from '../ui/Modal'
 import PriceReturnDecompositionBar from './PriceReturnDecompositionBar'
+import { PositionReviewGaps } from './PositionReviewGaps'
 
 interface PositionReviewModalProps {
   isOpen: boolean
@@ -208,6 +209,8 @@ export function PositionReviewModal({ isOpen, onClose, ticker, market = 'US', po
                   <p className="text-xs text-slate-500">ไม่มี Decision Triggers ที่ตั้งไว้</p>
                 )}
               </div>
+
+              <PositionReviewGaps gaps={data.honest_gaps} />
             </>
           )}
         </div>

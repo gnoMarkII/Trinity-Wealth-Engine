@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { PositionReviewResponseDTO } from '../../api/types'
 import { PriceReturnDecompositionBar } from './PriceReturnDecompositionBar'
+import { PositionReviewGaps } from './PositionReviewGaps'
 import { ContextTooltip } from './explainer'
 import StructuredThesisCard from './StructuredThesisCard'
 
@@ -350,6 +351,8 @@ export const PositionReviewCard: React.FC<PositionReviewCardProps> = ({
           </div>
         </div>
       )}
+
+      <PositionReviewGaps gaps={data.honest_gaps} />
     </section>
   )
 }

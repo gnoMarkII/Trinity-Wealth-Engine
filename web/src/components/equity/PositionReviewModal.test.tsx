@@ -138,6 +138,9 @@ describe('PositionReviewModal', () => {
     expect(screen.getByText('3. Portfolio-Aware Decision Triggers (Worth Watching)')).toBeInTheDocument()
     expect(screen.getByText('Gross Margin Compression below 70%')).toBeInTheDocument()
     expect(screen.getByText('Bull Case Dented')).toBeInTheDocument()
+
+    // Verify data gaps are disclosed
+    expect(screen.getByText(/Trailing 12-Month EPS rather than forward/)).toBeInTheDocument()
   })
 
   it('triggers onClose when close button is clicked', async () => {

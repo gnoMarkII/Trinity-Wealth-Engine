@@ -4,11 +4,32 @@ Architecture Layer: tools/market/adapters/ (Layer 3 - Outbound Adapters)
 Converts external yfinance API data into a clean dictionary conforming to application port.
 """
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 import pandas as pd
 import yfinance as yf
 
+from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
+
 log = logging.getLogger(__name__)
+
+_HISTORY_TTL_SECONDS = 6 * 3600.0
+_EARNINGS_ROWS = 28  # five years plus the four quarters before them, with room for scheduled dates
+_history_cache = ThreadSafeTTLCache(default_ttl_seconds=_HISTORY_TTL_SECONDS, max_entries=200)
+
+
+def _load_history(ticker: str) -> Dict[str, Any]:
+    """Quarterly reported EPS by announcement date, and five years of closes not adjusted for dividends."""
+    tk = yf.Ticker(ticker)
+    earnings = tk.get_earnings_dates(limit=_EARNINGS_ROWS)
+    prices = tk.history(period="5y", auto_adjust=False)
+    if earnings is None or earnings.empty or prices.empty:
+        raise ValueError(f"No earnings or price history for {ticker}")
+    return {
+        "reported_eps": [
+            (stamp.date(), None if pd.isna(eps) else float(eps)) for stamp, eps in earnings["Reported EPS"].items()
+        ],
+        "unadjusted_closes": [(stamp.date(), float(close)) for stamp, close in prices["Close"].dropna().items()],
+    }
 
 
 class YFinancePositionReviewAdapter:
@@ -22,12 +43,13 @@ class YFinancePositionReviewAdapter:
         clean_ticker = ticker.strip().upper()
         result: Dict[str, Any] = {
             "company_name": clean_ticker,
-            "trailing_eps": None,
             "forward_eps": None,
             "trailing_pe": None,
             "forward_pe": None,
             "revenue_growth_pct": None,
             "upcoming_earnings_date": None,
+            "reported_eps": None,
+            "unadjusted_closes": None,
         }
 
         try:
@@ -35,10 +57,6 @@ class YFinancePositionReviewAdapter:
             info = tk.info or {}
             result["company_name"] = info.get("shortName") or info.get("longName") or clean_ticker
             
-            t_eps = info.get("trailingEps")
-            if t_eps is not None:
-                result["trailing_eps"] = float(t_eps)
-                
             f_eps = info.get("forwardEps")
             if f_eps is not None:
                 result["forward_eps"] = float(f_eps)
@@ -75,27 +93,13 @@ class YFinancePositionReviewAdapter:
                         if future_dates:
                             result["upcoming_earnings_date"] = min(future_dates)
 
-            # Try to fetch historical EPS (1Y and 3Y ago) from income_stmt
-            try:
-                inc = getattr(tk, "income_stmt", None)
-                if inc is not None and not (hasattr(inc, "empty") and inc.empty):
-                    cols = list(inc.columns)
-                    target_row = None
-                    for row_cand in ("Diluted EPS", "Basic EPS", "DilutedEPS", "BasicEPS"):
-                        if row_cand in inc.index:
-                            target_row = row_cand
-                            break
-                    if target_row:
-                        if len(cols) >= 2 and inc.loc[target_row, cols[1]] is not None:
-                            val1 = inc.loc[target_row, cols[1]]
-                            if not pd.isna(val1):
-                                result["eps_1y"] = float(val1)
-                        if len(cols) >= 4 and inc.loc[target_row, cols[3]] is not None:
-                            val3 = inc.loc[target_row, cols[3]]
-                            if not pd.isna(val3):
-                                result["eps_3y"] = float(val3)
-            except Exception as e_inc:
-                log.debug("Failed to extract historical EPS from income_stmt: %s", e_inc)
+            # Yahoo does not say which currency reported EPS is in, so it can only be compared with
+            # the price when the company reports in the currency it trades in.
+            if info.get("currency") and info.get("currency") == info.get("financialCurrency"):
+                try:
+                    result.update(_history_cache.get_or_set(clean_ticker, lambda: _load_history(clean_ticker)))
+                except Exception as exc:
+                    log.warning("Earnings history unavailable for %s: %s", clean_ticker, exc)
         except Exception as exc:
             log.warning("YFinancePositionReviewAdapter failed for %s: %s", clean_ticker, exc)
 
