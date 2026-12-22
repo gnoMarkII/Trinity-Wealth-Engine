@@ -11,6 +11,19 @@ from core.portfolio.security_identity import symbol_lookup_variants
 log = logging.getLogger(__name__)
 
 
+class _SidecarSnapshot:
+    """Reads the sidecars on first use, then reuses that result."""
+
+    def __init__(self, source: EquitySidecarAdapter) -> None:
+        self._source = source
+        self._sidecars: Optional[Dict[str, Any]] = None
+
+    def get_all_equity_sidecars(self) -> Dict[str, Any]:
+        if self._sidecars is None:
+            self._sidecars = self._source.get_all_equity_sidecars()
+        return self._sidecars
+
+
 class VaultMarketObservationAdapter(MarketObservationPort):
     @staticmethod
     def _first_not_none(*values: Any) -> Any:
@@ -21,6 +34,9 @@ class VaultMarketObservationAdapter(MarketObservationPort):
 
     def __init__(self, sidecar_adapter: Optional[EquitySidecarAdapter] = None) -> None:
         self._sidecar_adapter = sidecar_adapter or EquitySidecarAdapter()
+
+    def snapshot(self) -> "VaultMarketObservationAdapter":
+        return VaultMarketObservationAdapter(_SidecarSnapshot(self._sidecar_adapter))
 
     def get_financial_metric(self, ticker: str, metric_name: str) -> Optional[Decimal]:
         clean = ticker.strip().upper()

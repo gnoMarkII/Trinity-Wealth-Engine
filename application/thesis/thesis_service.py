@@ -379,7 +379,8 @@ class ThesisApplicationService:
 
         all_exceptions: List[ThesisExceptionRow] = []
 
-
+        # One source read per scan: each read covers every ticker and is expensive.
+        observer = self._market_observer.snapshot() if self._market_observer else None
 
         for claim in valid_claims:
 
@@ -393,10 +394,10 @@ class ThesisApplicationService:
                     if k not in metrics:
                         metrics[k] = v
 
-            if self._market_observer:
+            if observer:
                 for f in claim.falsifiers:
                     if f.metric_name not in metrics:
-                        val = self._market_observer.get_financial_metric(claim.ticker, f.metric_name)
+                        val = observer.get_financial_metric(claim.ticker, f.metric_name)
                         if val is not None:
                             try:
                                 metrics[f.metric_name] = Decimal(str(val))
@@ -407,10 +408,10 @@ class ThesisApplicationService:
             if observed_events_override:
                 events.update(observed_events_override)
 
-            if self._market_observer:
+            if observer:
                 for cat in claim.linked_catalysts:
                     if cat.catalyst_id not in events:
-                        sched = self._market_observer.get_upcoming_catalyst_date(claim.ticker, cat.event_name)
+                        sched = observer.get_upcoming_catalyst_date(claim.ticker, cat.event_name)
                         if sched:
                             events[cat.catalyst_id] = {"scheduled_date": sched}
 

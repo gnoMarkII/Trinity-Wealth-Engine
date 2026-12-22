@@ -51,6 +51,10 @@ class ThesisExceptionStorePort(Protocol):
 class MarketObservationPort(Protocol):
     """Port for fetching latest point-in-time metrics for watchdog verification."""
 
+    def snapshot(self) -> "MarketObservationPort":
+        """Return an observer that answers every query from a single read of the source."""
+        ...
+
     def get_financial_metric(self, ticker: str, metric_name: str) -> Optional[Decimal]:
         ...
 
