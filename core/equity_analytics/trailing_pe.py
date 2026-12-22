@@ -10,6 +10,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional, Sequence, Tuple
 
+from core.portfolio.open_position import OpenPurchase
+
 _QUARTERS = 4
 # Announcements of consecutive quarters are about 91 days apart. Outside this range a quarter is
 # missing or repeated, or the company does not report quarterly.
@@ -42,6 +44,18 @@ class ReportedEpsHistory:
         """P/E on that day; None when trailing EPS is unknown or not positive."""
         eps = self.trailing_eps(as_of)
         return price / eps if eps is not None and eps > 0 else None
+
+    def purchase_pe(self, purchases: Sequence[OpenPurchase], average_cost: Decimal) -> Optional[Decimal]:
+        """P/E paid: average cost over the unit-weighted trailing EPS known at each purchase."""
+        weighted = Decimal("0")
+        for purchase in purchases:
+            eps = self.trailing_eps(purchase.day)
+            if eps is None:
+                return None
+            weighted += eps * purchase.units
+        if weighted <= 0:
+            return None
+        return average_cost * sum((p.units for p in purchases), Decimal("0")) / weighted
 
     def five_year_pe_high(self, closes: Sequence[Tuple[date, Decimal]]) -> Optional[Decimal]:
         """Highest daily P/E over five years of closes, or None when the history is too incomplete."""

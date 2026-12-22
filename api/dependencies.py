@@ -2921,6 +2921,10 @@ def get_position_review_service():
     from application.equity.position_review_service import PositionReviewApplicationService
     from tools.market.adapters.position_review_adapter import YFinancePositionReviewAdapter
     from tools.portfolio.core import get_structured_portfolio_state
+    from tools.portfolio.domain.calculations import active_trade_rows
+
+    def _trade_reader(portfolio_id: str) -> List[Dict[str, Any]]:
+        return active_trade_rows(get_portfolio_service().repo.read_trade_log(portfolio_id))
 
     def _portfolio_reader(portfolio_id: str = "default", refresh_prices: bool = False):
         if _EXPORT_READ_CACHE.get() is not None and not refresh_prices:
@@ -2936,6 +2940,7 @@ def get_position_review_service():
         fundamentals_provider=YFinancePositionReviewAdapter(),
         portfolio_reader=_portfolio_reader,
         thesis_provider=get_thesis_service(),
+        trade_reader=_trade_reader,
     )
 
 

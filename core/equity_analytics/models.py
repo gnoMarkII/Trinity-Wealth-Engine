@@ -32,7 +32,7 @@ class PriceMoveDecomposition:
 class ThenVsNowSnapshot:
     """Contrasts market regime and company fundamentals at entry period versus today (Anti-Anchoring)."""
     is_held: bool                       # True if user holds position in portfolio
-    period_label: str                   # e.g. "Around Entry (Nov 2023)" or "1 Year Ago (Oct 2025)"
+    period_label: str                   # e.g. "Purchase (2025-11-10)" or "Baseline (1 Year Ago)"
     then_date: str
     now_date: str
     then_price: float

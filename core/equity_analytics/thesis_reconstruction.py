@@ -34,6 +34,7 @@ class ThenVsNowReconstructionEngine:
         now_pe: Optional[float] = None,
         then_growth_pct: Optional[float] = None,
         now_growth_pct: Optional[float] = None,
+        purchase_count: int = 1,
         what_was_true_then: Optional[str] = None,
         what_is_true_now: Optional[str] = None,
     ) -> ThenVsNowSnapshot:
@@ -45,9 +46,15 @@ class ThenVsNowReconstructionEngine:
         then_g_d = _to_dec(then_growth_pct) if then_growth_pct is not None else None
         now_g_d = _to_dec(now_growth_pct) if now_growth_pct is not None else None
 
-        if is_held and entry_date:
-            period_label = f"Around Entry ({entry_date})"
+        if is_held and entry_date and purchase_count > 1:
+            period_label = f"Average of {purchase_count} Purchases since {entry_date}"
+            then_date = f"{purchase_count} purchases since {entry_date}"
+        elif is_held and entry_date:
+            period_label = f"Purchase ({entry_date})"
             then_date = entry_date
+        elif is_held:
+            period_label = "Purchase (Date Unknown)"
+            then_date = "Purchase date unknown"
         else:
             period_label = "Baseline (1 Year Ago)"
             then_date = "1 Year Ago"
@@ -58,7 +65,7 @@ class ThenVsNowReconstructionEngine:
         if what_was_true_then:
             then_desc = what_was_true_then
         else:
-            parts = [f"Trading at ${t_price:.2f}"]
+            parts = [f"Bought at an average of ${t_price:.2f}" if is_held else f"Trading at ${t_price:.2f}"]
             if then_pe_d is not None:
                 parts.append(f"at {then_pe_d:.1f}x P/E")
             if then_g_d is not None:

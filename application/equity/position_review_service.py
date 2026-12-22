@@ -9,7 +9,7 @@ Depends only on Ports and Domain. Never imports infrastructure (yfinance, sqlite
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 from zoneinfo import ZoneInfo
 
 from core.equity_analytics.decomposition_engine import PriceMoveDecompositionEngine
@@ -22,6 +22,7 @@ from core.equity_analytics.models import (
 from core.equity_analytics.portfolio_triggers import PortfolioTriggerResolver
 from core.equity_analytics.thesis_reconstruction import ThenVsNowReconstructionEngine
 from core.equity_analytics.trailing_pe import ReportedEpsHistory
+from core.portfolio.open_position import OpenPurchase, open_purchases
 from core.portfolio.security_identity import resolve_market, same_security, with_thai_suffix
 
 log = logging.getLogger(__name__)
@@ -65,11 +66,13 @@ class PositionReviewApplicationService:
         fundamentals_provider: Optional[FundamentalsDataProviderPort] = None,
         portfolio_reader: Optional[Any] = None,
         thesis_provider: Optional[Any] = None,
+        trade_reader: Optional[Callable[[str], List[Dict[str, Any]]]] = None,
     ):
         self._ohlcv_service = ohlcv_service
         self._fundamentals_provider = fundamentals_provider
         self._portfolio_reader = portfolio_reader
         self._thesis_provider = thesis_provider
+        self._trade_reader = trade_reader
 
     def run_position_review(
         self,
@@ -217,6 +220,7 @@ class PositionReviewApplicationService:
             "added_direction": None,
         }
 
+        purchases: List[OpenPurchase] = []
         if portfolio_id and self._portfolio_reader:
             try:
                 p_state = None
@@ -255,6 +259,10 @@ class PositionReviewApplicationService:
                                 "current_weight_pct": float(weight_d),
                                 "bucket_id": getattr(h, "bucket_id", None),
                             })
+                            if self._trade_reader:
+                                purchases = open_purchases(self._trade_reader(portfolio_id), clean_ticker, units_d)
+                            if purchases:
+                                holding_summary["entry_date"] = purchases[0].day.isoformat()
                             break
             except Exception as p_err:
                 log.debug("Failed to read portfolio holding in position review: %s", p_err)
@@ -288,13 +296,23 @@ class PositionReviewApplicationService:
         # 5. Then vs Now Reconstruction — omitted if current market price is unavailable
         is_held = holding_summary["is_held"]
         entry_price = holding_summary.get("avg_cost")
-        entry_date = holding_summary.get("entry_date") or date_1y
+        entry_date = holding_summary["entry_date"]
+        if is_held:
+            avg_cost_d = _parse_dec(entry_price)
+            then_pe_d = (
+                eps_history.purchase_pe(purchases, avg_cost_d)
+                if purchases and avg_cost_d is not None and eps_now_d is not None
+                else None
+            )
+            if entry_date is None:
+                honest_gaps.append("The purchase date is unknown because the trade log does not match the units held.")
 
         then_now_snap: Optional[ThenVsNowSnapshot] = None
         if current_price_d is not None and (entry_price is not None or p_1y_d is not None):
             then_now_snap = ThenVsNowReconstructionEngine.evaluate(
                 is_held=is_held,
-                entry_date=entry_date if is_held else None,
+                entry_date=entry_date,
+                purchase_count=len(purchases),
                 entry_price=entry_price if is_held else (float(p_1y_d) if p_1y_d is not None else None),
                 current_price=float(current_price_d),
                 then_pe=float(then_pe_d.quantize(_Q1, rounding=ROUND_HALF_UP)) if then_pe_d is not None else None,

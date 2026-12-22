@@ -2809,7 +2809,7 @@ def test_single_stock_then_vs_now_public_baseline_and_formatting_hygiene():
 
     pkt_with_port = asm.assemble(session_id="s_tvn_port", agenda_prompt="วิเคราะห์ $GOOGL", context_refs=["$GOOGL", "@Portfolio"])
     assert "Price 323.25 -> 290.00" in pkt_with_port.equity_report_text
-    assert "Around Entry" in pkt_with_port.equity_report_text
+    assert "Purchase (Date Unknown)" in pkt_with_port.equity_report_text
 
 
 def test_phase1_phase2_lossless_compaction_and_toon_tables():
