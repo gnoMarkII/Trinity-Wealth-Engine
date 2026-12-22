@@ -524,10 +524,11 @@ def query_terminal_v2_screener(tickers_comma_separated: str) -> str:
 # ==========================================
 @tool
 def search_knowledge_vault(query: str) -> str:
-    """ค้นหาบันทึกความรู้ สรุปหนังสือ บทเรียนการลงทุน และข้อคิดจาก YouTube ใน Obsidian Vault.
+    """ค้นหาบันทึกความรู้ ข่าว บทวิเคราะห์ สรุปหนังสือ บทเรียนการลงทุน และข้อคิดจาก YouTube ใน Obsidian Vault.
 
     Args:
-        query (str): คำค้นหาภาษาไทยหรืออังกฤษ.
+        query (str): คำค้นหาภาษาไทยหรืออังกฤษ. ถ้าผู้ใช้ถามเรื่องล่าสุด ต้องใส่คำว่า "ล่าสุด" ใน query ด้วย
+            เช่น "เงินเฟ้อ ล่าสุด" ระบบจึงจะจัดโน้ตใหม่ขึ้นก่อน.
 
     Returns:
         str: เนื้อหาบันทึกที่ตรงกับคำค้นหาใน Knowledge Vault.
@@ -1158,7 +1159,12 @@ TRINITY_TOOL_REGISTRY = ProgressiveToolRegistry(
 def get_wrapped_trinity_tools():
     """Wrap all Trinity tools with harness for safety, output truncation, and circuit breakers."""
     raw_tools = TRINITY_TOOL_REGISTRY.all_tools()
-    return wrap_tools_with_harness(raw_tools, max_output_chars=4000)
+    wrapped = []
+    for raw in raw_tools:
+        # A vault search returns five notes of up to about 2,600 characters; at 4,000 the model saw two of them.
+        limit = 14_000 if raw is search_knowledge_vault else 4000
+        wrapped += wrap_tools_with_harness([raw], max_output_chars=limit)
+    return wrapped
 
 
 def create_mcp_server() -> Any:

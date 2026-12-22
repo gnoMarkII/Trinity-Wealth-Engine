@@ -332,3 +332,15 @@ Compute DCF with Decimal.
     assert res_good is True
     snap = adapter.get_snapshot()
     assert any(s.name == "good_skill" and s.description == "Safe pure calculation skill" for s in snap.active_skills)
+
+
+def test_vault_search_results_are_not_cut_before_the_last_note(monkeypatch):
+    from tools.hermes_bridge import trinity_mcp_server as server
+
+    found = "\n".join(f"--- note {i} ---\n" + "x" * 2600 for i in range(1, 6))
+    monkeypatch.setattr(server, "_search_vault_provider", lambda query: found)
+    monkeypatch.setattr(server, "_macro_provider", lambda: "y" * 9000)
+    tools = {tool.name: tool for tool in server.get_wrapped_trinity_tools()}
+
+    assert tools["search_knowledge_vault"].invoke({"query": "q"}) == found
+    assert "TRUNCATED" in tools["get_latest_macro_summary"].invoke({})

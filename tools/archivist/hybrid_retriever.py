@@ -12,12 +12,14 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from langchain_core.documents import Document
 
 from tools.archivist.metadata import parse_note
+from tools.archivist.recency import note_date, recency_weight, split_recency
 
 
 _TOKEN_RE = re.compile(r"[\w\u0E00-\u0E7F]+", re.UNICODE)
@@ -41,6 +43,10 @@ class _Record:
     frontmatter_ticker: str = ""
     stem: str = ""
     base_metadata: Optional[dict[str, Any]] = None
+
+
+def _date_of(record: _Record) -> Optional[date]:
+    return note_date(record.metadata.get("date"), record.relative_path)
 
 
 def _terms(value: str) -> list[str]:
@@ -479,10 +485,21 @@ class HybridRetriever:
         )
         return Document(page_content=content, metadata=metadata)
 
-    def search(self, query: str, *, vector_results: Optional[Iterable[Document]] = None, k: int = 5) -> list[Document]:
+    def search(self, query: str, *, vector_results: Optional[Iterable[Document]] = None, k: int = 5, today: Optional[date] = None) -> list[Document]:
+        query, wants_recent = split_recency(query)
+        today = today or date.today()
+
+        def weight(record: _Record) -> float:
+            return recency_weight(_date_of(record), today) if wants_recent else 1.0
+
+        def newest_first(item: tuple[Any, ...]) -> tuple[float, int, str]:
+            # Broad questions leave hundreds of notes on the same score.
+            noted = _date_of(item[1])
+            return -item[0], -(noted.toordinal() if noted else 0), item[1].relative_path
+
         lexical = [(self._score(query, record), record) for record in self.records]
-        lexical = [(score, record) for score, record in lexical if score > 0]
-        lexical.sort(key=lambda item: (-item[0], item[1].relative_path))
+        lexical = [(score * weight(record), record) for score, record in lexical if score > 0]
+        lexical.sort(key=newest_first)
         lexical_map = {record.relative_path: score for score, record in lexical}
         combined: dict[str, tuple[float, _Record, str, Optional[Document]]] = {
             record.relative_path: (score, record, "lexical", None)
@@ -500,7 +517,7 @@ class HybridRetriever:
             # Exact lexical evidence remains stronger, while a published
             # multilingual vector hit may introduce a cross-language result
             # that has no shared surface token with the query.
-            score = base + (1.5 / (rank + 1) if base else 18.0 / (rank + 1))
+            score = base + (1.5 / (rank + 1) if base else 18.0 / (rank + 1)) * weight(record)
             prior = combined.get(rel)
             if prior is None or score > prior[0]:
                 combined[rel] = (score, record, "hybrid" if base else "semantic", document)
@@ -518,7 +535,7 @@ class HybridRetriever:
                 if record is not None:
                     combined[rel] = (1.0 / (rank + 1), record, "vector-fallback", document)
 
-        ranked = sorted(combined.values(), key=lambda item: (-item[0], item[1].relative_path))[:k]
+        ranked = sorted(combined.values(), key=newest_first)[:k]
         return [
             self._document(record, score, method, matched_document, query=query)
             for score, record, method, matched_document in ranked

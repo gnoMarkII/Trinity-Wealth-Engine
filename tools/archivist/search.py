@@ -5,7 +5,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -20,6 +20,7 @@ log = get_logger(__name__)
 from .core import VAULT_PATH, INDEX_PATH, INDEX_LOCK, _atomic_write_text, _VAULT_SYSTEM_FILES, _INDEX_EXCLUDE, _LINKED_CONTENT_LIMIT
 from .maintenance_guard import assert_write_allowed
 from .parser import _chunk_file
+from .recency import note_date, split_recency
 from .vector_generation import vector_runtime_path
 from .runtime_layout import runtime_layout
 from .portable_links import (
@@ -253,7 +254,9 @@ def _format_search_results(keyword: str, results: list) -> str:
     for i, doc in enumerate(results, 1):
         metadata = getattr(doc, "metadata", {}) or {}
         source = metadata.get("relative_path") or metadata.get("source", "ไม่ทราบแหล่งที่มา")
-        parts.append(f"--- ผลลัพธ์ที่ {i} | แหล่งที่มา: [{source}] ---\n{doc.page_content}\n")
+        noted = note_date(metadata.get("date"), str(source).replace("\\", "/"))
+        day = f"{noted} ({max((date.today() - noted).days, 0)} วันก่อน)" if noted else "ไม่ระบุ"
+        parts.append(f"--- ผลลัพธ์ที่ {i} | วันที่: {day} | แหล่งที่มา: [{source}] ---\n{doc.page_content}\n")
     return "\n".join(parts)
 
 
@@ -312,7 +315,7 @@ def _current_vector_results(keyword: str, catalog) -> list:
         _vs_cache["vault_root"] = str(VAULT_PATH.resolve())
         _vs_cache["generation_id"] = active_generation_id
 
-    results = vectorstore.similarity_search(keyword, k=5)
+    results = vectorstore.similarity_search(split_recency(keyword)[0], k=5)
     filtered = []
     for doc in results:
         metadata = getattr(doc, "metadata", {}) or {}
@@ -410,7 +413,7 @@ def _search_registered_v2(keyword: str) -> str:
         _vs_cache["generation_id"] = active_generation_id
 
     try:
-        results = vectorstore.similarity_search(keyword, k=5)
+        results = vectorstore.similarity_search(split_recency(keyword)[0], k=5)
     except Exception as exc:
         return f"เกิดข้อผิดพลาดในการค้นหา: {exc}"
 

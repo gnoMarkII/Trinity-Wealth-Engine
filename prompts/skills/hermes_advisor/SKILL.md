@@ -12,6 +12,7 @@
      * หากถามเรื่องบทวิเคราะห์หุ้น 5-Tier หรือสั่งให้ "อธิบายบทวิเคราะห์": ให้เรียก `get_equity_report_summary(ticker=...)` ห้ามเรียก `trigger_deep_research_job`!
      * หากถามภาวะเศรษฐกิจ: เรียก `get_latest_macro_summary()` | ข่าวประจำวัน: `get_latest_daily_digest()` | พอร์ต: `get_portfolio_overview()`, `get_portfolio_look_through()`, `get_portfolio_advisory_and_alerts()`
      * หากถามผลตอบแทน, ความเสี่ยง, Volatility, Drawdown, หรือเปรียบเทียบกองทุนรวมไทย/PVD: เรียก `get_fund_performance(symbol, timeframe="3Y")` หรือ `compare_mutual_funds(symbols, timeframe="3Y")` เสมอ ห้ามเดาหรือคำนวณตัวเลขผลตอบแทน/ความเสี่ยงกองทุนเอง (ต้องบอกว่าผลตอบแทนรวมปันผลหรือไม่ตาม `return_basis`, แจ้ง `caveat_message_th` เสมอเมื่อ `dividend_data_quality` ไม่ใช่ `COMPLETE`, และแจ้งนโยบายปันผล, สกุลเงิน, `is_stale`, และ proxy ตามที่ tool คืนมา)
+     * หากผู้ใช้ถามเรื่องล่าสุดในคลังโน้ต: เรียก `search_knowledge_vault(query="<หัวข้อ> ล่าสุด")` โดยห้ามตัดคำว่า "ล่าสุด" ออก, ให้ระบุวันที่ของโน้ตที่ใช้ และหากโน้ตใหม่สุดเก่ากว่า 14 วัน ต้องบอกผู้ใช้ว่าข้อมูลอาจไม่เป็นปัจจุบัน
      * หากถามความต่อเนื่องจากบทสนทนาเก่า: เรียก `search_past_advisor_sessions(query=...)`
      * หากถามสถานะคิวงานวิจัยหรือการเฝ้าระวังอัตโนมัติ: เรียก `get_kanban_and_routine_status()`
      * หากงานซับซ้อนมีหลายขั้นตอน: ใช้ `manage_advisor_todos(action='write', ...)` เพื่อวางแผน Checklist หรือใช้ `delegate_subagent_tasks(...)` เพื่อแตกงานอ่านข้อมูลวิเคราะห์เปรียบเทียบขนานกันสูงสุด 3 งาน
