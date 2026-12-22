@@ -1,22 +1,39 @@
 """Canonical sector snapshot evidence publication and integrity-checked reads."""
 from __future__ import annotations
 
+import hashlib
 import json
+import platform
 from datetime import date
+from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from application.knowledge.write_models import KnowledgeWriteCommand
 from application.knowledge.write_ports import KnowledgeWritePort
+import schemas.sector_rotation_schemas as sector_schemas
 from schemas.sector_rotation_schemas import SectorRotationSnapshot
 from tools.archivist.artifact_store import ArtifactError, DurableArtifactStore
 from tools.archivist.composition import build_knowledge_write_port
 from tools.archivist.vault_paths import VaultPaths
+from tools.macro.sector_rotation.domain import calculations, universe
 from tools.macro.sector_rotation.domain.calculations import (
     FORMULA_VERSION,
     build_snapshot,
     normalize_price_inputs,
     normalized_input_digest,
 )
+
+
+def _formula_code_digest() -> str:
+    """Identify everything that can change a rebuilt snapshot for the same inputs."""
+    digest = hashlib.sha256(platform.python_version().encode("utf-8"))
+    for module in (calculations, universe, sector_schemas):
+        digest.update(hashlib.sha256(Path(module.__file__).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+# Taken at import so it describes the code that is loaded, not a later edit on disk.
+_FORMULA_CODE_DIGEST = _formula_code_digest()
 
 
 class SectorEvidenceError(RuntimeError):
@@ -136,7 +153,8 @@ class SectorEvidenceAdapter:
             "idempotency_key": receipt.idempotency_key,
         }
 
-    def load(self, snapshot_id: str) -> Optional[tuple[SectorRotationSnapshot, dict[str, dict[str, float]]]]:
+    def _read_archive_body(self, snapshot_id: str) -> Optional[str]:
+        """Read the digest-checked archive body for a committed snapshot."""
         receipt = self._port.get_receipt(idempotency_key=self.idempotency_key(snapshot_id))
         if receipt is None:
             # Preserve read access to snapshots written before the compact v3
@@ -145,10 +163,24 @@ class SectorEvidenceAdapter:
         if receipt is None or not receipt.is_success or not receipt.note_id or not receipt.revision_id:
             return None
         try:
-            artifact = self._artifacts.get_revision_artifact(receipt.note_id, receipt.revision_id)
+            return self._artifacts.get_revision_artifact(receipt.note_id, receipt.revision_id).body
         except ArtifactError as exc:
             raise SectorEvidenceError("sector_snapshot_evidence_integrity_failure") from exc
-        archived = json.loads(artifact.body)
+
+    def attest(self, snapshot_id: str) -> Optional[dict[str, str]]:
+        body = self._read_archive_body(snapshot_id)
+        if body is None:
+            return None
+        return {
+            "archive_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+            "formula_code_sha256": _FORMULA_CODE_DIGEST,
+        }
+
+    def load(self, snapshot_id: str) -> Optional[tuple[SectorRotationSnapshot, dict[str, dict[str, float]]]]:
+        body = self._read_archive_body(snapshot_id)
+        if body is None:
+            return None
+        archived = json.loads(body)
         archive_schema = archived.get("archive_schema")
         if archive_schema == self.ARCHIVE_SCHEMA:
             identity = archived.get("snapshot_identity")

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import hashlib
 import json
+import logging
 import threading
 import calendar as calendar_module
 import math
@@ -24,6 +25,8 @@ from tools.macro.sector_rotation.domain.calculations import (
 )
 from core.market_calendar import get_last_completed_regular_session, is_us_trading_day
 from schemas.sector_rotation_schemas import SectorRotationSnapshot
+
+log = logging.getLogger(__name__)
 
 
 class SectorRotationApplicationService:
@@ -51,6 +54,7 @@ class SectorRotationApplicationService:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sector-rotation-refresh")
         self._future: Optional[Future] = None
         self._verified_snapshot_fingerprints: dict[str, str] = {}
+        self._verification_lock = threading.Lock()
 
     @property
     def data_enabled(self) -> bool:
@@ -519,6 +523,8 @@ class SectorRotationApplicationService:
                     before_publish(snapshot, batch.prices, batch.expected_sessions)
                 evidence_ref = self._evidence.publish(snapshot, batch.prices, expected_sessions=batch.expected_sessions)
                 self._store.save(snapshot, evidence_ref)
+                # publish() has just rebuilt this snapshot from its archived inputs.
+                self._certify(snapshot.snapshot_id, _snapshot_fingerprint(snapshot))
                 self._store.update_state(refresh_state="idle", last_attempt_at=_now(), last_success_at=_now(),
                                          error_code=None, expected_session=expected.isoformat())
                 return snapshot
@@ -548,14 +554,53 @@ class SectorRotationApplicationService:
         fingerprint = _snapshot_fingerprint(cached[0])
         if self._verified_snapshot_fingerprints.get(snapshot_id) == fingerprint:
             return cached
-        archived = self._evidence.load(snapshot_id)
-        if not archived:
-            raise RuntimeError(f"committed_sector_snapshot_evidence_missing:{snapshot_id}")
-        snapshot, _prices = archived
-        if snapshot.input_digest != cached[0].input_digest or snapshot.snapshot_id != cached[0].snapshot_id:
-            raise RuntimeError(f"sector_snapshot_runtime_archive_mismatch:{snapshot_id}")
-        self._verified_snapshot_fingerprints[snapshot_id] = _snapshot_fingerprint(snapshot)
-        return snapshot, cached[1]
+        # Rebuilding takes seconds, so concurrent cold readers share one check.
+        with self._verification_lock:
+            if self._verified_snapshot_fingerprints.get(snapshot_id) == fingerprint:
+                return cached
+            if self._has_valid_certificate(snapshot_id, fingerprint):
+                self._verified_snapshot_fingerprints[snapshot_id] = fingerprint
+                return cached
+            archived = self._evidence.load(snapshot_id)
+            if not archived:
+                raise RuntimeError(f"committed_sector_snapshot_evidence_missing:{snapshot_id}")
+            snapshot, _prices = archived
+            if snapshot.input_digest != cached[0].input_digest or snapshot.snapshot_id != cached[0].snapshot_id:
+                raise RuntimeError(f"sector_snapshot_runtime_archive_mismatch:{snapshot_id}")
+            rebuilt_fingerprint = _snapshot_fingerprint(snapshot)
+            self._verified_snapshot_fingerprints[snapshot_id] = rebuilt_fingerprint
+            self._certify(snapshot_id, rebuilt_fingerprint)
+            return snapshot, cached[1]
+
+    def _has_valid_certificate(self, snapshot_id: str, fingerprint: str) -> bool:
+        """True when this exact snapshot, archive and formula code already passed a full rebuild."""
+        attest = getattr(self._evidence, "attest", None)
+        load_certificate = getattr(self._store, "load_certificate", None)
+        if not callable(attest) or not callable(load_certificate):
+            return False
+        try:
+            certificate = load_certificate(snapshot_id)
+            if not certificate or certificate.get("snapshot_fingerprint") != fingerprint:
+                return False
+            attestation = attest(snapshot_id)
+            return bool(attestation) and certificate == {**attestation, "snapshot_fingerprint": fingerprint}
+        except Exception as exc:
+            # The full check that follows reports the real integrity error.
+            log.warning("[SECTOR CERTIFICATE] | %s | falling back to full verification: %s", snapshot_id, exc)
+            return False
+
+    def _certify(self, snapshot_id: str, fingerprint: str) -> None:
+        """Persist a passed full check; failure only costs a rebuild after restart."""
+        attest = getattr(self._evidence, "attest", None)
+        save_certificate = getattr(self._store, "save_certificate", None)
+        if not callable(attest) or not callable(save_certificate):
+            return
+        try:
+            attestation = attest(snapshot_id)
+            if attestation:
+                save_certificate(snapshot_id, {**attestation, "snapshot_fingerprint": fingerprint})
+        except Exception as exc:
+            log.warning("[SECTOR CERTIFICATE] | %s | not saved: %s", snapshot_id, exc)
 
     @staticmethod
     def _view(snapshot: SectorRotationSnapshot, timeframe: str, tail: int) -> dict[str, Any]:

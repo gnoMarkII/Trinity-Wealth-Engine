@@ -100,6 +100,20 @@ class SectorSnapshotStore:
         snapshot_id = str(self.read_state().get("latest_snapshot_id") or "")
         return self.load(snapshot_id) if snapshot_id else None
 
+    def _certificate_path(self, snapshot_id: str) -> Path:
+        return self.root / "certificates" / f"{_validate_snapshot_id(snapshot_id)}.json"
+
+    def load_certificate(self, snapshot_id: str) -> Optional[dict[str, str]]:
+        """Return the stored full-verification certificate, or None when unusable."""
+        try:
+            value = json.loads(self._certificate_path(snapshot_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    def save_certificate(self, snapshot_id: str, certificate: dict[str, str]) -> None:
+        self._atomic_json(self._certificate_path(snapshot_id), certificate)
+
     @staticmethod
     def _atomic_json(path: Path, value: Any) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
