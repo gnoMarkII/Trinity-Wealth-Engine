@@ -24,12 +24,15 @@ CBOE_BASE_URL = "https://cdn.cboe.com/api/global/delayed_quotes/options/{ticker}
 CBOE_TTL_SECONDS = 300.0          # 5 minutes
 CBOE_MAX_STALE_SECONDS = 900.0    # 15 minutes ceiling
 FETCH_TIMEOUT_SECONDS = 25.0
+# A refusal applies to this client, not one symbol, so every request would fail the same way.
+CBOE_REFUSAL_COOLDOWN_SECONDS = 900.0
 DELAY_MINUTES = 15
 class CboeOptionsAdapter(OptionsChainPort):
     """Adapter reading delayed equity option chains from Cboe."""
 
     def __init__(self, cache: Optional[ThreadSafeTTLCache] = None):
         self._cache = cache or ThreadSafeTTLCache(default_ttl_seconds=CBOE_TTL_SECONDS, max_entries=50)
+        self._refused_until = 0.0
 
     def _strip_symbol(self, raw_symbol: str) -> str:
         idx = raw_symbol.find(":")
@@ -37,11 +40,17 @@ class CboeOptionsAdapter(OptionsChainPort):
         return clean.strip().upper()
 
     def _fetch_chain(self, ticker: str) -> OptionsChainSnapshot:
+        if time.monotonic() < self._refused_until:
+            raise ProviderError("Cboe recently refused this client; retry is paused", source="Cboe")
         url = CBOE_BASE_URL.format(ticker=ticker)
         try:
             resp = requests.get(url, headers=BROWSER_HEADERS, timeout=FETCH_TIMEOUT_SECONDS)
             if resp.status_code == 404:
                 raise ProviderError(f"Cboe options chain not found for symbol '{ticker}'", source="Cboe", status_code=404)
+            if resp.status_code in (403, 429):
+                self._refused_until = time.monotonic() + CBOE_REFUSAL_COOLDOWN_SECONDS
+                # No status_code: our API would pass it on, and a 403 there means the user lacks access.
+                raise ProviderError(f"Cboe refused the options chain request for '{ticker}'", source="Cboe")
             resp.raise_for_status()
             data = resp.json()
         except ProviderError:
