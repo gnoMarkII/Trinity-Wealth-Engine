@@ -154,7 +154,7 @@ def _sample_perf_dto(symbol: str = "KT70/30-NT", is_stale: bool = False) -> Fund
         is_stale=is_stale,
         fetched_at="2026-12-18T12:00:00Z",
         return_basis="NAV_PRICE_ONLY",
-        dividend_policy="NOT_INDICATED",
+        dividend_policy="UNKNOWN",
         returns=FundReturnMetricsDTO(return_1y_pct=8.5, cagr_3y_pct=6.2),
         risk=FundRiskMetricsDTO(annualized_vol_pct=9.1, max_drawdown_pct=-7.4, sharpe_proxy=0.46),
         nav_series=[FundNavPointDTO(date="2026-12-18", nav=12.5, drawdown_pct=-1.2)],

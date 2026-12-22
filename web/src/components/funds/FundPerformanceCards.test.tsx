@@ -21,6 +21,7 @@ const basePerf: FundPerformanceDTO = {
   is_stale: true,
   fetched_at: '2026-12-10T00:00:00Z',
   return_basis: 'NAV_PRICE_ONLY',
+  dividend_data_quality: 'UNAVAILABLE',
   dividend_policy: 'PAYING',
   caveat_message_th: 'กองทุนนี้มีนโยบายจ่ายเงินปันผล ผลตอบแทนที่แสดงคำนวณจากส่วนต่าง NAV เท่านั้น (ไม่รวมเงินปันผล)',
   is_held_in_portfolio: true,
@@ -83,5 +84,21 @@ describe('FundPerformanceCards', () => {
     expect(screen.getByText(/ข้อมูลตั้งแต่ 2024-01-02/)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('ใช้เฉพาะช่วง ≥ 1Y')).toBeInTheDocument()
+  })
+
+  it('labels total returns and shows a complete-dividend caveat as a note, not an alert', () => {
+    render(
+      <FundPerformanceCards
+        data={{
+          ...basePerf,
+          return_basis: 'TOTAL_RETURN',
+          dividend_data_quality: 'COMPLETE',
+          caveat_message_th: 'ผลตอบแทนรวมเงินปันผลแล้ว',
+        }}
+      />,
+    )
+    expect(screen.getByText('รวมเงินปันผล (Total Return)')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent('ผลตอบแทนรวมเงินปันผลแล้ว')
   })
 })

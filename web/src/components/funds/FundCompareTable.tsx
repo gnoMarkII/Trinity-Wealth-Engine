@@ -26,9 +26,10 @@ export default function FundCompareTable({
   alignedStartDate = null,
   alignedEndDate = null,
 }: FundCompareTableProps) {
-  const hasDividendCaveat = funds.some(
-    (f) => f.dividend_policy === 'PAYING' || f.dividend_policy === 'UNKNOWN',
+  const dividendCaveats = funds.filter(
+    (f) => f.dividend_data_quality !== 'COMPLETE' && f.caveat_message_th,
   )
+  const hasDividendCaveat = dividendCaveats.length > 0
   const suppressReturnHighlight = Boolean(currencyWarning) || hasDividendCaveat
 
   type RowSpec = {
@@ -66,9 +67,14 @@ export default function FundCompareTable({
           {currencyWarning && <div>{currencyWarning}</div>}
           {hasDividendCaveat && (
             <div>
-              มีกองทุนที่จ่ายเงินปันผลหรือไม่ทราบนโยบายปันผล — งดไฮไลต์ผู้ชนะในแถวผลตอบแทนและ Sharpe เพื่อไม่ให้เทียบ NAV แบบไม่รวมปันผลอย่างคลาดเคลื่อน
+              ข้อมูลเงินปันผลไม่ครบบางกองทุน — งดไฮไลต์ผู้ชนะในแถวผลตอบแทนและ Sharpe เพื่อไม่ให้เปรียบเทียบคลาดเคลื่อน
             </div>
           )}
+          {dividendCaveats.map((f) => (
+            <div key={f.symbol}>
+              <span className="font-mono font-bold">{f.symbol}</span>: {f.caveat_message_th}
+            </div>
+          ))}
         </div>
       )}
 
@@ -83,6 +89,9 @@ export default function FundCompareTable({
                   <div className="text-[10px] font-normal text-slate-500">
                     {f.currency}
                     {f.status !== 'OK' ? ` · ${f.status}` : ''}
+                  </div>
+                  <div className="text-[10px] font-sans font-normal text-slate-500">
+                    {f.return_basis === 'TOTAL_RETURN' ? 'รวมปันผล' : 'ไม่รวมปันผล'}
                   </div>
                 </th>
               ))}

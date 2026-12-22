@@ -94,6 +94,7 @@ class FundLookThroughService:
             as_of_date=data.as_of_date,
             master_fund_name=data.master_fund_name,
             master_fund_ticker=data.master_fund_ticker,
+            has_master_price=bool(getattr(data, "master_price_symbol", None)),
             top_holdings=[
                 FundHoldingItemDTO(
                     name=h.name,

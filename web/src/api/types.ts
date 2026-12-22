@@ -3700,6 +3700,7 @@ export interface FundConstituentsDTO {
   as_of_date: string
   master_fund_name?: string | null
   master_fund_ticker?: string | null
+  has_master_price?: boolean
   top_holdings: FundHoldingItemDTO[]
   sector_breakdown: FundSectorItemDTO[]
   asset_allocation: Record<string, number>

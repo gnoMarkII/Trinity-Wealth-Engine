@@ -8603,7 +8603,21 @@ export interface components {
              * @default UNKNOWN
              * @enum {string}
              */
-            dividend_policy: "PAYING" | "NON_PAYING" | "UNKNOWN" | "NOT_INDICATED";
+            dividend_policy: "PAYING" | "NON_PAYING" | "UNKNOWN";
+            /**
+             * Return Basis
+             * @default NAV_PRICE_ONLY
+             * @enum {string}
+             */
+            return_basis: "TOTAL_RETURN" | "NAV_PRICE_ONLY";
+            /**
+             * Dividend Data Quality
+             * @default UNAVAILABLE
+             * @enum {string}
+             */
+            dividend_data_quality: "COMPLETE" | "PARTIAL" | "UNAVAILABLE";
+            /** Caveat Message Th */
+            caveat_message_th?: string | null;
             /**
              * Data Quality
              * @default INSUFFICIENT
@@ -8698,6 +8712,11 @@ export interface components {
             master_fund_name?: string | null;
             /** Master Fund Ticker */
             master_fund_ticker?: string | null;
+            /**
+             * Has Master Price
+             * @default false
+             */
+            has_master_price: boolean;
             /** Top Holdings */
             top_holdings?: components["schemas"]["FundHoldingItemDTO"][];
             /** Sector Breakdown */
@@ -8738,7 +8757,7 @@ export interface components {
             nav: number;
             /**
              * Drawdown Pct
-             * @description Drawdown from running peak (%)
+             * @description Drawdown from running peak (%), on the return_basis series
              */
             drawdown_pct: number;
         };
@@ -8828,11 +8847,11 @@ export interface components {
             currency: string;
             /**
              * Currency Source
-             * @description Whether currency was inferred
+             * @description Where the currency came from
              * @default DEFAULT
              * @enum {string}
              */
-            currency_source: "INFERRED" | "DEFAULT";
+            currency_source: "PROVIDER" | "INFERRED" | "DEFAULT";
             /**
              * Timeframe
              * @description Selected timeframe for risk metrics and chart
@@ -8876,18 +8895,25 @@ export interface components {
             fetched_at?: string | null;
             /**
              * Return Basis
-             * @description Return basis (always excludes cash dividends)
+             * @description Whether returns and risk include reinvested cash dividends
              * @default NAV_PRICE_ONLY
-             * @constant
+             * @enum {string}
              */
-            return_basis: "NAV_PRICE_ONLY";
+            return_basis: "TOTAL_RETURN" | "NAV_PRICE_ONLY";
+            /**
+             * Dividend Data Quality
+             * @description Completeness of the dividend history behind the returns
+             * @default UNAVAILABLE
+             * @enum {string}
+             */
+            dividend_data_quality: "COMPLETE" | "PARTIAL" | "UNAVAILABLE";
             /**
              * Dividend Policy
              * @description Dividend distribution policy classification
              * @default UNKNOWN
              * @enum {string}
              */
-            dividend_policy: "PAYING" | "NON_PAYING" | "UNKNOWN" | "NOT_INDICATED";
+            dividend_policy: "PAYING" | "NON_PAYING" | "UNKNOWN";
             /**
              * Caveat Message Th
              * @description Thai disclaimer message if applicable
@@ -8911,32 +8937,32 @@ export interface components {
         };
         /**
          * FundReturnMetricsDTO
-         * @description Fixed-horizon trailing return percentages computed on the full NAV series.
+         * @description Fixed-horizon trailing return percentages computed on the full return series (see return_basis).
          */
         FundReturnMetricsDTO: {
             /**
              * Return 1M Pct
-             * @description 1-month NAV return (%)
+             * @description 1-month return (%)
              */
             return_1m_pct?: number | null;
             /**
              * Return 3M Pct
-             * @description 3-month NAV return (%)
+             * @description 3-month return (%)
              */
             return_3m_pct?: number | null;
             /**
              * Return 6M Pct
-             * @description 6-month NAV return (%)
+             * @description 6-month return (%)
              */
             return_6m_pct?: number | null;
             /**
              * Return Ytd Pct
-             * @description Year-to-date NAV return (%)
+             * @description Year-to-date return (%)
              */
             return_ytd_pct?: number | null;
             /**
              * Return 1Y Pct
-             * @description 1-year NAV return (%)
+             * @description 1-year return (%)
              */
             return_1y_pct?: number | null;
             /**
@@ -9290,6 +9316,16 @@ export interface components {
              * @default UNKNOWN
              */
             dividend_policy: string;
+            /**
+             * Return Basis
+             * @default NAV_PRICE_ONLY
+             */
+            return_basis: string;
+            /**
+             * Dividend Data Quality
+             * @default UNAVAILABLE
+             */
+            dividend_data_quality: string;
             /**
              * Data Quality
              * @default INSUFFICIENT
@@ -10717,7 +10753,7 @@ export interface components {
         };
         /**
          * MasterBenchmarkOverlayDTO
-         * @description FX-converted, dividend-adjusted master fund benchmark comparison overlay.
+         * @description Dividend-adjusted master fund overlay (USD for hedged funds, else converted to fund currency).
          */
         MasterBenchmarkOverlayDTO: {
             /** Master Ticker */

@@ -10,9 +10,12 @@ from typing import Literal, Optional, Tuple
 
 NavHistoryStatus = Literal["OK", "STALE", "NO_DATA", "NOT_FOUND", "UNAVAILABLE"]
 NavResolutionSource = Literal["EXACT", "PLAN_OVERRIDE", "BUILTIN_PVD"]
-DividendPolicy = Literal["PAYING", "NON_PAYING", "UNKNOWN", "NOT_INDICATED"]
+DividendPolicy = Literal["PAYING", "NON_PAYING", "UNKNOWN"]
+ReturnBasis = Literal["TOTAL_RETURN", "NAV_PRICE_ONLY"]
+DividendDataQuality = Literal["COMPLETE", "PARTIAL", "UNAVAILABLE"]
+FxHedgingPolicy = Literal["HEDGED", "UNHEDGED", "VARIABLE", "UNKNOWN"]
 DataQuality = Literal["FULL", "LIMITED", "INSUFFICIENT"]
-CurrencySource = Literal["INFERRED", "DEFAULT"]
+CurrencySource = Literal["PROVIDER", "INFERRED", "DEFAULT"]
 FundTimeframe = Literal["3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"]
 BenchmarkOverlayStatus = Literal["AVAILABLE", "UNAVAILABLE_NO_FX", "UNAVAILABLE_NO_DATA"]
 
@@ -31,8 +34,32 @@ class FundNavHistory:
 
 
 @dataclass(frozen=True)
+class FundFacts:
+    """Provider-published fund facts. ``None`` means the value could not be obtained."""
+
+    dividend_policy: Optional[DividendPolicy] = None
+    currency: Optional[str] = None
+    fx_hedging: FxHedgingPolicy = "UNKNOWN"
+    # (xd_date, cash per unit); an empty tuple means the provider confirmed no distributions.
+    dividends: Optional[Tuple[Tuple[str, Decimal], ...]] = None
+    # (calendar year, provider total return %), used only to cross-check completeness.
+    annual_returns_pct: Tuple[Tuple[int, Decimal], ...] = ()
+
+
+@dataclass(frozen=True)
+class FundReturnSeries:
+    """Series used for return/risk math, with the basis and dividend completeness it carries."""
+
+    series: Tuple[Tuple[str, Decimal], ...]
+    return_basis: ReturnBasis
+    dividend_data_quality: DividendDataQuality
+    removed_duplicate_dates: Tuple[str, ...] = ()
+    mismatched_years: Tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
 class FundReturnMetrics:
-    """Fixed-horizon trailing return percentages computed from the full NAV series."""
+    """Fixed-horizon trailing return percentages computed from the full return series."""
 
     return_1m_pct: Optional[Decimal] = None
     return_3m_pct: Optional[Decimal] = None
@@ -86,7 +113,8 @@ class FundPerformanceDomain:
     data_quality: DataQuality
     is_stale: bool
     fetched_at: Optional[str]
-    return_basis: Literal["NAV_PRICE_ONLY"]
+    return_basis: ReturnBasis
+    dividend_data_quality: DividendDataQuality
     dividend_policy: DividendPolicy
     caveat_message_th: Optional[str]
     returns: FundReturnMetrics
@@ -138,6 +166,9 @@ class FundCompareItemDomain:
     data_quality: DataQuality
     returns: FundReturnMetrics
     risk: FundRiskMetrics
+    return_basis: ReturnBasis = "NAV_PRICE_ONLY"
+    dividend_data_quality: DividendDataQuality = "UNAVAILABLE"
+    caveat_message_th: Optional[str] = None
     master_fund_ticker: Optional[str] = None
 
 

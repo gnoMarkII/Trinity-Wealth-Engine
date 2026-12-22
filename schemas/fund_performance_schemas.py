@@ -10,19 +10,21 @@ from pydantic import BaseModel, Field
 
 FundTimeframeLiteral = Literal["3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"]
 NavResolutionSourceLiteral = Literal["EXACT", "PLAN_OVERRIDE", "BUILTIN_PVD"]
-DividendPolicyLiteral = Literal["PAYING", "NON_PAYING", "UNKNOWN", "NOT_INDICATED"]
+DividendPolicyLiteral = Literal["PAYING", "NON_PAYING", "UNKNOWN"]
+ReturnBasisLiteral = Literal["TOTAL_RETURN", "NAV_PRICE_ONLY"]
+DividendDataQualityLiteral = Literal["COMPLETE", "PARTIAL", "UNAVAILABLE"]
 DataQualityLiteral = Literal["FULL", "LIMITED", "INSUFFICIENT"]
-CurrencySourceLiteral = Literal["INFERRED", "DEFAULT"]
+CurrencySourceLiteral = Literal["PROVIDER", "INFERRED", "DEFAULT"]
 
 
 class FundReturnMetricsDTO(BaseModel):
-    """Fixed-horizon trailing return percentages computed on the full NAV series."""
+    """Fixed-horizon trailing return percentages computed on the full return series (see return_basis)."""
 
-    return_1m_pct: Optional[float] = Field(default=None, description="1-month NAV return (%)")
-    return_3m_pct: Optional[float] = Field(default=None, description="3-month NAV return (%)")
-    return_6m_pct: Optional[float] = Field(default=None, description="6-month NAV return (%)")
-    return_ytd_pct: Optional[float] = Field(default=None, description="Year-to-date NAV return (%)")
-    return_1y_pct: Optional[float] = Field(default=None, description="1-year NAV return (%)")
+    return_1m_pct: Optional[float] = Field(default=None, description="1-month return (%)")
+    return_3m_pct: Optional[float] = Field(default=None, description="3-month return (%)")
+    return_6m_pct: Optional[float] = Field(default=None, description="6-month return (%)")
+    return_ytd_pct: Optional[float] = Field(default=None, description="Year-to-date return (%)")
+    return_1y_pct: Optional[float] = Field(default=None, description="1-year return (%)")
     cagr_3y_pct: Optional[float] = Field(default=None, description="3-year annualized return CAGR (%)")
     cagr_5y_pct: Optional[float] = Field(default=None, description="5-year annualized return CAGR (%)")
     since_inception_cagr_pct: Optional[float] = Field(
@@ -51,7 +53,7 @@ class FundNavPointDTO(BaseModel):
 
     date: str = Field(description="Date (YYYY-MM-DD)")
     nav: float = Field(description="NAV per unit")
-    drawdown_pct: float = Field(description="Drawdown from running peak (%)")
+    drawdown_pct: float = Field(description="Drawdown from running peak (%), on the return_basis series")
 
 
 BenchmarkOverlayStatusLiteral = Literal["AVAILABLE", "UNAVAILABLE_NO_FX", "UNAVAILABLE_NO_DATA"]
@@ -66,7 +68,7 @@ class FundBenchmarkPointDTO(BaseModel):
 
 
 class MasterBenchmarkOverlayDTO(BaseModel):
-    """FX-converted, dividend-adjusted master fund benchmark comparison overlay."""
+    """Dividend-adjusted master fund overlay (USD for hedged funds, else converted to fund currency)."""
 
     master_ticker: str
     master_name: Optional[str] = None
@@ -100,7 +102,7 @@ class FundPerformanceDTO(BaseModel):
         default=None, description="Daily percent change derived from the last two NAV points"
     )
     currency: str = Field(default="THB", description="Fund share-class currency")
-    currency_source: CurrencySourceLiteral = Field(default="DEFAULT", description="Whether currency was inferred")
+    currency_source: CurrencySourceLiteral = Field(default="DEFAULT", description="Where the currency came from")
     timeframe: FundTimeframeLiteral = Field(default="3Y", description="Selected timeframe for risk metrics and chart")
     effective_start_date: Optional[str] = Field(default=None, description="First NAV date in selected timeframe")
     effective_end_date: Optional[str] = Field(default=None, description="Last NAV date in selected timeframe")
@@ -108,8 +110,11 @@ class FundPerformanceDTO(BaseModel):
     data_quality: DataQualityLiteral = Field(default="INSUFFICIENT", description="Data coverage quality level")
     is_stale: bool = Field(default=False, description="True if served from expired cache during upstream failure")
     fetched_at: Optional[str] = Field(default=None, description="ISO UTC timestamp of cached/fetched history")
-    return_basis: Literal["NAV_PRICE_ONLY"] = Field(
-        default="NAV_PRICE_ONLY", description="Return basis (always excludes cash dividends)"
+    return_basis: ReturnBasisLiteral = Field(
+        default="NAV_PRICE_ONLY", description="Whether returns and risk include reinvested cash dividends"
+    )
+    dividend_data_quality: DividendDataQualityLiteral = Field(
+        default="UNAVAILABLE", description="Completeness of the dividend history behind the returns"
     )
     dividend_policy: DividendPolicyLiteral = Field(
         default="UNKNOWN", description="Dividend distribution policy classification"
@@ -164,6 +169,9 @@ class FundCompareItemDTO(BaseModel):
     currency: str = "THB"
     is_stale: bool = False
     dividend_policy: DividendPolicyLiteral = "UNKNOWN"
+    return_basis: ReturnBasisLiteral = "NAV_PRICE_ONLY"
+    dividend_data_quality: DividendDataQualityLiteral = "UNAVAILABLE"
+    caveat_message_th: Optional[str] = None
     data_quality: DataQualityLiteral = "INSUFFICIENT"
     returns: FundReturnMetricsDTO = Field(default_factory=FundReturnMetricsDTO)
     risk: FundRiskMetricsDTO = Field(default_factory=FundRiskMetricsDTO)

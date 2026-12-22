@@ -39,3 +39,9 @@ def test_normalize_already_valid_ticker():
 def test_normalize_unknown():
     assert normalize_set_company_name("") is None
     assert normalize_set_company_name("บริษัท ไม่ทราบชื่อ จำกัด (มหาชน)") is None
+
+
+def test_bank_names_with_space_after_prefix_resolve():
+    assert normalize_set_company_name("ธนาคาร กรุงไทย จำกัด (มหาชน)") == "KTB"
+    assert normalize_set_company_name("ธนาคาร กรุงเทพ จำกัด (มหาชน)") == "BBL"
+    assert normalize_set_company_name("หุ้นสามัญ ธนาคาร กสิกรไทย จำกัด (มหาชน)") == "KBANK"

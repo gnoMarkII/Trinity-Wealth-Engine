@@ -52,6 +52,8 @@ def evaluate_held_fund_advisory_flags(
             ),
             "sharpe_proxy": float(item["sharpe_proxy"]) if item.get("sharpe_proxy") is not None else None,
             "dividend_policy": str(item.get("dividend_policy") or "UNKNOWN"),
+            "return_basis": str(item.get("return_basis") or "NAV_PRICE_ONLY"),
+            "dividend_data_quality": str(item.get("dividend_data_quality") or "UNAVAILABLE"),
             "data_quality": str(item.get("data_quality") or "INSUFFICIENT"),
             "is_stale": bool(item.get("is_stale", False)),
         }

@@ -18,6 +18,7 @@ class MasterFundEntry:
     sector_breakdown: List[Tuple[str, Decimal]]   # (gics_sector_en, weight_pct)
     as_of_date: str = "2026-03-31"
     is_curated: bool = True
+    price_symbol: Optional[str] = None  # USD-quoted Yahoo symbol; None when no public price exists
 
 
 # Catalog of recognized Master ETFs and Active Funds
@@ -26,6 +27,7 @@ _MASTER_FUND_CATALOG: list[MasterFundEntry] = [
     MasterFundEntry(
         master_name="iShares Core S&P 500 ETF",
         master_ticker="IVV",
+        price_symbol="IVV",
         top_holdings=[
             ("MSFT", "Microsoft Corporation", Decimal("7.1")),
             ("AAPL", "Apple Inc.", Decimal("6.9")),
@@ -56,6 +58,7 @@ _MASTER_FUND_CATALOG: list[MasterFundEntry] = [
     MasterFundEntry(
         master_name="JPMorgan Nasdaq Equity Premium Income ETF",
         master_ticker="JEPQ",
+        price_symbol="JEPQ",
         top_holdings=[
             ("MSFT", "Microsoft Corporation", Decimal("7.8")),
             ("AAPL", "Apple Inc.", Decimal("7.5")),
@@ -83,6 +86,7 @@ _MASTER_FUND_CATALOG: list[MasterFundEntry] = [
     MasterFundEntry(
         master_name="iShares Edge MSCI World Value Factor UCITS ETF",
         master_ticker="IWVL",
+        price_symbol="IWVL.L",
         top_holdings=[
             ("CSCO", "Cisco Systems Inc.", Decimal("2.4")),
             ("INTC", "Intel Corporation", Decimal("2.1")),
@@ -184,6 +188,7 @@ _MASTER_FUND_CATALOG: list[MasterFundEntry] = [
     MasterFundEntry(
         master_name="Vanguard Total International Stock ETF",
         master_ticker="VXUS",
+        price_symbol="VXUS",
         top_holdings=[
             ("TSM", "Taiwan Semiconductor Manufacturing", Decimal("2.1")),
             ("ASML", "ASML Holding NV", Decimal("1.8")),
@@ -214,6 +219,7 @@ _MASTER_FUND_CATALOG: list[MasterFundEntry] = [
     MasterFundEntry(
         master_name="Vanguard FTSE All-World High Dividend Yield UCITS ETF",
         master_ticker="VHYA",
+        price_symbol="VHYA.L",
         top_holdings=[
             ("JPM", "JPMorgan Chase & Co.", Decimal("2.05")),
             ("005930.KS", "Samsung Electronics Co. Ltd.", Decimal("1.75")),

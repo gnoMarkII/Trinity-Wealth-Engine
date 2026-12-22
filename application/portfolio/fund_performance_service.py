@@ -24,6 +24,7 @@ from application.portfolio.pvd_proxy_resolver import (
     resolve_pvd_proxy_override,
 )
 from core.portfolio.fund_performance_calculator import (
+    build_fund_return_series,
     compute_holdings_overlap,
     compute_master_benchmark_overlay,
     compute_multi_fund_comparison,
@@ -31,6 +32,7 @@ from core.portfolio.fund_performance_calculator import (
     compute_weekly_pairwise_correlation,
 )
 from core.portfolio.fund_performance_models import (
+    FundFacts,
     FundPerformanceDomain,
     FundTimeframe,
     NavResolutionSource,
@@ -167,6 +169,7 @@ class FundPerformanceService:
             is_stale=domain.is_stale,
             fetched_at=domain.fetched_at,
             return_basis=domain.return_basis,
+            dividend_data_quality=domain.dividend_data_quality,
             dividend_policy=domain.dividend_policy,
             caveat_message_th=domain.caveat_message_th,
             is_held_in_portfolio=is_held,
@@ -200,10 +203,22 @@ class FundPerformanceService:
             ],
         )
 
+    def _fetch_fund_facts(self, fund_id: Optional[str]) -> Optional[FundFacts]:
+        """Load provider facts fail-open; None makes the calculator label results NAV-only."""
+        if not fund_id:
+            return None
+        try:
+            facts = self._fund_port.fetch_fund_facts(fund_id)
+        except Exception as e:
+            log.warning("Fail-open fund facts fetch failed for id=%s: %s", fund_id, e)
+            return None
+        return facts if isinstance(facts, FundFacts) else None
+
     def _build_benchmark_overlay_dto(
         self,
         fetch_sym: str,
         fund_series: Tuple[Tuple[str, Decimal], ...],
+        facts: Optional[FundFacts],
         fund_currency: str,
         timeframe: FundTimeframe,
     ) -> Optional[MasterBenchmarkOverlayDTO]:
@@ -219,22 +234,30 @@ class FundPerformanceService:
         master_ticker = str(raw_ticker or "").strip().upper()
         if not master_ticker:
             return None
-        master_name = getattr(const_data, "master_fund_name", None) if const_data is not None else None
+        master_name = getattr(const_data, "master_fund_name", None)
+        price_symbol = getattr(const_data, "master_price_symbol", None)
+        fx_hedging = facts.fx_hedging if facts is not None else "UNKNOWN"
 
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_master = executor.submit(
-                self._benchmark_port.fetch_adjusted_benchmark_series, master_ticker, "max"
-            )
-            fut_fx = (
-                executor.submit(self._benchmark_port.fetch_daily_fx_series, "THB=X", "max")
-                if fund_currency == "THB"
-                else None
-            )
-            master_series = fut_master.result()
-            fx_series = fut_fx.result() if fut_fx is not None else ()
+        master_series: Tuple[Tuple[str, Decimal], ...] = ()
+        fx_series: Tuple[Tuple[str, Decimal], ...] = ()
+        if price_symbol:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                fut_master = executor.submit(
+                    self._benchmark_port.fetch_adjusted_benchmark_series, str(price_symbol), "max"
+                )
+                fut_fx = (
+                    executor.submit(self._benchmark_port.fetch_daily_fx_series, "THB=X", "max")
+                    if fund_currency == "THB" and fx_hedging != "HEDGED"
+                    else None
+                )
+                master_series = fut_master.result()
+                fx_series = fut_fx.result() if fut_fx is not None else ()
 
+        fund_returns = build_fund_return_series(fund_series, facts)
         ov = compute_master_benchmark_overlay(
-            fund_series=fund_series,
+            fund_series=fund_returns.series,
+            fund_return_basis=fund_returns.return_basis,
+            fx_hedging=fx_hedging,
             master_ticker=master_ticker,
             master_series=master_series,
             fx_usd_thb_series=fx_series,
@@ -320,9 +343,11 @@ class FundPerformanceService:
             log.debug("Failed to look up fund name for %s: %s", name_lookup_sym, e)
             name_th = None
 
+        facts = self._fetch_fund_facts(history.fund_id)
         domain = compute_single_fund_performance(
             symbol=clean_sym,
             nav_series=history.series,
+            facts=facts,
             timeframe=timeframe,
             name_th=name_th,
             resolved_proxy_symbol=resolved_proxy_symbol,
@@ -341,6 +366,7 @@ class FundPerformanceService:
             dto.benchmark_overlay = self._build_benchmark_overlay_dto(
                 fetch_sym=fetch_sym,
                 fund_series=history.series,
+                facts=facts,
                 fund_currency=domain.currency,
                 timeframe=timeframe,
             )
@@ -389,6 +415,7 @@ class FundPerformanceService:
             dom = compute_single_fund_performance(
                 symbol=sym,
                 nav_series=b["series"],
+                facts=b["facts"],
                 timeframe="3Y",
                 name_th=b.get("name_th"),
                 resolved_proxy_symbol=b.get("resolved_proxy_symbol"),
@@ -409,6 +436,8 @@ class FundPerformanceService:
                     "max_drawdown_pct": _opt_float(dom.risk.max_drawdown_pct),
                     "sharpe_proxy": _opt_float(dom.risk.sharpe_proxy),
                     "dividend_policy": dom.dividend_policy,
+                    "return_basis": dom.return_basis,
+                    "dividend_data_quality": dom.dividend_data_quality,
                     "data_quality": dom.data_quality,
                     "is_stale": dom.is_stale,
                 }
@@ -416,12 +445,15 @@ class FundPerformanceService:
 
         pair_correlations: List[Dict[str, Any]] = []
         pair_overlap_totals: List[Dict[str, Any]] = []
+        return_series = {
+            str(b["symbol"]): build_fund_return_series(b["series"], b["facts"]).series for b in usable
+        }
         for i in range(len(usable)):
             for j in range(i + 1, len(usable)):
                 ba, bb = usable[i], usable[j]
                 sa, sb = str(ba["symbol"]), str(bb["symbol"])
                 corr = compute_weekly_pairwise_correlation(
-                    ba["series"], bb["series"], symbol_a=sa, symbol_b=sb, window_timeframe="3Y"
+                    return_series[sa], return_series[sb], symbol_a=sa, symbol_b=sb, window_timeframe="3Y"
                 )
                 if corr.correlation is not None:
                     pair_correlations.append(
@@ -504,6 +536,7 @@ class FundPerformanceService:
         return {
             "symbol": symbol,
             "fund_id": history.fund_id,
+            "facts": self._fetch_fund_facts(history.fund_id) if history.status in ("OK", "STALE") else None,
             "status": history.status,
             "name_th": name_th,
             "resolved_proxy_symbol": resolved_proxy_symbol,
@@ -594,6 +627,9 @@ class FundPerformanceService:
                     currency=f.currency,
                     is_stale=f.is_stale,
                     dividend_policy=f.dividend_policy,
+                    return_basis=f.return_basis,
+                    dividend_data_quality=f.dividend_data_quality,
+                    caveat_message_th=f.caveat_message_th,
                     data_quality=f.data_quality,
                     returns=FundReturnMetricsDTO(
                         return_1m_pct=_opt_float(f.returns.return_1m_pct),

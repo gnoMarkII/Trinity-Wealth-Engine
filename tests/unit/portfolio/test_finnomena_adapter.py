@@ -294,3 +294,50 @@ def test_per_fund_nav_cache_and_legacy_fallback(tmp_path):
         res_b2 = adapter2.fetch_nav_history("FUND-B")
         assert res_a2.status == "OK" and len(res_a2.series) == 1
         assert res_b2.status == "OK" and len(res_b2.series) == 2
+
+
+def test_fetch_fund_facts_parses_caches_and_separates_unavailable_from_empty(tmp_path):
+    from decimal import Decimal
+
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    payloads = {
+        "profile": {
+            "dividend_policy": "จ่าย",
+            "currency": "THB",
+            "exchange_rate_risk_spectrum": "ป้องกันความเสี่ยงอัตราแลกเปลี่ยนทั้งหมดหรือเกือบทั้งหมด",
+        },
+        "dividend": {
+            "dividends": [
+                {"xd_date": "2026-05-12T00:00:00Z", "value": "0.7"},
+                {"xd_date": "2025-11-07T00:00:00Z", "value": "0.45"},
+            ]
+        },
+        "performance": {"returns_year": [{"year": 2024, "value": None}, {"year": 2025, "value": -8.11836}]},
+    }
+    with patch.object(adapter, "_fetch_fund_fact_part", side_effect=lambda _fid, part: payloads[part]) as fetch:
+        facts = adapter.fetch_fund_facts("FID1")
+        assert adapter.fetch_fund_facts("FID1") == facts
+        assert fetch.call_count == 3
+    assert (facts.dividend_policy, facts.currency, facts.fx_hedging) == ("PAYING", "THB", "HEDGED")
+    assert facts.dividends == (("2025-11-07", Decimal("0.45")), ("2026-05-12", Decimal("0.7")))
+    assert facts.annual_returns_pct == ((2025, Decimal("-8.11836")),)
+
+    # A new instance reads the disk cache without touching the network.
+    reloaded = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    with patch.object(reloaded, "_fetch_fund_fact_part", side_effect=AssertionError("network")):
+        assert reloaded.fetch_fund_facts("FID1") == facts
+
+    # A failed dividend request stays unknown, is not cached, and is not retried immediately.
+    payloads["dividend"] = None
+    with patch.object(adapter, "_fetch_fund_fact_part", side_effect=lambda _fid, part: payloads[part]) as fetch:
+        assert adapter.fetch_fund_facts("FID2").dividends is None
+        assert adapter.fetch_fund_facts("FID2").dividends is None
+        assert fetch.call_count == 3
+        adapter._fund_facts_failed_at.clear()
+        payloads["dividend"] = {"dividends": None}
+        assert adapter.fetch_fund_facts("FID2").dividends == ()
+
+    # One unreadable row invalidates the history instead of silently understating returns.
+    payloads["dividend"] = {"dividends": [{"xd_date": "2026-05-12", "value": "0.7"}, {"xd_date": None, "value": "1"}]}
+    with patch.object(adapter, "_fetch_fund_fact_part", side_effect=lambda _fid, part: payloads[part]):
+        assert adapter.fetch_fund_facts("FID3").dividends is None

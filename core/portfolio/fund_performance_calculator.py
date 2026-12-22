@@ -5,6 +5,7 @@ Architecture Layer: core/portfolio/ (Pure Domain — zero framework/adapter/I/O 
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -12,21 +13,26 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from core.portfolio.fund_performance_models import (
     CurrencySource,
     DataQuality,
+    DividendDataQuality,
     DividendPolicy,
     FundBenchmarkPoint,
     FundCompareDomain,
     FundCompareItemDomain,
+    FundFacts,
     FundNavPoint,
     FundNormalizedPoint,
     FundOverlapItem,
     FundPairwiseCorrelation,
     FundPerformanceDomain,
     FundReturnMetrics,
+    FundReturnSeries,
     FundRiskMetrics,
     FundTimeframe,
+    FxHedgingPolicy,
     MasterBenchmarkOverlayDomain,
     NavHistoryStatus,
     NavResolutionSource,
+    ReturnBasis,
 )
 
 DEFAULT_RISK_FREE_RATE_PCT = Decimal("2.0")
@@ -37,22 +43,15 @@ _DAYS_PER_YEAR = Decimal("365.25")
 _TWO_DP = Decimal("0.01")
 _FOUR_DP = Decimal("0.0001")
 
-_DIVIDEND_SUFFIX_RE = re.compile(
-    r"(?:-(?:ID|DIV|RD|LD|D)|\((?:ID|DIV|RD|LD|D)\))+$",
-    re.IGNORECASE,
-)
 _USD_SUFFIX_RE = re.compile(r"(?:-USD|\(USD\))$", re.IGNORECASE)
 
-# (lookback_days, tolerance_days)
-_TIMEFRAME_CONFIG: Dict[str, Tuple[Optional[int], int]] = {
-    "3M": (90, 10),
-    "6M": (180, 10),
-    "YTD": (None, 31),
-    "1Y": (365, 45),
-    "3Y": (1095, 45),
-    "5Y": (1826, 60),
-    "MAX": (None, 0),
-}
+# Calendar-month lookback per timeframe (YTD and MAX are resolved separately).
+_TIMEFRAME_MONTHS: Dict[str, int] = {"3M": 3, "6M": 6, "1Y": 12, "3Y": 36, "5Y": 60}
+# How old the last NAV on or before a target date may be (covers long public holidays).
+_MAX_ANCHOR_AGE_DAYS = 14
+
+_DUPLICATE_DIVIDEND_WINDOW_DAYS = 7
+_ANNUAL_RETURN_TOLERANCE_PCT = Decimal("0.5")
 
 
 def _q2(value: Decimal) -> Decimal:
@@ -88,30 +87,149 @@ def _normalize_series(raw_series: Sequence[Tuple[str, Decimal]]) -> List[Tuple[d
 
 
 def classify_dividend_policy(symbol: str, name_th: Optional[str] = None) -> DividendPolicy:
-    """Classify dividend policy strictly from fund name first, avoiding bare 'ปันผล' false positives."""
+    """Classify dividend policy from an explicit statement in the fund name, else UNKNOWN."""
     clean_name = (name_th or "").strip()
-    clean_sym = (symbol or "").strip().upper()
+    if "ไม่จ่ายเงินปันผล" in clean_name or "ไม่จ่ายปันผล" in clean_name:
+        return "NON_PAYING"
+    if "จ่ายเงินปันผล" in clean_name or "จ่ายปันผล" in clean_name:
+        return "PAYING"
+    return "UNKNOWN"
 
-    if clean_name:
-        if "ไม่จ่ายเงินปันผล" in clean_name or "ไม่จ่ายปันผล" in clean_name:
-            return "NON_PAYING"
-        if "จ่ายเงินปันผล" in clean_name or "จ่ายปันผล" in clean_name:
+
+def _resolve_dividend_policy(
+    symbol: str, name_th: Optional[str], facts: Optional[FundFacts]
+) -> DividendPolicy:
+    """Prefer actual distributions, then the provider's stated policy, then the fund name."""
+    if facts is not None:
+        if facts.dividends:
             return "PAYING"
-
-    # Strip trailing share-class tags like -A / (A) before checking dividend suffix?
-    # Keep direct suffix match per spec (e.g. -D, (D), -ID, -DIV, -RD, -LD).
-    has_div_suffix = bool(_DIVIDEND_SUFFIX_RE.search(clean_sym))
-    if not clean_name or has_div_suffix or ("ปันผล" in clean_name):
-        return "UNKNOWN"
-    return "NOT_INDICATED"
+        if facts.dividend_policy is not None:
+            return facts.dividend_policy
+    return classify_dividend_policy(symbol, name_th)
 
 
-def _build_dividend_caveat(policy: DividendPolicy) -> Optional[str]:
+def _resolve_currency(
+    symbol: str, name_th: Optional[str], facts: Optional[FundFacts]
+) -> Tuple[str, CurrencySource]:
+    if facts is not None and facts.currency:
+        return facts.currency.strip().upper(), "PROVIDER"
+    return infer_fund_currency(symbol, name_th)
+
+
+def _build_dividend_caveat(policy: DividendPolicy, returns: FundReturnSeries) -> Optional[str]:
+    if returns.return_basis == "NAV_PRICE_ONLY":
+        if policy == "NON_PAYING":
+            return None
+        return "ไม่สามารถดึงประวัติเงินปันผลได้ ผลตอบแทนคำนวณจากส่วนต่าง NAV เท่านั้น (ไม่รวมเงินปันผล)"
+    if returns.dividend_data_quality == "PARTIAL":
+        reasons: List[str] = []
+        if returns.mismatched_years:
+            years = ", ".join(str(y) for y in returns.mismatched_years)
+            reasons.append(f"ผลตอบแทนปี {years} ไม่ตรงกับแหล่งอ้างอิง")
+        if returns.removed_duplicate_dates:
+            dates = ", ".join(returns.removed_duplicate_dates)
+            reasons.append(f"ตัดรายการปันผลที่น่าจะซ้ำ ({dates})")
+        return "ข้อมูลเงินปันผลอาจไม่ครบหรือคลาดเคลื่อน: " + "; ".join(reasons)
     if policy == "PAYING":
-        return "กองทุนนี้มีนโยบายจ่ายเงินปันผล ผลตอบแทนที่แสดงคำนวณจากส่วนต่าง NAV เท่านั้น (ไม่รวมเงินปันผล)"
-    if policy == "UNKNOWN":
-        return "ไม่ทราบนโยบายจ่ายเงินปันผลที่แน่ชัด ผลตอบแทนคำนวณจากส่วนต่าง NAV เท่านั้น (ไม่รวมเงินปันผล)"
+        return "ผลตอบแทนรวมเงินปันผลแล้ว โดยสมมติว่านำปันผลก่อนหักภาษีไปลงทุนต่อที่ NAV วัน XD"
     return None
+
+
+def _remove_duplicate_dividends(
+    nav: Sequence[Tuple[date, str, Decimal]],
+    dividends: Sequence[Tuple[date, str, Decimal]],
+) -> Tuple[List[Tuple[date, str, Decimal]], Tuple[str, ...]]:
+    """Drop a repeated distribution only when NAV went ex-dividend on exactly one of the two dates."""
+
+    def went_ex(xd: date, cash: Decimal) -> bool:
+        for idx in range(1, len(nav)):
+            if nav[idx][0] >= xd:
+                prev_v = nav[idx - 1][2]
+                return nav[idx][2] - prev_v <= -cash / Decimal("2")
+        return False
+
+    kept: List[Tuple[date, str, Decimal]] = []
+    removed: List[str] = []
+    for item in dividends:
+        prev = kept[-1] if kept else None
+        if (
+            prev is not None
+            and prev[2] == item[2]
+            and (item[0] - prev[0]).days <= _DUPLICATE_DIVIDEND_WINDOW_DAYS
+        ):
+            prev_ex, item_ex = went_ex(prev[0], prev[2]), went_ex(item[0], item[2])
+            if prev_ex and not item_ex:
+                removed.append(item[1])
+                continue
+            if item_ex and not prev_ex:
+                removed.append(prev[1])
+                kept[-1] = item
+                continue
+        kept.append(item)
+    return kept, tuple(removed)
+
+
+def _find_mismatched_years(
+    series: Sequence[Tuple[date, str, Decimal]],
+    annual_returns_pct: Sequence[Tuple[int, Decimal]],
+) -> Tuple[int, ...]:
+    """List completed calendar years whose return disagrees with the provider's published figure."""
+    year_end: Dict[int, Decimal] = {}
+    for d, _, val in series:
+        year_end[d.year] = val
+    last_year = series[-1][0].year
+    out: List[int] = []
+    for year, reference in annual_returns_pct:
+        if year >= last_year or year not in year_end or year - 1 not in year_end:
+            continue
+        actual = ((year_end[year] / year_end[year - 1]) - _ONE) * _HUNDRED
+        if abs(actual - reference) > _ANNUAL_RETURN_TOLERANCE_PCT:
+            out.append(year)
+    return tuple(sorted(out))
+
+
+def build_fund_return_series(
+    nav_series: Sequence[Tuple[str, Decimal]],
+    facts: Optional[FundFacts] = None,
+) -> FundReturnSeries:
+    """Build a total-return series by reinvesting distributions at the ex-date NAV.
+
+    Falls back to the plain NAV series, labelled NAV_PRICE_ONLY, when distributions are unknown.
+    """
+    nav = _normalize_series(nav_series)
+    plain = tuple((d_str, val) for _, d_str, val in nav)
+    if not nav or facts is None or facts.dividends is None:
+        return FundReturnSeries(
+            series=plain, return_basis="NAV_PRICE_ONLY", dividend_data_quality="UNAVAILABLE"
+        )
+
+    cash_by_date = [
+        (d, d_str, cash)
+        for d, d_str, cash in sorted(
+            (date.fromisoformat(xd[:10]), xd[:10], cash) for xd, cash in facts.dividends if cash > _ZERO
+        )
+        if d > nav[0][0]
+    ]
+    kept, removed = _remove_duplicate_dividends(nav, cash_by_date)
+
+    units = _ONE
+    pending = 0
+    total: List[Tuple[date, str, Decimal]] = []
+    for d, d_str, val in nav:
+        while pending < len(kept) and kept[pending][0] <= d:
+            units *= _ONE + kept[pending][2] / val
+            pending += 1
+        total.append((d, d_str, val * units))
+
+    mismatched = _find_mismatched_years(total, facts.annual_returns_pct)
+    quality: DividendDataQuality = "PARTIAL" if (mismatched or removed) else "COMPLETE"
+    return FundReturnSeries(
+        series=tuple((d_str, val) for _, d_str, val in total),
+        return_basis="TOTAL_RETURN",
+        dividend_data_quality=quality,
+        removed_duplicate_dates=removed,
+        mismatched_years=mismatched,
+    )
 
 
 def infer_fund_currency(symbol: str, name_th: Optional[str] = None) -> Tuple[str, CurrencySource]:
@@ -124,73 +242,49 @@ def infer_fund_currency(symbol: str, name_th: Optional[str] = None) -> Tuple[str
     return "THB", "DEFAULT"
 
 
+def _shift_months(anchor: date, months: int) -> date:
+    """Return the same calendar day ``months`` earlier, clamped to that month's last day."""
+    year, month0 = divmod(anchor.year * 12 + anchor.month - 1 - months, 12)
+    month = month0 + 1
+    return date(year, month, min(anchor.day, monthrange(year, month)[1]))
+
+
+def _window_target(latest: date, timeframe: FundTimeframe) -> Optional[date]:
+    """Return the calendar start date of a timeframe (None for MAX)."""
+    if timeframe == "MAX":
+        return None
+    if timeframe == "YTD":
+        return date(latest.year - 1, 12, 31)
+    return _shift_months(latest, _TIMEFRAME_MONTHS[timeframe])
+
+
 def _find_anchor_index(
     series: Sequence[Tuple[date, str, Decimal]],
     target_date: date,
-    tolerance_days: int,
 ) -> Optional[int]:
-    """Return index whose date is closest to target_date within tolerance_days (excluding latest point)."""
-    if len(series) < 2:
-        return None
-    target_ord = target_date.toordinal()
+    """Return the last index on or before target_date, or None when history does not reach it."""
     best_idx: Optional[int] = None
-    best_diff = tolerance_days + 1
-    for idx in range(len(series) - 1):
-        diff = abs(series[idx][0].toordinal() - target_ord)
-        if diff <= tolerance_days and diff < best_diff:
-            best_diff = diff
-            best_idx = idx
+    for idx, item in enumerate(series):
+        if item[0] > target_date:
+            break
+        best_idx = idx
+    if best_idx is None or (target_date - series[best_idx][0]).days > _MAX_ANCHOR_AGE_DAYS:
+        return None
     return best_idx
 
 
-def _compute_trailing_return_pct(
+def _compute_return_since_pct(
     series: Sequence[Tuple[date, str, Decimal]],
-    lookback_days: int,
-    tolerance_days: int,
-    annualize: bool = False,
+    target_date: date,
+    annualize_years: Optional[int] = None,
 ) -> Optional[Decimal]:
-    if len(series) < 2:
+    anchor_idx = _find_anchor_index(series, target_date)
+    if anchor_idx is None or anchor_idx >= len(series) - 1:
         return None
-    latest_d, _, latest_v = series[-1]
-    target_d = date.fromordinal(latest_d.toordinal() - lookback_days)
-    anchor_idx = _find_anchor_index(series, target_d, tolerance_days)
-    if anchor_idx is None:
-        return None
-    anchor_d, _, anchor_v = series[anchor_idx]
-    if anchor_v <= _ZERO:
-        return None
-    span_days = (latest_d - anchor_d).days
-    if span_days <= 0:
-        return None
-    ratio = latest_v / anchor_v
-    if annualize:
-        exponent = _DAYS_PER_YEAR / Decimal(span_days)
-        pct = (_pow_decimal(ratio, exponent) - _ONE) * _HUNDRED
-    else:
-        pct = (ratio - _ONE) * _HUNDRED
-    return _q2(pct)
-
-
-def _compute_ytd_return_pct(series: Sequence[Tuple[date, str, Decimal]]) -> Optional[Decimal]:
-    if len(series) < 2:
-        return None
-    latest_d, _, latest_v = series[-1]
-    prev_year = latest_d.year - 1
-    prev_year_end = date(prev_year, 12, 31)
-    # Last trading day of the prior year within 31 days of Dec 31.
-    best_idx: Optional[int] = None
-    for idx in range(len(series) - 2, -1, -1):
-        d = series[idx][0]
-        if d.year < latest_d.year:
-            if (prev_year_end - d).days <= 31:
-                best_idx = idx
-            break
-    if best_idx is None:
-        return None
-    anchor_v = series[best_idx][2]
-    if anchor_v <= _ZERO:
-        return None
-    return _q2(((latest_v / anchor_v) - _ONE) * _HUNDRED)
+    ratio = series[-1][2] / series[anchor_idx][2]
+    if annualize_years is not None:
+        ratio = _pow_decimal(ratio, _ONE / Decimal(annualize_years))
+    return _q2((ratio - _ONE) * _HUNDRED)
 
 
 def _compute_cagr_pct(
@@ -214,14 +308,18 @@ def _compute_fixed_horizon_returns(
         return FundReturnMetrics()
     first_d, _, first_v = full_series[0]
     last_d, _, last_v = full_series[-1]
+
+    def since(months: int, years: Optional[int] = None) -> Optional[Decimal]:
+        return _compute_return_since_pct(full_series, _shift_months(last_d, months), years)
+
     return FundReturnMetrics(
-        return_1m_pct=_compute_trailing_return_pct(full_series, 30, 10, annualize=False),
-        return_3m_pct=_compute_trailing_return_pct(full_series, 90, 10, annualize=False),
-        return_6m_pct=_compute_trailing_return_pct(full_series, 180, 10, annualize=False),
-        return_ytd_pct=_compute_ytd_return_pct(full_series),
-        return_1y_pct=_compute_trailing_return_pct(full_series, 365, 45, annualize=False),
-        cagr_3y_pct=_compute_trailing_return_pct(full_series, 1095, 45, annualize=True),
-        cagr_5y_pct=_compute_trailing_return_pct(full_series, 1826, 60, annualize=True),
+        return_1m_pct=since(1),
+        return_3m_pct=since(3),
+        return_6m_pct=since(6),
+        return_ytd_pct=_compute_return_since_pct(full_series, date(last_d.year - 1, 12, 31)),
+        return_1y_pct=since(12),
+        cagr_3y_pct=since(36, years=3),
+        cagr_5y_pct=since(60, years=5),
         since_inception_cagr_pct=_compute_cagr_pct(first_d, first_v, last_d, last_v, min_span_days=365),
     )
 
@@ -230,58 +328,84 @@ def _slice_series_for_timeframe(
     full_series: Sequence[Tuple[date, str, Decimal]],
     timeframe: FundTimeframe,
 ) -> List[Tuple[date, str, Decimal]]:
-    if not full_series or timeframe == "MAX":
+    """Slice from the last point on or before the timeframe start (same base as trailing returns)."""
+    if not full_series:
+        return []
+    target = _window_target(full_series[-1][0], timeframe)
+    if target is None:
         return list(full_series)
-    latest_d = full_series[-1][0]
-    if timeframe == "YTD":
-        # Prefer last trading day of prior year as base; else first day of current year.
-        prior_idx: Optional[int] = None
-        for idx in range(len(full_series) - 1, -1, -1):
-            if full_series[idx][0].year < latest_d.year:
-                prior_idx = idx
-                break
-        if prior_idx is not None:
-            return list(full_series[prior_idx:])
-        return [item for item in full_series if item[0].year == latest_d.year]
+    anchor_idx = _find_anchor_index(full_series, target)
+    if anchor_idx is not None:
+        return list(full_series[anchor_idx:])
+    return [item for item in full_series if item[0] >= target]
 
-    lookback_days, _ = _TIMEFRAME_CONFIG[timeframe]
-    assert lookback_days is not None
-    cutoff_ord = latest_d.toordinal() - lookback_days
-    cutoff_date = date.fromordinal(cutoff_ord)
-    sliced = [item for item in full_series if item[0] >= cutoff_date]
-    return sliced if sliced else list(full_series)
+
+def _slice_between(
+    series: Sequence[Tuple[date, str, Decimal]],
+    start: date,
+    end: date,
+) -> List[Tuple[date, str, Decimal]]:
+    """Slice [start, end], keeping the last earlier point when the series has none on start."""
+    in_range = [item for item in series if start <= item[0] <= end]
+    if not in_range or in_range[0][0] > start:
+        anchor_idx = _find_anchor_index(series, start)
+        if anchor_idx is not None:
+            in_range.insert(0, series[anchor_idx])
+    return in_range
+
+
+def _align_series(
+    series_by_key: Dict[str, Sequence[Tuple[date, str, Decimal]]],
+    timeframe: FundTimeframe,
+) -> Dict[str, List[Tuple[date, str, Decimal]]]:
+    """Cut every series to one common end and start date; empty when they never overlap."""
+    common_end = min(items[-1][0] for items in series_by_key.values())
+    sliced: Dict[str, List[Tuple[date, str, Decimal]]] = {}
+    for key, items in series_by_key.items():
+        window = _slice_series_for_timeframe([i for i in items if i[0] <= common_end], timeframe)
+        if not window:
+            return {}
+        sliced[key] = window
+    common_start = max(window[0][0] for window in sliced.values())
+    aligned = {key: _slice_between(window, common_start, common_end) for key, window in sliced.items()}
+    return aligned if all(aligned.values()) else {}
+
+
+def _build_base100_rows(
+    aligned: Dict[str, List[Tuple[date, str, Decimal]]],
+) -> List[Tuple[str, Dict[str, Decimal]]]:
+    """Forward-fill aligned windows onto their union of dates, rebased to 100 at the common start."""
+    common_start = max(window[0][0] for window in aligned.values())
+    maps = {key: {d_str: val for _, d_str, val in window} for key, window in aligned.items()}
+    base = {key: window[0][2] for key, window in aligned.items()}
+    last_known = dict(base)
+    rows: List[Tuple[str, Dict[str, Decimal]]] = []
+    for d_str in sorted({d_s for window in aligned.values() for d, d_s, _ in window if d >= common_start}):
+        for key, by_date in maps.items():
+            if d_str in by_date:
+                last_known[key] = by_date[d_str]
+        rows.append((d_str, {key: _q2(last_known[key] / base[key] * _HUNDRED) for key in aligned}))
+    return rows
 
 
 def _evaluate_data_quality(
     window_series: Sequence[Tuple[date, str, Decimal]],
-    full_series: Sequence[Tuple[date, str, Decimal]],
     timeframe: FundTimeframe,
     min_observations: int,
 ) -> DataQuality:
     if len(window_series) < min_observations:
         return "INSUFFICIENT"
-    if timeframe == "MAX":
-        return "FULL"
-    latest_d = full_series[-1][0]
-    first_d = window_series[0][0]
-    if timeframe == "YTD":
-        prev_year_end = date(latest_d.year - 1, 12, 31)
-        if first_d.year < latest_d.year and (prev_year_end - first_d).days <= 31:
-            return "FULL"
-        return "LIMITED"
-
-    lookback_days, tolerance_days = _TIMEFRAME_CONFIG[timeframe]
-    assert lookback_days is not None
-    target_ord = latest_d.toordinal() - lookback_days
-    if abs(first_d.toordinal() - target_ord) <= tolerance_days:
+    target = _window_target(window_series[-1][0], timeframe)
+    if target is None or window_series[0][0] <= target:
         return "FULL"
     return "LIMITED"
 
 
 def _compute_drawdown_series(
     window_series: Sequence[Tuple[date, str, Decimal]],
+    nav_by_date: Dict[str, Decimal],
 ) -> Tuple[List[FundNavPoint], Decimal, Optional[str], Optional[str], Optional[int], int, int]:
-    """Build full-resolution NAV+drawdown points and extract MDD peak/trough/recovery."""
+    """Build NAV points with return-series drawdown and extract MDD peak/trough/recovery."""
     if not window_series:
         return [], _ZERO, None, None, None, 0, 0
 
@@ -307,7 +431,7 @@ def _compute_drawdown_series(
             running_peak_str = cur_str
             running_peak_idx = idx
         dd = ((cur_v / running_peak_val) - _ONE) * _HUNDRED if running_peak_val > _ZERO else _ZERO
-        points.append(FundNavPoint(date=cur_str, nav=_q4(cur_v), drawdown_pct=_q2(dd)))
+        points.append(FundNavPoint(date=cur_str, nav=_q4(nav_by_date[cur_str]), drawdown_pct=_q2(dd)))
         if dd < max_dd:
             max_dd = dd
             mdd_peak_date = running_peak_date
@@ -413,6 +537,7 @@ def compute_single_fund_performance(
     symbol: str,
     nav_series: Sequence[Tuple[str, Decimal]],
     *,
+    facts: Optional[FundFacts] = None,
     timeframe: FundTimeframe = "3Y",
     name_th: Optional[str] = None,
     resolved_proxy_symbol: Optional[str] = None,
@@ -424,12 +549,13 @@ def compute_single_fund_performance(
     max_chart_points: int = 260,
 ) -> FundPerformanceDomain:
     """Compute complete single-fund performance and risk domain summary."""
-    full_series = _normalize_series(nav_series)
-    currency, currency_source = infer_fund_currency(symbol, name_th)
-    dividend_policy = classify_dividend_policy(symbol, name_th)
-    caveat_message_th = _build_dividend_caveat(dividend_policy)
+    full_nav = _normalize_series(nav_series)
+    return_series = build_fund_return_series(nav_series, facts)
+    currency, currency_source = _resolve_currency(symbol, name_th, facts)
+    dividend_policy = _resolve_dividend_policy(symbol, name_th, facts)
+    caveat_message_th = _build_dividend_caveat(dividend_policy, return_series)
 
-    if not full_series:
+    if not full_nav:
         return FundPerformanceDomain(
             symbol=symbol,
             name_th=name_th,
@@ -447,7 +573,8 @@ def compute_single_fund_performance(
             data_quality="INSUFFICIENT",
             is_stale=is_stale,
             fetched_at=fetched_at,
-            return_basis="NAV_PRICE_ONLY",
+            return_basis=return_series.return_basis,
+            dividend_data_quality=return_series.dividend_data_quality,
             dividend_policy=dividend_policy,
             caveat_message_th=caveat_message_th,
             returns=FundReturnMetrics(),
@@ -455,10 +582,11 @@ def compute_single_fund_performance(
             nav_series=(),
         )
 
-    latest_d, latest_str, latest_v = full_series[-1]
+    _, latest_str, latest_v = full_nav[-1]
     daily_pct: Optional[Decimal] = None
-    if len(full_series) >= 2 and full_series[-2][2] > _ZERO:
-        daily_pct = _q2(((latest_v / full_series[-2][2]) - _ONE) * _HUNDRED)
+    if len(full_nav) >= 2:
+        daily_pct = _q2(((latest_v / full_nav[-2][2]) - _ONE) * _HUNDRED)
+    full_series = _normalize_series(return_series.series)
 
     # Fixed-horizon trailing returns always computed on the full series.
     returns = _compute_fixed_horizon_returns(full_series)
@@ -468,7 +596,7 @@ def compute_single_fund_performance(
     observations = len(window_series)
     effective_start_date = window_series[0][1]
     effective_end_date = window_series[-1][1]
-    data_quality = _evaluate_data_quality(window_series, full_series, timeframe, min_observations)
+    data_quality = _evaluate_data_quality(window_series, timeframe, min_observations)
 
     (
         full_points,
@@ -478,7 +606,9 @@ def compute_single_fund_performance(
         recovery_days,
         mdd_peak_idx,
         mdd_trough_idx,
-    ) = _compute_drawdown_series(window_series)
+    ) = _compute_drawdown_series(
+        window_series, {d_str: val for _, d_str, val in full_nav}
+    )
 
     if data_quality == "INSUFFICIENT":
         risk = FundRiskMetrics(risk_free_rate_pct=risk_free_rate_pct)
@@ -536,7 +666,8 @@ def compute_single_fund_performance(
         data_quality=data_quality,
         is_stale=is_stale,
         fetched_at=fetched_at,
-        return_basis="NAV_PRICE_ONLY",
+        return_basis=return_series.return_basis,
+        dividend_data_quality=return_series.dividend_data_quality,
         dividend_policy=dividend_policy,
         caveat_message_th=caveat_message_th,
         returns=returns,
@@ -583,11 +714,10 @@ def compute_weekly_pairwise_correlation(
 ) -> FundPairwiseCorrelation:
     """Compute ISO-week Pearson correlation between two funds using common dates."""
     corr_tf = _resolve_correlation_window(window_timeframe)
-    norm_a = _slice_series_for_timeframe(_normalize_series(series_a), corr_tf)
-    norm_b = _slice_series_for_timeframe(_normalize_series(series_b), corr_tf)
-
-    map_a = {d_str: val for _, d_str, val in norm_a}
-    map_b = {d_str: val for _, d_str, val in norm_b}
+    norm_a, norm_b = _normalize_series(series_a), _normalize_series(series_b)
+    aligned = _align_series({"a": norm_a, "b": norm_b}, corr_tf) if norm_a and norm_b else {}
+    map_a = {d_str: val for _, d_str, val in aligned.get("a", [])}
+    map_b = {d_str: val for _, d_str, val in aligned.get("b", [])}
     common_dates = sorted(set(map_a.keys()).intersection(map_b.keys()))
 
     # Keep the last common trading date of each ISO (year, week).
@@ -718,6 +848,7 @@ def compute_multi_fund_comparison(
 ) -> FundCompareDomain:
     """Compare 2-4 funds using aligned Base-100 series, weekly correlations, and overlap."""
     corr_window = _resolve_correlation_window(timeframe)
+    returns_by_sym: Dict[str, FundReturnSeries] = {}
     normalized_by_sym: Dict[str, List[Tuple[date, str, Decimal]]] = {}
     usable_syms: List[str] = []
     currencies: set[str] = set()
@@ -727,76 +858,31 @@ def compute_multi_fund_comparison(
         status: NavHistoryStatus = entry["status"]  # type: ignore[assignment]
         name_th = entry.get("name_th") if isinstance(entry.get("name_th"), str) else None
         raw_series: Sequence[Tuple[str, Decimal]] = entry.get("series", ())  # type: ignore[assignment]
-        norm = _normalize_series(raw_series)
+        facts: Optional[FundFacts] = entry.get("facts")  # type: ignore[assignment]
+        returns_by_sym[sym] = build_fund_return_series(raw_series, facts)
+        norm = _normalize_series(returns_by_sym[sym].series)
         normalized_by_sym[sym] = norm
         if status in ("OK", "STALE") and norm:
             usable_syms.append(sym)
-            cur, _ = infer_fund_currency(sym, name_th)
+            cur, _ = _resolve_currency(sym, name_th, facts)
             currencies.add(cur)
 
-    # Determine aligned window across usable funds within selected timeframe.
+    # One shared start/end window for the chart and risk metrics of all usable funds.
     aligned_start_str: Optional[str] = None
     aligned_end_str: Optional[str] = None
-    sliced_by_sym: Dict[str, List[Tuple[date, str, Decimal]]] = {}
-    for sym in usable_syms:
-        sliced_by_sym[sym] = _slice_series_for_timeframe(normalized_by_sym[sym], timeframe)
-
-    if len(usable_syms) >= 2:
-        start_max = max(sliced_by_sym[s][0][0] for s in usable_syms)
-        end_min = min(sliced_by_sym[s][-1][0] for s in usable_syms)
-        if start_max <= end_min:
-            aligned_start_str = start_max.isoformat()
-            aligned_end_str = end_min.isoformat()
-
-    # Build aligned Base-100 series (using union of dates in aligned range with forward-fill).
     normalized_points: List[FundNormalizedPoint] = []
-    if aligned_start_str and aligned_end_str and len(usable_syms) >= 2:
-        start_d = date.fromisoformat(aligned_start_str)
-        end_d = date.fromisoformat(aligned_end_str)
-        aligned_maps: Dict[str, Dict[str, Decimal]] = {}
-        all_dates_set: set[str] = set()
-        for sym in usable_syms:
-            in_range = [item for item in sliced_by_sym[sym] if start_d <= item[0] <= end_d]
-            if not in_range:
-                aligned_maps = {}
-                break
-            m = {d_s: val for _, d_s, val in in_range}
-            aligned_maps[sym] = m
-            all_dates_set.update(m.keys())
-
-        if aligned_maps and all_dates_set:
-            ordered_dates = sorted(all_dates_set)
-            last_known: Dict[str, Decimal] = {}
-            base_vals: Dict[str, Decimal] = {}
-            # Seed base_vals with the first date that has a value on or after aligned start.
-            raw_rows: List[Tuple[str, Dict[str, Decimal]]] = []
-            for d_s in ordered_dates:
-                for sym in usable_syms:
-                    val = aligned_maps[sym].get(d_s)
-                    if val is not None:
-                        last_known[sym] = val
-                        if sym not in base_vals and val > _ZERO:
-                            base_vals[sym] = val
-                if len(last_known) == len(usable_syms) and len(base_vals) == len(usable_syms):
-                    raw_rows.append(
-                        (
-                            d_s,
-                            {
-                                sym: _q2((last_known[sym] / base_vals[sym]) * _HUNDRED)
-                                for sym in usable_syms
-                            },
-                        )
-                    )
-            if raw_rows:
-                idxs = _downsample_indices(len(raw_rows), max_chart_points)
-                for idx in idxs:
-                    d_s, val_map = raw_rows[idx]
-                    normalized_points.append(
-                        FundNormalizedPoint(
-                            date=d_s,
-                            values=tuple(sorted(val_map.items())),
-                        )
-                    )
+    aligned = (
+        _align_series({sym: normalized_by_sym[sym] for sym in usable_syms}, timeframe)
+        if len(usable_syms) >= 2
+        else {}
+    )
+    if aligned:
+        rows = _build_base100_rows(aligned)
+        aligned_start_str, aligned_end_str = rows[0][0], rows[-1][0]
+        normalized_points = [
+            FundNormalizedPoint(date=rows[idx][0], values=tuple(sorted(rows[idx][1].items())))
+            for idx in _downsample_indices(len(rows), max_chart_points)
+        ]
 
     # Compute per-fund compare items (fixed-horizon returns from full series; risk on aligned window).
     compare_items: List[FundCompareItemDomain] = []
@@ -809,8 +895,9 @@ def compute_multi_fund_comparison(
         is_stale = bool(entry.get("is_stale", False))
         master_ticker = entry.get("master_fund_ticker")
 
-        cur, _ = infer_fund_currency(sym, name_th)
-        policy = classify_dividend_policy(sym, name_th)
+        facts = entry.get("facts")  # type: ignore[assignment]
+        cur, _ = _resolve_currency(sym, name_th, facts)
+        policy = _resolve_dividend_policy(sym, name_th, facts)
         full_norm = normalized_by_sym[sym]
 
         if status not in ("OK", "STALE") or not full_norm:
@@ -833,18 +920,14 @@ def compute_multi_fund_comparison(
             continue
 
         returns = _compute_fixed_horizon_returns(full_norm)
-        if aligned_start_str and aligned_end_str:
-            sd = date.fromisoformat(aligned_start_str)
-            ed = date.fromisoformat(aligned_end_str)
-            risk_window = [item for item in full_norm if sd <= item[0] <= ed]
-        else:
-            risk_window = sliced_by_sym[sym]
-
-        dq = _evaluate_data_quality(risk_window, full_norm, timeframe, min_observations)
+        risk_window = aligned.get(sym) or _slice_series_for_timeframe(full_norm, timeframe)
+        dq = _evaluate_data_quality(risk_window, timeframe, min_observations)
         if dq == "INSUFFICIENT":
             risk = FundRiskMetrics(risk_free_rate_pct=risk_free_rate_pct)
         else:
-            _, max_dd, mdd_peak, mdd_trough, recovery_days, _, _ = _compute_drawdown_series(risk_window)
+            _, max_dd, mdd_peak, mdd_trough, recovery_days, _, _ = _compute_drawdown_series(
+                risk_window, {d_str: val for _, d_str, val in risk_window}
+            )
             ann_vol = _compute_annualized_vol_pct(risk_window)
             sharpe: Optional[Decimal] = None
             w_span = (risk_window[-1][0] - risk_window[0][0]).days
@@ -881,6 +964,9 @@ def compute_multi_fund_comparison(
                 data_quality=dq,
                 returns=returns,
                 risk=risk,
+                return_basis=returns_by_sym[sym].return_basis,
+                dividend_data_quality=returns_by_sym[sym].dividend_data_quality,
+                caveat_message_th=_build_dividend_caveat(policy, returns_by_sym[sym]),
                 master_fund_ticker=str(master_ticker) if master_ticker else None,
             )
         )
@@ -930,13 +1016,19 @@ def compute_master_benchmark_overlay(
     fx_usd_thb_series: Sequence[Tuple[str, Decimal]] = (),
     *,
     fund_currency: str = "THB",
+    fx_hedging: FxHedgingPolicy = "UNKNOWN",
+    fund_return_basis: ReturnBasis = "NAV_PRICE_ONLY",
     timeframe: FundTimeframe = "3Y",
     master_name: Optional[str] = None,
     max_fx_lag_days: int = 5,
     min_aligned_points: int = 10,
     max_chart_points: int = 260,
 ) -> MasterBenchmarkOverlayDomain:
-    """Build FX-converted, dividend-adjusted Base-100 overlay comparing a fund vs its master ETF."""
+    """Build a dividend-adjusted Base-100 overlay comparing a fund vs its USD master ETF.
+
+    A fully hedged THB fund is compared with the master's USD return; otherwise USD is converted to
+    THB. The tracking difference is withheld when the hedge ratio or distributions are unknown.
+    """
     clean_ticker = (master_ticker or "").strip().upper()
     target_cur = (fund_currency or "THB").strip().upper()
     norm_fund = _normalize_series(fund_series)
@@ -961,8 +1053,9 @@ def compute_master_benchmark_overlay(
 
     converted_master: List[Tuple[date, str, Decimal]] = []
     fx_converted = False
-    if target_cur == "THB":
-        norm_fx = _normalize_series(fx_usd_thb_series)
+    is_hedged = target_cur != "USD" and fx_hedging == "HEDGED"
+    if target_cur != "USD" and not is_hedged:
+        norm_fx = _normalize_series(fx_usd_thb_series) if target_cur == "THB" else []
         if not norm_fx:
             return MasterBenchmarkOverlayDomain(
                 master_ticker=clean_ticker,
@@ -976,7 +1069,7 @@ def compute_master_benchmark_overlay(
                 fund_window_return_pct=None,
                 benchmark_window_return_pct=None,
                 tracking_difference_pct=None,
-                note_th="ซ่อนเส้นเทียบกองแม่เนื่องจากไม่มีข้อมูลอัตราแลกเปลี่ยน USD/THB รายวัน",
+                note_th=f"ซ่อนเส้นเทียบกองแม่เนื่องจากไม่มีข้อมูลอัตราแลกเปลี่ยน USD/{target_cur} รายวัน",
                 aligned_series=(),
             )
         fx_idx = 0
@@ -1007,59 +1100,10 @@ def compute_master_benchmark_overlay(
     else:
         converted_master = list(norm_master)
 
-    fund_slice = _slice_series_for_timeframe(norm_fund, timeframe)
-    bench_slice = _slice_series_for_timeframe(converted_master, timeframe)
+    aligned = _align_series({"fund": norm_fund, "master": converted_master}, timeframe)
+    raw_rows = _build_base100_rows(aligned) if aligned else []
 
-    start_d = max(fund_slice[0][0], bench_slice[0][0])
-    end_d = min(fund_slice[-1][0], bench_slice[-1][0])
-    if start_d > end_d:
-        return MasterBenchmarkOverlayDomain(
-            master_ticker=clean_ticker,
-            master_name=master_name,
-            status="UNAVAILABLE_NO_DATA",
-            target_currency=target_cur,
-            fx_converted=fx_converted,
-            price_basis="DIVIDEND_ADJUSTED_CLOSE",
-            aligned_start_date=None,
-            aligned_end_date=None,
-            fund_window_return_pct=None,
-            benchmark_window_return_pct=None,
-            tracking_difference_pct=None,
-            note_th=f"ซ่อนเส้นเทียบกองแม่ {clean_ticker} เนื่องจากไม่มีช่วงวันที่ทับซ้อนกัน",
-            aligned_series=(),
-        )
-
-    fund_map = {d_s: v for d_obj, d_s, v in fund_slice if start_d <= d_obj <= end_d}
-    bench_map = {d_s: v for d_obj, d_s, v in bench_slice if start_d <= d_obj <= end_d}
-    all_dates = sorted(set(fund_map.keys()).union(bench_map.keys()))
-
-    last_f: Optional[Decimal] = None
-    last_b: Optional[Decimal] = None
-    base_f: Optional[Decimal] = None
-    base_b: Optional[Decimal] = None
-    raw_rows: List[Tuple[str, Decimal, Decimal]] = []
-
-    for d_s in all_dates:
-        fv = fund_map.get(d_s)
-        bv = bench_map.get(d_s)
-        if fv is not None and fv > _ZERO:
-            last_f = fv
-            if base_f is None:
-                base_f = fv
-        if bv is not None and bv > _ZERO:
-            last_b = bv
-            if base_b is None:
-                base_b = bv
-        if last_f is not None and last_b is not None and base_f is not None and base_b is not None:
-            raw_rows.append(
-                (
-                    d_s,
-                    _q2((last_f / base_f) * _HUNDRED),
-                    _q2((last_b / base_b) * _HUNDRED),
-                )
-            )
-
-    if len(raw_rows) < min_aligned_points or base_f is None or base_b is None:
+    if len(raw_rows) < min_aligned_points:
         return MasterBenchmarkOverlayDomain(
             master_ticker=clean_ticker,
             master_name=master_name,
@@ -1076,21 +1120,35 @@ def compute_master_benchmark_overlay(
             aligned_series=(),
         )
 
-    fund_ret = _q2(raw_rows[-1][1] - _HUNDRED)
-    bench_ret = _q2(raw_rows[-1][2] - _HUNDRED)
-    tracking_diff = _q2(fund_ret - bench_ret)
-    idxs = _downsample_indices(len(raw_rows), max_chart_points)
+    fund_ret = _q2(raw_rows[-1][1]["fund"] - _HUNDRED)
+    bench_ret = _q2(raw_rows[-1][1]["master"] - _HUNDRED)
+    hedge_known = target_cur == "USD" or fx_hedging in ("HEDGED", "UNHEDGED")
+    is_comparable = hedge_known and fund_return_basis == "TOTAL_RETURN"
     aligned_pts = tuple(
-        FundBenchmarkPoint(date=raw_rows[i][0], fund_base100=raw_rows[i][1], benchmark_base100=raw_rows[i][2])
-        for i in idxs
+        FundBenchmarkPoint(
+            date=raw_rows[i][0],
+            fund_base100=raw_rows[i][1]["fund"],
+            benchmark_base100=raw_rows[i][1]["master"],
+        )
+        for i in _downsample_indices(len(raw_rows), max_chart_points)
     )
 
-    note = (
-        f"เทียบกับ {clean_ticker} (ราคาปรับปันผลแล้ว และแปลงเป็น {target_cur} ด้วยอัตราแลกเปลี่ยน USD/THB รายวัน) "
-        "— ส่วนต่างรวมผลค่าธรรมเนียม, FX hedging และเวลาบันทึก NAV ที่เหลื่อมกัน"
-        if fx_converted
-        else f"เทียบกับ {clean_ticker} (ราคาปรับปันผลแล้ว สกุล {target_cur})"
-    )
+    if is_hedged:
+        note = (
+            f"เทียบกับ {clean_ticker} เป็นผลตอบแทนสกุล USD (รวมปันผล) เพราะกองทุนป้องกันความเสี่ยงค่าเงินเกือบทั้งหมด "
+            "— ส่วนต่างรวมผลค่าธรรมเนียม, ต้นทุน hedging และเวลาบันทึก NAV ที่เหลื่อมกัน"
+        )
+    elif fx_converted:
+        note = (
+            f"เทียบกับ {clean_ticker} (รวมปันผล และแปลงเป็น {target_cur} ด้วยอัตราแลกเปลี่ยน USD/THB รายวัน) "
+            "— ส่วนต่างรวมผลค่าธรรมเนียม, FX hedging และเวลาบันทึก NAV ที่เหลื่อมกัน"
+        )
+    else:
+        note = f"เทียบกับ {clean_ticker} (รวมปันผล สกุล {target_cur})"
+    if not hedge_known:
+        note += " — ไม่แสดงตัวเลขส่วนต่าง เพราะไม่ทราบสัดส่วนการป้องกันค่าเงินที่แน่ชัด"
+    elif not is_comparable:
+        note += " — ไม่แสดงตัวเลขส่วนต่าง เพราะผลตอบแทนกองทุนไม่รวมเงินปันผล"
 
     return MasterBenchmarkOverlayDomain(
         master_ticker=clean_ticker,
@@ -1103,7 +1161,7 @@ def compute_master_benchmark_overlay(
         aligned_end_date=raw_rows[-1][0],
         fund_window_return_pct=fund_ret,
         benchmark_window_return_pct=bench_ret,
-        tracking_difference_pct=tracking_diff,
+        tracking_difference_pct=_q2(fund_ret - bench_ret) if is_comparable else None,
         note_th=note,
         aligned_series=aligned_pts,
     )

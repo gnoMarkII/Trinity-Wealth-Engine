@@ -34,6 +34,8 @@ export default function FundPerformanceCards({ data, compact = false }: FundPerf
     { label: '5Y CAGR', value: returns.cagr_5y_pct },
   ]
 
+  const isTotalReturn = data.return_basis === 'TOTAL_RETURN'
+  const hasDividendGap = data.dividend_data_quality !== 'COMPLETE'
   const showInception = returns.since_inception_cagr_pct != null && !compact
 
   return (
@@ -81,7 +83,7 @@ export default function FundPerformanceCards({ data, compact = false }: FundPerf
       </div>
 
       {/* Dividend Policy Warning Banner */}
-      {data.dividend_policy === 'PAYING' && data.caveat_message_th && (
+      {hasDividendGap && data.caveat_message_th && (
         <div
           role="alert"
           className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900"
@@ -89,7 +91,7 @@ export default function FundPerformanceCards({ data, compact = false }: FundPerf
           {data.caveat_message_th}
         </div>
       )}
-      {data.dividend_policy === 'UNKNOWN' && data.caveat_message_th && (
+      {!hasDividendGap && data.caveat_message_th && (
         <div
           role="note"
           className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-600"
@@ -124,7 +126,7 @@ export default function FundPerformanceCards({ data, compact = false }: FundPerf
         <div className="flex items-center justify-between gap-2">
           <h4 className="text-xs font-bold text-slate-800">ผลตอบแทนย้อนหลัง (Fixed Horizon)</h4>
           <span className="text-[10px] font-medium text-slate-500">
-            คำนวณจาก NAV ไม่รวมเงินปันผล
+            {isTotalReturn ? 'รวมเงินปันผล (Total Return)' : 'คำนวณจาก NAV ไม่รวมเงินปันผล'}
           </span>
         </div>
         <div

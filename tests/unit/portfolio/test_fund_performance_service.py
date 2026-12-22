@@ -12,7 +12,7 @@ from application.portfolio.fund_performance_ports import (
     FundNotFoundError,
 )
 from application.portfolio.fund_performance_service import FundPerformanceService
-from core.portfolio.fund_performance_models import FundNavHistory
+from core.portfolio.fund_performance_models import FundFacts, FundNavHistory
 
 
 def _series(days: int = 40):
@@ -205,6 +205,7 @@ def test_benchmark_overlay_and_advisory_batch():
     fund_port.get_fund_name.return_value = "ไทยพาณิชย์ เอสแอนด์พี 500"
     fund_port.fetch_constituents.return_value = SimpleNamespace(
         master_fund_ticker="IVV",
+        master_price_symbol="IVV",
         master_fund_name="iShares Core S&P 500 ETF",
         top_holdings=[SimpleNamespace(name="Microsoft", ticker="MSFT", percent=Decimal("20.0"))],
     )
@@ -238,3 +239,32 @@ def test_benchmark_overlay_and_advisory_batch():
     assert len(summary) == 2
     assert any(w.guardrail_code == "FUND_HIGH_OVERLAP" for w in warnings)
 
+
+def test_fund_facts_flow_to_dto_and_fail_open():
+    fund_port = MagicMock()
+    fund_port.fetch_nav_history.return_value = FundNavHistory(
+        status="OK", requested_symbol="F", resolved_symbol="F", fund_id="FID9", resolution_source="EXACT", series=_series(40)
+    )
+    fund_port.get_fund_name.return_value = "กองทุนทดสอบ"
+    fund_port.fetch_fund_facts.return_value = FundFacts(
+        dividend_policy="PAYING", currency="THB", fx_hedging="HEDGED", dividends=(("2025-01-20", Decimal("0.5")),)
+    )
+    fund_port.fetch_constituents.return_value = SimpleNamespace(
+        master_fund_ticker="IWVL", master_fund_name="World Value", master_price_symbol="IWVL.L", top_holdings=[]
+    )
+    bench_port = MagicMock()
+    bench_port.fetch_adjusted_benchmark_series.return_value = _series(40)
+    svc = FundPerformanceService(
+        _mock_reader({"default": SimpleNamespace(holdings=[], pvd_plan_config=None)}), fund_port, benchmark_port=bench_port
+    )
+
+    dto = svc.get_fund_performance_dto("F", timeframe="MAX", include_benchmark=True)
+    fund_port.fetch_fund_facts.assert_called_once_with("FID9")
+    assert (dto.return_basis, dto.dividend_data_quality, dto.dividend_policy) == ("TOTAL_RETURN", "COMPLETE", "PAYING")
+    bench_port.fetch_adjusted_benchmark_series.assert_called_once_with("IWVL.L", "max")
+    bench_port.fetch_daily_fx_series.assert_not_called()
+    assert dto.benchmark_overlay.master_ticker == "IWVL"
+    assert dto.benchmark_overlay.tracking_difference_pct > 0  # only the reinvested dividend differs
+
+    fund_port.fetch_fund_facts.side_effect = RuntimeError("down")
+    assert svc.get_fund_performance_dto("F").return_basis == "NAV_PRICE_ONLY"

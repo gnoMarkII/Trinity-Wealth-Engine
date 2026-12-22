@@ -1,11 +1,14 @@
 """Unit tests for core/portfolio/fund_performance_calculator.py."""
+import json
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from core.portfolio.fund_performance_calculator import (
     DEFAULT_RISK_FREE_RATE_PCT,
+    build_fund_return_series,
     classify_dividend_policy,
     compute_holdings_overlap,
     compute_master_benchmark_overlay,
@@ -15,7 +18,7 @@ from core.portfolio.fund_performance_calculator import (
     filter_and_downsample_series,
     infer_fund_currency,
 )
-from core.portfolio.fund_performance_models import FundNavPoint
+from core.portfolio.fund_performance_models import FundFacts, FundNavPoint
 
 
 def _build_linear_series(start: date, days: int, start_nav: float = 10.0, daily_step: float = 0.01):
@@ -34,7 +37,7 @@ def test_classify_dividend_policy_real_world_names():
     assert classify_dividend_policy("K-STAR-I(D)", "กองทุนเปิดเค สตาร์") == "UNKNOWN"
     assert classify_dividend_policy("K-VALUERMF", "กองทุนเปิดเค หุ้นปันผลเพื่อการเลี้ยงชีพ") == "UNKNOWN"
     assert classify_dividend_policy("NEW-FUND", None) == "UNKNOWN"
-    assert classify_dividend_policy("B-GLOBAL", "กองทุนเปิดบัวหลวงโกลบอลอิควิตี้") == "NOT_INDICATED"
+    assert classify_dividend_policy("B-GLOBAL", "กองทุนเปิดบัวหลวงโกลบอลอิควิตี้") == "UNKNOWN"
 
 
 def test_infer_fund_currency():
@@ -215,7 +218,10 @@ def test_master_benchmark_overlay_fx_and_missing_fx():
     assert ov_no_fx.aligned_series == ()
 
     # 2. Valid FX for THB fund -> FX-converted Base-100 & tracking difference
-    ov_ok = compute_master_benchmark_overlay(fund_s, "IVV", master_s, fx_s, fund_currency="THB", timeframe="1Y")
+    ov_ok = compute_master_benchmark_overlay(
+        fund_s, "IVV", master_s, fx_s, fund_currency="THB", fx_hedging="UNHEDGED",
+        fund_return_basis="TOTAL_RETURN", timeframe="1Y",
+    )
     assert ov_ok.status == "AVAILABLE"
     assert ov_ok.fx_converted is True
     assert ov_ok.price_basis == "DIVIDEND_ADJUSTED_CLOSE"
@@ -230,3 +236,163 @@ def test_master_benchmark_overlay_fx_and_missing_fx():
     assert ov_usd.status == "AVAILABLE"
     assert ov_usd.fx_converted is False
 
+
+def _real_case(symbol: str):
+    path = Path(__file__).resolve().parents[2] / "fixtures" / "fund_total_return_cases.json"
+    case = json.loads(path.read_text(encoding="utf-8"))[symbol]
+    nav = [(d, Decimal(v)) for d, v in case["nav"]]
+    facts = FundFacts(
+        dividends=tuple((d, Decimal(v)) for d, v in case["dividends"]),
+        annual_returns_pct=tuple((y, Decimal(v)) for y, v in case["annual_returns_pct"]),
+    )
+    return nav, facts
+
+
+@pytest.mark.parametrize(
+    ("symbol", "field", "expected"),
+    [
+        ("B-USALPHA", "return_1y_pct", "-7.00"),
+        ("B-USALPHA", "cagr_3y_pct", "7.59"),
+        ("B-FUTURE", "return_1y_pct", "3.47"),
+        ("B-FUTURE", "cagr_5y_pct", "-2.51"),
+        ("SCBSEMI(SSFE)", "return_1y_pct", "46.35"),
+        ("SCBSEMI(SSFE)", "cagr_3y_pct", "34.49"),
+        ("SCBS&P500E", "return_1y_pct", "5.86"),
+        ("SCBS&P500E", "cagr_3y_pct", "12.76"),
+        ("B-ASIATECH", "return_6m_pct", "-22.24"),
+        ("LHINNO-E", "cagr_3y_pct", "9.00"),
+    ],
+)
+def test_returns_match_published_total_returns(symbol, field, expected):
+    """Real NAV/dividend history (2026-12) must reproduce the provider's published figures."""
+    nav, facts = _real_case(symbol)
+    perf = compute_single_fund_performance(symbol, nav, facts=facts)
+    assert getattr(perf.returns, field) == Decimal(expected)
+    assert perf.return_basis == "TOTAL_RETURN"
+    assert perf.dividend_data_quality == "COMPLETE"
+
+
+def test_duplicate_and_missing_dividends_are_flagged_partial():
+    nav, facts = _real_case("1DIV")
+    perf = compute_single_fund_performance("1DIV", nav, facts=facts)
+    # 0.45 is listed on 2026-01-30 (NAV fell 3.8%) and again on 2026-02-03 (NAV rose).
+    assert perf.returns.return_1y_pct == Decimal("28.85")
+    assert perf.dividend_data_quality == "PARTIAL"
+    assert "2026-02-03" in perf.caveat_message_th
+    assert "2025" in perf.caveat_message_th
+
+
+def test_total_return_series_reinvests_on_ex_date_and_keeps_displayed_nav():
+    nav = [
+        ("2026-01-05", Decimal("10")),
+        ("2026-01-06", Decimal("9")),
+        ("2026-01-08", Decimal("9.9")),
+    ]
+    paid = FundFacts(dividends=(("2026-01-05", Decimal("5")), ("2026-01-06", Decimal("1")), ("2026-02-01", Decimal("3"))))
+    result = build_fund_return_series(nav, paid)
+    # First-day and future distributions do not count; 1 / 9 of a unit is reinvested on the ex-date.
+    assert [round(v, 6) for _, v in result.series] == [Decimal("10"), Decimal("10"), Decimal("11")]
+
+    perf = compute_single_fund_performance("X", nav, facts=paid, timeframe="MAX", min_observations=2)
+    assert perf.latest_nav == Decimal("9.9000")
+    assert [p.nav for p in perf.nav_series] == [Decimal("10.0000"), Decimal("9.0000"), Decimal("9.9000")]
+    assert perf.risk.max_drawdown_pct == Decimal("0.00")
+
+    # A distribution dated on a non-trading day is applied on the next NAV date.
+    holiday = build_fund_return_series(nav, FundFacts(dividends=(("2026-01-07", Decimal("0.99")),)))
+    assert holiday.series[1][1] == Decimal("9")
+    assert round(holiday.series[2][1], 6) == Decimal("10.89")
+
+
+def test_same_amount_dividends_with_two_real_ex_dates_are_kept():
+    nav = [("2026-01-05", Decimal("10")), ("2026-01-06", Decimal("9")), ("2026-01-08", Decimal("8"))]
+    facts = FundFacts(dividends=(("2026-01-06", Decimal("1")), ("2026-01-08", Decimal("1"))))
+    result = build_fund_return_series(nav, facts)
+    assert result.removed_duplicate_dates == ()
+    assert result.dividend_data_quality == "COMPLETE"
+
+
+def test_unknown_dividends_are_not_treated_as_no_dividends():
+    nav = _build_linear_series(date(2025, 1, 1), 60)
+    unavailable = compute_single_fund_performance("X", nav, facts=FundFacts(dividend_policy="PAYING"))
+    assert unavailable.return_basis == "NAV_PRICE_ONLY"
+    assert unavailable.dividend_data_quality == "UNAVAILABLE"
+    assert "ไม่รวมเงินปันผล" in unavailable.caveat_message_th
+
+    confirmed_none = compute_single_fund_performance(
+        "X", nav, facts=FundFacts(dividend_policy="NON_PAYING", currency="USD", dividends=())
+    )
+    assert confirmed_none.return_basis == "TOTAL_RETURN"
+    assert confirmed_none.caveat_message_th is None
+    assert (confirmed_none.currency, confirmed_none.currency_source) == ("USD", "PROVIDER")
+
+
+def test_calendar_windows_clamp_month_end_and_reject_short_history():
+    # 2024-02-29 minus 3 months -> 2023-11-29; minus 1 year -> clamped to 2023-02-28.
+    series = [
+        ("2023-02-27", Decimal("7")),
+        ("2023-02-28", Decimal("8")),
+        ("2023-03-01", Decimal("9")),
+        ("2023-11-29", Decimal("10")),
+        ("2023-11-30", Decimal("11")),
+        ("2024-02-29", Decimal("12")),
+    ]
+    returns = compute_single_fund_performance("X", series).returns
+    assert returns.return_3m_pct == Decimal("20.00")
+    assert returns.return_1y_pct == Decimal("50.00")
+
+    young = compute_single_fund_performance("Y", _build_linear_series(date(2026, 1, 30), 322), timeframe="1Y")
+    assert young.returns.return_1y_pct is None
+    assert young.returns.return_6m_pct is not None
+    assert young.data_quality == "LIMITED"
+
+
+def test_overlay_uses_usd_for_hedged_funds_and_withholds_uncertain_difference():
+    start = date(2025, 1, 1)
+    days = [(start + timedelta(days=i)).isoformat() for i in range(40)]
+    fund = [(d, Decimal("10") + Decimal(i) * Decimal("0.05")) for i, d in enumerate(days)]
+    master = [(d, Decimal("400") + Decimal(i) * Decimal("2")) for i, d in enumerate(days)]
+    fx = [(d, Decimal("35") + Decimal(i) * Decimal("0.1")) for i, d in enumerate(days)]
+
+    def overlay(hedging, basis="TOTAL_RETURN", fx_series=fx, currency="THB"):
+        return compute_master_benchmark_overlay(
+            fund, "IVV", master, fx_series, fund_currency=currency, fx_hedging=hedging,
+            fund_return_basis=basis, timeframe="1Y",
+        )
+
+    hedged = overlay("HEDGED", fx_series=())
+    assert hedged.status == "AVAILABLE"
+    assert hedged.fx_converted is False
+    assert hedged.benchmark_window_return_pct == Decimal("19.50")
+    assert hedged.tracking_difference_pct == Decimal("0.00")
+
+    unhedged = overlay("UNHEDGED")
+    assert unhedged.fx_converted is True
+    assert unhedged.benchmark_window_return_pct > Decimal("30")
+    assert unhedged.tracking_difference_pct is not None
+
+    for uncertain in (overlay("VARIABLE"), overlay("UNKNOWN"), overlay("HEDGED", basis="NAV_PRICE_ONLY")):
+        assert uncertain.status == "AVAILABLE"
+        assert uncertain.tracking_difference_pct is None
+        assert "ไม่แสดงตัวเลขส่วนต่าง" in uncertain.note_th
+
+    # USD/THB must never be applied to another share-class currency.
+    assert overlay("UNHEDGED", currency="EUR").status == "UNAVAILABLE_NO_FX"
+
+
+def test_comparison_uses_one_shared_window_and_total_returns():
+    days = [(date(2025, 1, 1) + timedelta(days=i)).isoformat() for i in range(400)]
+    payer = [(d, Decimal("10") if i < 300 else Decimal("9")) for i, d in enumerate(days)]
+    flat = [(d, Decimal("20")) for d in days[:-3]]  # publishes NAV three days later than the payer
+    res = compute_multi_fund_comparison(
+        [
+            {"symbol": "PAYER", "status": "OK", "series": payer, "facts": FundFacts(dividends=((days[300], Decimal("1")),))},
+            {"symbol": "FLAT", "status": "OK", "series": flat, "facts": FundFacts(dividends=())},
+        ],
+        timeframe="1Y",
+    )
+    assert res.aligned_end_date == days[-4]
+    assert dict(res.normalized_series[0].values) == {"PAYER": Decimal("100.00"), "FLAT": Decimal("100.00")}
+    assert dict(res.normalized_series[-1].values) == {"PAYER": Decimal("100.00"), "FLAT": Decimal("100.00")}
+    assert [f.data_quality for f in res.funds] == ["FULL", "FULL"]
+    assert res.funds[0].risk.max_drawdown_pct == Decimal("0.00")

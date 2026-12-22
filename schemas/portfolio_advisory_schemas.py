@@ -149,6 +149,7 @@ class FundConstituentsDTO(BaseModel):
     as_of_date: str
     master_fund_name: Optional[str] = None
     master_fund_ticker: Optional[str] = None
+    has_master_price: bool = False
     top_holdings: list[FundHoldingItemDTO] = Field(default_factory=list)
     sector_breakdown: list[FundSectorItemDTO] = Field(default_factory=list)
     asset_allocation: dict[str, float] = Field(default_factory=dict)
@@ -220,6 +221,8 @@ class HeldFundAdvisoryMetricsDTO(BaseModel):
     max_drawdown_pct: Optional[float] = None
     sharpe_proxy: Optional[float] = None
     dividend_policy: str = "UNKNOWN"
+    return_basis: str = "NAV_PRICE_ONLY"
+    dividend_data_quality: str = "UNAVAILABLE"
     data_quality: str = "INSUFFICIENT"
     is_stale: bool = False
 

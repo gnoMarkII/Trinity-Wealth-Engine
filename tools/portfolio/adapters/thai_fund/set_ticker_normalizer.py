@@ -204,6 +204,8 @@ def normalize_set_ticker(name: str) -> Optional[str]:
     if not name:
         return None
 
+    # The provider writes both "ธนาคารกรุงไทย" and "ธนาคาร กรุงไทย".
+    name = re.sub(r"ธนาคาร\s+", "ธนาคาร", name)
     cleaned = clean_company_name(name)
     if not cleaned:
         return None

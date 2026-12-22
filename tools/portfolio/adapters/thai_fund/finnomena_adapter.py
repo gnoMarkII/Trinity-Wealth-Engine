@@ -3,8 +3,9 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Tuple
 
@@ -12,7 +13,10 @@ import requests
 
 from core.logger import get_logger
 from core.portfolio.fund_performance_models import (
+    DividendPolicy,
+    FundFacts,
     FundNavHistory,
+    FxHedgingPolicy,
     NavHistoryStatus,
     NavResolutionSource,
 )
@@ -35,11 +39,24 @@ _CATALOG_URL = "https://www.finnomena.com/fn3/api/fund/public/list"
 _NAV_URL_TEMPLATE = "https://www.finnomena.com/fn3/api/fund/v2/public/funds/{fund_id}/nav/q?range=1M"
 _NAV_HISTORY_URL_TEMPLATE = "https://www.finnomena.com/fn3/api/fund/v2/public/funds/{fund_id}/nav/q?range=MAX"
 _PORTFOLIO_URL_TEMPLATE = "https://www.finnomena.com/fn3/api/fund/v2/public/funds/{fund_id}/portfolio"
+_FUND_FACT_URL_TEMPLATES = {
+    "profile": "https://www.finnomena.com/fn3/api/fund/v2/public/funds/{fund_id}",
+    "dividend": "https://www.finnomena.com/fn3/api/fund/v2/public/funds/{fund_id}/dividend",
+    "performance": "https://www.finnomena.com/fn3/api/fund/v2/public/funds/{fund_id}/performance",
+}
+_FACTS_RETRY_COOLDOWN_SECONDS = 120.0
+_DIVIDEND_POLICY_MAP: Dict[str, DividendPolicy] = {"จ่าย": "PAYING", "ไม่จ่าย": "NON_PAYING"}
+_FX_HEDGING_MAP: Dict[str, FxHedgingPolicy] = {
+    "ป้องกันความเสี่ยงอัตราแลกเปลี่ยนทั้งหมดหรือเกือบทั้งหมด": "HEDGED",
+    "ไม่ป้องกันความเสี่ยงอัตราแลกเปลี่ยน": "UNHEDGED",
+    "ป้องกันความเสี่ยงอัตราแลกเปลี่ยนบางส่วน": "VARIABLE",
+    "ป้องกันความเสี่ยงอัตราแลกเปลี่ยนตามดุลยพินิจของผู้จัดการกองทุนรวม": "VARIABLE",
+}
 _DEFAULT_TIMEOUT = 8.0
 _CATALOG_TTL_SECONDS = 86400.0  # 24 hours
 _MISS_FORCE_REFRESH_COOLDOWN_SECONDS = 3600.0  # 1 hour cooldown between miss-triggered force refreshes
 _CONSTITUENTS_TTL_SECONDS = 7 * 86400.0  # 7 days
-_CONSTITUENTS_CACHE_VERSION = 3
+_CONSTITUENTS_CACHE_VERSION = 4
 _USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 def _extract_elements(val: Any) -> tuple[Optional[str], list[dict]]:
     """Extract (data_date, elements_list) from either a dict with 'elements' or a raw list."""
@@ -78,6 +95,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         self._constituents_cache_file = self._cache_dir / "finnomena_constituents_cache.json"
         self._nav_history_cache_file = self._cache_dir / "finnomena_nav_history_cache.json"
         self._nav_history_dir = self._cache_dir / "nav_history"
+        self._fund_facts_dir = self._cache_dir / "fund_facts"
 
         self._lock = threading.RLock()
         self._owner_thread_id = threading.get_ident()
@@ -89,6 +107,8 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         self._nav_history_cache: Dict[str, Dict[str, float]] = {}  # fund_id -> {date_iso: nav_value}
         self._nav_history_cached_at: Dict[str, float] = {}  # fund_id -> epoch seconds
         self._nav_history_disk_loaded: bool = False
+        self._fund_facts_cache: Dict[str, Dict[str, dict]] = {}  # fund_id -> part -> {cached_at, data}
+        self._fund_facts_failed_at: Dict[Tuple[str, str], float] = {}
         self._constituents_cache: Dict[str, dict] = {}  # symbol -> cached dict
         self._constituents_loaded: bool = False
         self._session = requests.Session()
@@ -105,9 +125,13 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             self._thread_local.session = sess
         return sess
 
-    def _per_fund_nav_cache_path(self, fund_id: str) -> Path:
+    @staticmethod
+    def _cache_file_name(fund_id: str) -> str:
         safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(fund_id).strip()) or "unknown"
-        return self._nav_history_dir / f"{safe_id}.json"
+        return f"{safe_id}.json"
+
+    def _per_fund_nav_cache_path(self, fund_id: str) -> Path:
+        return self._nav_history_dir / self._cache_file_name(fund_id)
 
     def _normalize_code(self, symbol: str) -> str:
         """Normalize symbol for consistent lookup."""
@@ -504,6 +528,98 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                 return "STALE", dict(cached_after), self._epoch_to_iso(cached_at_after)
             return "UNAVAILABLE", {}, None
 
+    def _fetch_fund_fact_part(self, fund_id: str, part: str) -> Optional[dict]:
+        """Fetch one provider endpoint; None on any failure so callers never mistake it for 'no data'."""
+        try:
+            url = _FUND_FACT_URL_TEMPLATES[part].format(fund_id=fund_id)
+            resp = self._get_http_session().get(url, timeout=self._timeout)
+            resp.raise_for_status()
+            body = resp.json()
+            data = body.get("data") if isinstance(body, dict) else None
+            return data if isinstance(data, dict) else None
+        except Exception as e:
+            log.warning("Failed to fetch fund %s for id=%s: %s", part, fund_id, e)
+            return None
+
+    def _load_fund_fact_parts(self, fund_id: str) -> Dict[str, dict]:
+        """Return cached provider payloads per part, refreshing expired ones in parallel."""
+        path = self._fund_facts_dir / self._cache_file_name(fund_id)
+        with self._lock:
+            cached = self._fund_facts_cache.get(fund_id)
+        if cached is None:
+            cached = {}
+            if path.exists():
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                    cached = {
+                        k: v
+                        for k, v in raw.items()
+                        if k in _FUND_FACT_URL_TEMPLATES and isinstance(v, dict) and isinstance(v.get("data"), dict)
+                    }
+                except Exception as e:
+                    log.warning("Failed to load fund facts cache for %s: %s", fund_id, e)
+
+        now = time.time()
+        due = [
+            part
+            for part in _FUND_FACT_URL_TEMPLATES
+            if now - float(cached.get(part, {}).get("cached_at", 0.0)) >= self._catalog_ttl
+            and now - self._fund_facts_failed_at.get((fund_id, part), 0.0) >= _FACTS_RETRY_COOLDOWN_SECONDS
+        ]
+        parts = dict(cached)
+        if due:
+            with ThreadPoolExecutor(max_workers=len(due)) as executor:
+                results = list(executor.map(lambda part: self._fetch_fund_fact_part(fund_id, part), due))
+            for part, data in zip(due, results):
+                if data is None:
+                    self._fund_facts_failed_at[(fund_id, part)] = now
+                else:
+                    parts[part] = {"cached_at": now, "data": data}
+        with self._lock:
+            self._fund_facts_cache[fund_id] = parts
+        if parts != cached:
+            try:
+                from tools.archivist.maintenance_guard import assert_write_allowed
+                assert_write_allowed(self._cache_dir)
+                self._fund_facts_dir.mkdir(parents=True, exist_ok=True)
+                _atomic_write_to(path, json.dumps(parts, ensure_ascii=False))
+            except Exception as e:
+                log.warning("Failed to save fund facts cache for %s: %s", fund_id, e)
+        return {part: entry["data"] for part, entry in parts.items()}
+
+    def fetch_fund_facts(self, fund_id: str) -> FundFacts:
+        """Fetch dividend policy, currency, hedging, distributions, and calendar-year returns."""
+        parts = self._load_fund_fact_parts(fund_id)
+        profile = parts.get("profile", {})
+
+        dividends: Optional[Tuple[Tuple[str, Decimal], ...]] = None
+        if "dividend" in parts:
+            rows = parts["dividend"].get("dividends") or []
+            try:
+                dividends = tuple(sorted(
+                    (datetime.strptime(str(row["xd_date"])[:10], "%Y-%m-%d").date().isoformat(), Decimal(str(row["value"])))
+                    for row in rows
+                ))
+            except (KeyError, TypeError, ValueError, InvalidOperation) as e:
+                # A partly readable history would understate returns, so treat it as unavailable.
+                log.warning("Unreadable dividend history for id=%s: %s", fund_id, e)
+
+        annual: List[Tuple[int, Decimal]] = []
+        for row in parts.get("performance", {}).get("returns_year") or []:
+            if isinstance(row, dict) and row.get("value") is not None:
+                try:
+                    annual.append((int(row["year"]), Decimal(str(row["value"]))))
+                except (KeyError, TypeError, ValueError, InvalidOperation):
+                    continue
+
+        return FundFacts(
+            dividend_policy=_DIVIDEND_POLICY_MAP.get(str(profile.get("dividend_policy") or "").strip()),
+            currency=str(profile.get("currency") or "").strip().upper() or None,
+            fx_hedging=_FX_HEDGING_MAP.get(str(profile.get("exchange_rate_risk_spectrum") or "").strip(), "UNKNOWN"),
+            dividends=dividends,
+            annual_returns_pct=tuple(annual),
+        )
+
     def _ensure_nav_history(self, symbol: str) -> Optional[Dict[str, float]]:
         clean_sym = symbol.strip()
         fund_id = self._resolve_fund_id_with_fallbacks(clean_sym)
@@ -703,6 +819,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         asset_allocation: Dict[str, Decimal] = {}
         master_fund_name: Optional[str] = master_entry.master_name if master_entry else None
         master_fund_ticker: Optional[str] = master_entry.master_ticker if master_entry else None
+        master_price_symbol: Optional[str] = master_entry.price_symbol if master_entry else None
 
         if data_payload and isinstance(data_payload, dict):
             h_date, raw_holdings = _extract_elements(data_payload.get("top_holdings"))
@@ -726,6 +843,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                 if m_sub and h_pct > Decimal("40.0"):
                     master_fund_name = m_sub.master_name
                     master_fund_ticker = m_sub.master_ticker
+                    master_price_symbol = m_sub.price_symbol
                     feeder_ratio = h_pct / Decimal("100.0")
                     for m_ticker, m_cname, m_weight in m_sub.top_holdings:
                         effective_pct = (m_weight * feeder_ratio).quantize(Decimal("0.001"))
@@ -823,6 +941,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         if not top_holdings and master_entry:
             master_fund_name = master_entry.master_name
             master_fund_ticker = master_entry.master_ticker
+            master_price_symbol = master_entry.price_symbol
             for m_ticker, m_cname, m_weight in master_entry.top_holdings:
                 top_holdings.append(
                     FundHoldingItem(
@@ -857,6 +976,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             as_of_date=as_of_date,
             master_fund_name=master_fund_name,
             master_fund_ticker=master_fund_ticker,
+            master_price_symbol=master_price_symbol,
             top_holdings=top_holdings,
             sector_breakdown=sector_breakdown,
             asset_allocation=asset_allocation,

@@ -21912,11 +21912,40 @@
             "enum": [
               "PAYING",
               "NON_PAYING",
-              "UNKNOWN",
-              "NOT_INDICATED"
+              "UNKNOWN"
             ],
             "title": "Dividend Policy",
             "default": "UNKNOWN"
+          },
+          "return_basis": {
+            "type": "string",
+            "enum": [
+              "TOTAL_RETURN",
+              "NAV_PRICE_ONLY"
+            ],
+            "title": "Return Basis",
+            "default": "NAV_PRICE_ONLY"
+          },
+          "dividend_data_quality": {
+            "type": "string",
+            "enum": [
+              "COMPLETE",
+              "PARTIAL",
+              "UNAVAILABLE"
+            ],
+            "title": "Dividend Data Quality",
+            "default": "UNAVAILABLE"
+          },
+          "caveat_message_th": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caveat Message Th"
           },
           "data_quality": {
             "type": "string",
@@ -22158,6 +22187,11 @@
             ],
             "title": "Master Fund Ticker"
           },
+          "has_master_price": {
+            "type": "boolean",
+            "title": "Has Master Price",
+            "default": false
+          },
           "top_holdings": {
             "items": {
               "$ref": "#/components/schemas/FundHoldingItemDTO"
@@ -22237,7 +22271,7 @@
           "drawdown_pct": {
             "type": "number",
             "title": "Drawdown Pct",
-            "description": "Drawdown from running peak (%)"
+            "description": "Drawdown from running peak (%), on the return_basis series"
           }
         },
         "type": "object",
@@ -22425,11 +22459,12 @@
           "currency_source": {
             "type": "string",
             "enum": [
+              "PROVIDER",
               "INFERRED",
               "DEFAULT"
             ],
             "title": "Currency Source",
-            "description": "Whether currency was inferred",
+            "description": "Where the currency came from",
             "default": "DEFAULT"
           },
           "timeframe": {
@@ -22508,18 +22543,31 @@
           },
           "return_basis": {
             "type": "string",
-            "const": "NAV_PRICE_ONLY",
+            "enum": [
+              "TOTAL_RETURN",
+              "NAV_PRICE_ONLY"
+            ],
             "title": "Return Basis",
-            "description": "Return basis (always excludes cash dividends)",
+            "description": "Whether returns and risk include reinvested cash dividends",
             "default": "NAV_PRICE_ONLY"
+          },
+          "dividend_data_quality": {
+            "type": "string",
+            "enum": [
+              "COMPLETE",
+              "PARTIAL",
+              "UNAVAILABLE"
+            ],
+            "title": "Dividend Data Quality",
+            "description": "Completeness of the dividend history behind the returns",
+            "default": "UNAVAILABLE"
           },
           "dividend_policy": {
             "type": "string",
             "enum": [
               "PAYING",
               "NON_PAYING",
-              "UNKNOWN",
-              "NOT_INDICATED"
+              "UNKNOWN"
             ],
             "title": "Dividend Policy",
             "description": "Dividend distribution policy classification",
@@ -22604,7 +22652,7 @@
               }
             ],
             "title": "Return 1M Pct",
-            "description": "1-month NAV return (%)"
+            "description": "1-month return (%)"
           },
           "return_3m_pct": {
             "anyOf": [
@@ -22616,7 +22664,7 @@
               }
             ],
             "title": "Return 3M Pct",
-            "description": "3-month NAV return (%)"
+            "description": "3-month return (%)"
           },
           "return_6m_pct": {
             "anyOf": [
@@ -22628,7 +22676,7 @@
               }
             ],
             "title": "Return 6M Pct",
-            "description": "6-month NAV return (%)"
+            "description": "6-month return (%)"
           },
           "return_ytd_pct": {
             "anyOf": [
@@ -22640,7 +22688,7 @@
               }
             ],
             "title": "Return Ytd Pct",
-            "description": "Year-to-date NAV return (%)"
+            "description": "Year-to-date return (%)"
           },
           "return_1y_pct": {
             "anyOf": [
@@ -22652,7 +22700,7 @@
               }
             ],
             "title": "Return 1Y Pct",
-            "description": "1-year NAV return (%)"
+            "description": "1-year return (%)"
           },
           "cagr_3y_pct": {
             "anyOf": [
@@ -22693,7 +22741,7 @@
         },
         "type": "object",
         "title": "FundReturnMetricsDTO",
-        "description": "Fixed-horizon trailing return percentages computed on the full NAV series."
+        "description": "Fixed-horizon trailing return percentages computed on the full return series (see return_basis)."
       },
       "FundRiskMetricsDTO": {
         "properties": {
@@ -23308,6 +23356,16 @@
             "type": "string",
             "title": "Dividend Policy",
             "default": "UNKNOWN"
+          },
+          "return_basis": {
+            "type": "string",
+            "title": "Return Basis",
+            "default": "NAV_PRICE_ONLY"
+          },
+          "dividend_data_quality": {
+            "type": "string",
+            "title": "Dividend Data Quality",
+            "default": "UNAVAILABLE"
           },
           "data_quality": {
             "type": "string",
@@ -26747,7 +26805,7 @@
           "status"
         ],
         "title": "MasterBenchmarkOverlayDTO",
-        "description": "FX-converted, dividend-adjusted master fund benchmark comparison overlay."
+        "description": "Dividend-adjusted master fund overlay (USD for hedged funds, else converted to fund currency)."
       },
       "MemoryFilePreviewDTO": {
         "properties": {

@@ -7,7 +7,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
-from core.portfolio.fund_performance_models import FundNavHistory
+from core.portfolio.fund_performance_models import FundFacts, FundNavHistory
 
 
 class FundNotFoundError(Exception):
@@ -27,6 +27,10 @@ class FundPerformanceDataPort(Protocol):
 
     def fetch_nav_history(self, symbol: str) -> FundNavHistory:
         """Fetch full NAV history with explicit status and resolution provenance."""
+        ...
+
+    def fetch_fund_facts(self, fund_id: str) -> FundFacts:
+        """Fetch dividend policy, currency, hedging, and distributions (unknown parts are None)."""
         ...
 
     def get_fund_name(self, symbol: str) -> Optional[str]:

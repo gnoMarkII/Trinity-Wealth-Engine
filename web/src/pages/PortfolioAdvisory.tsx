@@ -464,7 +464,7 @@ export default function PortfolioAdvisory() {
                   สรุปผลตอบแทนและความเสี่ยงกองทุนรวมในพอร์ต (3Y)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  คำนวณจากประวัติ NAV รายวัน (ไม่รวมเงินปันผล) พร้อมแจ้งเตือน Drawdown / Correlation / Overlap ด้านบน
+                  คำนวณจากประวัติ NAV รายวันและเงินปันผล (กองที่ข้อมูลไม่ครบมีป้ายกำกับ) พร้อมแจ้งเตือน Drawdown / Correlation / Overlap ด้านบน
                 </p>
               </div>
             </div>
@@ -525,6 +525,11 @@ export default function PortfolioAdvisory() {
                         ) : (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-500">ไม่ระบุ</span>
                         )}
+                        {fund.return_basis !== 'TOTAL_RETURN' ? (
+                          <div className="mt-0.5 font-medium text-amber-800">ผลตอบแทนไม่รวมปันผล</div>
+                        ) : fund.dividend_data_quality === 'PARTIAL' ? (
+                          <div className="mt-0.5 font-medium text-amber-800">ข้อมูลปันผลอาจไม่ครบ</div>
+                        ) : null}
                       </td>
                     </tr>
                   )

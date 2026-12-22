@@ -533,7 +533,7 @@ export default function Funds() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {constituents?.master_fund_ticker && (
+              {constituents?.master_fund_ticker && constituents.has_master_price && (
                 <button
                   type="button"
                   aria-pressed={showBenchmark}
@@ -619,7 +619,7 @@ export default function Funds() {
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-emerald-900">
-                    Tracking Difference vs {ov.master_ticker} ({ov.target_currency})
+                    Tracking Difference vs {ov.master_ticker} ({ov.fx_converted ? ov.target_currency : 'USD'})
                   </span>
                   {ov.aligned_start_date && ov.aligned_end_date && (
                     <span className="font-mono text-[10px] text-emerald-800">
@@ -635,7 +635,7 @@ export default function Funds() {
                     </div>
                   </div>
                   <div className="rounded-lg bg-white border border-emerald-100 px-2.5 py-1.5">
-                    <div className="text-[10px] text-slate-500">กองแม่ ({ov.fx_converted ? 'Adj+FX' : 'Adj'})</div>
+                    <div className="text-[10px] text-slate-500">กองแม่ ({ov.fx_converted ? 'Adj+FX' : 'Adj USD'})</div>
                     <div className="font-mono text-xs font-extrabold text-slate-900">
                       {ov.benchmark_window_return_pct != null ? `${ov.benchmark_window_return_pct >= 0 ? '+' : ''}${ov.benchmark_window_return_pct.toFixed(2)}%` : 'N/A'}
                     </div>

@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Optional, Dict, List, Tuple
 from pydantic import BaseModel, Field
 
-from core.portfolio.fund_performance_models import FundNavHistory
+from core.portfolio.fund_performance_models import FundFacts, FundNavHistory
 
 
 class FundNavData(BaseModel):
@@ -38,6 +38,7 @@ class FundConstituentsData(BaseModel):
     as_of_date: str = Field(description="Portfolio date (YYYY-MM-DD)")
     master_fund_name: Optional[str] = Field(default=None, description="Underlying master fund name if feeder fund")
     master_fund_ticker: Optional[str] = Field(default=None, description="Master fund ticker (e.g. IVV, JEPQ) if identified")
+    master_price_symbol: Optional[str] = Field(default=None, description="Yahoo price symbol of the master fund, if any")
     top_holdings: List[FundHoldingItem] = Field(default_factory=list, description="Top holdings in the fund")
     sector_breakdown: List[FundSectorItem] = Field(default_factory=list, description="Sector breakdown")
     asset_allocation: Dict[str, Decimal] = Field(default_factory=dict, description="Asset class allocation weights")
@@ -87,4 +88,8 @@ class ThaiFundPricePort(ABC):
     def fetch_nav_history(self, symbol: str) -> FundNavHistory:
         """Fetch full NAV history with explicit status and resolution provenance."""
         return FundNavHistory(status="NOT_FOUND", requested_symbol=symbol)
+
+    def fetch_fund_facts(self, fund_id: str) -> FundFacts:
+        """Fetch provider-published dividend policy, currency, hedging, and distributions."""
+        return FundFacts()
 
