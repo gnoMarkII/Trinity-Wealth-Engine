@@ -110,6 +110,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
   const [isDerivativesExpanded, setIsDerivativesExpanded] = useState(false)
   const [isProvenanceDrawerOpen, setIsProvenanceDrawerOpen] = useState(false)
   const [nasdaqConsensus, setNasdaqConsensus] = useState<NasdaqConsensusResponseDTO | null>(null)
+  const [consensusUnavailable, setConsensusUnavailable] = useState(false)
   const [optionsChain, setOptionsChain] = useState<OptionsChainResponseDTO | null>(null)
   const [maxPain, setMaxPain] = useState<OptionsMaxPainResponseDTO | null>(null)
   const [optionsUnavailable, setOptionsUnavailable] = useState(false)
@@ -180,7 +181,13 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
     const sym = data.ticker
     // Keyless US Institutional Intelligence
     if (data.market === 'US' || !sym.includes('.')) {
-      api.getNasdaqConsensus?.(sym)?.then((res) => { if (!cancelled) setNasdaqConsensus(res) })?.catch(() => { if (!cancelled) setNasdaqConsensus(null) })
+      setConsensusUnavailable(false)
+      api.getNasdaqConsensus?.(sym)?.then((res) => { if (!cancelled) setNasdaqConsensus(res) })?.catch(() => {
+        if (!cancelled) {
+          setNasdaqConsensus(null)
+          setConsensusUnavailable(true)
+        }
+      })
       setOptionsUnavailable(false)
       api.getOptionsChain?.(sym)?.then((res) => { if (!cancelled) setOptionsChain(res) })?.catch(() => {
         if (!cancelled) {
@@ -191,6 +198,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
       api.getOptionsMaxPain?.(sym)?.then((res) => { if (!cancelled) setMaxPain(res) })?.catch(() => { if (!cancelled) setMaxPain(null) })
     } else {
       setNasdaqConsensus(null)
+      setConsensusUnavailable(false)
       setOptionsChain(null)
       setMaxPain(null)
     }
@@ -744,7 +752,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
             )}
 
             {/* Institutional Derivatives & Sell-Side Intelligence (Progressive Disclosure) */}
-            {(nasdaqConsensus || strikeLadderData.length > 0) && (
+            {(nasdaqConsensus || consensusUnavailable || strikeLadderData.length > 0) && (
               <section className="flow-panel rounded-2xl border border-edge/80 p-5 shadow-sm">
                 <button
                   onClick={() => setIsDerivativesExpanded(prev => !prev)}
@@ -802,6 +810,11 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                           />
                         )}
                       </div>
+                      {consensusUnavailable && (
+                        <p className="text-xs text-slate-500 rounded-lg border border-edge/60 bg-slate-50 px-3 py-2">
+                          ดึงข้อมูลนักวิเคราะห์จาก Nasdaq ไม่ได้ขณะนี้ (แหล่งข้อมูลไม่ตอบสนอง) — ไม่ได้หมายความว่าไม่มีนักวิเคราะห์ติดตามหุ้นนี้
+                        </p>
+                      )}
                       {optionsUnavailable && (
                         <p className="text-xs text-slate-500 rounded-lg border border-edge/60 bg-slate-50 px-3 py-2">
                           ข้อมูล Options จาก Cboe ไม่พร้อมใช้งานขณะนี้ (แหล่งข้อมูลปฏิเสธการเชื่อมต่อ) — จึงไม่แสดง OI Ladder และ Volatility Smile

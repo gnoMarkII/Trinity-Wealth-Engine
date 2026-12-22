@@ -87,6 +87,14 @@ describe('EquityDetail', () => {
     expect(await screen.findByText(/ข้อมูล Options จาก Cboe ไม่พร้อมใช้งาน/)).toBeInTheDocument()
   })
 
+  it('says analyst data is unavailable, not missing, when the Nasdaq fetch fails', async () => {
+    vi.mocked(api.getNasdaqConsensus).mockRejectedValue(new Error('503'))
+    render(<EquityDetail status="success" data={mockEquityDetailAAPL} />)
+    await userEvent.click(await screen.findByText('▼ ดูข้อมูลอนุพันธ์'))
+    expect(await screen.findByText(/ดึงข้อมูลนักวิเคราะห์จาก Nasdaq ไม่ได้ขณะนี้/)).toBeInTheDocument()
+    expect(screen.queryByText('No Coverage')).not.toBeInTheDocument()
+  })
+
   it('renders InstitutionalThesisCard, VariantPerceptionCard, and opens PositionReviewModal on click', async () => {
     vi.mocked(api.getVariantPerception).mockResolvedValue({
       ticker: 'AAPL',

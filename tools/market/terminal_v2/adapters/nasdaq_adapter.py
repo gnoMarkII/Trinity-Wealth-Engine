@@ -5,6 +5,8 @@ Exchange internal keyless API with coverage verification and estimated/confirmed
 """
 import json
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -12,6 +14,7 @@ import requests
 
 from core.logger import get_logger
 from tools.market.terminal_v2.application.cache import TerminalTtlCache
+from tools.market.terminal_v2.domain.errors import ProviderError
 from tools.market.terminal_v2.domain.models import (
     AnalystRatingConsensus,
     EarningsDateItem,
@@ -23,6 +26,9 @@ from tools.market.terminal_v2.ports.driven_ports import NasdaqEquityIntelligence
 logger = get_logger(__name__)
 
 BASE_URL = "https://api.nasdaq.com"
+CONSENSUS_TTL_SECONDS = 14400
+# After a failed request, every symbol waits this long before Nasdaq is asked again.
+NASDAQ_RETRY_SECONDS = 300.0
 DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
 
@@ -62,7 +68,7 @@ class NasdaqHttpAdapter(NasdaqEquityIntelligencePort):
         surprise_fixture_path: Optional[Path] = None,
         ratings_fixture_path: Optional[Path] = None,
         calendar_fixture_path: Optional[Path] = None,
-        timeout: int = 15,
+        timeout: int = 6,
     ) -> None:
         self._cache = cache or TerminalTtlCache(
             default_ttl_seconds=14400,  # 4 hours
@@ -73,26 +79,39 @@ class NasdaqHttpAdapter(NasdaqEquityIntelligencePort):
         self._ratings_fixture = ratings_fixture_path
         self._calendar_fixture = calendar_fixture_path
         self._timeout = timeout
+        self._unavailable_until = 0.0
 
     def fetch_earnings_consensus(self, symbol: str) -> NasdaqEarningsConsensusSnapshot:
         clean_sym = symbol.upper().strip()
         cache_key = f"nasdaq:consensus:{clean_sym}"
 
-        def _fetch() -> NasdaqEarningsConsensusSnapshot:
-            surprise_data = self._get_payload(
-                endpoint=f"/api/company/{clean_sym}/earnings-surprise",
-                fixture=self._surprise_fixture,
-            )
-            ratings_data = self._get_payload(
-                endpoint=f"/api/analyst/{clean_sym}/ratings",
-                fixture=self._ratings_fixture,
-            )
+        incomplete = False
 
+        def _fetch() -> NasdaqEarningsConsensusSnapshot:
+            nonlocal incomplete
+            if time.monotonic() < self._unavailable_until:
+                raise ProviderError("Nasdaq did not respond recently; retry is paused", source="Nasdaq")
+            requests_to_make = (
+                (f"/api/company/{clean_sym}/earnings-surprise", self._surprise_fixture),
+                (f"/api/analyst/{clean_sym}/ratings", self._ratings_fixture),
+            )
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [executor.submit(self._get_payload, *request) for request in requests_to_make]
+            errors = [future.exception() for future in futures]
+            if all(errors):
+                self._unavailable_until = time.monotonic() + NASDAQ_RETRY_SECONDS
+                raise ProviderError(f"Nasdaq did not respond for {clean_sym}", source="Nasdaq") from errors[0]
+            incomplete = any(errors)
+            surprise_data, ratings_data = (None if f.exception() else f.result() for f in futures)
             return self._build_snapshot(clean_sym, surprise_data, ratings_data)
 
-        return self._cache.get_or_compute(cache_key, _fetch, ttl_seconds=14400)
+        snapshot = self._cache.get_or_compute(cache_key, _fetch, ttl_seconds=CONSENSUS_TTL_SECONDS)
+        if incomplete:
+            self._cache.set(cache_key, snapshot, ttl_seconds=NASDAQ_RETRY_SECONDS)
+        return snapshot
 
     def _get_payload(self, endpoint: str, fixture: Optional[Path]) -> Optional[Dict[str, Any]]:
+        """Return the payload, None when Nasdaq does not cover the symbol; raise when it fails to answer."""
         if fixture and fixture.exists():
             try:
                 return json.loads(fixture.read_text(encoding="utf-8"))
@@ -107,12 +126,13 @@ class NasdaqHttpAdapter(NasdaqEquityIntelligencePort):
                 headers={"User-Agent": DESKTOP_UA, "Accept": "application/json"},
                 timeout=self._timeout,
             )
-            if resp.status_code != 200:
+            if resp.status_code == 404:
                 return None
+            resp.raise_for_status()
             return resp.json()
         except Exception as e:
             logger.warning(f"Nasdaq request error for {endpoint}: {e}")
-            return None
+            raise
 
     def _build_snapshot(
         self,
