@@ -39,6 +39,8 @@ _CURATED_SET_SYMBOLS = {
 # This is the ONLY place that knows a suffix implies a market; everything else asks
 # these helpers instead of testing ``endswith(".BK")`` itself.
 _LISTING_SUFFIXES = {".BK": "TH"}
+# Yahoo suffixes of foreign exchanges. Others after a dot are US share classes ("BRK.B").
+_FOREIGN_SUFFIXES = {"HK", "T", "L", "DE", "SS", "SZ", "KS", "KQ", "TW", "NS", "BO", "SW", "PA", "AS"}
 
 
 def split_listing_suffix(symbol: Optional[str]) -> tuple[str, Optional[MarketType]]:
@@ -262,7 +264,7 @@ def resolve_security_identity(
     elif "." in upper_sym:
         # Check non-TH dotted symbol (e.g., 9988.HK, BRK.B)
         suffix = upper_sym.split(".")[-1]
-        if suffix in ("HK", "T", "L", "DE", "SS"):
+        if suffix in _FOREIGN_SUFFIXES:
             market_resolved = "GLOBAL"
         else:
             # E.g. BRK.B in US

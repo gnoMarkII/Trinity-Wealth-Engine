@@ -65,3 +65,11 @@ def test_resolve_security_identity_honours_hint_and_suffix():
     assert resolve_security_identity("ZZZ", market="TH").security_id == "TH:ZZZ"
     assert resolve_security_identity("PTT").market == "TH"
     assert resolve_security_identity("AAPL").market == "US"
+
+
+@pytest.mark.parametrize(
+    ("ticker", "market"),
+    [("ROG.SW", "GLOBAL"), ("005930.KS", "GLOBAL"), ("2317.TW", "GLOBAL"), ("RELIANCE.NS", "GLOBAL"), ("BRK.B", "US"), ("ROG", "US")],
+)
+def test_foreign_listings_are_not_us_stocks(ticker, market):
+    assert resolve_security_identity(ticker).market == market

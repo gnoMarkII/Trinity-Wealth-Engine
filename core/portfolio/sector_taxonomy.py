@@ -317,6 +317,7 @@ _KNOWN_TICKER_SECTOR_MAP: dict[str, str] = {
     "BMY": "Health Care",
     "AMGN": "Health Care",
     "AZN": "Health Care",
+    "ROG.SW": "Health Care",
     "CSL": "Health Care",
     "BDMS": "Health Care",
     "BH": "Health Care",
@@ -343,6 +344,7 @@ _KNOWN_TICKER_SECTOR_MAP: dict[str, str] = {
     "TTB": "Financials",
     # Consumer Staples
     "PG": "Consumer Staples",
+    "NESN.SW": "Consumer Staples",
     "COST": "Consumer Staples",
     "WMT": "Consumer Staples",
     "KO": "Consumer Staples",

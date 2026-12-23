@@ -56,7 +56,7 @@ _DEFAULT_TIMEOUT = 8.0
 _CATALOG_TTL_SECONDS = 86400.0  # 24 hours
 _MISS_FORCE_REFRESH_COOLDOWN_SECONDS = 3600.0  # 1 hour cooldown between miss-triggered force refreshes
 _CONSTITUENTS_TTL_SECONDS = 7 * 86400.0  # 7 days
-_CONSTITUENTS_CACHE_VERSION = 4
+_CONSTITUENTS_CACHE_VERSION = 5
 _USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 def _extract_elements(val: Any) -> tuple[Optional[str], list[dict]]:
     """Extract (data_date, elements_list) from either a dict with 'elements' or a raw list."""

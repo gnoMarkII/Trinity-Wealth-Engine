@@ -197,8 +197,8 @@ _MASTER_FUND_CATALOG: list[MasterFundEntry] = [
             ("SAP", "SAP SE", Decimal("1.1")),
             ("005930.KS", "Samsung Electronics Co. Ltd.", Decimal("1.0")),
             ("AZN", "AstraZeneca PLC", Decimal("1.0")),
-            ("NESN", "Nestle SA", Decimal("0.9")),
-            ("ROG", "Roche Holding AG", Decimal("0.9")),
+            ("NESN.SW", "Nestle SA", Decimal("0.9")),
+            ("ROG.SW", "Roche Holding AG", Decimal("0.9")),
             ("SHEL", "Shell PLC", Decimal("0.8")),
         ],
         sector_breakdown=[
