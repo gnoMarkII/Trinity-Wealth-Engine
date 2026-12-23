@@ -18,6 +18,12 @@ from core.portfolio_advisory.models import (
     AdvisoryActionCode,
     PortfolioAdvisoryQuantReport,
 )
+from core.portfolio_advisory.narrative_text import (
+    order_size_text,
+    strength_text,
+    with_order_sizes,
+    without_internal_names,
+)
 from core.portfolio_advisory.narrative_validator import validate_advisory_narrative_consistency
 from core.prompt_harness import get_harness
 from schemas.portfolio_advisory_schemas import PortfolioAdvisoryNarrativeDTO
@@ -48,13 +54,8 @@ def build_deterministic_fallback_narrative(
     immediate_items = []
     for h in quant_report.holdings_advisory:
         if h.is_immediate_execution:
-            lot_str = ""
-            if h.lot_sizing:
-                if h.lot_sizing.board_lot_shares is not None:
-                    lot_str = f"จำนวน {h.lot_sizing.board_lot_shares:,} หุ้น (Board Lot) + {h.lot_sizing.odd_lot_shares} หุ้นเศษ"
-                elif h.lot_sizing.whole_shares is not None:
-                    lot_str = f"จำนวน {h.lot_sizing.whole_shares} หุ้น (หรือ {h.lot_sizing.fractional_shares} หุ้น Fractional)"
-            bullet = f"[{h.action_code.value}] {h.symbol} ({h.asset_name}) — {h.action_rationale}. {lot_str}".strip()
+            size = order_size_text(h)
+            bullet = f"[{h.action_code.value}] {h.symbol} ({h.asset_name}) — {h.action_rationale}" + (f" — ยอดตามแผน: {size}" if size else "")
             immediate_items.append(bullet)
 
     if cash_plan.fx_conversion_needed_thb > 0:
@@ -109,9 +110,7 @@ def build_deterministic_fallback_narrative(
         if h.action_code in (AdvisoryActionCode.LET_WINNER_RUN, AdvisoryActionCode.ACCUMULATE_NOW) or (
             h.core_conviction_score and h.core_conviction_score >= 8.0
         ):
-            working_items.append(
-                f"{h.symbol} ({h.asset_name}) — ปัจจัยพื้นฐานและระดับ Conviction โดดเด่น ({h.core_conviction_score}/10) สอดรับกับโมเมนตัมปัจจุบัน"
-            )
+            working_items.append(f"{h.symbol} ({h.asset_name}) — {strength_text(h)}")
     if cash_plan.cash_thb_available > 0 or cash_plan.cash_usd_available > 0:
         working_items.append(
             f"กระสุนเงินสดรวมพร้อมใช้งาน ({cash_plan.cash_thb_available:,.0f} THB / ${cash_plan.cash_usd_available:,.0f} USD) เพิ่มขีดความสามารถและความยืดหยุ่น (Optionality) ในการเลือกลงทุนยามตลาดผันผวน"
@@ -162,6 +161,25 @@ def build_deterministic_fallback_narrative(
     )
 
 
+def _finish_plan(plan: PortfolioAdvisoryNarrativeDTO, quant_report: PortfolioAdvisoryQuantReport) -> None:
+    """Put the plan's own order sizes into the AI's text and take out names of data fields."""
+    holdings = quant_report.holdings_advisory
+    plan.immediate_action_playbook = with_order_sizes(
+        plan.immediate_action_playbook, [h for h in holdings if h.is_immediate_execution], add_missing=True
+    )
+    plan.conditional_dip_plan = with_order_sizes(
+        plan.conditional_dip_plan,
+        [h for h in holdings if h.action_code == AdvisoryActionCode.ACCUMULATE_ON_DIP],
+        add_missing=False,
+    )
+    plan.macro_executive_summary = without_internal_names(plan.macro_executive_summary)
+    for field in (
+        "immediate_action_playbook", "conditional_dip_plan", "risk_mitigation_and_hedging",
+        "whats_working", "what_concerns_me", "strategic_discussion_points",
+    ):
+        setattr(plan, field, [without_internal_names(line) for line in getattr(plan, field)])
+
+
 def invoke_portfolio_synthesizer(
     model: BaseChatModel,
     payload_json: str,
@@ -208,6 +226,7 @@ def invoke_portfolio_synthesizer(
                 quant_report, notice=f"ความขัดแย้งเชิงกลยุทธ์: {'; '.join(validation_errors[:2])}"
             )
 
+        _finish_plan(narrative, quant_report)
         narrative.portfolio_state_hash = quant_report.portfolio_state_hash
         narrative.synthesis_input_hash = getattr(quant_report, "synthesis_input_hash", "")
         if not getattr(narrative, "synthesized_at", None):

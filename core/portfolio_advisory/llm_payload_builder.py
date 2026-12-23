@@ -34,6 +34,8 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
         }
         if h.core_conviction_score is not None:
             item["core_conviction_score"] = float(h.core_conviction_score)
+        if h.price_stage:
+            item["price_stage"] = h.price_stage
         if h.business_conviction_score is not None:
             item["business_conviction_score"] = float(h.business_conviction_score)
         if h.live_upside_12m_pct is not None:
@@ -93,6 +95,7 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
         "risk_radar": {
             "weighted_beta": float(radar.weighted_beta) if radar.weighted_beta is not None else None,
             "sector_crowding": {k: float(v) for k, v in radar.sector_crowding.items()},
+            "sector_crowding_warning_level_pct": 30.0,
             "fx_exposure_pct": {k: float(v) for k, v in radar.fx_exposure_pct.items()},
             "purpose_bucket_drift": {k: float(v) for k, v in radar.purpose_bucket_drift.items()},
             "unassigned_holdings_nav_pct": float(radar.unassigned_holdings_nav_pct),

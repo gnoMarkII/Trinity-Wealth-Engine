@@ -76,7 +76,7 @@ def compute_portfolio_state_hash(holdings: List[Any], cash_thb: Decimal, cash_us
     return hashlib.sha256(raw_str.encode("utf-8")).hexdigest()[:16]
 
 
-_SYNTHESIS_METHODOLOGY_VERSION = "v4"
+_SYNTHESIS_METHODOLOGY_VERSION = "v6"
 _BUCKET_DRIFT_TO_TRIM_PCT = Decimal("5")  # a bucket further over its target than this gets sales
 
 

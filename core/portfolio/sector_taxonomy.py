@@ -5,7 +5,7 @@ into standard 11 GICS English sector names aligned with Macro Sector Rotation.
 """
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Set, Tuple
 
 # Standard 11 GICS Sectors
 GICS_SECTORS_EN = [
@@ -196,6 +196,26 @@ _SECTOR_TAXONOMY_MAP: list[tuple[list[str], str, str]] = [
 
 import re
 from core.portfolio.security_identity import bare_symbol
+
+
+def industries_named(text: str) -> Set[str]:
+    """Industries that a Thai or English sentence names.
+
+    Thai and short names count only after a word like "กลุ่ม": alone they are everyday words ("การเงิน", "it").
+    """
+    found = set()
+    for keywords, industry, thai_name in _SECTOR_TAXONOMY_MAP:
+        if not is_industry(industry):
+            continue
+        for name in {*keywords, industry.lower(), thai_name} - {"อุตสาหกรรม"}:
+            pattern = re.escape(name) + (r"(?![A-Za-z0-9])" if name.isascii() else "")
+            if name.isascii() and len(name) > 4:
+                pattern = r"(?<![A-Za-z0-9])" + pattern
+            else:
+                pattern = r"(?:กลุ่ม|หมวด|ธีม)(?:อุตสาหกรรม|ธุรกิจ|หุ้น)?\s*" + pattern
+            if re.search(pattern, text, re.IGNORECASE):
+                found.add(industry)
+    return found
 
 
 def is_industry(sector_name: str) -> bool:
