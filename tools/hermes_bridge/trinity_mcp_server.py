@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import logging
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from langchain_core.tools import BaseTool, tool
@@ -243,19 +242,10 @@ def get_latest_macro_summary() -> str:
     """
     try:
         if _macro_provider is not None:
-            try:
-                return _macro_provider()
-            except Exception as exc:
-                log.warning("macro_provider error: %s", exc)
-
-        sidecar_path = Path("data/macro_strategy_sidecar.json")
-        if sidecar_path.is_file():
-            try:
-                return sidecar_path.read_text(encoding="utf-8")
-            except Exception as exc:
-                log.warning("Error reading macro sidecar: %s", exc)
-        return "ไม่พบข้อมูล Macro Snapshot ล่าสุดในระบบ"
+            return _macro_provider()
+        return "Error: macro service unavailable (provider not connected)"
     except Exception as exc:
+        log.warning("macro_provider error: %s", exc)
         return f"Error: ไม่สามารถดึงข้อมูล Macro Snapshot ได้ ({exc})"
 
 
@@ -268,15 +258,8 @@ def get_latest_daily_digest() -> str:
     """
     try:
         if _digest_provider is not None:
-            try:
-                return _digest_provider()
-            except Exception as exc:
-                log.warning("digest_provider error: %s", exc)
-
-        digest_file = Path("data/daily_digest_latest.json")
-        if digest_file.is_file():
-            return digest_file.read_text(encoding="utf-8")
-        return "ยังไม่มีสรุป Daily Digest ประจำวัน"
+            return _digest_provider()
+        return "Error: daily digest service unavailable (provider not connected)"
     except Exception as exc:
         log.warning("get_latest_daily_digest failed: %s", exc)
         return f"Error: ไม่สามารถดึงข้อมูล Daily Digest ได้ ({exc})"
@@ -317,20 +300,10 @@ def get_equity_report_summary(ticker: str) -> str:
     try:
         clean_ticker = resolve_equity_ticker(ticker)
         if _equity_report_provider is not None:
-            try:
-                return _equity_report_provider(clean_ticker)
-            except Exception as exc:
-                log.warning("equity_report_provider error for %s: %s", clean_ticker, exc)
-
-        sidecar_path = Path(f"data/equity_{clean_ticker}_sidecar.json")
-        if sidecar_path.is_file():
-            try:
-                return sidecar_path.read_text(encoding="utf-8")
-            except Exception as exc:
-                log.warning("Error reading equity sidecar for %s: %s", clean_ticker, exc)
-
-        return f"ไม่พบบทวิเคราะห์ของหุ้น {clean_ticker} ในฐานข้อมูล"
+            return _equity_report_provider(clean_ticker)
+        return "Error: equity report service unavailable (provider not connected)"
     except Exception as exc:
+        log.warning("equity_report_provider error for %s: %s", ticker, exc)
         return f"Error: ไม่สามารถดึงบทวิเคราะห์ของหุ้น '{ticker}' ได้ ({exc})"
 
 
@@ -369,18 +342,10 @@ def get_portfolio_overview() -> str:
     """
     try:
         if _portfolio_provider is not None:
-            try:
-                return _portfolio_provider()
-            except Exception as exc:
-                log.warning("portfolio_provider error: %s", exc)
-
-        # Fallback to local snapshot file if available
-        snap_path = Path("data/portfolio_snapshot_latest.json")
-        if snap_path.is_file():
-            return snap_path.read_text(encoding="utf-8")
-        return "ยังไม่มีข้อมูล Snapshot พอร์ตการลงทุนในระบบ"
+            return _portfolio_provider()
+        return "Error: portfolio overview service unavailable (provider not connected)"
     except Exception as exc:
-        log.warning("Error reading portfolio snapshot: %s", exc)
+        log.warning("portfolio_provider error: %s", exc)
         return f"Error: portfolio overview service unavailable ({exc})"
 
 
@@ -537,10 +502,7 @@ def search_knowledge_vault(query: str) -> str:
     """
     try:
         if _search_vault_provider is not None:
-            try:
-                return _search_vault_provider(query)
-            except Exception as exc:
-                log.warning("search_vault_provider error: %s", exc)
+            return _search_vault_provider(query)
         from tools.archivist.search import search_all_memories
         return str(search_all_memories.invoke({"keyword": query}))
     except Exception as exc:

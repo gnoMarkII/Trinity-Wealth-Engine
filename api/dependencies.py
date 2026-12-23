@@ -2560,64 +2560,61 @@ class ConfirmedPolicyAdapter:
         self._uow_factory = uow_factory
 
     def get_confirmed_investment_axis(self, portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
-        if self._uow_factory:
-            try:
-                scope = f"portfolio:{portfolio_id}"
-                with self._uow_factory.open() as uow:
-                    snap = uow.planning.get_confirmed_snapshot(scope, "investment_axis")
-                    if snap:
-                        return snap
-                    ws_snap = uow.planning.get_confirmed_snapshot("workspace", "investment_axis")
-                    if ws_snap:
-                        return ws_snap
-            except Exception:
-                pass
-        return None
+        try:
+            return self.read_investment_axis(portfolio_id)
+        except Exception as exc:
+            logger.warning("Could not read the investor's confirmed rules for %s: %s", portfolio_id, exc)
+            return None
+
+    def read_investment_axis(self, portfolio_id: str = "default") -> Optional[Dict[str, Any]]:
+        """The confirmed rules, or None when there are none. Raises when they cannot be read."""
+        if not self._uow_factory:
+            return None
+        with self._uow_factory.open() as uow:
+            return uow.planning.get_confirmed_snapshot(
+                f"portfolio:{portfolio_id}", "investment_axis"
+            ) or uow.planning.get_confirmed_snapshot("workspace", "investment_axis")
 
     def get_applied_bucket_policy(self, portfolio_id: str = "default") -> List[Dict[str, Any]]:
         if self._uow_factory:
             try:
-                scope = f"portfolio:{portfolio_id}"
-                with self._uow_factory.open() as uow:
-                    snap = uow.planning.get_confirmed_snapshot(scope, "bucket_policy")
-                    if snap:
-                        if "buckets" in snap and snap["buckets"]:
-                            return snap["buckets"]
-                        if "purpose_buckets" in snap and snap["purpose_buckets"]:
-                            return snap["purpose_buckets"]
-            except Exception:
-                pass
-
+                if buckets := self._confirmed_buckets(portfolio_id):
+                    return buckets
+            except Exception as exc:
+                logger.warning("Could not read the confirmed bucket policy for %s: %s", portfolio_id, exc)
         try:
-            from tools.portfolio.core import get_structured_portfolio_state
-            p_state = get_structured_portfolio_state(portfolio_id=portfolio_id, refresh_prices=False)
-            if p_state:
-                if getattr(p_state, "accepted_policy_snapshot", None):
-                    snap = p_state.accepted_policy_snapshot
-                    if isinstance(snap, dict):
-                        b = snap.get("purpose_buckets") or snap.get("buckets")
-                        if b:
-                            return b
-                if p_state.allocation_policy and isinstance(p_state.allocation_policy, dict):
-                    buckets = p_state.allocation_policy.get("purpose_buckets") or p_state.allocation_policy.get("buckets")
-                    if buckets:
-                        return buckets
-                if getattr(p_state, "allocation_targets", None):
-                    return [
-                        {
-                            "id": t.bucket_id,
-                            "name": t.name,
-                            "target_pct": float(t.target_percent),
-                        }
-                        for t in p_state.allocation_targets
-                    ]
-        except Exception:
-            pass
-
+            if buckets := self._portfolio_buckets(portfolio_id):
+                return buckets
+        except Exception as exc:
+            logger.warning("Could not read the portfolio's bucket targets for %s: %s", portfolio_id, exc)
         return [
             {"id": "core", "name": "Core Compounder", "target_pct": 50},
             {"id": "growth", "name": "Growth & Speculative", "target_pct": 30},
             {"id": "income", "name": "Income & Dividend", "target_pct": 20},
+        ]
+
+    def read_bucket_policy(self, portfolio_id: str = "default") -> List[Dict[str, Any]]:
+        """The investor's own buckets, empty when none are set. Raises when they cannot be read."""
+        return self._confirmed_buckets(portfolio_id) or self._portfolio_buckets(portfolio_id)
+
+    def _confirmed_buckets(self, portfolio_id: str) -> List[Dict[str, Any]]:
+        if not self._uow_factory:
+            return []
+        with self._uow_factory.open() as uow:
+            snap = uow.planning.get_confirmed_snapshot(f"portfolio:{portfolio_id}", "bucket_policy") or {}
+        return snap.get("buckets") or snap.get("purpose_buckets") or []
+
+    @staticmethod
+    def _portfolio_buckets(portfolio_id: str) -> List[Dict[str, Any]]:
+        from tools.portfolio.core import get_structured_portfolio_state
+
+        state = get_structured_portfolio_state(portfolio_id=portfolio_id, refresh_prices=False)
+        for policy in (getattr(state, "accepted_policy_snapshot", None), getattr(state, "allocation_policy", None)):
+            if isinstance(policy, dict) and (buckets := policy.get("purpose_buckets") or policy.get("buckets")):
+                return buckets
+        return [
+            {"id": t.bucket_id, "name": t.name, "target_pct": float(t.target_percent)}
+            for t in getattr(state, "allocation_targets", None) or []
         ]
 
 
@@ -3169,72 +3166,90 @@ def get_manager_chat_service(request: Request = None):
 
         return job_id
 
+    # The data functions below let failures reach their tool, which logs them and answers "Error: ...".
+    # A failure must never read as "no risk found" or as an answer made up in its place.
     def _get_macro_data() -> str:
-        try:
-            m_svc = get_macro_service()
-            dash = m_svc.dashboard()
-            if dash:
-                return json.dumps(dash, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        sidecar = Path("data/macro_strategy_sidecar.json")
-        if sidecar.is_file():
-            try:
-                return sidecar.read_text(encoding="utf-8")
-            except Exception:
-                pass
-        return "ไม่พบข้อมูล Macro Snapshot ล่าสุดในระบบ"
+        dash = get_macro_service().dashboard()
+        if not dash:
+            return "ยังไม่มีบทวิเคราะห์ภาพรวมเศรษฐกิจในระบบ"
+        return json.dumps(dash, ensure_ascii=False, indent=2, default=str)
 
     def _get_portfolio_data() -> str:
+        svc = get_portfolio_service()
+        state = svc.get_structured_portfolio_state(refresh_prices=False)
+        summary = state.summary
+        holdings_summary = []
+        for h in state.holdings[:12]:
+            holdings_summary.append({
+                "symbol": h.symbol,
+                "asset_type": getattr(h, "asset_type", "equity"),
+                "units": float(getattr(h, "units", 0) or 0),
+                "current_price_thb": float(getattr(h, "current_price_thb", 0) or 0),
+                "current_price_usd": float(getattr(h, "current_price_usd", 0) or 0) if getattr(h, "current_price_usd", None) is not None else None,
+                "market_value_thb": float(getattr(h, "market_value_thb", 0) or 0),
+                "unrealized_pnl_pct": float(getattr(h, "unrealized_pnl_percent", 0) or 0) if getattr(h, "unrealized_pnl_percent", None) is not None else None,
+                "bucket_id": getattr(h, "bucket_id", None),
+            })
+        return json.dumps({
+            "currency": "THB",
+            "total_value_thb": float(summary.total_value_thb) if summary else 0.0,
+            "total_cost_basis_thb": float(summary.total_cost_basis_thb) if summary else 0.0,
+            "unrealized_profit_thb": float(summary.total_unrealized_profit) if summary else 0.0,
+            "realized_profit_ytd_thb": float(summary.total_realized_profit_ytd) if summary else 0.0,
+            "top_holdings": holdings_summary,
+            "holdings_count": len(state.holdings),
+        }, ensure_ascii=False, indent=2)
+
+    def _fund_data_gaps() -> list[str]:
+        """What is not known about the stocks inside the funds, in words Hermes can pass on."""
         try:
-            svc = get_portfolio_service()
-            state = svc.get_structured_portfolio_state(refresh_prices=False)
-            summary = state.summary
-            holdings_summary = []
-            for h in state.holdings[:12]:
-                holdings_summary.append({
-                    "symbol": h.symbol,
-                    "asset_type": getattr(h, "asset_type", "equity"),
-                    "units": float(getattr(h, "units", 0) or 0),
-                    "current_price_thb": float(getattr(h, "current_price_thb", 0) or 0),
-                    "current_price_usd": float(getattr(h, "current_price_usd", 0) or 0) if getattr(h, "current_price_usd", None) is not None else None,
-                    "market_value_thb": float(getattr(h, "market_value_thb", 0) or 0),
-                    "unrealized_pnl_pct": float(getattr(h, "unrealized_pnl_percent", 0) or 0) if getattr(h, "unrealized_pnl_percent", None) is not None else None,
-                    "bucket_id": getattr(h, "bucket_id", None),
-                })
-            return json.dumps({
-                "currency": "THB",
-                "total_value_thb": float(summary.total_value_thb) if summary else 0.0,
-                "total_cost_basis_thb": float(summary.total_cost_basis_thb) if summary else 0.0,
-                "unrealized_profit_thb": float(summary.total_unrealized_profit) if summary else 0.0,
-                "realized_profit_ytd_thb": float(summary.total_realized_profit_ytd) if summary else 0.0,
-                "top_holdings": holdings_summary,
-                "holdings_count": len(state.holdings),
-            }, ensure_ascii=False, indent=2)
-        except Exception as e:
-            return f"ข้อมูลพอร์ต: ไม่สามารถอ่านได้ในขณะนี้ ({e})"
+            coverage = get_fund_look_through_service().get_portfolio_look_through(portfolio_id="default").coverage
+            if coverage is None:
+                raise RuntimeError("no coverage")
+        except Exception as exc:
+            logger.warning("Could not look through the funds: %s", exc)
+            return ["อ่านหุ้นในกองทุนไม่สำเร็จ จึงยังบอกไม่ได้ว่าหุ้นหรือ sector ใดกระจุกตัวเมื่อรวมกองทุน"]
+        if coverage.total_fund_value_thb <= 0:
+            return []
+        gaps = []
+        if coverage.fund_fetch_coverage < 100:
+            gaps.append(f"อ่านข้อมูลกองทุนได้ {coverage.fund_fetch_coverage:.0f}% ของเงินในกองทุน ความเสี่ยงกระจุกตัวอาจสูงกว่าที่เห็น")
+        if coverage.security_look_through_coverage < 100:
+            gaps.append(f"กองทุนเปิดเผยหุ้นที่ถือราว {coverage.security_look_through_coverage:.0f}% ของเงินในกองทุน ยอดจริงของหุ้นแต่ละตัวอาจสูงกว่านี้")
+        return gaps
 
     def _get_advisory_data() -> str:
+        adv_dto = get_portfolio_advisory_service().get_portfolio_advisory(portfolio_id="default")
+        if not adv_dto:
+            raise RuntimeError("portfolio advisory returned no result")
+        from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
+
+        # The advisory goes on without data it cannot read, so what was missing is added here.
+        data_gaps = _fund_data_gaps()
         try:
-            adv_svc = get_portfolio_advisory_service()
-            adv_dto = adv_svc.get_portfolio_advisory(portfolio_id="default")
-            if adv_dto:
-                return json.dumps({
-                    "advisory_status": "active",
-                    "portfolio_id": "default",
-                    "evaluated_at": adv_dto.evaluated_at,
-                    "total_nav_thb": adv_dto.total_nav_thb,
-                    "cash_plan": adv_dto.cash_plan.model_dump() if adv_dto.cash_plan else None,
-                    "risk_radar": adv_dto.risk_radar.model_dump() if adv_dto.risk_radar else None,
-                    "holdings_count": len(adv_dto.holdings_advisory),
-                    "anomalies_count": len(adv_dto.anomaly_warnings),
-                }, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        return "แผนปรับพอร์ต: พอร์ตอยู่ในเกณฑ์สมดุล ไม่พบความเสี่ยงการกระจุกตัวผิดปกติ"
+            axis = ConfirmedPolicyAdapter(uow_factory=SqliteInvestorRuntimeUowFactory()).read_investment_axis("default")
+        except Exception as exc:
+            logger.warning("Could not read the investor's rules for the advisory answer: %s", exc)
+            axis = None
+            data_gaps.append("อ่านหลักลงทุนของผู้ใช้ไม่สำเร็จ แผนนี้จึงใช้เพดานหุ้นเดียวค่าเริ่มต้นของระบบ")
+        stock_cap = resolve_stock_cap(axis)
+        return json.dumps({
+            "advisory_status": "active",
+            "portfolio_id": "default",
+            "evaluated_at": adv_dto.evaluated_at,
+            "total_nav_thb": adv_dto.total_nav_thb,
+            "cash_plan": adv_dto.cash_plan.model_dump() if adv_dto.cash_plan else None,
+            "risk_radar": adv_dto.risk_radar.model_dump() if adv_dto.risk_radar else None,
+            "holdings_count": len(adv_dto.holdings_advisory),
+            "single_stock_cap_pct": stock_cap.pct,
+            "cap_is_investors_own": stock_cap.is_investors_own,
+            "anomalies_count": len(adv_dto.anomaly_warnings),
+            "anomalies": [f"{w.ticker}: {w.message}" for w in adv_dto.anomaly_warnings],
+            "holdings_left_out": [f"{q.symbol}: {q.reason}" for q in adv_dto.quarantined_holdings],
+            "data_gaps": data_gaps,
+        }, ensure_ascii=False, indent=2, default=str)
 
     def _get_opportunity_data() -> str:
-        # Failures reach the tool, which logs them and answers "Error: ..."; they must not read as "nothing found".
         found = get_portfolio_opportunity_service().get_opportunities(portfolio_id="default")
         gaps = [*found.missing_requirements, *found.warnings]
         if not found.candidates and found.snapshot_meta.get("look_through_coverage_pct", 0) < 100:
@@ -3259,29 +3274,15 @@ def get_manager_chat_service(request: Request = None):
         return json.dumps(answer, ensure_ascii=False, indent=2, default=str)
 
     def _get_calendar_data() -> str:
-        try:
-            cal_svc = get_portfolio_calendar_service()
-            events = cal_svc.get_calendar(portfolio_id="default")
-            if events:
-                return json.dumps(events, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
-        return "เหตุการณ์เศรษฐกิจสัปดาห์นี้: ติดตามการแถลงตัวเลข CPI สหรัฐฯ และอัตราดอกเบี้ยนโยบาย"
+        events = get_portfolio_calendar_service().get_calendar(portfolio_id="default")
+        if not events:
+            return "ไม่มีเหตุการณ์ในปฏิทินที่ระบบมีอยู่"
+        return json.dumps(events, ensure_ascii=False, indent=2, default=str)
 
     def _get_digest_data() -> str:
-        try:
-            d_svc = get_digest_service()
-            res = d_svc.get_daily_digest()
-            if isinstance(res, dict) and res.get("has_digest") and res.get("digest"):
-                return json.dumps(res["digest"], ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        df = Path("data/daily_digest_latest.json")
-        if df.is_file():
-            try:
-                return df.read_text(encoding="utf-8")
-            except Exception:
-                pass
+        res = get_digest_service().get_daily_digest()
+        if res.get("has_digest") and res.get("digest"):
+            return json.dumps(res["digest"], ensure_ascii=False, indent=2, default=str)
         return "ยังไม่มีสรุป Daily Digest สำหรับวันนี้"
 
     def _get_equity_report_data(ticker: str) -> str:
@@ -3291,123 +3292,112 @@ def get_manager_chat_service(request: Request = None):
         if raw_upper and raw_upper not in candidates:
             candidates.append(raw_upper)
 
-        try:
-            eq_svc = get_equity_query_service()
-            for cand in candidates:
-                detail = eq_svc.get_detail(cand)
-                if detail and isinstance(detail, dict):
-                    quant = detail.get("quant_signals")
-                    quant_summary = None
-                    if isinstance(quant, dict):
-                        ams = quant.get("atomic_market_snapshot") if isinstance(quant.get("atomic_market_snapshot"), dict) else {}
-                        dcf = quant.get("dcf_result") if isinstance(quant.get("dcf_result"), dict) else {}
-                        dcf_base = ((dcf.get("scenarios") or {}).get("base") or {}) if isinstance(dcf.get("scenarios"), dict) else {}
-                        rdcf = quant.get("reverse_dcf_result") if isinstance(quant.get("reverse_dcf_result"), dict) else {}
-                        scorecard = quant.get("deterministic_scorecard") if isinstance(quant.get("deterministic_scorecard"), dict) else {}
-                        piotroski = quant.get("piotroski_breakdown") if isinstance(quant.get("piotroski_breakdown"), dict) else {}
-                        dupont = quant.get("dupont_breakdown") if isinstance(quant.get("dupont_breakdown"), dict) else {}
-                        gaap_om = quant.get("gaap_operating_margin")
-                        gaap_om_val = gaap_om.get("value_pct") if isinstance(gaap_om, dict) else gaap_om
-                        candidate_summary = {
-                            "current_price": quant.get("current_price") if quant.get("current_price") is not None else (ams.get("current_price") if ams.get("current_price") is not None else quant.get("raw_analysis_price")),
-                            "market_cap": quant.get("market_cap") if quant.get("market_cap") is not None else ams.get("market_cap"),
-                            "pe_ratio": quant.get("pe_ratio"),
-                            "forward_pe": quant.get("forward_pe"),
-                            "pb_ratio": quant.get("pb_ratio"),
-                            "ev_ebitda": quant.get("ev_ebitda") if quant.get("ev_ebitda") is not None else (rdcf.get("implied_exit_ebitda_multiple") if rdcf.get("implied_exit_ebitda_multiple") is not None else dcf.get("implied_exit_ebitda_multiple")),
-                            "roe_pct": quant.get("roe_pct") if quant.get("roe_pct") is not None else dupont.get("roe_pct"),
-                            "roic_pct": quant.get("roic_pct"),
-                            "revenue_growth_yoy_pct": quant.get("revenue_growth_yoy_pct") if quant.get("revenue_growth_yoy_pct") is not None else quant.get("revenue_growth_yoy"),
-                            "net_income_growth_yoy_pct": quant.get("net_income_growth_yoy_pct"),
-                            "gaap_operating_margin_pct": gaap_om_val if gaap_om_val is not None else quant.get("operating_margin"),
-                            "fcf_yield_pct": quant.get("fcf_yield_pct"),
-                            "fcf_margin_pct": quant.get("fcf_margin_pct"),
-                            "fcf_cagr_3y": quant.get("fcf_cagr_3y"),
-                            "ocf_to_net_income": quant.get("ocf_to_net_income"),
-                            "net_debt_ebitda": quant.get("net_debt_ebitda"),
-                            "de_ratio_pct": quant.get("de_ratio_pct"),
-                            "current_ratio": quant.get("current_ratio"),
-                            "dividend_yield_pct": quant.get("dividend_yield_pct"),
-                            "net_shareholder_yield_pct": quant.get("net_shareholder_yield_pct"),
-                            "piotroski_f_score": piotroski.get("f_score"),
-                            "dcf_fair_value": quant.get("dcf_fair_value") if quant.get("dcf_fair_value") is not None else dcf_base.get("target_price"),
-                            "rdcf_intrinsic_value_today": rdcf.get("intrinsic_value_today"),
-                            "rdcf_target_price_12m": rdcf.get("target_price_12m"),
-                            "rdcf_upside_12m_pct": rdcf.get("upside_12m_pct"),
-                            "rdcf_mos_entry_price_today": rdcf.get("mos_entry_price_today"),
-                            "margin_of_safety_pct": quant.get("margin_of_safety_pct") if quant.get("margin_of_safety_pct") is not None else (rdcf.get("current_margin_of_safety_pct") if rdcf.get("current_margin_of_safety_pct") is not None else dcf_base.get("margin_of_safety_pct")),
-                            "market_implied_growth_pct": rdcf.get("market_implied_growth_pct"),
-                            "action_stance": scorecard.get("action_stance") or quant.get("recommendation"),
-                            "core_conviction_score": scorecard.get("core_conviction_score"),
-                            "verdict": quant.get("verdict") or rdcf.get("valuation_verdict") or dcf.get("valuation_verdict"),
-                        }
-                        for legacy_k in ("revenue_growth_yoy", "operating_margin", "free_cash_flow", "recommendation"):
-                            if legacy_k in quant and quant[legacy_k] is not None:
-                                candidate_summary[legacy_k] = quant[legacy_k]
-                        quant_summary = {k: v for k, v in candidate_summary.items() if v is not None}
-                    payload: dict[str, Any] = {
-                        "ticker": detail.get("ticker", cand),
-                        "company_name": detail.get("company_name", cand),
-                        "analysis_date": detail.get("analysis_date"),
-                        "evaluated_at": detail.get("evaluated_at"),
-                        "composite_score": detail.get("composite_score"),
-                        "market_sentiment": detail.get("market_sentiment"),
-                        "base_case_summary": detail.get("base_case_summary"),
-                        "narrative_analysis": detail.get("narrative_analysis"),
-                        "thesis_delta": detail.get("thesis_delta"),
-                    }
-                    if quant_summary:
-                        payload["quant_signals_summary"] = quant_summary
-                    payload["quant_signals"] = quant
-                    return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
+        eq_svc = get_equity_query_service()
         for cand in candidates:
-            sidecar = Path(f"data/equity_{cand}_sidecar.json")
-            if sidecar.is_file():
-                try:
-                    return sidecar.read_text(encoding="utf-8")
-                except Exception:
-                    pass
+            detail = eq_svc.get_detail(cand)
+            if detail and isinstance(detail, dict):
+                quant = detail.get("quant_signals")
+                quant_summary = None
+                if isinstance(quant, dict):
+                    ams = quant.get("atomic_market_snapshot") if isinstance(quant.get("atomic_market_snapshot"), dict) else {}
+                    dcf = quant.get("dcf_result") if isinstance(quant.get("dcf_result"), dict) else {}
+                    dcf_base = ((dcf.get("scenarios") or {}).get("base") or {}) if isinstance(dcf.get("scenarios"), dict) else {}
+                    rdcf = quant.get("reverse_dcf_result") if isinstance(quant.get("reverse_dcf_result"), dict) else {}
+                    scorecard = quant.get("deterministic_scorecard") if isinstance(quant.get("deterministic_scorecard"), dict) else {}
+                    piotroski = quant.get("piotroski_breakdown") if isinstance(quant.get("piotroski_breakdown"), dict) else {}
+                    dupont = quant.get("dupont_breakdown") if isinstance(quant.get("dupont_breakdown"), dict) else {}
+                    gaap_om = quant.get("gaap_operating_margin")
+                    gaap_om_val = gaap_om.get("value_pct") if isinstance(gaap_om, dict) else gaap_om
+                    candidate_summary = {
+                        "current_price": quant.get("current_price") if quant.get("current_price") is not None else (ams.get("current_price") if ams.get("current_price") is not None else quant.get("raw_analysis_price")),
+                        "market_cap": quant.get("market_cap") if quant.get("market_cap") is not None else ams.get("market_cap"),
+                        "pe_ratio": quant.get("pe_ratio"),
+                        "forward_pe": quant.get("forward_pe"),
+                        "pb_ratio": quant.get("pb_ratio"),
+                        "ev_ebitda": quant.get("ev_ebitda") if quant.get("ev_ebitda") is not None else (rdcf.get("implied_exit_ebitda_multiple") if rdcf.get("implied_exit_ebitda_multiple") is not None else dcf.get("implied_exit_ebitda_multiple")),
+                        "roe_pct": quant.get("roe_pct") if quant.get("roe_pct") is not None else dupont.get("roe_pct"),
+                        "roic_pct": quant.get("roic_pct"),
+                        "revenue_growth_yoy_pct": quant.get("revenue_growth_yoy_pct") if quant.get("revenue_growth_yoy_pct") is not None else quant.get("revenue_growth_yoy"),
+                        "net_income_growth_yoy_pct": quant.get("net_income_growth_yoy_pct"),
+                        "gaap_operating_margin_pct": gaap_om_val if gaap_om_val is not None else quant.get("operating_margin"),
+                        "fcf_yield_pct": quant.get("fcf_yield_pct"),
+                        "fcf_margin_pct": quant.get("fcf_margin_pct"),
+                        "fcf_cagr_3y": quant.get("fcf_cagr_3y"),
+                        "ocf_to_net_income": quant.get("ocf_to_net_income"),
+                        "net_debt_ebitda": quant.get("net_debt_ebitda"),
+                        "de_ratio_pct": quant.get("de_ratio_pct"),
+                        "current_ratio": quant.get("current_ratio"),
+                        "dividend_yield_pct": quant.get("dividend_yield_pct"),
+                        "net_shareholder_yield_pct": quant.get("net_shareholder_yield_pct"),
+                        "piotroski_f_score": piotroski.get("f_score"),
+                        "dcf_fair_value": quant.get("dcf_fair_value") if quant.get("dcf_fair_value") is not None else dcf_base.get("target_price"),
+                        "rdcf_intrinsic_value_today": rdcf.get("intrinsic_value_today"),
+                        "rdcf_target_price_12m": rdcf.get("target_price_12m"),
+                        "rdcf_upside_12m_pct": rdcf.get("upside_12m_pct"),
+                        "rdcf_mos_entry_price_today": rdcf.get("mos_entry_price_today"),
+                        "margin_of_safety_pct": quant.get("margin_of_safety_pct") if quant.get("margin_of_safety_pct") is not None else (rdcf.get("current_margin_of_safety_pct") if rdcf.get("current_margin_of_safety_pct") is not None else dcf_base.get("margin_of_safety_pct")),
+                        "market_implied_growth_pct": rdcf.get("market_implied_growth_pct"),
+                        "action_stance": scorecard.get("action_stance") or quant.get("recommendation"),
+                        "core_conviction_score": scorecard.get("core_conviction_score"),
+                        "verdict": quant.get("verdict") or rdcf.get("valuation_verdict") or dcf.get("valuation_verdict"),
+                    }
+                    for legacy_k in ("revenue_growth_yoy", "operating_margin", "free_cash_flow", "recommendation"):
+                        if legacy_k in quant and quant[legacy_k] is not None:
+                            candidate_summary[legacy_k] = quant[legacy_k]
+                    quant_summary = {k: v for k, v in candidate_summary.items() if v is not None}
+                payload: dict[str, Any] = {
+                    "ticker": detail.get("ticker", cand),
+                    "company_name": detail.get("company_name", cand),
+                    "analysis_date": detail.get("analysis_date"),
+                    "evaluated_at": detail.get("evaluated_at"),
+                    "composite_score": detail.get("composite_score"),
+                    "market_sentiment": detail.get("market_sentiment"),
+                    "base_case_summary": detail.get("base_case_summary"),
+                    "narrative_analysis": detail.get("narrative_analysis"),
+                    "thesis_delta": detail.get("thesis_delta"),
+                }
+                if quant_summary:
+                    payload["quant_signals_summary"] = quant_summary
+                payload["quant_signals"] = quant
+                return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
         target_label = resolved or raw_upper or ticker
         return f"ไม่พบบทวิเคราะห์ของหุ้น {target_label} ในฐานข้อมูล"
 
     def _get_equity_promises_data(ticker: str) -> str:
+        import dataclasses
+
+        def read_promises() -> Any:
+            ledger = get_promise_service().get_ledger(resolved)
+            return ledger.model_dump() if ledger else None
+
+        def read_review() -> Any:
+            review = get_position_review_service().run_position_review(resolved)
+            return dataclasses.asdict(review) if review else None
+
         resolved = _resolve_known_ticker(ticker) or ticker.strip().upper()
-        try:
-            import dataclasses
-            res: dict[str, Any] = {"ticker": resolved}
+        found: dict[str, Any] = {}
+        failed: dict[str, str] = {}
+        for part, read in (("promise_scores", read_promises), ("position_review", read_review)):
             try:
-                p_svc = get_promise_service()
-                ledger_dto = p_svc.get_ledger(resolved)
-                if ledger_dto:
-                    res["promise_scores"] = ledger_dto.model_dump()
-            except Exception:
-                pass
-
-            try:
-                rev_svc = get_position_review_service()
-                review_report = rev_svc.run_position_review(resolved)
-                if review_report:
-                    res["position_review"] = dataclasses.asdict(review_report)
-            except Exception:
-                pass
-
-            if len(res) > 1:
-                return json.dumps(res, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        return f"รายงานความซื่อสัตย์ของผู้บริหารและสถานะ Thesis หุ้น {resolved}: ไม่มีสัญญาณผิดสัญญาที่มีนัยสำคัญ"
+                if (value := read()) is not None:
+                    found[part] = value
+            except Exception as exc:
+                logger.warning("Could not read %s of %s: %s", part, resolved, exc)
+                failed[part] = str(exc)
+        if not found and failed:
+            raise RuntimeError("; ".join(f"{part}: {reason}" for part, reason in failed.items()))
+        if not found:
+            return f"ไม่พบข้อมูลคำสัญญาของผู้บริหารหรือ Thesis ของหุ้น {resolved} ในระบบ จึงยังบอกไม่ได้ว่ามีสัญญาณผิดสัญญาหรือไม่"
+        answer = {"ticker": resolved, **found}
+        if failed:
+            answer["could_not_read"] = failed
+        return json.dumps(answer, ensure_ascii=False, indent=2, default=str)
 
     def _get_look_through_data() -> str:
-        try:
-            lt_svc = get_fund_look_through_service()
-            dto = lt_svc.get_portfolio_look_through_dto(portfolio_id="default")
-            if dto:
-                return json.dumps(dto.model_dump(), ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        return "ข้อมูล Look-Through: สัดส่วนการลงทุนทางอ้อมกระจายตัวอยู่ในกองทุนดัชนีชั้นนำ"
+        dto = get_fund_look_through_service().get_portfolio_look_through_dto(portfolio_id="default")
+        if not dto:
+            raise RuntimeError("fund look-through returned no result")
+        return json.dumps({**dto.model_dump(), "data_gaps": _fund_data_gaps()}, ensure_ascii=False, indent=2, default=str)
 
     def _get_fund_performance_data(symbol: str, timeframe: str = "3Y") -> str:
         from application.portfolio.fund_performance_ports import (
@@ -3455,63 +3445,46 @@ def get_manager_chat_service(request: Request = None):
             return f"Error: ไม่สามารถเปรียบเทียบกองทุนได้ ({exc})"
 
     def _get_essence_buckets_data() -> str:
-        try:
-            from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
-            uow_f = SqliteInvestorRuntimeUowFactory()
-            pol_adapter = ConfirmedPolicyAdapter(uow_factory=uow_f)
-            axis = pol_adapter.get_confirmed_investment_axis("default")
-            buckets = pol_adapter.get_applied_bucket_policy("default")
-            p_svc = get_portfolio_service()
-            bucket_alloc, _ = p_svc.get_structured_bucket_allocation(portfolio_id="default")
-            return json.dumps({
-                "confirmed_axis": axis,
-                "bucket_policy": buckets,
-                "current_bucket_allocation": bucket_alloc,
-            }, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        return json.dumps({
-            "pillars": [
-                "1. ไม่ลงทุนในธุรกิจที่ไม่เข้าใจ",
-                "2. เน้น Margin of Safety สูง",
-                "3. รักษาวินัยการจัดสรร 3 ถังเงินอย่างเคร่งครัด",
-                "4. ไม่ตื่นตระหนกต่อความผันผวนระยะสั้น",
-                "5. ติดตามความซื่อสัตย์ของผู้บริหารสม่ำเสมอ"
-            ],
-            "buckets": {
-                "liquidity": "เงินสำรองฉุกเฉิน 6-12 เดือน",
-                "core": "พอร์ตหลักสร้างกระแสเงินสดและเติบโตมั่นคง",
-                "growth": "พอร์ตเติบโตสูงและโอกาสพิเศษ"
-            }
-        }, ensure_ascii=False, indent=2)
+        from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
+
+        policy = ConfirmedPolicyAdapter(uow_factory=SqliteInvestorRuntimeUowFactory())
+        axis = policy.read_investment_axis("default")
+        buckets = policy.read_bucket_policy("default")
+        bucket_alloc, _ = get_portfolio_service().get_structured_bucket_allocation(portfolio_id="default")
+        answer = {
+            "confirmed_axis": axis,
+            "bucket_policy": buckets,
+            "current_bucket_allocation": bucket_alloc,
+        }
+        if not axis:
+            answer["note"] = "ผู้ใช้ยังไม่ได้ยืนยันหลักลงทุน"
+        return json.dumps(answer, ensure_ascii=False, indent=2, default=str)
 
     def _get_screener_data(tickers: list[str]) -> str:
+        eq_svc = get_equity_query_service()
         resolved_tickers = [_resolve_known_ticker(t) or t for t in tickers[:8]]
-        try:
-            eq_svc = get_equity_query_service()
-            results = []
-            for t in resolved_tickers:
-                det = eq_svc.get_detail(t)
-                if det and isinstance(det, dict):
-                    results.append({
-                        "ticker": det.get("ticker", t),
-                        "company_name": det.get("company_name", t),
-                        "composite_score": det.get("composite_score"),
-                        "market_sentiment": det.get("market_sentiment"),
-                        "quant_signals": det.get("quant_signals"),
-                    })
-            if results:
-                return json.dumps(results, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        return f"ผลการเปรียบเทียบปัจจัยพื้นฐานสำหรับ {', '.join(resolved_tickers)}: พร้อมเปรียบเทียบในหน้าจอ Terminal V2"
+        results = []
+        missing = []
+        for t in resolved_tickers:
+            det = eq_svc.get_detail(t)
+            if not isinstance(det, dict) or not det:
+                missing.append(t)
+                continue
+            results.append({
+                "ticker": det.get("ticker", t),
+                "company_name": det.get("company_name", t),
+                "composite_score": det.get("composite_score"),
+                "market_sentiment": det.get("market_sentiment"),
+                "quant_signals": det.get("quant_signals"),
+            })
+        if not results:
+            return f"ยังเปรียบเทียบไม่ได้ เพราะไม่มีบทวิเคราะห์ของ {', '.join(missing)} ในระบบ"
+        return json.dumps({"stocks": results, "not_analyzed": missing}, ensure_ascii=False, indent=2, default=str)
 
     def _search_vault_data(query: str) -> str:
-        try:
-            from tools.archivist.search import search_all_memories
-            return str(search_all_memories.invoke({"keyword": query}))
-        except Exception as exc:
-            return f"ไม่พบบันทึกที่ตรงกับ '{query}' ใน Knowledge Vault ({exc})"
+        from tools.archivist.search import search_all_memories
+
+        return str(search_all_memories.invoke({"keyword": query}))
 
     def _save_vault_data(title: str, content: str) -> str:
         try:

@@ -374,3 +374,94 @@ def test_opportunities_tell_failure_from_nothing_found(monkeypatch):
     service.get_opportunities.return_value = NS(candidates=[stock] * 6, missing_requirements=["no confirmed rules"], warnings=["partial"])
     answer = json.loads(get_portfolio_opportunities.invoke({}))
     assert len(answer["stocks"]) == 5 and answer["total_found"] == 6 and answer["warnings"] == ["no confirmed rules", "partial"]
+
+
+def test_no_data_failure_reads_as_an_answer(monkeypatch):
+    """Every data tool says "Error:" when its service fails, never "no risk found" or invented rules."""
+    import api.dependencies as deps
+
+    get_manager_chat_service()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    for name in (
+        "get_macro_service", "get_portfolio_service", "get_portfolio_advisory_service", "get_portfolio_calendar_service",
+        "get_digest_service", "get_equity_query_service", "get_promise_service", "get_position_review_service",
+        "get_fund_look_through_service",
+    ):
+        monkeypatch.setattr(deps, name, broken)
+    monkeypatch.setattr(deps.ConfirmedPolicyAdapter, "read_investment_axis", broken)
+
+    import tools.archivist.search as vault_search
+
+    monkeypatch.setattr(vault_search, "search_all_memories", type("Broken", (), {"invoke": staticmethod(broken)}))
+    one_stock = {"ticker": "NVDA"}
+    for tool, args in (
+        (get_latest_macro_summary, {}), (get_latest_daily_digest, {}), (get_upcoming_economic_events, {}),
+        (get_equity_report_summary, one_stock), (get_equity_promises_and_reviews, one_stock), (get_portfolio_overview, {}),
+        (get_portfolio_look_through, {}), (get_portfolio_advisory_and_alerts, {}), (get_investor_essence_and_buckets, {}),
+        (query_terminal_v2_screener, {"tickers_comma_separated": "NVDA"}), (search_knowledge_vault, {"query": "inflation"}),
+    ):
+        answer = tool.invoke(args)
+        assert answer.startswith("Error:") and "database is locked" in answer, (tool.name, answer)
+
+
+def test_missing_stock_data_is_said_plainly(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    import api.dependencies as deps
+
+    get_manager_chat_service()
+
+    def broken():
+        raise RuntimeError("vault offline")
+
+    query = NS(list_latest=lambda: [], get_detail=lambda t: {"ticker": t, "composite_score": 70} if t == "NVDA" else None)
+    monkeypatch.setattr(deps, "get_equity_query_service", lambda: query)
+    monkeypatch.setattr(deps, "get_promise_service", lambda: NS(get_ledger=lambda t: None))
+    monkeypatch.setattr(deps, "get_position_review_service", lambda: NS(run_position_review=lambda t: None))
+    compared = json.loads(query_terminal_v2_screener.invoke({"tickers_comma_separated": "NVDA,ZZZZ"}))
+    assert [s["ticker"] for s in compared["stocks"]] == ["NVDA"] and compared["not_analyzed"] == ["ZZZZ"]
+    assert "ไม่พบข้อมูล" in get_equity_promises_and_reviews.invoke({"ticker": "NVDA"})
+
+    monkeypatch.setattr(deps, "get_promise_service", lambda: NS(get_ledger=lambda t: NS(model_dump=lambda: {"score": 9})))
+    monkeypatch.setattr(deps, "get_position_review_service", broken)
+    partial = json.loads(get_equity_promises_and_reviews.invoke({"ticker": "NVDA"}))
+    assert partial["promise_scores"] == {"score": 9} and partial["could_not_read"] == {"position_review": "vault offline"}
+
+
+def test_advisory_tells_what_it_could_not_read(monkeypatch):
+    """The advisory service itself goes on without funds or rules; the answer must not hide that."""
+    from decimal import Decimal
+    from types import SimpleNamespace as NS
+    from unittest.mock import MagicMock
+
+    import api.dependencies as deps
+    from application.portfolio.advisory_service import PortfolioAdvisoryService
+
+    get_manager_chat_service()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("down")
+
+    state = NS(
+        summary=NS(market_value_thb=Decimal(1000), total_value_thb=Decimal(1000), available_cash_thb=Decimal(1000), cash_breakdown={}),
+        holdings=[], allocation_targets=[], allocation_policy=None, fx_rates={},
+    )
+    portfolio, macro, vault = MagicMock(), MagicMock(), MagicMock()
+    portfolio.get_current_portfolio_state.return_value = state
+    macro.get_latest_macro_strategy.return_value = macro.get_latest_sector_rotation.return_value = None
+    vault.load_latest_advisory_sidecar.return_value = None
+    funds = NS(get_portfolio_look_through=broken, get_portfolio_look_through_dto=broken)
+    service = PortfolioAdvisoryService(
+        portfolio, macro, NS(get_all_equity_sidecars=lambda: {}), vault, MagicMock(), look_through_service=funds,
+        policy_reader=NS(get_confirmed_investment_axis=lambda portfolio_id: None),
+    )
+    monkeypatch.setattr(deps, "get_portfolio_advisory_service", lambda: service)
+    monkeypatch.setattr(deps, "get_fund_look_through_service", lambda: funds)
+    monkeypatch.setattr(deps.ConfirmedPolicyAdapter, "read_investment_axis", broken)
+
+    answer = json.loads(get_portfolio_advisory_and_alerts.invoke({}))
+    assert len(answer["data_gaps"]) == 2 and answer["cap_is_investors_own"] is False
+    assert "กระจุกตัว" in answer["data_gaps"][0] and "หลักลงทุน" in answer["data_gaps"][1]

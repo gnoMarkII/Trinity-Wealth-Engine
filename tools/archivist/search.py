@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 import tempfile
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -36,6 +37,17 @@ except Exception:
 _CHROMA_MTIME_FILE = CHROMA_PATH / "legacy_index_state.json"
 _INDEX_STALE_AFTER = timedelta(days=3)
 _vs_cache: dict = {}  # {"cache_key": str, "vs": Chroma}
+
+
+def _move_folder(source: Path, target: Path) -> None:
+    """Rename a folder. Windows refuses for a moment while a virus scanner reads the new files in it."""
+    for wait in (0.2, 0.5, 1.0, 2.0):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(source, target)
 
 
 def get_query_vector_runtime(vault_root: Path, active_runtime: Path, manifest: dict | None) -> Path:
@@ -127,7 +139,7 @@ def get_query_vector_runtime(vault_root: Path, active_runtime: Path, manifest: d
             )
             if query_root.exists():
                 shutil.rmtree(query_root)
-            os.replace(staging, query_root)
+            _move_folder(staging, query_root)
         finally:
             if staging.exists():
                 shutil.rmtree(staging)

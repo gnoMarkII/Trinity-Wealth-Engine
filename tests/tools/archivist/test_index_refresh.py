@@ -176,3 +176,20 @@ def test_index_is_rebuilt_after_restoring_a_backup_without_it(vault):
     refresh_search_index(vault, embeddings=CountingEmbeddings())
 
     assert indexed_titles(vault) == {"Inflation", "Rates"}
+
+
+def test_folder_move_waits_out_a_short_windows_lock(monkeypatch, tmp_path):
+    source, target = tmp_path / "staging", tmp_path / "ready"
+    source.mkdir()
+    real, calls = search.os.replace, []
+
+    def locked_twice(a, b):
+        calls.append(a)
+        if len(calls) < 3:
+            raise PermissionError(5, "Access is denied")
+        real(a, b)
+
+    monkeypatch.setattr(search.os, "replace", locked_twice)
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
+    search._move_folder(source, target)
+    assert target.is_dir() and len(calls) == 3
