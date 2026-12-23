@@ -4062,64 +4062,6 @@
         }
       }
     },
-    "/api/portfolio/watchlist/opportunities": {
-      "get": {
-        "tags": [
-          "Portfolio Watchlist Opportunities"
-        ],
-        "summary": "Get 3D Smart Opportunity Finder candidates for portfolio watchlist",
-        "description": "Evaluate investable candidates across Macro Alignment, Investor Axis, and Portfolio Capacity.",
-        "operationId": "get_portfolio_opportunities_api_portfolio_watchlist_opportunities_get",
-        "parameters": [
-          {
-            "name": "portfolio_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "description": "Portfolio ID to evaluate opportunities for",
-              "default": "default",
-              "title": "Portfolio Id"
-            },
-            "description": "Portfolio ID to evaluate opportunities for"
-          },
-          {
-            "name": "force_refresh",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "description": "Bypass cache and force re-evaluation",
-              "default": false,
-              "title": "Force Refresh"
-            },
-            "description": "Bypass cache and force re-evaluation"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PortfolioOpportunitiesResponseDTO"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/portfolio/pvd/analyze-upload": {
       "post": {
         "tags": [
@@ -12063,6 +12005,104 @@
         }
       }
     },
+    "/api/screener/us/fund-held": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Fund Held Ranking",
+        "description": "\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a\u0e40\u0e14\u0e34\u0e21\u0e02\u0e2d\u0e07\u0e17\u0e31\u0e49\u0e07\u0e15\u0e25\u0e32\u0e14 \u0e40\u0e09\u0e1e\u0e32\u0e30\u0e2b\u0e38\u0e49\u0e19\u0e17\u0e35\u0e48\u0e01\u0e2d\u0e07\u0e17\u0e38\u0e19\u0e43\u0e19\u0e1e\u0e2d\u0e23\u0e4c\u0e15\u0e16\u0e37\u0e2d\u0e2d\u0e22\u0e39\u0e48 \u0e1e\u0e23\u0e49\u0e2d\u0e21\u0e2b\u0e38\u0e49\u0e19\u0e43\u0e19\u0e01\u0e2d\u0e07\u0e17\u0e38\u0e19\u0e17\u0e35\u0e48\u0e44\u0e21\u0e48\u0e21\u0e35\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a\u0e41\u0e25\u0e30\u0e40\u0e2b\u0e15\u0e38\u0e1c\u0e25",
+        "operationId": "get_fund_held_ranking_api_screener_us_fund_held_get",
+        "parameters": [
+          {
+            "name": "recipe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "quality",
+                "value",
+                "growth",
+                "dividend"
+              ],
+              "type": "string",
+              "default": "quality",
+              "title": "Recipe"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sector"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundHeldRankingDTO"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The first ranking is still being built",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundHeldRankingDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screener/us/portfolio-fit": {
       "get": {
         "tags": [
@@ -15251,264 +15291,6 @@
           "bucket"
         ],
         "title": "CalendarEventDTO"
-      },
-      "CandidateEvaluationResultDTO": {
-        "properties": {
-          "candidate": {
-            "$ref": "#/components/schemas/OpportunityCandidateDTO",
-            "description": "Candidate details"
-          },
-          "policy_fit": {
-            "type": "string",
-            "title": "Policy Fit",
-            "description": "Investor principles fit: pass, fail, needs_review"
-          },
-          "policy_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Policy Reasons",
-            "description": "Provenance rationale for policy evaluation"
-          },
-          "suggested_bucket_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suggested Bucket Id",
-            "description": "Suggested allocation bucket ID from applied policy"
-          },
-          "applied_bucket_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Applied Bucket Name",
-            "description": "Applied allocation bucket display name"
-          },
-          "evidence_readiness": {
-            "type": "string",
-            "title": "Evidence Readiness",
-            "description": "Equity research readiness: sufficient, partial, stale, unavailable"
-          },
-          "composite_score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Composite Score",
-            "description": "Micro quant composite score (0-100)"
-          },
-          "valuation_upside_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Valuation Upside Pct",
-            "description": "Estimated fundamental upside percentage"
-          },
-          "target_price": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Price",
-            "description": "Fair value / target price in local currency"
-          },
-          "target_price_basis": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Price Basis",
-            "description": "Methodology basis of target price"
-          },
-          "moat_rating": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Moat Rating",
-            "description": "Economic moat rating (Wide, Narrow, None)"
-          },
-          "evidence_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Evidence Reasons",
-            "description": "Evidence status rationale"
-          },
-          "macro_alignment": {
-            "type": "string",
-            "title": "Macro Alignment",
-            "description": "Macro sector alignment: tailwind, neutral, headwind, unavailable"
-          },
-          "macro_stage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Macro Stage",
-            "description": "Sector rotation quadrant (Leading, Improving, Weakening, Lagging)"
-          },
-          "macro_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Macro Reasons",
-            "description": "Macro alignment rationale"
-          },
-          "capacity_status": {
-            "type": "string",
-            "title": "Capacity Status",
-            "description": "Portfolio room status: available, constrained, unknown, not_applicable"
-          },
-          "remaining_capacity_thb": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Remaining Capacity Thb",
-            "description": "Remaining deployable capacity in THB"
-          },
-          "issuer_room_thb": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Issuer Room Thb",
-            "description": "Remaining single-stock room in THB before Cap"
-          },
-          "sector_room_thb": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sector Room Thb",
-            "description": "Remaining sector room in THB before Cap"
-          },
-          "capacity_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Capacity Reasons",
-            "description": "Capacity calculation rationale"
-          },
-          "research_priority": {
-            "type": "integer",
-            "title": "Research Priority",
-            "description": "1: High Conviction, 2: Secondary, 3: Watch/Monitor, 4: Review Needed",
-            "default": 3
-          },
-          "priority_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Priority Reasons",
-            "description": "Priority determination rationale"
-          },
-          "is_actionable": {
-            "type": "boolean",
-            "title": "Is Actionable",
-            "description": "True if passes policy, has room, and ready for study",
-            "default": false
-          },
-          "liquidity_status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Liquidity Status",
-            "description": "ADTV liquidity check status"
-          },
-          "adtv_thb": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Adtv Thb",
-            "description": "Dated 20-day ADTV converted to THB"
-          },
-          "liquidity_room_thb": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Liquidity Room Thb",
-            "description": "5% ADTV liquidity participation cap in THB"
-          }
-        },
-        "type": "object",
-        "required": [
-          "candidate",
-          "policy_fit",
-          "evidence_readiness",
-          "macro_alignment",
-          "capacity_status"
-        ],
-        "title": "CandidateEvaluationResultDTO",
-        "description": "Consolidated 3D evaluation result for a candidate."
       },
       "CashFlowRequestDTO": {
         "properties": {
@@ -22625,6 +22407,166 @@
         ],
         "title": "FundConstituentsDTO"
       },
+      "FundHeldRankingDTO": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "building"
+            ],
+            "title": "Status"
+          },
+          "recipe": {
+            "type": "string",
+            "enum": [
+              "quality",
+              "value",
+              "growth",
+              "dividend"
+            ],
+            "title": "Recipe"
+          },
+          "recipe_version": {
+            "type": "string",
+            "title": "Recipe Version"
+          },
+          "returns_proven": {
+            "type": "boolean",
+            "title": "Returns Proven",
+            "description": "False until the recipe passes the survivorship-free backtest",
+            "default": false
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "built_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built At"
+          },
+          "refreshing": {
+            "type": "boolean",
+            "title": "Refreshing",
+            "default": false
+          },
+          "refresh_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Error"
+          },
+          "sectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sectors"
+          },
+          "universe_size": {
+            "type": "integer",
+            "title": "Universe Size",
+            "default": 0
+          },
+          "ranked_count": {
+            "type": "integer",
+            "title": "Ranked Count",
+            "default": 0
+          },
+          "excluded": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Excluded"
+          },
+          "not_ranked": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Not Ranked"
+          },
+          "dropped": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Dropped",
+            "description": "Symbols that left the list in the last 30 days, with the date"
+          },
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenerStockDTO"
+            },
+            "type": "array",
+            "title": "Stocks"
+          },
+          "has_funds": {
+            "type": "boolean",
+            "title": "Has Funds",
+            "default": true
+          },
+          "funds_read_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Funds Read Pct",
+            "description": "Share of fund money whose fund data could be fetched"
+          },
+          "fund_holdings_known_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Holdings Known Pct",
+            "description": "Share of fund money whose stocks are disclosed"
+          },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/FundStockLeftOutDTO"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "Held through funds but not in this ranking"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "recipe",
+          "recipe_version"
+        ],
+        "title": "FundHeldRankingDTO"
+      },
       "FundHoldingItemDTO": {
         "properties": {
           "name": {
@@ -23280,6 +23222,38 @@
           "percent"
         ],
         "title": "FundSectorItemDTO"
+      },
+      "FundStockLeftOutDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "through_funds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Through Funds"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Rule of the recipe, or outside_universe when the stock is not among those compared"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "through_funds",
+          "reason"
+        ],
+        "title": "FundStockLeftOutDTO"
       },
       "GeneratedQuestionSchema": {
         "properties": {
@@ -28339,121 +28313,6 @@
         ],
         "title": "OHLCVResponseDTO"
       },
-      "OpportunityCandidateDTO": {
-        "properties": {
-          "security_id": {
-            "type": "string",
-            "title": "Security Id",
-            "description": "Unique security identity, e.g. 'US:MSFT' or 'TH:CPALL'"
-          },
-          "issuer_id": {
-            "type": "string",
-            "title": "Issuer Id",
-            "description": "Issuer root ticker symbol"
-          },
-          "symbol": {
-            "type": "string",
-            "title": "Symbol",
-            "description": "Stock symbol / ticker"
-          },
-          "market": {
-            "type": "string",
-            "title": "Market",
-            "description": "Market classification: US, TH, or GLOBAL"
-          },
-          "currency": {
-            "type": "string",
-            "title": "Currency",
-            "description": "Quotation currency (USD, THB)"
-          },
-          "asset_type": {
-            "type": "string",
-            "title": "Asset Type",
-            "description": "Asset classification (EQUITY, REIT, etc.)"
-          },
-          "company_name": {
-            "type": "string",
-            "title": "Company Name",
-            "description": "Legal entity or display name"
-          },
-          "sector_name": {
-            "type": "string",
-            "title": "Sector Name",
-            "description": "Mapped GICS English sector name"
-          },
-          "sector_name_th": {
-            "type": "string",
-            "title": "Sector Name Th",
-            "description": "Sector name in Thai"
-          },
-          "source_pools": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Source Pools",
-            "description": "Candidate origin pools: POOL_A_FUND_LOOK_THROUGH, POOL_B_EQUITY_SIDECAR"
-          },
-          "source_refs": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Source Refs",
-            "description": "Provenance references, e.g. ['fund:SCBS&P500E', 'sidecar:MSFT']"
-          },
-          "already_directly_held": {
-            "type": "boolean",
-            "title": "Already Directly Held",
-            "description": "True if stock already held as a direct position",
-            "default": false
-          },
-          "already_watchlisted": {
-            "type": "boolean",
-            "title": "Already Watchlisted",
-            "description": "True if stock already present in current portfolio's watchlist",
-            "default": false
-          },
-          "current_direct_value_thb": {
-            "type": "number",
-            "title": "Current Direct Value Thb",
-            "description": "Direct market value in THB",
-            "default": 0.0
-          },
-          "current_indirect_value_thb": {
-            "type": "number",
-            "title": "Current Indirect Value Thb",
-            "description": "Underlying mutual fund exposure in THB",
-            "default": 0.0
-          },
-          "current_total_exposure_thb": {
-            "type": "number",
-            "title": "Current Total Exposure Thb",
-            "description": "Consolidated direct + indirect exposure in THB",
-            "default": 0.0
-          },
-          "current_total_weight_pct": {
-            "type": "number",
-            "title": "Current Total Weight Pct",
-            "description": "Consolidated portfolio weight percentage",
-            "default": 0.0
-          }
-        },
-        "type": "object",
-        "required": [
-          "security_id",
-          "issuer_id",
-          "symbol",
-          "market",
-          "currency",
-          "asset_type",
-          "company_name",
-          "sector_name",
-          "sector_name_th"
-        ],
-        "title": "OpportunityCandidateDTO",
-        "description": "Investable candidate metadata and current exposure."
-      },
       "OptionContractSchema": {
         "properties": {
           "occ_symbol": {
@@ -29993,81 +29852,6 @@
           "name"
         ],
         "title": "PortfolioMetaDTO"
-      },
-      "PortfolioOpportunitiesResponseDTO": {
-        "properties": {
-          "portfolio_id": {
-            "type": "string",
-            "title": "Portfolio Id",
-            "description": "Evaluated portfolio ID"
-          },
-          "evaluation_id": {
-            "type": "string",
-            "title": "Evaluation Id",
-            "description": "Unique evaluation snapshot ID"
-          },
-          "evaluated_at": {
-            "type": "string",
-            "title": "Evaluated At",
-            "description": "ISO timestamp of evaluation"
-          },
-          "readiness": {
-            "type": "string",
-            "title": "Readiness",
-            "description": "Report readiness: ready, degraded, not_ready"
-          },
-          "total_candidates_scanned": {
-            "type": "integer",
-            "title": "Total Candidates Scanned",
-            "description": "Total candidates identified across Pool A + B",
-            "default": 0
-          },
-          "passed_candidates_count": {
-            "type": "integer",
-            "title": "Passed Candidates Count",
-            "description": "Count of candidates passing investor principles",
-            "default": 0
-          },
-          "candidates": {
-            "items": {
-              "$ref": "#/components/schemas/CandidateEvaluationResultDTO"
-            },
-            "type": "array",
-            "title": "Candidates",
-            "description": "Ranked candidate evaluation results"
-          },
-          "warnings": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Warnings",
-            "description": "Operational warnings or degraded data notices"
-          },
-          "missing_requirements": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Missing Requirements",
-            "description": "Missing prerequisites (e.g., unconfirmed axis)"
-          },
-          "snapshot_meta": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Snapshot Meta",
-            "description": "Metadata and parameters used during evaluation"
-          }
-        },
-        "type": "object",
-        "required": [
-          "portfolio_id",
-          "evaluation_id",
-          "evaluated_at",
-          "readiness"
-        ],
-        "title": "PortfolioOpportunitiesResponseDTO",
-        "description": "Full API Response for Portfolio Opportunity Finder."
       },
       "PortfolioRiskRadarDTO": {
         "properties": {

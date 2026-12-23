@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any, Dict, Iterable, Optional, Protocol, Sequence
 
 from core.equity_screener.models import AnnualHistory, MarketData
-from core.opportunity_finder.models import ListedStock, PortfolioFit
+from core.opportunity_finder.models import FundHeldStocks, ListedStock, PortfolioFit
 
 
 class ScreenerDataError(RuntimeError):
@@ -39,6 +39,10 @@ class ScreenerSnapshotPort(Protocol):
 
 class PortfolioFitPort(Protocol):
     def evaluate_listed(self, stocks: Sequence[ListedStock], portfolio_id: str = "default") -> PortfolioFit: ...
+
+    def fund_held(self, stocks: Sequence[ListedStock], portfolio_id: str = "default") -> FundHeldStocks:
+        """Raises when the funds could not be read, so an empty answer always means none are held."""
+        ...
 
 
 class WatchlistItemsPort(Protocol):

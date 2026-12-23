@@ -142,6 +142,23 @@ def company_key(name: Optional[str]) -> str:
     return " ".join(words)
 
 
+def may_be_same_company(name: Optional[str], other: Optional[str]) -> bool:
+    """Whether two names of the same ticker can belong to one company; a missing name does not contradict.
+
+    Tickers repeat across exchanges: ROG is Roche in Zurich and Rogers in New York.
+
+    >>> may_be_same_company("Exxon Mobil Corp", "ExxonMobil Holdings Corporation")
+    True
+    >>> may_be_same_company("Roche Holding AG", "Rogers Corporation")
+    False
+    """
+    a, b = (company_key(n).removeprefix("the ") for n in (name, other))
+    if not a or not b or a.split()[0] == b.split()[0]:
+        return True
+    a, b = a.replace(" ", ""), b.replace(" ", "")
+    return a.startswith(b) or b.startswith(a)
+
+
 @dataclass(frozen=True)
 class SecurityIdentity:
     """Canonical value object for an investable security / holding identity."""

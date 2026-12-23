@@ -76,6 +76,7 @@ const REASONS: Record<string, string> = {
   reit: 'REIT',
   too_small: 'มูลค่าต่ำกว่า $2 พันล้าน',
   illiquid: 'ซื้อขายน้อยกว่า $10 ล้านต่อวัน',
+  outside_universe: 'ไม่อยู่ในกลุ่มหุ้นสหรัฐที่นำมาเทียบ',
   other_share_class: 'หุ้นอีกคลาสของบริษัทเดียวกัน',
 }
 export const reasonLabel = (name: string) => REASONS[name] ?? name

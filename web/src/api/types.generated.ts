@@ -1424,26 +1424,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolio/watchlist/opportunities": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get 3D Smart Opportunity Finder candidates for portfolio watchlist
-         * @description Evaluate investable candidates across Macro Alignment, Investor Axis, and Portfolio Capacity.
-         */
-        get: operations["get_portfolio_opportunities_api_portfolio_watchlist_opportunities_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/portfolio/pvd/analyze-upload": {
         parameters: {
             query?: never;
@@ -4621,6 +4601,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screener/us/fund-held": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fund Held Ranking
+         * @description อันดับเดิมของทั้งตลาด เฉพาะหุ้นที่กองทุนในพอร์ตถืออยู่ พร้อมหุ้นในกองทุนที่ไม่มีอันดับและเหตุผล
+         */
+        get: operations["get_fund_held_ranking_api_screener_us_fund_held_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screener/us/portfolio-fit": {
         parameters: {
             query?: never;
@@ -5842,141 +5842,6 @@ export interface components {
             eps_low?: number | null;
             /** Eps High */
             eps_high?: number | null;
-        };
-        /**
-         * CandidateEvaluationResultDTO
-         * @description Consolidated 3D evaluation result for a candidate.
-         */
-        CandidateEvaluationResultDTO: {
-            /** @description Candidate details */
-            candidate: components["schemas"]["OpportunityCandidateDTO"];
-            /**
-             * Policy Fit
-             * @description Investor principles fit: pass, fail, needs_review
-             */
-            policy_fit: string;
-            /**
-             * Policy Reasons
-             * @description Provenance rationale for policy evaluation
-             */
-            policy_reasons?: string[];
-            /**
-             * Suggested Bucket Id
-             * @description Suggested allocation bucket ID from applied policy
-             */
-            suggested_bucket_id?: string | null;
-            /**
-             * Applied Bucket Name
-             * @description Applied allocation bucket display name
-             */
-            applied_bucket_name?: string | null;
-            /**
-             * Evidence Readiness
-             * @description Equity research readiness: sufficient, partial, stale, unavailable
-             */
-            evidence_readiness: string;
-            /**
-             * Composite Score
-             * @description Micro quant composite score (0-100)
-             */
-            composite_score?: number | null;
-            /**
-             * Valuation Upside Pct
-             * @description Estimated fundamental upside percentage
-             */
-            valuation_upside_pct?: number | null;
-            /**
-             * Target Price
-             * @description Fair value / target price in local currency
-             */
-            target_price?: number | null;
-            /**
-             * Target Price Basis
-             * @description Methodology basis of target price
-             */
-            target_price_basis?: string | null;
-            /**
-             * Moat Rating
-             * @description Economic moat rating (Wide, Narrow, None)
-             */
-            moat_rating?: string | null;
-            /**
-             * Evidence Reasons
-             * @description Evidence status rationale
-             */
-            evidence_reasons?: string[];
-            /**
-             * Macro Alignment
-             * @description Macro sector alignment: tailwind, neutral, headwind, unavailable
-             */
-            macro_alignment: string;
-            /**
-             * Macro Stage
-             * @description Sector rotation quadrant (Leading, Improving, Weakening, Lagging)
-             */
-            macro_stage?: string | null;
-            /**
-             * Macro Reasons
-             * @description Macro alignment rationale
-             */
-            macro_reasons?: string[];
-            /**
-             * Capacity Status
-             * @description Portfolio room status: available, constrained, unknown, not_applicable
-             */
-            capacity_status: string;
-            /**
-             * Remaining Capacity Thb
-             * @description Remaining deployable capacity in THB
-             */
-            remaining_capacity_thb?: number | null;
-            /**
-             * Issuer Room Thb
-             * @description Remaining single-stock room in THB before Cap
-             */
-            issuer_room_thb?: number | null;
-            /**
-             * Sector Room Thb
-             * @description Remaining sector room in THB before Cap
-             */
-            sector_room_thb?: number | null;
-            /**
-             * Capacity Reasons
-             * @description Capacity calculation rationale
-             */
-            capacity_reasons?: string[];
-            /**
-             * Research Priority
-             * @description 1: High Conviction, 2: Secondary, 3: Watch/Monitor, 4: Review Needed
-             * @default 3
-             */
-            research_priority: number;
-            /**
-             * Priority Reasons
-             * @description Priority determination rationale
-             */
-            priority_reasons?: string[];
-            /**
-             * Is Actionable
-             * @description True if passes policy, has room, and ready for study
-             * @default false
-             */
-            is_actionable: boolean;
-            /**
-             * Liquidity Status
-             * @description ADTV liquidity check status
-             */
-            liquidity_status?: string | null;
-            /**
-             * Adtv Thb
-             * @description Dated 20-day ADTV converted to THB
-             */
-            adtv_thb?: number | null;
-            /**
-             * Liquidity Room Thb
-             * @description 5% ADTV liquidity participation cap in THB
-             */
-            liquidity_room_thb?: number | null;
         };
         /** CashFlowRequestDTO */
         CashFlowRequestDTO: {
@@ -8872,6 +8737,87 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** FundHeldRankingDTO */
+        FundHeldRankingDTO: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "building";
+            /**
+             * Recipe
+             * @enum {string}
+             */
+            recipe: "quality" | "value" | "growth" | "dividend";
+            /** Recipe Version */
+            recipe_version: string;
+            /**
+             * Returns Proven
+             * @description False until the recipe passes the survivorship-free backtest
+             * @default false
+             */
+            returns_proven: boolean;
+            /** As Of */
+            as_of?: string | null;
+            /** Built At */
+            built_at?: string | null;
+            /**
+             * Refreshing
+             * @default false
+             */
+            refreshing: boolean;
+            /** Refresh Error */
+            refresh_error?: string | null;
+            /** Sectors */
+            sectors?: string[];
+            /**
+             * Universe Size
+             * @default 0
+             */
+            universe_size: number;
+            /**
+             * Ranked Count
+             * @default 0
+             */
+            ranked_count: number;
+            /** Excluded */
+            excluded?: {
+                [key: string]: number;
+            };
+            /** Not Ranked */
+            not_ranked?: {
+                [key: string]: number;
+            };
+            /**
+             * Dropped
+             * @description Symbols that left the list in the last 30 days, with the date
+             */
+            dropped?: {
+                [key: string]: string;
+            };
+            /** Stocks */
+            stocks?: components["schemas"]["ScreenerStockDTO"][];
+            /**
+             * Has Funds
+             * @default true
+             */
+            has_funds: boolean;
+            /**
+             * Funds Read Pct
+             * @description Share of fund money whose fund data could be fetched
+             */
+            funds_read_pct?: number | null;
+            /**
+             * Fund Holdings Known Pct
+             * @description Share of fund money whose stocks are disclosed
+             */
+            fund_holdings_known_pct?: number | null;
+            /**
+             * Left Out
+             * @description Held through funds but not in this ranking
+             */
+            left_out?: components["schemas"]["FundStockLeftOutDTO"][];
+        };
         /** FundHoldingItemDTO */
         FundHoldingItemDTO: {
             /** Name */
@@ -9198,6 +9144,20 @@ export interface components {
             sector_name_en: string;
             /** Percent */
             percent: number;
+        };
+        /** FundStockLeftOutDTO */
+        FundStockLeftOutDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Through Funds */
+            through_funds: string[];
+            /**
+             * Reason
+             * @description Rule of the recipe, or outside_universe when the stock is not among those compared
+             */
+            reason: string;
         };
         /** GeneratedQuestionSchema */
         GeneratedQuestionSchema: {
@@ -11423,103 +11383,6 @@ export interface components {
              */
             week52_coverage_calendar_days: number;
         };
-        /**
-         * OpportunityCandidateDTO
-         * @description Investable candidate metadata and current exposure.
-         */
-        OpportunityCandidateDTO: {
-            /**
-             * Security Id
-             * @description Unique security identity, e.g. 'US:MSFT' or 'TH:CPALL'
-             */
-            security_id: string;
-            /**
-             * Issuer Id
-             * @description Issuer root ticker symbol
-             */
-            issuer_id: string;
-            /**
-             * Symbol
-             * @description Stock symbol / ticker
-             */
-            symbol: string;
-            /**
-             * Market
-             * @description Market classification: US, TH, or GLOBAL
-             */
-            market: string;
-            /**
-             * Currency
-             * @description Quotation currency (USD, THB)
-             */
-            currency: string;
-            /**
-             * Asset Type
-             * @description Asset classification (EQUITY, REIT, etc.)
-             */
-            asset_type: string;
-            /**
-             * Company Name
-             * @description Legal entity or display name
-             */
-            company_name: string;
-            /**
-             * Sector Name
-             * @description Mapped GICS English sector name
-             */
-            sector_name: string;
-            /**
-             * Sector Name Th
-             * @description Sector name in Thai
-             */
-            sector_name_th: string;
-            /**
-             * Source Pools
-             * @description Candidate origin pools: POOL_A_FUND_LOOK_THROUGH, POOL_B_EQUITY_SIDECAR
-             */
-            source_pools?: string[];
-            /**
-             * Source Refs
-             * @description Provenance references, e.g. ['fund:SCBS&P500E', 'sidecar:MSFT']
-             */
-            source_refs?: string[];
-            /**
-             * Already Directly Held
-             * @description True if stock already held as a direct position
-             * @default false
-             */
-            already_directly_held: boolean;
-            /**
-             * Already Watchlisted
-             * @description True if stock already present in current portfolio's watchlist
-             * @default false
-             */
-            already_watchlisted: boolean;
-            /**
-             * Current Direct Value Thb
-             * @description Direct market value in THB
-             * @default 0
-             */
-            current_direct_value_thb: number;
-            /**
-             * Current Indirect Value Thb
-             * @description Underlying mutual fund exposure in THB
-             * @default 0
-             */
-            current_indirect_value_thb: number;
-            /**
-             * Current Total Exposure Thb
-             * @description Consolidated direct + indirect exposure in THB
-             * @default 0
-             */
-            current_total_exposure_thb: number;
-            /**
-             * Current Total Weight Pct
-             * @description Consolidated portfolio weight percentage
-             * @default 0
-             */
-            current_total_weight_pct: number;
-        };
         /** OptionContractSchema */
         OptionContractSchema: {
             /** Occ Symbol */
@@ -12139,66 +12002,6 @@ export interface components {
             is_default: boolean;
             /** Created At */
             created_at?: string | null;
-        };
-        /**
-         * PortfolioOpportunitiesResponseDTO
-         * @description Full API Response for Portfolio Opportunity Finder.
-         */
-        PortfolioOpportunitiesResponseDTO: {
-            /**
-             * Portfolio Id
-             * @description Evaluated portfolio ID
-             */
-            portfolio_id: string;
-            /**
-             * Evaluation Id
-             * @description Unique evaluation snapshot ID
-             */
-            evaluation_id: string;
-            /**
-             * Evaluated At
-             * @description ISO timestamp of evaluation
-             */
-            evaluated_at: string;
-            /**
-             * Readiness
-             * @description Report readiness: ready, degraded, not_ready
-             */
-            readiness: string;
-            /**
-             * Total Candidates Scanned
-             * @description Total candidates identified across Pool A + B
-             * @default 0
-             */
-            total_candidates_scanned: number;
-            /**
-             * Passed Candidates Count
-             * @description Count of candidates passing investor principles
-             * @default 0
-             */
-            passed_candidates_count: number;
-            /**
-             * Candidates
-             * @description Ranked candidate evaluation results
-             */
-            candidates?: components["schemas"]["CandidateEvaluationResultDTO"][];
-            /**
-             * Warnings
-             * @description Operational warnings or degraded data notices
-             */
-            warnings?: string[];
-            /**
-             * Missing Requirements
-             * @description Missing prerequisites (e.g., unconfirmed axis)
-             */
-            missing_requirements?: string[];
-            /**
-             * Snapshot Meta
-             * @description Metadata and parameters used during evaluation
-             */
-            snapshot_meta?: {
-                [key: string]: unknown;
-            };
         };
         /** PortfolioRiskRadarDTO */
         PortfolioRiskRadarDTO: {
@@ -19491,40 +19294,6 @@ export interface operations {
             };
         };
     };
-    get_portfolio_opportunities_api_portfolio_watchlist_opportunities_get: {
-        parameters: {
-            query?: {
-                /** @description Portfolio ID to evaluate opportunities for */
-                portfolio_id?: string;
-                /** @description Bypass cache and force re-evaluation */
-                force_refresh?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PortfolioOpportunitiesResponseDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     analyze_pvd_upload_api_portfolio_pvd_analyze_upload_post: {
         parameters: {
             query?: never;
@@ -25091,6 +24860,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScreenerRefreshDTO"];
+                };
+            };
+        };
+    };
+    get_fund_held_ranking_api_screener_us_fund_held_get: {
+        parameters: {
+            query?: {
+                recipe?: "quality" | "value" | "growth" | "dividend";
+                sector?: string | null;
+                limit?: number;
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundHeldRankingDTO"];
+                };
+            };
+            /** @description The first ranking is still being built */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundHeldRankingDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

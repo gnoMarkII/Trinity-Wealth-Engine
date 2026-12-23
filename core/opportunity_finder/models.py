@@ -131,6 +131,24 @@ class StockFit:
 
 
 @dataclass(frozen=True)
+class FundStock:
+    """A stock that funds of the portfolio disclose, under the name and ticker the funds give it."""
+    symbol: str
+    name: str
+    through_funds: List[str]
+
+
+@dataclass(frozen=True)
+class FundHeldStocks:
+    """Which of the given stocks the portfolio's funds hold, and what else the funds hold."""
+    has_funds: bool
+    funds_read_pct: Decimal             # Share of fund money whose fund data could be fetched
+    fund_holdings_known_pct: Decimal    # Share of fund money whose stocks are disclosed
+    listed: Dict[str, FundStock]        # By the symbol that was asked for
+    others: List[FundStock]
+
+
+@dataclass(frozen=True)
 class PortfolioFit:
     portfolio_id: str
     has_confirmed_policy: bool

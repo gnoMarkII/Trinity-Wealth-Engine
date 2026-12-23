@@ -59,6 +59,20 @@ class ScreenerRankingDTO(BaseModel):
     stocks: List[ScreenerStockDTO] = Field(default_factory=list)
 
 
+class FundStockLeftOutDTO(BaseModel):
+    symbol: str
+    name: str
+    through_funds: List[str]
+    reason: str = Field(description="Rule of the recipe, or outside_universe when the stock is not among those compared")
+
+
+class FundHeldRankingDTO(ScreenerRankingDTO):
+    has_funds: bool = True
+    funds_read_pct: Optional[float] = Field(default=None, description="Share of fund money whose fund data could be fetched")
+    fund_holdings_known_pct: Optional[float] = Field(default=None, description="Share of fund money whose stocks are disclosed")
+    left_out: List[FundStockLeftOutDTO] = Field(default_factory=list, description="Held through funds but not in this ranking")
+
+
 class ScreenerRefreshDTO(BaseModel):
     started: bool = Field(description="False when a refresh was already running")
 

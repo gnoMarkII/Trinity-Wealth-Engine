@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { ActualWatchlistItemDTO, ActualWatchlistStateDTO, WatchlistChangesDTO } from '../../api/types'
 import { api } from '../../api/client'
 import { usePageVisibility } from '../../hooks/usePageVisibility'
 import { formatThaiShortDate } from '../../lib/dateFormat'
 import WatchlistModal from './Modals/WatchlistModal'
-import SmartOpportunityFinder from './SmartOpportunityFinder'
 import WatchlistChangeNote from './WatchlistChangeNote'
 
 const POLL_MS = 5_000
@@ -19,7 +19,6 @@ interface Props {
 export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated, onSuccess }: Props) {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<ActualWatchlistItemDTO | null>(null)
-  const [finderOpen, setFinderOpen] = useState(false)
   const [changes, setChanges] = useState<WatchlistChangesDTO | 'failed' | null>(null)
 
   const picked = items.filter((i) => i.source_refs?.some((ref) => ref.startsWith('screener:us:'))).map((i) => i.symbol).join(',')
@@ -72,13 +71,12 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
               อัปเดตล่าสุด: {new Date(lastUpdated).toLocaleString('th-TH')}
             </span>
           )}
-          <button
-            type="button"
-            onClick={() => setFinderOpen(true)}
-            className="rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:from-teal-600 hover:to-emerald-700 active:scale-95 transition-all flex items-center gap-1.5"
+          <Link
+            to={`/screener?${new URLSearchParams({ held: 'funds', portfolio: portfolioId }).toString()}`}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors"
           >
-            <span>🌟</span> 3D Opportunity Finder
-          </button>
+            ค้นหาหุ้น
+          </Link>
           {onSuccess && (
             <button
               type="button"
@@ -198,14 +196,6 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
           }}
         />
       )}
-
-      {/* 3D Smart Opportunity Finder Modal */}
-      <SmartOpportunityFinder
-        isOpen={finderOpen}
-        portfolioId={portfolioId}
-        onClose={() => setFinderOpen(false)}
-        onWatchlistUpdated={onSuccess}
-      />
     </div>
   )
 }

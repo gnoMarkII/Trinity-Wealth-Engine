@@ -21,10 +21,6 @@ from .router_funds import (
     get_fund_constituents_endpoint,
     get_portfolio_look_through_endpoint,
 )
-from .router_opportunities import (
-    router as opportunities_router,
-    get_portfolio_opportunities,
-)
 from .router_pvd_allocation import (
     router as pvd_allocation_router,
     search_pvd_proxy_funds_endpoint,
@@ -102,12 +98,10 @@ router.include_router(extensions_router)
 router.include_router(macro_router)
 router.include_router(advisory_router)
 router.include_router(funds_router)
-router.include_router(opportunities_router)
 
 __all__ = [
     "router",
     "handle_portfolio_exceptions",
-    "get_portfolio_opportunities",
     "get_portfolio_advisory_endpoint",
     "synthesize_advisory_playbook_endpoint",
     "search_pvd_proxy_funds_endpoint",

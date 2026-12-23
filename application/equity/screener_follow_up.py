@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from application.equity.ports import FinancialsQueryPort
 from application.equity.screener_ports import PortfolioFitPort, WatchlistItemsPort
-from application.equity.screener_service import EquityScreenerService
+from application.equity.screener_service import OUTSIDE_UNIVERSE, EquityScreenerService
 from core.equity_screener.accounts_check import PeriodFigures, compare_year, latest_quarter, newer_year
 from core.equity_screener.tracking import change_since, newest_baseline
 from core.opportunity_finder.models import ListedStock, PortfolioFit
@@ -51,6 +51,25 @@ class ScreenerFollowUpService:
         return self._portfolios.evaluate_listed(
             [ListedStock(s, found[s]["name"], found[s]["sector"]) for s in wanted if s in found], portfolio_id=portfolio_id
         )
+
+    def fund_held_ranking(
+        self, recipe: str, sector: Optional[str] = None, limit: int = MAX_STOCKS, portfolio_id: str = "default"
+    ) -> Dict[str, Any]:
+        """The ranking reduced to stocks the portfolio's funds hold, plus the ones it does not rank and why."""
+        listed = [ListedStock(s["symbol"], s["name"], s["sector"]) for s in self._screener.stocks()]
+        if not listed:
+            return self._screener.get_ranking(recipe, sector=sector, limit=limit)
+        held = self._portfolios.fund_held(listed, portfolio_id=portfolio_id)
+        ranking = self._screener.get_ranking(recipe, sector=sector, limit=limit, only=held.listed)
+        left_out = [(held.listed[row["symbol"]], row["reason"]) for row in ranking["left_out"]]
+        left_out += [(stock, OUTSIDE_UNIVERSE) for stock in held.others]
+        return {
+            **ranking,
+            "has_funds": held.has_funds,
+            "funds_read_pct": held.funds_read_pct,
+            "fund_holdings_known_pct": held.fund_holdings_known_pct,
+            "left_out": [{**asdict(stock), "reason": reason} for stock, reason in left_out],
+        }
 
     def watchlist_changes(self, portfolio_id: str = "default") -> Dict[str, Any]:
         """State of every watchlist stock that was picked from a ranking; others have nothing to compare with."""

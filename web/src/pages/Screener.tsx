@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { PortfolioFitDTO, PortfolioMetaDTO, ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
+import type { FundHeldRankingDTO, PortfolioFitDTO, PortfolioMetaDTO, ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
 import { Toast } from '../components/common/Toast'
 import RunEquityAnalysisModal from '../components/equity/RunEquityAnalysisModal'
 import WatchlistModal, { type WatchlistDraft } from '../components/portfolio/Modals/WatchlistModal'
@@ -50,6 +50,41 @@ function Counts({ title, counts }: { title: string; counts?: Record<string, numb
   )
 }
 
+/** Says how much of the funds is behind the list, and which of their stocks it cannot show. */
+function FundHoldingsNote({ held, recipeLabel }: { held: FundHeldRankingDTO; recipeLabel: string }) {
+  const leftOut = held.left_out ?? []
+  const known = Math.round(held.fund_holdings_known_pct ?? 0)
+  return (
+    <>
+      {held.has_funds && (
+        <p className="text-xs text-slate-600">
+          รายชื่อไม่ครบ เพราะกองทุนเปิดเผยหุ้นที่ถือราว {known}% ของเงินในกองทุน อันดับยังเทียบกับหุ้นทั้งตลาด
+        </p>
+      )}
+      {held.has_funds && (held.funds_read_pct ?? 100) < 100 && (
+        <p role="alert" className="text-xs font-semibold text-amber-900">
+          อ่านข้อมูลกองทุนได้ {Math.floor(held.funds_read_pct ?? 0)}% ของเงินในกองทุน หุ้นบางตัวอาจหายไปจากรายการนี้
+        </p>
+      )}
+      {leftOut.length > 0 && (
+        <details className="rounded-2xl border border-edge bg-white px-4 py-3 text-xs text-slate-700">
+          <summary className="cursor-pointer font-semibold text-slate-800">
+            หุ้นในกองทุนที่ไม่มีอันดับในสูตร{recipeLabel} ({leftOut.length})
+          </summary>
+          <ul className="mt-2 space-y-1.5">
+            {leftOut.map((s) => (
+              <li key={`${s.symbol}:${s.name}`} className="flex flex-wrap justify-between gap-x-4">
+                <span><strong className="text-slate-900">{s.symbol}</strong> {s.name} · {s.through_funds.join(', ')}</span>
+                <span>{reasonLabel(s.reason)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+}
+
 export default function Screener() {
   const navigate = useNavigate()
   const isVisible = usePageVisibility()
@@ -59,7 +94,9 @@ export default function Screener() {
   const sector = searchParams.get('sector') ?? ''
   const portfolioId = searchParams.get('portfolio') || 'default'
 
-  const [ranking, setRanking] = useState<ScreenerRankingDTO | null>(null)
+  const fundsOnly = searchParams.get('held') === 'funds'
+
+  const [ranking, setRanking] = useState<ScreenerRankingDTO | FundHeldRankingDTO | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -83,10 +120,12 @@ export default function Screener() {
       { replace: true },
     )
 
+  // Only the fund filter depends on the portfolio.
+  const heldBy = fundsOnly ? portfolioId : null
   const load = useCallback(async () => {
     const id = ++requestRef.current
     try {
-      const result = await api.getScreenerRanking(recipe, sector || undefined)
+      const result = await (heldBy ? api.getFundHeldRanking(recipe, sector || undefined, heldBy) : api.getScreenerRanking(recipe, sector || undefined))
       if (requestRef.current !== id) return
       setRanking(result)
       setFailed(false)
@@ -95,7 +134,7 @@ export default function Screener() {
     } finally {
       if (requestRef.current === id) setLoading(false)
     }
-  }, [recipe, sector])
+  }, [recipe, sector, heldBy])
 
   useEffect(() => {
     setLoading(true)
@@ -141,8 +180,14 @@ export default function Screener() {
     }
   }
 
+  const retry = () => {
+    setLoading(true)
+    void load()
+  }
+
   // Results of the previous choice stay out of sight, so a rank is never read under the wrong recipe.
   const ready = !loading && !failed && ranking?.status === 'ready' ? ranking : null
+  const held = ready && 'has_funds' in ready ? (ready as FundHeldRankingDTO) : null
   const stocks = ready?.stocks ?? []
   const symbols = stocks.map((s) => s.symbol).join(',')
   const fitKey = symbols && `${portfolioId}|${ready?.built_at}|${symbols}`
@@ -187,6 +232,15 @@ export default function Screener() {
           <option value="">ทุก sector</option>
           {Object.entries(SECTORS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+          <input
+            type="checkbox"
+            checked={fundsOnly}
+            onChange={(e) => setParam('held', e.target.checked ? 'funds' : '')}
+            className="h-4 w-4 accent-sky-700"
+          />
+          เฉพาะหุ้นที่กองทุนของฉันถือ
+        </label>
         {portfolios.length > 1 && (
           <select aria-label="พอร์ต" value={portfolioId} onChange={(e) => setParam('portfolio', e.target.value)} className={SELECT_CLASS}>
             {portfolios.map((p) => <option key={p.id} value={p.id}>พอร์ต: {p.name}</option>)}
@@ -214,15 +268,19 @@ export default function Screener() {
       )}
       {!loading && failed && (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-sm text-rose-800">
-          <p className="font-bold">โหลดอันดับหุ้นไม่สำเร็จ</p>
+          <p className="font-bold">{fundsOnly ? 'โหลดหุ้นที่กองทุนของคุณถือไม่สำเร็จ' : 'โหลดอันดับหุ้นไม่สำเร็จ'}</p>
           <p className="mt-1 text-xs">แหล่งข้อมูลอาจไม่พร้อมใช้งานชั่วคราว</p>
-          <Button className="mt-3" size="sm" variant="secondary" onClick={refresh} disabled={starting}>ลองใหม่</Button>
+          <Button className="mt-3" size="sm" variant="secondary" onClick={fundsOnly ? retry : refresh} disabled={starting}>ลองใหม่</Button>
         </div>
       )}
 
       {ready && stocks.length === 0 && (
         <p className="rounded-2xl border border-dashed border-edge bg-white p-8 text-center text-sm text-slate-600">
-          ไม่มีหุ้นใน sector นี้ที่ผ่านเกณฑ์ขั้นต่ำของสูตร{RECIPES[recipe].label}
+          {held && !held.has_funds
+            ? 'พอร์ตนี้ยังไม่มีกองทุน'
+            : held
+              ? `ไม่มีหุ้นที่กองทุนของคุณถือในอันดับของสูตร${RECIPES[recipe].label}${sector ? 'ใน sector นี้' : ''}`
+              : `ไม่มีหุ้นใน sector นี้ที่ผ่านเกณฑ์ขั้นต่ำของสูตร${RECIPES[recipe].label}`}
         </p>
       )}
       {ready && stocks.length > 0 && (
@@ -231,7 +289,7 @@ export default function Screener() {
             แสดง {stocks.length} จาก {ready.ranked_count.toLocaleString()} ตัวที่จัดอันดับได้ · "ผ่านเกณฑ์" คืออยู่ใน 20% แรกของ sector และคงอยู่จนกว่าจะหลุด 35% แรก
           </p>
           <ScreenerTable
-            key={`${recipe}:${sector}`}
+            key={`${recipe}:${sector}:${heldBy ?? ''}`}
             stocks={stocks}
             watchlisted={watchlisted}
             portfolioFit={currentFit?.result ?? null}
@@ -241,6 +299,8 @@ export default function Screener() {
           />
         </>
       )}
+
+      {held && <FundHoldingsNote held={held} recipeLabel={RECIPES[recipe].label} />}
 
       {!!currentFit?.result?.written_exclusions.length && (
         <details className="rounded-2xl border border-edge bg-white px-4 py-3 text-xs text-slate-700">

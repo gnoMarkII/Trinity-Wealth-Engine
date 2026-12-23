@@ -91,7 +91,6 @@ import type {
   PortfolioAdvisoryNarrativeDTO,
   FundConstituentsDTO,
   PortfolioLookThroughReportDTO,
-  PortfolioOpportunitiesResponseDTO,
   EventPresetItemDTO,
   EventStudyRequestDTO,
   EventStudyResponseDTO,
@@ -573,6 +572,12 @@ export const api = {
     return request<import('./types').ScreenerRankingDTO>(`/api/screener/us?${params.toString()}`)
   },
 
+  getFundHeldRanking: (recipe: import('./types').ScreenerRecipe, sector: string | undefined, portfolioId: string) => {
+    const params = new URLSearchParams({ recipe, portfolio_id: portfolioId })
+    if (sector) params.set('sector', sector)
+    return request<import('./types').FundHeldRankingDTO>(`/api/screener/us/fund-held?${params.toString()}`)
+  },
+
   refreshScreener: () => request<{ started: boolean }>('/api/screener/us/refresh', { method: 'POST' }),
 
   getScreenerPortfolioFit: (symbols: string[], portfolioId: string) => {
@@ -588,13 +593,6 @@ export const api = {
 
   getActualWatchlist: (portfolioId: string = 'default') =>
     cachedGet<ActualWatchlistStateDTO>(`/api/portfolio/actual/watchlist?portfolio_id=${encodeURIComponent(portfolioId)}`, 45_000),
-
-  getPortfolioOpportunities: (portfolioId: string = 'default', forceRefresh: boolean = false) => {
-    const url = `/api/portfolio/watchlist/opportunities?portfolio_id=${encodeURIComponent(portfolioId)}${forceRefresh ? '&force_refresh=true' : ''}`
-    return forceRefresh
-      ? request<PortfolioOpportunitiesResponseDTO>(url)
-      : cachedGet<PortfolioOpportunitiesResponseDTO>(url, 30_000)
-  },
 
   getActualGoals: (portfolioId?: string) => {
     const params = portfolioId ? `?portfolio_id=${encodeURIComponent(portfolioId)}` : ''

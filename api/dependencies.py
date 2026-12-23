@@ -3234,25 +3234,29 @@ def get_manager_chat_service(request: Request = None):
         return "แผนปรับพอร์ต: พอร์ตอยู่ในเกณฑ์สมดุล ไม่พบความเสี่ยงการกระจุกตัวผิดปกติ"
 
     def _get_opportunity_data() -> str:
-        try:
-            opp_svc = get_portfolio_opportunity_service()
-            opps = opp_svc.get_opportunities(portfolio_id="default")
-            if opps and opps.candidates:
-                cands = [
-                    {
-                        "symbol": c.candidate.symbol,
-                        "company_name": c.candidate.company_name,
-                        "composite_score": c.composite_score,
-                        "valuation_upside_pct": c.valuation_upside_pct,
-                        "moat_rating": c.moat_rating,
-                        "is_actionable": c.is_actionable,
-                    }
-                    for c in opps.candidates[:5]
-                ]
-                return json.dumps(cands, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
-        return "โอกาสการลงทุน: ไม่พบสินทรัพย์ที่ราคาเข้าเกณฑ์ผิดปกติ"
+        # Failures reach the tool, which logs them and answers "Error: ..."; they must not read as "nothing found".
+        found = get_portfolio_opportunity_service().get_opportunities(portfolio_id="default")
+        gaps = [*found.missing_requirements, *found.warnings]
+        if not found.candidates and found.snapshot_meta.get("look_through_coverage_pct", 0) < 100:
+            return f"Error: ยังหาหุ้นไม่ได้ เพราะข้อมูลไม่ครบ ({'; '.join(gaps)})"
+        if not found.candidates:
+            return "ไม่มีหุ้นในกองทุนของพอร์ต และยังไม่มีหุ้นที่เคยวิเคราะห์"
+        answer = {
+            "stocks": [
+                {
+                    "symbol": c.candidate.symbol,
+                    "company_name": c.candidate.company_name,
+                    "composite_score": c.composite_score,
+                    "valuation_upside_pct": c.valuation_upside_pct,
+                    "moat_rating": c.moat_rating,
+                    "is_actionable": c.is_actionable,
+                }
+                for c in found.candidates[:5]
+            ],
+            "total_found": len(found.candidates),
+            "warnings": gaps,
+        }
+        return json.dumps(answer, ensure_ascii=False, indent=2, default=str)
 
     def _get_calendar_data() -> str:
         try:

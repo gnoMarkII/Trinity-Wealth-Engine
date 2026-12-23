@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../api/client'
-import type { PortfolioFitDTO, ScreenerRankingDTO, ScreenerStockDTO, StockFitDTO } from '../api/types'
+import type { FundHeldRankingDTO, PortfolioFitDTO, ScreenerRankingDTO, ScreenerStockDTO, StockFitDTO } from '../api/types'
 import Screener from './Screener'
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -13,6 +13,7 @@ vi.mock('../api/client', async (importOriginal) => {
     api: {
       ...actual.api,
       getScreenerRanking: vi.fn(),
+      getFundHeldRanking: vi.fn(),
       refreshScreener: vi.fn(),
       listPortfolios: vi.fn(),
       getActualWatchlist: vi.fn(),
@@ -289,5 +290,46 @@ describe('Screener page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'ลองใหม่' }))
     expect(api.refreshScreener).toHaveBeenCalledOnce()
     expect(await screen.findByText('DOX Inc.')).toBeInTheDocument()
+  })
+
+  describe('stocks held through funds', () => {
+    const fundHeld = (changes: Partial<FundHeldRankingDTO> = {}): FundHeldRankingDTO => ({
+      ...ranking({ stocks: [stock('MSFT', 137)], ranked_count: 1 }),
+      has_funds: true,
+      funds_read_pct: 100,
+      fund_holdings_known_pct: 25.6,
+      left_out: [{ symbol: 'ROG', name: 'Roche Holding AG', through_funds: ['TLWORLDXUS-X'], reason: 'outside_universe' }],
+      ...changes,
+    })
+
+    it('keeps the market rank and names the stocks that have none', async () => {
+      vi.mocked(api.getFundHeldRanking).mockResolvedValue(fundHeld())
+      show('/screener?recipe=value&portfolio=growth')
+      await screen.findByText('DOX Inc.')
+      await userEvent.click(screen.getByLabelText('เฉพาะหุ้นที่กองทุนของฉันถือ'))
+      const row = (await screen.findByText('MSFT Inc.')).closest('tr')!
+      expect(within(row).getByText('137')).toBeInTheDocument()
+      expect(screen.queryByText('DOX Inc.')).not.toBeInTheDocument()
+      expect(api.getFundHeldRanking).toHaveBeenCalledWith('value', undefined, 'growth')
+      expect(screen.getByText(/Roche Holding AG/)).toBeInTheDocument()
+      expect(screen.getByText(/ราว 26% ของเงินในกองทุน/)).toBeInTheDocument()
+      expect(screen.queryByText(/หุ้นบางตัวอาจหายไป/)).not.toBeInTheDocument()
+    })
+
+    it('warns when some funds could not be read', async () => {
+      vi.mocked(api.getFundHeldRanking).mockResolvedValue(fundHeld({ funds_read_pct: 60 }))
+      show('/screener?held=funds')
+      expect(await screen.findByText(/หุ้นบางตัวอาจหายไป/)).toBeInTheDocument()
+    })
+
+    it('tells a failure from a portfolio without funds', async () => {
+      vi.mocked(api.getFundHeldRanking).mockRejectedValueOnce(new Error('503'))
+      vi.mocked(api.getFundHeldRanking).mockResolvedValueOnce(fundHeld({ has_funds: false, stocks: [], left_out: [] }))
+      show('/screener?held=funds')
+      expect(await screen.findByText('โหลดหุ้นที่กองทุนของคุณถือไม่สำเร็จ')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }))
+      expect(await screen.findByText('พอร์ตนี้ยังไม่มีกองทุน')).toBeInTheDocument()
+      expect(api.refreshScreener).not.toHaveBeenCalled()
+    })
   })
 })

@@ -4715,44 +4715,6 @@
         ]
       }
     },
-    "/api/portfolio/watchlist/opportunities": {
-      "get": {
-        "operationId": "get_portfolio_opportunities_api_portfolio_watchlist_opportunities_get",
-        "tags": [
-          "Portfolio Watchlist Opportunities"
-        ],
-        "summary": "Get 3D Smart Opportunity Finder candidates for portfolio watchlist",
-        "parameters": [
-          {
-            "name": "portfolio_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "description": "Portfolio ID to evaluate opportunities for",
-              "default": "default",
-              "title": "Portfolio Id"
-            }
-          },
-          {
-            "name": "force_refresh",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "description": "Bypass cache and force re-evaluation",
-              "default": false,
-              "title": "Force Refresh"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/portfolio/wealthx/commit/{scan_id}": {
       "post": {
         "operationId": "commit_staged_endpoint_api_portfolio_wealthx_commit__scan_id__post",
@@ -5601,6 +5563,77 @@
               "minimum": 1,
               "default": 50,
               "title": "Limit"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "202",
+          "422"
+        ]
+      }
+    },
+    "/api/screener/us/fund-held": {
+      "get": {
+        "operationId": "get_fund_held_ranking_api_screener_us_fund_held_get",
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Fund Held Ranking",
+        "parameters": [
+          {
+            "name": "recipe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "quality",
+                "value",
+                "growth",
+                "dividend"
+              ],
+              "type": "string",
+              "default": "quality",
+              "title": "Recipe"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sector"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
             }
           }
         ],

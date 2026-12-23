@@ -1,4 +1,5 @@
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render as renderBare, screen, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import PortfolioWatchlistTab from './PortfolioWatchlistTab'
 import { api } from '../../api/client'
@@ -6,12 +7,13 @@ import type { ActualWatchlistItemDTO } from '../../api/types'
 
 vi.mock('../../api/client', () => ({
   api: {
-    getPortfolioOpportunities: vi.fn(),
     removeWatchlistItem: vi.fn(),
     upsertWatchlistItem: vi.fn(),
     getScreenerWatchlistChanges: vi.fn(),
   },
 }))
+
+const render = (ui: React.ReactElement) => renderBare(ui, { wrapper: MemoryRouter })
 
 describe('PortfolioWatchlistTab', () => {
   const mockItems: ActualWatchlistItemDTO[] = [
@@ -36,18 +38,6 @@ describe('PortfolioWatchlistTab', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(api.getPortfolioOpportunities).mockResolvedValue({
-      portfolio_id: 'default',
-      evaluation_id: 'test_eval',
-      evaluated_at: '2026-10-19T10:00:00Z',
-      readiness: 'ready',
-      total_candidates_scanned: 0,
-      passed_candidates_count: 0,
-      candidates: [],
-      warnings: [],
-      missing_requirements: [],
-      snapshot_meta: {},
-    })
   })
 
   const pickedItem: ActualWatchlistItemDTO = {
@@ -141,22 +131,9 @@ describe('PortfolioWatchlistTab', () => {
     expect(screen.getByText('N/A')).toBeInTheDocument()
   })
 
-  it('opens 3D Smart Opportunity Finder drawer on button click', async () => {
-    render(
-      <PortfolioWatchlistTab
-        portfolioId="default"
-        items={mockItems}
-        lastUpdated="2026-10-19T10:00:00Z"
-        onSuccess={vi.fn()}
-      />
-    )
-
-    const finderBtn = screen.getByRole('button', { name: /3D Opportunity Finder/i })
-    fireEvent.click(finderBtn)
-
-    await waitFor(() => {
-      expect(screen.getByText(/3-Dimensional Smart Opportunity Finder/i)).toBeInTheDocument()
-    })
+  it('links to the stock screener, showing what the funds of this portfolio hold', () => {
+    showItems(mockItems)
+    expect(screen.getByRole('link', { name: 'ค้นหาหุ้น' })).toHaveAttribute('href', '/screener?held=funds&portfolio=growth')
   })
 
   it('opens add watchlist modal on button click', () => {

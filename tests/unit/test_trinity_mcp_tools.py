@@ -344,3 +344,33 @@ def test_vault_search_results_are_not_cut_before_the_last_note(monkeypatch):
 
     assert tools["search_knowledge_vault"].invoke({"query": "q"}) == found
     assert "TRUNCATED" in tools["get_latest_macro_summary"].invoke({})
+
+
+def test_opportunities_tell_failure_from_nothing_found(monkeypatch):
+    from types import SimpleNamespace as NS
+    from unittest.mock import MagicMock
+
+    import api.dependencies as deps
+
+    get_manager_chat_service()
+    service = MagicMock()
+    monkeypatch.setattr(deps, "get_portfolio_opportunity_service", lambda: service)
+
+    service.get_opportunities.side_effect = RuntimeError("database is locked")
+    assert get_portfolio_opportunities.invoke({}).startswith("Error:")
+
+    service.get_opportunities.side_effect = None
+    service.get_opportunities.return_value = NS(
+        candidates=[], missing_requirements=[], warnings=["Fund Look-Through coverage is incomplete"], snapshot_meta={"look_through_coverage_pct": 0.0}
+    )
+    assert get_portfolio_opportunities.invoke({}).startswith("Error:")
+
+    service.get_opportunities.return_value = NS(
+        candidates=[], missing_requirements=[], warnings=["Macro Sector Rotation data unavailable"], snapshot_meta={"look_through_coverage_pct": 100.0}
+    )
+    assert not get_portfolio_opportunities.invoke({}).startswith("Error:")
+
+    stock = NS(candidate=NS(symbol="MSFT", company_name="Microsoft"), composite_score=80, valuation_upside_pct=5, moat_rating="Wide", is_actionable=True)
+    service.get_opportunities.return_value = NS(candidates=[stock] * 6, missing_requirements=["no confirmed rules"], warnings=["partial"])
+    answer = json.loads(get_portfolio_opportunities.invoke({}))
+    assert len(answer["stocks"]) == 5 and answer["total_found"] == 6 and answer["warnings"] == ["no confirmed rules", "partial"]

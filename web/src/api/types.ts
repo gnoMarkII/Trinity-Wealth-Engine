@@ -3774,72 +3774,6 @@ export interface SynthesizeAdvisoryPlaybookRequest {
   force_refresh?: boolean
 }
 
-export interface OpportunityCandidateDTO {
-  security_id: string
-  issuer_id: string
-  symbol: string
-  market: string
-  currency: string
-  asset_type: string
-  company_name: string
-  sector_name: string
-  sector_name_th: string
-  source_pools: string[]
-  source_refs: string[]
-  already_directly_held: boolean
-  already_watchlisted: boolean
-  current_direct_value_thb: number
-  current_indirect_value_thb: number
-  current_total_exposure_thb: number
-  current_total_weight_pct: number
-}
-
-export interface CandidateEvaluationResultDTO {
-  candidate: OpportunityCandidateDTO
-  policy_fit: 'pass' | 'fail' | 'needs_review'
-  policy_reasons: string[]
-  suggested_bucket_id?: string | null
-  applied_bucket_name?: string | null
-
-  evidence_readiness: 'sufficient' | 'partial' | 'stale' | 'unavailable'
-  composite_score?: number | null
-  valuation_upside_pct?: number | null
-  target_price?: number | null
-  target_price_basis?: string | null
-  moat_rating?: string | null
-  evidence_reasons: string[]
-
-  macro_alignment: 'tailwind' | 'neutral' | 'headwind' | 'unavailable'
-  macro_stage?: string | null
-  macro_reasons: string[]
-
-  capacity_status: 'available' | 'constrained' | 'unknown' | 'not_applicable'
-  remaining_capacity_thb?: number | null
-  issuer_room_thb?: number | null
-  sector_room_thb?: number | null
-  capacity_reasons: string[]
-
-  research_priority: number
-  priority_reasons: string[]
-  is_actionable: boolean
-  liquidity_status?: string | null
-  adtv_thb?: number | null
-  liquidity_room_thb?: number | null
-}
-
-export interface PortfolioOpportunitiesResponseDTO {
-  portfolio_id: string
-  evaluation_id: string
-  evaluated_at: string
-  readiness: 'ready' | 'degraded' | 'not_ready'
-  total_candidates_scanned: number
-  passed_candidates_count: number
-  candidates: CandidateEvaluationResultDTO[]
-  warnings: string[]
-  missing_requirements: string[]
-  snapshot_meta: Record<string, unknown>
-}
-
 // ---------------------------------------------------------------------------
 // Event Study & Historical Scenario Analysis DTOs
 // ---------------------------------------------------------------------------
@@ -4863,6 +4797,7 @@ export type PvdRecommendationResponseDTO = components['schemas']['PvdRecommendat
 
 // === Mutual Fund Performance DTOs ===
 export type ScreenerRankingDTO = components['schemas']['ScreenerRankingDTO']
+export type FundHeldRankingDTO = components['schemas']['FundHeldRankingDTO']
 export type ScreenerStockDTO = components['schemas']['ScreenerStockDTO']
 export type ScreenerRecipe = ScreenerRankingDTO['recipe']
 export type PortfolioFitDTO = components['schemas']['PortfolioFitDTO']

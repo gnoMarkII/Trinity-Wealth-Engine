@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import logging
 import threading
-from typing import Any, Callable, Dict, Iterable, Optional, Sequence
+from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Sequence
 
 from application.equity.screener_ports import (
     AnnualHistoryPort,
@@ -30,6 +30,7 @@ MAX_UNIVERSE_DROP = Decimal("0.10")
 MAX_COVERAGE_DROP = Decimal("0.25")
 MAX_WITHOUT_RATE = Decimal("0.10")
 SNAPSHOT_FORMAT = 1
+OUTSIDE_UNIVERSE = "outside_universe"
 
 
 class ScreenerUnavailableError(RuntimeError):
@@ -103,8 +104,19 @@ class EquityScreenerService:
                 found[symbol] = stock
         return found
 
-    def get_ranking(self, recipe: str, sector: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
-        """Latest ranking for one recipe. Status is "building" when there is none yet."""
+    def stocks(self) -> List[Dict[str, Any]]:
+        """Every stock of the latest result, ranked by a recipe or not."""
+        snapshot = self._latest()
+        return [] if snapshot is None else snapshot["stocks"]
+
+    def get_ranking(
+        self, recipe: str, sector: Optional[str] = None, limit: int = 50, only: Optional[Collection[str]] = None
+    ) -> Dict[str, Any]:
+        """Latest ranking for one recipe. Status is "building" when there is none yet.
+
+        With `only`, just those symbols are listed at their rank among all stocks, and `left_out` says why
+        the recipe does not rank the rest of them.
+        """
         if recipe not in RECIPES:
             raise ValueError(f"unknown recipe: {recipe}")
         snapshot = self.current()
@@ -115,11 +127,21 @@ class EquityScreenerService:
         if sector is not None and sector not in sectors:
             raise ValueError(f"unknown sector: {sector}")
         ranked = [
-            s for s in snapshot["stocks"] if recipe in s["recipes"] and (sector is None or s["sector"] == sector)
+            s
+            for s in snapshot["stocks"]
+            if recipe in s["recipes"] and (sector is None or s["sector"] == sector) and (only is None or s["symbol"] in only)
         ]
         ranked.sort(key=lambda s: s["recipes"][recipe]["rank"])
+        left_out = [
+            {"symbol": s["symbol"], "reason": s["not_ranked"].get(recipe, "not_enough_data")}
+            for s in snapshot["stocks"]
+            if only is not None and s["symbol"] in only and recipe not in s["recipes"] and (sector is None or s["sector"] == sector)
+        ]
+        known = {s["symbol"] for s in snapshot["stocks"]}
+        left_out += [{"symbol": symbol, "reason": OUTSIDE_UNIVERSE} for symbol in only or () if symbol not in known]
         return {
             "status": "ready",
+            "left_out": left_out,
             "recipe": recipe,
             "recipe_version": snapshot["recipe_version"],
             "as_of": snapshot["as_of"],

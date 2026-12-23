@@ -8,8 +8,10 @@ from api.dependencies import get_equity_screener_service, get_screener_follow_up
 from api.error_mapping import handle_domain_exceptions
 from application.equity.screener_follow_up import AccountsUnavailableError, ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService, ScreenerUnavailableError
+from application.portfolio.opportunity_service import FundHoldingsUnavailableError
 from schemas.screener_schemas import (
     AccountsCheckDTO,
+    FundHeldRankingDTO,
     PortfolioFitDTO,
     RecipeName,
     ScreenerRankingDTO,
@@ -50,6 +52,30 @@ def refresh_us_ranking(
 ) -> ScreenerRefreshDTO:
     """สร้างอันดับใหม่เบื้องหลัง"""
     return ScreenerRefreshDTO(started=service.start_refresh())
+
+
+@router.get(
+    "/us/fund-held",
+    response_model=FundHeldRankingDTO,
+    responses={202: {"model": FundHeldRankingDTO, "description": "The first ranking is still being built"}},
+)
+def get_fund_held_ranking(
+    response: Response,
+    recipe: RecipeName = Query("quality"),
+    sector: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=50),
+    portfolio_id: str = Query("default"),
+    service: ScreenerFollowUpService = Depends(get_screener_follow_up_service),
+) -> FundHeldRankingDTO:
+    """อันดับเดิมของทั้งตลาด เฉพาะหุ้นที่กองทุนในพอร์ตถืออยู่ พร้อมหุ้นในกองทุนที่ไม่มีอันดับและเหตุผล"""
+    try:
+        with handle_domain_exceptions():
+            ranking = service.fund_held_ranking(recipe, sector=sector, limit=limit, portfolio_id=portfolio_id)
+    except (ScreenerUnavailableError, FundHoldingsUnavailableError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if ranking["status"] == "building":
+        response.status_code = status.HTTP_202_ACCEPTED
+    return FundHeldRankingDTO.model_validate(ranking)
 
 
 @router.get("/us/portfolio-fit", response_model=PortfolioFitDTO)

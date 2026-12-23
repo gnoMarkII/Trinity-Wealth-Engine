@@ -10,6 +10,7 @@ Adheres strictly to Hexagonal Architecture: depends only on ports and domain.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 import logging
@@ -26,9 +27,17 @@ from application.portfolio.opportunity_ports import (
     WatchlistReaderPort,
 )
 from core.opportunity_finder.evaluator import OpportunityEvaluator
-from core.opportunity_finder.models import ListedStock, OpportunityCandidate, OpportunityReport, PortfolioFit, StockFit
+from core.opportunity_finder.models import (
+    FundHeldStocks,
+    FundStock,
+    ListedStock,
+    OpportunityCandidate,
+    OpportunityReport,
+    PortfolioFit,
+    StockFit,
+)
 from core.portfolio.sector_taxonomy import normalize_sector_name
-from core.portfolio.security_identity import company_key, resolve_security_identity, share_class_key
+from core.portfolio.security_identity import company_key, may_be_same_company, resolve_security_identity, share_class_key
 from core.portfolio.stock_cap import resolve_stock_cap
 from schemas.opportunity_schemas import (
     CandidateEvaluationResultDTO,
@@ -65,14 +74,37 @@ class _PortfolioContext:
     applied_buckets: List[Dict[str, Any]] = field(default_factory=list)
 
 
-def _exposures_of(stock: ListedStock, exposures: Iterable[Any]) -> List[Any]:
-    """Every holding of the same company: other share classes and foreign listings count toward one cap."""
-    symbol, company = share_class_key(stock.symbol), company_key(stock.name)
-    return [
-        e
-        for e in exposures
-        if (e.market == "US" and share_class_key(e.ticker) == symbol) or (company and company_key(e.company_name) == company)
-    ]
+class FundHoldingsUnavailableError(RuntimeError):
+    """The stocks inside the portfolio's funds could not be read now; asking again later may work."""
+
+
+def _match_exposures(stocks: Sequence[ListedStock], exposures: Iterable[Any]) -> Dict[str, List[Any]]:
+    """Every holding of each company: other share classes and foreign listings count toward one cap."""
+    by_ticker: Dict[str, List[Any]] = defaultdict(list)
+    by_company: Dict[str, List[Any]] = defaultdict(list)
+    for e in exposures:
+        if e.market == "US":
+            by_ticker[share_class_key(e.ticker)].append(e)
+        by_company[company_key(e.company_name)].append(e)
+    by_company.pop("", None)
+
+    matched: Dict[str, List[Any]] = {}
+    for stock in stocks:
+        # Funds also report foreign stocks as US ones, so an equal ticker needs a name that fits.
+        found = [
+            e
+            for e in by_ticker.get(share_class_key(stock.symbol), [])
+            if e.direct_value_thb > 0
+            or share_class_key(e.company_name) == share_class_key(e.ticker)
+            or may_be_same_company(e.company_name, stock.name)
+        ]
+        found += [e for e in by_company.get(company_key(stock.name), []) if not any(e is f for f in found)]
+        matched[stock.symbol] = found
+    return matched
+
+
+def _through_funds(exposures: Iterable[Any]) -> List[str]:
+    return sorted({fund for e in exposures for fund, _ in e.source_funds})
 
 
 class PortfolioOpportunityService:
@@ -297,7 +329,7 @@ class PortfolioOpportunityService:
         stock_cap = resolve_stock_cap(axis)
         sidecars = self._equity_reader.get_all_equity_sidecars() if axis.get("min_composite_score") is not None else {}
 
-        held = {stock.symbol: _exposures_of(stock, getattr(report, "holdings_exposure", [])) for stock in stocks}
+        held = _match_exposures(stocks, getattr(report, "holdings_exposure", []))
         candidates = []
         for stock in stocks:
             sector_en, sector_th = normalize_sector_name(stock.sector)
@@ -346,7 +378,7 @@ class PortfolioOpportunityService:
                 direct_value_thb=r.candidate.current_direct_value_thb,
                 indirect_value_thb=r.candidate.current_indirect_value_thb,
                 weight_pct=r.candidate.current_total_exposure_thb / nav * 100 if nav > 0 else Decimal("0"),
-                through_funds=sorted({fund for e in held[r.candidate.symbol] for fund, _ in e.source_funds}),
+                through_funds=_through_funds(held[r.candidate.symbol]),
             )
             for r in evaluated.candidates
         }
@@ -359,6 +391,34 @@ class PortfolioOpportunityService:
             cap_is_investors_own=stock_cap.is_investors_own,
             sector_cap_pct=SECTOR_CAP_PCT,
             stocks=[fits[s.symbol.strip().upper()] for s in stocks],
+        )
+
+    def fund_held(self, stocks: Sequence[ListedStock], portfolio_id: str = "default") -> FundHeldStocks:
+        """Find which of the given US stocks the portfolio's funds hold.
+
+        Raises FundHoldingsUnavailableError when no fund could be read, so that is never shown as "none held".
+        """
+        ctx = self._load_portfolio(portfolio_id)
+        if ctx.state_error is not None:
+            raise ctx.state_error
+        report = ctx.look_through_report
+        coverage = getattr(report, "coverage", None)
+        if coverage is None:
+            raise FundHoldingsUnavailableError("fund holdings are temporarily unavailable")
+        has_funds = coverage.total_fund_value_thb > 0
+        if has_funds and coverage.fund_fetch_coverage <= 0:
+            raise FundHoldingsUnavailableError("none of the funds could be read")
+
+        exposures = [e for e in report.holdings_exposure if e.indirect_value_thb > 0]
+        matched = {symbol: found for symbol, found in _match_exposures(stocks, exposures).items() if found}
+        used = {id(e) for found in matched.values() for e in found}
+        names = {s.symbol: s.name for s in stocks}
+        return FundHeldStocks(
+            has_funds=has_funds,
+            funds_read_pct=coverage.fund_fetch_coverage,
+            fund_holdings_known_pct=coverage.security_look_through_coverage,
+            listed={symbol: FundStock(symbol, names[symbol], _through_funds(found)) for symbol, found in matched.items()},
+            others=[FundStock(e.ticker, e.company_name or e.ticker, _through_funds([e])) for e in exposures if id(e) not in used],
         )
 
     @staticmethod

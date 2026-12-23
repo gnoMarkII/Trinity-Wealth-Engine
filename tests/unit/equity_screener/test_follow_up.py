@@ -278,3 +278,67 @@ def test_result_stored_before_these_figures_existed_is_not_compared():
     for stock in s.world.service.current()["stocks"]:
         del stock["latest_revenue"], stock["latest_net_income"]
     assert verify(s, statements([("2025-12-31", 580, 160)])).json()["status"] == "not_comparable"
+
+
+# --- stocks held through funds -----------------------------------------------------------------
+
+
+def held_setup(**extra):
+    members = [
+        member("GOOGL", name="Alphabet Inc."),
+        member("XOM", "Energy", name="ExxonMobil Holdings Corporation"),
+        member("ROG", name="Rogers Corporation"),
+        member("Z", name="Zeta Inc."),
+    ]
+    funds = {
+        "FUND1": fund(
+            ("GOOG", "Alphabet Inc. Class C", 10), ("GOOGL", "Alphabet Inc. Class A", 5), ("XOM", "Exxon Mobil Corp", 5),
+            ("ROG", "Roche Holding AG", 5), ("0700.HK", "Tencent Holdings", 5),
+        )
+    }
+    return Setup(members, holdings=[holding("FUND1", 200_000, "MUTUAL_FUND"), holding("Z", 50_000)], **{"funds": funds, **extra})
+
+
+def fund_held(s, **params):
+    return s.client.get("/api/screener/us/fund-held", params=params)
+
+
+def test_every_fund_stock_is_ranked_or_listed_with_a_reason():
+    s = held_setup()
+    everything = {x["symbol"]: x["rank"] for x in s.world.service.get_ranking("quality")["stocks"]}
+    body = fund_held(s).json()
+    ranked = {x["symbol"]: x["rank"] for x in body["stocks"]}
+    left_out = {x["symbol"]: x for x in body["left_out"]}
+    # Both Alphabet classes are one row; Z is held directly only.
+    assert ranked.keys() | left_out.keys() == {"GOOGL", "XOM", "ROG", "0700.HK"} and not ranked.keys() & left_out.keys()
+    assert ranked and all(everything[symbol] == rank for symbol, rank in ranked.items())
+    assert left_out["ROG"]["name"] == "Roche Holding AG" and left_out["ROG"]["reason"] == "outside_universe"
+    assert left_out["0700.HK"]["through_funds"] == ["FUND1"]
+    assert body["funds_read_pct"] == 100 and body["fund_holdings_known_pct"] == 30
+
+
+def test_a_foreign_stock_with_the_same_ticker_is_not_counted_as_held():
+    rogers, exxon = held_setup().fit("ROG,XOM").json()["stocks"]
+    assert rogers["indirect_value_thb"] == 0 and exxon["indirect_value_thb"] == 10_000
+
+
+def test_stock_ranked_in_another_sector_is_not_called_unranked():
+    body = fund_held(held_setup(), sector="Energy").json()
+    assert "GOOGL" not in {x["symbol"] for x in body["stocks"] + body["left_out"]}
+
+
+def test_unread_funds_are_an_error_and_no_funds_is_an_answer():
+    broken = MagicMock()
+    broken.get_portfolio_look_through.side_effect = RuntimeError("down")
+    assert fund_held(held_setup(look_through=broken)).status_code == 503
+    assert fund_held(held_setup(funds={})).status_code == 503
+    body = fund_held(Setup([member("A")], holdings=[holding("A", 1000)])).json()
+    assert body["has_funds"] is False and body["stocks"] == body["left_out"] == []
+
+
+def test_fund_filter_waits_for_the_first_ranking():
+    s = held_setup()
+    s.world.store.saved.clear()
+    s.world.service = s.world.new_service()
+    s.service = ScreenerFollowUpService(s.world.service, s.portfolios, MagicMock(), s.accounts)
+    assert fund_held(s).status_code == 202
