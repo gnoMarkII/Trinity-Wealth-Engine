@@ -4,9 +4,11 @@ from __future__ import annotations
 import csv
 import io
 import json
+import shutil
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Optional, List, Dict
+from pathlib import Path
+from typing import Callable, Optional, List, Dict, Sequence
 from uuid import uuid4
 
 from core.logger import get_logger
@@ -37,6 +39,37 @@ def _decimal(value, *, default: Optional[Decimal] = None) -> Optional[Decimal]:
 def _money(value) -> str:
     parsed = _decimal(value, default=Decimal("0"))
     return f"{parsed.quantize(Decimal('0.01')):.2f}"
+
+
+def _money_or_blank(value) -> str:
+    return "" if value in (None, "") else _money(value)
+
+
+def _read_csv(path: Path) -> List[Dict[str, str]]:
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return [
+            {column: str(raw.get(column) or "") for column in _PERFORMANCE_LOG_HEADER}
+            for raw in csv.DictReader(handle)
+            if raw.get("Date")
+        ]
+
+
+def _to_csv(rows: Sequence[Dict[str, str]]) -> str:
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=_PERFORMANCE_LOG_HEADER, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return output.getvalue()
+
+
+def _back_up(path: Path) -> Path:
+    """Copy the history aside; the name is unique, so an earlier backup is never overwritten."""
+    folder = path.parent / ".backups" / f"performance_{datetime.now():%Y%m%d_%H%M%S_%f}"
+    assert_write_allowed(folder)
+    folder.mkdir(parents=True)
+    return Path(shutil.copy2(path, folder / path.name))
 
 
 def _parse_utc(value: str) -> datetime:
@@ -139,16 +172,65 @@ class MarkdownPerformanceAdapter(PerformanceRepositoryPort):
                 "Cash_Flow_Event_IDs_JSON": event_ids_json,
                 "Accrued_Dividend_Receivable_THB": _money(accrued),
                 "Economic_NAV_THB": _money(economic_nav),
+                "Realized_PnL_Total": _money_or_blank(row.get("Realized_PnL_Total")),
             }
             if any(item["Snapshot_ID"] == snapshot_id for item in existing):
                 raise ValueError(f"performance Snapshot_ID already exists: {snapshot_id}")
             existing.append(values)
 
-            output = io.StringIO()
-            writer = csv.DictWriter(output, fieldnames=_PERFORMANCE_LOG_HEADER, lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(existing)
-            _atomic_write_to(path, output.getvalue())
+            _atomic_write_to(path, _to_csv(existing))
+
+    def replace_history(
+        self, portfolio_id: str, rows: Sequence[Dict], keep_after: str, realized_total: Callable[[str], Decimal]
+    ) -> str:
+        pid = validate_portfolio_id(portfolio_id)
+        if not rows:
+            raise ValueError("refusing to replace the performance history with nothing")
+        with _get_portfolio_lock(pid):
+            path = get_performance_filepath(pid)
+            assert_write_allowed(path)
+            kept = [row for row in _read_csv(path) if row["Date"][:10] > keep_after]
+            for row in kept:
+                row["Realized_PnL_Total"] = row["Realized_PnL_Total"] or _money(realized_total(row["Date"][:10]))
+            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            rebuilt = [
+                {
+                    **dict.fromkeys(_PERFORMANCE_LOG_HEADER, ""),
+                    "Date": row["Date"],
+                    "Total_NAV": _money(row["Total_NAV_THB"]),
+                    "Total_NAV_THB": _money(row["Total_NAV_THB"]),
+                    "Economic_NAV_THB": _money(row["Total_NAV_THB"]),
+                    "Total_Cost": _money(row["Total_Cost"]),
+                    "Unrealized_PnL": _money(row["Unrealized_PnL"]),
+                    "Cash_Balance": _money(row["Cash_Balance"]),
+                    "Realized_PnL_YTD": _money(row["Realized_PnL_YTD"]),
+                    "Realized_PnL_Total": _money(row["Realized_PnL_Total"]),
+                    "Asset_Class_Values_THB": json.dumps(row["Asset_Class_Values_THB"], sort_keys=True, separators=(",", ":")),
+                    "Snapshot_ID": row["Snapshot_ID"],
+                    "Revision": "1",
+                    "Cutoff_UTC": _parse_utc(row["Cutoff_UTC"]).isoformat().replace("+00:00", "Z"),
+                    "Recorded_At_UTC": now,
+                    "Flow_Coverage_Status": _MISSING_FLOW,
+                    "Cash_Flow_Event_IDs_JSON": "[]",
+                }
+                for row in rows
+            ]
+            backup = _back_up(path)
+            _atomic_write_to(path, _to_csv(rebuilt + kept))
+            return str(backup)
+
+    def restore_history(self, portfolio_id: str, source: Path) -> str:
+        """Put a backed-up history back; returns where the replaced one was backed up."""
+        pid = validate_portfolio_id(portfolio_id)
+        rows = _read_csv(source)
+        if not rows:
+            raise ValueError(f"no performance history in {source}")
+        with _get_portfolio_lock(pid):
+            path = get_performance_filepath(pid)
+            assert_write_allowed(path)
+            backup = _back_up(path)
+            _atomic_write_to(path, _to_csv(rows))
+            return str(backup)
 
     def read_history(
         self,
@@ -194,6 +276,7 @@ class MarkdownPerformanceAdapter(PerformanceRepositoryPort):
                         except ValueError:
                             item["Economic_NAV_THB"] = item["Total_NAV_THB"]
                     item["Net_External_Flow_THB"] = item.get("Net_External_Flow_THB") or None
+                    item["Realized_PnL_Total"] = item.get("Realized_PnL_Total") or None
                     if item["Flow_Coverage_Status"] != "COMPLETE":
                         item["Net_External_Flow_THB"] = None
                     cutoff_value = str(item.get("Cutoff_UTC") or "").strip()

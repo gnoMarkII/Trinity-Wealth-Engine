@@ -600,8 +600,8 @@ export const api = {
   },
 
   getActualPerformance: (days?: number, portfolioId: string = 'default') => {
-    const params = new URLSearchParams({ portfolio_id: portfolioId })
-    if (days !== undefined) params.append('days', days.toString())
+    // Without a range the endpoint would answer with its default 30 days; 0 asks for the whole history.
+    const params = new URLSearchParams({ portfolio_id: portfolioId, days: (days ?? 0).toString() })
     return cachedGet<PerformanceSnapshotDTO[]>(`/api/portfolio/actual/performance?${params.toString()}`, 45_000)
   },
 

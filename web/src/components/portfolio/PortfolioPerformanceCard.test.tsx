@@ -120,6 +120,27 @@ describe('PortfolioPerformanceCard', () => {
     expect(screen.getByText('✓ มี Snapshot วันนี้แล้ว')).toBeInTheDocument()
   })
 
+  it('switches to total profit, sold and unsold together', () => {
+    const rows = mockRows.map((r, i) => ({ ...r, Realized_PnL_Total: [0, 1000, -20000][i]! }))
+    render(<PortfolioPerformanceCard performanceRows={rows} daysRange={30} onChangeDaysRange={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'กำไรสะสม' }))
+
+    expect(screen.getByRole('button', { name: 'กำไรสะสม' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('ขายแล้ว').nextSibling).toHaveTextContent('20,000.00')
+    expect(screen.getByText('ยังไม่ขาย').nextSibling).toHaveTextContent('16,809.48')
+    expect(screen.getByText(/3,190\.52/)).toBeInTheDocument()
+    expect(screen.getByText('เท่าทุน')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'มูลค่า' }))
+    expect(screen.getByText('฿55,000.00')).toBeInTheDocument()
+  })
+
+  it('keeps the value view when snapshots carry no realized profit', () => {
+    render(<PortfolioPerformanceCard performanceRows={mockRows} daysRange={30} onChangeDaysRange={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'กำไรสะสม' })).toBeDisabled()
+  })
+
   it('toggles collapsible history table', () => {
     render(
       <PortfolioPerformanceCard

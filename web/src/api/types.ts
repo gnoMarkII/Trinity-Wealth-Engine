@@ -830,6 +830,7 @@ export interface PerformanceSnapshotDTO {
   Total_NAV_THB?: number | null
   Accrued_Dividend_Receivable_THB?: number | null
   Economic_NAV_THB?: number | null
+  Realized_PnL_Total?: number | null
   Asset_Class_Values_THB?: Record<string, number> | null
   coverage_warning?: string | null
 }

@@ -31,6 +31,7 @@ _PERFORMANCE_LOG_HEADER = [
     "Cash_Flow_Event_IDs_JSON",
     "Accrued_Dividend_Receivable_THB",
     "Economic_NAV_THB",
+    "Realized_PnL_Total",
 ]
 
 _TRADES_LOG_HEADER = [

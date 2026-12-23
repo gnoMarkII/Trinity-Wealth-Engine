@@ -239,6 +239,7 @@ class PerformanceSnapshotDTO(BaseModel):
     Total_NAV_THB: Optional[float] = None
     Accrued_Dividend_Receivable_THB: Optional[float] = None
     Economic_NAV_THB: Optional[float] = None
+    Realized_PnL_Total: Optional[float] = None
     Asset_Class_Values_THB: Optional[dict[str, float]] = None
     coverage_warning: Optional[str] = None
 

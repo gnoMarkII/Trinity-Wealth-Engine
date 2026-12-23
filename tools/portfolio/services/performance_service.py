@@ -22,6 +22,7 @@ from core.portfolio.dividend_accrual import (
     normalize_dividend_schedule_entry,
 )
 from tools.portfolio.domain.calculations import (
+    compute_realized_pnl_total,
     compute_realized_pnl_ytd,
     compute_total_cost,
     passive_income_ytd_as_of,
@@ -343,6 +344,7 @@ class PortfolioPerformanceService:
                 "Passive_Income_YTD": str(
                     _decimal(passive_income_ytd_as_of(state.summary, snapshot_date)).quantize(Decimal("0.01"))
                 ),
+                "Realized_PnL_Total": str(compute_realized_pnl_total(resolved_trades, snapshot_date)),
                 "Asset_Class_Values_THB": asset_class_values,
                 "Snapshot_ID": f"PERF-{uuid4().hex}",
                 "Cutoff_UTC": cutoff_utc,

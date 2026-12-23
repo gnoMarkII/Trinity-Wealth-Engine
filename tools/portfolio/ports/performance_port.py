@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict
+from decimal import Decimal
+from typing import Callable, Optional, List, Dict, Sequence
 
 
 class PerformanceRepositoryPort(ABC):
@@ -17,3 +18,13 @@ class PerformanceRepositoryPort(ABC):
     ) -> List[Dict]:
         """Read versioned snapshots available no later than the requested cutoff."""
         ...
+
+    def replace_history(
+        self, portfolio_id: str, rows: Sequence[Dict], keep_after: str, realized_total: Callable[[str], Decimal]
+    ) -> str:
+        """Replace all snapshots dated up to ``keep_after`` with ``rows``; later ones are kept.
+
+        Kept snapshots without a total realized P/L get it from ``realized_total(date)``.
+        Returns where the replaced history was backed up.
+        """
+        raise NotImplementedError

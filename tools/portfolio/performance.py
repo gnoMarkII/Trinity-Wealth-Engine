@@ -87,7 +87,7 @@ def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str =
                 from tools.portfolio.services.performance_service import build_accrued_dividend_context
 
                 trade_rows = _read_and_migrate_trade_log_locked(get_trades_log_filepath(portfolio_id))
-                from tools.portfolio.domain.calculations import compute_realized_pnl_ytd
+                from tools.portfolio.domain.calculations import compute_realized_pnl_total, compute_realized_pnl_ytd
 
                 realized_ytd = decimal_value(compute_realized_pnl_ytd(trade_rows, as_of))
                 accrual_ctx = build_accrued_dividend_context(
@@ -113,6 +113,7 @@ def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str =
                     "Cash_Balance": str(cash_balance.quantize(Decimal("0.01"))),
                     "Realized_PnL_YTD": str(realized_ytd.quantize(Decimal("0.01"))),
                     "Passive_Income_YTD": str(passive_ytd.quantize(Decimal("0.01"))),
+                    "Realized_PnL_Total": str(compute_realized_pnl_total(trade_rows, as_of)),
                     "Asset_Class_Values_THB": {
                         key: str(value.quantize(Decimal("0.01")))
                         for key, value in asset_class_values.items()
@@ -152,7 +153,7 @@ def get_structured_performance_history(days: int | None = None, portfolio_id: st
         "Total_NAV", "Total_Cost", "Unrealized_PnL", "Cash_Balance",
         "Realized_PnL_YTD", "Passive_Income_YTD", "Total_NAV_THB",
         "Accrued_Dividend_Receivable_THB", "Economic_NAV_THB",
-        "Net_External_Flow_THB",
+        "Net_External_Flow_THB", "Realized_PnL_Total",
     )
     result = []
     for row in rows:

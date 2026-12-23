@@ -1019,12 +1019,20 @@ def compute_realized_pnl_ytd(rows: list[dict], as_of_date: str) -> Decimal:
     """
     as_of_day = str(as_of_date or "").strip()[:10]
     year = as_of_day[:4]
+    return _sum_realized(rows, f"{year}-01-01", as_of_day)
+
+
+def compute_realized_pnl_total(rows: list[dict], as_of_date: str) -> Decimal:
+    """Re-sum realized P/L (THB) of all active ledger rows up to and including ``as_of_date``."""
+    return _sum_realized(rows, "", str(as_of_date or "").strip()[:10])
+
+
+def _sum_realized(rows: list[dict], first_day: str, last_day: str) -> Decimal:
     total = _ZERO
     for r in active_trade_rows(rows):
-        ts = str(r.get("Timestamp") or r.get("timestamp") or "").strip()
-        if ts[:4] != year or ts[:10] > as_of_day:
-            continue
-        total += _d(r.get("Realized_PnL_THB") or r.get("realized_pnl_thb"))
+        day = str(r.get("Timestamp") or r.get("timestamp") or "").strip()[:10]
+        if first_day <= day <= last_day:
+            total += _d(r.get("Realized_PnL_THB") or r.get("realized_pnl_thb"))
     return _q_money_d(total)
 
 

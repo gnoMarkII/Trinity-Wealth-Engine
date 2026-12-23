@@ -29141,6 +29141,17 @@
             ],
             "title": "Economic Nav Thb"
           },
+          "Realized_PnL_Total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized Pnl Total"
+          },
           "Asset_Class_Values_THB": {
             "anyOf": [
               {

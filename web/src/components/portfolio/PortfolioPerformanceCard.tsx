@@ -17,11 +17,18 @@ export default function PortfolioPerformanceCard({
 }: Props) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [tableOpen, setTableOpen] = useState(false)
+  const [wantsProfit, setWantsProfit] = useState(false)
 
   // Sort rows ascending by date
   const sortedRows = useMemo(() => {
     return [...performanceRows].sort((a, b) => a.Date.localeCompare(b.Date))
   }, [performanceRows])
+
+  // Profit needs the realized part, which older snapshots do not carry
+  const profitRows = useMemo(() => sortedRows.filter((r) => r.Realized_PnL_Total != null), [sortedRows])
+  const canShowProfit = profitRows.length >= 2
+  const showProfit = wantsProfit && canShowProfit
+  const chartRows = showProfit ? profitRows : sortedRows
 
   // Smart fallback: Check if the current filter yielded fewer than 2 rows
   const isFallbackApplied = daysRange !== undefined && sortedRows.length < 2
@@ -57,22 +64,28 @@ export default function PortfolioPerformanceCard({
       nav: number
       cost: number
       pnl: number
+      realized: number
     }[] = []
     let grids: { y: number; val: number }[] = []
 
-      if (sortedRows.length >= 2) {
-        const allVals = sortedRows.flatMap((r) => [r.Total_NAV, r.Total_Cost])
+      // Main line and its dashed reference: value against cost, or total profit against zero
+      const lines = (r: PerformanceSnapshotDTO): [number, number] =>
+        showProfit ? [r.Unrealized_PnL + (r.Realized_PnL_Total ?? 0), 0] : [r.Total_NAV, r.Total_Cost]
+
+      if (chartRows.length >= 2) {
+        const allVals = chartRows.flatMap(lines)
         const minVal = Math.min(...allVals)
         const maxVal = Math.max(...allVals)
         const padding = (maxVal - minVal) * 0.08 || minVal * 0.05 || 1000
-        const minY = Math.max(0, minVal - padding)
+        const minY = showProfit ? minVal - padding : Math.max(0, minVal - padding)
         const maxY = maxVal + padding
         const range = maxY - minY || 1
 
-        pts = sortedRows.map((r, idx) => {
-          const x = padLeft + (idx / (sortedRows.length - 1)) * chartWidth
-          const yNav = height - padBottom - ((r.Total_NAV - minY) / range) * chartHeight
-          const yCost = height - padBottom - ((r.Total_Cost - minY) / range) * chartHeight
+        pts = chartRows.map((r, idx) => {
+          const [main, reference] = lines(r)
+          const x = padLeft + (idx / (chartRows.length - 1)) * chartWidth
+          const yNav = height - padBottom - ((main - minY) / range) * chartHeight
+          const yCost = height - padBottom - ((reference - minY) / range) * chartHeight
           return {
             x,
             yNav,
@@ -81,11 +94,13 @@ export default function PortfolioPerformanceCard({
             nav: r.Total_NAV,
             cost: r.Total_Cost,
             pnl: r.Unrealized_PnL,
+            realized: r.Realized_PnL_Total ?? 0,
           }
         })
 
         navLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yNav.toFixed(1)}`).join(' ')
-        navArea = `${navLine} L ${pts[pts.length - 1]!.x.toFixed(1)} ${height - padBottom} L ${padLeft} ${height - padBottom} Z`
+        const areaBase = showProfit ? pts[0]!.yCost.toFixed(1) : height - padBottom
+        navArea = `${navLine} L ${pts[pts.length - 1]!.x.toFixed(1)} ${areaBase} L ${padLeft} ${areaBase} Z`
         costLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.yCost.toFixed(1)}`).join(' ')
 
       // 4 horizontal grid lines
@@ -102,7 +117,7 @@ export default function PortfolioPerformanceCard({
       points: pts,
       gridLines: grids,
     }
-  }, [sortedRows, chartWidth, chartHeight, height, padBottom, padLeft])
+  }, [chartRows, showProfit, chartWidth, chartHeight, height, padBottom, padLeft])
 
   const activePoint = useMemo(
     () =>
@@ -116,6 +131,7 @@ export default function PortfolioPerformanceCard({
               nav: sortedRows[sortedRows.length - 1]!.Total_NAV,
               cost: sortedRows[sortedRows.length - 1]!.Total_Cost,
               pnl: sortedRows[sortedRows.length - 1]!.Unrealized_PnL,
+              realized: sortedRows[sortedRows.length - 1]!.Realized_PnL_Total ?? 0,
             }
             : null,
     [hoverIndex, points, sortedRows]
@@ -156,11 +172,39 @@ export default function PortfolioPerformanceCard({
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            ติดตามประวัติการเติบโตของมูลค่าพอร์ต (NAV) เปรียบเทียบกับต้นทุนสะสม
+            {showProfit
+              ? 'กำไรสะสม = ส่วนที่ขายแล้ว + ส่วนที่ยังไม่ขาย ไม่ขยับตามเงินที่ใส่เพิ่มหรือถอนออก และไม่รวมปันผล'
+              : 'ติดตามประวัติการเติบโตของมูลค่าพอร์ต (NAV) เปรียบเทียบกับต้นทุนสะสม'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Value / profit view */}
+          <div role="group" aria-label="มุมมองกราฟ" className="flex items-center rounded-xl border border-sky-100 bg-surface p-1 shadow-sm">
+            {[
+              { label: 'มูลค่า', profit: false },
+              { label: 'กำไรสะสม', profit: true },
+            ].map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                aria-pressed={showProfit === opt.profit}
+                disabled={opt.profit && !canShowProfit}
+                title={opt.profit && !canShowProfit ? 'ต้องมี Snapshot ที่บันทึกกำไรสะสมอย่างน้อย 2 วัน' : undefined}
+                onClick={() => {
+                  setWantsProfit(opt.profit)
+                  setHoverIndex(null)
+                }}
+                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${showProfit === opt.profit
+                    ? 'bg-flow-blue text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                  }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           {/* Days selector */}
           <div className="flex items-center rounded-xl border border-sky-100 bg-surface p-1 shadow-sm">
             {[
@@ -225,21 +269,21 @@ export default function PortfolioPerformanceCard({
         </div>
 
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total NAV</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{showProfit ? 'กำไรสะสม' : 'Total NAV'}</span>
           <div className="text-sm font-mono font-extrabold tabular-nums text-flow-blue mt-0.5">
-            {activePoint ? formatTHB(activePoint.nav) : '—'}
+            {activePoint ? formatTHB(showProfit ? activePoint.pnl + activePoint.realized : activePoint.nav) : '—'}
           </div>
         </div>
 
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Cost Basis</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{showProfit ? 'ขายแล้ว' : 'Cost Basis'}</span>
           <div className="text-xs font-mono font-semibold tabular-nums text-slate-600 mt-0.5">
-            {activePoint ? formatTHB(activePoint.cost) : '—'}
+            {activePoint ? formatTHB(showProfit ? activePoint.realized : activePoint.cost) : '—'}
           </div>
         </div>
 
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Unrealized PnL</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{showProfit ? 'ยังไม่ขาย' : 'Unrealized PnL'}</span>
           <div
             className={`text-xs font-mono font-bold tabular-nums mt-0.5 ${activePoint && activePoint.pnl >= 0 ? 'text-emerald-600' : 'text-rose-600'
               }`}
@@ -281,7 +325,7 @@ export default function PortfolioPerformanceCard({
                   textAnchor="end"
                   className="text-[11px] font-mono fill-slate-400"
                 >
-                  {gl.val >= 1000 ? `${(gl.val / 1000).toFixed(0)}k` : gl.val.toFixed(0)}
+                  {Math.abs(gl.val) >= 1000 ? `${(gl.val / 1000).toFixed(0)}k` : gl.val.toFixed(0)}
                 </text>
               </g>
             ))}
@@ -357,11 +401,11 @@ export default function PortfolioPerformanceCard({
           <div className="flex items-center justify-end gap-4 text-[11px] font-medium pt-2 text-slate-500">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-2.5 w-2.5 rounded-sm bg-flow-blue" />
-              <span>Total NAV</span>
+              <span>{showProfit ? 'กำไรสะสม' : 'Total NAV'}</span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-0.5 w-3 bg-slate-400 border-t border-dashed border-slate-400" />
-              <span>Cost Basis</span>
+              <span>{showProfit ? 'เท่าทุน' : 'Cost Basis'}</span>
             </span>
           </div>
         </div>

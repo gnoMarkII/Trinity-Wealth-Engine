@@ -11693,6 +11693,8 @@ export interface components {
             Accrued_Dividend_Receivable_THB?: number | null;
             /** Economic Nav Thb */
             Economic_NAV_THB?: number | null;
+            /** Realized Pnl Total */
+            Realized_PnL_Total?: number | null;
             /** Asset Class Values Thb */
             Asset_Class_Values_THB?: {
                 [key: string]: number;
