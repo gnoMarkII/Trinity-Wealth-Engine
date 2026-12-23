@@ -768,3 +768,38 @@ def test_usd_exposure_without_valid_fx_refuses(fx_rates):
     state.holdings.append(Holding(symbol="CASH_USD", asset_type="cash_usd", units=100.0, market_value_thb=0.0))
     with pytest.raises(ValueError, match="USD/THB"):
         evaluate_portfolio_advisory(portfolio_state=state)
+
+
+def test_fund_names_are_not_read_as_unknown_tickers():
+    from types import SimpleNamespace as NS
+
+    names = ("SCBS&P500E", "TLNDQINCOME-UH-X", "SCBGVALUE(E)")
+    report = NS(
+        holdings_advisory=[NS(symbol=n, asset_name="กองทุน", action_code=AdvisoryActionCode.HOLD_WITHIN_BAND) for n in names],
+        quarantined_holdings=[], macro_regime_summary=None, look_through_summary=None,
+    )
+    ok, errors = validate_advisory_narrative_consistency({"whats_working": [f"ถือ{n}ต่อ" for n in names]}, report)
+    assert ok, errors
+    # The parts alone are still unknown names.
+    ok, errors = validate_advisory_narrative_consistency({"whats_working": ["SCBS&P500E ดีกว่า SCBS และ TSLA"]}, report)
+    assert not ok and len(errors) == 2
+
+
+def test_fallback_playbook_uses_the_investors_stock_limit():
+    from dataclasses import replace
+
+    from agents.portfolio_synthesizer import build_deterministic_fallback_narrative
+    from core.portfolio.stock_cap import StockCap
+
+    report = evaluate_portfolio_advisory(
+        portfolio_state={"holdings": [
+            {"symbol": "AAPL", "asset_type": "STOCK", "units": 10, "current_price_thb": 100, "market_value_thb": 1000, "market": "US"},
+        ]},
+        macro_direction=None, sector_rotation_snapshot=None, equity_sidecars={},
+    )
+    report = replace(
+        report, stock_cap=StockCap(pct=Decimal("10"), is_investors_own=True),
+        risk_radar=replace(report.risk_radar, concentration_risk_level="HIGH", hhi=Decimal("0.5")),
+    )
+    points = " ".join(build_deterministic_fallback_narrative(report).strategic_discussion_points)
+    assert "เกิน 10% ของพอร์ต" in points and "15" not in points

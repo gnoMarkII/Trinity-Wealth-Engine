@@ -8,7 +8,7 @@ Enforces:
 from __future__ import annotations
 
 import re
-from typing import Any, List, Set, Tuple
+from typing import Any, Iterable, List, Set, Tuple
 
 from core.news_digest.entity_matcher import (
     COMMON_STOPWORDS_AND_ACRONYMS,
@@ -27,6 +27,13 @@ BUY_KEYWORDS = ("ซื้อ", "สะสม", "เพิ่มน้ำหน�
 SELL_KEYWORDS = ("ขาย", "ลดน้ำหนัก", "ตัดขาดทุน", "sell", "trim", "cut loss", "reduce")
 
 _TICKER_CANDIDATE_RE = re.compile(r'(?<![A-Za-z0-9])[A-Z]{2,5}(?![A-Za-z0-9])')
+
+
+def _without_fund_names(text: str, symbols: Iterable[str]) -> str:
+    """Drop known names such as "SCBS&P500E", whose parts ("SCBS") would look like unknown tickers."""
+    for symbol in sorted((s for s in symbols if s and not s.isalnum()), key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(symbol)}(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
+    return text
 
 
 def validate_advisory_narrative_consistency(
@@ -144,7 +151,7 @@ def validate_advisory_narrative_consistency(
 
     # 4. Ticker Hallucination Check
     # Match standalone uppercase ticker candidates (2 to 5 uppercase characters)
-    raw_candidates = set(_TICKER_CANDIDATE_RE.findall(full_narrative_text))
+    raw_candidates = set(_TICKER_CANDIDATE_RE.findall(_without_fund_names(full_narrative_text, valid_symbols)))
     for cand in raw_candidates:
         if cand in ALLOWED_ACRONYMS:
             continue

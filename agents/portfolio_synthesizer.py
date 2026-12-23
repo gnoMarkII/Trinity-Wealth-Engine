@@ -129,7 +129,7 @@ def build_deterministic_fallback_narrative(
     discussion_items = []
     if radar.concentration_risk_level == "HIGH" and radar.hhi:
         discussion_items.append(
-            f"พิจารณากระจายความเสี่ยงเพื่อลดดัชนีกระจุกตัว HHI ({radar.hhi:.4f}) โดยทยอยลดน้ำหนักหุ้นที่ครองเกิน 15–20% ของพอร์ต"
+            f"พิจารณากระจายความเสี่ยงเพื่อลดดัชนีกระจุกตัว HHI ({radar.hhi:.4f}) โดยทยอยลดน้ำหนักหุ้นที่ครองเกิน {quant_report.stock_cap.pct:.0f}% ของพอร์ต"
         )
     usd_fx_pct = radar.fx_exposure_pct.get("USD", 0)
     if usd_fx_pct > 40:
