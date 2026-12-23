@@ -206,14 +206,23 @@ export async function cachedGet<T>(
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
-  const res = await fetch(path, {
-    ...init,
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  })
+  let res: Response
+  try {
+    res = await fetch(path, {
+      ...init,
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers ?? {}),
+      },
+    })
+  } catch (err) {
+    // fetch reports an unreachable server as a TypeError; a cancelled request is not one
+    if (err instanceof TypeError) {
+      throw new Error('ติดต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจว่าระบบหลังบ้านเปิดอยู่ แล้วลองใหม่', { cause: err })
+    }
+    throw err
+  }
   if (!res.ok) {
     let detail = res.statusText
     try {

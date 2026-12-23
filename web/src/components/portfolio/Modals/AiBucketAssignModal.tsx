@@ -53,7 +53,9 @@ export default function AiBucketAssignModal({ portfolioId, targets, onClose, onS
   }, [portfolioId])
 
   useEffect(() => {
-    void fetchRecommendations()
+    // Deferred so StrictMode's extra mount in development does not pay for a second AI call
+    const timer = setTimeout(() => void fetchRecommendations(), 0)
+    return () => clearTimeout(timer)
   }, [fetchRecommendations])
 
   const handleBucketChange = (symbol: string, newBucketId: string) => {
@@ -185,10 +187,11 @@ export default function AiBucketAssignModal({ portfolioId, targets, onClose, onS
             </div>
             <button
               type="button"
-              onClick={fetchRecommendations}
+              // Once the plan is on screen only saving can fail; asking the AI again would drop the user's edits
+              onClick={data ? handleSubmit : fetchRecommendations}
               className="rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-rose-700 border border-rose-300 hover:bg-rose-100 transition-colors"
             >
-              🔄 ลองใหม่อีกครั้ง
+              🔄 {data ? 'บันทึกอีกครั้ง' : 'ลองใหม่อีกครั้ง'}
             </button>
           </div>
         )}

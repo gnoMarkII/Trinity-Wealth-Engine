@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import AiBucketAssignModal from './AiBucketAssignModal'
@@ -172,5 +173,38 @@ describe('AiBucketAssignModal', () => {
       expect(onSuccess).toHaveBeenCalledWith(mockUpdatedState)
       expect(onClose).toHaveBeenCalled()
     })
+  })
+
+  it('saves again with the same choices after a failed save, without asking the AI again', async () => {
+    vi.mocked(api.recommendHoldingBuckets).mockResolvedValueOnce(mockRecommendations)
+    vi.mocked(api.batchReassignHoldingBuckets)
+      .mockRejectedValueOnce(new Error('ติดต่อเซิร์ฟเวอร์ไม่ได้'))
+      .mockResolvedValueOnce({ holdings: [], allocation_targets: [] } as any)
+    const onClose = vi.fn()
+
+    render(<AiBucketAssignModal portfolioId="default" targets={mockTargets} onClose={onClose} onSuccess={vi.fn()} />)
+    await screen.findByText('NVDA')
+    fireEvent.change(screen.getAllByRole('combobox')[0]!, { target: { value: 'reserve' } })
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันการจัดกลุ่ม/ }))
+    expect(await screen.findByText('ติดต่อเซิร์ฟเวอร์ไม่ได้')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /บันทึกอีกครั้ง/ }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    const [first, second] = vi.mocked(api.batchReassignHoldingBuckets).mock.calls
+    expect(second).toEqual(first)
+    expect(second![0].assignments[0]).toEqual({ symbol: 'NVDA', bucket_id: 'reserve' })
+    expect(api.recommendHoldingBuckets).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the AI once when opened, even under StrictMode', async () => {
+    vi.mocked(api.recommendHoldingBuckets).mockResolvedValue(mockRecommendations)
+    render(
+      <StrictMode>
+        <AiBucketAssignModal portfolioId="default" targets={mockTargets} onClose={vi.fn()} onSuccess={vi.fn()} />
+      </StrictMode>
+    )
+    await screen.findByText('NVDA')
+    expect(api.recommendHoldingBuckets).toHaveBeenCalledTimes(1)
   })
 })
