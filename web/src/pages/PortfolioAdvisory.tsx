@@ -141,6 +141,7 @@ export default function PortfolioAdvisory() {
   }
 
   if (!data) return null
+  const stockCapPct = data.look_through_summary?.single_stock_cap_pct ?? 15
 
   const immediateHoldings = data.holdings_advisory.filter((h) => h.is_immediate_execution)
   const conditionalHoldings = data.holdings_advisory.filter(
@@ -554,17 +555,17 @@ export default function PortfolioAdvisory() {
                   </span>
                 </h2>
                 <p className="text-xs text-slate-500">
-                  ส่องทะลุไส้ในกองทุนรวมและ PVD รวมกับหุ้นตรง เพื่อขจัดจุดบอดการลงทุนและคุม Single-Stock Cap 15%
+                  ส่องทะลุไส้ในกองทุนรวมและ PVD รวมกับหุ้นตรง เพื่อขจัดจุดบอดการลงทุนและคุมหุ้นเดี่ยวไม่เกิน {stockCapPct}% ({data.look_through_summary.cap_is_investors_own ? 'ตามหลักลงทุนของคุณ' : 'ค่าเริ่มต้นของระบบ'})
                 </p>
               </div>
             </div>
             {data.look_through_summary.cap_breached_count > 0 ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
-                <span>⚠️</span> พบหุ้นเกิน 15% Cap ({data.look_through_summary.cap_breached_count} ตัว)
+                <span>⚠️</span> พบหุ้นเกิน {stockCapPct}% Cap ({data.look_through_summary.cap_breached_count} ตัว)
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                <span>✓</span> ไม่พบความเสี่ยงกระจุกตัวเกิน 15% Cap
+                <span>✓</span> ไม่พบความเสี่ยงกระจุกตัวเกิน {stockCapPct}% Cap
               </span>
             )}
           </div>
@@ -626,7 +627,7 @@ export default function PortfolioAdvisory() {
                               </span>
                               {isBreached && (
                                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold border border-amber-300">
-                                  &gt;15% Cap
+                                  &gt;{stockCapPct}% Cap
                                 </span>
                               )}
                             </div>

@@ -20,6 +20,7 @@ from application.portfolio.advisory_ports import (
     PortfolioActionEnginePort,
     PortfolioStateReaderPort,
 )
+from application.portfolio.opportunity_ports import ConfirmedPolicyReaderPort, read_stock_cap
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
 from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
@@ -236,6 +237,7 @@ class PortfolioAdvisoryService:
         look_through_service: Optional[Any] = None,
         action_engine: Optional[PortfolioActionEnginePort] = None,
         fund_performance_service: Optional[Any] = None,
+        policy_reader: Optional[ConfirmedPolicyReaderPort] = None,
     ) -> None:
         self._portfolio_reader = portfolio_reader
         self._macro_reader = macro_reader
@@ -245,6 +247,7 @@ class PortfolioAdvisoryService:
         self._look_through_service = look_through_service
         self._action_engine = action_engine
         self._fund_performance_service = fund_performance_service
+        self._policy_reader = policy_reader
         self._synth_locks_guard = threading.Lock()
         self._synth_locks: Dict[str, threading.Lock] = {}
 
@@ -284,6 +287,7 @@ class PortfolioAdvisoryService:
             equity_sidecars=equity_sidecars,
             watchlist_sidecars=equity_sidecars,
             look_through_summary=lt_summary,
+            stock_cap=read_stock_cap(self._policy_reader, portfolio_id),
         )
 
         if self._fund_performance_service is not None:

@@ -15,7 +15,8 @@ from application.roundtable.context_format import (
     _format_watchlist_entry_line,
     _safe_str_dec,
 )
-from core.portfolio.security_identity import bare_symbol
+from core.portfolio.security_identity import bare_symbol, classify_asset_type
+from core.portfolio.stock_cap import DEFAULT_SINGLE_STOCK_CAP_PCT, StockCap
 from core.roundtable.models import ContextAttachmentState, PortfolioHoldingGuardState
 
 
@@ -91,6 +92,11 @@ def _build_portfolio_overview_lines(
     # Compute normalized holding weights with Decimal
     weighted_items: List[Tuple[Decimal, Dict[str, Any]]] = []
     non_cash_weights: List[Tuple[str, Decimal]] = []
+    stock_cap = StockCap(
+        Decimal(str(portfolio_state.get("single_stock_cap_pct") or DEFAULT_SINGLE_STOCK_CAP_PCT)),
+        bool(portfolio_state.get("single_stock_cap_is_investors_own")),
+    )
+    over_own_cap: List[Tuple[str, Decimal]] = []
     bucket_actual_weights: Dict[str, Decimal] = {}
     unassigned_weight = Decimal("0")
 
@@ -115,6 +121,10 @@ def _build_portfolio_overview_lines(
         is_cash = asset_type.lower() == "cash" or sym.upper() in {"CASH_THB", "CASH_USD", "CASH"}
         if not is_cash and w_val > 0:
             non_cash_weights.append((sym, w_val))
+            asset_class = classify_asset_type(sym, asset_type_raw=asset_type, name=h.get("company_name"))
+            limit = stock_cap.for_asset(asset_class)
+            if limit.is_investors_own and w_val > limit.pct:
+                over_own_cap.append((sym, w_val))
         b_id = str(h.get("bucket_id") or "").strip()
         if b_id:
             bucket_actual_weights[b_id] = bucket_actual_weights.get(b_id, Decimal("0")) + w_val
@@ -166,7 +176,10 @@ def _build_portfolio_overview_lines(
         top3_w = sum((w for _, w in non_cash_weights[:3]), Decimal("0"))
         hhi = sum(((w / Decimal("100")) ** 2 for _, w in non_cash_weights), Decimal("0")) * Decimal("10000")
         c_warnings: List[str] = []
-        if top1_w > Decimal("15"):
+        over_own_cap.sort(key=lambda x: x[1], reverse=True)
+        for sym, w in over_own_cap:
+            c_warnings.append(f"{sym} น้ำหนักเดี่ยว {w.quantize(Decimal('0.01'))}% (>{float(stock_cap.pct):g}% ตามหลักลงทุนของผู้ใช้)")
+        if top1_w > Decimal("15") and top1_sym not in {sym for sym, _ in over_own_cap}:
             c_warnings.append(f"{top1_sym} น้ำหนักเดี่ยว {top1_w.quantize(Decimal('0.01'))}% (>15%)")
         if top3_w > Decimal("50"):
             c_warnings.append(f"Top-3 รวม {top3_w.quantize(Decimal('0.01'))}% (>50%)")
@@ -175,6 +188,9 @@ def _build_portfolio_overview_lines(
             f"- Concentration Risk: Top-1 = {top1_sym} ({top1_w.quantize(Decimal('0.01'))}%), "
             f"Top-3 = {top3_w.quantize(Decimal('0.01'))}%, HHI ≈ {hhi.quantize(Decimal('1'))}{warn_str}"
         )
+    if portfolio_state.get("single_stock_cap_pct") is not None:
+        source = "หลักลงทุนของผู้ใช้" if stock_cap.is_investors_own else "ค่าเริ่มต้นของระบบ"
+        lines.append(f"- เพดานหุ้นเดี่ยว: ไม่เกิน {float(stock_cap.pct):g}% ({source}; ไม่ใช้กับกองทุนและ ETF)")
 
     # Bucket Target vs Actual & Room
     effective_policy = bucket_policy or portfolio_state.get("allocation_targets") or []

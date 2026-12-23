@@ -265,6 +265,8 @@ describe('PortfolioAdvisory Desk Page', () => {
         ],
         hidden_concentration_warnings: ['AAPL ถือครองรวม 18.7% เกินเพดานความเสี่ยงกระจุกตัว 15.0%'],
         cap_breached_count: 1,
+        single_stock_cap_pct: 10,
+        cap_is_investors_own: true,
         portfolio_id: 'default',
         total_nav_thb: 1500000.0,
         evaluated_at: '2026-10-18T10:00:00Z',
@@ -282,7 +284,8 @@ describe('PortfolioAdvisory Desk Page', () => {
     // Look-Through overlap warnings and elements
     expect(screen.getByText(/Overlap Radar/i)).toBeInTheDocument()
     expect(screen.getByText(/AAPL ถือครองรวม 18.7% เกินเพดานความเสี่ยงกระจุกตัว 15.0%/i)).toBeInTheDocument()
-    expect(screen.getByText('>15% Cap')).toBeInTheDocument()
+    expect(screen.getByText('>10% Cap')).toBeInTheDocument()
+    expect(screen.getByText(/หุ้นเดี่ยวไม่เกิน 10% \(ตามหลักลงทุนของคุณ\)/)).toBeInTheDocument()
     expect(screen.getByText('SCBS&P500E')).toBeInTheDocument()
 
     // True Sector Exposure

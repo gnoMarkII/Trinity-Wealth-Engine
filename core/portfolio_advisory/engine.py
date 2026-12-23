@@ -56,7 +56,8 @@ from core.portfolio_advisory.sector_mapping import (
     is_sector_match,
     normalize_to_canonical_sector,
 )
-from core.portfolio.security_identity import bare_symbol, same_security, symbol_lookup_variants
+from core.portfolio.security_identity import bare_symbol, classify_asset_type, same_security, symbol_lookup_variants
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
 
 def compute_portfolio_state_hash(holdings: List[Any], cash_thb: Decimal, cash_usd: Decimal) -> str:
@@ -184,6 +185,7 @@ def _compute_synthesis_input_hash(
     quarantined_holdings: List[QuarantinedHoldingItem],
     anomaly_warnings: List[DataAnomalyWarning],
     look_through_summary: Optional[Any],
+    stock_cap: StockCap,
 ) -> str:
     """Computes complete deterministic cache key covering all Tier 2 synthesis inputs."""
     macro_digest = None
@@ -286,6 +288,8 @@ def _compute_synthesis_input_hash(
         "warnings": [[w.guardrail_code, w.ticker, w.severity] for w in anomaly_warnings],
         "look_through": lt_digest,
     }
+    if stock_cap.is_investors_own:
+        canonical_payload["single_stock_cap_pct"] = str(stock_cap.pct)
     encoded = json.dumps(canonical_payload, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:24]
 
@@ -301,6 +305,7 @@ def evaluate_portfolio_advisory(
     peak_nav_thb: Optional[Decimal] = None,
     flow_adjusted_current_nav_thb: Optional[Decimal] = None,
     enable_drawdown_defense: bool = True,
+    stock_cap: StockCap = DEFAULT_STOCK_CAP,
 ) -> PortfolioAdvisoryQuantReport:
     """Deterministic Tier 1 Advisory Engine executing Stages A through D."""
     evaluated_at = datetime.now(timezone.utc).isoformat()
@@ -619,6 +624,7 @@ def evaluate_portfolio_advisory(
             eval_track = AssetEvaluationTrack.TRACK_2_MACRO_LIQUID
         else:
             eval_track = AssetEvaluationTrack.TRACK_1_DIRECT_EQUITIES
+        holding_cap = stock_cap.for_asset(classify_asset_type(sym, asset_type_raw=asset_type, name=name))
 
         # Find market-validated sidecar and nested quant_signals
         sidecar, sidecar_signals = _resolve_validated_sidecar(sym, clean_sym, market, equity_sidecars)
@@ -829,15 +835,15 @@ def evaluate_portfolio_advisory(
             target_rebalance_val_thb = -(h_val_thb * Decimal("0.5"))
             is_immediate = True
 
-        # Track 1 Direct Equities: Dynamic Conviction Cap & Winner Let Run (15% / 20% single-stock cap)
-        elif eval_track == AssetEvaluationTrack.TRACK_1_DIRECT_EQUITIES and current_weight_pct > Decimal("15.0"):
-            is_winner = bool(biz_conv and biz_conv >= Decimal("8.0") and (pnl_pct is not None and pnl_pct > Decimal("0")))
+        # Track 1 Direct Equities: the default cap stretches to 20% for winners; the investor's own limit never does
+        elif eval_track == AssetEvaluationTrack.TRACK_1_DIRECT_EQUITIES and current_weight_pct > holding_cap.pct:
+            is_winner = not holding_cap.is_investors_own and bool(biz_conv and biz_conv >= Decimal("8.0") and (pnl_pct is not None and pnl_pct > Decimal("0")))
             if is_winner and current_weight_pct <= Decimal("20.0"):
                 action_code = AdvisoryActionCode.LET_WINNER_RUN
                 rationale = f"หุ้นผู้ชนะคุณภาพสูง (Conviction {biz_conv}/10) — ปรับเพดานสัดส่วนเป็น 20% เพื่อให้กำไรเติบโตเต็มที่"
             else:
                 action_code = AdvisoryActionCode.TRIM_OVERWEIGHT
-                cap = Decimal("20.0") if is_winner else Decimal("15.0")
+                cap = Decimal("20.0") if is_winner else holding_cap.pct
                 rationale = f"สัดส่วนหุ้นรายตัว ({current_weight_pct}%) เกินเพดานความเสี่ยงสูงสุด ({cap}%) — ทยอยขายทำกำไรลดความกระจุกตัว"
                 excess_pct = current_weight_pct - cap
                 target_rebalance_val_thb = -((excess_pct / Decimal("100")) * total_nav_thb)
@@ -1314,7 +1320,9 @@ def evaluate_portfolio_advisory(
             )
         )
         for exp in (top_exposures or []):
-            is_breach, cap_warn = check_look_through_concentration_cap(exp)
+            is_breach, cap_warn = check_look_through_concentration_cap(
+                exp, cap_threshold_pct=stock_cap.for_asset(str(_extract(exp, "asset_type", "EQUITY"))).pct
+            )
             if is_breach and cap_warn:
                 warnings.append(cap_warn)
 
@@ -1328,6 +1336,7 @@ def evaluate_portfolio_advisory(
         quarantined_holdings=quarantined,
         anomaly_warnings=warnings,
         look_through_summary=look_through_summary,
+        stock_cap=stock_cap,
     )
 
     return PortfolioAdvisoryQuantReport(
@@ -1348,4 +1357,5 @@ def evaluate_portfolio_advisory(
         cached_narrative=cached_narrative,
         look_through_summary=look_through_summary,
         synthesis_input_hash=synthesis_input_hash,
+        stock_cap=stock_cap,
     )

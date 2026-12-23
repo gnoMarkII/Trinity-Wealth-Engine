@@ -57,6 +57,7 @@ class CandidatePoolService:
 
         # Identify directly held stock tickers (case/suffix-normalized)
         direct_held_symbols: Set[str] = set()
+        direct_values: Dict[str, Decimal] = {}
         for h in holdings:
             sym = str(getattr(h, "symbol", "")).strip().upper()
             raw_type = str(getattr(h, "asset_type", "")).strip()
@@ -64,6 +65,8 @@ class CandidatePoolService:
             if a_type in ("EQUITY", "REIT"):
                 ident = resolve_security_identity(sym, market=getattr(h, "market", None))
                 direct_held_symbols.add(ident.symbol)
+                value = Decimal(str(getattr(h, "market_value_thb", None) or 0))
+                direct_values[ident.security_id] = direct_values.get(ident.security_id, Decimal("0")) + value
 
         # Identify already watchlisted symbols
         watchlisted_symbols: Set[str] = set()
@@ -215,4 +218,13 @@ class CandidatePoolService:
             log.warning("Could not read equity sidecars for Pool B: %s", e)
 
         candidates = list(candidate_map.values())
+        # Stocks held directly but in no fund have no look-through exposure yet; they still use up their cap.
+        nav = getattr(look_through_report, "total_nav_thb", None) or Decimal("0")
+        for cand in candidates:
+            held = direct_values.get(cand.security_id, Decimal("0"))
+            if held > 0 and cand.current_total_exposure_thb == 0:
+                cand.current_direct_value_thb = held
+                cand.current_total_exposure_thb = held
+                if nav > 0:
+                    cand.current_total_weight_pct = (held / nav * 100).quantize(Decimal("0.01"))
         return candidates

@@ -29939,6 +29939,17 @@
             "type": "integer",
             "title": "Cap Breached Count",
             "default": 0
+          },
+          "single_stock_cap_pct": {
+            "type": "number",
+            "title": "Single Stock Cap Pct",
+            "default": 15.0
+          },
+          "cap_is_investors_own": {
+            "type": "boolean",
+            "title": "Cap Is Investors Own",
+            "description": "True when the investor wrote this limit; false for the system default",
+            "default": false
           }
         },
         "type": "object",

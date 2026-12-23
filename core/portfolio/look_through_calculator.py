@@ -19,8 +19,8 @@ from core.portfolio.look_through_models import (
 )
 from core.portfolio.sector_taxonomy import lookup_ticker_sector, normalize_sector_name
 from core.portfolio.security_identity import classify_asset_type, resolve_security_identity
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
-_CAP_THRESHOLD_PCT = Decimal("15.0")
 _CROWDED_SECTOR_THRESHOLD_PCT = Decimal("30.0")
 
 
@@ -45,6 +45,7 @@ class LookThroughCalculator:
         fund_constituents_map: Dict[str, Any],
         total_nav_thb: Optional[Decimal] = None,
         portfolio_id: str = "default",
+        stock_cap: StockCap = DEFAULT_STOCK_CAP,
     ) -> PortfolioLookThroughReport:
         """Calculate consolidated look-through exposures across all direct and fund holdings."""
         evaluated_at = datetime.now(timezone.utc).isoformat()
@@ -62,6 +63,7 @@ class LookThroughCalculator:
                 evaluated_at=evaluated_at,
                 total_nav_thb=Decimal("0"),
                 coverage=LookThroughCoverage(),
+                stock_cap=stock_cap,
             )
 
         # 2. Tracking structures
@@ -228,9 +230,12 @@ class LookThroughCalculator:
             raw_i_weight = (i_val / total_nav_thb) * Decimal("100")
             raw_tot_weight = (tot_val / total_nav_thb) * Decimal("100")
 
+            a_type = d_info["asset_type"] if d_info else (i_info["asset_type"] if i_info else "EQUITY")
+
             # Check Cap with unrounded precision
-            is_breached = raw_tot_weight > _CAP_THRESHOLD_PCT
-            is_hidden = is_breached and (raw_d_weight <= _CAP_THRESHOLD_PCT) and (i_val > Decimal("0"))
+            cap_pct = stock_cap.for_asset(a_type).pct
+            is_breached = raw_tot_weight > cap_pct
+            is_hidden = is_breached and (raw_d_weight <= cap_pct) and (i_val > Decimal("0"))
 
             # Display quantized weights
             d_weight = raw_d_weight.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -239,7 +244,6 @@ class LookThroughCalculator:
 
             c_name = (d_info["company_name"] if d_info else i_info["company_name"]) if (d_info or i_info) else ticker
             mkt: Literal["US", "TH", "GLOBAL"] = d_info["market"] if d_info else (i_info["market"] if i_info else "US")
-            a_type = d_info["asset_type"] if d_info else (i_info["asset_type"] if i_info else "EQUITY")
 
             if is_breached:
                 cap_breached_count += 1
@@ -248,7 +252,7 @@ class LookThroughCalculator:
                 funds_str = ", ".join(f"{s[0]} ({s[1]:,.0f} ฿)" for s in i_sources)
                 hidden_warnings.append(
                     f"Hidden Concentration Alert: {ticker} total economic exposure is {tot_weight:.1f}% "
-                    f"(exceeds {_CAP_THRESHOLD_PCT}% Cap). Direct: {d_weight:.1f}%, Indirect: {i_weight:.1f}% via {funds_str}."
+                    f"(exceeds {cap_pct}% Cap). Direct: {d_weight:.1f}%, Indirect: {i_weight:.1f}% via {funds_str}."
                 )
 
             consolidated.append(
@@ -340,6 +344,7 @@ class LookThroughCalculator:
             sector_exposure=sector_results,
             hidden_concentration_warnings=hidden_warnings,
             cap_breached_count=cap_breached_count,
+            stock_cap=stock_cap,
             coverage=coverage,
             unresolved_value_thb=unresolved_funds_val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
         )

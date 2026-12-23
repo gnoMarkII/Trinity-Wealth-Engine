@@ -10,6 +10,8 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal, Optional
 
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
+
 
 class AdvisoryDataMode(str, Enum):
     """Graceful degradation modes based on upstream data freshness and availability."""
@@ -181,6 +183,7 @@ class PortfolioAdvisoryQuantReport:
     look_through_summary: Optional[Any] = None
     fund_performance_summary: list[dict[str, Any]] = field(default_factory=list)
     synthesis_input_hash: str = ""
+    stock_cap: StockCap = DEFAULT_STOCK_CAP
 
 
 @dataclass

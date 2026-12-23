@@ -12114,6 +12114,17 @@ export interface components {
              * @default 0
              */
             cap_breached_count: number;
+            /**
+             * Single Stock Cap Pct
+             * @default 15
+             */
+            single_stock_cap_pct: number;
+            /**
+             * Cap Is Investors Own
+             * @description True when the investor wrote this limit; false for the system default
+             * @default false
+             */
+            cap_is_investors_own: boolean;
         };
         /** PortfolioMetaDTO */
         PortfolioMetaDTO: {

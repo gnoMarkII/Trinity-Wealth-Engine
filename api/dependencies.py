@@ -18,6 +18,7 @@ from core.portfolio.security_identity import (
     symbol_lookup_variants,
     with_thai_suffix,
 )
+from core.portfolio.stock_cap import StockCap, resolve_stock_cap
 
 logger = get_logger(__name__)
 
@@ -692,6 +693,7 @@ def _read_offline_portfolio_advisory(portfolio_id: str = "default") -> Optional[
             vault_port=AdvisoryVaultAdapter(vault_path=vault_root),
             synthesizer_port=None,  # type: ignore[arg-type]
             look_through_service=None,
+            policy_reader=_build_confirmed_policy_reader(),
         )
         rep = adv_svc.get_advisory_quant_report(refresh_prices=False, portfolio_id=portfolio_id)
         rr = rep.risk_radar
@@ -1203,7 +1205,9 @@ def _read_live_macro_observables() -> Optional[Dict[str, Any]]:
     return payload or None
 
 
-def _compute_offline_look_through_summary(state: Any, portfolio_id: str, total_val: float) -> Optional[Dict[str, Any]]:
+def _compute_offline_look_through_summary(
+    state: Any, portfolio_id: str, total_val: float, stock_cap: StockCap
+) -> Optional[Dict[str, Any]]:
     """Read-only offline look-through from cached fund constituents + static master catalog (zero HTTP calls)."""
     if total_val <= 0:
         return None
@@ -1314,6 +1318,7 @@ def _compute_offline_look_through_summary(state: Any, portfolio_id: str, total_v
             fund_constituents_map=fund_map,
             total_nav_thb=Decimal(str(total_val)),
             portfolio_id=portfolio_id,
+            stock_cap=stock_cap,
         )
         return {
             "top_overlapped_stocks": [
@@ -1466,7 +1471,8 @@ def _portfolio_state_reader(portfolio_id: str = "default") -> Optional[Dict[str,
             }
             for t in (getattr(state, "allocation_targets", ()) or ())
         ]
-        lt_summary = _compute_offline_look_through_summary(state, portfolio_id, total_val)
+        stock_cap = resolve_stock_cap(_confirmed_axis_reader(portfolio_id))
+        lt_summary = _compute_offline_look_through_summary(state, portfolio_id, total_val, stock_cap)
 
         out: Dict[str, Any] = {
             "total_value_thb": total_val,
@@ -1481,6 +1487,8 @@ def _portfolio_state_reader(portfolio_id: str = "default") -> Optional[Dict[str,
             "allocation_targets": alloc_targets,
             "watchlist_items": _read_watchlist_items(portfolio_id),
             "goals_progress": _goals_reader(portfolio_id),
+            "single_stock_cap_pct": float(stock_cap.pct),
+            "single_stock_cap_is_investors_own": stock_cap.is_investors_own,
         }
         if lt_summary:
             out["look_through_summary"] = lt_summary
@@ -2493,6 +2501,7 @@ def get_fund_look_through_service():
         _FUND_LOOK_THROUGH_SERVICE = FundLookThroughService(
             portfolio_reader=PortfolioStateAdapter(),
             fund_port=_get_pvd_finnomena_adapter(),
+            policy_reader=_build_confirmed_policy_reader(),
         )
         _FUND_LOOK_THROUGH_CACHE_KEY = current_key
     return _FUND_LOOK_THROUGH_SERVICE
@@ -2541,6 +2550,7 @@ def get_portfolio_advisory_service():
         look_through_service=get_fund_look_through_service(),
         action_engine=DefaultPortfolioActionEngineAdapter(),
         fund_performance_service=get_fund_performance_service(),
+        policy_reader=_build_confirmed_policy_reader(),
     )
 
 
@@ -2611,6 +2621,16 @@ class ConfirmedPolicyAdapter:
         ]
 
 
+def _build_confirmed_policy_reader() -> ConfirmedPolicyAdapter:
+    """Reader of the investor's confirmed rules; it reports no rules when the runtime database cannot open."""
+    from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
+
+    try:
+        return ConfirmedPolicyAdapter(uow_factory=SqliteInvestorRuntimeUowFactory())
+    except Exception:
+        return ConfirmedPolicyAdapter()
+
+
 def get_screener_follow_up_service() -> ScreenerFollowUpService:
     """Portfolio fit, filed accounts and watchlist changes for stocks of the screener."""
     from tools.portfolio.adapters.markdown.watchlist_adapter import MarkdownWatchlistAdapter
@@ -2633,7 +2653,6 @@ def get_portfolio_opportunity_service():
     vault_path = _get_vault_path()
     current_key = (str(vault_path), os.environ.get("FINNOMENA_CACHE_DIR", ""))
     if _PORTFOLIO_OPPORTUNITY_SERVICE is None or _PORTFOLIO_OPPORTUNITY_CACHE_KEY != current_key:
-        from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
         from application.portfolio.opportunity_service import PortfolioOpportunityService
         from tools.portfolio.adapters.advisory_vault_adapter import (
             EquitySidecarAdapter,
@@ -2643,19 +2662,11 @@ def get_portfolio_opportunity_service():
         from tools.portfolio.adapters.markdown.watchlist_adapter import MarkdownWatchlistAdapter
         from tools.portfolio.adapters.thai_fund.finnomena_adapter import FinnomenaFundAdapter
 
-        uow_factory = None
-        try:
-            uow_factory = SqliteInvestorRuntimeUowFactory()
-        except Exception:
-            pass
-
-        policy_adapter = ConfirmedPolicyAdapter(uow_factory=uow_factory)
-
         _PORTFOLIO_OPPORTUNITY_SERVICE = PortfolioOpportunityService(
             portfolio_reader=PortfolioStateAdapter(),
             fund_port=FinnomenaFundAdapter(),
             equity_reader=EquitySidecarAdapter(vault_path=vault_path),
-            policy_reader=policy_adapter,
+            policy_reader=_build_confirmed_policy_reader(),
             macro_reader=MacroContextAdapter(vault_path=vault_path),
             watchlist_reader=MarkdownWatchlistAdapter(),
             look_through_service=get_fund_look_through_service(),

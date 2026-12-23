@@ -6,7 +6,12 @@ macro alignment, confirmed investment principles, and watchlist tracking.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional, Protocol
+
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap, resolve_stock_cap
+
+log = logging.getLogger(__name__)
 
 
 class PortfolioSnapshotReaderPort(Protocol):
@@ -34,6 +39,17 @@ class ConfirmedPolicyReaderPort(Protocol):
 
     def get_applied_bucket_policy(self, portfolio_id: str = "default") -> List[Dict[str, Any]]:
         ...
+
+
+def read_stock_cap(policy_reader: Optional[ConfirmedPolicyReaderPort], portfolio_id: str) -> StockCap:
+    """The single-stock cap in force now; the system default when no confirmed rules can be read."""
+    if policy_reader is None:
+        return DEFAULT_STOCK_CAP
+    try:
+        return resolve_stock_cap(policy_reader.get_confirmed_investment_axis(portfolio_id=portfolio_id))
+    except Exception as e:
+        log.warning("Could not read the investor's rules for '%s', using the default stock cap: %s", portfolio_id, e)
+        return DEFAULT_STOCK_CAP
 
 
 class MacroSnapshotReaderPort(Protocol):

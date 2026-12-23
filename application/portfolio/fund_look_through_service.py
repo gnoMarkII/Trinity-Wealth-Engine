@@ -15,6 +15,7 @@ from application.portfolio.advisory_ports import (
     FundLookThroughDataPort,
     PortfolioStateReaderPort,
 )
+from application.portfolio.opportunity_ports import ConfirmedPolicyReaderPort, read_stock_cap
 from application.portfolio.pvd_proxy_resolver import (
     build_pvd_proxy_map,
     resolve_pvd_proxy_override,
@@ -45,9 +46,11 @@ class FundLookThroughService:
         self,
         portfolio_reader: PortfolioStateReaderPort,
         fund_port: FundLookThroughDataPort,
+        policy_reader: Optional[ConfirmedPolicyReaderPort] = None,
     ) -> None:
         self._portfolio_reader = portfolio_reader
         self._fund_port = fund_port
+        self._policy_reader = policy_reader
 
     @staticmethod
     def _build_pvd_proxy_map(state: Any) -> Dict[str, str]:
@@ -117,6 +120,7 @@ class FundLookThroughService:
 
     def get_portfolio_look_through(self, portfolio_id: str = "default") -> PortfolioLookThroughReport:
         """Execute complete portfolio look-through across direct and indirect fund assets."""
+        stock_cap = read_stock_cap(self._policy_reader, portfolio_id)
         try:
             state = self._portfolio_reader.get_current_portfolio_state(portfolio_id=portfolio_id)
         except Exception as e:
@@ -125,6 +129,7 @@ class FundLookThroughService:
                 portfolio_id=portfolio_id,
                 evaluated_at="",
                 total_nav_thb=Decimal("0"),
+                stock_cap=stock_cap,
             )
 
         holdings = getattr(state, "holdings", []) or []
@@ -180,6 +185,7 @@ class FundLookThroughService:
             fund_constituents_map=fund_constituents_map,
             total_nav_thb=total_nav_thb,
             portfolio_id=portfolio_id,
+            stock_cap=stock_cap,
         )
 
     def get_portfolio_look_through_dto(self, portfolio_id: str = "default") -> PortfolioLookThroughReportDTO:
@@ -237,4 +243,6 @@ class FundLookThroughService:
             ],
             hidden_concentration_warnings=report.hidden_concentration_warnings,
             cap_breached_count=report.cap_breached_count,
+            single_stock_cap_pct=float(report.stock_cap.pct),
+            cap_is_investors_own=report.stock_cap.is_investors_own,
         )

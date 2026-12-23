@@ -3740,6 +3740,8 @@ export interface PortfolioLookThroughReportDTO {
   sector_exposure: TrueSectorExposureDTO[]
   hidden_concentration_warnings: string[]
   cap_breached_count: number
+  single_stock_cap_pct?: number
+  cap_is_investors_own?: boolean
 }
 
 export interface PortfolioAdvisoryResponseDTO {

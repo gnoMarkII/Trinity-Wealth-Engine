@@ -7,28 +7,10 @@ Enforces Hard Rule: Prohibitions cannot be compensated by positive scores in oth
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.opportunity_finder.models import OpportunityCandidate, PolicyFitStatus
 from core.portfolio.security_identity import share_class_key
-
-
-_ONE_STOCK = re.compile(r"single[\s-]?stock|หุ้นเดี่ยว|หุ้นเดียว|หุ้นตัวเดียว|หุ้นรายตัว|สินทรัพย์เดี่ยว", re.IGNORECASE)
-_AT_MOST = re.compile(r"เกิน\s*(\d+(?:\.\d+)?)\s*(?:%|เปอร์เซ็นต์)")
-
-
-def written_single_stock_cap(confirmed_axis: Optional[Dict[str, Any]]) -> Optional[Decimal]:
-    """The single-stock limit the investor wrote among their rules, or None when no rule states one plainly.
-
-    Callers may only use it to tighten a cap, so a misread sentence can never allow more.
-    """
-    caps = [
-        Decimal(found[0])
-        for rule in (confirmed_axis or {}).get("non_actions") or []
-        if _ONE_STOCK.search(str(rule)) and len(found := _AT_MOST.findall(str(rule))) == 1
-    ]
-    return min((c for c in caps if c > 0), default=None)
 
 
 def evaluate_policy_admissibility(

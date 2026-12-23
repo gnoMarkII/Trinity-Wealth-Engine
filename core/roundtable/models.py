@@ -458,9 +458,9 @@ PRESET_ANALYTICAL_RUBRIC_MAP: Dict[Tuple[str, str], str] = {
         "3) Focus: ชั่งน้ำหนักหลักฐานเชิงตัวเลขของทุกสายเทียบพอร์ตและเป้าหมายผู้ใช้โดยไม่เอนเอียงตามลำดับการพูด"
     ),
     ("hermes_moderator", "hermes_risk_chair"): (
-        "1) Priority Metrics: Top-1 (>15%) & Top-3 (>50%) Concentration, Look-Through overlap, Max Drawdown limit ใน @Essence, "
+        "1) Priority Metrics: หุ้นเดี่ยวเทียบ 'เพดานหุ้นเดี่ยว' ใน @Portfolio & Top-3 (>50%) Concentration, Look-Through overlap, Max Drawdown limit ใน @Essence, "
         "Portfolio Cash%, Goal priority_tier='needs' และ Tension Level, DATA QUALITY FLAGS.\n"
-        "2) Decision Thresholds: ห้ามอนุมัติ BUY หรือเพิ่มน้ำหนักหาก Single-Stock > 15% หรือ Bucket เต็ม/เกินเป้า หรือ Goal 'needs' "
+        "2) Decision Thresholds: ห้ามอนุมัติ BUY หรือเพิ่มน้ำหนักหาก Single-Stock เกิน 'เพดานหุ้นเดี่ยว' ใน @Portfolio (ถ้าไม่ระบุใช้ 15%) หรือ Bucket เต็ม/เกินเป้า หรือ Goal 'needs' "
         "มีความตึงตัวสูง; ต้องระบุ Liquidity Cushion (ADTV/EmergencyReserve) ก่อนสรุปขนาดไม้.\n"
         "3) Playbook Focus: บังคับให้ kill_switches ทุกข้อระบุตัวแปร + เกณฑ์ตัวเลข (เช่น Net Debt/EBITDA, MDD%, Margin) ที่วัดผลได้ชัดเจน"
     ),

@@ -189,6 +189,8 @@ class PortfolioLookThroughReportDTO(BaseModel):
     sector_exposure: list[TrueSectorExposureDTO] = Field(default_factory=list)
     hidden_concentration_warnings: list[str] = Field(default_factory=list)
     cap_breached_count: int = 0
+    single_stock_cap_pct: float = 15.0
+    cap_is_investors_own: bool = Field(default=False, description="True when the investor wrote this limit; false for the system default")
 
 
 class PortfolioAdvisoryResponseDTO(BaseModel):

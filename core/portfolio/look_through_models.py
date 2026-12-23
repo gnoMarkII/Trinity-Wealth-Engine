@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Dict, List, Literal, Optional, Tuple
 
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
+
 
 @dataclass
 class FundConstituentHolding:
@@ -100,5 +102,6 @@ class PortfolioLookThroughReport:
     sector_exposure: List[TrueSectorExposure] = field(default_factory=list)
     hidden_concentration_warnings: List[str] = field(default_factory=list)
     cap_breached_count: int = 0
+    stock_cap: StockCap = DEFAULT_STOCK_CAP
     coverage: Optional[LookThroughCoverage] = None
     unresolved_value_thb: Decimal = Decimal("0.0")

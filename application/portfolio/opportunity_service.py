@@ -27,9 +27,9 @@ from application.portfolio.opportunity_ports import (
 )
 from core.opportunity_finder.evaluator import OpportunityEvaluator
 from core.opportunity_finder.models import ListedStock, OpportunityCandidate, OpportunityReport, PortfolioFit, StockFit
-from core.opportunity_finder.policy import written_single_stock_cap
 from core.portfolio.sector_taxonomy import normalize_sector_name
 from core.portfolio.security_identity import company_key, resolve_security_identity, share_class_key
+from core.portfolio.stock_cap import resolve_stock_cap
 from schemas.opportunity_schemas import (
     CandidateEvaluationResultDTO,
     OpportunityCandidateDTO,
@@ -38,7 +38,6 @@ from schemas.opportunity_schemas import (
 
 log = logging.getLogger(__name__)
 
-SINGLE_STOCK_CAP_PCT = Decimal("15.0")
 SECTOR_CAP_PCT = Decimal("30.0")
 
 
@@ -175,7 +174,7 @@ class PortfolioOpportunityService:
             applied_buckets=ctx.applied_buckets,
             sidecars_map=sidecars_map,
             sector_rotation_data=sector_rotation_data,
-            single_stock_cap_pct=SINGLE_STOCK_CAP_PCT,
+            single_stock_cap_pct=resolve_stock_cap(ctx.confirmed_axis).pct,
             sector_cap_pct=SECTOR_CAP_PCT,
             look_through_coverage_pct=ctx.look_through_coverage_pct,
             usd_thb_fx_rate=usd_thb_fx_rate,
@@ -295,8 +294,7 @@ class PortfolioOpportunityService:
         coverage = getattr(report, "coverage", None)
         known_pct = min(coverage.fund_fetch_coverage, coverage.sector_coverage) if coverage else Decimal("0")
         axis = ctx.confirmed_axis or {}
-        own_cap = written_single_stock_cap(axis)
-        stock_cap = min(own_cap or SINGLE_STOCK_CAP_PCT, SINGLE_STOCK_CAP_PCT)
+        stock_cap = resolve_stock_cap(axis)
         sidecars = self._equity_reader.get_all_equity_sidecars() if axis.get("min_composite_score") is not None else {}
 
         held = {stock.symbol: _exposures_of(stock, getattr(report, "holdings_exposure", [])) for stock in stocks}
@@ -332,7 +330,7 @@ class PortfolioOpportunityService:
             confirmed_axis=ctx.confirmed_axis,
             applied_buckets=ctx.applied_buckets,
             sidecars_map=sidecars,
-            single_stock_cap_pct=stock_cap,
+            single_stock_cap_pct=stock_cap.pct,
             sector_cap_pct=SECTOR_CAP_PCT,
             look_through_coverage_pct=known_pct,
         )
@@ -357,8 +355,8 @@ class PortfolioOpportunityService:
             has_confirmed_policy=bool(ctx.confirmed_axis),
             written_exclusions=[str(t).strip() for t in axis.get("exclude_targets") or [] if str(t).strip()],
             fund_holdings_known_pct=coverage.security_look_through_coverage if coverage else None,
-            single_stock_cap_pct=stock_cap,
-            cap_is_investors_own=stock_cap == own_cap,
+            single_stock_cap_pct=stock_cap.pct,
+            cap_is_investors_own=stock_cap.is_investors_own,
             sector_cap_pct=SECTOR_CAP_PCT,
             stocks=[fits[s.symbol.strip().upper()] for s in stocks],
         )

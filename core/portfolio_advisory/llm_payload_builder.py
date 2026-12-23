@@ -126,6 +126,10 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
         "holdings_advisory": holdings_summary,
         "quarantined_holdings": quarantined_summary,
         "anomaly_warnings": warnings_summary,
+        "single_stock_cap": {
+            "max_pct": float(report.stock_cap.pct),
+            "is_investors_own_rule": report.stock_cap.is_investors_own,
+        },
     }
 
     if report.macro_regime_summary:
