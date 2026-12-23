@@ -2,14 +2,31 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, time, timezone
 import logging
-from typing import TYPE_CHECKING, Optional
+import re
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional
+
+from core.market_calendar import BANGKOK_TZ
 
 if TYPE_CHECKING:
     from tools.portfolio.service import PortfolioService
 
 log = logging.getLogger(__name__)
+
+# The US market closes at 03:00 or 04:00 in Bangkok; from 06:00 its closing prices are out.
+_SNAPSHOT_FROM = time(6, 0)
+_MAX_PRICE_ATTEMPTS = 3
+_FAILED_STATUS = re.compile(r"fail|error|timeout|unavailable", re.IGNORECASE)
+
+
+def _failed_prices(refresh_info: Optional[Mapping[str, str]]) -> list[str]:
+    """Names whose price could not be fetched. Statement-valued funds are left out: a retry cannot help them."""
+    return sorted(
+        name
+        for name, status in (refresh_info or {}).items()
+        if not status.startswith("Statement NAV") and _FAILED_STATUS.search(status)
+    )
 
 
 class PortfolioDailySnapshotWorker:
@@ -19,16 +36,27 @@ class PortfolioDailySnapshotWorker:
         self,
         service: PortfolioService,
         check_interval_seconds: float = 1800.0,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         self._service = service
+        self._clock = clock
+        self._price_attempts: dict[tuple[str, str], int] = {}
         self._interval = check_interval_seconds
         self._running = False
         self._task: Optional[asyncio.Task] = None
 
     def snapshot_all_portfolios(self, refresh_prices: bool = False, force: bool = False) -> dict[str, str]:
-        """Record performance snapshot for all portfolios that don't have one today."""
-        today_str = datetime.now().strftime("%Y-%m-%d")
+        """Record a performance snapshot for all portfolios that don't have one since this morning.
+
+        With ``refresh_prices`` a portfolio whose prices are incomplete is left for the next check,
+        up to ``_MAX_PRICE_ATTEMPTS`` times a day; then it is recorded with the prices it has.
+        """
+        now = self._clock().astimezone(BANGKOK_TZ)
+        today_str = now.date().isoformat()
         results: dict[str, str] = {}
+        if not force and now.time() < _SNAPSHOT_FROM:
+            return results
+        self._price_attempts = {key: n for key, n in self._price_attempts.items() if key[1] == today_str}
         try:
             portfolios = self._service.list_portfolios()
         except Exception as exc:
@@ -40,18 +68,58 @@ class PortfolioDailySnapshotWorker:
             try:
                 if not force:
                     recent = self._service.get_structured_performance_history(days=2, portfolio_id=pid)
-                    if any(r.get("Date") == today_str for r in recent):
+                    if any(self._covers_today(r, today_str) for r in recent):
                         results[pid] = f"Already snapshotted for {today_str}"
                         continue
 
-                msg = self._service.record_performance_snapshot(refresh_prices=refresh_prices, portfolio_id=pid)
+                if refresh_prices and not self._prices_ready(pid, today_str):
+                    results[pid] = "Waiting for prices"
+                    continue
+
+                # Prices are already in the saved state; fetching here would hold the portfolio lock.
+                msg = self._service.record_performance_snapshot(refresh_prices=False, portfolio_id=pid)
                 results[pid] = msg
+                if msg.startswith("Error"):
+                    log.warning("PortfolioDailySnapshotWorker: Snapshot not recorded for %s: %s", pid, msg)
+                    continue
                 log.info("PortfolioDailySnapshotWorker: Snapshot recorded for %s: %s", pid, msg)
             except Exception as exc:
                 results[pid] = f"Error: {exc}"
                 log.warning("PortfolioDailySnapshotWorker: Error snapshotting %s: %s", pid, exc)
 
         return results
+
+    @staticmethod
+    def _covers_today(row: Mapping[str, Any], today_str: str) -> bool:
+        """Whether a snapshot is today's and was not taken in the night, before the closing prices."""
+        if row.get("Date") != today_str:
+            return False
+        cutoff = str(row.get("Cutoff_UTC") or "")
+        if not cutoff:
+            return True
+        taken = datetime.fromisoformat(cutoff.replace("Z", "+00:00")).astimezone(BANGKOK_TZ)
+        return taken.time() >= _SNAPSHOT_FROM
+
+    def _prices_ready(self, portfolio_id: str, today_str: str) -> bool:
+        """Fetch prices; true when all arrived, or when today's attempts are used up."""
+        key = (portfolio_id, today_str)
+        attempt = self._price_attempts.get(key, 0) + 1
+        self._price_attempts[key] = attempt
+        try:
+            state = self._service.get_structured_portfolio_state(refresh_prices=True, portfolio_id=portfolio_id)
+            failed = _failed_prices(state.price_refresh_info)
+            problem = ", ".join(failed)
+        except Exception as exc:
+            problem = str(exc) or type(exc).__name__
+        if not problem:
+            return True
+        last = attempt >= _MAX_PRICE_ATTEMPTS
+        log.warning(
+            "[SNAPSHOT PRICES] | %s | attempt %d/%d | missing: %s | %s",
+            portfolio_id, attempt, _MAX_PRICE_ATTEMPTS, problem,
+            "recording with previous prices" if last else "will retry",
+        )
+        return last
 
     def start(self) -> None:
         if self._running:
@@ -79,7 +147,7 @@ class PortfolioDailySnapshotWorker:
             try:
                 loop = asyncio.get_running_loop()
                 # Run synchronous filesystem/portfolio work in threadpool executor
-                await loop.run_in_executor(None, self.snapshot_all_portfolios, False, False)
+                await loop.run_in_executor(None, self.snapshot_all_portfolios, True, False)
             except asyncio.CancelledError:
                 break
             except Exception as exc:

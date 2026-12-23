@@ -10,6 +10,7 @@ import type {
   PerformanceSnapshotDTO,
   JournalEntryDTO,
 } from '../api/types'
+import { latestSnapshotPerDay } from '../lib/performanceHistory'
 import SegmentedControl from '../components/ui/SegmentedControl'
 import Modal from '../components/ui/Modal'
 import { Toast } from '../components/common/Toast'
@@ -216,7 +217,8 @@ export default function Portfolio() {
   const [allocationsResponse, setAllocationsResponse] = useState<BucketAllocationResponseDTO | null>(null)
   const [watchlistState, setWatchlistState] = useState<ActualWatchlistStateDTO | null>(null)
   const [goalsResponse, setGoalsResponse] = useState<ActualGoalsResponseDTO | null>(null)
-  const [performanceRows, setPerformanceRows] = useState<PerformanceSnapshotDTO[]>([])
+  const [performanceSnapshots, setPerformanceRows] = useState<PerformanceSnapshotDTO[]>([])
+  const performanceRows = useMemo(() => latestSnapshotPerDay(performanceSnapshots), [performanceSnapshots])
   const [journalRows, setJournalRows] = useState<JournalEntryDTO[]>([])
 
   // Filters state

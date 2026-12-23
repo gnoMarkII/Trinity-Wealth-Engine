@@ -656,6 +656,55 @@ def test_daily_pnl_requires_as_of_snapshots_and_explicit_external_flow():
     assert stale_snapshots["daily_pnl_value"] is None
     assert stale_snapshots["daily_pnl_pct"] is None
 
+
+def test_daily_pnl_uses_the_last_snapshot_of_a_day_and_all_its_flows():
+    def snap(day, nav, flow, revision, coverage="COMPLETE", hour=2):
+        return {
+            "Date": f"2026-11-{day:02d}", "Total_NAV": str(nav), "Total_NAV_THB": str(nav),
+            "Net_External_Flow_THB": flow, "Flow_Coverage_Status": coverage,
+            "Revision": str(revision), "Cutoff_UTC": f"2026-11-{day:02d}T{hour:02d}:00:00Z",
+        }
+
+    def build(rows):
+        service = PMReviewApplicationService(
+            signoff_repo=InMemorySignoffRepo(),
+            performance_reader=lambda days=30, portfolio_id="default": rows,
+        )
+        return service.build_morning_packet(review_date="2026-11-06").portfolio_delta
+
+    before = [snap(5, 90, "0", 1), snap(5, 100, "0", 2, hour=5)]
+
+    # 50 came in before the first snapshot of the day; the later one only saw the market move.
+    delta = build([*before, snap(6, 155, "0", 2, hour=5), snap(6, 150, "50", 1)])
+    assert delta["daily_pnl_value"] == 5.0
+    assert delta["daily_pnl_pct"] == 5.0
+
+    # Revisions are numbers: the tenth comes after the ninth.
+    delta = build([*before, snap(6, 110, "0", 10), snap(6, 120, "0", 9)])
+    assert delta["daily_pnl_value"] == 10.0
+
+    delta = build([*before, snap(6, 150, None, 1, "MISSING_FLOW_HISTORY"), snap(6, 155, "0", 2, hour=5)])
+    assert delta["daily_pnl_value"] is None
+    assert delta["daily_pnl_reason"] == "MISSING_FLOW_HISTORY"
+
+
+def test_daily_pnl_is_withheld_when_a_day_has_differing_snapshots_without_a_time():
+    def row(day, nav):
+        return {
+            "Date": f"2026-11-{day:02d}", "Total_NAV": str(nav),
+            "Net_External_Flow_THB": "0", "Flow_Coverage_Status": "COMPLETE",
+        }
+
+    rows = [row(4, 100), row(5, 101), row(6, 105), row(6, 107)]
+    service = PMReviewApplicationService(
+        signoff_repo=InMemorySignoffRepo(),
+        performance_reader=lambda days=30, portfolio_id="default": rows,
+    )
+    delta = service.build_morning_packet(review_date="2026-11-06").portfolio_delta
+    assert delta["daily_pnl_value"] is None
+    assert delta["daily_pnl_reason"] == "CONFLICTING_SNAPSHOT_REVISIONS"
+
+
 def test_pm_review_usd_fallback_requires_and_applies_holding_fx():
     from types import SimpleNamespace
 

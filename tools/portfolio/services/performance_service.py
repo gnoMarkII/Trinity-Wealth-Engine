@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Sequence
 from uuid import uuid4
 
+from core.market_calendar import BANGKOK_TZ
 from core.portfolio.attribution import (
     BrinsonAttributionReport,
     BucketAttributionInput,
@@ -251,7 +252,7 @@ class PortfolioPerformanceService:
             fx_float = float(fx_dec)
             total_nav = _decimal(state.summary.total_value_thb)
 
-            snapshot_date = (as_of_date[:10] if as_of_date else cutoff.date().isoformat())
+            snapshot_date = (as_of_date[:10] if as_of_date else cutoff.astimezone(BANGKOK_TZ).date().isoformat())
             resolved_trades = (
                 list(trade_history) if trade_history is not None else self._read_trade_rows_safe(pid)
             )

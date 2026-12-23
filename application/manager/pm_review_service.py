@@ -81,6 +81,55 @@ class MorningReviewPacket:
         }
 
 
+def _snapshot_flow(row: Dict[str, Any]) -> Any:
+    return row.get("Net_External_Flow_THB", row.get("Net_Cash_Flow", row.get("net_external_flow")))
+
+
+def _snapshot_coverage(row: Dict[str, Any]) -> str:
+    return str(row.get("Flow_Coverage_Status") or "MISSING_FLOW_HISTORY").upper()
+
+
+def _one_snapshot_per_date(rows: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], set[str]]:
+    """Reduce snapshots to one per date, oldest first, plus the dates that cannot be settled.
+
+    The last snapshot of a day gives its value. Each one counts the money moved since the snapshot
+    before it, so the day's flow is the sum over all of them, known only if every one is known.
+    Differing snapshots without a recorded time have no order; their date is left out.
+    """
+    by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        by_date.setdefault(str(row.get("Date", ""))[:10], []).append(row)
+
+    settled: List[Dict[str, Any]] = []
+    unsettled: set[str] = set()
+    for day, same_day in sorted(by_date.items()):
+        if len(same_day) == 1:
+            settled.append(same_day[0])
+            continue
+        if not all(row.get("Cutoff_UTC") for row in same_day):
+            if len({(str(r.get("Total_NAV")), str(_snapshot_flow(r)), _snapshot_coverage(r)) for r in same_day}) > 1:
+                unsettled.add(day)
+            else:
+                settled.append(same_day[-1])
+            continue
+        same_day.sort(
+            key=lambda r: (
+                datetime.fromisoformat(str(r["Cutoff_UTC"]).replace("Z", "+00:00")),
+                int(r.get("Revision") or 0),
+            )
+        )
+        merged = dict(same_day[-1])
+        gaps = [_snapshot_coverage(r) for r in same_day if _snapshot_coverage(r) != "COMPLETE"]
+        flows = [_snapshot_flow(r) for r in same_day]
+        if gaps or any(flow in (None, "") for flow in flows):
+            merged["Flow_Coverage_Status"] = gaps[0] if gaps else "MISSING_FLOW_HISTORY"
+            merged["Net_External_Flow_THB"] = None
+        else:
+            merged["Net_External_Flow_THB"] = str(sum((Decimal(str(flow)) for flow in flows), Decimal("0")))
+        settled.append(merged)
+    return settled, unsettled
+
+
 class PMReviewApplicationService:
     """Assembles morning delta briefings and records human PM sign-off decisions."""
 
@@ -400,25 +449,7 @@ class PMReviewApplicationService:
                     except (TypeError, ValueError):
                         dated_perf = []
 
-                    dated_perf.sort(key=lambda x: str(x.get("Date", "")))
-                    # Conflicting revisions for one date are ambiguous until the producer exposes versions.
-                    by_date: Dict[str, Dict[str, Any]] = {}
-                    conflicting_dates = set()
-                    for row in dated_perf:
-                        date_key = str(row.get("Date", ""))[:10]
-                        prior = by_date.get(date_key)
-                        if prior is not None and (
-                            str(prior.get("Total_NAV")) != str(row.get("Total_NAV"))
-                            or str(prior.get("Net_External_Flow_THB", prior.get("Net_Cash_Flow", prior.get("net_external_flow"))))
-                            != str(row.get("Net_External_Flow_THB", row.get("Net_Cash_Flow", row.get("net_external_flow"))))
-                            or str(prior.get("Flow_Coverage_Status") or "MISSING_FLOW_HISTORY").upper()
-                            != str(row.get("Flow_Coverage_Status") or "MISSING_FLOW_HISTORY").upper()
-                        ):
-                            conflicting_dates.add(date_key)
-                        else:
-                            by_date[date_key] = row
-
-                    dated_perf = [row for key, row in sorted(by_date.items()) if key not in conflicting_dates]
+                    dated_perf, conflicting_dates = _one_snapshot_per_date(dated_perf)
                     if len(dated_perf) >= 2:
                         last_p = dated_perf[-1]
                         prev_p = dated_perf[-2]
@@ -441,10 +472,10 @@ class PMReviewApplicationService:
                         )
                         flow_coverage = str(last_p.get("Flow_Coverage_Status") or "MISSING_FLOW_HISTORY").upper()
                         portfolio_delta["daily_pnl_flow_coverage"] = flow_coverage
-                        if not fresh:
-                            portfolio_delta["daily_pnl_reason"] = "STALE_OR_IRREGULAR_SNAPSHOTS"
-                        elif last_date_str in conflicting_dates or prev_date_str in conflicting_dates:
+                        if any(day > prev_date_str for day in conflicting_dates):
                             portfolio_delta["daily_pnl_reason"] = "CONFLICTING_SNAPSHOT_REVISIONS"
+                        elif not fresh:
+                            portfolio_delta["daily_pnl_reason"] = "STALE_OR_IRREGULAR_SNAPSHOTS"
                         elif flow_coverage != "COMPLETE" or flow_key is None or last_p.get(flow_key) is None:
                             portfolio_delta["daily_pnl_reason"] = flow_coverage if flow_coverage != "COMPLETE" else "MISSING_EXTERNAL_FLOW_VALUE"
                         else:

@@ -9,6 +9,7 @@ from typing import Optional, Union
 from zoneinfo import ZoneInfo
 
 NY_TZ = ZoneInfo("America/New_York")
+BANGKOK_TZ = ZoneInfo("Asia/Bangkok")
 
 
 def _easter_date(year: int) -> date:
