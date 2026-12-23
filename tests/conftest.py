@@ -55,21 +55,18 @@ def _snapshot_protected_dirs():
     """บันทึก snapshot ของ memories/ และ data/ เพื่อป้องกัน test leakage"""
     snapshot = {}
     for d_name in ("memories", "data", "review"):
-        d = Path(d_name)
-        if d.exists():
-            for f in d.glob("**/*"):
-                if (
-                    f.is_file()
-                    and ".obsidian" not in f.parts
-                    and "cache" not in f.parts
-                    and str(f.resolve()) not in _EXTERNALLY_WRITTEN
-                ):
-                    try:
-                        stat = f.stat()
-                        content_hash = f"size:{stat.st_size}-mtime:{stat.st_mtime_ns}"
-                        snapshot[str(f.resolve())] = content_hash
-                    except Exception:
-                        pass
+        # Resolving the folder once instead of each of its ~28,000 files saves most of the time.
+        for folder, subfolders, files in os.walk(Path(d_name).resolve()):
+            subfolders[:] = [s for s in subfolders if s not in (".obsidian", "cache")]
+            for name in files:
+                path = os.path.join(folder, name)
+                if path in _EXTERNALLY_WRITTEN:
+                    continue
+                try:
+                    stat = os.stat(path)
+                except OSError:
+                    continue
+                snapshot[path] = f"size:{stat.st_size}-mtime:{stat.st_mtime_ns}"
     return snapshot
 
 

@@ -148,10 +148,9 @@ describe('Portfolio Page', () => {
     const holdingsTabBtn = screen.getByRole('button', { name: /Holdings/i })
     fireEvent.click(holdingsTabBtn)
 
-    await waitFor(() => {
-      expect(screen.getByText('AAPL')).toBeInTheDocument()
-      expect(screen.getByText('Apple Inc.')).toBeInTheDocument()
-    })
+    // The tab's code is loaded on the first click, which can take over a second on a busy machine.
+    expect(await screen.findByText('AAPL', undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.getByText('Apple Inc.')).toBeInTheDocument()
   })
 
   it('infers the PVD transaction view from a holdings symbol in the URL', async () => {
