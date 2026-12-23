@@ -2,8 +2,11 @@
 import logging
 import os
 import re
+import threading
+import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
@@ -11,6 +14,12 @@ log = logging.getLogger(__name__)
 
 # edgartools itself holds all threads together to 9 requests per second, below SEC's limit.
 _PREFETCH_WORKERS = 6
+# Each process holds the library and one filing at a time, a few hundred MB for a large bank.
+_READ_WORKERS = 3
+# Starting the processes takes a few seconds, which only large filings repay.
+_WORTH_PROCESSES_SECONDS = 10.0
+# Several companies can load at once; one set of processes at a time keeps memory in bounds.
+_PROCESSES_IN_USE = threading.Lock()
 # Five annual reports and the quarters since the last one were all filed within this time.
 _RECENT_DAYS = 6 * 366
 _ANNUAL_REPORTS = 5
@@ -80,6 +89,34 @@ def statement_currency(xbrl: Any, statement: Any, period_end: str) -> Optional[s
     except Exception as exc:
         log.warning("Could not read the currency of a statement for %s: %s", period_end, exc)
         return None
+
+
+@dataclass(frozen=True)
+class FiledStatements:
+    """The statements of one filing as tables. A statement that is missing or could not be read is None."""
+    income: Any = None
+    balance_sheet: Any = None
+    cash_flow: Any = None
+    currency: Optional[str] = None
+
+
+def read_statements(filing: Any) -> FiledStatements:
+    """Read a filing's statements. A failure is logged and leaves the statements read before it."""
+    found: dict[str, Any] = {}
+    period_end = str(getattr(filing, "period_of_report", ""))[:10]
+    try:
+        xbrl = filing.xbrl()
+        if xbrl and xbrl.statements:
+            if income := xbrl.statements.income_statement():
+                found["currency"] = statement_currency(xbrl, income, period_end)
+                found["income"] = statement_to_dataframe(income)
+            if balance_sheet := xbrl.statements.balance_sheet():
+                found["balance_sheet"] = statement_to_dataframe(balance_sheet)
+            if cash_flow := xbrl.statements.cash_flow_statement():
+                found["cash_flow"] = statement_to_dataframe(cash_flow)
+    except Exception as exc:
+        log.warning("Error reading %s %s: %s", getattr(filing, "form", "filing"), period_end, exc)
+    return FiledStatements(**found)
 
 
 def list_recent_filings_only(company: Any) -> Optional[Callable[[], None]]:
@@ -168,6 +205,28 @@ class EdgarSubclient:
         except Exception as e:
             log.warning("Failed to fetch SEC EDGAR filings for %s: %s", ticker, e)
             return None
+
+    def read_statements(self, filings: list[Any]) -> list[FiledStatements]:
+        """Read the statements of every filing, in the order given.
+
+        Reading is pure computation, so threads would not make it faster. When the first filing shows that
+        the rest will take long, as for a large bank, several processes share them.
+        """
+        if not filings:
+            return []
+        started = time.monotonic()
+        first, rest = read_statements(filings[0]), filings[1:]
+        expected = (time.monotonic() - started) * len(rest)
+        large = self._company_factory is None and expected > _WORTH_PROCESSES_SECONDS
+        if large and _PROCESSES_IN_USE.acquire(blocking=False):
+            try:
+                with ProcessPoolExecutor(max_workers=_READ_WORKERS) as executor:
+                    return [first, *executor.map(read_statements, rest)]
+            except Exception as exc:
+                log.warning("Reading SEC filings one by one, because processes failed: %s", exc)
+            finally:
+                _PROCESSES_IN_USE.release()
+        return [first, *map(read_statements, rest)]
 
     def prefetch(self, filings: list[Any]) -> None:
         """Download the filings' documents at the same time. One that fails is fetched again when it is read."""

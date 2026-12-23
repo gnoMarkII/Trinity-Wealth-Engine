@@ -290,3 +290,39 @@ def test_fcf_that_does_not_add_up_is_unavailable_and_a_cash_flow_statement_above
             ("Non-GAAP free cash flow", "1,618,528")]
     assert _fcf(rows, 2_026_257e3, 1_618_528e3)[:2] == (1_618_528e3, 0.0)
     assert _fcf(rows[:-1] + [("Non-GAAP free cash flow", "900,000")], 2_026_257e3, 1_618_528e3)[3] == "FCF_RECONCILIATION_FAILED"
+
+
+def test_large_filings_are_read_in_processes_and_fall_back_when_those_fail(monkeypatch):
+    import tools.market.financials.adapters.edgar_subclient as module
+
+    class Broken:
+        started = 0
+
+        def __init__(self, max_workers):
+            Broken.started += 1
+
+        def __enter__(self):
+            raise OSError("no processes")
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(module, "ProcessPoolExecutor", Broken)
+    filings = [_filing("10-Q", f"2025-0{m}-30", "2025-10-01", "Q1", float(m), 1.0) for m in (3, 6, 9)]
+
+    def revenues():
+        return [s.income.iloc[0, 1] for s in EdgarSubclient().read_statements(filings)]
+
+    assert revenues() == [3.0, 6.0, 9.0] and Broken.started == 0
+    monkeypatch.setattr(module, "_WORTH_PROCESSES_SECONDS", -1.0)
+    assert revenues() == [3.0, 6.0, 9.0] and Broken.started == 1
+    assert EdgarSubclient().read_statements([]) == []
+
+
+def test_unreadable_statement_keeps_the_ones_read_before_it():
+    from tools.market.financials.adapters.edgar_subclient import read_statements
+
+    filing = _filing("10-K", "2025-12-31", "2026-02-01", "FY", 5.0, 1.0)
+    filing.xbrl().statements.balance_sheet = MagicMock(side_effect=ValueError("bad"))
+    read = read_statements(filing)
+    assert read.income is not None and read.balance_sheet is None and read.cash_flow is None

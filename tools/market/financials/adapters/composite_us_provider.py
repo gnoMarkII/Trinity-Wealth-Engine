@@ -4,16 +4,12 @@ Composes EdgarSubclient and Sec8KSubclient to fetch 10-K, 10-Q, and 8-K filings,
 delegating all parsing, normalization, validation, and calculations to domain services.
 """
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from tools.market.financials.adapters.edgar_subclient import (
-    EdgarSubclient,
-    has_statements,
-    statement_currency,
-    statement_to_dataframe,
-)
+from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, has_statements
 from tools.market.financials.adapters.sec_8k_subclient import ExhibitCache, Sec8KSubclient, filed_near
 from tools.market.financials.domain.calculations import (
     calc_yoy_growth,
@@ -101,7 +97,11 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             if (end := parse_period_date(getattr(f, "period_of_report", ""))) is not None
         ]
         all_8k = [f for f in all_8k if filed_near(f, period_ends)]
-        self._edgar_client.prefetch(all_8k)
+        # The press releases download while the statements are read.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            press_releases = executor.submit(self._edgar_client.prefetch, all_8k)
+            filed = self._edgar_client.read_statements(authoritative_10k + authoritative_10q)
+            press_releases.result()
         exhibits: ExhibitCache = {}
 
         filing_meta_map: dict[str, dict[str, Any]] = {}
@@ -125,7 +125,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         cf_annual_dict: dict[str, FinancialPeriodDTO] = {}
 
         # 1. 10-K Processing (Annual Statements)
-        for filing in authoritative_10k:
+        for filing, statements in zip(authoritative_10k, filed):
             end_date = str(getattr(filing, "period_of_report", ""))[:10]
             period_end = parse_period_date(end_date)
             if period_end is None:
@@ -171,134 +171,129 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             )
 
             try:
-                xb = filing.xbrl()
-                if xb and xb.statements:
-                    inc_stmt = xb.statements.income_statement()
-                    if inc_stmt:
-                        if currency := statement_currency(xb, inc_stmt, end_date):
-                            currencies[end_date] = currency
-                        df = statement_to_dataframe(inc_stmt)
-                        target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=False)
-                        if target_col:
-                            for meta in CANONICAL_LINE_ITEMS["income"]:
-                                val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
-                                p_inc.items[meta["key"]] = FinancialCellDTO(
-                                    value=val,
-                                    source_type="reported" if val is not None else "unavailable",
-                                    source_concept=concept,
-                                    source_filing_url=filing_url,
-                                    is_derived=False,
-                                )
-                            resolve_sub_line_items("income", p_inc.items, df=df, target_col=target_col, filing_url=filing_url)
-                            restate_per_share(p_inc.items, parse_period_date(getattr(filing, "filing_date", None)), splits)
-
-                    bs_stmt = xb.statements.balance_sheet()
-                    if bs_stmt:
-                        df = statement_to_dataframe(bs_stmt)
-                        target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "balance_sheet", is_quarterly=False)
-                        if target_col:
-                            for meta in CANONICAL_LINE_ITEMS["balance_sheet"]:
-                                val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
-                                p_bs.items[meta["key"]] = FinancialCellDTO(
-                                    value=val,
-                                    source_type="reported" if val is not None else "unavailable",
-                                    source_concept=concept,
-                                    source_filing_url=filing_url,
-                                    is_derived=False,
-                                )
-                            resolve_sub_line_items("balance_sheet", p_bs.items, df=df, target_col=target_col, filing_url=filing_url)
-
-                    cf_stmt = xb.statements.cash_flow_statement()
-                    if cf_stmt:
-                        df = statement_to_dataframe(cf_stmt)
-                        target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "cash_flow", is_quarterly=False)
-                        if target_col:
-                            for meta in CANONICAL_LINE_ITEMS["cash_flow"]:
-                                val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
-                                p_cf.items[meta["key"]] = FinancialCellDTO(
-                                    value=val,
-                                    source_type="reported" if val is not None else "unavailable",
-                                    source_concept=concept,
-                                    source_filing_url=filing_url,
-                                    is_derived=False,
-                                )
-
-                            ocf = p_cf.items.get("operating_cash_flow", FinancialCellDTO()).value
-                            capex = p_cf.items.get("capital_expenditure", FinancialCellDTO()).value
-                            calc_fcf = None
-                            if ocf is not None and capex is not None:
-                                calc_fcf = round(ocf - abs(capex), 2)
-                                p_cf.items["calculated_free_cash_flow"] = FinancialCellDTO(
-                                    value=calc_fcf,
-                                    source_type="derived",
-                                    source_concept=None,
-                                    source_filing_url=filing_url,
-                                    derivation="Operating Cash Flow - |CapEx|",
-                                    formula="OCF - |CapEx|",
-                                    input_items=["operating_cash_flow", "capital_expenditure"],
-                                    is_derived=True,
-                                )
-                                p_cf.items["free_cash_flow"] = FinancialCellDTO(
-                                    value=calc_fcf,
-                                    source_type="derived",
-                                    source_concept=None,
-                                    source_filing_url=filing_url,
-                                    derivation="Operating Cash Flow - |CapEx|",
-                                    is_derived=True,
-                                )
-
-                            # 8-K Exhibit 99.1 Non-GAAP FCF Reconciliation for FY
-                            adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                                all_8k, end_date, ocf, calc_fcf, exhibits=exhibits
+                if statements.income is not None:
+                    if statements.currency:
+                        currencies[end_date] = statements.currency
+                    df = statements.income
+                    target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=False)
+                    if target_col:
+                        for meta in CANONICAL_LINE_ITEMS["income"]:
+                            val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
+                            p_inc.items[meta["key"]] = FinancialCellDTO(
+                                value=val,
+                                source_type="reported" if val is not None else "unavailable",
+                                source_concept=concept,
+                                source_filing_url=filing_url,
+                                is_derived=False,
                             )
-                            if rep_fcf is not None:
+                        resolve_sub_line_items("income", p_inc.items, df=df, target_col=target_col, filing_url=filing_url)
+                        restate_per_share(p_inc.items, parse_period_date(getattr(filing, "filing_date", None)), splits)
+
+                if statements.balance_sheet is not None:
+                    df = statements.balance_sheet
+                    target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "balance_sheet", is_quarterly=False)
+                    if target_col:
+                        for meta in CANONICAL_LINE_ITEMS["balance_sheet"]:
+                            val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
+                            p_bs.items[meta["key"]] = FinancialCellDTO(
+                                value=val,
+                                source_type="reported" if val is not None else "unavailable",
+                                source_concept=concept,
+                                source_filing_url=filing_url,
+                                is_derived=False,
+                            )
+                        resolve_sub_line_items("balance_sheet", p_bs.items, df=df, target_col=target_col, filing_url=filing_url)
+
+                if statements.cash_flow is not None:
+                    df = statements.cash_flow
+                    target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "cash_flow", is_quarterly=False)
+                    if target_col:
+                        for meta in CANONICAL_LINE_ITEMS["cash_flow"]:
+                            val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
+                            p_cf.items[meta["key"]] = FinancialCellDTO(
+                                value=val,
+                                source_type="reported" if val is not None else "unavailable",
+                                source_concept=concept,
+                                source_filing_url=filing_url,
+                                is_derived=False,
+                            )
+
+                        ocf = p_cf.items.get("operating_cash_flow", FinancialCellDTO()).value
+                        capex = p_cf.items.get("capital_expenditure", FinancialCellDTO()).value
+                        calc_fcf = None
+                        if ocf is not None and capex is not None:
+                            calc_fcf = round(ocf - abs(capex), 2)
+                            p_cf.items["calculated_free_cash_flow"] = FinancialCellDTO(
+                                value=calc_fcf,
+                                source_type="derived",
+                                source_concept=None,
+                                source_filing_url=filing_url,
+                                derivation="Operating Cash Flow - |CapEx|",
+                                formula="OCF - |CapEx|",
+                                input_items=["operating_cash_flow", "capital_expenditure"],
+                                is_derived=True,
+                            )
+                            p_cf.items["free_cash_flow"] = FinancialCellDTO(
+                                value=calc_fcf,
+                                source_type="derived",
+                                source_concept=None,
+                                source_filing_url=filing_url,
+                                derivation="Operating Cash Flow - |CapEx|",
+                                is_derived=True,
+                            )
+
+                        # 8-K Exhibit 99.1 Non-GAAP FCF Reconciliation for FY
+                        adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
+                            all_8k, end_date, ocf, calc_fcf, exhibits=exhibits
+                        )
+                        if rep_fcf is not None:
+                            p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
+                                value=rep_fcf,
+                                source_type="reported",
+                                source_concept="8-K Exhibit 99.1 Press Release Non-GAAP Reconciliation",
+                                source_filing_url=rep_url or filing_url,
+                                is_derived=False,
+                            )
+                            p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
+                                value=adj_val,
+                                source_type="derived",
+                                source_filing_url=rep_url or filing_url,
+                                derivation=f"Reported FCF - Calculated FCF: {adj_expl}",
+                                is_derived=True,
+                            )
+                        else:
+                            if calc_fcf is not None and unavail_reason != "FCF_RECONCILIATION_FAILED":
                                 p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
-                                    value=rep_fcf,
-                                    source_type="reported",
-                                    source_concept="8-K Exhibit 99.1 Press Release Non-GAAP Reconciliation",
-                                    source_filing_url=rep_url or filing_url,
+                                    value=calc_fcf,
+                                    source_type="derived",
+                                    source_concept=None,
+                                    source_filing_url=filing_url,
+                                    derivation="Equal to Calculated FCF (no company figure for this period found in the earnings releases)",
+                                    is_derived=True,
+                                )
+                                p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
+                                    value=0.0,
+                                    source_type="not_applicable",
+                                    source_concept=None,
+                                    source_filing_url=filing_url,
+                                    derivation="No company FCF for this period found in the earnings releases",
+                                    is_derived=False,
+                                )
+                            else:
+                                p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
+                                    value=None,
+                                    source_type="unavailable",
+                                    unavailable_reason=unavail_reason or "FCF_RECONCILIATION_NOT_FOUND",
+                                    source_filing_url=filing_url,
                                     is_derived=False,
                                 )
                                 p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
-                                    value=adj_val,
-                                    source_type="derived",
-                                    source_filing_url=rep_url or filing_url,
-                                    derivation=f"Reported FCF - Calculated FCF: {adj_expl}",
-                                    is_derived=True,
+                                    value=None,
+                                    source_type="unavailable",
+                                    unavailable_reason=unavail_reason or "FCF_RECONCILIATION_NOT_FOUND",
+                                    source_filing_url=filing_url,
+                                    is_derived=False,
                                 )
-                            else:
-                                if calc_fcf is not None and unavail_reason != "FCF_RECONCILIATION_FAILED":
-                                    p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
-                                        value=calc_fcf,
-                                        source_type="derived",
-                                        source_concept=None,
-                                        source_filing_url=filing_url,
-                                        derivation="Equal to Calculated FCF (no company figure for this period found in the earnings releases)",
-                                        is_derived=True,
-                                    )
-                                    p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
-                                        value=0.0,
-                                        source_type="not_applicable",
-                                        source_concept=None,
-                                        source_filing_url=filing_url,
-                                        derivation="No company FCF for this period found in the earnings releases",
-                                        is_derived=False,
-                                    )
-                                else:
-                                    p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
-                                        value=None,
-                                        source_type="unavailable",
-                                        unavailable_reason=unavail_reason or "FCF_RECONCILIATION_NOT_FOUND",
-                                        source_filing_url=filing_url,
-                                        is_derived=False,
-                                    )
-                                    p_cf.items["free_cash_flow_adjustments"] = FinancialCellDTO(
-                                        value=None,
-                                        source_type="unavailable",
-                                        unavailable_reason=unavail_reason or "FCF_RECONCILIATION_NOT_FOUND",
-                                        source_filing_url=filing_url,
-                                        is_derived=False,
-                                    )
             except Exception as e:
                 log.warning("Error extracting 10-K %s: %s", end_date, e)
 
@@ -318,7 +313,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             year_ends = [date(datetime.now(timezone.utc).year, 12, 31)]
             warnings.append("No annual report filed yet: quarters assume a fiscal year ending in December.")
 
-        for filing in authoritative_10q:
+        for filing, statements in zip(authoritative_10q, filed[len(authoritative_10k):]):
             end_date = str(getattr(filing, "period_of_report", ""))[:10]
             period_end = parse_period_date(end_date)
             if period_end is None:
@@ -369,53 +364,48 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             )
 
             try:
-                xb = filing.xbrl()
-                if xb and xb.statements:
-                    inc_stmt = xb.statements.income_statement()
-                    if inc_stmt:
-                        if currency := statement_currency(xb, inc_stmt, end_date):
-                            currencies[end_date] = currency
-                        df = statement_to_dataframe(inc_stmt)
-                        target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=True, fiscal_quarter=q_num)
-                        if target_col:
-                            for meta in CANONICAL_LINE_ITEMS["income"]:
-                                val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
-                                p_inc.items[meta["key"]] = FinancialCellDTO(
-                                    value=val,
-                                    source_type="reported" if val is not None else "unavailable",
-                                    source_concept=concept,
-                                    source_filing_url=filing_url,
-                                    is_derived=False,
-                                )
-                            resolve_sub_line_items("income", p_inc.items, df=df, target_col=target_col, filing_url=filing_url)
-                            restate_per_share(p_inc.items, parse_period_date(getattr(filing, "filing_date", None)), splits)
+                if statements.income is not None:
+                    if statements.currency:
+                        currencies[end_date] = statements.currency
+                    df = statements.income
+                    target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=True, fiscal_quarter=q_num)
+                    if target_col:
+                        for meta in CANONICAL_LINE_ITEMS["income"]:
+                            val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
+                            p_inc.items[meta["key"]] = FinancialCellDTO(
+                                value=val,
+                                source_type="reported" if val is not None else "unavailable",
+                                source_concept=concept,
+                                source_filing_url=filing_url,
+                                is_derived=False,
+                            )
+                        resolve_sub_line_items("income", p_inc.items, df=df, target_col=target_col, filing_url=filing_url)
+                        restate_per_share(p_inc.items, parse_period_date(getattr(filing, "filing_date", None)), splits)
 
-                    bs_stmt = xb.statements.balance_sheet()
-                    if bs_stmt:
-                        df = statement_to_dataframe(bs_stmt)
-                        target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "balance_sheet", is_quarterly=True, fiscal_quarter=q_num)
-                        if target_col:
-                            for meta in CANONICAL_LINE_ITEMS["balance_sheet"]:
-                                val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
-                                p_bs.items[meta["key"]] = FinancialCellDTO(
-                                    value=val,
-                                    source_type="reported" if val is not None else "unavailable",
-                                    source_concept=concept,
-                                    source_filing_url=filing_url,
-                                    is_derived=False,
-                                )
-                            resolve_sub_line_items("balance_sheet", p_bs.items, df=df, target_col=target_col, filing_url=filing_url)
+                if statements.balance_sheet is not None:
+                    df = statements.balance_sheet
+                    target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "balance_sheet", is_quarterly=True, fiscal_quarter=q_num)
+                    if target_col:
+                        for meta in CANONICAL_LINE_ITEMS["balance_sheet"]:
+                            val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
+                            p_bs.items[meta["key"]] = FinancialCellDTO(
+                                value=val,
+                                source_type="reported" if val is not None else "unavailable",
+                                source_concept=concept,
+                                source_filing_url=filing_url,
+                                is_derived=False,
+                            )
+                        resolve_sub_line_items("balance_sheet", p_bs.items, df=df, target_col=target_col, filing_url=filing_url)
 
-                    cf_stmt = xb.statements.cash_flow_statement()
-                    if cf_stmt:
-                        df = statement_to_dataframe(cf_stmt)
-                        target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "cash_flow", is_quarterly=True, fiscal_quarter=q_num)
-                        if target_col:
-                            ytd_vals: dict[str, dict[str, Any]] = {}
-                            for meta in CANONICAL_LINE_ITEMS["cash_flow"]:
-                                val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
-                                ytd_vals[meta["key"]] = {"value": val, "concept": concept}
-                            raw_ytd_cf[(f_year, q_num)] = ytd_vals
+                if statements.cash_flow is not None:
+                    df = statements.cash_flow
+                    target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "cash_flow", is_quarterly=True, fiscal_quarter=q_num)
+                    if target_col:
+                        ytd_vals: dict[str, dict[str, Any]] = {}
+                        for meta in CANONICAL_LINE_ITEMS["cash_flow"]:
+                            val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
+                            ytd_vals[meta["key"]] = {"value": val, "concept": concept}
+                        raw_ytd_cf[(f_year, q_num)] = ytd_vals
             except Exception as e:
                 log.warning("Error extracting 10-Q %s: %s", end_date, e)
 
