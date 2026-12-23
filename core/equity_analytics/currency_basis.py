@@ -13,7 +13,9 @@ The statement currency is identified by comparing the statements' trailing
 four-quarter revenue with ``info.totalRevenue`` (always in the financial
 currency): a near-exact match means the statements share the financial
 currency, a ratio near the FX rate means they are already in the trading
-currency. Anything else is unknown and callers must fail closed.
+currency. When revenue does not settle it, the currency the provider states for
+the statements themselves does. Anything else is unknown, as is a stated currency
+that contradicts the comparison, and callers must fail closed.
 """
 from __future__ import annotations
 
@@ -85,6 +87,7 @@ def resolve_currency_basis(
     fx_rate: Union[Decimal, float, None],
     statement_ttm_revenue: Union[Decimal, float, None],
     info_ttm_revenue: Union[Decimal, float, None],
+    stated_statement_currency: Optional[str] = None,
 ) -> CurrencyBasis:
     """Resolve conversion factors for the ``info`` and statement money fields.
 
@@ -94,12 +97,22 @@ def resolve_currency_basis(
         fx_rate: Units of trading currency per unit of financial currency, or None.
         statement_ttm_revenue: Sum of the last four reported quarters from the statements.
         info_ttm_revenue: Provider ``totalRevenue`` (trailing, financial currency).
+        stated_statement_currency: Currency the provider states for the statements, when known.
 
     Returns:
         CurrencyBasis whose factors multiply source values into the trading currency.
     """
     trading = _norm_ccy(trading_currency) or ""
     financial = _norm_ccy(financial_currency)
+    stated = _norm_ccy(stated_statement_currency)
+
+    if stated is not None and stated != trading and financial in (None, trading):
+        # The quote says or implies one currency, the statements another.
+        return CurrencyBasis(
+            status="statement_currency_unknown",
+            trading_currency=trading,
+            financial_currency=financial,
+        )
 
     if financial is None:
         # Nothing says the sources differ; keep values but let callers flag it.
@@ -133,21 +146,22 @@ def resolve_currency_basis(
 
     stmt_rev = _to_decimal(statement_ttm_revenue)
     info_rev = _to_decimal(info_ttm_revenue)
-    if stmt_rev is None or info_rev is None or stmt_rev <= 0 or info_rev <= 0:
-        return CurrencyBasis(
-            status="statement_currency_unknown",
-            trading_currency=trading,
-            financial_currency=financial,
-            fx_rate=fx,
-            info_factor=fx,
-        )
-
-    ratio = stmt_rev / info_rev
-    matches_financial = abs(ratio - _ONE) <= SAME_CURRENCY_TOLERANCE
+    ratio = (
+        stmt_rev / info_rev
+        if stmt_rev is not None and info_rev is not None and stmt_rev > 0 and info_rev > 0
+        else None
+    )
+    matches_financial = ratio is not None and abs(ratio - _ONE) <= SAME_CURRENCY_TOLERANCE
     matches_trading = (
-        abs(fx - _ONE) > MIN_FX_DISTANCE_FROM_PARITY
+        ratio is not None
+        and abs(fx - _ONE) > MIN_FX_DISTANCE_FROM_PARITY
         and abs((ratio / fx) - _ONE) <= FX_MATCH_TOLERANCE
     )
+
+    if matches_financial == matches_trading:
+        matches_financial, matches_trading = stated == financial, stated == trading
+    elif stated is not None and stated != (financial if matches_financial else trading):
+        matches_financial = matches_trading = False
 
     if matches_financial and not matches_trading:
         return CurrencyBasis(

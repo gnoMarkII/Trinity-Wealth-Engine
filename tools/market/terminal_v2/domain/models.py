@@ -847,6 +847,8 @@ class SecCompanyFactsSnapshot:
         "Quarterly figures (10-Q) are un-audited management disclosures.",
         "Debt is a balance sheet stock as of period end; cash flow is a flow metric over the period.",
     )
+    # Currency of every money figure above, also of those named `_usd`: Imperial Oil files in CAD.
+    reporting_currency: str = "USD"
 
 
 @dataclass(frozen=True)

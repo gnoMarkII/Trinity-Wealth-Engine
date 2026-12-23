@@ -89,7 +89,8 @@ class FinancialAutopsySnapshot(BaseModel):
     ticker: str
     provider_symbol: str
     market: Literal["TH", "US"]
-    currency: str
+    currency: str  # the share trades in this: market_cap only
+    statement_currency: Optional[str] = None  # every figure of the periods; None when it could not be confirmed
     unit: str = "raw"
     source: str = "Yahoo Finance (yfinance)"
     source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
@@ -103,6 +104,9 @@ class FinancialAutopsySnapshot(BaseModel):
     # Latest k quarters vs the same k quarters a year earlier (k = 2-4): fresher than annual YoY.
     trailing_quarters_growth: Optional[Dict[str, Any]] = None
 
+    def _statement_amount(self, value: Optional[float]) -> str:
+        return "N/A" if value is None else f"{value:,.2f} {self.statement_currency or 'reported currency'}"
+
     @property
     def market_cap_formatted(self) -> str:
         if self.market_cap is None:
@@ -111,27 +115,19 @@ class FinancialAutopsySnapshot(BaseModel):
 
     @property
     def fcf_formatted(self) -> str:
-        if not self.periods or self.periods[0].free_cash_flow is None:
-            return "N/A"
-        return f"{self.periods[0].free_cash_flow:,.2f} {self.currency}"
+        return self._statement_amount(self.periods[0].free_cash_flow if self.periods else None)
 
     @property
     def total_debt_formatted(self) -> str:
-        if not self.periods or self.periods[0].total_debt is None:
-            return "N/A"
-        return f"{self.periods[0].total_debt:,.2f} {self.currency}"
+        return self._statement_amount(self.periods[0].total_debt if self.periods else None)
 
     @property
     def revenue_formatted(self) -> str:
-        if not self.periods or self.periods[0].total_revenue is None:
-            return "N/A"
-        return f"{self.periods[0].total_revenue:,.2f} {self.currency}"
+        return self._statement_amount(self.periods[0].total_revenue if self.periods else None)
 
     @property
     def net_income_formatted(self) -> str:
-        if not self.periods or self.periods[0].net_income is None:
-            return "N/A"
-        return f"{self.periods[0].net_income:,.2f} {self.currency}"
+        return self._statement_amount(self.periods[0].net_income if self.periods else None)
 
 
 class FinancialAutopsyFetchResult(BaseModel):
@@ -482,7 +478,9 @@ def _build_rolling_ttm_period(
         period_type="ttm",
     )
 
-def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dict, Any, Any, Any, Any, Any]:
+def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dict, Any, Any, Any, Any, Any, Any]:
+    from tools.market.financials.adapters.yahoo_currency_source import fetch_currencies
+
     session = None
     try:
         from curl_cffi import requests as c_requests
@@ -505,13 +503,26 @@ def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dic
             balance_sheet = tk.balance_sheet
             q_financials = getattr(tk, "quarterly_financials", None)
             q_cashflow = getattr(tk, "quarterly_cashflow", None)
-            return info, financials, cashflow, balance_sheet, q_financials, q_cashflow
+            currencies = fetch_currencies(provider_symbol, timeout=3)
+            return info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies
         except Exception as e:
             if "Too Many Requests" in str(e) or "Rate limited" in str(e):
                 if attempt < max_retries - 1:
                     time.sleep(2 ** attempt)
                     continue
             raise
+
+
+def _resolve_statement_currency(
+    info: Dict[str, Any], trading: str, by_end: Optional[Dict[str, str]]
+) -> Tuple[Optional[str], List[str]]:
+    """Return (currency of the accounts or None, notes on periods in another one)."""
+    from tools.market.financials.domain.reporting_currency import resolve_reporting_currency
+
+    if by_end:
+        return resolve_reporting_currency(by_end, trading)
+    # The quote's own field is wrong for some companies, so alone it only confirms the usual case.
+    return (trading if info.get("financialCurrency") == trading else None), []
 
 
 def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetchResult:
@@ -553,8 +564,9 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             balance_sheet = raw_res[3] if len(raw_res) > 3 else None
             q_financials = raw_res[4] if len(raw_res) > 4 else None
             q_cashflow = raw_res[5] if len(raw_res) > 5 else None
+            currencies = raw_res[6] if len(raw_res) > 6 else None
         else:
-            info, financials, cashflow, balance_sheet, q_financials, q_cashflow = {}, None, None, None, None, None
+            info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies = {}, None, None, None, None, None, None
     except ProviderBusyError as e:
         log.warning("get_financial_autopsy busy for %s: %s", prov_sym, e)
         err_res = FinancialAutopsyFetchResult(
@@ -588,6 +600,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
 
     market: Literal["TH", "US"] = resolve_market(prov_sym, resolved_asset.market) or "US"
     currency = info.get("currency") or market_currency(market)
+    statement_currency, currency_notes = _resolve_statement_currency(info, str(currency), currencies)
     current_pe = _to_float(info.get("trailingPE"))
     forward_pe = _to_float(info.get("forwardPE"))
     market_cap = _to_float(info.get("marketCap"))
@@ -762,6 +775,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         health_notes.append(f"PE: {current_pe:.1f}")
     if forward_pe is not None:
         health_notes.append(f"Fwd PE: {forward_pe:.1f}")
+    health_notes.extend(currency_notes)
     health_summary = "; ".join(health_notes) if health_notes else "Basic financial statements verified"
     ttm_period = _build_rolling_ttm_period(q_financials, q_cashflow, balance_sheet)
 
@@ -770,6 +784,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         provider_symbol=prov_sym,
         market=market,
         currency=str(currency),
+        statement_currency=statement_currency,
         unit="raw",
         source="Yahoo Finance (yfinance)",
         source_tier="primary_best_effort",
@@ -931,7 +946,8 @@ def ingest_financial_autopsy(symbol: str, market: str = "US") -> str:
         market (str): 'US' หรือ 'TH' (default: 'US')
 
     Returns:
-        str: JSON string ของ FinancialAutopsyFetchResult หรือข้อความ Error.
+        str: JSON string ของ FinancialAutopsyFetchResult หรือข้อความ Error. ตัวเลขงบใน periods/ttm_period อยู่ในสกุล
+            statement_currency ส่วน market_cap อยู่ในสกุล currency ห้ามนำสองส่วนมาเทียบกันถ้าสกุลต่างกัน
     """
     try:
         mkt: Optional[Literal["TH", "US"]] = "TH" if market.upper() == "TH" else "US"

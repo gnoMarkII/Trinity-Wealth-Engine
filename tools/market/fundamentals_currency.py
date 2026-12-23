@@ -166,6 +166,7 @@ def normalize_fundamentals(
         fx_rate=fx_quote.rate if fx_quote is not None else None,
         statement_ttm_revenue=ttm.total_revenue if ttm is not None else None,
         info_ttm_revenue=info.get("totalRevenue"),
+        stated_statement_currency=autopsy.statement_currency if autopsy is not None else None,
     )
 
     if basis.status not in ("same", "financial_currency_unreported"):
@@ -187,6 +188,7 @@ def normalize_fundamentals(
                     "periods": periods,
                     "ttm_period": _scale_period(autopsy.ttm_period, stmt_factor),
                     "currency": basis.trading_currency or autopsy.currency,
+                    "statement_currency": basis.trading_currency or autopsy.statement_currency,
                 }
             )
 

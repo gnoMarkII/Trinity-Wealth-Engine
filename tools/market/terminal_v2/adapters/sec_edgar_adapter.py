@@ -250,6 +250,7 @@ class SecEdgarAdapter(SecFinancialsPort, SecInsiderTradesPort):
 
         collected_facts: List[SecFact] = []
         metrics_vals: Dict[str, Optional[float]] = {}
+        facts_by_metric: Dict[str, SecFact] = {}
 
         for m_key, aliases in CONCEPT_TAGS.items():
             result = _pick_latest_fact(aliases)
@@ -257,7 +258,15 @@ class SecEdgarAdapter(SecFinancialsPort, SecInsiderTradesPort):
                 _, fact = result
                 collected_facts.append(fact)
                 metrics_vals[m_key] = fact.val
+                facts_by_metric[m_key] = fact
             else:
+                metrics_vals[m_key] = None
+
+        # Figures in another currency than the newest one cannot be combined with it.
+        money = [f for f in collected_facts if re.fullmatch(r"[A-Z]{3}", f.unit)]
+        currency = max(money, key=lambda f: (f.end or "", f.filed or "")).unit if money else "USD"
+        for m_key, fact in facts_by_metric.items():
+            if fact in money and fact.unit != currency:
                 metrics_vals[m_key] = None
 
         rev = metrics_vals.get("revenue")
@@ -282,6 +291,7 @@ class SecEdgarAdapter(SecFinancialsPort, SecInsiderTradesPort):
             capex_usd=capex,
             free_cash_flow_usd=fcf,
             free_cash_flow_margin=fcf_margin,
+            reporting_currency=currency,
             long_term_debt_usd=debt,
             debt_to_ocf_ratio=debt_to_ocf,
             shares_outstanding=metrics_vals.get("shares_outstanding"),

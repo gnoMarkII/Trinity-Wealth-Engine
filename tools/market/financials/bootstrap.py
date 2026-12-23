@@ -16,13 +16,14 @@ def build_financials_service(
     from tools.market.financials.adapters.sqlite_cache_adapter import SQLiteCacheAdapter
     from tools.market.financials.adapters.composite_us_provider import CompositeUsFinancialProvider
     from tools.market.financials.adapters.thai_set_provider import ThaiSetFinancialProvider
+    from tools.market.financials.adapters.yahoo_currency_source import fetch_currencies
     from tools.market.financials.adapters.yahoo_split_source import fetch_splits
 
     return FinancialsService(
         cache_port=cache_port or SQLiteCacheAdapter(),
         us_provider=us_provider or CompositeUsFinancialProvider(split_source=fetch_splits),
-        us_fallback_provider=us_fallback_provider or ThaiSetFinancialProvider(market="US"),
-        th_provider=th_provider or ThaiSetFinancialProvider(),
+        us_fallback_provider=us_fallback_provider or ThaiSetFinancialProvider(market="US", currency_source=fetch_currencies),
+        th_provider=th_provider or ThaiSetFinancialProvider(currency_source=fetch_currencies),
     )
 
 

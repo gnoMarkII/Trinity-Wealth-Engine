@@ -8,7 +8,12 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, statement_to_dataframe
+from tools.market.financials.adapters.edgar_subclient import (
+    EdgarSubclient,
+    has_statements,
+    statement_currency,
+    statement_to_dataframe,
+)
 from tools.market.financials.adapters.sec_8k_subclient import ExhibitCache, Sec8KSubclient, filed_near
 from tools.market.financials.domain.calculations import (
     calc_yoy_growth,
@@ -35,6 +40,7 @@ from tools.market.financials.domain.normalizer import (
     select_xbrl_column,
     validate_sec_url,
 )
+from tools.market.financials.domain.reporting_currency import in_same_currency, resolve_reporting_currency
 from tools.market.financials.domain.stock_splits import (
     SPLITS_UNCHECKED_WARNING,
     StockSplit,
@@ -49,8 +55,15 @@ from tools.market.financials.ports.provider_port import FinancialStatementProvid
 log = logging.getLogger(__name__)
 
 
-def _newest(filings: list[Any], count: int) -> list[Any]:
-    return sorted(filings, key=lambda f: str(getattr(f, "filing_date", "")), reverse=True)[:count]
+def _newest(filings: list[Any], originals: int) -> list[Any]:
+    """The newest filings holding this many originals, with the amendments filed among them."""
+    newest: list[Any] = []
+    for filing in sorted(filings, key=lambda f: str(getattr(f, "filing_date", "")), reverse=True):
+        newest.append(filing)
+        originals -= not str(getattr(filing, "form", "")).endswith("/A")
+        if originals <= 0:
+            break
+    return newest
 
 
 class CompositeUsFinancialProvider(FinancialStatementProviderPort):
@@ -73,10 +86,10 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             return None
 
         all_10k, all_10q, all_8k = filings_tuple
-        # Newest first, with room for amendments; selecting by period reads each document.
-        self._edgar_client.prefetch(_newest(all_10k, 6) + _newest(all_10q, 13))
-        authoritative_10k = collect_distinct_authoritative_filings(all_10k, target_distinct_count=5)
-        authoritative_10q = collect_distinct_authoritative_filings(all_10q, target_distinct_count=12)
+        # Selecting by period reads each document.
+        self._edgar_client.prefetch(_newest(all_10k, 5) + _newest(all_10q, 12))
+        authoritative_10k = collect_distinct_authoritative_filings(all_10k, 5, has_statements)
+        authoritative_10q = collect_distinct_authoritative_filings(all_10q, 12, has_statements)
 
         if not authoritative_10k and not authoritative_10q:
             log.warning("No 10-K or 10-Q filings found for %s", ticker)
@@ -106,6 +119,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         if splits is None:
             splits = []
             warnings.append(SPLITS_UNCHECKED_WARNING)
+        currencies: dict[str, str] = {}  # by period end
         income_annual_dict: dict[str, FinancialPeriodDTO] = {}
         bs_annual_dict: dict[str, FinancialPeriodDTO] = {}
         cf_annual_dict: dict[str, FinancialPeriodDTO] = {}
@@ -161,6 +175,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                 if xb and xb.statements:
                     inc_stmt = xb.statements.income_statement()
                     if inc_stmt:
+                        if currency := statement_currency(xb, inc_stmt, end_date):
+                            currencies[end_date] = currency
                         df = statement_to_dataframe(inc_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=False)
                         if target_col:
@@ -357,6 +373,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                 if xb and xb.statements:
                     inc_stmt = xb.statements.income_statement()
                     if inc_stmt:
+                        if currency := statement_currency(xb, inc_stmt, end_date):
+                            currencies[end_date] = currency
                         df = statement_to_dataframe(inc_stmt)
                         target_col, dur_days, col_lbl = select_xbrl_column(df.columns.tolist(), end_date, "income", is_quarterly=True, fiscal_quarter=q_num)
                         if target_col:
@@ -544,7 +562,9 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
             q2_inc = income_quarterly_dict.get(q2_key)
             q3_inc = income_quarterly_dict.get(q3_key)
 
-            if q1_inc and q2_inc and q3_inc:
+            if q1_inc and q2_inc and q3_inc and all(
+                in_same_currency(currencies, p_inc_fy.period_end_date, q.period_end_date) for q in (q1_inc, q2_inc, q3_inc)
+            ):
                 # Q4 Income Statement Derivation
                 p_q4_inc = FinancialPeriodDTO(
                     period_key=q4_key,
@@ -785,8 +805,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         quarterly_cf = [cf_quarterly_dict[k] for k in sorted_quarterly_keys if k in cf_quarterly_dict]
 
         # YoY Growth calculations
-        self._calculate_yoy_growth_for_categories(annual_inc, annual_bs, annual_cf, is_quarter=False)
-        self._calculate_yoy_growth_for_categories(quarterly_inc, quarterly_bs, quarterly_cf, is_quarter=True)
+        self._calculate_yoy_growth_for_categories(annual_inc, annual_bs, annual_cf, currencies, is_quarter=False)
+        self._calculate_yoy_growth_for_categories(quarterly_inc, quarterly_bs, quarterly_cf, currencies, is_quarter=True)
 
         # Multi-Statement Accounting & FCF Fail-Closed Validation
         val_ann, core_w_ann, exp_w_ann = validate_periods(annual_inc, annual_bs, annual_cf, is_quarter=False)
@@ -818,11 +838,14 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         chart_ann, ratios_ann = compute_ratios_and_charts(annual_inc, annual_bs, annual_cf)
         chart_q, ratios_q = compute_ratios_and_charts(quarterly_inc, quarterly_bs, quarterly_cf)
 
+        currency, currency_warnings = resolve_reporting_currency(currencies, "USD")
+        warnings.extend(currency_warnings)
+
         return FinancialStatementsDTO(
             schema_version=FINANCIALS_SCHEMA_VERSION,
             ticker=ticker.upper(),
             market="US",
-            currency="USD",
+            currency=currency,
             provider="edgartools",
             provider_symbol=provider_symbol.upper(),
             data_status=data_status,
@@ -867,6 +890,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         inc_periods: list[FinancialPeriodDTO],
         bs_periods: list[FinancialPeriodDTO],
         cf_periods: list[FinancialPeriodDTO],
+        currencies: dict[str, str],
         is_quarter: bool = True,
     ) -> None:
         """คำนวณ YoY Growth % เปรียบเทียบกับปีก่อนหน้า (Q vs Q-4 หรือ FY vs FY-1)"""
@@ -877,6 +901,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                 q_num = p.fiscal_quarter
                 base_key = f"{f_yr - 1}-Q{q_num}" if (is_quarter and q_num is not None) else f"{f_yr - 1}-FY"
                 base_p = period_map.get(base_key)
+                if base_p and not in_same_currency(currencies, p.period_end_date, base_p.period_end_date):
+                    base_p = None
 
                 for meta in CANONICAL_LINE_ITEMS[cat_type]:
                     k = meta["key"]

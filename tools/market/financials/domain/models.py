@@ -3,8 +3,10 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 # Stored statements with another version are fetched again.
-# 8: EPS is restated for later stock splits, and Yahoo quarters follow the fiscal year too.
-FINANCIALS_SCHEMA_VERSION = 8
+# 9: the currency is the one reported in, and revenue is the total of the income statement.
+# 10: total assets and total liabilities are the totals of the balance sheet, for banks and insurers too.
+# 11: net income is the part that belongs to the shareholders, as in EPS.
+FINANCIALS_SCHEMA_VERSION = 11
 
 
 class LineItemMetaDTO(BaseModel):

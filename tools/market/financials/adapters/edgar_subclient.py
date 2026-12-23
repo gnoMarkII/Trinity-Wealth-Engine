@@ -1,6 +1,8 @@
 """Sub-client for SEC EDGAR Filings Query and Retrieval."""
 import logging
 import os
+import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
@@ -45,6 +47,35 @@ def statement_to_dataframe(statement: Any) -> Any:
 
     statement._add_metadata_columns = add_columns
     return statement.to_dataframe()
+
+
+def has_statements(filing: Any) -> bool:
+    """Tell whether a filing carries accounts; many amendments only add exhibits."""
+    try:
+        statements = filing.xbrl().statements
+        return bool(statements.income_statement() or statements.balance_sheet())
+    except Exception as exc:
+        log.info("No statements in SEC filing %s: %s", getattr(filing, "accession_no", "N/A"), exc)
+        return False
+
+
+def statement_currency(xbrl: Any, statement: Any, period_end: str) -> Optional[str]:
+    """Currency of a statement's amounts for one period, or None when the filing does not tell.
+
+    A filing also lists units used only in its notes, so just the lines of the statement count.
+    """
+    try:
+        counts: Counter[str] = Counter()
+        for line in statement.get_raw_data():
+            for period, unit in (line.get("units") or {}).items():
+                # The unit's name is free text, only its measure is standard.
+                measure = (xbrl.units.get(unit) or {}).get("measure") if str(period).endswith(period_end) else None
+                if found := re.fullmatch(r"iso4217:([A-Z]{3})", str(measure)):
+                    counts[found[1]] += 1
+        return counts.most_common(1)[0][0] if counts else None
+    except Exception as exc:
+        log.warning("Could not read the currency of a statement for %s: %s", period_end, exc)
+        return None
 
 
 class EdgarSubclient:

@@ -227,6 +227,18 @@ describe('FinancialsTab Component', () => {
     expect(screen.getAllByText('$94.93 B').length).toBeGreaterThan(0)
   })
 
+  it.each(['TWD', 'CAD'])('labels amounts reported in %s with the code instead of a dollar sign', async (code) => {
+    vi.mocked(api.getEquityFinancials).mockResolvedValueOnce({ ...mockFinancialsData, currency: code })
+    const { container } = render(<FinancialsTab ticker="TSM" market="US" />)
+
+    await waitFor(() => {
+      expect(screen.getAllByText(`${code} 94.93 B`).length).toBeGreaterThan(0)
+    })
+    expect(screen.getByText(`${code} 0.97`)).toBeInTheDocument()
+    expect(screen.getByText(`(Scaled in ${code} B)`)).toBeInTheDocument()
+    expect(container.textContent).not.toContain('$')
+  })
+
   it('displays YoY growth badges', async () => {
     render(<FinancialsTab ticker="AAPL" market="US" />)
 

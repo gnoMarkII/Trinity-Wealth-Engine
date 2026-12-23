@@ -2,10 +2,17 @@
 from decimal import Decimal, ROUND_HALF_UP
 import logging
 import urllib.parse
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 import pandas as pd
 from tools.market.financials.domain.calculations import finite_or_none
-from tools.market.financials.domain.constants import EDGAR_CONCEPT_SYNONYMS
+from tools.market.financials.domain.constants import (
+    BALANCE_TOTAL_KEYS,
+    BANK_REVENUE_TAGS,
+    EDGAR_CONCEPT_SYNONYMS,
+    MISLABELLED_TAGS,
+    REDEEMABLE_EQUITY_TAGS,
+    TOTAL_REVENUE_TAGS,
+)
 from tools.market.financials.domain.models import FinancialCellDTO
 
 log = logging.getLogger(__name__)
@@ -30,8 +37,16 @@ def validate_sec_url(url: Optional[str]) -> Optional[str]:
     return None
 
 
-def collect_distinct_authoritative_filings(filings_iterable: Any, target_distinct_count: int) -> list[Any]:
-    """คัดเลือก filings โดยจัดกลุ่มตาม period_of_report และเลือกฉบับ authoritative ล่าสุด (Tie-break ด้วย accession_no)"""
+def collect_distinct_authoritative_filings(
+    filings_iterable: Any,
+    target_distinct_count: int,
+    has_statements: Optional[Callable[[Any], bool]] = None,
+) -> list[Any]:
+    """คัดเลือก filings โดยจัดกลุ่มตาม period_of_report และเลือกฉบับ authoritative ล่าสุด (Tie-break ด้วย accession_no)
+
+    An amendment can hold only exhibits. With `has_statements`, such a one gives way to an older filing
+    of the same period.
+    """
     sorted_filings = sorted(
         filings_iterable,
         key=lambda f: (
@@ -43,6 +58,7 @@ def collect_distinct_authoritative_filings(filings_iterable: Any, target_distinc
     )
 
     periods_map: dict[str, Any] = {}
+    replaceable: set[str] = set()
     for filing in sorted_filings:
         period_raw = getattr(filing, "period_of_report", None)
         if not period_raw:
@@ -52,9 +68,17 @@ def collect_distinct_authoritative_filings(filings_iterable: Any, target_distinc
             )
             continue
         period_str = str(period_raw)[:10]
-        if period_str not in periods_map:
-            periods_map[period_str] = filing
-        if len(periods_map) >= target_distinct_count:
+        if period_str not in periods_map and len(periods_map) >= target_distinct_count:
+            break
+        if period_str not in periods_map or period_str in replaceable:
+            is_amendment = str(getattr(filing, "form", "")).endswith("/A")
+            if has_statements is None or not is_amendment or has_statements(filing):
+                periods_map[period_str] = filing
+                replaceable.discard(period_str)
+            elif period_str not in periods_map:
+                periods_map[period_str] = filing
+                replaceable.add(period_str)
+        if len(periods_map) >= target_distinct_count and not replaceable:
             break
 
     authoritative_list = list(periods_map.values())
@@ -177,12 +201,38 @@ def select_xbrl_column(
     return matching_cols[0], 91, matching_cols[0]
 
 
+def _company_wide_values(df: pd.DataFrame, col_name: str) -> dict[str, tuple[float, str]]:
+    """Value and full name of every standard tag, leaving out rows for one segment or product."""
+    if "concept" not in df.columns or col_name not in df.columns:
+        return {}
+    rows = df[~df["dimension"].fillna(False).astype(bool)] if "dimension" in df.columns else df
+    found: dict[str, tuple[float, str]] = {}
+    for concept, raw in zip(rows["concept"].astype(str), rows[col_name]):
+        prefix, _, tag = concept.strip().replace(":", "_").rpartition("_")
+        value = finite_or_none(raw)
+        if value is not None and prefix in ("", "us-gaap"):
+            found.setdefault(tag, (value, concept))
+    return found
+
+
 def extract_canonical_cell_from_df(df: pd.DataFrame, canonical_key: str, col_name: str) -> tuple[Optional[float], Optional[str]]:
     """ค้นหาค่าตัวเลขของ canonical key ใน DataFrame โดยอ้างอิงจาก standard_concept หรือ concept synonyms อย่างเข้มงวด"""
     if df.empty or col_name not in df.columns:
         return None, None
 
     synonyms = EDGAR_CONCEPT_SYNONYMS.get(canonical_key, [])
+
+    if canonical_key in BALANCE_TOTAL_KEYS and "concept" in df.columns:
+        found = _company_wide_values(df, col_name)
+        return next((found[tag] for tag in synonyms if tag in found), (None, None))
+    if canonical_key == "net_income":
+        # The library gives the same label to profit before the share of minority owners.
+        own = _company_wide_values(df, col_name).get("NetIncomeLoss")
+        if own is not None:
+            return own
+    if canonical_key in MISLABELLED_TAGS and "concept" in df.columns:
+        tags = df["concept"].astype(str).str.split("_").str[-1]
+        df = df[~tags.isin(MISLABELLED_TAGS[canonical_key])]
 
     # 1. ค้นหาจาก standard_concept column (Exact case-insensitive match)
     if "standard_concept" in df.columns:
@@ -210,6 +260,26 @@ def extract_canonical_cell_from_df(df: pd.DataFrame, canonical_key: str, col_nam
     return None, None
 
 
+def total_revenue_cell(df: pd.DataFrame, col_name: str, filing_url: Optional[str] = None) -> Optional[FinancialCellDTO]:
+    """Total revenue of the whole company, or None when the statement has no line that is surely the total."""
+    found = _company_wide_values(df, col_name)
+    for tag in TOTAL_REVENUE_TAGS:
+        if tag in found:
+            value, concept = found[tag]
+            return FinancialCellDTO(value=value, source_type="reported", source_concept=concept, source_filing_url=filing_url)
+    if all(tag in found for tag in BANK_REVENUE_TAGS):
+        return FinancialCellDTO(
+            value=_dec_sum(*(found[tag][0] for tag in BANK_REVENUE_TAGS)),
+            source_type="derived",
+            source_concept=" + ".join(found[tag][1] for tag in BANK_REVENUE_TAGS),
+            source_filing_url=filing_url,
+            derivation="Net Interest Income + Noninterest Income",
+            formula="net_interest_income + noninterest_income",
+            is_derived=True,
+        )
+    return None
+
+
 def resolve_sub_line_items(
     statement_type: Literal["income", "balance_sheet"],
     items: dict[str, FinancialCellDTO],
@@ -219,6 +289,10 @@ def resolve_sub_line_items(
 ) -> None:
     """ช่วยคำนวณและเติมเต็มรายการ Sub-items / Derivations เช่น SG&A, Total Debt, Total Equity, DCC"""
     if statement_type == "income":
+        total = total_revenue_cell(df, target_col, filing_url) if df is not None and target_col is not None else None
+        if total is not None:
+            items["revenue"] = total
+
         sm_val = items.get("sales_and_marketing", FinancialCellDTO()).value
         ga_val = items.get("general_and_administrative", FinancialCellDTO()).value
         sga_val = items.get("selling_general_admin", FinancialCellDTO()).value
@@ -320,3 +394,35 @@ def resolve_sub_line_items(
                     input_items=["total_equity", "noncontrolling_interests"],
                     is_derived=True,
                 )
+
+        # 4. Total Liabilities: some companies, such as Walmart, list the parts without a total
+        found = _company_wide_values(df, target_col) if df is not None and target_col is not None else {}
+        redeemable = next((found[tag] for tag in REDEEMABLE_EQUITY_TAGS if tag in found), None)
+        if redeemable is not None:
+            items["redeemable_equity"] = FinancialCellDTO(
+                value=redeemable[0], source_type="reported", source_concept=redeemable[1], source_filing_url=filing_url,
+            )
+        assets = items.get("total_assets", FinancialCellDTO()).value
+        equity = items.get("total_equity", FinancialCellDTO()).value
+        reported = items.get("total_liabilities", FinancialCellDTO()).value
+        balance = None
+        if assets is not None and equity is not None:
+            balance = _dec_sum(assets, -equity, -(redeemable[0] if redeemable is not None else 0.0))
+        if reported is not None and balance is not None and reported != balance and df is not None and "label" in df.columns:
+            # Berkshire's older reports have a second "Total liabilities", under its own tag, that adds deferred taxes.
+            rows = df[~df["dimension"].fillna(False).astype(bool)] if "dimension" in df.columns else df
+            for concept, label, raw in zip(rows["concept"].astype(str), rows["label"].astype(str), rows[target_col]):
+                if label.strip().lower() == "total liabilities" and finite_or_none(raw) == balance:
+                    items["total_liabilities"] = FinancialCellDTO(
+                        value=balance, source_type="reported", source_concept=concept, source_filing_url=filing_url,
+                    )
+        elif reported is None and balance is not None:
+            items["total_liabilities"] = FinancialCellDTO(
+                value=balance,
+                source_type="derived",
+                source_filing_url=filing_url,
+                derivation="Total Assets - Total Equity" + (" - Redeemable Equity" if redeemable is not None else ""),
+                formula="total_assets - total_equity" + (" - redeemable_equity" if redeemable is not None else ""),
+                input_items=["total_assets", "total_equity"] + (["redeemable_equity"] if redeemable is not None else []),
+                is_derived=True,
+            )

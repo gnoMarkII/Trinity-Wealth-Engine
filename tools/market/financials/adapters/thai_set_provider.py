@@ -28,6 +28,7 @@ from tools.market.financials.domain.models import (
     FinancialStatementsDTO,
     LineItemMetaDTO,
 )
+from tools.market.financials.domain.reporting_currency import in_same_currency, resolve_reporting_currency
 from tools.market.financials.domain.validator import compute_coverage_metrics
 from tools.market.financials.ports.provider_port import FinancialStatementProviderPort
 
@@ -63,8 +64,14 @@ def extract_cell_from_yf_df(df: pd.DataFrame, canonical_key: str, col_name: Any)
 class ThaiSetFinancialProvider(FinancialStatementProviderPort):
     """Provider สำหรับดึงงบการเงินตลาดไทย (TH) หรือ Fallback ผ่าน yfinance"""
 
-    def __init__(self, market: Literal["US", "TH"] = "TH", ticker_factory: Optional[Callable[[str], Any]] = None):
+    def __init__(
+        self,
+        market: Literal["US", "TH"] = "TH",
+        ticker_factory: Optional[Callable[[str], Any]] = None,
+        currency_source: Optional[Callable[[str], Optional[dict[str, str]]]] = None,
+    ):
         self._market = market
+        self._currency_source = currency_source
         self._ticker_factory = ticker_factory or (lambda s: yf.Ticker(s))
 
     def fetch_statements(self, ticker: str, provider_symbol: str) -> Optional[FinancialStatementsDTO]:
@@ -88,7 +95,8 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                 end for col in (annual.columns if annual is not None else []) if (end := parse_period_date(col)) is not None
             ]
 
-            currency = "THB" if self._market == "TH" else "USD"
+            currencies = (self._currency_source(provider_symbol) if self._currency_source else None) or {}
+            currency, warnings = resolve_reporting_currency(currencies, "THB" if self._market == "TH" else "USD")
 
             def _extract_yf_category_periods(
                 inc_df: Optional[pd.DataFrame],
@@ -243,6 +251,8 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                 for i, curr_p in enumerate(p_list):
                     if i + yoy_offset < len(p_list):
                         base_p = p_list[i + yoy_offset]
+                        if not in_same_currency(currencies, curr_p.period_end_date, base_p.period_end_date):
+                            continue
                         for k, cell in curr_p.items.items():
                             cell.yoy_growth_pct = calc_yoy_growth(cell.value, base_p.items.get(k, FinancialCellDTO()).value)
 
@@ -291,7 +301,7 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                 validation_warnings=[],
                 expanded_validation_warnings=[],
                 expanded_error_count=0,
-                warnings=[],
+                warnings=warnings,
                 annual=a_categories,
                 quarterly=q_categories,
                 summary_chart_annual=chart_ann,

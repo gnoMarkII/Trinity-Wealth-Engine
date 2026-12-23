@@ -8509,7 +8509,7 @@ export interface components {
         FinancialStatementsDTO: {
             /**
              * Schema Version
-             * @default 8
+             * @default 11
              */
             schema_version: number;
             /** Ticker */
@@ -14429,6 +14429,12 @@ export interface components {
             entity_name: string;
             /** Facts */
             facts?: components["schemas"]["SecFactSchema"][];
+            /**
+             * Reporting Currency
+             * @description Currency of every money figure, also of those named _usd
+             * @default USD
+             */
+            reporting_currency: string;
             /** Revenue Usd */
             revenue_usd?: number | null;
             /** Operating Cash Flow Usd */

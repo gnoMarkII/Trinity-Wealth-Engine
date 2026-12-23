@@ -108,10 +108,12 @@ def fetch_peer_metrics(sector: Optional[str], exclude_ticker: str, market: str =
     for peer_symbol in peers:
         try:
             info = _get_peer_info_cached(peer_symbol)
+            # Yahoo divides a value in the trading currency by EBITDA in the reporting one.
+            mixed = (info.get("financialCurrency") or info.get("currency")) != info.get("currency")
             results.append({
                 "symbol": peer_symbol,
                 "pe": info.get("trailingPE"),
-                "ev_ebitda": info.get("enterpriseToEbitda"),
+                "ev_ebitda": None if mixed else info.get("enterpriseToEbitda"),
             })
         except Exception as e:
             log.warning("fetch_peer_metrics: failed to fetch peer %s: %s", peer_symbol, e)

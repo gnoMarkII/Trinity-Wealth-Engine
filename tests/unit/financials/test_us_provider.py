@@ -273,7 +273,7 @@ def test_every_line_between_operating_and_free_cash_flow_is_counted():
             ("GAAP net cash used for investing activities", "81")]
     reported, adjustments, explanation, _ = _fcf(rows, 813e6, -5_390e6)
     assert (reported, adjustments) == (-3_680e6, 1_710e6)
-    assert "Partner contributions, net ($+897.0M)" in explanation
+    assert "Partner contributions, net (+897.0M)" in explanation
 
 
 @pytest.mark.parametrize(("less", "free_cash_flow"), [("(85)", "1,136"), ("(85)", "966"), ("85", "966")])

@@ -101,6 +101,27 @@ EDGAR_CONCEPT_SYNONYMS: dict[str, list[str]] = {
     "net_change_in_cash": ["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect"],
 }
 
+# Total revenue of the whole company, preferred first. The library labels parts of it "Revenue" as well,
+# such as insurance premiums or trading income, so these tags are looked up by their own name.
+TOTAL_REVENUE_TAGS = ("Revenues", "RevenuesNetOfInterestExpense")
+# Banks that report no total: these two add up to it.
+BANK_REVENUE_TAGS = ("InterestIncomeExpenseNet", "NoninterestIncome")
+
+# The library also labels parts of these totals as the total, such as bonds held or unearned premiums,
+# so they are read by their own tag only.
+BALANCE_TOTAL_KEYS = ("total_assets", "total_liabilities")
+# Equity that holders can hand back, shown between liabilities and equity and part of neither total.
+REDEEMABLE_EQUITY_TAGS = (
+    "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests",
+    "RedeemableNoncontrollingInterestEquityCarryingAmount",
+    "TemporaryEquityCarryingAmountAttributableToParent",
+)
+# Lines the library puts under the wrong heading: staff pay of banks, and amounts customers owe an insurer.
+MISLABELLED_TAGS: dict[str, tuple[str, ...]] = {
+    "cost_of_revenue": ("LaborAndRelatedExpense",),
+    "long_term_investments": ("PremiumsAndOtherReceivablesNet",),
+}
+
 YFINANCE_CONCEPT_MAP: dict[str, list[str]] = {
     "revenue": ["Total Revenue", "Operating Revenue", "Revenue"],
     "cost_of_revenue": ["Cost Of Revenue", "Cost of Goods Sold"],

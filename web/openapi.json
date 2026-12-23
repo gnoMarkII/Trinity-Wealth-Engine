@@ -21644,7 +21644,7 @@
           "schema_version": {
             "type": "integer",
             "title": "Schema Version",
-            "default": 8
+            "default": 11
           },
           "ticker": {
             "type": "string",
@@ -35379,6 +35379,12 @@
             },
             "type": "array",
             "title": "Facts"
+          },
+          "reporting_currency": {
+            "type": "string",
+            "title": "Reporting Currency",
+            "description": "Currency of every money figure, also of those named _usd",
+            "default": "USD"
           },
           "revenue_usd": {
             "anyOf": [

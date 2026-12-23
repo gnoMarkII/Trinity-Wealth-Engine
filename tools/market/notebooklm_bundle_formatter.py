@@ -1719,6 +1719,8 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
 
     section_idx = 1
     if sec_fin:
+        sec_ccy = str(sec_fin.get("reporting_currency") or "USD")
+        sec_prefix = "$" if sec_ccy == "USD" else f"{sec_ccy} "
         lines.extend([
             f"## {section_idx}. SEC EDGAR 10-K / 10-Q Financial Statements",
             f"- **Source:** SEC EDGAR (CIK: `{sec_fin.get('cik', 'N/A')}`)",
@@ -1731,12 +1733,12 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
         # Summary Metrics if present
         if sec_fin.get("revenue_usd") is not None or sec_fin.get("operating_cash_flow_usd") is not None:
             lines.extend([
-                "### Key Reported Summary Metrics (USD)",
-                f"- **Revenue:** `{_fmt_num(sec_fin.get('revenue_usd'), prefix='$', default='N/A')}`",
-                f"- **Operating Cash Flow:** `{_fmt_num(sec_fin.get('operating_cash_flow_usd'), prefix='$', default='N/A')}`",
-                f"- **Capital Expenditures:** `{_fmt_num(sec_fin.get('capex_usd'), prefix='$', default='N/A')}`",
-                f"- **Free Cash Flow:** `{_fmt_num(sec_fin.get('free_cash_flow_usd'), prefix='$', default='N/A')}` (Margin: `{_fmt_pct_ratio(sec_fin.get('free_cash_flow_margin'), default='N/A')}`)",
-                f"- **Long-Term Debt:** `{_fmt_num(sec_fin.get('long_term_debt_usd'), prefix='$', default='N/A')}`",
+                f"### Key Reported Summary Metrics ({sec_ccy})",
+                f"- **Revenue:** `{_fmt_num(sec_fin.get('revenue_usd'), prefix=sec_prefix, default='N/A')}`",
+                f"- **Operating Cash Flow:** `{_fmt_num(sec_fin.get('operating_cash_flow_usd'), prefix=sec_prefix, default='N/A')}`",
+                f"- **Capital Expenditures:** `{_fmt_num(sec_fin.get('capex_usd'), prefix=sec_prefix, default='N/A')}`",
+                f"- **Free Cash Flow:** `{_fmt_num(sec_fin.get('free_cash_flow_usd'), prefix=sec_prefix, default='N/A')}` (Margin: `{_fmt_pct_ratio(sec_fin.get('free_cash_flow_margin'), default='N/A')}`)",
+                f"- **Long-Term Debt:** `{_fmt_num(sec_fin.get('long_term_debt_usd'), prefix=sec_prefix, default='N/A')}`",
                 f"- **Debt to OCF Ratio:** `{_fmt_num(sec_fin.get('debt_to_ocf_ratio'), suffix='x', default='N/A')}`",
                 f"- **Shares Outstanding:** `{_fmt_num(sec_fin.get('shares_outstanding'), fmt=',.0f', default='N/A')}`",
                 "",
@@ -1770,7 +1772,7 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
                     lines.append("| Metric | Value | Currency |")
                     lines.append("| :--- | :--- | :--- |")
                     for k, v in data.items():
-                        lines.append(f"| {k} | {v} | USD |")
+                        lines.append(f"| {k} | {v} | {sec_ccy} |")
                     lines.append("")
 
     if isinstance(fin, dict) and fin:

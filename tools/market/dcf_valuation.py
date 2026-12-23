@@ -1938,6 +1938,8 @@ def compute_institutional_reverse_dcf(
         "benchmark_cost_of_debt_pct": benchmark_kd,
         "terminal_growth_pct": round(g_terminal * 100.0, 2),
         "tax_rate_pct": round(tax_rate * 100.0, 2),
+        # Currency of the two `_usd` amounts here: a Thai share is valued in baht.
+        "amounts_currency": "THB" if market == "TH" else "USD",
         "base_revenue_usd": base_revenue,
         # Reported EBIT margin (the kill-switch falsifier reads this as the GAAP figure);
         # the projection runs on projection_margin_pct = EBIT + acquired-intangible amortisation.

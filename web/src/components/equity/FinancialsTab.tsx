@@ -5,6 +5,7 @@ import type {
   FinancialStatementCategoryDTO,
   FinancialRatioPointDTO,
 } from '../../api/types'
+import { statementCurrencyPrefix } from '../../lib/statementCurrency'
 import { FinancialSummaryChart } from './FinancialSummaryChart'
 import { ContextTooltip } from './explainer'
 
@@ -124,9 +125,7 @@ export function FinancialsTab({ ticker, market = 'US', currency }: FinancialsTab
   }, [fetchData])
 
   const currencySymbol = useMemo(() => {
-    if (currency) return currency === 'THB' ? '฿' : '$'
-    if (data?.currency) return data.currency === 'THB' ? '฿' : '$'
-    return market === 'TH' ? '฿' : '$'
+    return statementCurrencyPrefix(currency || data?.currency || (market === 'TH' ? 'THB' : 'USD'))
   }, [currency, data?.currency, market])
 
   const syncInfo = useMemo(() => {

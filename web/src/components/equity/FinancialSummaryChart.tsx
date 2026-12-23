@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
 import type { FinancialSummaryChartPointDTO } from '../../api/types'
+import { statementCurrencyPrefix } from '../../lib/statementCurrency'
 
 interface FinancialSummaryChartProps {
   data: FinancialSummaryChartPointDTO[]
@@ -8,11 +9,11 @@ interface FinancialSummaryChartProps {
 
 type ChartMetricFilter = 'all' | 'revenue_profit' | 'cash_flow' | 'margins'
 
-export function FinancialSummaryChart({ data, currency = '$' }: FinancialSummaryChartProps) {
+export function FinancialSummaryChart({ data, currency = 'USD' }: FinancialSummaryChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
   const [metricFilter, setMetricFilter] = useState<ChartMetricFilter>('all')
 
-  const currencySymbol = currency === 'THB' ? '฿' : '$'
+  const currencySymbol = statementCurrencyPrefix(currency)
 
   // Reverse data so chronological order is left (older) to right (latest)
   const chronological = useMemo(() => {
@@ -323,7 +324,8 @@ export function FinancialSummaryChart({ data, currency = '$' }: FinancialSummary
                   fontSize="10"
                   className="fill-muted font-mono"
                 >
-                  {currencySymbol}
+                  {/* A code is too wide for the axis; the legend above names it. */}
+                  {currencySymbol.length === 1 && currencySymbol}
                   {(yVal / scaleDivisor).toFixed(Math.abs(yVal / scaleDivisor) >= 10 ? 0 : 1)}
                   {scaleSuffix}
                 </text>

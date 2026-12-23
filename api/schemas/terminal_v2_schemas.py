@@ -1132,6 +1132,7 @@ class SecCompanyFactsSnapshotSchema(BaseModel):
     cik: str
     entity_name: str
     facts: List[SecFactSchema] = Field(default_factory=list)
+    reporting_currency: str = Field(default="USD", description="Currency of every money figure, also of those named _usd")
     revenue_usd: Optional[float] = None
     operating_cash_flow_usd: Optional[float] = None
     capex_usd: Optional[float] = None
@@ -1264,6 +1265,7 @@ def map_sec_financials_to_schema(snap: SecCompanyFactsSnapshot) -> SecCompanyFac
             )
             for f in snap.facts
         ],
+        reporting_currency=snap.reporting_currency,
         revenue_usd=snap.revenue_usd,
         operating_cash_flow_usd=snap.operating_cash_flow_usd,
         capex_usd=snap.capex_usd,

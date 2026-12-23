@@ -9,6 +9,7 @@ import time
 from typing import Literal, Optional
 
 from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
+from tools.market.financials.domain.reporting_currency import CURRENCY_UNCHECKED_WARNING
 from tools.market.financials.domain.stock_splits import SPLITS_UNCHECKED_WARNING
 from tools.market.financials.ports.cache_port import CacheEntry, FinancialCachePort
 from tools.market.financials.ports.provider_port import FinancialStatementProviderPort
@@ -17,7 +18,7 @@ log = logging.getLogger(__name__)
 
 # Cache TTLs & Constants
 EDGAR_CACHE_TTL_SECONDS = 86400.0            # 1 Day, then renewed while SEC lists nothing new
-US_FALLBACK_CACHE_TTL_SECONDS = 3600.0        # 1 Hour
+US_FALLBACK_CACHE_TTL_SECONDS = 3600.0        # 1 Hour, also while Yahoo's currency is unconfirmed
 TH_CACHE_TTL_SECONDS = 7 * 86400.0           # 7 Days
 MAX_STALE_AGE_SECONDS = 30 * 86400.0         # 30 Days
 
@@ -34,6 +35,14 @@ def get_symbol_lock(symbol: str) -> threading.Lock:
         if sym not in _SYMBOL_LOCKS:
             _SYMBOL_LOCKS[sym] = threading.Lock()
         return _SYMBOL_LOCKS[sym]
+
+
+def _ttl_of(entry: CacheEntry, market: str) -> float:
+    if entry.provider == "edgartools":
+        return EDGAR_CACHE_TTL_SECONDS
+    if market == "US" or CURRENCY_UNCHECKED_WARNING in entry.statements.warnings:
+        return US_FALLBACK_CACHE_TTL_SECONDS
+    return TH_CACHE_TTL_SECONDS
 
 
 def _format_synced_at(timestamp: float) -> str:
@@ -74,12 +83,7 @@ class FinancialsService:
             cached_entry = self._cache.get(mkt, sym)
             if cached_entry:
                 raw_synced = cached_entry.synced_at
-                provider = cached_entry.provider
-                ttl = (
-                    EDGAR_CACHE_TTL_SECONDS
-                    if provider == "edgartools"
-                    else (US_FALLBACK_CACHE_TTL_SECONDS if mkt == "US" else TH_CACHE_TTL_SECONDS)
-                )
+                ttl = _ttl_of(cached_entry, mkt)
                 age = now_ts - raw_synced
                 if age < ttl:
                     log.info("Returning fresh cached financial statements for %s:%s (age: %.1fh)", mkt, sym, age / 3600.0)
@@ -95,12 +99,7 @@ class FinancialsService:
                 cached_entry = self._cache.get(mkt, sym)
                 if cached_entry:
                     raw_synced = cached_entry.synced_at
-                    provider = cached_entry.provider
-                    ttl = (
-                        EDGAR_CACHE_TTL_SECONDS
-                        if provider == "edgartools"
-                        else (US_FALLBACK_CACHE_TTL_SECONDS if mkt == "US" else TH_CACHE_TTL_SECONDS)
-                    )
+                    ttl = _ttl_of(cached_entry, mkt)
                     age = now_ts - raw_synced
                     if age < ttl:
                         return cached_entry.statements

@@ -188,7 +188,7 @@ def _read_reconciliation(
     rest = reported - calculated - sum((value for _, value in named), Decimal(0))
     if abs(rest) > Decimal(5_000_000):
         named.append(("other differences, such as how the company counts capital expenditure", rest))
-    explanation = ", ".join(f"{name} (${value / 1_000_000:+.1f}M)" for name, value in named)
+    explanation = ", ".join(f"{name} ({value / 1_000_000:+.1f}M)" for name, value in named)
     return True, (reported, explanation or "no other items listed")
 
 

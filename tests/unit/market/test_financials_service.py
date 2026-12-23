@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 from tools.market.financials.ports.cache_port import FinancialCachePort, CacheEntry
 from tools.market.financials.ports.provider_port import FinancialStatementProviderPort
 from tools.market.financials.domain.models import FinancialStatementsDTO
+from tools.market.financials.domain.reporting_currency import CURRENCY_UNCHECKED_WARNING
 from tools.market.financials.service import FinancialsService
 
 
@@ -121,3 +122,18 @@ def test_statements_saved_without_a_split_check_are_not_renewed():
 
     FinancialsService(cache_port=cache, us_provider=provider).get_financial_statements("NOSPLIT", "US")
     provider.fetch_statements.assert_called_once()
+
+
+@pytest.mark.parametrize(("warnings", "fetches"), [([], 0), ([CURRENCY_UNCHECKED_WARNING], 1)])
+def test_thai_statements_with_an_unconfirmed_currency_are_fetched_again_sooner(warnings, fetches):
+    cache = MagicMock(spec=FinancialCachePort)
+    dto = FinancialStatementsDTO(
+        ticker="CCYTEST", provider_symbol="CCYTEST.BK", currency="THB", market="TH", data_status="ok", warnings=warnings,
+    )
+    cache.get.return_value = CacheEntry(statements=dto, provider="yfinance", synced_at=time.time() - 2 * 3600)
+    provider = MagicMock(spec=FinancialStatementProviderPort)
+    provider.fetch_statements.return_value = None
+    FinancialsService(cache_port=cache, th_provider=provider).get_financial_statements(
+        ticker="CCYTEST", market="TH", provider_symbol="CCYTEST.BK",
+    )
+    assert provider.fetch_statements.call_count == fetches

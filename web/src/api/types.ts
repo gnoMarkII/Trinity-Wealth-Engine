@@ -2633,6 +2633,8 @@ export interface SecCompanyFactsSnapshotDTO {
   cik: string
   entity_name: string
   facts: SecFactDTO[]
+  /** Currency of every money figure below, also of those named `_usd`. */
+  reporting_currency?: string
   revenue_usd?: number | null
   operating_cash_flow_usd?: number | null
   capex_usd?: number | null

@@ -75,11 +75,11 @@ def validate_periods(
         tot_debt_d, st_debt_d, lt_debt_d = _d(tot_debt), _d(st_debt), _d(lt_debt)
 
         if tot_a_d is not None and tot_l_d is not None and tot_eq_d is not None:
-            exp_a = tot_l_d + tot_eq_d
+            exp_a = tot_l_d + tot_eq_d + (_d(p.items.get("redeemable_equity", FinancialCellDTO()).value) or _ZERO)
             gap = abs(tot_a_d - exp_a)
             if gap > Decimal("100000") and (gap / max(abs(tot_a_d), _ONE)) > Decimal("0.001"):
                 valid = False
-                core_warn.append(f"Reconciliation gap in {p.period_key}: Assets (${tot_a_d:,.0f}) != Liab + Total Equity (${exp_a:,.0f})")
+                core_warn.append(f"Reconciliation gap in {p.period_key}: Assets ({tot_a_d:,.0f}) != Liab + Total Equity ({exp_a:,.0f})")
 
         # Total Equity ≈ Stockholders' Equity + NCI
         if tot_eq_d is not None and stk_eq_d is not None and nci_cell.source_type == "reported" and nci_d > _ZERO:
@@ -87,7 +87,7 @@ def validate_periods(
             gap_eq = abs(tot_eq_d - exp_tot_eq)
             if gap_eq > Decimal("100000") and (gap_eq / max(abs(tot_eq_d), _ONE)) > Decimal("0.001"):
                 valid = False
-                core_warn.append(f"Equity reconciliation gap in {p.period_key}: Total Equity (${tot_eq_d:,.0f}) != Stockholders' Equity + NCI (${exp_tot_eq:,.0f})")
+                core_warn.append(f"Equity reconciliation gap in {p.period_key}: Total Equity ({tot_eq_d:,.0f}) != Stockholders' Equity + NCI ({exp_tot_eq:,.0f})")
 
         # Total Debt >= sub debts
         if tot_debt_d is not None and (st_debt_d is not None or lt_debt_d is not None):
@@ -115,7 +115,7 @@ def validate_periods(
             gap = abs(gp_d - exp_gp)
             if gap > Decimal("100000") and (gap / max(abs(gp_d), _ONE)) > Decimal("0.01"):
                 valid = False
-                core_warn.append(f"Income validation gap in {p.period_key}: Gross Profit (${gp_d:,.0f}) != Rev - COGS (${exp_gp:,.0f})")
+                core_warn.append(f"Income validation gap in {p.period_key}: Gross Profit ({gp_d:,.0f}) != Rev - COGS ({exp_gp:,.0f})")
 
         # Operating Income ≈ Gross Profit - Operating Expenses
         if gp_d is not None and opex_d is not None and op_inc_d is not None:
@@ -123,7 +123,7 @@ def validate_periods(
             gap = abs(op_inc_d - exp_op)
             if gap > Decimal("100000") and (gap / max(abs(op_inc_d), _ONE)) > Decimal("0.01"):
                 valid = False
-                core_warn.append(f"Income validation gap in {p.period_key}: Operating Income (${op_inc_d:,.0f}) != GP - Opex (${exp_op:,.0f})")
+                core_warn.append(f"Income validation gap in {p.period_key}: Operating Income ({op_inc_d:,.0f}) != GP - Opex ({exp_op:,.0f})")
 
     # 3. Cash Flow Validations
     for p in cf_periods:
@@ -142,7 +142,7 @@ def validate_periods(
             gap = abs(calc_fcf_d - exp_fcf)
             if gap > Decimal("100000"):
                 valid = False
-                core_warn.append(f"Cash flow validation gap in {p.period_key}: Calculated FCF (${calc_fcf_d:,.0f}) != OCF - CapEx (${exp_fcf:,.0f})")
+                core_warn.append(f"Cash flow validation gap in {p.period_key}: Calculated FCF ({calc_fcf_d:,.0f}) != OCF - CapEx ({exp_fcf:,.0f})")
 
         # Non-GAAP FCF Fail-Closed Validation
         if rep_fcf_d is not None and calc_fcf_d is None:
@@ -165,7 +165,7 @@ def validate_periods(
                     source_filing_url=rep_fcf_cell.source_filing_url,
                     is_derived=False,
                 )
-                exp_warn.append(f"FCF margin percentage rejected in {p.period_key}: Extracted value (${rep_fcf_d:,.2f}) appears to be margin %")
+                exp_warn.append(f"FCF margin percentage rejected in {p.period_key}: Extracted value ({rep_fcf_d:,.2f}) appears to be margin %")
             else:
                 # Check 2: Mathematical reconciliation check
                 exp_rep_fcf = calc_fcf_d + (adj_fcf_d or _ZERO)
@@ -178,7 +178,7 @@ def validate_periods(
                         source_filing_url=rep_fcf_cell.source_filing_url,
                         is_derived=False,
                     )
-                    exp_warn.append(f"FCF reconciliation failed in {p.period_key}: Reported FCF (${rep_fcf_d:,.0f}) != Calc FCF + Disclosed Adj (${exp_rep_fcf:,.0f})")
+                    exp_warn.append(f"FCF reconciliation failed in {p.period_key}: Reported FCF ({rep_fcf_d:,.0f}) != Calc FCF + Disclosed Adj ({exp_rep_fcf:,.0f})")
 
     return valid, core_warn, exp_warn
 

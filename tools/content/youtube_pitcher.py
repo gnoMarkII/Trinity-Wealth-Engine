@@ -854,7 +854,7 @@ def _financial_snapshot_reference(result: Any) -> Any:
         symbol=result.ticker,
         provider_symbol=result.provider_symbol,
         status="success",
-        currency=result.currency,
+        currency=result.statement_currency,  # it labels the period figures; market_cap carries its own
         source=result.source,
         periods=period_records,
         market_cap=result.market_cap_formatted,

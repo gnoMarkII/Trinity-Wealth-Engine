@@ -863,12 +863,13 @@ def fetch_sec_financial_facts(symbol: str) -> str:
             return f"⚠️ ไม่สามารถดึงข้อมูลงบ SEC EDGAR สำหรับ {clean_sym} ได้: {exc}"
 
         stale_warn = " *(Stale Snapshot)*" if snap.is_stale else ""
-        rev_str = f"${snap.revenue_usd:,.0f}" if snap.revenue_usd is not None else "N/A"
-        ocf_str = f"${snap.operating_cash_flow_usd:,.0f}" if snap.operating_cash_flow_usd is not None else "N/A"
-        capex_str = f"${snap.capex_usd:,.0f}" if snap.capex_usd is not None else "N/A"
-        fcf_str = f"${snap.free_cash_flow_usd:,.0f}" if snap.free_cash_flow_usd is not None else "N/A"
+        prefix = "$" if snap.reporting_currency == "USD" else f"{snap.reporting_currency} "
+        rev_str = f"{prefix}{snap.revenue_usd:,.0f}" if snap.revenue_usd is not None else "N/A"
+        ocf_str = f"{prefix}{snap.operating_cash_flow_usd:,.0f}" if snap.operating_cash_flow_usd is not None else "N/A"
+        capex_str = f"{prefix}{snap.capex_usd:,.0f}" if snap.capex_usd is not None else "N/A"
+        fcf_str = f"{prefix}{snap.free_cash_flow_usd:,.0f}" if snap.free_cash_flow_usd is not None else "N/A"
         fcf_margin_str = f"{snap.free_cash_flow_margin * 100:.1f}%" if snap.free_cash_flow_margin is not None else "N/A"
-        debt_str = f"${snap.long_term_debt_usd:,.0f}" if snap.long_term_debt_usd is not None else "N/A"
+        debt_str = f"{prefix}{snap.long_term_debt_usd:,.0f}" if snap.long_term_debt_usd is not None else "N/A"
         debt_ocf_str = f"{snap.debt_to_ocf_ratio:.2f}x" if snap.debt_to_ocf_ratio is not None else "N/A"
 
         lines = [
