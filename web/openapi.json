@@ -11953,6 +11953,116 @@
         }
       }
     },
+    "/api/screener/us": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Us Ranking",
+        "description": "\u0e08\u0e31\u0e14\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a\u0e2b\u0e38\u0e49\u0e19\u0e2a\u0e2b\u0e23\u0e31\u0e10\u0e15\u0e32\u0e21\u0e2a\u0e39\u0e15\u0e23\u0e17\u0e35\u0e48\u0e40\u0e25\u0e37\u0e2d\u0e01 \u0e40\u0e17\u0e35\u0e22\u0e1a\u0e20\u0e32\u0e22\u0e43\u0e19 sector \u0e40\u0e14\u0e35\u0e22\u0e27\u0e01\u0e31\u0e19",
+        "operationId": "get_us_ranking_api_screener_us_get",
+        "parameters": [
+          {
+            "name": "recipe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "quality",
+                "value",
+                "growth",
+                "dividend"
+              ],
+              "type": "string",
+              "default": "quality",
+              "title": "Recipe"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sector"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenerRankingDTO"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The first ranking is still being built",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenerRankingDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screener/us/refresh": {
+      "post": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Refresh Us Ranking",
+        "description": "\u0e2a\u0e23\u0e49\u0e32\u0e07\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a\u0e43\u0e2b\u0e21\u0e48\u0e40\u0e1a\u0e37\u0e49\u0e2d\u0e07\u0e2b\u0e25\u0e31\u0e07",
+        "operationId": "refresh_us_ranking_api_screener_us_refresh_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenerRefreshDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -34448,6 +34558,374 @@
           "message"
         ],
         "title": "SaveToVaultResponseDTO"
+      },
+      "ScreenerFactorDTO": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "weight": {
+            "type": "integer",
+            "title": "Weight",
+            "description": "Share of the recipe in percent"
+          },
+          "percentile": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile",
+            "description": "0-100 within the sector, 100 is best; null when unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "weight"
+        ],
+        "title": "ScreenerFactorDTO"
+      },
+      "ScreenerRankingDTO": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "building"
+            ],
+            "title": "Status"
+          },
+          "recipe": {
+            "type": "string",
+            "enum": [
+              "quality",
+              "value",
+              "growth",
+              "dividend"
+            ],
+            "title": "Recipe"
+          },
+          "recipe_version": {
+            "type": "string",
+            "title": "Recipe Version"
+          },
+          "returns_proven": {
+            "type": "boolean",
+            "title": "Returns Proven",
+            "description": "False until the recipe passes the survivorship-free backtest",
+            "default": false
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "built_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built At"
+          },
+          "refreshing": {
+            "type": "boolean",
+            "title": "Refreshing",
+            "default": false
+          },
+          "refresh_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Error"
+          },
+          "sectors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sectors"
+          },
+          "universe_size": {
+            "type": "integer",
+            "title": "Universe Size",
+            "default": 0
+          },
+          "ranked_count": {
+            "type": "integer",
+            "title": "Ranked Count",
+            "default": 0
+          },
+          "excluded": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Excluded"
+          },
+          "not_ranked": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Not Ranked"
+          },
+          "dropped": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Dropped",
+            "description": "Symbols that left the list in the last 30 days, with the date"
+          },
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenerStockDTO"
+            },
+            "type": "array",
+            "title": "Stocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "recipe",
+          "recipe_version"
+        ],
+        "title": "ScreenerRankingDTO"
+      },
+      "ScreenerRefreshDTO": {
+        "properties": {
+          "started": {
+            "type": "boolean",
+            "title": "Started",
+            "description": "False when a refresh was already running"
+          }
+        },
+        "type": "object",
+        "required": [
+          "started"
+        ],
+        "title": "ScreenerRefreshDTO"
+      },
+      "ScreenerStockDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "sector": {
+            "type": "string",
+            "title": "Sector"
+          },
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "sector_percentile": {
+            "type": "number",
+            "title": "Sector Percentile"
+          },
+          "is_member": {
+            "type": "boolean",
+            "title": "Is Member",
+            "description": "On the recipe's list: enters in the top 20% of its sector, leaves below the top 35%"
+          },
+          "member_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Since"
+          },
+          "factors_used_pct": {
+            "type": "number",
+            "title": "Factors Used Pct",
+            "description": "Share of the recipe weight that had data"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenerFactorDTO"
+            },
+            "type": "array",
+            "title": "Factors"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Metrics"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cap"
+          },
+          "trailing_pe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trailing Pe"
+          },
+          "price_to_book": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price To Book"
+          },
+          "dividend_yield_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Yield Pct"
+          },
+          "reporting_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporting Currency"
+          },
+          "next_earnings": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Earnings"
+          },
+          "fundamentals_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sec",
+                  "yahoo"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fundamentals Source"
+          },
+          "fiscal_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal End"
+          },
+          "years_used": {
+            "type": "integer",
+            "title": "Years Used",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "sector",
+          "rank",
+          "score",
+          "sector_percentile",
+          "is_member",
+          "factors_used_pct",
+          "factors",
+          "metrics",
+          "flags"
+        ],
+        "title": "ScreenerStockDTO"
       },
       "SecCompanyFactsSnapshotSchema": {
         "properties": {

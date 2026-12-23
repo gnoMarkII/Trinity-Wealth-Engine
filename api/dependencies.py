@@ -64,6 +64,7 @@ from application.equity.service import (
     EquityValuationApplicationService,
 )
 from application.equity.query_service import EquityResearchQueryService
+from application.equity.screener_service import EquityScreenerService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
 from application.macro.sector_rotation_service import SectorRotationApplicationService
 from application.macro.card_service import NewsFunnelCardApplicationService
@@ -2225,6 +2226,28 @@ def get_equity_financials_service() -> EquityFinancialsApplicationService:
     return EquityFinancialsApplicationService(
         resolver=MarketAssetResolverAdapter(),
         financials=build_default_financials_service(),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_equity_screener_service() -> EquityScreenerService:
+    """One screener per process, so page views share its result and its background refresh."""
+    from tools.market.adapters.screener_snapshot_store import FileScreenerSnapshotStore
+    from tools.market.adapters.sec_frames_adapter import SecFramesAdapter
+    from tools.market.adapters.yahoo_screener_adapter import (
+        YahooAnnualAccountsAdapter,
+        YahooExchangeRateAdapter,
+        YahooScreenerAdapter,
+    )
+
+    data = Path(__file__).resolve().parents[1] / "data"
+    cache = data / "cache" / "screener"  # can be fetched again, so backups skip it
+    return EquityScreenerService(
+        market=YahooScreenerAdapter(),
+        sec_accounts=SecFramesAdapter(cache / "sec_frames"),
+        other_accounts=YahooAnnualAccountsAdapter(cache / "yahoo_accounts.json"),
+        exchange_rates=YahooExchangeRateAdapter(),
+        store=FileScreenerSnapshotStore(data / "screener"),
     )
 
 

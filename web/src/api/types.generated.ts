@@ -4581,6 +4581,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screener/us": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Us Ranking
+         * @description จัดอันดับหุ้นสหรัฐตามสูตรที่เลือก เทียบภายใน sector เดียวกัน
+         */
+        get: operations["get_us_ranking_api_screener_us_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screener/us/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Us Ranking
+         * @description สร้างอันดับใหม่เบื้องหลัง
+         */
+        post: operations["refresh_us_ranking_api_screener_us_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -14067,6 +14107,148 @@ export interface components {
             thesis_claim_id?: string | null;
             /** Message */
             message: string;
+        };
+        /** ScreenerFactorDTO */
+        ScreenerFactorDTO: {
+            /** Name */
+            name: string;
+            /**
+             * Weight
+             * @description Share of the recipe in percent
+             */
+            weight: number;
+            /**
+             * Percentile
+             * @description 0-100 within the sector, 100 is best; null when unknown
+             */
+            percentile?: number | null;
+        };
+        /** ScreenerRankingDTO */
+        ScreenerRankingDTO: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "building";
+            /**
+             * Recipe
+             * @enum {string}
+             */
+            recipe: "quality" | "value" | "growth" | "dividend";
+            /** Recipe Version */
+            recipe_version: string;
+            /**
+             * Returns Proven
+             * @description False until the recipe passes the survivorship-free backtest
+             * @default false
+             */
+            returns_proven: boolean;
+            /** As Of */
+            as_of?: string | null;
+            /** Built At */
+            built_at?: string | null;
+            /**
+             * Refreshing
+             * @default false
+             */
+            refreshing: boolean;
+            /** Refresh Error */
+            refresh_error?: string | null;
+            /** Sectors */
+            sectors?: string[];
+            /**
+             * Universe Size
+             * @default 0
+             */
+            universe_size: number;
+            /**
+             * Ranked Count
+             * @default 0
+             */
+            ranked_count: number;
+            /** Excluded */
+            excluded?: {
+                [key: string]: number;
+            };
+            /** Not Ranked */
+            not_ranked?: {
+                [key: string]: number;
+            };
+            /**
+             * Dropped
+             * @description Symbols that left the list in the last 30 days, with the date
+             */
+            dropped?: {
+                [key: string]: string;
+            };
+            /** Stocks */
+            stocks?: components["schemas"]["ScreenerStockDTO"][];
+        };
+        /** ScreenerRefreshDTO */
+        ScreenerRefreshDTO: {
+            /**
+             * Started
+             * @description False when a refresh was already running
+             */
+            started: boolean;
+        };
+        /** ScreenerStockDTO */
+        ScreenerStockDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector: string;
+            /** Rank */
+            rank: number;
+            /** Score */
+            score: number;
+            /** Sector Percentile */
+            sector_percentile: number;
+            /**
+             * Is Member
+             * @description On the recipe's list: enters in the top 20% of its sector, leaves below the top 35%
+             */
+            is_member: boolean;
+            /** Member Since */
+            member_since?: string | null;
+            /**
+             * Factors Used Pct
+             * @description Share of the recipe weight that had data
+             */
+            factors_used_pct: number;
+            /** Factors */
+            factors: components["schemas"]["ScreenerFactorDTO"][];
+            /** Metrics */
+            metrics: {
+                [key: string]: number | null;
+            };
+            /** Flags */
+            flags: string[];
+            /** Price */
+            price?: number | null;
+            /** Market Cap */
+            market_cap?: number | null;
+            /** Trailing Pe */
+            trailing_pe?: number | null;
+            /** Price To Book */
+            price_to_book?: number | null;
+            /** Dividend Yield Pct */
+            dividend_yield_pct?: number | null;
+            /** Reporting Currency */
+            reporting_currency?: string | null;
+            /** Next Earnings */
+            next_earnings?: string | null;
+            /** Fundamentals Source */
+            fundamentals_source?: ("sec" | "yahoo") | null;
+            /** Fiscal End */
+            fiscal_end?: string | null;
+            /**
+             * Years Used
+             * @default 0
+             */
+            years_used: number;
         };
         /** SecCompanyFactsSnapshotSchema */
         SecCompanyFactsSnapshotSchema: {
@@ -24579,6 +24761,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_us_ranking_api_screener_us_get: {
+        parameters: {
+            query?: {
+                recipe?: "quality" | "value" | "growth" | "dividend";
+                sector?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenerRankingDTO"];
+                };
+            };
+            /** @description The first ranking is still being built */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenerRankingDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_us_ranking_api_screener_us_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenerRefreshDTO"];
                 };
             };
         };

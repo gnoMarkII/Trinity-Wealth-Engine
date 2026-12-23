@@ -5551,6 +5551,81 @@
         ]
       }
     },
+    "/api/screener/us": {
+      "get": {
+        "operationId": "get_us_ranking_api_screener_us_get",
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Us Ranking",
+        "parameters": [
+          {
+            "name": "recipe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "quality",
+                "value",
+                "growth",
+                "dividend"
+              ],
+              "type": "string",
+              "default": "quality",
+              "title": "Recipe"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sector"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "202",
+          "422"
+        ]
+      }
+    },
+    "/api/screener/us/refresh": {
+      "post": {
+        "operationId": "refresh_us_ranking_api_screener_us_refresh_post",
+        "tags": [
+          "screener"
+        ],
+        "summary": "Refresh Us Ranking",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "202"
+        ]
+      }
+    },
     "/api/thesis/batch-synthesize": {
       "post": {
         "operationId": "batch_synthesize_portfolio_theses_api_thesis_batch_synthesize_post",

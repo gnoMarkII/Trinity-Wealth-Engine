@@ -134,6 +134,7 @@ def test_domain_layer_isolation():
         PROJECT_ROOT / "core" / "opportunity_finder",
         PROJECT_ROOT / "core" / "promise_check",
         PROJECT_ROOT / "core" / "equity_analytics",
+        PROJECT_ROOT / "core" / "equity_screener",
         PROJECT_ROOT / "core" / "event_study",
         PROJECT_ROOT / "core" / "sandbox",
         PROJECT_ROOT / "core" / "news_digest",

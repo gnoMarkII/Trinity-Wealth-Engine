@@ -1,0 +1,36 @@
+"""Ports used by the stock screener."""
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Any, Dict, Iterable, Optional, Protocol
+
+from core.equity_screener.models import AnnualHistory, MarketData
+
+
+class ScreenerDataError(RuntimeError):
+    """A provider failed or returned data too incomplete to rank with."""
+
+
+class ScreenerMarketPort(Protocol):
+    def fetch_market_data(self) -> MarketData:
+        """Today's listings and provider rankings. Raises ScreenerDataError when incomplete."""
+        ...
+
+
+class AnnualHistoryPort(Protocol):
+    def fetch_histories(self, symbols: Iterable[str], as_of: date) -> Dict[str, AnnualHistory]:
+        """Yearly accounts for the symbols the source knows. Raises ScreenerDataError when it cannot answer."""
+        ...
+
+
+class ExchangeRatePort(Protocol):
+    def fetch_usd_rates(self, currencies: Iterable[str]) -> Dict[str, Decimal]:
+        """Dollar value of one unit of each currency; a currency without a current rate is left out."""
+        ...
+
+
+class ScreenerSnapshotPort(Protocol):
+    def load_latest(self) -> Optional[Dict[str, Any]]: ...
+
+    def save(self, snapshot: Dict[str, Any]) -> None: ...

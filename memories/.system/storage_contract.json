@@ -667,6 +667,33 @@
       "expires_on": "2027-09-30"
     },
     {
+      "source": "tools/market/adapters/screener_snapshot_store.py",
+      "profile": "derived_artifact",
+      "owner": "market-adapter",
+      "reason": "stock screener results JSON, outside the vault",
+      "target_pattern": "data/screener/**",
+      "test_id": "test_store_keeps_the_first_result_of_a_month",
+      "expires_on": "2027-09-30"
+    },
+    {
+      "source": "tools/market/adapters/sec_frames_adapter.py",
+      "profile": "derived_artifact",
+      "owner": "market-adapter",
+      "reason": "re-downloadable SEC yearly accounts cache, outside the vault",
+      "target_pattern": "data/cache/screener/**",
+      "test_id": "test_sec_fetches_finished_years_once",
+      "expires_on": "2027-09-30"
+    },
+    {
+      "source": "tools/market/adapters/yahoo_screener_adapter.py",
+      "profile": "derived_artifact",
+      "owner": "market-adapter",
+      "reason": "re-downloadable Yahoo yearly accounts cache, outside the vault",
+      "target_pattern": "data/cache/screener/**",
+      "test_id": "test_yahoo_accounts_are_read_once_a_month",
+      "expires_on": "2027-09-30"
+    },
+    {
       "source": "tools/hermes_bridge/sandbox_adapter.py",
       "profile": "external_runtime",
       "owner": "hermes-sandbox",
