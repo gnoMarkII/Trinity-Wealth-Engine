@@ -102,7 +102,7 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
                       : 'N/A'}
                   </td>
                   <td className="px-6 py-4 text-xs font-mono tabular-nums text-slate-500">{item.added_date}</td>
-                  <td className="px-6 py-4 text-xs text-slate-600 max-w-xs truncate">{item.notes || '-'}</td>
+                  <td className="px-6 py-4 text-xs text-slate-600 max-w-xs truncate" title={item.notes || undefined}>{item.notes || '-'}</td>
                   <td className="px-6 py-4 text-right space-x-2">
                     {onSuccess && (
                       <>

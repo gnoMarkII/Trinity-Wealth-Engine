@@ -15,6 +15,8 @@ export interface WatchlistDraft {
   evaluation_ref?: string | null
   source_refs?: string[] | null
   target_price_basis?: string | null
+  /** Ask why the stock is interesting and what would end the interest; both are saved at the top of the notes. */
+  ask_reason?: boolean
 }
 
 interface Props {
@@ -37,6 +39,9 @@ export default function WatchlistModal({ portfolioId, initialItem, initialDraft,
       : ''
   )
   const [notes, setNotes] = useState(initialItem?.notes || initialDraft?.notes || '')
+  const askReason = !isEdit && !!initialDraft?.ask_reason
+  const [reason, setReason] = useState('')
+  const [exitCondition, setExitCondition] = useState('')
   const [suggestedBucketId, setSuggestedBucketId] = useState<string>(
     initialItem?.suggested_bucket_id || initialDraft?.suggested_bucket_id || ''
   )
@@ -56,7 +61,13 @@ export default function WatchlistModal({ portfolioId, initialItem, initialDraft,
       const state = await api.upsertWatchlistItem(symbol.trim().toUpperCase(), {
         asset_type: assetType,
         target_price: targetPrice !== '' ? parseFloat(targetPrice) : null,
-        notes: notes.trim(),
+        notes: [
+          reason.trim() && `เหตุผลที่สนใจ: ${reason.trim()}`,
+          exitCondition.trim() && `จะเลิกสนใจเมื่อ: ${exitCondition.trim()}`,
+          notes.trim(),
+        ]
+          .filter(Boolean)
+          .join('\n'),
         suggested_bucket_id: suggestedBucketId.trim() || null,
         applied_bucket_name: initialDraft?.applied_bucket_name || initialItem?.applied_bucket_name || undefined,
         target_currency: initialDraft?.target_currency || initialItem?.target_currency || undefined,
@@ -137,7 +148,30 @@ export default function WatchlistModal({ portfolioId, initialItem, initialDraft,
         </FormField>
       </div>
 
-      <FormField label="หมายเหตุ / เหตุผลที่เฝ้ามอง (Notes)">
+      {askReason && (
+        <>
+          <FormField label="เหตุผลที่สนใจ">
+            <FormTextarea
+              rows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              aria-label="เหตุผลที่สนใจ"
+              placeholder="เช่น กำไรสม่ำเสมอ และราคายังไม่แพงเทียบกลุ่ม"
+            />
+          </FormField>
+          <FormField label="จะเลิกสนใจเมื่อ">
+            <FormTextarea
+              rows={2}
+              value={exitCondition}
+              onChange={(e) => setExitCondition(e.target.value)}
+              aria-label="จะเลิกสนใจเมื่อ"
+              placeholder="เช่น รายได้หดตัว 2 ไตรมาสติดกัน"
+            />
+          </FormField>
+        </>
+      )}
+
+      <FormField label={askReason ? 'ที่มา / หมายเหตุ' : 'หมายเหตุ / เหตุผลที่เฝ้ามอง (Notes)'}>
         <FormTextarea
           rows={2}
           value={notes}

@@ -11,6 +11,7 @@ import {
   LogoutIcon,
   MicStageIcon,
   NewspaperIcon,
+  SearchIcon,
   SidebarCollapseIcon,
   SidebarExpandIcon,
   SparklesIcon,
@@ -84,6 +85,11 @@ const navSections: NavSection[] = [
         to: '/macro',
         label: 'Macroeconomic',
         Icon: GlobeMacroIcon,
+      },
+      {
+        to: '/screener',
+        label: 'Stock Screener',
+        Icon: SearchIcon,
       },
       {
         to: '/equity',

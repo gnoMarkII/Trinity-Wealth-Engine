@@ -567,6 +567,14 @@ export const api = {
   getActualBucketAllocations: (portfolioId: string = 'default') =>
     cachedGet<BucketAllocationResponseDTO>(`/api/portfolio/actual/allocations?portfolio_id=${encodeURIComponent(portfolioId)}`, 45_000),
 
+  getScreenerRanking: (recipe: import('./types').ScreenerRecipe, sector?: string) => {
+    const params = new URLSearchParams({ recipe })
+    if (sector) params.set('sector', sector)
+    return request<import('./types').ScreenerRankingDTO>(`/api/screener/us?${params.toString()}`)
+  },
+
+  refreshScreener: () => request<{ started: boolean }>('/api/screener/us/refresh', { method: 'POST' }),
+
   getActualWatchlist: (portfolioId: string = 'default') =>
     cachedGet<ActualWatchlistStateDTO>(`/api/portfolio/actual/watchlist?portfolio_id=${encodeURIComponent(portfolioId)}`, 45_000),
 

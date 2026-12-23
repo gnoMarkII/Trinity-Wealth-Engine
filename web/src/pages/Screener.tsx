@@ -1,0 +1,273 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { api } from '../api/client'
+import type { PortfolioMetaDTO, ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
+import { Toast } from '../components/common/Toast'
+import RunEquityAnalysisModal from '../components/equity/RunEquityAnalysisModal'
+import WatchlistModal, { type WatchlistDraft } from '../components/portfolio/Modals/WatchlistModal'
+import ScreenerTable from '../components/screener/ScreenerTable'
+import { RECIPES, SECTORS, isRecipe, reasonLabel, symbolKey } from '../components/screener/screenerLabels'
+import Button from '../components/ui/Button'
+import { AlertTriangleIcon, RefreshIcon } from '../components/ui/AppIcons'
+import { TopLoadingRibbon } from '../components/ui/FlowSkeleton'
+import SegmentedControl from '../components/ui/SegmentedControl'
+import { usePageVisibility } from '../hooks/usePageVisibility'
+import { formatThaiShortDate } from '../lib/dateFormat'
+
+const POLL_MS = 5_000
+const RECIPE_OPTIONS = Object.entries(RECIPES).map(([key, { label }]) => ({ key, label }))
+const SELECT_CLASS =
+  'rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45'
+
+type ToastState = { message: string; type?: 'success' | 'error'; actionLabel?: string; onAction?: () => void }
+
+function watchlistDraft(stock: ScreenerStockDTO, ranking: ScreenerRankingDTO): WatchlistDraft {
+  return {
+    symbol: stock.symbol,
+    asset_type: 'Stock',
+    target_currency: 'USD',
+    notes: `คัดจากสูตร${RECIPES[ranking.recipe].label} ${ranking.recipe_version} อันดับ ${stock.rank} วันที่ ${formatThaiShortDate(ranking.as_of)}`,
+    source_refs: [`screener:us:${ranking.recipe}:${ranking.recipe_version}:${ranking.as_of}:rank-${stock.rank}`],
+    ask_reason: true,
+  }
+}
+
+function Counts({ title, counts }: { title: string; counts?: Record<string, number> }) {
+  const rows = Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1])
+  if (rows.length === 0) return null
+  return (
+    <div>
+      <h3 className="font-bold text-slate-800">{title}</h3>
+      <ul className="mt-1.5 space-y-1">
+        {rows.map(([name, count]) => (
+          <li key={name} className="flex justify-between gap-4">
+            <span>{reasonLabel(name)}</span>
+            <span className="font-mono tabular-nums">{count.toLocaleString()}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export default function Screener() {
+  const navigate = useNavigate()
+  const isVisible = usePageVisibility()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const recipeParam = searchParams.get('recipe')
+  const recipe = isRecipe(recipeParam) ? recipeParam : 'quality'
+  const sector = searchParams.get('sector') ?? ''
+  const portfolioId = searchParams.get('portfolio') || 'default'
+
+  const [ranking, setRanking] = useState<ScreenerRankingDTO | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const [portfolios, setPortfolios] = useState<PortfolioMetaDTO[]>([])
+  const [watchlisted, setWatchlisted] = useState<ReadonlySet<string>>(new Set())
+  const [draft, setDraft] = useState<WatchlistDraft | null>(null)
+  const [analyzing, setAnalyzing] = useState<string | null>(null)
+  const [toast, setToast] = useState<ToastState | null>(null)
+  const requestRef = useRef(0)
+
+  const setParam = (name: string, value: string) =>
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        if (value) next.set(name, value)
+        else next.delete(name)
+        return next
+      },
+      { replace: true },
+    )
+
+  const load = useCallback(async () => {
+    const id = ++requestRef.current
+    try {
+      const result = await api.getScreenerRanking(recipe, sector || undefined)
+      if (requestRef.current !== id) return
+      setRanking(result)
+      setFailed(false)
+    } catch {
+      if (requestRef.current === id) setFailed(true)
+    } finally {
+      if (requestRef.current === id) setLoading(false)
+    }
+  }, [recipe, sector])
+
+  useEffect(() => {
+    setLoading(true)
+    void load()
+  }, [load])
+
+  const working = ranking?.status === 'building' || !!ranking?.refreshing
+  useEffect(() => {
+    if (!working || !isVisible) return
+    const timer = window.setInterval(() => void load(), POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [working, isVisible, load])
+
+  useEffect(() => {
+    api.listPortfolios().then(setPortfolios).catch(() => setPortfolios([]))
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    setWatchlisted(new Set())
+    api
+      .getActualWatchlist(portfolioId)
+      .then((state) => {
+        if (!cancelled) setWatchlisted(new Set(state.items.map((i) => symbolKey(i.symbol))))
+      })
+      .catch(() => {
+        if (!cancelled) setToast({ message: 'โหลด Watchlist ไม่สำเร็จ หุ้นที่มีอยู่แล้วอาจไม่ขึ้นเครื่องหมาย', type: 'error' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [portfolioId])
+
+  const refresh = async () => {
+    setStarting(true)
+    try {
+      await api.refreshScreener()
+      await load()
+    } catch {
+      setToast({ message: 'เริ่มอัปเดตไม่สำเร็จ', type: 'error' })
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  // Results of the previous choice stay out of sight, so a rank is never read under the wrong recipe.
+  const ready = !loading && !failed && ranking?.status === 'ready' ? ranking : null
+  const stocks = ready?.stocks ?? []
+  const dropped = useMemo(() => Object.entries(ready?.dropped ?? {}), [ready])
+
+  return (
+    <div className="space-y-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-extrabold tracking-tight text-slate-900">ค้นหาหุ้นสหรัฐ</h1>
+          <p className="mt-0.5 text-xs text-slate-600">
+            จัดอันดับโดยเทียบกับหุ้นใน sector เดียวกัน เพื่อหารายชื่อที่ควรศึกษาต่อ ไม่ใช่คำแนะนำซื้อ
+          </p>
+        </div>
+        <div className="flex items-center gap-3 text-xs text-slate-600">
+          {ready?.as_of && <span>ข้อมูลวันที่ {formatThaiShortDate(ready.as_of)} · สูตร {ready.recipe_version}</span>}
+          <Button variant="secondary" size="sm" onClick={refresh} disabled={starting || working}>
+            <span className="flex items-center gap-1.5">
+              <RefreshIcon className={`h-3.5 w-3.5 ${working ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {working ? 'กำลังอัปเดต' : 'อัปเดตข้อมูล'}
+            </span>
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span id="screener-recipe" className="sr-only">สูตรคัดหุ้น</span>
+        <SegmentedControl options={RECIPE_OPTIONS} value={recipe} onChange={(v) => setParam('recipe', v)} ariaLabelledby="screener-recipe" />
+        <select aria-label="Sector" value={sector} onChange={(e) => setParam('sector', e.target.value)} className={SELECT_CLASS}>
+          <option value="">ทุก sector</option>
+          {Object.entries(SECTORS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        {portfolios.length > 1 && (
+          <select aria-label="พอร์ตของ Watchlist" value={portfolioId} onChange={(e) => setParam('portfolio', e.target.value)} className={SELECT_CLASS}>
+            {portfolios.map((p) => <option key={p.id} value={p.id}>Watchlist: {p.name}</option>)}
+          </select>
+        )}
+      </div>
+
+      <p className="text-xs text-slate-700">{RECIPES[recipe].description}</p>
+
+      {ready && !ready.returns_proven && (
+        <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <AlertTriangleIcon className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
+          <span><strong>ยังไม่พิสูจน์ผลตอบแทน:</strong> อันดับบอกลักษณะของหุ้นวันนี้ ยังไม่มีหลักฐานว่าสูตรนี้ชนะตลาด</span>
+        </p>
+      )}
+      {ready?.refresh_error && !working && (
+        <p role="alert" className="text-xs font-semibold text-rose-700">
+          อัปเดตล่าสุดไม่สำเร็จ กำลังแสดงข้อมูลวันที่ {formatThaiShortDate(ready.as_of)}
+        </p>
+      )}
+
+      {loading && <TopLoadingRibbon label="กำลังโหลดอันดับหุ้น..." />}
+      {!loading && !failed && ranking?.status === 'building' && (
+        <TopLoadingRibbon label="กำลังสร้างอันดับครั้งแรก ใช้เวลาประมาณ 2-3 นาที หน้านี้จะแสดงผลเอง" />
+      )}
+      {!loading && failed && (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-sm text-rose-800">
+          <p className="font-bold">โหลดอันดับหุ้นไม่สำเร็จ</p>
+          <p className="mt-1 text-xs">แหล่งข้อมูลอาจไม่พร้อมใช้งานชั่วคราว</p>
+          <Button className="mt-3" size="sm" variant="secondary" onClick={refresh} disabled={starting}>ลองใหม่</Button>
+        </div>
+      )}
+
+      {ready && stocks.length === 0 && (
+        <p className="rounded-2xl border border-dashed border-edge bg-white p-8 text-center text-sm text-slate-600">
+          ไม่มีหุ้นใน sector นี้ที่ผ่านเกณฑ์ขั้นต่ำของสูตร{RECIPES[recipe].label}
+        </p>
+      )}
+      {ready && stocks.length > 0 && (
+        <>
+          <p className="text-xs text-slate-600">
+            แสดง {stocks.length} จาก {ready.ranked_count.toLocaleString()} ตัวที่จัดอันดับได้ · "ผ่านเกณฑ์" คืออยู่ใน 20% แรกของ sector และคงอยู่จนกว่าจะหลุด 35% แรก
+          </p>
+          <ScreenerTable
+            key={`${recipe}:${sector}`}
+            stocks={stocks}
+            watchlisted={watchlisted}
+            onAddToWatchlist={(s) => setDraft(watchlistDraft(s, ready))}
+            onAnalyze={(s) => setAnalyzing(s.symbol)}
+          />
+        </>
+      )}
+
+      {ready && (
+        <details className="rounded-2xl border border-edge bg-white px-4 py-3 text-xs text-slate-700">
+          <summary className="cursor-pointer font-semibold text-slate-800">หุ้นที่ไม่อยู่ในอันดับ และหุ้นที่เพิ่งหลุดเกณฑ์</summary>
+          <div className="mt-3 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            <Counts title={`ไม่เข้าสูตร${RECIPES[recipe].label} (ทุก sector)`} counts={ready.not_ranked} />
+            <Counts title="ไม่นำมาเทียบตั้งแต่แรก" counts={ready.excluded} />
+            <div>
+              <h3 className="font-bold text-slate-800">หลุดเกณฑ์ใน 30 วัน</h3>
+              <p className="mt-1.5">
+                {dropped.length === 0 ? 'ยังไม่มี' : dropped.map(([symbol, on]) => `${symbol} (${formatThaiShortDate(on)})`).join(', ')}
+              </p>
+            </div>
+          </div>
+        </details>
+      )}
+
+      {draft && (
+        <WatchlistModal
+          portfolioId={portfolioId}
+          initialDraft={draft}
+          onClose={() => setDraft(null)}
+          onSuccess={(state) => {
+            setWatchlisted(new Set(state.items.map((i) => symbolKey(i.symbol))))
+            setToast({ message: `เพิ่ม ${draft.symbol} เข้า Watchlist แล้ว`, type: 'success' })
+          }}
+        />
+      )}
+      {analyzing && (
+        <RunEquityAnalysisModal
+          initialTicker={analyzing}
+          initialMarket="US"
+          onClose={() => setAnalyzing(null)}
+          onDispatched={(jobId, cardId, ticker) => {
+            const params = new URLSearchParams({ view: 'kanban', job: jobId })
+            if (cardId) params.set('card', cardId)
+            setToast({
+              message: `ส่งคำขอวิเคราะห์ ${ticker} แล้ว กดยอมรับใน Kanban ก่อนเริ่มรัน`,
+              actionLabel: 'ไปที่ Kanban',
+              onAction: () => navigate(`/manager?${params.toString()}`),
+            })
+          }}
+        />
+      )}
+      {toast && <Toast key={toast.message} {...toast} onClose={() => setToast(null)} />}
+    </div>
+  )
+}

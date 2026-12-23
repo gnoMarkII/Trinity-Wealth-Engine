@@ -1,0 +1,175 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api, ApiError } from '../api/client'
+import type { ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
+import Screener from './Screener'
+
+vi.mock('../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/client')>()
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      getScreenerRanking: vi.fn(),
+      refreshScreener: vi.fn(),
+      listPortfolios: vi.fn(),
+      getActualWatchlist: vi.fn(),
+      upsertWatchlistItem: vi.fn(),
+    },
+  }
+})
+
+const stock = (symbol: string, rank: number, changes: Partial<ScreenerStockDTO> = {}): ScreenerStockDTO => ({
+  symbol,
+  name: `${symbol} Inc.`,
+  sector: 'Technology',
+  rank,
+  score: 90 - rank,
+  sector_percentile: 95,
+  is_member: true,
+  member_since: '2026-12-23',
+  factors_used_pct: 100,
+  factors: [
+    { name: 'earnings_yield_5y', weight: 40, percentile: 98 },
+    { name: 'ev_ebitda', weight: 30, percentile: 20 },
+    { name: 'pe', weight: 20, percentile: null },
+  ],
+  metrics: { earnings_yield_5y: 0.123, latest_year_pe: 8.4 },
+  flags: [],
+  price: 50,
+  market_cap: 12_300_000_000,
+  years_used: 5,
+  fiscal_end: '2025-12-31',
+  fundamentals_source: 'sec',
+  ...changes,
+})
+
+const ranking = (changes: Partial<ScreenerRankingDTO> = {}): ScreenerRankingDTO => ({
+  status: 'ready',
+  recipe: 'value',
+  recipe_version: 'us-1.1',
+  returns_proven: false,
+  as_of: '2026-12-23',
+  refreshing: false,
+  universe_size: 1790,
+  ranked_count: 1053,
+  not_ranked: { low_quality: 472 },
+  excluded: { reit: 91 },
+  dropped: {},
+  stocks: [stock('DOX', 1), stock('BRK-B', 2, { flags: ['weak_price', 'accounts_from_yahoo'] })],
+  ...changes,
+})
+
+const show = (url = '/screener?recipe=value') =>
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <Screener />
+    </MemoryRouter>,
+  )
+
+describe('Screener page', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(api.getScreenerRanking).mockResolvedValue(ranking())
+    vi.mocked(api.refreshScreener).mockResolvedValue({ started: true })
+    vi.mocked(api.listPortfolios).mockResolvedValue([{ id: 'default', name: 'หลัก' }])
+    vi.mocked(api.getActualWatchlist).mockResolvedValue({ last_updated: null, items: [] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('shows the ranking, its warnings and that it is unproven', async () => {
+    show()
+    const row = (await screen.findByText('BRK-B Inc.')).closest('tr')!
+    expect(within(row).getAllByText('ราคาอ่อนแรง').length).toBeGreaterThan(0)
+    expect(screen.getByText(/ยังไม่พิสูจน์ผลตอบแทน/)).toBeInTheDocument()
+    expect(api.getScreenerRanking).toHaveBeenCalledWith('value', undefined)
+  })
+
+  it('opens the factors and key figures of one stock', async () => {
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'รายละเอียด DOX' }))
+    expect(screen.getByText('EV/EBITDA ต่ำ')).toBeInTheDocument()
+    expect(screen.getByText('12.3%')).toBeInTheDocument()
+    expect(screen.getByText('ไม่มี')).toBeInTheDocument()
+  })
+
+  it('asks again when the recipe or sector changes', async () => {
+    show()
+    await screen.findByText('DOX Inc.')
+    await userEvent.click(screen.getByRole('button', { name: 'ปันผล' }))
+    await waitFor(() => expect(api.getScreenerRanking).toHaveBeenLastCalledWith('dividend', undefined))
+    await userEvent.selectOptions(screen.getByLabelText('Sector'), 'Energy')
+    await waitFor(() => expect(api.getScreenerRanking).toHaveBeenLastCalledWith('dividend', 'Energy'))
+  })
+
+  it('never shows a late answer under another recipe', async () => {
+    let answerValue: (r: ScreenerRankingDTO) => void = () => {}
+    vi.mocked(api.getScreenerRanking).mockImplementation((recipe) =>
+      recipe === 'value'
+        ? new Promise((resolve) => (answerValue = resolve))
+        : Promise.resolve(ranking({ recipe, stocks: [stock('OZK', 1)] })),
+    )
+    show()
+    await userEvent.click(screen.getByRole('button', { name: 'ปันผล' }))
+    await screen.findByText('OZK Inc.')
+    await act(async () => answerValue(ranking()))
+    expect(screen.queryByText('DOX Inc.')).not.toBeInTheDocument()
+  })
+
+  it('saves why the stock is interesting and when to stop, with where it came from', async () => {
+    vi.mocked(api.upsertWatchlistItem).mockResolvedValue({
+      last_updated: null,
+      items: [{ symbol: 'DOX', asset_type: 'Stock', target_price: null, added_date: '2026-12-23', notes: null }],
+    })
+    show('/screener?recipe=value&portfolio=growth')
+    await userEvent.click(await screen.findByRole('button', { name: 'เพิ่ม DOX เข้า Watchlist' }))
+    await userEvent.type(screen.getByLabelText('เหตุผลที่สนใจ'), 'ราคาถูก')
+    await userEvent.type(screen.getByLabelText('จะเลิกสนใจเมื่อ'), 'รายได้หด')
+    await userEvent.click(screen.getByRole('button', { name: '+ เพิ่มเข้า Watchlist' }))
+    await screen.findByText('อยู่ใน Watchlist')
+    const [symbol, payload, portfolio] = vi.mocked(api.upsertWatchlistItem).mock.calls[0]!
+    expect([symbol, portfolio]).toEqual(['DOX', 'growth'])
+    expect(payload.notes).toMatch(
+      /^เหตุผลที่สนใจ: ราคาถูก\nจะเลิกสนใจเมื่อ: รายได้หด\nคัดจากสูตรราคาถูก us-1\.1 อันดับ 1 วันที่ /,
+    )
+    expect(payload.source_refs).toEqual(['screener:us:value:us-1.1:2026-12-23:rank-1'])
+  })
+
+  it('does not offer to add a stock that is already watched, whatever the spelling', async () => {
+    vi.mocked(api.getActualWatchlist).mockResolvedValue({
+      last_updated: null,
+      items: [{ symbol: 'BRK.B', asset_type: 'Stock', target_price: null, added_date: '2026-01-01', notes: 'เดิม' }],
+    })
+    show()
+    await screen.findByText('อยู่ใน Watchlist')
+    expect(screen.queryByRole('button', { name: 'เพิ่ม BRK-B เข้า Watchlist' })).not.toBeInTheDocument()
+  })
+
+  it('waits for the first build and then shows it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.mocked(api.getScreenerRanking).mockResolvedValueOnce(ranking({ status: 'building', stocks: [], as_of: null }))
+    show()
+    await screen.findByText(/กำลังสร้างอันดับครั้งแรก/)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(await screen.findByText('DOX Inc.')).toBeInTheDocument()
+    const calls = vi.mocked(api.getScreenerRanking).mock.calls.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000)
+    })
+    expect(api.getScreenerRanking).toHaveBeenCalledTimes(calls)
+  })
+
+  it('explains a failure and tries again on request', async () => {
+    vi.mocked(api.getScreenerRanking).mockRejectedValueOnce(new ApiError(503, 'Yahoo down'))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'ลองใหม่' }))
+    expect(api.refreshScreener).toHaveBeenCalledOnce()
+    expect(await screen.findByText('DOX Inc.')).toBeInTheDocument()
+  })
+})

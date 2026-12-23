@@ -80,7 +80,7 @@ class EquityScreenerService:
             recently_failed = self._failed_at is not None and now - self._failed_at < RETRY_AFTER
             if not recently_failed:
                 self.start_refresh()
-            elif snapshot is None:
+            elif snapshot is None and not self._refreshing:
                 raise ScreenerUnavailableError(self._error or "screener data is unavailable")
         if snapshot is None:
             return {"status": "building", "recipe": recipe, "recipe_version": RECIPE_VERSION}

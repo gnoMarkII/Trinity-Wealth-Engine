@@ -147,6 +147,7 @@ def test_failure_without_any_ranking_is_503(world, client):
         world.service.get_ranking("quality")
     assert client.post("/api/screener/us/refresh").json() == {"started": True}
     assert client.post("/api/screener/us/refresh").json() == {"started": False}
+    assert client.get("/api/screener/us").status_code == 202  # trying again, so no longer an error
 
 
 def test_bad_questions_are_422(world, client):

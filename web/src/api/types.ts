@@ -4858,6 +4858,10 @@ export type PvdExternalPortfolioMetaDTO = components['schemas']['PvdExternalPort
 export type PvdRecommendationResponseDTO = components['schemas']['PvdRecommendationResponseDTO']
 
 // === Mutual Fund Performance DTOs ===
+export type ScreenerRankingDTO = components['schemas']['ScreenerRankingDTO']
+export type ScreenerStockDTO = components['schemas']['ScreenerStockDTO']
+export type ScreenerRecipe = ScreenerRankingDTO['recipe']
+
 export type FundReturnMetricsDTO = components['schemas']['FundReturnMetricsDTO']
 export type FundRiskMetricsDTO = components['schemas']['FundRiskMetricsDTO']
 export type FundNavPointDTO = components['schemas']['FundNavPointDTO']
