@@ -31,6 +31,7 @@ from core.portfolio.fund_performance_calculator import (
     compute_single_fund_performance,
     compute_weekly_pairwise_correlation,
 )
+from core.portfolio.currency_exposure import CurrencyGroup, currency_group_of_fund
 from core.portfolio.fund_performance_models import (
     FundFacts,
     FundPerformanceDomain,
@@ -371,6 +372,24 @@ class FundPerformanceService:
                 timeframe=timeframe,
             )
         return dto
+
+    def get_currency_groups(self, symbols: List[str], portfolio_id: str = "default") -> Dict[str, CurrencyGroup]:
+        """Which currency group each fund belongs to. Funds whose hedging is not known are left out."""
+        def group(symbol: str) -> Optional[CurrencyGroup]:
+            try:
+                proxy = resolve_pvd_proxy_override(self._portfolio_reader, symbol, portfolio_id=portfolio_id)
+                history = self._fund_port.fetch_nav_history(proxy or symbol)
+            except Exception as e:
+                log.warning("Could not look up %s for its currency hedging: %s", symbol, e)
+                return None
+            facts = self._fetch_fund_facts(history.fund_id)
+            return currency_group_of_fund(facts) if facts is not None else None
+
+        if not symbols:
+            return {}
+        with ThreadPoolExecutor(max_workers=min(4, len(symbols))) as executor:
+            groups = list(executor.map(group, symbols))
+        return {symbol.strip().upper(): found for symbol, found in zip(symbols, groups) if found}
 
     def evaluate_held_funds_for_advisory(
         self,

@@ -198,6 +198,11 @@ import re
 from core.portfolio.security_identity import bare_symbol
 
 
+def is_industry(sector_name: str) -> bool:
+    """True for a real industry, False for gold, bonds, cash and unknown sectors."""
+    return sector_name in GICS_SECTORS_EN
+
+
 def normalize_sector_name(raw_name: str) -> Tuple[str, str]:
     """Normalize raw sector name to (GICS_English, Thai_Display).
 

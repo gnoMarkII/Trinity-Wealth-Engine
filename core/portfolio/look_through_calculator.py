@@ -17,7 +17,7 @@ from core.portfolio.look_through_models import (
     PortfolioLookThroughReport,
     TrueSectorExposure,
 )
-from core.portfolio.sector_taxonomy import lookup_ticker_sector, normalize_sector_name
+from core.portfolio.sector_taxonomy import is_industry, lookup_ticker_sector, normalize_sector_name
 from core.portfolio.security_identity import classify_asset_type, resolve_security_identity
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
@@ -299,7 +299,7 @@ class LookThroughCalculator:
             s_weight = raw_s_weight.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             s_d_pct = ((s_d_val / total_nav_thb) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             s_f_pct = ((s_f_val / total_nav_thb) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            is_crowded = raw_s_weight > _CROWDED_SECTOR_THRESHOLD_PCT
+            is_crowded = is_industry(s_en) and raw_s_weight > _CROWDED_SECTOR_THRESHOLD_PCT
 
             sector_results.append(
                 TrueSectorExposure(

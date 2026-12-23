@@ -616,6 +616,10 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             dividend_policy=_DIVIDEND_POLICY_MAP.get(str(profile.get("dividend_policy") or "").strip()),
             currency=str(profile.get("currency") or "").strip().upper() or None,
             fx_hedging=_FX_HEDGING_MAP.get(str(profile.get("exchange_rate_risk_spectrum") or "").strip(), "UNKNOWN"),
+            has_currency_risk=(
+                bool(str(profile["exchange_rate_risk_spectrum"]).strip())
+                if profile.get("exchange_rate_risk_spectrum") is not None else None
+            ),
             dividends=dividends,
             annual_returns_pct=tuple(annual),
         )

@@ -174,6 +174,22 @@ describe('PortfolioAdvisory Desk Page', () => {
     })
   })
 
+  it('lists every currency group that holds money', async () => {
+    vi.mocked(api.getPortfolioAdvisory).mockResolvedValue({
+      ...mockAdvisoryData,
+      risk_radar: {
+        ...mockAdvisoryData.risk_radar,
+        fx_exposure_pct: { THB: 27, USD: 35.3, FOREIGN_UNHEDGED: 16, GOLD: 21.7 },
+      },
+    })
+    render(<PortfolioAdvisory />)
+
+    expect(await screen.findByText('16.0%')).toBeInTheDocument()
+    expect(screen.getByText('กองทุนไม่ป้องกันค่าเงิน')).toBeInTheDocument()
+    expect(screen.getByText('ทองคำ')).toBeInTheDocument()
+    expect(screen.queryByText('ไม่แน่ชัด')).not.toBeInTheDocument()
+  })
+
   it('handles price refresh button click', async () => {
     render(<PortfolioAdvisory />)
 

@@ -40,6 +40,8 @@ class FundFacts:
     dividend_policy: Optional[DividendPolicy] = None
     currency: Optional[str] = None
     fx_hedging: FxHedgingPolicy = "UNKNOWN"
+    # False when the provider leaves the currency-risk label empty, which it does for funds without foreign assets
+    has_currency_risk: Optional[bool] = None
     # (xd_date, cash per unit); an empty tuple means the provider confirmed no distributions.
     dividends: Optional[Tuple[Tuple[str, Decimal], ...]] = None
     # (calendar year, provider total return %), used only to cross-check completeness.

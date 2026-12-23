@@ -4,6 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from core.portfolio.look_through_models import LookThroughCoverage
 from core.portfolio.stock_cap import StockCap
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
@@ -31,17 +32,20 @@ def _signals(stance, conviction=8.0, zone_max=11.0, price=10.0):
     }}
 
 
-def _advise(holdings, targets, thb=0, usd=0, signals=None, **kwargs):
+def _portfolio(holdings, targets, thb=0, usd=0):
     cash = [_holding("CASH_THB", thb, "cash_thb", "cash", price=1.0)] if thb else []
     if usd:
         cash.append(NS(symbol="CASH_USD", asset_type="cash_usd", bucket_id="cash", units=usd, market_value_usd=usd,
                        market_value_thb=usd * FX, status="active", currency="USD"))
-    state = NS(
+    return NS(
         holdings=[*holdings, *cash], fx_rates={"USDTHB": FX}, allocation_policy=None,
         allocation_targets=[NS(bucket_id=b, name=b, target_percent=t) for b, t in targets.items()],
         summary=NS(usd_thb_rate=FX, cash_balance_thb=thb),
     )
-    report = evaluate_portfolio_advisory(state, equity_sidecars=signals or {}, **kwargs)
+
+
+def _advise(holdings, targets, thb=0, usd=0, signals=None, **kwargs):
+    report = evaluate_portfolio_advisory(_portfolio(holdings, targets, thb, usd), equity_sidecars=signals or {}, **kwargs)
     return report, {h.symbol: h for h in report.holdings_advisory}
 
 
@@ -177,3 +181,143 @@ def test_a_rejected_plan_is_corrected_once_before_the_fallback(monkeypatch, corr
     assert len(asked) == 2 and "Wrong Action Label on GOLD-99.99" not in asked[0] and "Wrong Action Label on GOLD-99.99" in asked[1]
     assert (plan.generated_by == "deterministic_fallback_engine") is not corrects
     assert plan.immediate_action_playbook[0].lstrip("[").startswith("TRIM_OVERWEIGHT")
+
+
+def _buy_into_heavy_bucket(fund_value, **kwargs):
+    """A stock with a buy signal in a bucket (target 20%) that also holds a fund."""
+    return _advise(
+        [_holding("AAA", 20_000), _holding("FUND-A", fund_value, "FUND"), _holding("S1", 1_000),
+         _holding("BOND", 1_000_000 - 21_000 - fund_value - 100_000, "BOND", "safe")],
+        {"growth": 20, "safe": 80}, thb=100_000, signals={"AAA": _signals("ACCUMULATE_NOW")}, **kwargs,
+    )
+
+
+def test_no_purchase_in_a_bucket_that_is_being_trimmed():
+    report, h = _buy_into_heavy_bucket(300_000)
+    assert h["FUND-A"].action_code.value == "TRIM_OVERWEIGHT"
+    assert (h["AAA"].action_code.value, h["AAA"].lot_sizing) == ("HOLD_WITHIN_BAND", None)
+    assert "รอลดถัง" in h["AAA"].action_rationale
+    assert report.cash_plan.cash_thb_after_all_orders == 100_000
+
+
+def test_a_purchase_does_not_fill_the_bucket_past_the_trim_level():
+    _, free = _buy_into_heavy_bucket(100_000)
+    _, tight = _buy_into_heavy_bucket(220_000)  # 24.1% held, sales start above 25%
+    assert "ลดยอดซื้อ" not in free["AAA"].action_rationale
+    assert 0 < tight["AAA"].lot_sizing.amount_thb <= 9_000 < free["AAA"].lot_sizing.amount_thb
+    assert "เกินเป้ามากกว่า 5%" in tight["AAA"].action_rationale
+    _, full = _buy_into_heavy_bucket(228_500)
+    assert full["AAA"].lot_sizing is None and "ไม่มีที่ให้ซื้อเพิ่ม" in full["AAA"].action_rationale
+
+
+@pytest.mark.parametrize("look_through", [None, NS(get_portfolio_look_through=lambda portfolio_id: 1 / 0)])
+def test_advice_survives_when_fund_data_cannot_be_read(look_through):
+    from application.portfolio.advisory_service import PortfolioAdvisoryService
+
+    def down(*args, **kwargs):
+        raise OSError("offline")
+
+    portfolio = _portfolio([_holding("OPEN", 600_000, "FUND"), _holding("AAA", 300_000)], {"growth": 100}, thb=100_000)
+    report = PortfolioAdvisoryService(
+        portfolio_reader=NS(get_current_portfolio_state=lambda *a, **k: portfolio),
+        macro_reader=NS(get_latest_macro_strategy=lambda: None, get_latest_sector_rotation=lambda: None),
+        sidecar_reader=NS(get_all_equity_sidecars=dict), vault_port=None, synthesizer_port=None,
+        look_through_service=look_through,
+        fund_performance_service=NS(get_currency_groups=down, evaluate_held_funds_for_advisory=down),
+    ).get_advisory_quant_report()
+    assert report.risk_radar.fx_exposure_pct == {"THB": 40, "USD": 0, "UNCLEAR": 60}
+    # Nobody asked to look inside the funds in the first case, so nothing is missing
+    assert any(w.guardrail_code == "FUND_SECTORS_INCOMPLETE" for w in report.anomaly_warnings) is (look_through is not None)
+
+
+def _sectors(*weights, coverage="100"):
+    return NS(
+        sector_exposure=[NS(sector_name=name, weight_pct=D(pct)) for name, pct in weights],
+        coverage=LookThroughCoverage(sector_coverage=D(coverage)), holdings_exposure=[], top_overlapped_stocks=[], hidden_concentration_warnings=[],
+    )
+
+
+@pytest.mark.parametrize(("look_through", "crowded", "incomplete"), [
+    (_sectors(("Information Technology", "23.0"), ("GOLD", "45"), ("Other", "40")), {}, False),
+    (_sectors(("Information Technology", "31.2")), {"Information Technology": D("31.2")}, False),
+    (_sectors(("Information Technology", "31.2"), coverage="60"), {"Information Technology": D("31.2")}, True),
+    (None, {}, True),
+])
+def test_only_industries_count_as_crowded(look_through, crowded, incomplete):
+    report, _ = _advise(
+        [_holding("FUND-A", 600_000, "FUND"), _holding("GOLD-99.99", 400_000, "GOLD", "safe")], {"growth": 60, "safe": 40},
+        look_through_summary=look_through,
+    )
+    assert report.risk_radar.sector_crowding == crowded
+    assert any(w.guardrail_code == "FUND_SECTORS_INCOMPLETE" for w in report.anomaly_warnings) is incomplete
+
+
+def test_direct_stocks_alone_can_crowd_an_industry():
+    report, _ = _advise([_holding("AAA", 400_000), _holding("BOND", 600_000, "BOND", "safe")], {"growth": 40, "safe": 60})
+    assert list(report.risk_radar.sector_crowding.values()) == [D("40.0")]
+    assert not any(w.guardrail_code == "FUND_SECTORS_INCOMPLETE" for w in report.anomaly_warnings)
+
+
+def test_currency_groups_add_up_to_the_whole_portfolio():
+    report, _ = _advise(
+        [_holding("USA", 200_000, usd=True), _holding("HEDGED", 200_000, "FUND"), _holding("OPEN", 100_000, "FUND"),
+         _holding("MIXED", 100_000, "FUND"), _holding("NEW", 100_000, "FUND"), _holding("GOLD-99.99", 100_000, "GOLD", "safe"),
+         _holding("THAI", 100_000)],
+        {"growth": 80, "safe": 20}, thb=100_000,
+        fund_currency_groups={"HEDGED": "THB", "OPEN": "FOREIGN_UNHEDGED", "MIXED": "UNCLEAR"},
+    )
+    split = report.risk_radar.fx_exposure_pct
+    assert split == {"THB": 40, "USD": 20, "FOREIGN_UNHEDGED": 10, "UNCLEAR": 20, "GOLD": 10} and sum(split.values()) == 100
+
+
+@pytest.mark.parametrize(("hedging", "at_risk", "group"), [
+    ("HEDGED", True, "THB"), ("UNHEDGED", True, "FOREIGN_UNHEDGED"), ("VARIABLE", True, "UNCLEAR"),
+    ("UNKNOWN", False, "THB"), ("UNKNOWN", None, None), ("UNKNOWN", True, None),
+])
+def test_currency_group_of_a_fund(hedging, at_risk, group):
+    from core.portfolio.currency_exposure import currency_group_of_fund
+    from core.portfolio.fund_performance_models import FundFacts
+
+    assert currency_group_of_fund(FundFacts(fx_hedging=hedging, has_currency_risk=at_risk)) == group
+
+
+def test_unreadable_funds_are_left_out_of_the_currency_groups():
+    from application.portfolio.fund_performance_service import FundPerformanceService
+    from core.portfolio.fund_performance_models import FundFacts
+
+    def facts(fund_id):
+        if fund_id == "DOWN":
+            raise OSError("offline")
+        return FundFacts(fx_hedging="UNHEDGED", has_currency_risk=True)
+
+    port = NS(fetch_nav_history=lambda s: NS(fund_id=None if s == "NONE" else s), fetch_fund_facts=facts)
+    service = FundPerformanceService(portfolio_reader=NS(get_current_portfolio_state=lambda **k: NS(holdings=[])), fund_port=port)
+    assert service.get_currency_groups(["open", "DOWN", "NONE"]) == {"OPEN": "FOREIGN_UNHEDGED"}
+    assert service.get_currency_groups([]) == {}
+
+
+def test_only_waiting_purchases_are_offered_to_the_ai_as_such():
+    def payload(fund_value):
+        report, _ = _advise(
+            [_holding("AAA", 20_000), _holding("FUND-A", fund_value, "FUND"), _holding("BOND", 880_000 - fund_value, "BOND", "safe")],
+            {"growth": 20, "safe": 80}, thb=100_000, signals={"AAA": _signals("ACCUMULATE_ON_DIP", zone_max=9.0)},
+        )
+        built = build_advisory_llm_payload(report)
+        return built["conditional_dip_symbols"], "buy_zone" in built["holdings_advisory"][0]
+
+    assert payload(100_000) == (["AAA"], True)
+    assert payload(300_000) == ([], False)  # the bucket is being trimmed, so nothing waits to be bought
+
+
+def test_fallback_plan_tells_how_much_follows_foreign_money():
+    from agents.portfolio_synthesizer import build_deterministic_fallback_narrative
+
+    def risks(usd_value):
+        report, _ = _advise(
+            [_holding("USA", usd_value, usd=True), _holding("OPEN", 200_000, "FUND"), _holding("BOND", 800_000 - usd_value, "BOND", "safe")],
+            {"growth": 40, "safe": 60}, fund_currency_groups={"OPEN": "FOREIGN_UNHEDGED"},
+        )
+        return " ".join(build_deterministic_fallback_narrative(report).risk_mitigation_and_hedging)
+
+    assert "45.0% ขึ้นลงตามค่าเงินต่างประเทศ (ดอลลาร์ 25.0%, กองทุนที่ไม่ป้องกันค่าเงิน 20.0%)" in risks(250_000)
+    assert "ขึ้นลงตามค่าเงิน" not in risks(150_000)

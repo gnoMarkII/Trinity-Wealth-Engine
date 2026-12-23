@@ -29,6 +29,14 @@ import {
   TargetIcon,
 } from '../components/ui/AppIcons'
 
+const CURRENCY_GROUPS = [
+  { key: 'THB', label: 'บาท', hint: 'สินทรัพย์เงินบาท รวมกองทุนที่ป้องกันความเสี่ยงค่าเงินแล้ว' },
+  { key: 'USD', label: 'ดอลลาร์', hint: 'หุ้นสหรัฐและเงินสดดอลลาร์' },
+  { key: 'FOREIGN_UNHEDGED', label: 'กองทุนไม่ป้องกันค่าเงิน', hint: 'กองทุนต่างประเทศที่ไม่ป้องกันความเสี่ยงค่าเงิน อาจมีหลายสกุล' },
+  { key: 'GOLD', label: 'ทองคำ', hint: 'ราคาขึ้นลงตามทั้งราคาทองโลกและค่าเงิน' },
+  { key: 'UNCLEAR', label: 'ไม่แน่ชัด', hint: 'ไม่มีข้อมูล หรือผู้จัดการกองทุนเลือกป้องกันค่าเงินเอง' },
+]
+
 export default function PortfolioAdvisory() {
   const inRouter = useInRouterContext()
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string>(() => {
@@ -440,15 +448,17 @@ export default function PortfolioAdvisory() {
             </div>
           ) : null}
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-500">FX Exposure:</span>
-            <div className="flex items-center gap-1.5 flex-1 justify-end font-mono">
-              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">
-                THB {data.risk_radar.fx_exposure_pct['THB'] ? data.risk_radar.fx_exposure_pct['THB'].toFixed(1) : '0'}%
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">
-                USD {data.risk_radar.fx_exposure_pct['USD'] ? data.risk_radar.fx_exposure_pct['USD'].toFixed(1) : '0'}%
-              </span>
+          <div className="flex items-start gap-2 text-xs">
+            <span className="text-slate-500 shrink-0">ค่าเงิน:</span>
+            <div className="flex flex-wrap items-center gap-1.5 flex-1 justify-end">
+              {CURRENCY_GROUPS.filter(
+                ({ key }) => key === 'THB' || key === 'USD' || (data.risk_radar.fx_exposure_pct[key] ?? 0) > 0,
+              ).map(({ key, label, hint }) => (
+                <span key={key} title={hint} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">
+                  {label}{' '}
+                  <span className="font-mono">{(data.risk_radar.fx_exposure_pct[key] ?? 0).toFixed(1)}%</span>
+                </span>
+              ))}
             </div>
           </div>
         </div>

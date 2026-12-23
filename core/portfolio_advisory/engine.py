@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 import hashlib
 import json
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from core.portfolio_advisory.guardrails import (
     check_future_date_anomaly,
@@ -33,7 +33,7 @@ from core.portfolio_advisory.lot_rounding import (
     calculate_market_lot_sizing,
 )
 from core.portfolio_advisory.friction import estimate_order_friction
-from core.portfolio_advisory.order_budget import BuyOrder, FundedPlan, fund_buys, share_bucket_trim
+from core.portfolio_advisory.order_budget import BuyOrder, FundedPlan, fund_buys, limit_buys_to_buckets, share_bucket_trim
 from core.portfolio_advisory.circuit_breaker import (
     DrawdownPostureTier,
     evaluate_drawdown_circuit_breaker,
@@ -58,6 +58,8 @@ from core.portfolio_advisory.sector_mapping import (
     normalize_to_canonical_sector,
 )
 from core.portfolio.security_identity import bare_symbol, classify_asset_type, same_security, symbol_lookup_variants
+from core.portfolio.currency_exposure import CurrencyGroup, currency_group
+from core.portfolio.sector_taxonomy import is_industry
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
 
@@ -74,7 +76,8 @@ def compute_portfolio_state_hash(holdings: List[Any], cash_thb: Decimal, cash_us
     return hashlib.sha256(raw_str.encode("utf-8")).hexdigest()[:16]
 
 
-_SYNTHESIS_METHODOLOGY_VERSION = "v3"
+_SYNTHESIS_METHODOLOGY_VERSION = "v4"
+_BUCKET_DRIFT_TO_TRIM_PCT = Decimal("5")  # a bucket further over its target than this gets sales
 
 
 def _usd_exposed_symbols(holdings: List[Any]) -> List[str]:
@@ -285,6 +288,8 @@ def _compute_synthesis_input_hash(
             "drawdown_posture_tier": risk_radar.drawdown_posture_tier,
             "drawdown_status": risk_radar.drawdown_status,
             "drawdown_hurdle_adjustment": str(risk_radar.drawdown_hurdle_adjustment),
+            "sector_crowding": {k: str(v) for k, v in sorted(risk_radar.sector_crowding.items())},
+            "fx_exposure_pct": {k: str(v) for k, v in sorted(risk_radar.fx_exposure_pct.items())},
             "purpose_bucket_drift": {k: str(v) for k, v in sorted(risk_radar.purpose_bucket_drift.items())},
         },
         "holdings": [
@@ -369,6 +374,68 @@ def _size_bucket_trims(
             )
 
 
+def _keep_buys_within_buckets(
+    holdings: List[HoldingAdvisoryItem],
+    orders: List[BuyOrder],
+    *,
+    trimmed: Set[str],
+    room_thb: Dict[str, Decimal],
+    actual_pct: Dict[str, Decimal],
+    target_pct: Dict[str, Decimal],
+    fx_rate: Optional[Decimal],
+) -> List[BuyOrder]:
+    """Drop purchases in a bucket being trimmed, and keep others from filling a bucket so far that it must be."""
+    kept, reduced, left_out = limit_buys_to_buckets(
+        orders,
+        bucket_of={o.key: str(holdings[o.key].bucket_id) for o in orders if holdings[o.key].bucket_id},
+        room_thb={bucket: Decimal("0") if bucket in trimmed else room for bucket, room in room_thb.items()},
+        fx_rate=fx_rate,
+    )
+    for idx in reduced:
+        holdings[idx].action_rationale += (
+            f" (ลดยอดซื้อไม่ให้ถัง '{holdings[idx].bucket_name}' เกินเป้ามากกว่า {_BUCKET_DRIFT_TO_TRIM_PCT}%)"
+        )
+    for idx in left_out:
+        h = holdings[idx]
+        bucket = str(h.bucket_id)
+        state = f"ถัง '{h.bucket_name}' มีอยู่ {actual_pct.get(bucket, Decimal('0'))}% เทียบเป้า {target_pct[bucket]}%"
+        h.action_code = AdvisoryActionCode.HOLD_WITHIN_BAND
+        h.is_immediate_execution = False
+        h.lot_sizing = None
+        h.action_rationale = (
+            f"มีสัญญาณซื้อ แต่{state} และกำลังแนะนำให้ลด — ถือไว้ก่อน รอลดถังแล้วค่อยพิจารณาซื้อ"
+            if bucket in trimmed
+            else f"มีสัญญาณซื้อ แต่{state} จึงไม่มีที่ให้ซื้อเพิ่ม — ถือไว้ก่อน"
+        )
+    return kept
+
+
+def _crowded_industries(
+    look_through_summary: Any, direct_thb: Dict[str, Decimal], total_nav_thb: Decimal, holds_funds: bool,
+) -> Tuple[Dict[str, Decimal], Optional[DataAnomalyWarning]]:
+    """Industries above 30% of the portfolio, funds included, and a warning when the funds' part is not known."""
+    sectors = _extract(look_through_summary, "sector_exposure", []) or [] if look_through_summary else []
+    if sectors:
+        weights = {
+            str(_extract(s, "sector_name")): Decimal(str(_extract(s, "weight_pct", 0)))
+            for s in sectors if is_industry(str(_extract(s, "sector_name")))
+        }
+    else:
+        weights = {k: v / total_nav_thb * Decimal("100") for k, v in direct_thb.items()} if total_nav_thb > Decimal("0") else {}
+    crowded = {k: safe_decimal(v, quantum="0.1") for k, v in weights.items() if v > Decimal("30.0")}
+
+    known = (_extract(_extract(look_through_summary, "coverage"), "sector_coverage") or 0) if sectors else 0
+    if not holds_funds or Decimal(str(known)) >= Decimal("99"):
+        return crowded, None
+    return crowded, DataAnomalyWarning(
+        guardrail_code="FUND_SECTORS_INCOMPLETE",
+        ticker="PORTFOLIO",
+        message=f"รู้อุตสาหกรรมของเงินในกองทุนเพียง {Decimal(str(known)):.0f}% สัดส่วนรายอุตสาหกรรมจริงอาจสูงกว่าที่แสดง",
+        severity="info",
+        remedy_hint="Refresh the funds' holdings.",
+    )
+
+
 def _apply_funding(holdings: List[HoldingAdvisoryItem], plan: FundedPlan) -> List[DataAnomalyWarning]:
     """Put the affordable sizes on the holdings and tell what the cash could not cover."""
     warnings: List[DataAnomalyWarning] = []
@@ -412,6 +479,8 @@ def evaluate_portfolio_advisory(
     flow_adjusted_current_nav_thb: Optional[Decimal] = None,
     enable_drawdown_defense: bool = True,
     stock_cap: StockCap = DEFAULT_STOCK_CAP,
+    fund_currency_groups: Optional[Dict[str, CurrencyGroup]] = None,
+    looks_through_funds: bool = True,
 ) -> PortfolioAdvisoryQuantReport:
     """Deterministic Tier 1 Advisory Engine executing Stages A through D."""
     evaluated_at = datetime.now(timezone.utc).isoformat()
@@ -634,8 +703,11 @@ def evaluate_portfolio_advisory(
 
     # Sector Crowding & FX Split
     sector_exposure_thb: dict[str, Decimal] = {}
-    thb_exposure = cash_thb
-    usd_exposure = cash_usd * fx_rate if fx_rate is not None else Decimal("0")
+    currency_value_thb: dict[CurrencyGroup, Decimal] = {
+        "THB": cash_thb,
+        "USD": cash_usd * fx_rate if fx_rate is not None else Decimal("0"),
+    }
+    holds_funds = False
 
     # Macro leading/lagging sectors and quadrants
     leading_sectors: list[str] = []
@@ -710,13 +782,11 @@ def evaluate_portfolio_advisory(
         market, native_curr = resolve_holding_currency_and_market(h)
 
         if native_curr == "USD":
-            usd_exposure += h_val_thb
             current_price_native = safe_decimal(
                 getattr(h, "current_price_usd", None) or getattr(h, "current_price", None),
                 quantum="0.0001"
             )
         else:
-            thb_exposure += h_val_thb
             current_price_native = safe_decimal(
                 getattr(h, "current_price_thb", None) or getattr(h, "current_price", None),
                 quantum="0.0001"
@@ -730,7 +800,11 @@ def evaluate_portfolio_advisory(
             eval_track = AssetEvaluationTrack.TRACK_2_MACRO_LIQUID
         else:
             eval_track = AssetEvaluationTrack.TRACK_1_DIRECT_EQUITIES
-        holding_cap = stock_cap.for_asset(classify_asset_type(sym, asset_type_raw=asset_type, name=name))
+        asset_class = classify_asset_type(sym, asset_type_raw=asset_type, name=name)
+        holding_cap = stock_cap.for_asset(asset_class)
+        holds_funds = holds_funds or asset_class in ("FUND", "ETF")
+        money = currency_group(asset_class, native_curr, (fund_currency_groups or {}).get(sym))
+        currency_value_thb[money] = currency_value_thb.get(money, Decimal("0")) + h_val_thb
 
         # Find market-validated sidecar and nested quant_signals
         sidecar, sidecar_signals = _resolve_validated_sidecar(sym, clean_sym, market, equity_sidecars)
@@ -738,7 +812,8 @@ def evaluate_portfolio_advisory(
         # Sector tracking
         stock_sector = _extract(sidecar_signals, "peer_sector") or _extract(h, "sector", "Other")
         can_sector = normalize_to_canonical_sector(stock_sector) or "Other"
-        sector_exposure_thb[can_sector] = sector_exposure_thb.get(can_sector, Decimal("0")) + h_val_thb
+        if can_sector != "Other" and asset_class in ("EQUITY", "REIT"):
+            sector_exposure_thb[can_sector] = sector_exposure_thb.get(can_sector, Decimal("0")) + h_val_thb
 
         # Temporal and Price Sanity Guardrails (T2, I1)
         h_price_date = _extract(h, "price_as_of") or _extract(h, "as_of_date")
@@ -957,7 +1032,7 @@ def evaluate_portfolio_advisory(
 
         # Track 2 Macro / Mutual Funds / Gold: Rebalance based on Strategy Bucket Drift (not 15% single-stock cap)
         elif eval_track == AssetEvaluationTrack.TRACK_2_MACRO_LIQUID and (
-            (bucket_drift_pct > Decimal("5.0") and weight_drift_pct > Decimal("3.5") and current_weight_pct > Decimal("10.0"))
+            (bucket_drift_pct > _BUCKET_DRIFT_TO_TRIM_PCT and weight_drift_pct > Decimal("3.5") and current_weight_pct > Decimal("10.0"))
             or current_weight_pct > Decimal("30.0")
         ):
             action_code = AdvisoryActionCode.TRIM_OVERWEIGHT
@@ -1234,6 +1309,23 @@ def evaluate_portfolio_advisory(
             markets=execution_market_by_idx,
         )
 
+    buy_orders = _keep_buys_within_buckets(
+        holdings_advisory, buy_orders,
+        trimmed={
+            bucket for bucket, group in bucket_trims.items()
+            if any(holdings_advisory[idx].action_code == AdvisoryActionCode.TRIM_OVERWEIGHT for idx in group)
+        },
+        # Cash kept in a bucket is part of it already, so spending it there does not fill the bucket
+        room_thb={
+            bucket: (target_pct + _BUCKET_DRIFT_TO_TRIM_PCT) / Decimal("100") * total_nav_thb
+            - bucket_actual_val_thb[bucket] + cash_bucket_val_thb.get(bucket, Decimal("0"))
+            for bucket, target_pct in bucket_target_map.items()
+        },
+        actual_pct=bucket_actual_pct_map,
+        target_pct=bucket_target_map,
+        fx_rate=fx_rate,
+    )
+
     # Cash Overdraft & FX Pool Guard (I5): orders, fees included, stay within the cash at hand
     funded = fund_buys(buy_orders, cash_thb, cash_usd, fx_rate)
     warnings.extend(_apply_funding(holdings_advisory, funded))
@@ -1268,15 +1360,16 @@ def evaluate_portfolio_advisory(
         if beta_weight_sum > Decimal("0")
         else None
     )
-    crowded_sectors = {
-        k: safe_decimal(v / total_nav_thb * Decimal("100"), quantum="0.1")
-        for k, v in sector_exposure_thb.items()
-        if total_nav_thb > Decimal("0") and (v / total_nav_thb * Decimal("100")) > Decimal("30.0")
-    }
+    crowded_sectors, sectors_warning = _crowded_industries(
+        look_through_summary, sector_exposure_thb, total_nav_thb, holds_funds
+    )
+    if sectors_warning and looks_through_funds:
+        warnings.append(sectors_warning)
     fx_split = {
-        "THB": safe_decimal(thb_exposure / total_nav_thb * Decimal("100"), quantum="0.1") if total_nav_thb > Decimal("0") else Decimal("100"),
-        "USD": safe_decimal(usd_exposure / total_nav_thb * Decimal("100"), quantum="0.1") if total_nav_thb > Decimal("0") else Decimal("0"),
-    }
+        group: safe_decimal(value / total_nav_thb * Decimal("100"), quantum="0.1")
+        for group, value in currency_value_thb.items()
+        if value > Decimal("0") or group in ("THB", "USD")
+    } if total_nav_thb > Decimal("0") else {"THB": Decimal("100"), "USD": Decimal("0")}
 
     # Concentration & Diversification Math (HHI & Effective Holdings Count)
     invested_holdings = [

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
+from core.portfolio_advisory.models import AdvisoryActionCode, PortfolioAdvisoryQuantReport
+
+_BUY_ACTIONS = (AdvisoryActionCode.ACCUMULATE_NOW, AdvisoryActionCode.ACCUMULATE_ON_DIP, AdvisoryActionCode.BREAKOUT_BUY)
 
 
 def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str, Any]:
@@ -44,7 +46,8 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
             item["volatility_pct"] = float(h.volatility_pct)
         item["volatility_source"] = h.volatility_source
         item["is_volatility_estimated"] = h.is_volatility_estimated
-        if h.conditional_buy_zone_min is not None and h.conditional_buy_zone_max is not None:
+        # A buy zone on a holding without a purchase reads as an order to wait for
+        if h.action_code in _BUY_ACTIONS and h.conditional_buy_zone_min is not None and h.conditional_buy_zone_max is not None:
             item["buy_zone"] = f"{h.conditional_buy_zone_min} - {h.conditional_buy_zone_max}"
         if h.lot_sizing:
             item["recommended_lots"] = {
@@ -126,6 +129,9 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
             "drawdown_action_restrictions": list(getattr(radar, "drawdown_action_restrictions", [])),
         },
         "holdings_advisory": holdings_summary,
+        "conditional_dip_symbols": [
+            h.symbol for h in report.holdings_advisory if h.action_code == AdvisoryActionCode.ACCUMULATE_ON_DIP
+        ],
         "quarantined_holdings": quarantined_summary,
         "anomaly_warnings": warnings_summary,
         "single_stock_cap": {

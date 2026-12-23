@@ -318,6 +318,12 @@ def test_fetch_fund_facts_parses_caches_and_separates_unavailable_from_empty(tmp
         facts = adapter.fetch_fund_facts("FID1")
         assert adapter.fetch_fund_facts("FID1") == facts
         assert fetch.call_count == 3
+        assert facts.has_currency_risk is True
+        payloads["profile"] = {"exchange_rate_risk_spectrum": ""}
+        assert adapter.fetch_fund_facts("THAI").has_currency_risk is False
+        for fund_id, profile in (("NOLABEL", {"currency": "THB"}), ("NULL", {"exchange_rate_risk_spectrum": None})):
+            payloads["profile"] = profile
+            assert adapter.fetch_fund_facts(fund_id).has_currency_risk is None
     assert (facts.dividend_policy, facts.currency, facts.fx_hedging) == ("PAYING", "THB", "HEDGED")
     assert facts.dividends == (("2025-11-07", Decimal("0.45")), ("2026-05-12", Decimal("0.7")))
     assert facts.annual_returns_pct == ((2025, Decimal("-8.11836")),)

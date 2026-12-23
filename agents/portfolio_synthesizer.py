@@ -91,8 +91,17 @@ def build_deterministic_fallback_narrative(
     for q in quant_report.quarantined_holdings:
         risk_items.append(f"[QUARANTINED] {q.symbol} ถูกระงับคำสั่งซื้อขาย: {q.reason}")
 
+    usd_pct = radar.fx_exposure_pct.get("USD", Decimal("0"))
+    unhedged_pct = radar.fx_exposure_pct.get("FOREIGN_UNHEDGED", Decimal("0"))
+    foreign_money_is_high = usd_pct + unhedged_pct > 40
+    if foreign_money_is_high:
+        risk_items.append(
+            f"มูลค่าพอร์ตราว {usd_pct + unhedged_pct:.1f}% ขึ้นลงตามค่าเงินต่างประเทศ "
+            f"(ดอลลาร์ {usd_pct:.1f}%, กองทุนที่ไม่ป้องกันค่าเงิน {unhedged_pct:.1f}%)"
+        )
+
     if not risk_items:
-        risk_items.append("ความเสี่ยงภาพรวมอยู่ในเกณฑ์ปกติ การกระจายตัวของความเสี่ยงและอัตราแลกเปลี่ยนมีความสมดุล")
+        risk_items.append("ไม่พบอุตสาหกรรมที่กระจุกตัว ค่าเงินต่างประเทศ หรือสินทรัพย์ที่ยังไม่จัดกลุ่มเกินเกณฑ์เตือน")
 
     # 5. What's Working (Positive Tailwinds & Defensible Assets)
     working_items = []
@@ -131,11 +140,8 @@ def build_deterministic_fallback_narrative(
         discussion_items.append(
             f"พิจารณากระจายความเสี่ยงเพื่อลดดัชนีกระจุกตัว HHI ({radar.hhi:.4f}) โดยทยอยลดน้ำหนักหุ้นที่ครองเกิน {quant_report.stock_cap.pct:.0f}% ของพอร์ต"
         )
-    usd_fx_pct = radar.fx_exposure_pct.get("USD", 0)
-    if usd_fx_pct > 40:
-        discussion_items.append(
-            f"สัดส่วนความเสี่ยงอัตราแลกเปลี่ยน USD อยู่ที่ {usd_fx_pct:.1f}% — ควรพิจารณาแนวทางบริหาร FX Exposure หรือจุดล็อกกำไรค่าเงิน"
-        )
+    if foreign_money_is_high:
+        discussion_items.append("รับความผันผวนของค่าเงินต่างประเทศในระดับนี้ได้หรือไม่")
     if radar.unassigned_drift_guard_active:
         discussion_items.append("พิจารณากำหนดกรอบกลยุทธ์ (Strategy Bucket) ให้กับสินทรัพย์ที่ยังไม่ได้จัดกลุ่มเพื่อความชัดเจนในการติดตามผล")
     discussion_items.append("ทบทวนสมมติฐานสัดส่วนสินทรัพย์เติบโตเทียบกับสินทรัพย์ป้องกันความเสี่ยง (Real Assets / Hedges) ภายใต้สภาวะมหภาคปัจจุบัน")

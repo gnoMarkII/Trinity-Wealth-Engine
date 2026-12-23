@@ -21,6 +21,8 @@ from application.portfolio.advisory_ports import (
     PortfolioStateReaderPort,
 )
 from application.portfolio.opportunity_ports import ConfirmedPolicyReaderPort, read_stock_cap
+from core.portfolio.currency_exposure import CurrencyGroup
+from core.portfolio.security_identity import classify_asset_type
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
 from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
@@ -259,6 +261,21 @@ class PortfolioAdvisoryService:
                 self._synth_locks[portfolio_id] = lock
             return lock
 
+    def _fund_currency_groups(self, portfolio_state: Any, portfolio_id: str) -> Dict[str, CurrencyGroup]:
+        """Funds missing from the answer count as unclear."""
+        if self._fund_performance_service is None:
+            return {}
+        try:
+            funds = {
+                h.symbol for h in getattr(portfolio_state, "holdings", None) or []
+                if getattr(h, "status", "active") == "active" and getattr(h, "currency", "THB") != "USD"
+                and classify_asset_type(h.symbol, asset_type_raw=h.asset_type, name=getattr(h, "company_name", None)) in ("FUND", "ETF")
+            }
+            return self._fund_performance_service.get_currency_groups(sorted(funds), portfolio_id=portfolio_id)
+        except Exception as e:
+            log.warning("Could not read the funds' currency hedging for %s: %s", portfolio_id, e)
+            return {}
+
     def get_advisory_quant_report(
         self,
         refresh_prices: bool = False,
@@ -288,6 +305,8 @@ class PortfolioAdvisoryService:
             watchlist_sidecars=equity_sidecars,
             look_through_summary=lt_summary,
             stock_cap=read_stock_cap(self._policy_reader, portfolio_id),
+            fund_currency_groups=self._fund_currency_groups(portfolio_state, portfolio_id),
+            looks_through_funds=self._look_through_service is not None,
         )
 
         if self._fund_performance_service is not None:

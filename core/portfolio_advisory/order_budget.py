@@ -1,4 +1,4 @@
-"""Makes the orders of one plan fit together: sales within a bucket's excess, purchases within the cash.
+"""Makes the orders of one plan fit together: sales within a bucket's excess, purchases within bucket and cash.
 
 Architecture Layer: core/portfolio_advisory/ (Pure Domain)
 """
@@ -103,6 +103,59 @@ class FundedPlan:
         return sum((b.converted_thb for b in self.buys if b.order.is_immediate), Decimal("0"))
 
 
+def limit_buys_to_buckets(
+    orders: Sequence[BuyOrder],
+    bucket_of: Dict[int, str],
+    room_thb: Dict[str, Decimal],
+    fx_rate: Optional[Decimal],
+) -> tuple[List[BuyOrder], List[int], List[int]]:
+    """Keep purchases from filling a bucket past its room; buckets missing from `room_thb` have no limit.
+
+    Returns the orders that remain, the keys of those made smaller, and the keys of those left out.
+    """
+    room = dict(room_thb)
+    kept: List[BuyOrder] = []
+    reduced: List[int] = []
+    left_out: List[int] = []
+    for order in _by_priority(orders):
+        bucket = bucket_of.get(order.key)
+        if bucket is None or bucket not in room:
+            kept.append(order)
+            continue
+        if order.wanted.amount_thb > room[bucket]:
+            budget = max(room[bucket], Decimal("0"))
+            if order.wanted.native_currency == "USD":
+                budget = budget / fx_rate if fx_rate else Decimal("0")
+            smaller = _resize(order, budget, fx_rate)
+            if smaller is None:
+                left_out.append(order.key)
+                continue
+            order = replace(order, wanted=smaller)
+            reduced.append(order.key)
+        room[bucket] -= order.wanted.amount_thb
+        kept.append(order)
+    return kept, reduced, left_out
+
+
+def _by_priority(orders: Sequence[BuyOrder]) -> List[BuyOrder]:
+    """Today's orders before waiting ones, and the higher conviction first."""
+    return sorted(orders, key=lambda o: (not o.is_immediate, -(o.conviction or Decimal("0"))))
+
+
+def _resize(order: BuyOrder, budget_native: Decimal, fx_rate: Optional[Decimal]) -> Optional[LotSizingBreakdown]:
+    """The order at a smaller budget, fees included, or None when that is too little to be worth an order."""
+    sizing = calculate_fee_inclusive_lot_sizing(
+        market=order.market,
+        native_currency=order.wanted.native_currency,
+        max_cash_budget_native=budget_native.quantize(_CENT, rounding=ROUND_DOWN),
+        current_price_native=order.wanted.estimated_execution_price_native,
+        fx_rate=fx_rate,
+        adtv_native=order.adtv_native,
+        annualized_volatility_pct=order.volatility_pct,
+    )
+    return sizing if sizing.amount_thb >= SMALLEST_REDUCED_ORDER_THB else None
+
+
 def fund_buys(orders: Sequence[BuyOrder], cash_thb: Decimal, cash_usd: Decimal, fx_rate: Optional[Decimal]) -> FundedPlan:
     """Pay for the orders, fees included, from the cash at hand.
 
@@ -114,8 +167,7 @@ def fund_buys(orders: Sequence[BuyOrder], cash_thb: Decimal, cash_usd: Decimal, 
 
     def pay(immediate: bool) -> None:
         nonlocal left
-        due = [o for o in orders if o.is_immediate == immediate]
-        for order in sorted(due, key=lambda o: -(o.conviction or Decimal("0"))):
+        for order in _by_priority([o for o in orders if o.is_immediate == immediate]):
             funded, left = _pay(order, left, fx_rate)
             buys.append(funded)
 
@@ -134,17 +186,10 @@ def _pay(order: BuyOrder, cash: CashLeft, fx_rate: Optional[Decimal]) -> tuple[F
 
     sizing, friction = order.wanted, _friction(order, order.wanted)
     if sizing.amount_native + friction > available:
-        sizing = calculate_fee_inclusive_lot_sizing(
-            market=order.market,
-            native_currency=order.wanted.native_currency,
-            max_cash_budget_native=available,
-            current_price_native=order.wanted.estimated_execution_price_native,
-            fx_rate=fx_rate,
-            adtv_native=order.adtv_native,
-            annualized_volatility_pct=order.volatility_pct,
-        )
-        if sizing.amount_thb < SMALLEST_REDUCED_ORDER_THB:
+        smaller = _resize(order, available, fx_rate)
+        if smaller is None:
             return FundedBuy(order, None), cash
+        sizing = smaller
         friction = _friction(order, sizing)
 
     cost = sizing.amount_native + friction
