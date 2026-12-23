@@ -23,6 +23,11 @@ vi.mock('../../../api/client', () => ({
     scanScbEmail: vi.fn(),
     commitScbTrades: vi.fn(),
     streamBatchScbSync: vi.fn(),
+    getArrGoldEmails: vi.fn(),
+    scanArrGoldEmail: vi.fn(),
+    commitArrGoldTrades: vi.fn(),
+    streamBatchArrGoldSync: vi.fn(),
+    getActualPortfolioState: vi.fn(),
     getScbEmailHtmlUrl: vi.fn(() => '/api/portfolio/scb/emails/test_msg/html'),
   },
 }))
@@ -32,26 +37,99 @@ describe('DimeSyncModal', () => {
   const onClose = vi.fn()
   const onSuccess = vi.fn()
 
+  const openOptions = () => fireEvent.click(screen.getByRole('button', { name: 'ตัวเลือกเพิ่มเติม' }))
+
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    vi.mocked(api.fetchDimePdfBlob).mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))
   })
 
-  it('renders initial upload tab and switches to email tab', async () => {
+  it('opens on Gmail with one main button and the rest folded away', () => {
     render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
 
-    expect(screen.getByText('Sync ข้อมูลรายการเทรด (Transaction Sync)')).toBeInTheDocument()
-    expect(screen.getByText(/โบรกเกอร์ \/ ผู้ให้บริการ/)).toBeInTheDocument()
-    expect(screen.getByText('Dime!')).toBeInTheDocument()
-    expect(screen.getByText('WealthX')).toBeInTheDocument()
-    expect(screen.queryByText('InnovestX')).toBeNull()
-    expect(screen.queryByText('Streaming / Settrade')).toBeNull()
-    expect(screen.queryByText('Interactive Brokers')).toBeNull()
-    expect(screen.getByText('📤 อัปโหลดไฟล์ PDF')).toBeInTheDocument()
-    expect(screen.getByText('📧 ค้นหาจาก Gmail')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'ดึงรายการซื้อขายจาก Gmail' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Dime!/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'ดึงรายการใหม่จาก Dime!' })).toBeEnabled()
+    expect(screen.queryByLabelText('รหัสเปิดไฟล์ PDF')).toBeNull()
+  })
 
-    // Switch to email tab
-    fireEvent.click(screen.getByText('📧 ค้นหาจาก Gmail'))
-    expect(screen.getByPlaceholderText(/คำค้นหา เช่น Dime Confirmation/)).toBeInTheDocument()
+  it('offers only the options the chosen broker has', () => {
+    render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
+    openOptions()
+    const shown = () => [
+      screen.queryByLabelText('รหัสเปิดไฟล์ PDF') !== null,
+      screen.queryByRole('button', { name: 'เลือกไฟล์' }) !== null,
+      screen.queryByLabelText('สแกนอีเมลเก่าซ้ำทั้งหมด') !== null,
+      screen.queryByLabelText('เลือกอีเมลทีละฉบับ') !== null,
+    ]
+
+    expect(shown()).toEqual([true, true, true, true])
+    fireEvent.click(screen.getByRole('button', { name: /^WealthX/ }))
+    expect(shown()).toEqual([true, true, true, true])
+    fireEvent.click(screen.getByRole('button', { name: /^SCB/ }))
+    expect(shown()).toEqual([false, false, false, true])
+    fireEvent.click(screen.getByRole('button', { name: /^ARR Gold/ }))
+    expect(shown()).toEqual([false, false, true, true])
+  })
+
+  it('sends the options to a full Gmail sync and never carries them to another broker', async () => {
+    render(<DimeSyncModal portfolioId="p1" onClose={onClose} onSuccess={onSuccess} />)
+    openOptions()
+    fireEvent.change(screen.getByLabelText('รหัสเปิดไฟล์ PDF'), { target: { value: ' secret ' } })
+    fireEvent.click(screen.getByLabelText('สแกนอีเมลเก่าซ้ำทั้งหมด'))
+    fireEvent.click(screen.getByRole('button', { name: 'ดึงรายการใหม่จาก Dime!' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^ARR Gold/ })).toBeEnabled())
+    expect(vi.mocked(api.streamBatchDimeSync).mock.calls[0]![0]).toEqual({
+      password: 'secret', force_rescan: true, portfolio_id: 'p1',
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /^WealthX/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'ดึงรายการใหม่จาก WealthX' }))
+    await waitFor(() => expect(api.streamBatchWealthXSync).toHaveBeenCalled())
+    expect(vi.mocked(api.streamBatchWealthXSync).mock.calls[0]![0]).toEqual({
+      password: undefined, force_rescan: false, portfolio_id: 'p1',
+    })
+  })
+
+  it('shows progress and locks the broker choice while syncing', async () => {
+    let finish = () => {}
+    vi.mocked(api.streamBatchArrGoldSync).mockImplementation(async (_payload, callbacks) => {
+      callbacks.onProgress?.({ current: 3, total: 12, percent: 25 })
+      await new Promise<void>((resolve) => { finish = resolve })
+      callbacks.onComplete?.({ items: [], already_in_portfolio_count: 12 } as never)
+    })
+    render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
+    fireEvent.click(screen.getByRole('button', { name: /^ARR Gold/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'ดึงรายการใหม่จาก ARR Gold' }))
+
+    expect(await screen.findByText('กำลังอ่านฉบับที่ 3 จาก 12')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
+    expect(screen.getByRole('button', { name: /^Dime!/ })).toBeDisabled()
+
+    finish()
+    expect(await screen.findByText('ไม่มีรายการใหม่ มีในพอร์ตแล้วทั้ง 12 รายการ')).toBeInTheDocument()
+  })
+
+  it('opens the password field when a PDF turns out to be locked', async () => {
+    vi.mocked(api.streamBatchDimeSync).mockRejectedValue(new Error('ไฟล์ถูกเข้ารหัส กรุณาระบุรหัสผ่าน'))
+    render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
+    fireEvent.click(screen.getByRole('button', { name: 'ดึงรายการใหม่จาก Dime!' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('กรุณาระบุรหัสผ่าน')
+    expect(screen.getByLabelText('รหัสเปิดไฟล์ PDF')).toBeInTheDocument()
+  })
+
+  it('shows set-aside confirmations even when nothing new was found', async () => {
+    vi.mocked(api.streamBatchDimeSync).mockImplementation(async (_payload, callbacks) => {
+      callbacks.onWarning?.({ subject: 'Old note', reason: 'missing Order ID' })
+      callbacks.onComplete?.({ scan_id: '', item_count: 0, items: [], warnings: [], skipped_synced_count: 0 })
+    })
+    render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
+    fireEvent.click(screen.getByRole('button', { name: 'ดึงรายการใหม่จาก Dime!' }))
+
+    expect(await screen.findByText('พักไว้ 1 ฉบับที่ต้องตรวจเอง')).toBeInTheDocument()
+    expect(screen.getByText('missing Order ID')).toBeInTheDocument()
+    expect(screen.getByText('ไม่พบรายการใหม่')).toBeInTheDocument()
   })
 
   it('searches Gmail emails and triggers email analysis', async () => {
@@ -100,8 +178,7 @@ describe('DimeSyncModal', () => {
 
     render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
 
-    // Switch to email tab
-    fireEvent.click(screen.getByText('📧 ค้นหาจาก Gmail'))
+    openOptions()
     fireEvent.click(screen.getByRole('button', { name: 'ค้นหา' }))
 
     await waitFor(() => {
@@ -109,12 +186,12 @@ describe('DimeSyncModal', () => {
     })
 
     // Click Analyze
-    fireEvent.click(screen.getByRole('button', { name: 'ดึงและวิเคราะห์' }))
+    fireEvent.click(screen.getByRole('button', { name: 'เปิดรายการ' }))
 
     await waitFor(() => {
-      expect(screen.getByText('ตรวจสอบรายการที่พบ (1 รายการ)')).toBeInTheDocument()
+      expect(screen.getByText('พบ 1 รายการจาก Dime!')).toBeInTheDocument()
       expect(screen.getByText('AAPL')).toBeInTheDocument()
-      expect(screen.getByText('1501.61 USD')).toBeInTheDocument()
+      expect(screen.getByText('1,501.61 USD')).toBeInTheDocument()
     })
   })
 
@@ -163,17 +240,20 @@ describe('DimeSyncModal', () => {
 
     render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
 
-    // Trigger upload
+    openOptions()
     const file = new File(['%PDF-1.4 mock content'], 'test.pdf', { type: 'application/pdf' })
-    const input = screen.getByText('คลิกเพื่อเลือกไฟล์ PDF หรือลากไฟล์มาวางที่นี่')
-    fireEvent.click(input)
+    fireEvent.change(screen.getByLabelText('ไฟล์ PDF'), { target: { files: [file] } })
 
-    // Trigger analyze
-    await api.scanDimeUpload(file)
+    const save = await screen.findByRole('button', { name: 'บันทึก 1 รายการ' })
+    expect(api.scanDimeUpload).toHaveBeenCalledWith(file, undefined)
+    fireEvent.click(save)
 
-    // Simulate staged result
-    fireEvent.click(screen.getByText('📧 ค้นหาจาก Gmail'))
-    // Directly test commit button when staged
+    expect(await screen.findByText('บันทึกแล้ว 1 รายการ')).toBeInTheDocument()
+    expect(api.commitDimeTrades).toHaveBeenCalledWith('scan_upload_456', 'default', ['item_2'])
+    // Cannot be saved again while the dialog waits to close
+    expect(screen.getByRole('button', { name: 'กำลังบันทึก...' })).toBeDisabled()
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(mockState), { timeout: 2000 })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('triggers 1-click batch sync and renders progress and items', async () => {
@@ -233,24 +313,19 @@ describe('DimeSyncModal', () => {
 
     render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
 
-    // Switch to email tab
-    fireEvent.click(screen.getByText('📧 ค้นหาจาก Gmail'))
-
-    expect(screen.getByText('ซิงค์ข้อมูลทั้งหมดอัตโนมัติ (Sync All Confirmation Notes)')).toBeInTheDocument()
-
     // Trigger Sync All
-    fireEvent.click(screen.getByRole('button', { name: /ดึงและนำเข้าข้อมูลทั้งหมด \(Sync All\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^ดึงรายการใหม่จาก/ }))
 
     await waitFor(() => {
-      expect(screen.getByText('ตรวจสอบรายการที่พบ (1 รายการ)')).toBeInTheDocument()
+      expect(screen.getByText('พบ 1 รายการจาก Dime!')).toBeInTheDocument()
       expect(screen.getByText('NVDA')).toBeInTheDocument()
       expect(screen.getByText('ORD_NVDA_01')).toBeInTheDocument()
-      expect(screen.getByText(/พบข้อควรระวัง \/ รายการที่ถูกพัก \(Quarantined\)/)).toBeInTheDocument()
-      expect(screen.getByText('📄 ดูเอกสาร PDF')).toBeInTheDocument()
+      expect(screen.getByText('พักไว้ 1 ฉบับที่ต้องตรวจเอง')).toBeInTheDocument()
+      expect(screen.getByText('ดูเอกสาร')).toBeInTheDocument()
     })
 
-    // Click "📄 ดูเอกสาร PDF" to open inspection modal
-    fireEvent.click(screen.getByText('📄 ดูเอกสาร PDF'))
+    // Click "ดูเอกสาร" to open inspection modal
+    fireEvent.click(screen.getByText('ดูเอกสาร'))
     expect(screen.getByRole('heading', { name: 'confirm_old.pdf' })).toBeInTheDocument()
     expect(screen.getAllByText(/Quarantined due to missing Order ID/).length).toBeGreaterThanOrEqual(2)
   })
@@ -294,22 +369,16 @@ describe('DimeSyncModal', () => {
     render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
 
     // Click WealthX card
-    fireEvent.click(screen.getByText('WealthX'))
-    expect(screen.getByText('WealthX กองทุนรวมไทย')).toBeInTheDocument()
-
-    // Switch to email tab
-    fireEvent.click(screen.getByText('📧 ค้นหาจาก Gmail'))
-    expect(screen.getByText(/ซิงค์ใบยืนยัน WealthX ทั้งหมดอัตโนมัติ/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^WealthX/ }))
 
     // Trigger Sync All
-    fireEvent.click(screen.getByRole('button', { name: /ดึงและนำเข้าข้อมูลทั้งหมด \(Sync All\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^ดึงรายการใหม่จาก/ }))
 
     await waitFor(() => {
-      expect(screen.getByText('ตรวจสอบรายการที่พบ (1 รายการ)')).toBeInTheDocument()
+      expect(screen.getByText('พบ 1 รายการจาก WealthX')).toBeInTheDocument()
       expect(screen.getByText('TLWORLD-X')).toBeInTheDocument()
       expect(screen.getByText('2392606120006840')).toBeInTheDocument()
-      expect(screen.getByText('10000.00 THB')).toBeInTheDocument()
-      expect(screen.getByText(/WealthX Confirmation \(กองทุนรวมไทย\)/)).toBeInTheDocument()
+      expect(screen.getAllByText('10,000.00 THB')).toHaveLength(2)
     })
   })
 
@@ -353,18 +422,16 @@ describe('DimeSyncModal', () => {
     render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
 
     // Click SCB card
-    fireEvent.click(screen.getByText('SCB (Thai Funds)'))
-    expect(screen.getByText(/SCBAM Fund Click \(Direct Email Confirmation\)/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^SCB/ }))
 
     // Trigger Sync All
-    fireEvent.click(screen.getByRole('button', { name: /ดึงและนำเข้าข้อมูลทั้งหมด \(Sync All\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^ดึงรายการใหม่จาก/ }))
 
     await waitFor(() => {
-      expect(screen.getByText('ตรวจสอบรายการที่พบ (1 รายการ)')).toBeInTheDocument()
+      expect(screen.getByText('พบ 1 รายการจาก SCB')).toBeInTheDocument()
       expect(screen.getByText('SCBS&P500E')).toBeInTheDocument()
       expect(screen.getByText('SCB-ADV-2025-12-26-15.58.25.068380')).toBeInTheDocument()
-      expect(screen.getByText('8000.00 THB')).toBeInTheDocument()
-      expect(screen.getByText(/SCBAM Fund Click \(กองทุนรวมไทย\)/)).toBeInTheDocument()
+      expect(screen.getAllByText('8,000.00 THB')).toHaveLength(2)
     })
   })
 
@@ -435,26 +502,23 @@ describe('DimeSyncModal', () => {
 
     render(<DimeSyncModal portfolioId="default" onClose={onClose} onSuccess={onSuccess} />)
 
-    // Switch to email tab
-    fireEvent.click(screen.getByText('📧 ค้นหาจาก Gmail'))
-
     // Trigger Sync All
-    fireEvent.click(screen.getByRole('button', { name: /ดึงและนำเข้าข้อมูลทั้งหมด \(Sync All\)/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^ดึงรายการใหม่จาก/ }))
 
     await waitFor(() => {
-      expect(screen.getByText('ตรวจสอบรายการที่พบ (2 รายการ)')).toBeInTheDocument()
-      expect(screen.getByText('ยืนยันนำเข้า 2 รายการ')).toBeInTheDocument()
+      expect(screen.getByText('พบ 2 รายการจาก Dime!')).toBeInTheDocument()
+      expect(screen.getByText('บันทึก 2 รายการ')).toBeInTheDocument()
     })
 
     // Uncheck MSFT (item_2)
-    const msftCheckbox = screen.getByLabelText(/Select MSFT 2026-08-02/)
+    const msftCheckbox = screen.getByLabelText('เลือก MSFT 2026-08-02')
     fireEvent.click(msftCheckbox)
 
     // Now button should show 1 item
-    expect(screen.getByText('ยืนยันนำเข้า 1 รายการ')).toBeInTheDocument()
+    expect(screen.getByText('บันทึก 1 รายการ')).toBeInTheDocument()
 
     // Click commit
-    const commitBtn = screen.getByRole('button', { name: /ยืนยันนำเข้า 1 รายการ/ })
+    const commitBtn = screen.getByRole('button', { name: /บันทึก 1 รายการ/ })
     fireEvent.click(commitBtn)
 
     await waitFor(() => {
