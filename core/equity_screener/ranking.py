@@ -155,6 +155,8 @@ def screen(
             fundamentals_source=source,
             accounts_currency=currency,
             fiscal_end=rows[-1].fiscal_end if rows else None,
+            latest_revenue=rows[-1].revenue if rows else None,
+            latest_net_income=rows[-1].net_income if rows else None,
             years_used=len(rows),
         )
 
@@ -187,19 +189,18 @@ def screen(
     not_ranked: Dict[str, Dict[str, int]] = {}
     membership: Dict[str, Membership] = {}
     for name, recipe in RECIPES.items():
-        reasons: Counter[str] = Counter()
         results: Dict[str, RecipeResult] = {}
         for symbol, s in stocks.items():
             if not years[symbol]:
-                reasons["history_too_short"] += 1
+                s.not_ranked[name] = "history_too_short"
                 continue
             reason = _gate(name, s, years[symbol], market.dividend_growers)
             if reason:
-                reasons[reason] += 1
+                s.not_ranked[name] = reason
                 continue
             scored = _score(s, recipe.weights(s.member.is_financial))
             if scored is None:
-                reasons["not_enough_data"] += 1
+                s.not_ranked[name] = "not_enough_data"
                 continue
             results[symbol] = RecipeResult(score=scored[0], sector_percentile=Decimal(0), factors_used_pct=scored[1])
         for symbol, value in _rank_within_sectors(stocks, {s: r.score for s, r in results.items()}).items():
@@ -208,7 +209,7 @@ def screen(
         for rank, symbol in enumerate(sorted(results, key=lambda s: (-results[s].score, s)), start=1):
             results[symbol].rank = rank
             stocks[symbol].recipes[name] = results[symbol]
-        not_ranked[name] = dict(reasons)
+        not_ranked[name] = dict(Counter(s.not_ranked[name] for s in stocks.values() if name in s.not_ranked))
 
     return ScreenResult(
         stocks=list(stocks.values()),

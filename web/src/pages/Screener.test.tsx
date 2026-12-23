@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../api/client'
-import type { ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
+import type { PortfolioFitDTO, ScreenerRankingDTO, ScreenerStockDTO, StockFitDTO } from '../api/types'
 import Screener from './Screener'
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -17,6 +17,8 @@ vi.mock('../api/client', async (importOriginal) => {
       listPortfolios: vi.fn(),
       getActualWatchlist: vi.fn(),
       upsertWatchlistItem: vi.fn(),
+      getScreenerPortfolioFit: vi.fn(),
+      checkScreenerAccounts: vi.fn(),
     },
   }
 })
@@ -43,6 +45,7 @@ const stock = (symbol: string, rank: number, changes: Partial<ScreenerStockDTO> 
   years_used: 5,
   fiscal_end: '2025-12-31',
   fundamentals_source: 'sec',
+  tracking_ref: `screener:us:value:us-1.1:2026-12-23:rank-${rank}:on-list:none`,
   ...changes,
 })
 
@@ -62,6 +65,35 @@ const ranking = (changes: Partial<ScreenerRankingDTO> = {}): ScreenerRankingDTO 
   ...changes,
 })
 
+const stockFit = (symbol: string, changes: Partial<StockFitDTO> = {}): StockFitDTO => ({
+  symbol,
+  policy_fit: 'pass',
+  policy_reasons: [],
+  capacity_status: 'available',
+  issuer_room_thb: 80_000,
+  sector_room_thb: 39_000,
+  direct_value_thb: 0,
+  indirect_value_thb: 0,
+  weight_pct: 0,
+  through_funds: [],
+  ...changes,
+})
+
+const portfolioFit = (changes: Partial<PortfolioFitDTO> = {}): PortfolioFitDTO => ({
+  portfolio_id: 'default',
+  has_confirmed_policy: true,
+  written_exclusions: ['หุ้นที่ยังไม่มีกำไรสุทธิ'],
+  fund_holdings_known_pct: 25.6,
+  single_stock_cap_pct: 10,
+  cap_is_investors_own: true,
+  sector_cap_pct: 30,
+  stocks: [
+    stockFit('DOX'),
+    stockFit('BRK-B', { direct_value_thb: 1000, indirect_value_thb: 1275, weight_pct: 6.4, through_funds: ['SCBS&P500E'] }),
+  ],
+  ...changes,
+})
+
 const show = (url = '/screener?recipe=value') =>
   render(
     <MemoryRouter initialEntries={[url]}>
@@ -75,6 +107,7 @@ describe('Screener page', () => {
     vi.mocked(api.getScreenerRanking).mockResolvedValue(ranking())
     vi.mocked(api.refreshScreener).mockResolvedValue({ started: true })
     vi.mocked(api.listPortfolios).mockResolvedValue([{ id: 'default', name: 'หลัก' }])
+    vi.mocked(api.getScreenerPortfolioFit).mockResolvedValue(portfolioFit())
     vi.mocked(api.getActualWatchlist).mockResolvedValue({ last_updated: null, items: [] })
   })
   afterEach(() => {
@@ -136,7 +169,92 @@ describe('Screener page', () => {
     expect(payload.notes).toMatch(
       /^เหตุผลที่สนใจ: ราคาถูก\nจะเลิกสนใจเมื่อ: รายได้หด\nคัดจากสูตรราคาถูก us-1\.1 อันดับ 1 วันที่ /,
     )
-    expect(payload.source_refs).toEqual(['screener:us:value:us-1.1:2026-12-23:rank-1'])
+    expect(payload.source_refs).toEqual(['screener:us:value:us-1.1:2026-12-23:rank-1:on-list:none'])
+  })
+
+  it('compares every listed stock with the chosen portfolio', async () => {
+    show('/screener?recipe=value&portfolio=growth')
+    expect(await screen.findByText('ถืออยู่แล้ว 6.4% (รวมในกองทุน)')).toBeInTheDocument()
+    expect(api.getScreenerPortfolioFit).toHaveBeenCalledExactlyOnceWith(['DOX', 'BRK-B'], 'growth')
+    expect(screen.getByText('หุ้นที่ยังไม่มีกำไรสุทธิ')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'รายละเอียด BRK-B' }))
+    expect(screen.getByText('อย่างน้อย ฿1,275 (SCBS&P500E)')).toBeInTheDocument()
+    expect(screen.getByText('ไม่เกิน ฿39,000 (sector ไม่เกิน 30% ค่าเริ่มต้นของระบบ)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'รายละเอียด DOX' }))
+    expect(screen.getByText('ไม่พบในหุ้นหลักที่กองทุนเปิดเผย')).toBeInTheDocument()
+  })
+
+  it('marks stocks that break a rule or a cap, and never calls unknown room free', async () => {
+    vi.mocked(api.getScreenerPortfolioFit).mockResolvedValue(
+      portfolioFit({
+        stocks: [
+          stockFit('DOX', { policy_fit: 'fail', capacity_status: 'constrained', sector_room_thb: 0 }),
+          stockFit('BRK-B', { capacity_status: 'unknown', issuer_room_thb: null, sector_room_thb: null }),
+        ],
+      }),
+    )
+    show()
+    expect(await screen.findByText('ชนข้อห้ามของคุณ')).toBeInTheDocument()
+    expect(screen.getByText('พอร์ตเต็มเพดานแล้ว')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'รายละเอียด BRK-B' }))
+    expect(screen.getByText(/ยังไม่รู้ เพราะข้อมูลในกองทุนไม่พอ/)).toBeInTheDocument()
+  })
+
+  it('says when the limit is the investor own rule', async () => {
+    vi.mocked(api.getScreenerPortfolioFit).mockResolvedValue(portfolioFit({ stocks: [stockFit('DOX', { issuer_room_thb: 20_000 })] }))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'รายละเอียด DOX' }))
+    expect(await screen.findByText('ไม่เกิน ฿20,000 (หุ้นเดียวไม่เกิน 10% ตามหลักลงทุนของคุณ)')).toBeInTheDocument()
+  })
+
+  it('shows filed amounts in the currency of the accounts', async () => {
+    vi.mocked(api.getScreenerRanking).mockResolvedValue(ranking({ stocks: [stock('ENB', 1, { reporting_currency: 'CAD' })] }))
+    vi.mocked(api.checkScreenerAccounts).mockResolvedValue({
+      symbol: 'ENB',
+      status: 'matches',
+      fiscal_end: '2025-12-31',
+      is_financial: false,
+      figures: [],
+      latest_quarter: { end: '2026-09-30', revenue: 21_077_000_000, net_income: null },
+    })
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'รายละเอียด ENB' }))
+    await userEvent.click(screen.getByRole('button', { name: 'เทียบกับงบ SEC' }))
+    expect(await screen.findByText(/รายได้ 21\.1B CAD/)).toBeInTheDocument()
+  })
+
+  it('keeps the ranking when the portfolio cannot be compared', async () => {
+    vi.mocked(api.getScreenerPortfolioFit).mockRejectedValue(new ApiError(503, 'busy'))
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'รายละเอียด DOX' }))
+    expect(await screen.findByText('เทียบกับพอร์ตไม่สำเร็จ')).toBeInTheDocument()
+  })
+
+  it('checks the accounts only on request and can be asked again after a failure', async () => {
+    vi.mocked(api.checkScreenerAccounts)
+      .mockRejectedValueOnce(new ApiError(503, 'busy'))
+      .mockResolvedValueOnce({
+        symbol: 'DOX',
+        status: 'differs',
+        fiscal_end: '2025-09-30',
+        is_financial: false,
+        newer_fiscal_end: '2026-09-30',
+        figures: [
+          { name: 'revenue', used: 4_500_000_000, filed: 5_000_000_000, gap_pct: 10, matches: false },
+          { name: 'net_income', used: null, filed: 560_000_000, gap_pct: null, matches: null },
+        ],
+        latest_quarter: { end: '2026-09-30', revenue: 1_200_000_000, net_income: -5_000_000, revenue_change_pct: 4.2, net_income_change_pct: null },
+      })
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'รายละเอียด DOX' }))
+    expect(api.checkScreenerAccounts).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'เทียบกับงบ SEC' }))
+    expect(await screen.findByText(/ดึงงบไม่สำเร็จ/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'เทียบกับงบ SEC' }))
+    expect(await screen.findByText(/ต่างจากงบที่ยื่นต่อ SEC เกิน 5%/)).toBeInTheDocument()
+    expect(screen.getByText('$4.5B')).toBeInTheDocument()
+    expect(screen.getByText(/อันดับยังใช้งบปีก่อนหน้า/)).toBeInTheDocument()
+    expect(screen.getByText(/รายได้ \$1\.2B \(\+4\.2% จากปีก่อน\) กำไรสุทธิ -\$5\.0M/)).toBeInTheDocument()
   })
 
   it('does not offer to add a stock that is already watched, whatever the spelling', async () => {

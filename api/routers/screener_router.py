@@ -1,12 +1,21 @@
 """HTTP routes for the US stock screener."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 
 from api.auth import require_session
-from api.dependencies import get_equity_screener_service
+from api.dependencies import get_equity_screener_service, get_screener_follow_up_service
+from api.error_mapping import handle_domain_exceptions
+from application.equity.screener_follow_up import AccountsUnavailableError, ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService, ScreenerUnavailableError
-from schemas.screener_schemas import RecipeName, ScreenerRankingDTO, ScreenerRefreshDTO
+from schemas.screener_schemas import (
+    AccountsCheckDTO,
+    PortfolioFitDTO,
+    RecipeName,
+    ScreenerRankingDTO,
+    ScreenerRefreshDTO,
+    WatchlistChangesDTO,
+)
 
 router = APIRouter(prefix="/api/screener", tags=["screener"], dependencies=[Depends(require_session)])
 
@@ -41,3 +50,41 @@ def refresh_us_ranking(
 ) -> ScreenerRefreshDTO:
     """สร้างอันดับใหม่เบื้องหลัง"""
     return ScreenerRefreshDTO(started=service.start_refresh())
+
+
+@router.get("/us/portfolio-fit", response_model=PortfolioFitDTO)
+def get_portfolio_fit(
+    symbols: str = Query(..., max_length=600, description="Up to 50 symbols from the ranking, separated by commas"),
+    portfolio_id: str = Query("default"),
+    service: ScreenerFollowUpService = Depends(get_screener_follow_up_service),
+) -> PortfolioFitDTO:
+    """เทียบหุ้นในอันดับกับหลักลงทุน เพดานการถือ และสิ่งที่พอร์ตถืออยู่แล้วทั้งทางตรงและผ่านกองทุน"""
+    with handle_domain_exceptions():
+        return PortfolioFitDTO.model_validate(service.portfolio_fit(symbols.split(","), portfolio_id=portfolio_id))
+
+
+@router.get("/us/watchlist-changes", response_model=WatchlistChangesDTO)
+def get_watchlist_changes(
+    portfolio_id: str = Query("default"),
+    service: ScreenerFollowUpService = Depends(get_screener_follow_up_service),
+) -> WatchlistChangesDTO:
+    """หุ้นใน Watchlist ที่คัดมาจากสูตร เปลี่ยนไปอย่างไรนับจากวันที่เพิ่ม"""
+    try:
+        with handle_domain_exceptions():
+            return WatchlistChangesDTO.model_validate(service.watchlist_changes(portfolio_id=portfolio_id))
+    except ScreenerUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/us/{symbol}/verify", response_model=AccountsCheckDTO)
+def check_accounts(
+    symbol: str = Path(..., pattern=r"^[A-Z0-9.\-]{1,12}$"),
+    service: ScreenerFollowUpService = Depends(get_screener_follow_up_service),
+) -> AccountsCheckDTO:
+    """เทียบงบที่ใช้จัดอันดับกับงบที่บริษัทยื่นต่อ SEC (ครั้งแรกของแต่ละบริษัทอาจใช้เวลานาน)"""
+    try:
+        return AccountsCheckDTO.model_validate(service.check_accounts(symbol))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except AccountsUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

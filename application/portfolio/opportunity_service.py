@@ -10,10 +10,11 @@ Adheres strictly to Hexagonal Architecture: depends only on ports and domain.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from application.portfolio.candidate_pool_service import CandidatePoolService
 from application.portfolio.opportunity_ports import (
@@ -25,7 +26,10 @@ from application.portfolio.opportunity_ports import (
     WatchlistReaderPort,
 )
 from core.opportunity_finder.evaluator import OpportunityEvaluator
-from core.opportunity_finder.models import OpportunityReport
+from core.opportunity_finder.models import ListedStock, OpportunityCandidate, OpportunityReport, PortfolioFit, StockFit
+from core.opportunity_finder.policy import written_single_stock_cap
+from core.portfolio.sector_taxonomy import normalize_sector_name
+from core.portfolio.security_identity import company_key, resolve_security_identity, share_class_key
 from schemas.opportunity_schemas import (
     CandidateEvaluationResultDTO,
     OpportunityCandidateDTO,
@@ -33,6 +37,9 @@ from schemas.opportunity_schemas import (
 )
 
 log = logging.getLogger(__name__)
+
+SINGLE_STOCK_CAP_PCT = Decimal("15.0")
+SECTOR_CAP_PCT = Decimal("30.0")
 
 
 def _to_decimal(val: Any) -> Decimal:
@@ -44,6 +51,29 @@ def _to_decimal(val: Any) -> Decimal:
         return Decimal(str(val))
     except Exception:
         return Decimal("0")
+
+
+@dataclass
+class _PortfolioContext:
+    state: Any
+    state_error: Optional[Exception]
+    total_nav_thb: Decimal
+    available_cash_thb: Decimal
+    look_through_report: Any
+    look_through_coverage_pct: Decimal
+    sector_exposures_thb: Dict[str, Decimal] = field(default_factory=dict)
+    confirmed_axis: Optional[Dict[str, Any]] = None
+    applied_buckets: List[Dict[str, Any]] = field(default_factory=list)
+
+
+def _exposures_of(stock: ListedStock, exposures: Iterable[Any]) -> List[Any]:
+    """Every holding of the same company: other share classes and foreign listings count toward one cap."""
+    symbol, company = share_class_key(stock.symbol), company_key(stock.name)
+    return [
+        e
+        for e in exposures
+        if (e.market == "US" and share_class_key(e.ticker) == symbol) or (company and company_key(e.company_name) == company)
+    ]
 
 
 class PortfolioOpportunityService:
@@ -91,12 +121,87 @@ class PortfolioOpportunityService:
             if now - cached["timestamp"] < self._cache_ttl_seconds:
                 return cached["dto"]
 
+        # 1-3. Portfolio state, exposures and investor policy
+        ctx = self._load_portfolio(portfolio_id)
+        portfolio_state = ctx.state
+        summary = getattr(portfolio_state, "summary", None)
+
+        # 4. Macro Rotation Snapshot
+        sector_rotation_data = None
+        try:
+            sector_rotation_data = self._macro_reader.get_latest_sector_rotation()
+        except Exception as e:
+            log.debug("Macro sector rotation reader error: %s", e)
+
+        # 5. Discover Candidates
+        candidates = self._candidate_pool_service.discover_candidates(
+            portfolio_id=portfolio_id,
+            look_through_report=ctx.look_through_report,
+        )
+
+        # 6. Read Sidecars
+        sidecars_map: Dict[str, Any] = {}
+        try:
+            sidecars_map = self._equity_reader.get_all_equity_sidecars()
+        except Exception as e:
+            log.warning("Could not load equity sidecars for opportunity evaluation: %s", e)
+
+        # 6.1 Resolve USD/THB FX rate for ADTV conversion
+        # No default rate: without a real FX, US ADTV stays "unverified_missing_fx" (fail closed).
+        usd_thb_fx_rate: Optional[Decimal] = None
+        raw_fx = getattr(summary, "usd_thb_rate", None)
+        if raw_fx is None and portfolio_state is not None:
+            fx_dict = getattr(portfolio_state, "fx_rates", None)
+            if isinstance(fx_dict, dict):
+                raw_fx = fx_dict.get("USDTHB") if "USDTHB" in fx_dict else fx_dict.get("USD_THB")
+        if raw_fx is not None:
+            try:
+                fx_dec = raw_fx if isinstance(raw_fx, Decimal) else Decimal(str(raw_fx))
+                if isinstance(raw_fx, bool) or not fx_dec.is_finite() or fx_dec <= Decimal("0"):
+                    usd_thb_fx_rate = Decimal("-1")
+                else:
+                    usd_thb_fx_rate = fx_dec
+            except (InvalidOperation, ValueError, TypeError):
+                usd_thb_fx_rate = Decimal("-1")
+
+        # 7. Pure Domain Evaluation
+        report = OpportunityEvaluator.evaluate_all(
+            candidates=candidates,
+            total_nav_thb=ctx.total_nav_thb,
+            available_cash_thb=ctx.available_cash_thb,
+            sector_exposures_thb=ctx.sector_exposures_thb,
+            portfolio_id=portfolio_id,
+            confirmed_axis=ctx.confirmed_axis,
+            applied_buckets=ctx.applied_buckets,
+            sidecars_map=sidecars_map,
+            sector_rotation_data=sector_rotation_data,
+            single_stock_cap_pct=SINGLE_STOCK_CAP_PCT,
+            sector_cap_pct=SECTOR_CAP_PCT,
+            look_through_coverage_pct=ctx.look_through_coverage_pct,
+            usd_thb_fx_rate=usd_thb_fx_rate,
+        )
+
+        # 8. Convert to API DTO
+        dto = self._convert_report_to_dto(report)
+
+        # Cache result
+        self._cache[portfolio_id] = {
+            "timestamp": now,
+            "dto": dto,
+        }
+
+        return dto
+
+    def _load_portfolio(self, portfolio_id: str) -> _PortfolioContext:
+        """Portfolio value, cash, exposures through funds and the investor's confirmed rules."""
         # 1. Fetch Portfolio State & NAV
+        state_error: Optional[Exception] = None
         try:
             portfolio_state = self._portfolio_reader.get_current_portfolio_state(portfolio_id=portfolio_id)
         except Exception as e:
             log.warning("Could not load portfolio state for '%s': %s", portfolio_id, e)
             portfolio_state = None
+            state_error = e
 
         summary = getattr(portfolio_state, "summary", None)
         total_nav_thb = _to_decimal(getattr(summary, "market_value_thb", 0) or getattr(summary, "total_value_thb", 0))
@@ -165,71 +270,98 @@ class PortfolioOpportunityService:
                     for t in portfolio_state.allocation_targets
                 ]
 
-        # 4. Macro Rotation Snapshot
-        sector_rotation_data = None
-        try:
-            sector_rotation_data = self._macro_reader.get_latest_sector_rotation()
-        except Exception as e:
-            log.debug("Macro sector rotation reader error: %s", e)
-
-        # 5. Discover Candidates
-        candidates = self._candidate_pool_service.discover_candidates(
-            portfolio_id=portfolio_id,
-            look_through_report=look_through_report,
-        )
-
-        # 6. Read Sidecars
-        sidecars_map: Dict[str, Any] = {}
-        try:
-            sidecars_map = self._equity_reader.get_all_equity_sidecars()
-        except Exception as e:
-            log.warning("Could not load equity sidecars for opportunity evaluation: %s", e)
-
-        # 6.1 Resolve USD/THB FX rate for ADTV conversion
-        # No default rate: without a real FX, US ADTV stays "unverified_missing_fx" (fail closed).
-        usd_thb_fx_rate: Optional[Decimal] = None
-        raw_fx = getattr(summary, "usd_thb_rate", None)
-        if raw_fx is None and portfolio_state is not None:
-            fx_dict = getattr(portfolio_state, "fx_rates", None)
-            if isinstance(fx_dict, dict):
-                raw_fx = fx_dict.get("USDTHB") if "USDTHB" in fx_dict else fx_dict.get("USD_THB")
-        if raw_fx is not None:
-            try:
-                fx_dec = raw_fx if isinstance(raw_fx, Decimal) else Decimal(str(raw_fx))
-                if isinstance(raw_fx, bool) or not fx_dec.is_finite() or fx_dec <= Decimal("0"):
-                    usd_thb_fx_rate = Decimal("-1")
-                else:
-                    usd_thb_fx_rate = fx_dec
-            except (InvalidOperation, ValueError, TypeError):
-                usd_thb_fx_rate = Decimal("-1")
-
-        # 7. Pure Domain Evaluation
-        report = OpportunityEvaluator.evaluate_all(
-            candidates=candidates,
+        return _PortfolioContext(
+            state=portfolio_state,
+            state_error=state_error,
             total_nav_thb=total_nav_thb,
             available_cash_thb=available_cash_thb,
+            look_through_report=look_through_report,
+            look_through_coverage_pct=look_through_coverage_pct,
             sector_exposures_thb=sector_exposures_thb,
-            portfolio_id=portfolio_id,
             confirmed_axis=confirmed_axis,
             applied_buckets=applied_buckets,
-            sidecars_map=sidecars_map,
-            sector_rotation_data=sector_rotation_data,
-            single_stock_cap_pct=Decimal("15.0"),
-            sector_cap_pct=Decimal("30.0"),
-            look_through_coverage_pct=look_through_coverage_pct,
-            usd_thb_fx_rate=usd_thb_fx_rate,
         )
 
-        # 8. Convert to API DTO
-        dto = self._convert_report_to_dto(report)
+    def evaluate_listed(self, stocks: Sequence[ListedStock], portfolio_id: str = "default") -> PortfolioFit:
+        """Check given US stocks against the investor's rules, the exposure caps and what the portfolio already holds.
 
-        # Cache result
-        self._cache[portfolio_id] = {
-            "timestamp": now,
-            "dto": dto,
+        Raises the portfolio reader's own error when there is no portfolio to compare with. Room is unknown,
+        never full, when the funds could not be looked through.
+        """
+        ctx = self._load_portfolio(portfolio_id)
+        if ctx.state_error is not None:
+            raise ctx.state_error
+        report = ctx.look_through_report
+        coverage = getattr(report, "coverage", None)
+        known_pct = min(coverage.fund_fetch_coverage, coverage.sector_coverage) if coverage else Decimal("0")
+        axis = ctx.confirmed_axis or {}
+        own_cap = written_single_stock_cap(axis)
+        stock_cap = min(own_cap or SINGLE_STOCK_CAP_PCT, SINGLE_STOCK_CAP_PCT)
+        sidecars = self._equity_reader.get_all_equity_sidecars() if axis.get("min_composite_score") is not None else {}
+
+        held = {stock.symbol: _exposures_of(stock, getattr(report, "holdings_exposure", [])) for stock in stocks}
+        candidates = []
+        for stock in stocks:
+            sector_en, sector_th = normalize_sector_name(stock.sector)
+            identity = resolve_security_identity(stock.symbol, market="US", company_name=stock.name, asset_type="EQUITY")
+            direct = sum((e.direct_value_thb for e in held[stock.symbol]), Decimal("0"))
+            indirect = sum((e.indirect_value_thb for e in held[stock.symbol]), Decimal("0"))
+            candidates.append(
+                OpportunityCandidate(
+                    security_id=identity.security_id,
+                    issuer_id=identity.issuer_id,
+                    symbol=identity.symbol,
+                    market=identity.market,
+                    currency=identity.currency,
+                    asset_type=identity.asset_type,
+                    company_name=stock.name,
+                    sector_name=sector_en,
+                    sector_name_th=sector_th,
+                    already_directly_held=direct > 0,
+                    current_direct_value_thb=direct,
+                    current_indirect_value_thb=indirect,
+                    current_total_exposure_thb=direct + indirect,
+                )
+            )
+        evaluated = OpportunityEvaluator.evaluate_all(
+            candidates=candidates,
+            total_nav_thb=ctx.total_nav_thb,
+            available_cash_thb=ctx.available_cash_thb,
+            sector_exposures_thb=ctx.sector_exposures_thb,
+            portfolio_id=portfolio_id,
+            confirmed_axis=ctx.confirmed_axis,
+            applied_buckets=ctx.applied_buckets,
+            sidecars_map=sidecars,
+            single_stock_cap_pct=stock_cap,
+            sector_cap_pct=SECTOR_CAP_PCT,
+            look_through_coverage_pct=known_pct,
+        )
+        nav = ctx.total_nav_thb
+        fits = {
+            r.candidate.symbol: StockFit(
+                symbol=r.candidate.symbol,
+                policy_fit=r.policy_fit,
+                policy_reasons=r.policy_reasons,
+                capacity_status=r.capacity_status,
+                issuer_room_thb=r.issuer_room_thb,
+                sector_room_thb=r.sector_room_thb,
+                direct_value_thb=r.candidate.current_direct_value_thb,
+                indirect_value_thb=r.candidate.current_indirect_value_thb,
+                weight_pct=r.candidate.current_total_exposure_thb / nav * 100 if nav > 0 else Decimal("0"),
+                through_funds=sorted({fund for e in held[r.candidate.symbol] for fund, _ in e.source_funds}),
+            )
+            for r in evaluated.candidates
         }
-
-        return dto
+        return PortfolioFit(
+            portfolio_id=portfolio_id,
+            has_confirmed_policy=bool(ctx.confirmed_axis),
+            written_exclusions=[str(t).strip() for t in axis.get("exclude_targets") or [] if str(t).strip()],
+            fund_holdings_known_pct=coverage.security_look_through_coverage if coverage else None,
+            single_stock_cap_pct=stock_cap,
+            cap_is_investors_own=stock_cap == own_cap,
+            sector_cap_pct=SECTOR_CAP_PCT,
+            stocks=[fits[s.symbol.strip().upper()] for s in stocks],
+        )
 
     @staticmethod
     def _convert_report_to_dto(report: OpportunityReport) -> PortfolioOpportunitiesResponseDTO:

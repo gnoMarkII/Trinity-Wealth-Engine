@@ -7,9 +7,28 @@ Enforces Hard Rule: Prohibitions cannot be compensated by positive scores in oth
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.opportunity_finder.models import OpportunityCandidate, PolicyFitStatus
+from core.portfolio.security_identity import share_class_key
+
+
+_ONE_STOCK = re.compile(r"single[\s-]?stock|หุ้นเดี่ยว|หุ้นเดียว|หุ้นตัวเดียว|หุ้นรายตัว|สินทรัพย์เดี่ยว", re.IGNORECASE)
+_AT_MOST = re.compile(r"เกิน\s*(\d+(?:\.\d+)?)\s*(?:%|เปอร์เซ็นต์)")
+
+
+def written_single_stock_cap(confirmed_axis: Optional[Dict[str, Any]]) -> Optional[Decimal]:
+    """The single-stock limit the investor wrote among their rules, or None when no rule states one plainly.
+
+    Callers may only use it to tighten a cap, so a misread sentence can never allow more.
+    """
+    caps = [
+        Decimal(found[0])
+        for rule in (confirmed_axis or {}).get("non_actions") or []
+        if _ONE_STOCK.search(str(rule)) and len(found := _AT_MOST.findall(str(rule))) == 1
+    ]
+    return min((c for c in caps if c > 0), default=None)
 
 
 def evaluate_policy_admissibility(
@@ -43,7 +62,7 @@ def evaluate_policy_admissibility(
     comp_clean = candidate.company_name.lower()
 
     for p_sym in prohibited_symbols:
-        if str(p_sym).strip().upper() == sym_clean:
+        if share_class_key(str(p_sym)) == share_class_key(sym_clean):
             reasons.append(f"Excluded by Investor Axis: Symbol '{sym_clean}' is in prohibited symbols list.")
             return "fail", reasons, None, None
 
@@ -58,7 +77,7 @@ def evaluate_policy_admissibility(
         t_clean = str(target).strip()
         if not t_clean:
             continue
-        if t_clean.upper() == sym_clean:
+        if share_class_key(t_clean) == share_class_key(sym_clean):
             reasons.append(f"Excluded by Investor Axis: Symbol '{sym_clean}' is in exclude targets list.")
             return "fail", reasons, None, None
         t_lower = t_clean.lower()
@@ -71,7 +90,7 @@ def evaluate_policy_admissibility(
         na_clean = str(na).strip()
         if not na_clean:
             continue
-        if na_clean.upper() == sym_clean:
+        if share_class_key(na_clean) == share_class_key(sym_clean):
             reasons.append(f"Excluded by Investor Axis non-action rule for symbol '{sym_clean}': '{na_clean}'.")
             return "fail", reasons, None, None
         if len(na_clean) >= 3 and na_clean.lower() in comp_clean:

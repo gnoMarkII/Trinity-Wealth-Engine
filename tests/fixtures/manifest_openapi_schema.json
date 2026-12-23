@@ -5612,6 +5612,43 @@
         ]
       }
     },
+    "/api/screener/us/portfolio-fit": {
+      "get": {
+        "operationId": "get_portfolio_fit_api_screener_us_portfolio_fit_get",
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Portfolio Fit",
+        "parameters": [
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 600,
+              "description": "Up to 50 symbols from the ranking, separated by commas",
+              "title": "Symbols"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/screener/us/refresh": {
       "post": {
         "operationId": "refresh_us_ranking_api_screener_us_refresh_post",
@@ -5623,6 +5660,58 @@
         "has_request_body": false,
         "responses": [
           "202"
+        ]
+      }
+    },
+    "/api/screener/us/watchlist-changes": {
+      "get": {
+        "operationId": "get_watchlist_changes_api_screener_us_watchlist_changes_get",
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Watchlist Changes",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/screener/us/{symbol}/verify": {
+      "get": {
+        "operationId": "check_accounts_api_screener_us__symbol__verify_get",
+        "tags": [
+          "screener"
+        ],
+        "summary": "Check Accounts",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9.\\-]{1,12}$",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
         ]
       }
     },

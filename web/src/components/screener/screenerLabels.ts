@@ -113,5 +113,13 @@ export function formatMarketCap(value: number | null | undefined): string {
   return value >= 1e12 ? `$${(value / 1e12).toFixed(2)}T` : `$${(value / 1e9).toFixed(1)}B`
 }
 
+/** Company accounts, in the currency they were filed in. */
+export function formatAccountsAmount(value: number | null | undefined, currency: string): string {
+  if (value == null) return '-'
+  const size = Math.abs(value)
+  const text = size >= 1e9 ? `${(value / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1 })}B` : `${(value / 1e6).toFixed(1)}M`
+  return currency === 'USD' ? `${value < 0 ? '-' : ''}$${text.replace('-', '')}` : `${text} ${currency}`
+}
+
 /** Watchlists may hold BRK.B where the screener says BRK-B. */
 export const symbolKey = (symbol: string) => symbol.trim().toUpperCase().replace('.', '-')

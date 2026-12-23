@@ -12063,6 +12063,150 @@
         }
       }
     },
+    "/api/screener/us/portfolio-fit": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Portfolio Fit",
+        "description": "\u0e40\u0e17\u0e35\u0e22\u0e1a\u0e2b\u0e38\u0e49\u0e19\u0e43\u0e19\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a\u0e01\u0e31\u0e1a\u0e2b\u0e25\u0e31\u0e01\u0e25\u0e07\u0e17\u0e38\u0e19 \u0e40\u0e1e\u0e14\u0e32\u0e19\u0e01\u0e32\u0e23\u0e16\u0e37\u0e2d \u0e41\u0e25\u0e30\u0e2a\u0e34\u0e48\u0e07\u0e17\u0e35\u0e48\u0e1e\u0e2d\u0e23\u0e4c\u0e15\u0e16\u0e37\u0e2d\u0e2d\u0e22\u0e39\u0e48\u0e41\u0e25\u0e49\u0e27\u0e17\u0e31\u0e49\u0e07\u0e17\u0e32\u0e07\u0e15\u0e23\u0e07\u0e41\u0e25\u0e30\u0e1c\u0e48\u0e32\u0e19\u0e01\u0e2d\u0e07\u0e17\u0e38\u0e19",
+        "operationId": "get_portfolio_fit_api_screener_us_portfolio_fit_get",
+        "parameters": [
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 600,
+              "description": "Up to 50 symbols from the ranking, separated by commas",
+              "title": "Symbols"
+            },
+            "description": "Up to 50 symbols from the ranking, separated by commas"
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioFitDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screener/us/watchlist-changes": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Watchlist Changes",
+        "description": "\u0e2b\u0e38\u0e49\u0e19\u0e43\u0e19 Watchlist \u0e17\u0e35\u0e48\u0e04\u0e31\u0e14\u0e21\u0e32\u0e08\u0e32\u0e01\u0e2a\u0e39\u0e15\u0e23 \u0e40\u0e1b\u0e25\u0e35\u0e48\u0e22\u0e19\u0e44\u0e1b\u0e2d\u0e22\u0e48\u0e32\u0e07\u0e44\u0e23\u0e19\u0e31\u0e1a\u0e08\u0e32\u0e01\u0e27\u0e31\u0e19\u0e17\u0e35\u0e48\u0e40\u0e1e\u0e34\u0e48\u0e21",
+        "operationId": "get_watchlist_changes_api_screener_us_watchlist_changes_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistChangesDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/screener/us/{symbol}/verify": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Check Accounts",
+        "description": "\u0e40\u0e17\u0e35\u0e22\u0e1a\u0e07\u0e1a\u0e17\u0e35\u0e48\u0e43\u0e0a\u0e49\u0e08\u0e31\u0e14\u0e2d\u0e31\u0e19\u0e14\u0e31\u0e1a\u0e01\u0e31\u0e1a\u0e07\u0e1a\u0e17\u0e35\u0e48\u0e1a\u0e23\u0e34\u0e29\u0e31\u0e17\u0e22\u0e37\u0e48\u0e19\u0e15\u0e48\u0e2d SEC (\u0e04\u0e23\u0e31\u0e49\u0e07\u0e41\u0e23\u0e01\u0e02\u0e2d\u0e07\u0e41\u0e15\u0e48\u0e25\u0e30\u0e1a\u0e23\u0e34\u0e29\u0e31\u0e17\u0e2d\u0e32\u0e08\u0e43\u0e0a\u0e49\u0e40\u0e27\u0e25\u0e32\u0e19\u0e32\u0e19)",
+        "operationId": "check_accounts_api_screener_us__symbol__verify_get",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9.\\-]{1,12}$",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsCheckDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -12086,6 +12230,93 @@
   },
   "components": {
     "schemas": {
+      "AccountsCheckDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "matches",
+              "differs",
+              "not_comparable",
+              "no_sec_data"
+            ],
+            "title": "Status"
+          },
+          "fiscal_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal End",
+            "description": "Fiscal year the rank used"
+          },
+          "used_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sec",
+                  "yahoo"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Source"
+          },
+          "is_financial": {
+            "type": "boolean",
+            "title": "Is Financial"
+          },
+          "newer_fiscal_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer Fiscal End",
+            "description": "A later fiscal year is filed but not in the rank yet"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/FigureCheckDTO"
+            },
+            "type": "array",
+            "title": "Figures"
+          },
+          "latest_quarter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatestQuarterDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "status",
+          "is_financial",
+          "figures"
+        ],
+        "title": "AccountsCheckDTO"
+      },
       "ActionPlaybookOption": {
         "properties": {
           "option_id": {
@@ -20806,6 +21037,68 @@
         ],
         "title": "FalsifierRuleDTO"
       },
+      "FigureCheckDTO": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "revenue",
+              "net_income"
+            ],
+            "title": "Name"
+          },
+          "used": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used"
+          },
+          "filed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filed"
+          },
+          "gap_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Pct"
+          },
+          "matches": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matches",
+            "description": "Within 5%; null when the two cannot be compared"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "FigureCheckDTO"
+      },
       "FinancialCellDTO": {
         "properties": {
           "value": {
@@ -25341,6 +25634,65 @@
         ],
         "title": "KnowledgeWriteResponse"
       },
+      "LatestQuarterDTO": {
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End"
+          },
+          "revenue": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue"
+          },
+          "net_income": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Income"
+          },
+          "revenue_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Change Pct",
+            "description": "Against the same quarter a year before"
+          },
+          "net_income_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Income Change Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "end"
+        ],
+        "title": "LatestQuarterDTO"
+      },
       "LineItemMetaDTO": {
         "properties": {
           "canonical_key": {
@@ -29477,6 +29829,69 @@
           "quant_narrative_alignment"
         ],
         "title": "PortfolioDTO"
+      },
+      "PortfolioFitDTO": {
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "title": "Portfolio Id"
+          },
+          "has_confirmed_policy": {
+            "type": "boolean",
+            "title": "Has Confirmed Policy"
+          },
+          "written_exclusions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Written Exclusions",
+            "description": "Exclusions in the investor's own words, for the reader to judge"
+          },
+          "fund_holdings_known_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fund Holdings Known Pct",
+            "description": "Share of fund money whose stocks are disclosed"
+          },
+          "single_stock_cap_pct": {
+            "type": "number",
+            "title": "Single Stock Cap Pct"
+          },
+          "cap_is_investors_own": {
+            "type": "boolean",
+            "title": "Cap Is Investors Own",
+            "description": "True when the investor wrote this limit; false for the system default"
+          },
+          "sector_cap_pct": {
+            "type": "number",
+            "title": "Sector Cap Pct"
+          },
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/StockFitDTO"
+            },
+            "type": "array",
+            "title": "Stocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio_id",
+          "has_confirmed_policy",
+          "written_exclusions",
+          "single_stock_cap_pct",
+          "cap_is_investors_own",
+          "sector_cap_pct",
+          "stocks"
+        ],
+        "title": "PortfolioFitDTO"
       },
       "PortfolioLookThroughReportDTO": {
         "properties": {
@@ -34909,6 +35324,11 @@
             "type": "integer",
             "title": "Years Used",
             "default": 0
+          },
+          "tracking_ref": {
+            "type": "string",
+            "title": "Tracking Ref",
+            "description": "Store with a watchlist item so later changes can be told apart from today's state"
           }
         },
         "type": "object",
@@ -34923,7 +35343,8 @@
           "factors_used_pct",
           "factors",
           "metrics",
-          "flags"
+          "flags",
+          "tracking_ref"
         ],
         "title": "ScreenerStockDTO"
       },
@@ -36631,6 +37052,97 @@
         },
         "type": "object",
         "title": "StartSessionRequest"
+      },
+      "StockFitDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "policy_fit": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "needs_review"
+            ],
+            "title": "Policy Fit",
+            "description": "Only names and sectors in the investor's rules are checked"
+          },
+          "policy_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Policy Reasons"
+          },
+          "capacity_status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "constrained",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Capacity Status"
+          },
+          "issuer_room_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Room Thb",
+            "description": "Room under the single-stock cap; at most this much"
+          },
+          "sector_room_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector Room Thb",
+            "description": "Room under the sector cap"
+          },
+          "direct_value_thb": {
+            "type": "number",
+            "title": "Direct Value Thb"
+          },
+          "indirect_value_thb": {
+            "type": "number",
+            "title": "Indirect Value Thb",
+            "description": "Held through funds; at least this much, because funds disclose only main holdings"
+          },
+          "weight_pct": {
+            "type": "number",
+            "title": "Weight Pct"
+          },
+          "through_funds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Through Funds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "policy_fit",
+          "policy_reasons",
+          "capacity_status",
+          "direct_value_thb",
+          "indirect_value_thb",
+          "weight_pct",
+          "through_funds"
+        ],
+        "title": "StockFitDTO"
       },
       "SummarizeRequest": {
         "properties": {
@@ -40425,6 +40937,133 @@
           "exceptions"
         ],
         "title": "WatchdogScanResponseDTO"
+      },
+      "WatchlistChangeDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "on_list",
+              "off_list",
+              "left_list",
+              "not_ranked",
+              "not_compared",
+              "recipe_changed"
+            ],
+            "title": "Status"
+          },
+          "needs_attention": {
+            "type": "boolean",
+            "title": "Needs Attention"
+          },
+          "recipe": {
+            "type": "string",
+            "enum": [
+              "quality",
+              "value",
+              "growth",
+              "dividend"
+            ],
+            "title": "Recipe"
+          },
+          "picked_on": {
+            "type": "string",
+            "title": "Picked On"
+          },
+          "picked_rank": {
+            "type": "integer",
+            "title": "Picked Rank"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Rule of the recipe that leaves the stock out now"
+          },
+          "new_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "New Warnings",
+            "description": "Warnings that were not there when it was picked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "status",
+          "needs_attention",
+          "recipe",
+          "picked_on",
+          "picked_rank",
+          "new_warnings"
+        ],
+        "title": "WatchlistChangeDTO"
+      },
+      "WatchlistChangesDTO": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "building"
+            ],
+            "title": "Status"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "refreshing": {
+            "type": "boolean",
+            "title": "Refreshing",
+            "description": "A newer ranking is being built; ask again",
+            "default": false
+          },
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistChangeDTO"
+            },
+            "type": "array",
+            "title": "Stocks",
+            "description": "Only stocks that were added from a ranking"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "stocks"
+        ],
+        "title": "WatchlistChangesDTO"
       },
       "WealthXBatchScanRequestDTO": {
         "properties": {

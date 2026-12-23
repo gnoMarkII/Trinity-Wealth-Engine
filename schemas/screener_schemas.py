@@ -1,9 +1,10 @@
 """Transport DTOs for the stock screener (/api/screener)."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 RecipeName = Literal["quality", "value", "growth", "dividend"]
 
@@ -37,6 +38,7 @@ class ScreenerStockDTO(BaseModel):
     fundamentals_source: Optional[Literal["sec", "yahoo"]] = None
     fiscal_end: Optional[str] = None
     years_used: int = 0
+    tracking_ref: str = Field(description="Store with a watchlist item so later changes can be told apart from today's state")
 
 
 class ScreenerRankingDTO(BaseModel):
@@ -59,3 +61,77 @@ class ScreenerRankingDTO(BaseModel):
 
 class ScreenerRefreshDTO(BaseModel):
     started: bool = Field(description="False when a refresh was already running")
+
+
+class StockFitDTO(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    symbol: str
+    policy_fit: Literal["pass", "fail", "needs_review"] = Field(description="Only names and sectors in the investor's rules are checked")
+    policy_reasons: List[str]
+    capacity_status: Literal["available", "constrained", "unknown", "not_applicable"]
+    issuer_room_thb: Optional[float] = Field(default=None, description="Room under the single-stock cap; at most this much")
+    sector_room_thb: Optional[float] = Field(default=None, description="Room under the sector cap")
+    direct_value_thb: float
+    indirect_value_thb: float = Field(description="Held through funds; at least this much, because funds disclose only main holdings")
+    weight_pct: float
+    through_funds: List[str]
+
+
+class PortfolioFitDTO(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    portfolio_id: str
+    has_confirmed_policy: bool
+    written_exclusions: List[str] = Field(description="Exclusions in the investor's own words, for the reader to judge")
+    fund_holdings_known_pct: Optional[float] = Field(default=None, description="Share of fund money whose stocks are disclosed")
+    single_stock_cap_pct: float
+    cap_is_investors_own: bool = Field(description="True when the investor wrote this limit; false for the system default")
+    sector_cap_pct: float
+    stocks: List[StockFitDTO]
+
+
+class WatchlistChangeDTO(BaseModel):
+    symbol: str
+    status: Literal["on_list", "off_list", "left_list", "not_ranked", "not_compared", "recipe_changed"]
+    needs_attention: bool
+    recipe: RecipeName
+    picked_on: str
+    picked_rank: int
+    rank: Optional[int] = None
+    reason: Optional[str] = Field(default=None, description="Rule of the recipe that leaves the stock out now")
+    new_warnings: List[str] = Field(description="Warnings that were not there when it was picked")
+
+
+class WatchlistChangesDTO(BaseModel):
+    status: Literal["ready", "building"]
+    as_of: Optional[str] = None
+    refreshing: bool = Field(default=False, description="A newer ranking is being built; ask again")
+    stocks: List[WatchlistChangeDTO] = Field(description="Only stocks that were added from a ranking")
+
+
+class FigureCheckDTO(BaseModel):
+    name: Literal["revenue", "net_income"]
+    used: Optional[float] = None
+    filed: Optional[float] = None
+    gap_pct: Optional[float] = None
+    matches: Optional[bool] = Field(default=None, description="Within 5%; null when the two cannot be compared")
+
+
+class LatestQuarterDTO(BaseModel):
+    end: date
+    revenue: Optional[float] = None
+    net_income: Optional[float] = None
+    revenue_change_pct: Optional[float] = Field(default=None, description="Against the same quarter a year before")
+    net_income_change_pct: Optional[float] = None
+
+
+class AccountsCheckDTO(BaseModel):
+    symbol: str
+    status: Literal["matches", "differs", "not_comparable", "no_sec_data"]
+    fiscal_end: Optional[str] = Field(default=None, description="Fiscal year the rank used")
+    used_source: Optional[Literal["sec", "yahoo"]] = None
+    is_financial: bool
+    newer_fiscal_end: Optional[date] = Field(default=None, description="A later fiscal year is filed but not in the rank yet")
+    figures: List[FigureCheckDTO]
+    latest_quarter: Optional[LatestQuarterDTO] = None

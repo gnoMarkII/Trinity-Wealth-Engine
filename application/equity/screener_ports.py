@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, Iterable, Optional, Protocol
+from typing import Any, Dict, Iterable, Optional, Protocol, Sequence
 
 from core.equity_screener.models import AnnualHistory, MarketData
+from core.opportunity_finder.models import ListedStock, PortfolioFit
 
 
 class ScreenerDataError(RuntimeError):
@@ -34,3 +35,13 @@ class ScreenerSnapshotPort(Protocol):
     def load_latest(self) -> Optional[Dict[str, Any]]: ...
 
     def save(self, snapshot: Dict[str, Any]) -> None: ...
+
+
+class PortfolioFitPort(Protocol):
+    def evaluate_listed(self, stocks: Sequence[ListedStock], portfolio_id: str = "default") -> PortfolioFit: ...
+
+
+class WatchlistItemsPort(Protocol):
+    def load_watchlist(self, portfolio_id: str = "default") -> Any:
+        """State whose `items` carry `symbol` and `source_refs`."""
+        ...

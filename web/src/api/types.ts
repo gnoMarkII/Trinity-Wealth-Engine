@@ -4861,6 +4861,11 @@ export type PvdRecommendationResponseDTO = components['schemas']['PvdRecommendat
 export type ScreenerRankingDTO = components['schemas']['ScreenerRankingDTO']
 export type ScreenerStockDTO = components['schemas']['ScreenerStockDTO']
 export type ScreenerRecipe = ScreenerRankingDTO['recipe']
+export type PortfolioFitDTO = components['schemas']['PortfolioFitDTO']
+export type StockFitDTO = components['schemas']['StockFitDTO']
+export type AccountsCheckDTO = components['schemas']['AccountsCheckDTO']
+export type WatchlistChangesDTO = components['schemas']['WatchlistChangesDTO']
+export type WatchlistChangeDTO = components['schemas']['WatchlistChangeDTO']
 
 export type FundReturnMetricsDTO = components['schemas']['FundReturnMetricsDTO']
 export type FundRiskMetricsDTO = components['schemas']['FundRiskMetricsDTO']

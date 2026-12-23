@@ -105,3 +105,38 @@ class OpportunityReport:
     total_candidates_scanned: int = 0
     passed_candidates_count: int = 0
     snapshot_meta: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ListedStock:
+    """A US stock found outside the portfolio, to be checked against it."""
+    symbol: str
+    name: str
+    sector: str
+
+
+@dataclass(frozen=True)
+class StockFit:
+    """How one stock would sit in a portfolio. Fund holdings are partly disclosed, so values are minimums."""
+    symbol: str
+    policy_fit: PolicyFitStatus
+    policy_reasons: List[str]
+    capacity_status: CapacityStatus
+    issuer_room_thb: Optional[Decimal]
+    sector_room_thb: Optional[Decimal]
+    direct_value_thb: Decimal
+    indirect_value_thb: Decimal
+    weight_pct: Decimal
+    through_funds: List[str]
+
+
+@dataclass(frozen=True)
+class PortfolioFit:
+    portfolio_id: str
+    has_confirmed_policy: bool
+    written_exclusions: List[str]              # Free text; only names and sectors in it can be checked by code
+    fund_holdings_known_pct: Optional[Decimal]  # Share of the money in funds whose stocks are disclosed
+    single_stock_cap_pct: Decimal
+    cap_is_investors_own: bool                 # False: the system default, because no written rule sets a lower one
+    sector_cap_pct: Decimal
+    stocks: List[StockFit]

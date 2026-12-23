@@ -119,6 +119,29 @@ def same_security(a: Optional[str], b: Optional[str]) -> bool:
     return bool(base_a) and base_a == base_b
 
 
+def share_class_key(symbol: Optional[str]) -> str:
+    """US ticker with one spelling for share classes ("BRK.B" and "BRK-B" -> "BRK-B")."""
+    return (symbol or "").strip().upper().replace(".", "-").replace("/", "-")
+
+
+_SHARE_CLASS = re.compile(r"\b(class|cl|series)\b.*|\b(adr|ads)\b.*")
+_LEGAL_FORMS = {
+    "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "sa", "nv", "ag", "se",
+}
+
+
+def company_key(name: Optional[str]) -> str:
+    """Company name without its share class and legal form, to match listings of one company.
+
+    >>> company_key("Alphabet Inc. Class C") == company_key("Alphabet Inc.")
+    True
+    """
+    words = re.findall(r"[a-z0-9]+", _SHARE_CLASS.sub("", (name or "").casefold()))
+    while len(words) > 1 and words[-1] in _LEGAL_FORMS:
+        words.pop()
+    return " ".join(words)
+
+
 @dataclass(frozen=True)
 class SecurityIdentity:
     """Canonical value object for an investable security / holding identity."""

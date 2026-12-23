@@ -4621,6 +4621,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screener/us/portfolio-fit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Portfolio Fit
+         * @description เทียบหุ้นในอันดับกับหลักลงทุน เพดานการถือ และสิ่งที่พอร์ตถืออยู่แล้วทั้งทางตรงและผ่านกองทุน
+         */
+        get: operations["get_portfolio_fit_api_screener_us_portfolio_fit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screener/us/watchlist-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Watchlist Changes
+         * @description หุ้นใน Watchlist ที่คัดมาจากสูตร เปลี่ยนไปอย่างไรนับจากวันที่เพิ่ม
+         */
+        get: operations["get_watchlist_changes_api_screener_us_watchlist_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screener/us/{symbol}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Accounts
+         * @description เทียบงบที่ใช้จัดอันดับกับงบที่บริษัทยื่นต่อ SEC (ครั้งแรกของแต่ละบริษัทอาจใช้เวลานาน)
+         */
+        get: operations["check_accounts_api_screener_us__symbol__verify_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -4642,6 +4702,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountsCheckDTO */
+        AccountsCheckDTO: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "matches" | "differs" | "not_comparable" | "no_sec_data";
+            /**
+             * Fiscal End
+             * @description Fiscal year the rank used
+             */
+            fiscal_end?: string | null;
+            /** Used Source */
+            used_source?: ("sec" | "yahoo") | null;
+            /** Is Financial */
+            is_financial: boolean;
+            /**
+             * Newer Fiscal End
+             * @description A later fiscal year is filed but not in the rank yet
+             */
+            newer_fiscal_end?: string | null;
+            /** Figures */
+            figures: components["schemas"]["FigureCheckDTO"][];
+            latest_quarter?: components["schemas"]["LatestQuarterDTO"] | null;
+        };
         /** ActionPlaybookOption */
         ActionPlaybookOption: {
             /** Option Id */
@@ -8239,6 +8326,25 @@ export interface components {
              */
             narrative_explanation: string;
         };
+        /** FigureCheckDTO */
+        FigureCheckDTO: {
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "revenue" | "net_income";
+            /** Used */
+            used?: number | null;
+            /** Filed */
+            filed?: number | null;
+            /** Gap Pct */
+            gap_pct?: number | null;
+            /**
+             * Matches
+             * @description Within 5%; null when the two cannot be compared
+             */
+            matches?: boolean | null;
+        };
         /** FinancialCellDTO */
         FinancialCellDTO: {
             /** Value */
@@ -10120,6 +10226,25 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** LatestQuarterDTO */
+        LatestQuarterDTO: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Revenue */
+            revenue?: number | null;
+            /** Net Income */
+            net_income?: number | null;
+            /**
+             * Revenue Change Pct
+             * @description Against the same quarter a year before
+             */
+            revenue_change_pct?: number | null;
+            /** Net Income Change Pct */
+            net_income_change_pct?: number | null;
+        };
         /** LineItemMetaDTO */
         LineItemMetaDTO: {
             /** Canonical Key */
@@ -11939,6 +12064,34 @@ export interface components {
              * @default []
              */
             warnings: components["schemas"]["WarningDTO"][];
+        };
+        /** PortfolioFitDTO */
+        PortfolioFitDTO: {
+            /** Portfolio Id */
+            portfolio_id: string;
+            /** Has Confirmed Policy */
+            has_confirmed_policy: boolean;
+            /**
+             * Written Exclusions
+             * @description Exclusions in the investor's own words, for the reader to judge
+             */
+            written_exclusions: string[];
+            /**
+             * Fund Holdings Known Pct
+             * @description Share of fund money whose stocks are disclosed
+             */
+            fund_holdings_known_pct?: number | null;
+            /** Single Stock Cap Pct */
+            single_stock_cap_pct: number;
+            /**
+             * Cap Is Investors Own
+             * @description True when the investor wrote this limit; false for the system default
+             */
+            cap_is_investors_own: boolean;
+            /** Sector Cap Pct */
+            sector_cap_pct: number;
+            /** Stocks */
+            stocks: components["schemas"]["StockFitDTO"][];
         };
         /** PortfolioLookThroughReportDTO */
         PortfolioLookThroughReportDTO: {
@@ -14249,6 +14402,11 @@ export interface components {
              * @default 0
              */
             years_used: number;
+            /**
+             * Tracking Ref
+             * @description Store with a watchlist item so later changes can be told apart from today's state
+             */
+            tracking_ref: string;
         };
         /** SecCompanyFactsSnapshotSchema */
         SecCompanyFactsSnapshotSchema: {
@@ -14888,6 +15046,45 @@ export interface components {
              * @default true
              */
             clear_downstream: boolean;
+        };
+        /** StockFitDTO */
+        StockFitDTO: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Policy Fit
+             * @description Only names and sectors in the investor's rules are checked
+             * @enum {string}
+             */
+            policy_fit: "pass" | "fail" | "needs_review";
+            /** Policy Reasons */
+            policy_reasons: string[];
+            /**
+             * Capacity Status
+             * @enum {string}
+             */
+            capacity_status: "available" | "constrained" | "unknown" | "not_applicable";
+            /**
+             * Issuer Room Thb
+             * @description Room under the single-stock cap; at most this much
+             */
+            issuer_room_thb?: number | null;
+            /**
+             * Sector Room Thb
+             * @description Room under the sector cap
+             */
+            sector_room_thb?: number | null;
+            /** Direct Value Thb */
+            direct_value_thb: number;
+            /**
+             * Indirect Value Thb
+             * @description Held through funds; at least this much, because funds disclose only main holdings
+             */
+            indirect_value_thb: number;
+            /** Weight Pct */
+            weight_pct: number;
+            /** Through Funds */
+            through_funds: string[];
         };
         /** SummarizeRequest */
         SummarizeRequest: {
@@ -16206,6 +16403,60 @@ export interface components {
             exceptions: {
                 [key: string]: unknown;
             }[];
+        };
+        /** WatchlistChangeDTO */
+        WatchlistChangeDTO: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "on_list" | "off_list" | "left_list" | "not_ranked" | "not_compared" | "recipe_changed";
+            /** Needs Attention */
+            needs_attention: boolean;
+            /**
+             * Recipe
+             * @enum {string}
+             */
+            recipe: "quality" | "value" | "growth" | "dividend";
+            /** Picked On */
+            picked_on: string;
+            /** Picked Rank */
+            picked_rank: number;
+            /** Rank */
+            rank?: number | null;
+            /**
+             * Reason
+             * @description Rule of the recipe that leaves the stock out now
+             */
+            reason?: string | null;
+            /**
+             * New Warnings
+             * @description Warnings that were not there when it was picked
+             */
+            new_warnings: string[];
+        };
+        /** WatchlistChangesDTO */
+        WatchlistChangesDTO: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "building";
+            /** As Of */
+            as_of?: string | null;
+            /**
+             * Refreshing
+             * @description A newer ranking is being built; ask again
+             * @default false
+             */
+            refreshing: boolean;
+            /**
+             * Stocks
+             * @description Only stocks that were added from a ranking
+             */
+            stocks: components["schemas"]["WatchlistChangeDTO"][];
         };
         /** WealthXBatchScanRequestDTO */
         WealthXBatchScanRequestDTO: {
@@ -24823,6 +25074,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScreenerRefreshDTO"];
+                };
+            };
+        };
+    };
+    get_portfolio_fit_api_screener_us_portfolio_fit_get: {
+        parameters: {
+            query: {
+                /** @description Up to 50 symbols from the ranking, separated by commas */
+                symbols: string;
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortfolioFitDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_watchlist_changes_api_screener_us_watchlist_changes_get: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistChangesDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_accounts_api_screener_us__symbol__verify_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountsCheckDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

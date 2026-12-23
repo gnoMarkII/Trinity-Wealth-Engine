@@ -64,6 +64,7 @@ from application.equity.service import (
     EquityValuationApplicationService,
 )
 from application.equity.query_service import EquityResearchQueryService
+from application.equity.screener_follow_up import ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
 from application.macro.sector_rotation_service import SectorRotationApplicationService
@@ -2608,6 +2609,18 @@ class ConfirmedPolicyAdapter:
             {"id": "growth", "name": "Growth & Speculative", "target_pct": 30},
             {"id": "income", "name": "Income & Dividend", "target_pct": 20},
         ]
+
+
+def get_screener_follow_up_service() -> ScreenerFollowUpService:
+    """Portfolio fit, filed accounts and watchlist changes for stocks of the screener."""
+    from tools.portfolio.adapters.markdown.watchlist_adapter import MarkdownWatchlistAdapter
+
+    return ScreenerFollowUpService(
+        screener=get_equity_screener_service(),
+        portfolios=get_portfolio_opportunity_service(),
+        watchlists=MarkdownWatchlistAdapter(),
+        accounts=build_default_financials_service(),
+    )
 
 
 _PORTFOLIO_OPPORTUNITY_CACHE_KEY: Optional[tuple[str, str]] = None

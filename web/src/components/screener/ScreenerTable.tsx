@@ -1,12 +1,15 @@
-import { Fragment, useState } from 'react'
-import type { ScreenerStockDTO } from '../../api/types'
+import { Fragment, useMemo, useState } from 'react'
+import type { PortfolioFitDTO, ScreenerStockDTO, StockFitDTO } from '../../api/types'
 import { formatThaiShortDate } from '../../lib/dateFormat'
 import { BoltStrategyIcon, CheckSmallIcon, ChevronDownIcon, ChevronUpIcon, StarIcon } from '../ui/AppIcons'
+import { AccountsCheck, FitNotes, PortfolioFitDetail } from './StockFollowUp'
 import { SECTORS, factorLabel, flagInfo, formatMarketCap, keyFigures, strengths, symbolKey } from './screenerLabels'
 
 interface Props {
   stocks: ScreenerStockDTO[]
   watchlisted: ReadonlySet<string>
+  portfolioFit: PortfolioFitDTO | null
+  portfolioFitFailed: boolean
   onAddToWatchlist: (stock: ScreenerStockDTO) => void
   onAnalyze: (stock: ScreenerStockDTO) => void
 }
@@ -35,7 +38,14 @@ function Flags({ names }: { names: string[] }) {
   )
 }
 
-function StockDetail({ stock }: { stock: ScreenerStockDTO }) {
+interface DetailProps {
+  stock: ScreenerStockDTO
+  fit?: StockFitDTO
+  portfolioFit: PortfolioFitDTO | null
+  portfolioFitFailed: boolean
+}
+
+function StockDetail({ stock, fit, portfolioFit, portfolioFitFailed }: DetailProps) {
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <section>
@@ -85,12 +95,15 @@ function StockDetail({ stock }: { stock: ScreenerStockDTO }) {
           </ul>
         )}
       </section>
+      <PortfolioFitDetail fit={fit} portfolio={portfolioFit} failed={portfolioFitFailed} />
+      <AccountsCheck stock={stock} />
     </div>
   )
 }
 
-export default function ScreenerTable({ stocks, watchlisted, onAddToWatchlist, onAnalyze }: Props) {
+export default function ScreenerTable({ stocks, watchlisted, portfolioFit, portfolioFitFailed, onAddToWatchlist, onAnalyze }: Props) {
   const [open, setOpen] = useState<string | null>(null)
+  const fits = useMemo(() => new Map(portfolioFit?.stocks.map((f) => [f.symbol, f])), [portfolioFit])
 
   return (
     <div className="overflow-x-auto rounded-2xl border border-edge bg-white shadow-sm custom-scrollbar">
@@ -128,6 +141,7 @@ export default function ScreenerTable({ stocks, watchlisted, onAddToWatchlist, o
                     </button>
                     <div className="mt-0.5 max-w-32 truncate sm:max-w-56 text-slate-600" title={s.name}>{s.name}</div>
                     <div className="text-[11px] text-slate-500">{SECTORS[s.sector] ?? s.sector}</div>
+                    <FitNotes fit={fits.get(s.symbol)} />
                     <div className="mt-1.5 md:hidden"><Flags names={s.flags.filter((f) => flagInfo(f).warn)} /></div>
                   </td>
                   <td className="whitespace-nowrap px-2 py-3 sm:px-3 text-right">
@@ -174,7 +188,9 @@ export default function ScreenerTable({ stocks, watchlisted, onAddToWatchlist, o
                 </tr>
                 {isOpen && (
                   <tr id={detailId} className="bg-sky-50/60">
-                    <td colSpan={7} className="px-3 pb-5 pt-1 sm:px-4"><StockDetail stock={s} /></td>
+                    <td colSpan={7} className="px-3 pb-5 pt-1 sm:px-4">
+                      <StockDetail stock={s} fit={fits.get(s.symbol)} portfolioFit={portfolioFit} portfolioFitFailed={portfolioFitFailed} />
+                    </td>
                   </tr>
                 )}
               </Fragment>

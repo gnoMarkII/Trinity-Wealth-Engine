@@ -96,9 +96,12 @@ class ScreenedStock:
     percentiles: Dict[str, Decimal] = field(default_factory=dict)
     flags: List[str] = field(default_factory=list)
     recipes: Dict[str, RecipeResult] = field(default_factory=dict)
+    not_ranked: Dict[str, str] = field(default_factory=dict)  # recipe -> why it is left out
     fundamentals_source: Optional[str] = None
     accounts_currency: Optional[str] = None
     fiscal_end: Optional[date] = None
+    latest_revenue: Optional[Decimal] = None  # of the year ending at fiscal_end, in accounts_currency
+    latest_net_income: Optional[Decimal] = None
     years_used: int = 0
 
 

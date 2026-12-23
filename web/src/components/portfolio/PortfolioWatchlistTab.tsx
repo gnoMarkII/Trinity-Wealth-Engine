@@ -1,8 +1,13 @@
-import { useState } from 'react'
-import type { ActualWatchlistItemDTO, ActualWatchlistStateDTO } from '../../api/types'
+import { useEffect, useState } from 'react'
+import type { ActualWatchlistItemDTO, ActualWatchlistStateDTO, WatchlistChangesDTO } from '../../api/types'
 import { api } from '../../api/client'
+import { usePageVisibility } from '../../hooks/usePageVisibility'
+import { formatThaiShortDate } from '../../lib/dateFormat'
 import WatchlistModal from './Modals/WatchlistModal'
 import SmartOpportunityFinder from './SmartOpportunityFinder'
+import WatchlistChangeNote from './WatchlistChangeNote'
+
+const POLL_MS = 5_000
 
 interface Props {
   portfolioId: string
@@ -15,6 +20,31 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
   const [modalOpen, setModalOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<ActualWatchlistItemDTO | null>(null)
   const [finderOpen, setFinderOpen] = useState(false)
+  const [changes, setChanges] = useState<WatchlistChangesDTO | 'failed' | null>(null)
+
+  const picked = items.filter((i) => i.source_refs?.some((ref) => ref.startsWith('screener:us:'))).map((i) => i.symbol).join(',')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => setChanges(null), [picked, portfolioId])
+  useEffect(() => {
+    if (!picked) return
+    let cancelled = false
+    api
+      .getScreenerWatchlistChanges(portfolioId)
+      .then((result) => !cancelled && setChanges(result))
+      .catch(() => !cancelled && setChanges('failed'))
+    return () => {
+      cancelled = true
+    }
+  }, [picked, portfolioId, attempt])
+  const isVisible = usePageVisibility()
+  const working = !!changes && changes !== 'failed' && (changes.refreshing || changes.status === 'building')
+  useEffect(() => {
+    if (!working || !isVisible) return
+    const timer = window.setInterval(() => setAttempt((n) => n + 1), POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [working, isVisible])
+  const changed = changes && changes !== 'failed' ? changes.stocks : []
+  const needAttention = changed.filter((c) => c.needs_attention).length
 
   const handleDelete = async (symbol: string) => {
     if (!onSuccess) return
@@ -64,6 +94,21 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
         </div>
       </div>
 
+      {needAttention > 0 && (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+          มี {needAttention} ตัวที่หลุดเกณฑ์หรือมีป้ายเตือนใหม่ตั้งแต่วันที่เพิ่ม ดูรายละเอียดใต้ชื่อหุ้น
+        </p>
+      )}
+      {picked && changes && (
+        <p role="status" className="text-xs text-slate-600">
+          {changes === 'failed'
+            ? 'ยังตรวจไม่ได้ว่าหุ้นที่คัดจากสูตรเปลี่ยนไปหรือไม่ เปิดหน้านี้ใหม่ในอีกสักครู่'
+            : changes.status === 'building'
+              ? 'กำลังสร้างอันดับหุ้น เพื่อตรวจว่าหุ้นที่คัดจากสูตรเปลี่ยนไปหรือไม่'
+              : `สถานะหุ้นที่คัดจากสูตร ใช้อันดับวันที่ ${formatThaiShortDate(changes.as_of)}${changes.refreshing ? ' กำลังอัปเดตเป็นข้อมูลล่าสุด' : ''}`}
+        </p>
+      )}
+
       <div className="rounded-2xl border border-sky-100 bg-panel shadow-sm overflow-hidden">
         <div className="overflow-x-auto custom-scrollbar">
           <table className="w-full text-left text-sm min-w-[700px]">
@@ -81,7 +126,10 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
             <tbody className="divide-y divide-sky-50">
               {items.map((item) => (
                 <tr key={item.symbol} className="hover:bg-sky-50/50 transition-colors">
-                  <td className="px-6 py-4 font-bold text-slate-900">{item.symbol}</td>
+                  <td className="px-6 py-4 font-bold text-slate-900">
+                    {item.symbol}
+                    {changed.filter((c) => c.symbol === item.symbol).map((c) => <WatchlistChangeNote key={c.symbol} change={c} />)}
+                  </td>
                   <td className="px-6 py-4">
                     <span className="inline-block rounded-md bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-800">
                       {item.asset_type}

@@ -575,6 +575,17 @@ export const api = {
 
   refreshScreener: () => request<{ started: boolean }>('/api/screener/us/refresh', { method: 'POST' }),
 
+  getScreenerPortfolioFit: (symbols: string[], portfolioId: string) => {
+    const params = new URLSearchParams({ symbols: symbols.join(','), portfolio_id: portfolioId })
+    return request<import('./types').PortfolioFitDTO>(`/api/screener/us/portfolio-fit?${params.toString()}`)
+  },
+
+  getScreenerWatchlistChanges: (portfolioId: string) =>
+    request<import('./types').WatchlistChangesDTO>(`/api/screener/us/watchlist-changes?portfolio_id=${encodeURIComponent(portfolioId)}`),
+
+  checkScreenerAccounts: (symbol: string) =>
+    request<import('./types').AccountsCheckDTO>(`/api/screener/us/${encodeURIComponent(symbol)}/verify`),
+
   getActualWatchlist: (portfolioId: string = 'default') =>
     cachedGet<ActualWatchlistStateDTO>(`/api/portfolio/actual/watchlist?portfolio_id=${encodeURIComponent(portfolioId)}`, 45_000),
 

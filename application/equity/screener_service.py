@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import logging
 import threading
-from typing import Any, Callable, Dict, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, Optional, Sequence
 
 from application.equity.screener_ports import (
     AnnualHistoryPort,
@@ -18,6 +18,8 @@ from core.equity_screener.eligibility import select_universe
 from core.equity_screener.models import AnnualHistory, Membership, ScreenedStock, ScreenResult, UniverseMember
 from core.equity_screener.ranking import screen
 from core.equity_screener.recipes import RECIPE_VERSION, RECIPES
+from core.equity_screener.tracking import Baseline, warnings_of
+from core.portfolio.security_identity import share_class_key
 
 log = logging.getLogger(__name__)
 
@@ -70,10 +72,12 @@ class EquityScreenerService:
 
     # --- reading -------------------------------------------------------------------------------
 
-    def get_ranking(self, recipe: str, sector: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
-        """Latest ranking for one recipe. Status is "building" when there is none yet."""
-        if recipe not in RECIPES:
-            raise ValueError(f"unknown recipe: {recipe}")
+    @property
+    def refreshing(self) -> bool:
+        return self._refreshing
+
+    def current(self) -> Optional[Dict[str, Any]]:
+        """Latest result, starting a rebuild when it is old; None while the first one is being built."""
         snapshot = self._latest()
         now = self._clock()
         if snapshot is None or now - datetime.fromisoformat(snapshot["built_at"]) >= MAX_AGE:
@@ -82,6 +86,28 @@ class EquityScreenerService:
                 self.start_refresh()
             elif snapshot is None and not self._refreshing:
                 raise ScreenerUnavailableError(self._error or "screener data is unavailable")
+        return snapshot
+
+    def find(self, symbols: Iterable[str]) -> Dict[str, Dict[str, Any]]:
+        """Stocks of the latest result under the symbols asked for; another share class stands in for its company."""
+        snapshot = self._latest()
+        if snapshot is None:
+            return {}
+        stocks = {s["symbol"]: s for s in snapshot["stocks"]}
+        other_classes = snapshot.get("other_classes", {})
+        found: Dict[str, Dict[str, Any]] = {}
+        for symbol in symbols:
+            key = share_class_key(symbol)
+            stock = stocks.get(key) or stocks.get(other_classes.get(key, ""))
+            if stock is not None:
+                found[symbol] = stock
+        return found
+
+    def get_ranking(self, recipe: str, sector: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
+        """Latest ranking for one recipe. Status is "building" when there is none yet."""
+        if recipe not in RECIPES:
+            raise ValueError(f"unknown recipe: {recipe}")
+        snapshot = self.current()
         if snapshot is None:
             return {"status": "building", "recipe": recipe, "recipe_version": RECIPE_VERSION}
 
@@ -106,14 +132,18 @@ class EquityScreenerService:
             "excluded": snapshot["excluded"],
             "not_ranked": snapshot["not_ranked"][recipe],
             "dropped": snapshot["membership"][recipe]["dropped"],
-            "stocks": [self._row(s, recipe) for s in ranked[:limit]],
+            "stocks": [self._row(s, recipe, snapshot) for s in ranked[:limit]],
         }
 
     @staticmethod
-    def _row(stock: Dict[str, Any], recipe: str) -> Dict[str, Any]:
+    def _row(stock: Dict[str, Any], recipe: str, snapshot: Dict[str, Any]) -> Dict[str, Any]:
         weights = RECIPES[recipe].weights(stock["is_financial"])
-        row = {k: v for k, v in stock.items() if k not in ("recipes", "percentiles", "is_financial")}
-        row.update(stock["recipes"][recipe])
+        row = {k: v for k, v in stock.items() if k not in ("recipes", "percentiles", "is_financial", "not_ranked")}
+        result = stock["recipes"][recipe]
+        row.update(result)
+        row["tracking_ref"] = Baseline(
+            recipe, snapshot["recipe_version"], snapshot["as_of"], result["rank"], result["is_member"], warnings_of(stock["flags"])
+        ).to_ref()
         row["factors"] = [
             {"name": name, "weight": weight, "percentile": stock["percentiles"].get(name)} for name, weight in weights.items()
         ]
@@ -177,7 +207,13 @@ class EquityScreenerService:
         )
         result = screen(market, histories, as_of, membership, self._usd_rates(universe, histories))
         self._check_against(previous, result)
-        return self._to_snapshot(result, now)
+        chosen = {m.name.strip().casefold(): m.symbol for m in universe}
+        other_classes = {
+            m.symbol: chosen[name]
+            for m in market.members
+            if (name := m.name.strip().casefold()) in chosen and chosen[name] != m.symbol
+        }
+        return {**self._to_snapshot(result, now), "other_classes": other_classes}
 
     def _usd_rates(self, universe: Sequence[UniverseMember], histories: Dict[str, AnnualHistory]) -> Dict[str, Decimal]:
         """Rates for every foreign currency in the accounts; refuses when many companies would be left without one."""
@@ -236,9 +272,12 @@ def _stock_dict(s: ScreenedStock) -> Dict[str, Any]:
         "next_earnings": m.next_earnings.isoformat() if m.next_earnings else None,
         "fundamentals_source": s.fundamentals_source,
         "fiscal_end": s.fiscal_end.isoformat() if s.fiscal_end else None,
+        "latest_revenue": _number(s.latest_revenue, 0),
+        "latest_net_income": _number(s.latest_net_income, 0),
         "years_used": s.years_used,
         "metrics": {k: _number(v) for k, v in s.metrics.items()},
         "flags": list(s.flags),
+        "not_ranked": s.not_ranked,
         "percentiles": {k: _number(v, 2) for k, v in s.percentiles.items()},
         "recipes": {
             name: {

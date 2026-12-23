@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { PortfolioMetaDTO, ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
+import type { PortfolioFitDTO, PortfolioMetaDTO, ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
 import { Toast } from '../components/common/Toast'
 import RunEquityAnalysisModal from '../components/equity/RunEquityAnalysisModal'
 import WatchlistModal, { type WatchlistDraft } from '../components/portfolio/Modals/WatchlistModal'
@@ -27,7 +27,7 @@ function watchlistDraft(stock: ScreenerStockDTO, ranking: ScreenerRankingDTO): W
     asset_type: 'Stock',
     target_currency: 'USD',
     notes: `คัดจากสูตร${RECIPES[ranking.recipe].label} ${ranking.recipe_version} อันดับ ${stock.rank} วันที่ ${formatThaiShortDate(ranking.as_of)}`,
-    source_refs: [`screener:us:${ranking.recipe}:${ranking.recipe_version}:${ranking.as_of}:rank-${stock.rank}`],
+    source_refs: [stock.tracking_ref],
     ask_reason: true,
   }
 }
@@ -68,6 +68,8 @@ export default function Screener() {
   const [draft, setDraft] = useState<WatchlistDraft | null>(null)
   const [analyzing, setAnalyzing] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
+  // The key says which portfolio and list a result belongs to, so an old one is never shown for a new choice.
+  const [fit, setFit] = useState<{ key: string; result: PortfolioFitDTO | null } | null>(null)
   const requestRef = useRef(0)
 
   const setParam = (name: string, value: string) =>
@@ -142,6 +144,20 @@ export default function Screener() {
   // Results of the previous choice stay out of sight, so a rank is never read under the wrong recipe.
   const ready = !loading && !failed && ranking?.status === 'ready' ? ranking : null
   const stocks = ready?.stocks ?? []
+  const symbols = stocks.map((s) => s.symbol).join(',')
+  const fitKey = symbols && `${portfolioId}|${ready?.built_at}|${symbols}`
+  useEffect(() => {
+    if (!fitKey) return
+    let cancelled = false
+    api
+      .getScreenerPortfolioFit(symbols.split(','), portfolioId)
+      .then((result) => !cancelled && setFit({ key: fitKey, result }))
+      .catch(() => !cancelled && setFit({ key: fitKey, result: null }))
+    return () => {
+      cancelled = true
+    }
+  }, [fitKey, symbols, portfolioId])
+  const currentFit = fit?.key === fitKey ? fit : null
   const dropped = useMemo(() => Object.entries(ready?.dropped ?? {}), [ready])
 
   return (
@@ -172,8 +188,8 @@ export default function Screener() {
           {Object.entries(SECTORS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
         {portfolios.length > 1 && (
-          <select aria-label="พอร์ตของ Watchlist" value={portfolioId} onChange={(e) => setParam('portfolio', e.target.value)} className={SELECT_CLASS}>
-            {portfolios.map((p) => <option key={p.id} value={p.id}>Watchlist: {p.name}</option>)}
+          <select aria-label="พอร์ต" value={portfolioId} onChange={(e) => setParam('portfolio', e.target.value)} className={SELECT_CLASS}>
+            {portfolios.map((p) => <option key={p.id} value={p.id}>พอร์ต: {p.name}</option>)}
           </select>
         )}
       </div>
@@ -218,10 +234,22 @@ export default function Screener() {
             key={`${recipe}:${sector}`}
             stocks={stocks}
             watchlisted={watchlisted}
+            portfolioFit={currentFit?.result ?? null}
+            portfolioFitFailed={currentFit?.result === null}
             onAddToWatchlist={(s) => setDraft(watchlistDraft(s, ready))}
             onAnalyze={(s) => setAnalyzing(s.symbol)}
           />
         </>
+      )}
+
+      {!!currentFit?.result?.written_exclusions.length && (
+        <details className="rounded-2xl border border-edge bg-white px-4 py-3 text-xs text-slate-700">
+          <summary className="cursor-pointer font-semibold text-slate-800">ข้อห้ามในหลักลงทุนของคุณที่ต้องดูเอง</summary>
+          <p className="mt-2">ระบบตรวจให้ได้เฉพาะชื่อหุ้นและ sector ข้อที่เขียนเป็นข้อความต้องพิจารณาเอง</p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-5">
+            {currentFit.result.written_exclusions.map((text) => <li key={text}>{text}</li>)}
+          </ul>
+        </details>
       )}
 
       {ready && (

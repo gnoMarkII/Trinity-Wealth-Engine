@@ -17,6 +17,18 @@ PE_GAP = Decimal("3")
 # Bottom fifth of the sector over twelve months.
 WEAK_PRICE_PERCENTILE = Decimal("20")
 
+# These question the rank itself; the other flags only describe the data.
+WARNING_FLAGS = frozenset(
+    {
+        "peak_earnings",
+        "falling_earnings",
+        "losing_money",
+        "weak_price",
+        "pe_differs_from_accounts",
+        "non_operating_gain",
+    }
+)
+
 
 def compute_flags(
     m: UniverseMember,
