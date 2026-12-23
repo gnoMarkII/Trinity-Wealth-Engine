@@ -22,7 +22,8 @@ from schemas.micro_quant_schemas import (
 )
 
 from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
-from core.portfolio.security_identity import bare_symbol
+from core.portfolio.security_identity import bare_symbol, classify_asset_type
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
 log = logging.getLogger(__name__)
 
@@ -189,6 +190,8 @@ def load_portfolio_holding_context(
     ticker: str,
     market: str,
     current_signals: QuantSignals,
+    *,
+    stock_cap: StockCap = DEFAULT_STOCK_CAP,
 ) -> Optional[PortfolioHoldingContext]:
     """Retrieves portfolio position state for the analyzed ticker (fail-open).
 
@@ -292,8 +295,17 @@ def load_portfolio_holding_context(
         )
         pnl_pct = float(pnl_dec) if pnl_dec is not None else None
 
-        if weight_pct_dec >= Decimal("15.0"):
-            if stance == "REDUCE" or weight_pct_dec >= Decimal("20.0"):
+        cap = stock_cap.for_asset(
+            classify_asset_type(
+                holding.symbol,
+                asset_type_raw=str(getattr(holding, "asset_type", "") or ""),
+                name=str(getattr(holding, "company_name", "") or ""),
+            )
+        )
+        # The default cap stretches to 20% before asking for a trim; the investor's own limit never does.
+        too_heavy = weight_pct_dec > cap.pct if cap.is_investors_own else weight_pct_dec >= Decimal("20.0")
+        if weight_pct_dec >= cap.pct:
+            if stance == "REDUCE" or too_heavy:
                 hint = "TRIM_OVERWEIGHT"
             else:
                 hint = "HOLD_FULL_SIZED"

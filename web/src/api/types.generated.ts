@@ -8509,7 +8509,7 @@ export interface components {
         FinancialStatementsDTO: {
             /**
              * Schema Version
-             * @default 11
+             * @default 12
              */
             schema_version: number;
             /** Ticker */

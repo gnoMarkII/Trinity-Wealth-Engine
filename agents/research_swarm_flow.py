@@ -40,6 +40,7 @@ from core.agent_log import log_turn_start, log_manager_plan, log_worker_result, 
 from core.llm_factory import detect_provider, get_llm
 from core.logger import get_logger
 from core.model_registry import get_model_name
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 from core.prompt_harness import get_harness
 from core.security import sanitize_messages_for_llm
 from core.tool_harness import runaway_guard_scope
@@ -468,7 +469,11 @@ def _get_elapsed(meta: dict) -> float | None:
     return elapsed if elapsed >= 0 else None
 
 
-def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort] = None) -> StateGraph:
+def build_graph(
+    checkpointer=None,
+    note_writer: Optional[KnowledgeNoteWritePort] = None,
+    stock_cap: StockCap = DEFAULT_STOCK_CAP,
+) -> StateGraph:
     note_writer = note_writer or build_knowledge_note_writer()
     macro_economist_graph = _get_macro_economist_graph()
     equity_narrative_graph = _get_equity_narrative_graph()
@@ -974,7 +979,9 @@ def build_graph(checkpointer=None, note_writer: Optional[KnowledgeNoteWritePort]
         try:
             validated = QuantSignals.model_validate(json.loads(strip_json_envelope(reply)))
             thesis_delta_obj = compute_thesis_delta_from_vault(validated.ticker, validated)
-            portfolio_ctx_obj = load_portfolio_holding_context(validated.ticker, validated.market, validated)
+            portfolio_ctx_obj = load_portfolio_holding_context(
+                validated.ticker, validated.market, validated, stock_cap=stock_cap
+            )
 
             # Provisional sidecar and quant snapshot persistence: only when equity_save_to_vault is True
             if state.get("equity_save_to_vault", True):

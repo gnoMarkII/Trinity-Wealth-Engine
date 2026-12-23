@@ -49,8 +49,8 @@ class FundConstituentsDomain:
 
 @dataclass
 class LookThroughCoverage:
-    """Coverage metrics across fund and sector look-throughs."""
-    fund_fetch_coverage: Decimal = Decimal("100.0")
+    """Coverage metrics across fund and sector look-throughs. Nothing is known until it is calculated."""
+    fund_fetch_coverage: Decimal = Decimal("0.0")
     security_look_through_coverage: Decimal = Decimal("0.0")
     sector_coverage: Decimal = Decimal("0.0")
     unresolved_value_thb: Decimal = Decimal("0.0")

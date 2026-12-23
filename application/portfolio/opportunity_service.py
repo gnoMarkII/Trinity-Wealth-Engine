@@ -183,11 +183,12 @@ class PortfolioOpportunityService:
         # 8. Convert to API DTO
         dto = self._convert_report_to_dto(report)
 
-        # Cache result
-        self._cache[portfolio_id] = {
-            "timestamp": now,
-            "dto": dto,
-        }
+        # A result without the funds is not kept, so the next visit tries them again.
+        if ctx.look_through_coverage_pct > Decimal("0"):
+            self._cache[portfolio_id] = {
+                "timestamp": now,
+                "dto": dto,
+            }
 
         return dto
 
@@ -226,7 +227,7 @@ class PortfolioOpportunityService:
 
         # 2. Look-Through Report & Sector Exposures
         look_through_report = None
-        look_through_coverage_pct = Decimal("100.0")
+        look_through_coverage_pct = Decimal("0")  # how much of the funds is known: nothing until they are read
         sector_exposures_thb: Dict[str, Decimal] = {}
 
         if self._look_through_service:
@@ -239,7 +240,7 @@ class PortfolioOpportunityService:
                         sector_exposures_thb[s.sector_name] = s.total_value_thb
                     cov = getattr(look_through_report, "coverage", None)
                     if cov:
-                        look_through_coverage_pct = cov.fund_fetch_coverage
+                        look_through_coverage_pct = min(cov.fund_fetch_coverage, cov.sector_coverage)
             except Exception as e:
                 log.warning("Look-through calculation error in opportunity service for %s: %s", portfolio_id, e)
 
@@ -292,7 +293,6 @@ class PortfolioOpportunityService:
             raise ctx.state_error
         report = ctx.look_through_report
         coverage = getattr(report, "coverage", None)
-        known_pct = min(coverage.fund_fetch_coverage, coverage.sector_coverage) if coverage else Decimal("0")
         axis = ctx.confirmed_axis or {}
         stock_cap = resolve_stock_cap(axis)
         sidecars = self._equity_reader.get_all_equity_sidecars() if axis.get("min_composite_score") is not None else {}
@@ -332,7 +332,7 @@ class PortfolioOpportunityService:
             sidecars_map=sidecars,
             single_stock_cap_pct=stock_cap.pct,
             sector_cap_pct=SECTOR_CAP_PCT,
-            look_through_coverage_pct=known_pct,
+            look_through_coverage_pct=ctx.look_through_coverage_pct,
         )
         nav = ctx.total_nav_thb
         fits = {

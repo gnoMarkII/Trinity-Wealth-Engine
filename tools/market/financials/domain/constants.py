@@ -103,7 +103,7 @@ EDGAR_CONCEPT_SYNONYMS: dict[str, list[str]] = {
 
 # Total revenue of the whole company, preferred first. The library labels parts of it "Revenue" as well,
 # such as insurance premiums or trading income, so these tags are looked up by their own name.
-TOTAL_REVENUE_TAGS = ("Revenues", "RevenuesNetOfInterestExpense")
+TOTAL_REVENUE_TAGS = ("Revenues", "RevenuesNetOfInterestExpense", "RegulatedAndUnregulatedOperatingRevenue")
 # Banks that report no total: these two add up to it.
 BANK_REVENUE_TAGS = ("InterestIncomeExpenseNet", "NoninterestIncome")
 
@@ -121,6 +121,16 @@ MISLABELLED_TAGS: dict[str, tuple[str, ...]] = {
     "cost_of_revenue": ("LaborAndRelatedExpense",),
     "long_term_investments": ("PremiumsAndOtherReceivablesNet",),
 }
+
+# Amounts that are one line in every report. Yahoo adds up others, such as debt, from several lines, and a
+# line equal to that sum in one year can be only a part of it in another.
+SINGLE_LINE_KEYS = frozenset({
+    "revenue", "cost_of_revenue", "gross_profit", "research_and_development", "sales_and_marketing",
+    "general_and_administrative", "operating_income", "net_income", "eps_basic", "eps_diluted",
+    "cash_and_equivalents", "inventory", "goodwill", "current_assets", "total_assets", "current_liabilities",
+    "total_liabilities", "stockholders_equity", "noncontrolling_interests", "total_equity",
+    "operating_cash_flow", "investing_cash_flow", "financing_cash_flow",
+})
 
 YFINANCE_CONCEPT_MAP: dict[str, list[str]] = {
     "revenue": ["Total Revenue", "Operating Revenue", "Revenue"],

@@ -4,12 +4,16 @@ import os
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
 log = logging.getLogger(__name__)
 
 # edgartools itself holds all threads together to 9 requests per second, below SEC's limit.
 _PREFETCH_WORKERS = 6
+# Five annual reports and the quarters since the last one were all filed within this time.
+_RECENT_DAYS = 6 * 366
+_ANNUAL_REPORTS = 5
 
 
 def is_earnings_release(filing: Any) -> bool:
@@ -78,6 +82,38 @@ def statement_currency(xbrl: Any, statement: Any, period_end: str) -> Optional[s
         return None
 
 
+def list_recent_filings_only(company: Any) -> Optional[Callable[[], None]]:
+    """Make the company list only recent filings, or do nothing when the library's internals changed.
+
+    SEC splits the list into pages of about 2,000 filings and the library reads all of them one by one.
+    A bank that issues notes every day has over 70. Returns a function that brings the older pages back,
+    or None when none was left out.
+    """
+    try:
+        from edgar.config import SEC_DATA_URL
+        from edgar.httprequests import download_json
+
+        data = company.data
+        pages = list(data._files)
+        cutoff = (date.today() - timedelta(days=_RECENT_DAYS)).isoformat()
+        recent = [page for page in pages if page["filingTo"] >= cutoff]
+        newest_part = data.filings
+        # The library reads each page again right after, from its cache.
+        with ThreadPoolExecutor(max_workers=_PREFETCH_WORKERS) as executor:
+            list(executor.map(lambda page: download_json(f"{SEC_DATA_URL}/submissions/{page['name']}"), recent))
+    except Exception as exc:
+        log.info("Listing all SEC filings one page at a time: %s", exc)
+        return None
+    if len(recent) == len(pages):
+        return None
+
+    def bring_back() -> None:
+        data.filings, data._files, data._loaded_all_filings = newest_part, pages, False
+
+    data._files = recent
+    return bring_back
+
+
 class EdgarSubclient:
     """Sub-client สำหรับการดึงเอกสาร SEC EDGAR (10-K, 10-Q, 8-K) โดยรองรับ Dependency Injection สำหรับ Test"""
 
@@ -116,7 +152,11 @@ class EdgarSubclient:
                 from edgar import Company
                 company = Company(ticker)
 
+            bring_back_older = None if self._company_factory else list_recent_filings_only(company)
             filings_10k_raw = company.get_filings(form=["10-K", "10-K/A"])
+            if bring_back_older and sum(f.form == "10-K" for f in filings_10k_raw or []) < _ANNUAL_REPORTS:
+                bring_back_older()
+                filings_10k_raw = company.get_filings(form=["10-K", "10-K/A"])
             filings_10q_raw = company.get_filings(form=["10-Q", "10-Q/A"])
             filings_8k_raw = company.get_filings(form=["8-K", "8-K/A"])
 

@@ -14,6 +14,7 @@ from application.equity.refresh_ports import (
     EquitySynthesizerPort,
     EquityVaultPort,
 )
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,9 @@ class DefaultEquityNewsAdapter(EquityNewsPort):
 
 
 class DefaultEquityVaultAdapter(EquityVaultPort):
+    def __init__(self, stock_cap: StockCap = DEFAULT_STOCK_CAP) -> None:
+        self._stock_cap = stock_cap
+
     def write_sidecar(self, output: Any) -> None:
         from tools.market.equity_sidecar import write_equity_sidecar
 
@@ -80,7 +84,7 @@ class DefaultEquityVaultAdapter(EquityVaultPort):
     ) -> Any:
         from agents.pipelines.equity_helpers import load_portfolio_holding_context
 
-        return load_portfolio_holding_context(ticker, market, signals)
+        return load_portfolio_holding_context(ticker, market, signals, stock_cap=self._stock_cap)
 
 
 class DefaultEquitySynthesizerAdapter(EquitySynthesizerPort):
@@ -108,11 +112,11 @@ class DefaultEquitySynthesizerAdapter(EquitySynthesizerPort):
         return classify_llm_exception(exc)
 
 
-def build_default_equity_refresh_ports() -> EquityRefreshPorts:
+def build_default_equity_refresh_ports(stock_cap: StockCap = DEFAULT_STOCK_CAP) -> EquityRefreshPorts:
     """Construct concrete EquityRefreshPorts for production job execution."""
     return EquityRefreshPorts(
         quant=DefaultEquityQuantAdapter(),
         news=DefaultEquityNewsAdapter(),
-        vault=DefaultEquityVaultAdapter(),
+        vault=DefaultEquityVaultAdapter(stock_cap),
         synthesizer=DefaultEquitySynthesizerAdapter(),
     )

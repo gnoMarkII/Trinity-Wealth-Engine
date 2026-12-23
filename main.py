@@ -52,6 +52,7 @@ def main():
         return
 
     from agents.research_swarm_flow import build_graph
+    from api.dependencies import get_single_stock_cap
     from tools.archivist.core import init_vault_structure
 
     init_vault_structure()
@@ -66,7 +67,7 @@ def main():
     os.makedirs(os.path.dirname(checkpoint_path) or ".", exist_ok=True)
 
     with SqliteSaver.from_conn_string(checkpoint_path) as memory:
-        graph = build_graph(checkpointer=memory)
+        graph = build_graph(checkpointer=memory, stock_cap=get_single_stock_cap())
         config = {
             "configurable": {"thread_id": str(uuid.uuid4())},
             "recursion_limit": 40,

@@ -2631,6 +2631,13 @@ def _build_confirmed_policy_reader() -> ConfirmedPolicyAdapter:
         return ConfirmedPolicyAdapter()
 
 
+def get_single_stock_cap(portfolio_id: str = "default") -> StockCap:
+    """The most the portfolio may hold in one stock, read from the confirmed rules now in force."""
+    from application.portfolio.opportunity_ports import read_stock_cap
+
+    return read_stock_cap(_build_confirmed_policy_reader(), portfolio_id)
+
+
 def get_screener_follow_up_service() -> ScreenerFollowUpService:
     """Portfolio fit, filed accounts and watchlist changes for stocks of the screener."""
     from tools.portfolio.adapters.markdown.watchlist_adapter import MarkdownWatchlistAdapter

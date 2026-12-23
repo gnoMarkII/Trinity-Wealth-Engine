@@ -61,6 +61,55 @@ def extract_cell_from_yf_df(df: pd.DataFrame, canonical_key: str, col_name: Any)
     return None, None
 
 
+# Yahoo's oldest year often holds a line or two; without these it is not a year of accounts.
+_YEAR_MARKERS = {
+    "income": ("revenue", "net_income"), "balance_sheet": ("total_assets",), "cash_flow": ("operating_cash_flow",),
+}
+OlderYearSource = Callable[
+    [str, dict[str, FinancialPeriodDTO], dict[str, str]], dict[str, dict[str, FinancialCellDTO]]
+]
+
+
+def _has_accounts(kind: str, period: FinancialPeriodDTO) -> bool:
+    return any(period.items.get(key, FinancialCellDTO()).value is not None for key in _YEAR_MARKERS[kind])
+
+
+def _set_free_cash_flow(period: FinancialPeriodDTO) -> None:
+    ocf = period.items.get("operating_cash_flow", FinancialCellDTO()).value
+    capex = period.items.get("capital_expenditure", FinancialCellDTO()).value
+    if ocf is None or capex is None:
+        return
+    for key in ("calculated_free_cash_flow", "free_cash_flow"):
+        period.items[key] = FinancialCellDTO(
+            value=round(ocf - abs(capex), 2),
+            source_type="derived",
+            derivation="Operating Cash Flow - |CapEx|",
+            is_derived=True,
+        )
+
+
+def complete_oldest_year(
+    ticker: str, by_kind: dict[str, list[FinancialPeriodDTO]], source: Optional[OlderYearSource]
+) -> None:
+    """Fill the nearly empty oldest year from `source`, and drop it where that is not possible."""
+    empty = {
+        kind: periods for kind, periods in by_kind.items() if len(periods) > 1 and not _has_accounts(kind, periods[-1])
+    }
+    if not empty:
+        return
+    known = {kind: periods[-2] for kind, periods in empty.items()}
+    ends = {kind: periods[-1].period_end_date for kind, periods in empty.items()}
+    cells = source(ticker, known, ends) if source else {}
+    for kind, periods in empty.items():
+        for key, cell in cells.get(kind, {}).items():
+            if periods[-1].items.get(key, FinancialCellDTO()).source_type != "reported":
+                periods[-1].items[key] = cell
+        if kind == "cash_flow":
+            _set_free_cash_flow(periods[-1])
+        if not _has_accounts(kind, periods[-1]):
+            periods.pop()
+
+
 class ThaiSetFinancialProvider(FinancialStatementProviderPort):
     """Provider สำหรับดึงงบการเงินตลาดไทย (TH) หรือ Fallback ผ่าน yfinance"""
 
@@ -69,7 +118,9 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
         market: Literal["US", "TH"] = "TH",
         ticker_factory: Optional[Callable[[str], Any]] = None,
         currency_source: Optional[Callable[[str], Optional[dict[str, str]]]] = None,
+        older_year_source: Optional[OlderYearSource] = None,
     ):
+        self._older_year_source = older_year_source
         self._market = market
         self._currency_source = currency_source
         self._ticker_factory = ticker_factory or (lambda s: yf.Ticker(s))
@@ -209,22 +260,7 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
                                 source_concept=raw_label,
                                 is_derived=False,
                             )
-                        ocf = p_dto.items.get("operating_cash_flow", FinancialCellDTO()).value
-                        capex = p_dto.items.get("capital_expenditure", FinancialCellDTO()).value
-                        if ocf is not None and capex is not None:
-                            calc_fcf = round(ocf - abs(capex), 2)
-                            p_dto.items["calculated_free_cash_flow"] = FinancialCellDTO(
-                                value=calc_fcf,
-                                source_type="derived",
-                                derivation="Operating Cash Flow - |CapEx|",
-                                is_derived=True,
-                            )
-                            p_dto.items["free_cash_flow"] = FinancialCellDTO(
-                                value=calc_fcf,
-                                source_type="derived",
-                                derivation="Operating Cash Flow - |CapEx|",
-                                is_derived=True,
-                            )
+                        _set_free_cash_flow(p_dto)
                         p_dto.items["reported_free_cash_flow"] = FinancialCellDTO(
                             value=None,
                             source_type="unavailable",
@@ -246,6 +282,9 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
 
             q_inc_p, q_bs_p, q_cf_p = _extract_yf_category_periods(q_inc, q_bs, q_cf, is_quarter=True)
             a_inc_p, a_bs_p, a_cf_p = _extract_yf_category_periods(a_inc, a_bs, a_cf, is_quarter=False)
+            complete_oldest_year(
+                ticker, {"income": a_inc_p, "balance_sheet": a_bs_p, "cash_flow": a_cf_p}, self._older_year_source
+            )
 
             def _calc_list_yoy(p_list: list[FinancialPeriodDTO], yoy_offset: int) -> None:
                 for i, curr_p in enumerate(p_list):

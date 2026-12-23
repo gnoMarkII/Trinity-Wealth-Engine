@@ -151,3 +151,83 @@ def test_finder_counts_a_stock_held_only_directly(rules, room):
     found = service.get_opportunities().candidates[0]
     assert found.issuer_room_thb == room
     assert found.candidate.current_direct_value_thb == 40_000 and found.candidate.current_total_weight_pct == 4.0
+
+
+BUY = {s: {"ticker": s, "market": "US", "quant_signals": {"deterministic_scorecard": {
+    "core_conviction_score": 9.0, "business_conviction_score": 9.0, "action_stance": "ACCUMULATE_NOW"}}} for s in ("AAA", "QQQ")}
+
+
+def buys(*holdings, funds=None, cap=OWN):
+    report = evaluate_portfolio_advisory(state(*holdings), equity_sidecars=BUY, look_through_summary=funds, stock_cap=cap)
+    return [
+        (h.action_code.value, h.is_immediate_execution, float(h.lot_sizing.amount_thb) if h.lot_sizing else 0.0, h.action_rationale)
+        for h in report.holdings_advisory if h.symbol in BUY
+    ]
+
+
+@pytest.mark.parametrize("value, most, is_limited", [(50_000, 40_000, False), (90_000, 10_000, True), (99_000, 1_000, True)])
+def test_a_buy_fills_a_stock_up_to_the_limit_only(value, most, is_limited):
+    [(code, immediate, amount, why)] = buys(holding("AAA", value))
+    assert (code, immediate) == ("ACCUMULATE_NOW", True)
+    assert 0 < amount <= most and value + amount <= 100_000
+    assert ("ไม่ให้เกินเพดานหุ้นรายตัว 10%" in why) is is_limited
+
+
+def test_no_buy_at_the_limit_or_when_funds_already_hold_the_rest():
+    in_funds = {"holdings_exposure": [{"ticker": "AAA", "direct_weight_pct": 4.0, "total_weight_pct": 10.0}]}
+    for result in (buys(holding("AAA", 100_000)), buys(holding("AAA", 40_000), funds=in_funds)):
+        [(code, immediate, amount, why)] = result
+        assert (code, immediate, amount) == ("HOLD_WITHIN_BAND", False, 0.0)
+        assert "10.0% เต็มเพดานหุ้นรายตัว 10%" in why
+    [(code, _, amount, _)] = buys(holding("AAA", 100_000), cap=DEFAULT_STOCK_CAP)
+    assert code == "ACCUMULATE_NOW" and amount > 0
+
+
+def test_two_lots_of_one_stock_share_the_room_and_an_etf_has_no_stock_limit():
+    lots = buys(holding("AAA", 45_000), holding("AAA", 45_000))
+    assert sum(amount for _, _, amount, _ in lots) <= 10_000
+    [(code, _, amount, why)] = buys(holding("QQQ", 100_000, "ETF"))
+    assert code == "ACCUMULATE_NOW" and amount > 0 and "เพดานหุ้นรายตัว" not in why
+
+
+@pytest.mark.parametrize("value, asset_type, cap, hint", [
+    (99_000, "Stock", OWN, "ADD_TO_WINNER"), (100_000, "Stock", OWN, "HOLD_FULL_SIZED"),
+    (101_000, "Stock", OWN, "TRIM_OVERWEIGHT"), (120_000, "ETF", OWN, "ADD_TO_WINNER"),
+    (120_000, "Stock", DEFAULT_STOCK_CAP, "ADD_TO_WINNER"), (160_000, "Stock", DEFAULT_STOCK_CAP, "HOLD_FULL_SIZED"),
+    (200_000, "Stock", DEFAULT_STOCK_CAP, "TRIM_OVERWEIGHT"),
+])
+def test_the_hint_of_a_stock_analysis_follows_the_limit(monkeypatch, value, asset_type, cap, hint):
+    from agents.pipelines.equity_refresh_adapter import build_default_equity_refresh_ports
+
+    monkeypatch.setattr("tools.portfolio.core.get_structured_portfolio_state", lambda **_: state(holding("AAA", value, asset_type)))
+    signals = NS(deterministic_scorecard=NS(action_stance="ACCUMULATE_NOW"))
+    context = build_default_equity_refresh_ports(cap).vault.load_portfolio_holding_context("AAA", "US", signals)
+    assert context.position_action_hint == hint
+
+
+def test_finder_does_not_claim_to_know_funds_it_could_not_read():
+    portfolio = state(holding("AAA", 40_000), holding("FUNDX", 300_000, "Mutual_Fund"))
+    broken = NS(calls=0)
+
+    def fail(portfolio_id="default"):
+        broken.calls += 1
+        raise RuntimeError("fund data is down")
+
+    def finder(look_through_service):
+        return PortfolioOpportunityService(
+            portfolio_reader=reader(portfolio), fund_port=NO_FUNDS, policy_reader=Rules(RULE),
+            equity_reader=NS(get_all_equity_sidecars=lambda: {"AAA": {"ticker": "AAA", "market": "US", "company_name": "AAA"}}),
+            macro_reader=NS(get_latest_sector_rotation=lambda: None),
+            watchlist_reader=NS(load_watchlist=lambda portfolio_id="default": None),
+            look_through_service=look_through_service,
+        )
+
+    for service in (NS(get_portfolio_look_through=fail), look_through(portfolio, Rules(RULE)), None):
+        report = finder(service).get_opportunities()
+        assert report.candidates[0].issuer_room_thb is None
+        assert any("coverage is incomplete (0.0%)" in w for w in report.warnings)
+    service = finder(NS(get_portfolio_look_through=fail))
+    service.get_opportunities()
+    before = broken.calls
+    service.get_opportunities()
+    assert broken.calls > before  # the failure is not kept

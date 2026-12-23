@@ -113,6 +113,7 @@ def test_w02_opportunity_service_end_to_end_wires_fx_and_adtv_limit(authed_clien
     from api.dependencies import get_portfolio_opportunity_service
     from api.main import app
     from application.portfolio.opportunity_service import PortfolioOpportunityService
+    from application.portfolio.fund_look_through_service import FundLookThroughService
     from core.opportunity_finder.models import OpportunityCandidate
 
     state = SimpleNamespace(
@@ -165,6 +166,7 @@ def test_w02_opportunity_service_end_to_end_wires_fx_and_adtv_limit(authed_clien
         macro_reader=macro_reader,
         watchlist_reader=MagicMock(),
         candidate_pool_service=candidate_pool,
+        look_through_service=FundLookThroughService(portfolio_reader, MagicMock()),
     )
 
     app.dependency_overrides[get_portfolio_opportunity_service] = lambda: svc

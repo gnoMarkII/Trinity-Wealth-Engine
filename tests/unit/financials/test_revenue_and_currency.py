@@ -204,3 +204,57 @@ def test_accounting_warnings_do_not_name_a_currency():
     period.items = {k: FinancialCellDTO(value=v) for k, v in (("total_assets", 9e9), ("total_liabilities", 1e9), ("total_equity", 1e9))}
     _, warnings, _ = validate_periods([], [period], [])
     assert warnings == ["Reconciliation gap in 2025-FY: Assets (9,000,000,000) != Liab + Total Equity (2,000,000,000)"]
+
+
+def test_revenue_of_utilities_and_under_a_tag_of_its_own():
+    # DUK names its total under the tag of utilities; IMO used its own tag up to 2021.
+    cell = _revenue(("us-gaap_RegulatedOperatingRevenueGas", None, False, 2.87),
+                    ("us-gaap_RegulatedAndUnregulatedOperatingRevenue", "ElectricUtilityRevenue", False, 32.237))
+    assert cell.value == 32.237
+    df = pd.DataFrame([{"concept": c, "label": label, "dimension": dim, COL: v} for c, label, dim, v in (
+        ("imo_RevenuesIncludingFederalExciseTax", "Revenues", False, 37.508), ("imo_Total", "Total revenues", True, 9.0),
+        ("imo_TotalRevenuesAndOtherIncome", "Total revenues and other income", False, 37.59))])
+    items = {}
+    resolve_sub_line_items("income", items, df=df, target_col=COL)
+    assert (items["revenue"].value, items["revenue"].source_concept) == (37.59, "imo_TotalRevenuesAndOtherIncome")
+
+
+@pytest.mark.parametrize(("equity", "expected", "is_derived"), [
+    (94.573e9, 5.427e9, True),  # BLK: the line alone is only the first of its two parts
+    (94.000e9, 2.636e9, False),  # parts that do not explain the gap are left alone
+])
+def test_redeemable_equity_is_added_up_only_when_the_sheet_then_balances(equity, expected, is_derived):
+    tag = "us-gaap_TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests"
+    df = pd.DataFrame([{"concept": tag, "dimension": axis is not None, "dimension_axis": axis, "dimension_member": member, COL: v}
+                       for axis, member, v in ((None, None, 2.636e9), ("entity", "CIPs", 2.636e9), ("class", "Subco", 2.791e9))])
+    items = {key: FinancialCellDTO(value=v, source_type="reported") for key, v in
+             (("total_assets", 170e9), ("total_liabilities", 70e9), ("total_equity", equity))}
+    resolve_sub_line_items("balance_sheet", items, df=df, target_col=COL)
+    assert (items["redeemable_equity"].value, items["redeemable_equity"].is_derived) == (expected, is_derived)
+
+
+@pytest.mark.parametrize(("annual_reports", "loads_older"), [(5, False), (2, True)])
+def test_only_recent_pages_of_the_filing_list_are_read(monkeypatch, annual_reports, loads_older):
+    from edgar import httprequests
+
+    pages = [{"name": "new.json", "filingTo": "2099-01-01"}, {"name": "old.json", "filingTo": "2001-01-01"}]
+    read, listed = [], []
+    monkeypatch.setattr(httprequests, "download_json", lambda url: read.append(url.rsplit("/", 1)[1]))
+    data = SimpleNamespace(_files=pages, filings="first page", _loaded_all_filings=False)
+
+    def get_filings(form):
+        listed.append([p["name"] for p in data._files])
+        count = annual_reports if form[0] == "10-K" else 0
+        return [SimpleNamespace(form="10-K") for _ in range(count)]
+
+    monkeypatch.setattr("edgar.Company", lambda ticker: SimpleNamespace(data=data, get_filings=get_filings))
+    monkeypatch.setattr(EdgarSubclient, "init_identity", lambda self: True)
+    annual, _, _ = EdgarSubclient().get_company_filings("JPM")
+    assert (len(annual), read, listed[0]) == (annual_reports, ["new.json"], ["new.json"])
+    assert (listed[1] == ["new.json", "old.json"]) is loads_older
+
+
+def test_filing_list_is_read_as_before_when_the_library_changes():
+    from tools.market.financials.adapters.edgar_subclient import list_recent_filings_only
+
+    assert list_recent_filings_only(SimpleNamespace()) is None

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 import hashlib
 import json
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -129,6 +129,27 @@ def _extract_unrounded_positive_decimal(val: Any) -> Optional[Decimal]:
         if dec is not None and dec > Decimal("0"):
             return dec
     return None
+
+
+def _stock_values_thb(holdings: List[Any], look_through_summary: Any, total_nav_thb: Decimal) -> Dict[str, Decimal]:
+    """Value of each stock in the whole portfolio: held directly, or with its share inside funds when that is known."""
+    values: Dict[str, Decimal] = {}
+    for h in holdings:
+        symbol = bare_symbol(str(getattr(h, "symbol", "")).strip().upper())
+        values[symbol] = values.get(symbol, Decimal("0")) + safe_decimal(getattr(h, "market_value_thb", None))
+    for exposure in _look_through_exposures(look_through_summary):
+        symbol = bare_symbol(str(_extract(exposure, "ticker") or "").strip().upper())
+        if symbol in values:
+            weight = safe_decimal(_extract(exposure, "total_weight_pct"), quantum="0.0001")
+            values[symbol] = max(values[symbol], weight / Decimal("100") * total_nav_thb)
+    return values
+
+
+def _look_through_exposures(look_through_summary: Any) -> List[Any]:
+    for key in ("holdings_exposure", "top_overlapped_stocks", "top_holdings"):
+        if exposures := _extract(look_through_summary, key):
+            return list(exposures)
+    return []
 
 
 def _resolve_validated_sidecar(
@@ -588,6 +609,9 @@ def evaluate_portfolio_advisory(
     conditional_limit_thb = Decimal("0")
     conditional_limit_usd = Decimal("0")
 
+    # What each stock already adds up to, through funds too; advice to buy adds to it.
+    stock_value_thb = _stock_values_thb(active_holdings, look_through_summary, total_nav_thb)
+
     for h in active_holdings:
         sym = str(getattr(h, "symbol", "")).strip().upper()
         clean_sym = bare_symbol(sym)
@@ -1003,6 +1027,16 @@ def evaluate_portfolio_advisory(
                 rationale = block_reason
                 holding_warnings.append(block_reason)
 
+        # A buy may fill a stock up to its limit, never past it
+        buy_limited_by_cap = False
+        if eval_track == AssetEvaluationTrack.TRACK_1_DIRECT_EQUITIES and target_rebalance_val_thb > Decimal("0"):
+            held_thb = stock_value_thb.get(clean_sym, h_val_thb)
+            room_thb = holding_cap.pct / Decimal("100") * total_nav_thb - held_thb
+            if room_thb < target_rebalance_val_thb:
+                buy_limited_by_cap = True
+                target_rebalance_val_thb = max(room_thb, Decimal("0")).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+                rationale += f" (ลดยอดซื้อไม่ให้เกินเพดานหุ้นรายตัว {holding_cap.pct:g}% ของพอร์ต)"
+
         # Lot Sizing Calculation (fee-inclusive for BUY budgets, exchange-aware for Track 2 funds/bonds/gold)
         execution_market: Literal["TH", "US", "GLOBAL"] = (
             "GLOBAL"
@@ -1039,6 +1073,7 @@ def evaluate_portfolio_advisory(
                     is_tax_locked=(eval_track == AssetEvaluationTrack.TRACK_3_LOCKED_VEHICLE),
                 )
                 if lot_sizing.amount_native > Decimal("0"):
+                    stock_value_thb[clean_sym] = stock_value_thb.get(clean_sym, h_val_thb) + target_rebalance_val_thb
                     f_buy = estimate_order_friction(
                         market=execution_market,
                         action_side="BUY",
@@ -1067,6 +1102,16 @@ def evaluate_portfolio_advisory(
                     fx_rate=fx_rate,
                     is_tax_locked=(eval_track == AssetEvaluationTrack.TRACK_3_LOCKED_VEHICLE),
                 )
+
+        if buy_limited_by_cap and (lot_sizing is None or lot_sizing.amount_native <= Decimal("0")):
+            action_code = AdvisoryActionCode.HOLD_WITHIN_BAND
+            is_immediate = False
+            lot_sizing = None
+            held_pct = safe_decimal(held_thb / total_nav_thb * Decimal("100"), quantum="0.1")
+            rationale = (
+                f"มีสัญญาณซื้อ แต่ถือหุ้นตัวนี้รวมที่อยู่ในกองทุนแล้ว {held_pct}% "
+                f"เต็มเพดานหุ้นรายตัว {holding_cap.pct:g}% ของพอร์ต — ไม่ซื้อเพิ่ม"
+            )
 
         item = HoldingAdvisoryItem(
             symbol=sym,
@@ -1307,19 +1352,7 @@ def evaluate_portfolio_advisory(
     state_hash = compute_portfolio_state_hash(active_holdings, cash_thb, cash_usd)
 
     if look_through_summary:
-        top_exposures = (
-            getattr(look_through_summary, "holdings_exposure", None)
-            or getattr(look_through_summary, "top_overlapped_stocks", None)
-            or getattr(look_through_summary, "top_holdings", None)
-            or (
-                look_through_summary.get("holdings_exposure")
-                or look_through_summary.get("top_overlapped_stocks")
-                or look_through_summary.get("top_holdings", [])
-                if isinstance(look_through_summary, dict)
-                else []
-            )
-        )
-        for exp in (top_exposures or []):
+        for exp in _look_through_exposures(look_through_summary):
             is_breach, cap_warn = check_look_through_concentration_cap(
                 exp, cap_threshold_pct=stock_cap.for_asset(str(_extract(exp, "asset_type", "EQUITY"))).pct
             )

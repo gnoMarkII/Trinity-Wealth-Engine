@@ -11,6 +11,7 @@ from tools.market.financials.domain.constants import (
     EDGAR_CONCEPT_SYNONYMS,
     MISLABELLED_TAGS,
     REDEEMABLE_EQUITY_TAGS,
+    SINGLE_LINE_KEYS,
     TOTAL_REVENUE_TAGS,
 )
 from tools.market.financials.domain.models import FinancialCellDTO
@@ -201,11 +202,16 @@ def select_xbrl_column(
     return matching_cols[0], 91, matching_cols[0]
 
 
+def _company_wide_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """The lines of the whole company, without those for one segment, product or share class."""
+    return df[~df["dimension"].fillna(False).astype(bool)] if "dimension" in df.columns else df
+
+
 def _company_wide_values(df: pd.DataFrame, col_name: str) -> dict[str, tuple[float, str]]:
     """Value and full name of every standard tag, leaving out rows for one segment or product."""
     if "concept" not in df.columns or col_name not in df.columns:
         return {}
-    rows = df[~df["dimension"].fillna(False).astype(bool)] if "dimension" in df.columns else df
+    rows = _company_wide_rows(df)
     found: dict[str, tuple[float, str]] = {}
     for concept, raw in zip(rows["concept"].astype(str), rows[col_name]):
         prefix, _, tag = concept.strip().replace(":", "_").rpartition("_")
@@ -236,8 +242,9 @@ def extract_canonical_cell_from_df(df: pd.DataFrame, canonical_key: str, col_nam
 
     # 1. ค้นหาจาก standard_concept column (Exact case-insensitive match)
     if "standard_concept" in df.columns:
+        names = df["standard_concept"].astype(str).str.strip().str.lower()
         for syn in synonyms:
-            matches = df[df["standard_concept"].astype(str).str.strip().str.lower() == syn.lower()]
+            matches = df[names == syn.lower()]
             if not matches.empty:
                 val = matches[col_name].dropna().values
                 if len(val) > 0:
@@ -248,14 +255,14 @@ def extract_canonical_cell_from_df(df: pd.DataFrame, canonical_key: str, col_nam
 
     # 2. ค้นหาจาก concept column (raw tag ending with exact syn e.g. us-gaap_AssetsCurrent or AssetsCurrent)
     if "concept" in df.columns:
+        rows = [(str(concept).strip(), raw) for concept, raw in zip(df["concept"], df[col_name])]
+        tags = [concept.split("_")[-1].split(":")[-1].lower() for concept, _ in rows]
         for syn in synonyms:
-            for idx, row in df.iterrows():
-                c = str(row.get("concept", "")).strip()
-                tag_name = c.split("_")[-1].split(":")[-1]
-                if tag_name.lower() == syn.lower():
-                    v = finite_or_none(row.get(col_name))
+            for tag, (concept, raw) in zip(tags, rows):
+                if tag == syn.lower():
+                    v = finite_or_none(raw)
                     if v is not None:
-                        return v, c
+                        return v, concept
 
     return None, None
 
@@ -280,6 +287,71 @@ def total_revenue_cell(df: pd.DataFrame, col_name: str, filing_url: Optional[str
     return None
 
 
+def match_comparison_values(
+    df: pd.DataFrame, amounts: dict[str, float], known_col: str, older_col: str
+) -> dict[str, tuple[float, str]]:
+    """Older year's value and tag of each amount, found by the line that shows the same known amount.
+
+    Skips amounts that can be a sum of lines, and an amount when lines disagree about the older year, or when it is too small to identify a line.
+    """
+    rows = _company_wide_rows(df)
+    lines = [
+        (known, older, concept)
+        for concept, raw_known, raw_older in zip(rows["concept"].astype(str), rows[known_col], rows[older_col])
+        if (known := finite_or_none(raw_known)) is not None and (older := finite_or_none(raw_older)) is not None
+    ]
+    matched: dict[str, tuple[float, str]] = {}
+    for key, amount in amounts.items():
+        is_per_share = key.startswith("eps_")
+        if key not in SINGLE_LINE_KEYS or amount == 0 or (abs(amount) < 1000 and not is_per_share):
+            continue
+        same = {
+            (older if (known < 0) == (amount < 0) else -older): concept
+            for known, older, concept in reversed(lines)
+            if abs(known) == abs(amount) and ("pershare" in concept.lower()) == is_per_share
+        }
+        if len(same) == 1:
+            matched[key] = next(iter(same.items()))
+    return matched
+
+
+def _own_total_revenue(df: pd.DataFrame, col_name: str) -> Optional[tuple[float, str]]:
+    """The line a company calls its total revenue under a tag of its own, as Imperial Oil did up to 2021."""
+    if "label" not in df.columns or "concept" not in df.columns:
+        return None
+    rows = _company_wide_rows(df)
+    for concept, label, raw in zip(rows["concept"].astype(str), rows["label"].astype(str), rows[col_name]):
+        value = finite_or_none(raw)
+        if value is not None and label.strip().lower().startswith("total revenue"):
+            return value, concept
+    return None
+
+
+def _redeemable_equity(
+    df: pd.DataFrame, col_name: str, unexplained: Optional[float]
+) -> Optional[tuple[float, str, bool]]:
+    """Value and tag of the equity holders can hand back, and whether it was added up from its parts.
+
+    BlackRock's line without a breakdown holds one of two parts. The parts are added up only when they
+    are exactly what the balance sheet leaves `unexplained`.
+    """
+    found = _company_wide_values(df, col_name)
+    tag = next((t for t in REDEEMABLE_EQUITY_TAGS if t in found), None)
+    if tag is None:
+        return None
+    value, concept = found[tag]
+    if unexplained is not None and unexplained != value and "dimension_axis" in df.columns:
+        rows = df[(df["concept"].astype(str) == concept) & df["dimension"].fillna(False).astype(bool)]
+        parts = {
+            (str(axis), str(member)): part
+            for axis, member, raw in zip(rows["dimension_axis"], rows["dimension_member"], rows[col_name])
+            if (part := finite_or_none(raw)) is not None
+        }
+        if len(parts) > 1 and _dec_sum(*parts.values()) == unexplained:
+            return unexplained, concept, True
+    return value, concept, False
+
+
 def resolve_sub_line_items(
     statement_type: Literal["income", "balance_sheet"],
     items: dict[str, FinancialCellDTO],
@@ -292,6 +364,11 @@ def resolve_sub_line_items(
         total = total_revenue_cell(df, target_col, filing_url) if df is not None and target_col is not None else None
         if total is not None:
             items["revenue"] = total
+        elif df is not None and target_col is not None and items.get("revenue", FinancialCellDTO()).value is None:
+            if own := _own_total_revenue(df, target_col):
+                items["revenue"] = FinancialCellDTO(
+                    value=own[0], source_type="reported", source_concept=own[1], source_filing_url=filing_url,
+                )
 
         sm_val = items.get("sales_and_marketing", FinancialCellDTO()).value
         ga_val = items.get("general_and_administrative", FinancialCellDTO()).value
@@ -396,21 +473,28 @@ def resolve_sub_line_items(
                 )
 
         # 4. Total Liabilities: some companies, such as Walmart, list the parts without a total
-        found = _company_wide_values(df, target_col) if df is not None and target_col is not None else {}
-        redeemable = next((found[tag] for tag in REDEEMABLE_EQUITY_TAGS if tag in found), None)
-        if redeemable is not None:
-            items["redeemable_equity"] = FinancialCellDTO(
-                value=redeemable[0], source_type="reported", source_concept=redeemable[1], source_filing_url=filing_url,
-            )
         assets = items.get("total_assets", FinancialCellDTO()).value
         equity = items.get("total_equity", FinancialCellDTO()).value
         reported = items.get("total_liabilities", FinancialCellDTO()).value
+        unexplained = (
+            _dec_sum(assets, -reported, -equity) if None not in (assets, reported, equity) else None
+        )
+        redeemable = _redeemable_equity(df, target_col, unexplained) if df is not None and target_col is not None else None
+        if redeemable is not None:
+            items["redeemable_equity"] = FinancialCellDTO(
+                value=redeemable[0],
+                source_type="derived" if redeemable[2] else "reported",
+                source_concept=redeemable[1],
+                source_filing_url=filing_url,
+                derivation="Sum of the redeemable interests the balance sheet lists" if redeemable[2] else None,
+                is_derived=redeemable[2],
+            )
         balance = None
         if assets is not None and equity is not None:
             balance = _dec_sum(assets, -equity, -(redeemable[0] if redeemable is not None else 0.0))
         if reported is not None and balance is not None and reported != balance and df is not None and "label" in df.columns:
             # Berkshire's older reports have a second "Total liabilities", under its own tag, that adds deferred taxes.
-            rows = df[~df["dimension"].fillna(False).astype(bool)] if "dimension" in df.columns else df
+            rows = _company_wide_rows(df)
             for concept, label, raw in zip(rows["concept"].astype(str), rows["label"].astype(str), rows[target_col]):
                 if label.strip().lower() == "total liabilities" and finite_or_none(raw) == balance:
                     items["total_liabilities"] = FinancialCellDTO(

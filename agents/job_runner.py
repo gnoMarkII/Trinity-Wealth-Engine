@@ -13,6 +13,7 @@ from typing import Any, Optional
 from application.jobs.ports import JobRepositoryPort
 from core.logger import get_logger
 from core.portfolio.security_identity import resolve_market
+from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
 log = get_logger(__name__)
 
@@ -117,6 +118,7 @@ def run_job_workflow(
     flow: str = "manager",
     scope: str = "both",
     resume_value: Optional[dict[str, Any]] = None,
+    stock_cap: StockCap = DEFAULT_STOCK_CAP,
 ) -> None:
     """Run one graph and persist logs/status through the injected port."""
     from langgraph.checkpoint.sqlite import SqliteSaver
@@ -152,7 +154,7 @@ def run_job_workflow(
                     payload=refresh_payload,
                     job_repo=state,
                     job_id=job_id,
-                    ports=build_default_equity_refresh_ports(),
+                    ports=build_default_equity_refresh_ports(stock_cap),
                 )
             if terminal_status:
                 state.update_job_status(job_id, terminal_status, error_message=terminal_error)
@@ -172,7 +174,7 @@ def run_job_workflow(
             fresh_inputs = {"instruction": safe_instruction}
         else:
             from agents.research_swarm_flow import build_graph
-            graph = build_graph(checkpointer=checkpointer)
+            graph = build_graph(checkpointer=checkpointer, stock_cap=stock_cap)
             fresh_inputs = {
                 "messages": [("user", safe_instruction)],
                 "macro_run_id": job_id,
