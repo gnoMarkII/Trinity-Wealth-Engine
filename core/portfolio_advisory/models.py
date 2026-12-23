@@ -96,6 +96,8 @@ class DualCurrencyCashPlan:
     thb_surplus_after_immediate: Decimal = Decimal("0")
     usd_surplus_after_immediate: Decimal = Decimal("0")
     fx_conversion_needed_thb: Decimal = Decimal("0")  # THB to convert to USD if USD cash insufficient
+    cash_thb_after_all_orders: Decimal = Decimal("0")  # today's and waiting orders, fees included
+    cash_usd_after_all_orders: Decimal = Decimal("0")
 
 
 @dataclass

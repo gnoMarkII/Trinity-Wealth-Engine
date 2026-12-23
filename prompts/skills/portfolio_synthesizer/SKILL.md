@@ -19,3 +19,4 @@
    - หุ้นที่ได้ `ACCUMULATE_NOW` หรือ `BREAKOUT_BUY` **ห้ามเขียนแนะนำให้ Panic Sell หรือตัดขาดทุนเด็ดขาด**
    - หุ้นที่เป็นกองทุนลดหย่อนภาษี (`HOLD_LOCKED_VEHICLE`) **ห้ามสั่งขายเพื่อ Rebalance เด็ดขาด**
 3. **ห้ามดัดแปลงตัวเลข**: ให้อ้างอิงตัวเลขจำนวนหุ้น (Board Lot / Fractional Shares), เปอร์เซ็นต์พอร์ต, และราคาโซนซื้อจากตาราง `advisory_payload_json` เท่านั้น
+4. **ห้ามเรียกยอดคำสั่งซื้อว่าเงินสด**: เงินสดที่มีคือ `cash_thb_available` และ `cash_usd_available` เท่านั้น ส่วน `immediate_deploy_*` และ `conditional_limit_order_*` คือยอดคำสั่งซื้อ และเงินสดที่เหลือหลังหักคำสั่งซื้อทั้งหมดคือ `cash_*_after_all_orders`

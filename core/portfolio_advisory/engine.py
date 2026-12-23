@@ -33,6 +33,7 @@ from core.portfolio_advisory.lot_rounding import (
     calculate_market_lot_sizing,
 )
 from core.portfolio_advisory.friction import estimate_order_friction
+from core.portfolio_advisory.order_budget import BuyOrder, FundedPlan, fund_buys, share_bucket_trim
 from core.portfolio_advisory.circuit_breaker import (
     DrawdownPostureTier,
     evaluate_drawdown_circuit_breaker,
@@ -73,7 +74,7 @@ def compute_portfolio_state_hash(holdings: List[Any], cash_thb: Decimal, cash_us
     return hashlib.sha256(raw_str.encode("utf-8")).hexdigest()[:16]
 
 
-_SYNTHESIS_METHODOLOGY_VERSION = "v2"
+_SYNTHESIS_METHODOLOGY_VERSION = "v3"
 
 
 def _usd_exposed_symbols(holdings: List[Any]) -> List[str]:
@@ -313,6 +314,90 @@ def _compute_synthesis_input_hash(
         canonical_payload["single_stock_cap_pct"] = str(stock_cap.pct)
     encoded = json.dumps(canonical_payload, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:24]
+
+
+def _size_bucket_trims(
+    holdings: List[HoldingAdvisoryItem],
+    over_target: Dict[int, Decimal],
+    *,
+    bucket_id: str,
+    bucket_name: str,
+    actual_pct: Decimal,
+    target_pct: Decimal,
+    total_nav_thb: Decimal,
+    fx_rate: Optional[Decimal],
+    markets: Dict[int, Literal["TH", "US", "GLOBAL"]],
+) -> None:
+    """Size the sales of one bucket so that together they bring it down to its target, not below."""
+    sold_elsewhere_thb = sum(
+        (
+            h.lot_sizing.amount_thb for idx, h in enumerate(holdings)
+            if idx not in over_target and str(h.bucket_id) == bucket_id and h.lot_sizing
+            and h.action_code in (AdvisoryActionCode.URGENT_REDUCE, AdvisoryActionCode.TRIM_OVERWEIGHT)
+        ),
+        Decimal("0"),
+    )
+    shares = share_bucket_trim(
+        excess_pct=actual_pct - target_pct,
+        sold_elsewhere_pct=sold_elsewhere_thb / total_nav_thb * Decimal("100"),
+        over_target=over_target,
+        oversized=[idx for idx in over_target if holdings[idx].current_weight_pct > Decimal("30.0")],
+    )
+    for idx in over_target:
+        h = holdings[idx]
+        over = f"ทำให้ถัง '{bucket_name}' เกินเป้าหมาย ({actual_pct}% เทียบเป้า {target_pct}%)"
+        trim_pct = shares.get(idx)
+        if trim_pct is None:
+            h.action_code = AdvisoryActionCode.HOLD_WITHIN_BAND
+            h.is_immediate_execution = False
+            h.action_rationale = (
+                f"สัดส่วน ({h.current_weight_pct}%) {over} — แต่รายการขายอื่นในถังลดส่วนที่เกินได้พอแล้ว จึงถือไว้"
+            )
+            continue
+        shared = " (แบ่งส่วนที่เกินกับรายการขายอื่นในถัง)" if len(shares) > 1 or sold_elsewhere_thb > Decimal("0") else ""
+        h.action_rationale = (
+            f"สัดส่วน ({h.current_weight_pct}%) {over} — แนะนำทยอยปรับลดสัดส่วนลง {trim_pct}% เพื่อสมดุลพอร์ต{shared}"
+        )
+        if h.current_price_native > Decimal("0"):
+            amount_thb = trim_pct / Decimal("100") * total_nav_thb
+            h.lot_sizing = calculate_market_lot_sizing(
+                market=markets[idx],
+                native_currency=h.native_currency,
+                target_amount_native=amount_thb / fx_rate if h.native_currency == "USD" else amount_thb,
+                current_price_native=h.current_price_native,
+                fx_rate=fx_rate,
+            )
+
+
+def _apply_funding(holdings: List[HoldingAdvisoryItem], plan: FundedPlan) -> List[DataAnomalyWarning]:
+    """Put the affordable sizes on the holdings and tell what the cash could not cover."""
+    warnings: List[DataAnomalyWarning] = []
+    for buy in plan.buys:
+        h = holdings[buy.order.key]
+        unit = "ดอลลาร์" if h.native_currency == "USD" else "บาท"
+        if buy.sizing is None:
+            wanted = f"{buy.order.wanted.amount_native:,.2f} {unit}"
+            h.action_code = AdvisoryActionCode.HOLD_WITHIN_BAND
+            h.is_immediate_execution = False
+            h.lot_sizing = None
+            h.action_rationale = f"มีสัญญาณซื้อ แต่เงินสดไม่พอ — ถือไว้ก่อน รอเงินสดราว {wanted}"
+            message = f"เงินสดไม่พอซื้อ {h.symbol} ตามแผน {wanted}"
+        else:
+            h.lot_sizing = buy.sizing
+            if buy.converted_thb > Decimal("0") and not buy.order.is_immediate:
+                h.action_rationale += f" (ต้องแลกเงินบาทราว {buy.converted_thb:,.2f} บาทเป็นดอลลาร์)"
+            if buy.short_native <= Decimal("0"):
+                continue
+            h.action_rationale += f" (ลดยอดซื้อตามเงินสดที่มี ยังขาดอีก {buy.short_native:,.2f} {unit} จากยอดที่ต้องการ)"
+            message = f"ลดยอดซื้อ {h.symbol} เหลือ {buy.sizing.amount_native:,.2f} {unit} ตามเงินสดที่มี ยังขาดอีก {buy.short_native:,.2f} {unit}"
+        warnings.append(DataAnomalyWarning(
+            guardrail_code="CASH_OVERDRAFT_AND_FX_POOL_GUARD",
+            ticker=h.symbol,
+            message=message,
+            severity="info",
+            remedy_hint="Add cash, or wait until the money from sales arrives.",
+        ))
+    return warnings
 
 
 def evaluate_portfolio_advisory(
@@ -602,12 +687,9 @@ def evaluate_portfolio_advisory(
     holdings_advisory: list[HoldingAdvisoryItem] = []
     validated_signals_by_idx: dict[int, Any] = {}
     execution_market_by_idx: dict[int, Literal["TH", "US", "GLOBAL"]] = {}
-    immediate_deploy_thb = Decimal("0")
-    immediate_deploy_usd = Decimal("0")
-    immediate_friction_thb = Decimal("0")
-    immediate_friction_usd = Decimal("0")
-    conditional_limit_thb = Decimal("0")
-    conditional_limit_usd = Decimal("0")
+    buy_orders: list[BuyOrder] = []
+    # Holdings to trim because their bucket is over target: bucket -> {position in the list: % over its own target}
+    bucket_trims: dict[str, dict[int, Decimal]] = {}
 
     # What each stock already adds up to, through funds too; advice to buy adds to it.
     stock_value_thb = _stock_values_thb(active_holdings, look_through_summary, total_nav_thb)
@@ -879,13 +961,16 @@ def evaluate_portfolio_advisory(
             or current_weight_pct > Decimal("30.0")
         ):
             action_code = AdvisoryActionCode.TRIM_OVERWEIGHT
-            trim_pct = min(weight_drift_pct, bucket_drift_pct) if bucket_drift_pct > Decimal("0") else (current_weight_pct - Decimal("25.0"))
-            trim_pct = max(Decimal("2.0"), safe_decimal(trim_pct, quantum="0.1"))
-            rationale = (
-                f"สัดส่วน ({current_weight_pct}%) ทำให้ถัง '{bname}' เกินเป้าหมาย ({actual_bucket_pct}% เทียบเป้า {bucket_target_pct}%) "
-                f"— แนะนำทยอยปรับลดสัดส่วนลง {trim_pct}% เพื่อสมดุลพอร์ต"
-            )
-            target_rebalance_val_thb = -((trim_pct / Decimal("100")) * total_nav_thb)
+            if bucket_drift_pct > Decimal("0"):
+                # Sized after the loop, when all sales of the bucket are known
+                bucket_trims.setdefault(str(bid), {})[len(holdings_advisory)] = weight_drift_pct
+            else:
+                trim_pct = max(Decimal("2.0"), safe_decimal(current_weight_pct - Decimal("25.0"), quantum="0.1"))
+                rationale = (
+                    f"สัดส่วน ({current_weight_pct}%) สูงเกิน 30% ของพอร์ต "
+                    f"— แนะนำทยอยปรับลดสัดส่วนลง {trim_pct}% เพื่อสมดุลพอร์ต"
+                )
+                target_rebalance_val_thb = -((trim_pct / Decimal("100")) * total_nav_thb)
             is_immediate = True
 
         # Accumulation / Buy Actions (Anti-Falling-Knife blocks buys during STAGE_4_MARKDOWN)
@@ -1074,25 +1159,15 @@ def evaluate_portfolio_advisory(
                 )
                 if lot_sizing.amount_native > Decimal("0"):
                     stock_value_thb[clean_sym] = stock_value_thb.get(clean_sym, h_val_thb) + target_rebalance_val_thb
-                    f_buy = estimate_order_friction(
+                    buy_orders.append(BuyOrder(
+                        key=len(holdings_advisory),
+                        wanted=lot_sizing,
                         market=execution_market,
-                        action_side="BUY",
-                        order_amount_native=lot_sizing.amount_native,
+                        is_immediate=is_immediate,
+                        conviction=core_conv,
                         adtv_native=adtv_obs,
-                        annualized_volatility_pct=vol_obs,
-                    )
-                    if is_immediate:
-                        if native_curr == "USD":
-                            immediate_deploy_usd += lot_sizing.amount_native
-                            immediate_friction_usd += f_buy.total_friction_native
-                        else:
-                            immediate_deploy_thb += lot_sizing.amount_thb
-                            immediate_friction_thb += f_buy.total_friction_native
-                    else:
-                        if native_curr == "USD":
-                            conditional_limit_usd += lot_sizing.amount_native
-                        else:
-                            conditional_limit_thb += lot_sizing.amount_thb
+                        volatility_pct=vol_obs,
+                    ))
             else:
                 lot_sizing = calculate_market_lot_sizing(
                     market=execution_market,
@@ -1147,43 +1222,44 @@ def evaluate_portfolio_advisory(
         execution_market_by_idx[len(holdings_advisory)] = execution_market
         holdings_advisory.append(item)
 
-    # Cash Overdraft & FX Pool Guard (I5) — includes estimated transaction friction
-    immediate_cash_req_usd = immediate_deploy_usd + immediate_friction_usd
-    immediate_cash_req_thb = immediate_deploy_thb + immediate_friction_thb
-    fx_conversion_needed_thb = Decimal("0")
-    if immediate_cash_req_usd > cash_usd:
-        usd_deficit = immediate_cash_req_usd - cash_usd
-        fx_conversion_needed_thb = safe_decimal(usd_deficit * fx_rate, quantum="0.01")
+    for trim_bucket, over_target in bucket_trims.items():
+        _size_bucket_trims(
+            holdings_advisory, over_target,
+            bucket_id=trim_bucket,
+            bucket_name=bucket_name_map.get(trim_bucket, trim_bucket),
+            actual_pct=bucket_actual_pct_map[trim_bucket],
+            target_pct=bucket_target_map[trim_bucket],
+            total_nav_thb=total_nav_thb,
+            fx_rate=fx_rate,
+            markets=execution_market_by_idx,
+        )
+
+    # Cash Overdraft & FX Pool Guard (I5): orders, fees included, stay within the cash at hand
+    funded = fund_buys(buy_orders, cash_thb, cash_usd, fx_rate)
+    warnings.extend(_apply_funding(holdings_advisory, funded))
+    fx_conversion_needed_thb = funded.immediate_conversion_thb
+    if fx_conversion_needed_thb > Decimal("0"):
         warnings.append(DataAnomalyWarning(
             guardrail_code="CASH_OVERDRAFT_AND_FX_POOL_GUARD",
             ticker="CASH_USD",
-            message=f"คำสั่งซื้อหุ้น US วันนี้รวมค่าธรรมเนียม (${immediate_cash_req_usd}) เกินเงินสดดอลลาร์ในพอร์ต (${cash_usd}). ต้องแลกเงินบาทเพิ่ม {fx_conversion_needed_thb:,.2f} THB",
+            message=f"คำสั่งซื้อหุ้น US วันนี้รวมค่าธรรมเนียมเกินเงินสดดอลลาร์ในพอร์ต (${cash_usd}). ต้องแลกเงินบาทเพิ่ม {fx_conversion_needed_thb:,.2f} THB",
             severity="warning",
             remedy_hint="Convert THB to USD in Dime/broker before executing US buy orders.",
         ))
-
-    thb_surplus = cash_thb - immediate_cash_req_thb - fx_conversion_needed_thb
-    if thb_surplus < Decimal("0"):
-        warnings.append(DataAnomalyWarning(
-            guardrail_code="CASH_OVERDRAFT_AND_FX_POOL_GUARD",
-            ticker="CASH_THB",
-            message=f"ยอดซื้อวันนี้รวมค่าธรรมเนียม ({immediate_cash_req_thb + fx_conversion_needed_thb:,.2f} THB) เกินเงินสดบาทที่มีอยู่ ({cash_thb:,.2f} THB)",
-            severity="warning",
-            remedy_hint="Reduce buy order size or sell overweight positions before executing.",
-        ))
-    usd_surplus = cash_usd - immediate_cash_req_usd if cash_usd >= immediate_cash_req_usd else Decimal("0")
 
     cash_plan = DualCurrencyCashPlan(
         cash_thb_available=cash_thb,
         cash_usd_available=cash_usd,
         usd_thb_fx_rate=fx_rate,
-        immediate_deploy_thb=immediate_deploy_thb,
-        immediate_deploy_usd=immediate_deploy_usd,
-        conditional_limit_order_thb=conditional_limit_thb,
-        conditional_limit_order_usd=conditional_limit_usd,
-        thb_surplus_after_immediate=thb_surplus,
-        usd_surplus_after_immediate=usd_surplus,
+        immediate_deploy_thb=funded.total("THB", immediate=True),
+        immediate_deploy_usd=funded.total("USD", immediate=True),
+        conditional_limit_order_thb=funded.total("THB", immediate=False),
+        conditional_limit_order_usd=funded.total("USD", immediate=False),
+        thb_surplus_after_immediate=funded.after_immediate.thb,
+        usd_surplus_after_immediate=funded.after_immediate.usd,
         fx_conversion_needed_thb=fx_conversion_needed_thb,
+        cash_thb_after_all_orders=funded.after_all.thb,
+        cash_usd_after_all_orders=funded.after_all.usd,
     )
 
     # Risk Radar Summary

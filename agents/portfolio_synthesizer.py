@@ -168,31 +168,36 @@ def invoke_portfolio_synthesizer(
     try:
         harness = get_harness("portfolio_synthesizer")
         system_content = harness.get_system_prompt()
-        human_content = harness.get_skill_text(
-            "HUMAN.md",
-            advisory_payload_json=payload_json,
-            feedback_prompt="",
-        )
 
-        messages = [
-            {"role": "system", "content": system_content},
-            {"role": "human", "content": human_content},
-        ]
+        def write_plan(feedback: str) -> tuple[PortfolioAdvisoryNarrativeDTO, list[str]]:
+            human_content = harness.get_skill_text(
+                "HUMAN.md",
+                advisory_payload_json=payload_json,
+                feedback_prompt=feedback,
+            )
+            plan, _ = invoke_with_retry(
+                model=model,
+                messages=[
+                    {"role": "system", "content": system_content},
+                    {"role": "human", "content": human_content},
+                ],
+                output_schema=PortfolioAdvisoryNarrativeDTO,
+                observable_registry={},
+                max_retries=max_retries,
+                agent_name="portfolio_synthesizer",
+            )
+            # Guardrail I6: Validate consistency against deterministic quant report
+            return plan, validate_advisory_narrative_consistency(plan, quant_report)[1]
 
-        narrative, _ = invoke_with_retry(
-            model=model,
-            messages=messages,
-            output_schema=PortfolioAdvisoryNarrativeDTO,
-            observable_registry={},
-            max_retries=max_retries,
-            agent_name="portfolio_synthesizer",
-        )
-
-        # Guardrail I6: Validate consistency against deterministic quant report
-        is_valid, validation_errors = validate_advisory_narrative_consistency(narrative, quant_report)
-        if not is_valid:
-            log.warning("Narrative consistency validation failed: %s. Triggering fallback.", validation_errors)
-            # If invalid after retry, fall back to safe deterministic narrative
+        narrative, validation_errors = write_plan("")
+        if validation_errors:
+            log.warning("Narrative consistency validation failed: %s. Asking for a corrected plan.", validation_errors)
+            narrative, validation_errors = write_plan(
+                "แผนฉบับก่อนไม่ผ่านการตรวจสอบ เขียนใหม่โดยแก้ทุกข้อต่อไปนี้:\n"
+                + "\n".join(f"- {error}" for error in validation_errors) + "\n"
+            )
+        if validation_errors:
+            log.warning("Narrative consistency validation failed again: %s. Triggering fallback.", validation_errors)
             return build_deterministic_fallback_narrative(
                 quant_report, notice=f"ความขัดแย้งเชิงกลยุทธ์: {'; '.join(validation_errors[:2])}"
             )

@@ -8,6 +8,7 @@ Enforces:
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any, Iterable, List, Set, Tuple
 
 from core.news_digest.entity_matcher import (
@@ -27,6 +28,59 @@ BUY_KEYWORDS = ("ซื้อ", "สะสม", "เพิ่มน้ำหน�
 SELL_KEYWORDS = ("ขาย", "ลดน้ำหนัก", "ตัดขาดทุน", "sell", "trim", "cut loss", "reduce")
 
 _TICKER_CANDIDATE_RE = re.compile(r'(?<![A-Za-z0-9])[A-Z]{2,5}(?![A-Za-z0-9])')
+
+
+_ACTION_CODE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(code.value for code in AdvisoryActionCode) + r")(?![A-Za-z0-9_])")
+
+
+def _wrong_action_labels(lines: Iterable[str], quant_report: PortfolioAdvisoryQuantReport) -> List[str]:
+    """Lines that give a holding another action code than the plan's own.
+
+    Only a line with one code is judged, by the first holding it names: later names are often comparisons.
+    """
+    actions = {}
+    for h in quant_report.holdings_advisory:
+        actions[bare_symbol(h.symbol)] = actions[h.symbol.strip().upper()] = h.action_code
+    if not actions:
+        return []
+    names = "|".join(re.escape(name) for name in sorted(actions, key=len, reverse=True))
+    holding_re = re.compile(rf"(?<![A-Za-z0-9])(?:{names})(?![A-Za-z0-9])")
+    errors = []
+    for line in lines:
+        codes = set(_ACTION_CODE_RE.findall(line))
+        holding = holding_re.search(_ACTION_CODE_RE.sub(" ", line))
+        if len(codes) != 1 or not holding:
+            continue
+        code, action = codes.pop(), actions[holding.group()].value
+        if code != action:
+            errors.append(f"Wrong Action Label on {holding.group()}: narrative says {code}, but the action code is {action}")
+    return errors
+
+
+_CASH_CLAIM_RE = re.compile(
+    r"เงินสด(?:รวม|คงเหลือ|ที่เหลือ|ที่มี|พร้อมใช้งาน|พร้อมใช้|ในมือ)+(?:อยู่|จำนวน|ประมาณ|ราว|ที่|[\s:(])*"
+    r"([$฿]?)\s*(\d[\d,]*(?:\.\d+)?)\s*(USD|ดอลลาร์|THB|บาท)?",
+    re.IGNORECASE,
+)
+
+
+def _overstated_cash(text: str, quant_report: PortfolioAdvisoryQuantReport) -> List[str]:
+    """Amounts called cash at hand that are more than the portfolio's whole cash."""
+    plan = getattr(quant_report, "cash_plan", None)
+    if plan is None:
+        return []
+    fx = plan.usd_thb_fx_rate
+    total_thb = plan.cash_thb_available + (plan.cash_usd_available * fx if fx else Decimal("0"))
+    total_usd = total_thb / fx if fx else plan.cash_usd_available
+    errors = []
+    for sign, amount, word in _CASH_CLAIM_RE.findall(text):
+        unit = word or sign
+        if not unit:
+            continue
+        most = total_usd if unit.upper() in ("USD", "ดอลลาร์", "$") else total_thb
+        if Decimal(amount.replace(",", "")) > most * Decimal("1.01") + Decimal("1"):
+            errors.append(f"Cash Overstated: '{amount} {unit}' is called available cash, but the portfolio has {most:,.2f}.")
+    return errors
 
 
 def _without_fund_names(text: str, symbols: Iterable[str]) -> str:
@@ -151,7 +205,7 @@ def validate_advisory_narrative_consistency(
 
     # 4. Ticker Hallucination Check
     # Match standalone uppercase ticker candidates (2 to 5 uppercase characters)
-    raw_candidates = set(_TICKER_CANDIDATE_RE.findall(_without_fund_names(full_narrative_text, valid_symbols)))
+    raw_candidates = set(_TICKER_CANDIDATE_RE.findall(_without_fund_names(_ACTION_CODE_RE.sub(" ", full_narrative_text), valid_symbols)))
     for cand in raw_candidates:
         if cand in ALLOWED_ACRONYMS:
             continue
@@ -162,6 +216,12 @@ def validate_advisory_narrative_consistency(
                 if cand in macro_str:
                     continue
             errors.append(f"Hallucinated Ticker Detected: '{cand}' is not an active portfolio holding or valid reference.")
+
+    # 5. Order amounts must not be presented as cash at hand
+    errors.extend(_overstated_cash(full_narrative_text, quant_report))
+
+    # 6. A holding keeps the action code the plan gave it
+    errors.extend(_wrong_action_labels(text_blocks, quant_report))
 
     is_valid = len(errors) == 0
     return is_valid, errors

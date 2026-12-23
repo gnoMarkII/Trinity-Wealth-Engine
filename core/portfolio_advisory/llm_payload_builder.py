@@ -84,6 +84,8 @@ def build_advisory_llm_payload(report: PortfolioAdvisoryQuantReport) -> Dict[str
             "conditional_limit_order_thb": float(cash_plan.conditional_limit_order_thb),
             "conditional_limit_order_usd": float(cash_plan.conditional_limit_order_usd),
             "fx_conversion_needed_thb": float(cash_plan.fx_conversion_needed_thb),
+            "cash_thb_after_all_orders": float(cash_plan.cash_thb_after_all_orders),
+            "cash_usd_after_all_orders": float(cash_plan.cash_usd_after_all_orders),
         },
         "risk_radar": {
             "weighted_beta": float(radar.weighted_beta) if radar.weighted_beta is not None else None,

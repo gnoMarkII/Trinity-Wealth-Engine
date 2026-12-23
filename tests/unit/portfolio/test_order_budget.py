@@ -1,0 +1,179 @@
+"""One plan's orders fit together: sales stay within a bucket's excess and purchases within the cash."""
+from decimal import Decimal as D
+from types import SimpleNamespace as NS
+
+import pytest
+
+from core.portfolio.stock_cap import StockCap
+from core.portfolio_advisory.engine import evaluate_portfolio_advisory
+from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
+from core.portfolio_advisory.narrative_validator import validate_advisory_narrative_consistency
+from core.portfolio_advisory.order_budget import share_bucket_trim
+
+FX = 34
+
+
+def _holding(symbol, value, kind="Stock", bucket="growth", usd=False, price=10.0):
+    return NS(
+        symbol=symbol, company_name=symbol, name=symbol, asset_type=kind, bucket_id=bucket, status="active",
+        currency="USD" if usd else "THB", market="US" if usd else "TH", units=value / (price * (FX if usd else 1)),
+        market_value_thb=value, market_value_usd=value / FX if usd else None, sector="Technology",
+        current_price=price, current_price_usd=price if usd else None, current_price_thb=price * FX if usd else price,
+        unrealized_pnl_percent=0, avg_cost_thb=price, avg_cost_usd=price, last_updated=None, price_updated_at=None,
+    )
+
+
+def _signals(stance, conviction=8.0, zone_max=11.0, price=10.0):
+    return {"quant_signals": {
+        "raw_analysis_price": price,
+        "deterministic_scorecard": {"core_conviction_score": conviction, "business_conviction_score": 8.0, "action_stance": stance},
+        "tactical_setup": {"price_stage": "STAGE_2_UPTREND", "buy_zone_min": 1.0, "buy_zone_max": zone_max},
+    }}
+
+
+def _advise(holdings, targets, thb=0, usd=0, signals=None, **kwargs):
+    cash = [_holding("CASH_THB", thb, "cash_thb", "cash", price=1.0)] if thb else []
+    if usd:
+        cash.append(NS(symbol="CASH_USD", asset_type="cash_usd", bucket_id="cash", units=usd, market_value_usd=usd,
+                       market_value_thb=usd * FX, status="active", currency="USD"))
+    state = NS(
+        holdings=[*holdings, *cash], fx_rates={"USDTHB": FX}, allocation_policy=None,
+        allocation_targets=[NS(bucket_id=b, name=b, target_percent=t) for b, t in targets.items()],
+        summary=NS(usd_thb_rate=FX, cash_balance_thb=thb),
+    )
+    report = evaluate_portfolio_advisory(state, equity_sidecars=signals or {}, **kwargs)
+    return report, {h.symbol: h for h in report.holdings_advisory}
+
+
+@pytest.mark.parametrize(("excess", "sold", "over", "expected"), [
+    ("6.5", "0", {1: "8.6", 2: "8.4"}, {1: "3.3", 2: "3.2"}),
+    ("6.5", "2.5", {1: "8.6", 2: "8.4"}, {1: "4.0"}),  # 4.0% cannot be two trims of 2% or more
+    ("6.5", "5.0", {1: "8.6", 2: "8.4"}, {}),
+    ("5.5", "0", {1: "9.0", 2: "4.0"}, {1: "5.5"}),
+    ("9.7", "0", {1: "15.0"}, {1: "9.7"}),
+    ("0.5", "0", {1: "8.0"}, {}),
+])
+def test_bucket_excess_is_shared_once(excess, sold, over, expected):
+    shares = share_bucket_trim(D(excess), D(sold), {k: D(v) for k, v in over.items()})
+    assert shares == {k: D(v) for k, v in expected.items()}
+
+
+def test_an_oversized_fund_is_trimmed_even_when_a_small_sale_covers_the_bucket():
+    assert share_bucket_trim(D("1.0"), D("0.1"), {1: D("8")}, oversized=[1]) == {1: D("2.0")}
+    assert share_bucket_trim(D("1.0"), D("0"), {1: D("8")}, oversized=[1]) == {1: D("2.0")}
+    assert share_bucket_trim(D("6.5"), D("0"), {1: D("8.6"), 2: D("8.4")}, oversized=[1]) == {1: D("3.3"), 2: D("3.2")}
+
+
+def _two_heavy_funds(**kwargs):
+    small = [_holding(f"S{i}", 10_000) for i in range(6)]
+    return _advise(
+        [_holding("FUND-A", 140_000, "FUND"), _holding("FUND-B", 130_000, "FUND"), *kwargs.pop("stocks", small),
+         _holding("BOND", 1_000_000 - 270_000 - kwargs.pop("stock_total", 60_000), "BOND", "safe")],
+        {"growth": 20, "safe": 80}, **kwargs,
+    )
+
+
+def test_two_funds_together_bring_the_bucket_to_its_target():
+    _, h = _two_heavy_funds()
+    sold = h["FUND-A"].lot_sizing.amount_thb + h["FUND-B"].lot_sizing.amount_thb
+    assert sold == D("130000.00")  # 33% -> 20%, not 26% sold
+    assert h["FUND-A"].lot_sizing.amount_thb > h["FUND-B"].lot_sizing.amount_thb
+    assert "แบ่งส่วนที่เกิน" in h["FUND-A"].action_rationale
+
+
+def test_a_stock_sale_in_the_bucket_counts_against_the_funds():
+    stocks = [_holding("BIG", 160_000), *[_holding(f"S{i}", 1_000) for i in range(8)]]
+    report, h = _two_heavy_funds(stocks=stocks, stock_total=168_000, stock_cap=StockCap(D("10"), True))
+    assert h["BIG"].action_code.value == "TRIM_OVERWEIGHT"
+    sold = sum(h[s].lot_sizing.amount_thb for s in ("BIG", "FUND-A", "FUND-B"))
+    excess = report.risk_radar.purpose_bucket_drift["growth"] / 100 * report.total_nav_thb
+    assert excess - 1000 <= sold <= excess
+
+
+def test_waiting_order_is_limited_by_cash_and_tells_the_shortfall():
+    report, h = _advise(
+        [_holding("CSL", 25_000, usd=True), _holding("FUND", 967_860, "FUND", "safe")], {"growth": 5, "safe": 95}, usd=210,
+        signals={"CSL": _signals("ACCUMULATE_ON_DIP", zone_max=9.0)},
+    )
+    plan = report.cash_plan
+    assert D("200") < h["CSL"].lot_sizing.amount_native < 210 and plan.conditional_limit_order_usd == h["CSL"].lot_sizing.amount_native
+    assert "ยังขาดอีก" in h["CSL"].action_rationale and 0 <= plan.cash_usd_after_all_orders < 1
+    assert build_advisory_llm_payload(report)["cash_ledger"]["cash_usd_after_all_orders"] < 1
+    assert any(w.ticker == "CSL" and w.guardrail_code.startswith("CASH_OVERDRAFT") for w in report.anomaly_warnings)
+
+
+def test_without_cash_buys_wait():
+    report, h = _advise(
+        [_holding("AAA", 20_000), _holding("FUND", 980_000, "FUND", "safe")], {"growth": 5, "safe": 95},
+        signals={"AAA": _signals("ACCUMULATE_NOW")},
+    )
+    assert (h["AAA"].action_code.value, h["AAA"].lot_sizing, h["AAA"].is_immediate_execution) == ("HOLD_WITHIN_BAND", None, False)
+    assert "รอเงินสด" in h["AAA"].action_rationale and report.cash_plan.immediate_deploy_thb == 0
+
+
+def test_today_and_higher_conviction_are_paid_first_and_never_more_than_the_cash():
+    holdings = [
+        _holding("WAIT", 20_000), _holding("LOW", 20_000), _holding("USA", 20_000, usd=True),
+        _holding("FUND", 890_000, "FUND", "safe"),
+    ]
+    signals = {
+        "WAIT": _signals("ACCUMULATE_ON_DIP", 9.5, zone_max=9.0), "LOW": _signals("ACCUMULATE_NOW", 7.6),
+        "USA": _signals("ACCUMULATE_NOW", 9.0),
+    }
+    report, h = _advise(holdings, {"growth": 15, "safe": 85}, thb=46_600, usd=100, signals=signals)
+    plan = report.cash_plan
+    assert plan.fx_conversion_needed_thb > 0 and "ยังขาดอีก" not in h["USA"].action_rationale
+    assert 0 < h["LOW"].lot_sizing.amount_thb and "ยังขาดอีก" in h["LOW"].action_rationale
+    assert h["LOW"].lot_sizing.whole_shares == h["LOW"].lot_sizing.board_lot_shares + h["LOW"].lot_sizing.odd_lot_shares
+    assert h["WAIT"].action_code.value == "HOLD_WITHIN_BAND"
+    assert plan.immediate_deploy_thb + plan.fx_conversion_needed_thb <= 46_600
+    assert plan.thb_surplus_after_immediate >= 0 and plan.cash_thb_after_all_orders >= 0
+
+
+@pytest.mark.parametrize(("text", "ok"), [
+    ("ตั้งรับโดยใช้เงินสดคงเหลือ 415.15 USD", False), ("มีเงินสดพร้อมใช้งาน 210.16 USD", True),
+    ("เงินสดที่มีอยู่ 7,155 บาท", True), ("เงินสดที่มีราว 90,000 บาท", False), ("ตั้งคำสั่งซื้อ 415.15 USD รอเงินสดเพิ่ม", True),
+    ("โดยใช้เงินสดคงเหลือ $415.15", False), ("เงินสดรวมพร้อมใช้งาน (฿90,000)", False), ("เงินสดคงเหลือ $210.16", True),
+    ("ลดยอดซื้อตามเงินสดที่มี ยังขาดอีก 9,205.23 ดอลลาร์ จากยอดที่ต้องการ", True),
+])
+def test_order_amounts_must_not_be_called_cash(text, ok):
+    report, _ = _advise([_holding("FUND", 100_000, "FUND", "safe")], {"safe": 100}, usd=210.16)
+    assert validate_advisory_narrative_consistency({"conditional_dip_plan": [text]}, report)[0] is ok
+
+
+def _heavy_gold():
+    return _advise(
+        [_holding("GOLD-99.99", 300_000, "GOLD", "safe"), _holding("ON", 100_000), _holding("BOND", 600_000, "BOND", "rest")],
+        {"safe": 20, "growth": 20, "rest": 60},
+    )[0]
+
+
+@pytest.mark.parametrize(("text", "ok"), [
+    ("URGENT_REDUCE: GOLD-99.99, ขายลด 9.7%", False), ("TRIM_OVERWEIGHT: GOLD-99.99, ขายลด 9.7%", True),
+    ("[TRIM_OVERWEIGHT] GOLD-99.99 — ซ้ำซ้อนกับ ON", True), ("HOLD_WITHIN_BAND: ON ถือไว้", True),
+    ("ACCUMULATE_ON_DIP รอราคาย่อ", True),
+])
+def test_action_labels_must_match_the_plan(text, ok):
+    report = _heavy_gold()
+    valid, errors = validate_advisory_narrative_consistency({"immediate_action_playbook": [text]}, report)
+    assert valid is ok, errors
+
+
+@pytest.mark.parametrize("corrects", [True, False])
+def test_a_rejected_plan_is_corrected_once_before_the_fallback(monkeypatch, corrects):
+    import validators.structured_output_retry as retry
+    from agents.portfolio_synthesizer import invoke_portfolio_synthesizer
+    from schemas.portfolio_advisory_schemas import PortfolioAdvisoryNarrativeDTO
+
+    asked = []
+
+    def answer(messages, **kwargs):
+        asked.append(messages[1]["content"])
+        label = "TRIM_OVERWEIGHT" if corrects and len(asked) == 2 else "URGENT_REDUCE"
+        return PortfolioAdvisoryNarrativeDTO(immediate_action_playbook=[f"{label}: GOLD-99.99 ขายลดสัดส่วน"]), None
+
+    monkeypatch.setattr(retry, "invoke_with_retry", answer)
+    plan = invoke_portfolio_synthesizer(None, "{}", _heavy_gold())
+    assert len(asked) == 2 and "Wrong Action Label on GOLD-99.99" not in asked[0] and "Wrong Action Label on GOLD-99.99" in asked[1]
+    assert (plan.generated_by == "deterministic_fallback_engine") is not corrects
+    assert plan.immediate_action_playbook[0].lstrip("[").startswith("TRIM_OVERWEIGHT")
