@@ -1588,6 +1588,9 @@ export interface CalendarEventDTO {
   eps_high?: number | null
 }
 
+export type EconomicCalendarDTO = components['schemas']['EconomicCalendarDTO']
+export type EconomicEventDTO = components['schemas']['EconomicEventDTO']
+
 export interface PortfolioCalendarDTO {
   generated_at: string
   events: CalendarEventDTO[]

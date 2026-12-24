@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import type { ActualWatchlistItemDTO, ActualWatchlistStateDTO, WatchlistChangesDTO } from '../../api/types'
 import { api } from '../../api/client'
 import { usePageVisibility } from '../../hooks/usePageVisibility'
 import { formatThaiShortDate } from '../../lib/dateFormat'
-import WatchlistModal from './Modals/WatchlistModal'
-import WatchlistChangeNote from './WatchlistChangeNote'
+import WatchlistModal from '../portfolio/Modals/WatchlistModal'
+import WatchlistChangeNote from '../portfolio/WatchlistChangeNote'
 
 const POLL_MS = 5_000
 
@@ -16,7 +15,7 @@ interface Props {
   onSuccess?: (state: ActualWatchlistStateDTO) => void
 }
 
-export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated, onSuccess }: Props) {
+export default function WatchlistTab({ portfolioId, items, lastUpdated, onSuccess }: Props) {
   const [modalOpen, setModalOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<ActualWatchlistItemDTO | null>(null)
   const [changes, setChanges] = useState<WatchlistChangesDTO | 'failed' | null>(null)
@@ -60,7 +59,7 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h3 className="text-base font-bold text-slate-900">Watchlist ({items.length} รายการ)</h3>
+          <h1 className="text-lg font-extrabold tracking-tight text-slate-900">Watchlist ({items.length} รายการ)</h1>
           <p className="text-xs text-slate-500">
             รายการสินทรัพย์ที่เฝ้าติดตามราคาเป้าหมาย (Target Price) และบันทึกข้อสังเกตจาก Trading Journal
           </p>
@@ -71,12 +70,6 @@ export default function PortfolioWatchlistTab({ portfolioId, items, lastUpdated,
               อัปเดตล่าสุด: {new Date(lastUpdated).toLocaleString('th-TH')}
             </span>
           )}
-          <Link
-            to={`/screener?${new URLSearchParams({ held: 'funds', portfolio: portfolioId }).toString()}`}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors"
-          >
-            ค้นหาหุ้น
-          </Link>
           {onSuccess && (
             <button
               type="button"

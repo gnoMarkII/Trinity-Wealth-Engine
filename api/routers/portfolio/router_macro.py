@@ -10,6 +10,7 @@ logger = get_logger(__name__)
 
 from api.dependencies import (
     get_digest_service,
+    get_economic_calendar_service,
     get_macro_notebooklm_export_service,
     get_macro_service,
     get_portfolio_calendar_service,
@@ -27,6 +28,7 @@ from api.schemas import (
     DigestReadStateRequestDTO,
     DigestReadStateResponseDTO,
     CalendarEventDTO,
+    EconomicCalendarDTO,
     MacroAsOfRowDTO,
     MacroVintageWalkResponseDTO,
     MacroDashboardDTO,
@@ -44,6 +46,7 @@ from api.schemas import (
     macro_dashboard_dto_from_raw,
     portfolio_dto_from_raw,
 )
+from application.macro.economic_calendar_service import EconomicCalendarService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
 from application.macro.sector_rotation_service import SectorRotationApplicationService
 from application.macro.thai_hard_data_service import ThaiHardDataApplicationService
@@ -213,6 +216,14 @@ def get_portfolio_calendar(
 ) -> PortfolioCalendarDTO:
     with handle_portfolio_exceptions("Portfolio lock timeout"):
         return PortfolioCalendarDTO.model_validate(service.get_calendar(portfolio_id=portfolio_id))
+
+
+@router.get("/api/macro/economic-calendar", response_model=EconomicCalendarDTO)
+def get_economic_calendar(
+    service: EconomicCalendarService = Depends(get_economic_calendar_service),
+) -> EconomicCalendarDTO:
+    """วันที่ภาครัฐและธนาคารกลางจะประกาศตัวเลขสำคัญ ตามเวลาไทย"""
+    return EconomicCalendarDTO.model_validate(service.get_calendar())
 
 
 from application.macro.notebooklm_export_service import MacroNotebookLMExportService

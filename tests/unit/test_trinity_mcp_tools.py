@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 
 from tools.hermes_bridge.trinity_mcp_server import (
@@ -165,8 +166,12 @@ def test_mock_domain_providers_wiring():
     assert "AAPL" in query_terminal_v2_screener.invoke({"tickers_comma_separated": "AAPL, MSFT"})
 
 
-def test_get_manager_chat_service_wiring():
+def test_get_manager_chat_service_wiring(monkeypatch):
     """Verify that get_manager_chat_service composes successfully and wires real providers."""
+    import api.dependencies as deps
+
+    # The real one reads five official sites and saves the result under data/.
+    monkeypatch.setattr(deps, "get_economic_calendar_service", lambda: SimpleNamespace(get_calendar=lambda: {"events": [], "sources": []}))
     svc = get_manager_chat_service()
     assert svc is not None
 

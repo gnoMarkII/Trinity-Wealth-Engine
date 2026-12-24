@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { FundHeldRankingDTO, PortfolioFitDTO, PortfolioMetaDTO, ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
+import type { ActualWatchlistStateDTO, FundHeldRankingDTO, PortfolioFitDTO, PortfolioMetaDTO, ScreenerRankingDTO, ScreenerStockDTO } from '../api/types'
 import { Toast } from '../components/common/Toast'
 import RunEquityAnalysisModal from '../components/equity/RunEquityAnalysisModal'
 import WatchlistModal, { type WatchlistDraft } from '../components/portfolio/Modals/WatchlistModal'
 import ScreenerMap from '../components/screener/ScreenerMap'
 import ScreenerTable from '../components/screener/ScreenerTable'
+import WatchlistTab from '../components/screener/WatchlistTab'
 import { RECIPES, SECTORS, isRecipe, reasonLabel, symbolKey } from '../components/screener/screenerLabels'
 import Button from '../components/ui/Button'
 import { AlertTriangleIcon, RefreshIcon } from '../components/ui/AppIcons'
@@ -91,13 +92,126 @@ function FundHoldingsNote({ held, recipeLabel }: { held: FundHeldRankingDTO; rec
 }
 
 export default function Screener() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const portfolioId = searchParams.get('portfolio') || 'default'
+  const showWatchlist = searchParams.get('tab') === 'watchlist'
+  const [portfolios, setPortfolios] = useState<PortfolioMetaDTO[]>([])
+  const [watchlist, setWatchlist] = useState<ActualWatchlistStateDTO | 'failed' | null>(null)
+  const [toast, setToast] = useState<ToastState | null>(null)
+  const portfolioRef = useRef(portfolioId)
+  portfolioRef.current = portfolioId
+  const watchlistRequest = useRef(0)
+
+  const setParam = useCallback(
+    (name: string, value: string) =>
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current)
+          if (value) next.set(name, value)
+          else next.delete(name)
+          return next
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  )
+
+  useEffect(() => {
+    api.listPortfolios().then(setPortfolios).catch(() => setPortfolios([]))
+  }, [])
+
+  const loadWatchlist = useCallback(async () => {
+    const id = ++watchlistRequest.current
+    setWatchlist(null)
+    try {
+      const state = await api.getActualWatchlist(portfolioId)
+      if (watchlistRequest.current === id) setWatchlist(state)
+    } catch {
+      if (watchlistRequest.current === id) setWatchlist('failed')
+    }
+  }, [portfolioId])
+  useEffect(() => void loadWatchlist(), [loadWatchlist])
+
+  /** An answer for a portfolio that is no longer shown is dropped, and a load that is still running gives way to it. */
+  const applyWatchlist = (changedPortfolio: string, state: ActualWatchlistStateDTO) => {
+    if (portfolioRef.current !== changedPortfolio) return
+    watchlistRequest.current++
+    setWatchlist(state)
+  }
+
+  const items = watchlist && watchlist !== 'failed' ? watchlist.items : null
+  const watchlisted = useMemo(() => new Set(items?.map((i) => symbolKey(i.symbol))), [items])
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span id="screener-tab" className="sr-only">ส่วนของหน้า</span>
+        <SegmentedControl
+          options={[
+            { key: 'search', label: 'ค้นหาหุ้น' },
+            { key: 'watchlist', label: items ? `Watchlist (${items.length})` : 'Watchlist' },
+          ]}
+          value={showWatchlist ? 'watchlist' : 'search'}
+          onChange={(v) => setParam('tab', v === 'watchlist' ? v : '')}
+          ariaLabelledby="screener-tab"
+        />
+        {portfolios.length > 1 && (
+          <select aria-label="พอร์ต" value={portfolioId} onChange={(e) => setParam('portfolio', e.target.value)} className={SELECT_CLASS}>
+            {portfolios.map((p) => <option key={p.id} value={p.id}>พอร์ต: {p.name}</option>)}
+          </select>
+        )}
+      </div>
+
+      {watchlist === 'failed' && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <span>
+            <strong>โหลด Watchlist ไม่สำเร็จ</strong>
+            {!showWatchlist && ' หุ้นที่มีอยู่แล้วอาจไม่ขึ้นเครื่องหมาย'}
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => void loadWatchlist()}>โหลด Watchlist อีกครั้ง</Button>
+        </div>
+      )}
+
+      {!showWatchlist && (
+        <StockSearch
+          portfolioId={portfolioId}
+          watchlisted={watchlisted}
+          searchParams={searchParams}
+          setParam={setParam}
+          setToast={setToast}
+          onWatchlistChanged={applyWatchlist}
+        />
+      )}
+      {showWatchlist && watchlist === null && <TopLoadingRibbon label="กำลังโหลด Watchlist..." />}
+      {showWatchlist && watchlist && watchlist !== 'failed' && (
+        <WatchlistTab
+          key={portfolioId}
+          portfolioId={portfolioId}
+          items={watchlist.items}
+          lastUpdated={watchlist.last_updated}
+          onSuccess={(state) => applyWatchlist(portfolioId, state)}
+        />
+      )}
+      {toast && <Toast key={toast.message} {...toast} onClose={() => setToast(null)} />}
+    </div>
+  )
+}
+
+interface StockSearchProps {
+  portfolioId: string
+  watchlisted: ReadonlySet<string>
+  searchParams: URLSearchParams
+  setParam: (name: string, value: string) => void
+  setToast: (toast: ToastState) => void
+  onWatchlistChanged: (portfolioId: string, state: ActualWatchlistStateDTO) => void
+}
+
+function StockSearch({ portfolioId, watchlisted, searchParams, setParam, setToast, onWatchlistChanged }: StockSearchProps) {
   const navigate = useNavigate()
   const isVisible = usePageVisibility()
-  const [searchParams, setSearchParams] = useSearchParams()
   const recipeParam = searchParams.get('recipe')
   const recipe = isRecipe(recipeParam) ? recipeParam : 'quality'
   const sector = searchParams.get('sector') ?? ''
-  const portfolioId = searchParams.get('portfolio') || 'default'
 
   const fundsOnly = searchParams.get('held') === 'funds'
 
@@ -108,25 +222,11 @@ export default function Screener() {
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [starting, setStarting] = useState(false)
-  const [portfolios, setPortfolios] = useState<PortfolioMetaDTO[]>([])
-  const [watchlisted, setWatchlisted] = useState<ReadonlySet<string>>(new Set())
   const [draft, setDraft] = useState<WatchlistDraft | null>(null)
   const [analyzing, setAnalyzing] = useState<string | null>(null)
-  const [toast, setToast] = useState<ToastState | null>(null)
   // The key says which portfolio and list a result belongs to, so an old one is never shown for a new choice.
   const [fit, setFit] = useState<{ key: string; result: PortfolioFitDTO | null } | null>(null)
   const requestRef = useRef(0)
-
-  const setParam = (name: string, value: string) =>
-    setSearchParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (value) next.set(name, value)
-        else next.delete(name)
-        return next
-      },
-      { replace: true },
-    )
 
   // Only the fund filter depends on the portfolio.
   const heldBy = fundsOnly ? portfolioId : null
@@ -155,26 +255,6 @@ export default function Screener() {
     const timer = window.setInterval(() => void load(), POLL_MS)
     return () => window.clearInterval(timer)
   }, [working, isVisible, load])
-
-  useEffect(() => {
-    api.listPortfolios().then(setPortfolios).catch(() => setPortfolios([]))
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    setWatchlisted(new Set())
-    api
-      .getActualWatchlist(portfolioId)
-      .then((state) => {
-        if (!cancelled) setWatchlisted(new Set(state.items.map((i) => symbolKey(i.symbol))))
-      })
-      .catch(() => {
-        if (!cancelled) setToast({ message: 'โหลด Watchlist ไม่สำเร็จ หุ้นที่มีอยู่แล้วอาจไม่ขึ้นเครื่องหมาย', type: 'error' })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [portfolioId])
 
   const refresh = async () => {
     setStarting(true)
@@ -252,11 +332,6 @@ export default function Screener() {
           />
           เฉพาะหุ้นที่กองทุนของฉันถือ
         </label>
-        {portfolios.length > 1 && (
-          <select aria-label="พอร์ต" value={portfolioId} onChange={(e) => setParam('portfolio', e.target.value)} className={SELECT_CLASS}>
-            {portfolios.map((p) => <option key={p.id} value={p.id}>พอร์ต: {p.name}</option>)}
-          </select>
-        )}
       </div>
 
       <p className="text-xs text-slate-700">{RECIPES[recipe].description}</p>
@@ -356,7 +431,7 @@ export default function Screener() {
           initialDraft={draft}
           onClose={() => setDraft(null)}
           onSuccess={(state) => {
-            setWatchlisted(new Set(state.items.map((i) => symbolKey(i.symbol))))
+            onWatchlistChanged(portfolioId, state)
             setToast({ message: `เพิ่ม ${draft.symbol} เข้า Watchlist แล้ว`, type: 'success' })
           }}
         />
@@ -377,7 +452,6 @@ export default function Screener() {
           }}
         />
       )}
-      {toast && <Toast key={toast.message} {...toast} onClose={() => setToast(null)} />}
     </div>
   )
 }

@@ -67,6 +67,7 @@ from application.equity.service import (
 from application.equity.query_service import EquityResearchQueryService
 from application.equity.screener_follow_up import ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService
+from application.macro.economic_calendar_service import EconomicCalendarService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
 from application.macro.sector_rotation_service import SectorRotationApplicationService
 from application.macro.card_service import NewsFunnelCardApplicationService
@@ -90,6 +91,7 @@ from tools.market.adapters.equity_research import (
 )
 from tools.market.adapters.insider_provider import YFinanceInsiderHistoryAdapter
 from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
+from tools.macro.adapters.economic_calendar_adapter import JsonEconomicReleaseStore, official_sources
 from tools.macro.adapters.market_calendar_adapter import (
     MarketAssetResolverAdapter as MacroMarketAssetResolverAdapter,
     MarketCalendarAdapter,
@@ -2319,6 +2321,12 @@ def get_portfolio_calendar_service() -> PortfolioCalendarApplicationService:
     )
 
 
+@lru_cache(maxsize=1)
+def get_economic_calendar_service() -> EconomicCalendarService:
+    """One instance, so that requests share the daily reading and its failures."""
+    return EconomicCalendarService(sources=official_sources(), store=JsonEconomicReleaseStore())
+
+
 def get_equity_valuation_service() -> EquityValuationApplicationService:
     """Compose the valuation application service and its ledger/sidecar ports."""
     return EquityValuationApplicationService(
@@ -3274,10 +3282,17 @@ def get_manager_chat_service(request: Request = None):
         return json.dumps(answer, ensure_ascii=False, indent=2, default=str)
 
     def _get_calendar_data() -> str:
-        events = get_portfolio_calendar_service().get_calendar(portfolio_id="default")
-        if not events:
-            return "ไม่มีเหตุการณ์ในปฏิทินที่ระบบมีอยู่"
-        return json.dumps(events, ensure_ascii=False, indent=2, default=str)
+        stocks = get_portfolio_calendar_service().get_calendar(portfolio_id="default")
+        economy = get_economic_calendar_service().get_calendar()
+        return json.dumps(
+            {
+                "economic_events_next_60_days": [e for e in economy["events"] if 0 <= e["days_until"] <= 60],
+                "economic_sources_not_up_to_date": [s for s in economy["sources"] if s["status"] != "current"],
+                "stock_events": [e for e in stocks["events"] if e["days_until"] >= 0],
+                "stocks_not_read": stocks["tickers_failed"],
+            },
+            ensure_ascii=False, indent=2, default=str,
+        )
 
     def _get_digest_data() -> str:
         res = get_digest_service().get_daily_digest()

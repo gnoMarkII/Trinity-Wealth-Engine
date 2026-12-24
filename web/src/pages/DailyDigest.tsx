@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { getErrorMessage } from '../utils/errorUtils'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
   DailyDigestResponseDTO,
   DailyDigestItemDTO,
   WeeklyDigestResponseDTO,
   DigestCandidatesResponseDTO,
+  PortfolioMetaDTO,
 } from '../api/types'
+import CalendarTab from '../components/digest/CalendarTab'
+import DigestTabs, { type DigestTab } from '../components/digest/DigestTabs'
 import { InPlaceDialog } from '../components/ui/Modal'
 import {
   AlertTriangleIcon,
@@ -26,13 +29,92 @@ import {
   ShieldCheckIcon,
   SlidersIcon,
   StarIcon,
-  SunIcon,
   TargetIcon,
   TempleReviewIcon,
 } from '../components/ui/AppIcons'
 
+type NewsTab = 'daily' | 'weekly'
+
 export default function DailyDigest() {
-  const [activeTab, setActiveTab] = useState<'daily' | 'weekly'>('daily')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const param = searchParams.get('tab')
+  const tab: DigestTab = param === 'weekly' || param === 'calendar' ? param : 'daily'
+  // The news part loads on its first use and then stays, so a running synthesis or a selection is not lost.
+  const [newsTab, setNewsTab] = useState<NewsTab | null>(null)
+  const shownNewsTab = tab === 'calendar' ? newsTab : tab
+  useEffect(() => {
+    if (tab !== 'calendar') setNewsTab(tab)
+  }, [tab])
+
+  const selectTab = (next: DigestTab) =>
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current)
+      if (next === 'daily') params.delete('tab')
+      else params.set('tab', next)
+      return params
+    })
+
+  return (
+    <>
+      {shownNewsTab && (
+        <div hidden={tab === 'calendar'}>
+          <NewsDigest activeTab={shownNewsTab} onSelectTab={selectTab} />
+        </div>
+      )}
+      {tab === 'calendar' && <DigestCalendar onSelectTab={selectTab} />}
+    </>
+  )
+}
+
+function DigestCalendar({ onSelectTab }: { onSelectTab: (tab: DigestTab) => void }) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const portfolioId = searchParams.get('portfolio') || 'default'
+  const [portfolios, setPortfolios] = useState<PortfolioMetaDTO[]>([])
+  useEffect(() => {
+    api.listPortfolios().then(setPortfolios).catch(() => setPortfolios([]))
+  }, [])
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6 lg:p-8">
+      <div className="flex flex-col gap-4 border-b border-edge pb-5 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold tracking-tight text-slate-900">
+            <CalendarIcon className="h-6 w-6 shrink-0 text-section-accent" />
+            <span>ปฏิทินวันสำคัญ</span>
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            วันประกาศงบและวันขึ้น XD ของหุ้นในพอร์ตและ Watchlist กับวันที่ภาครัฐและธนาคารกลางประกาศตัวเลขสำคัญ
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <DigestTabs value="calendar" onSelect={onSelectTab} />
+          {portfolios.length > 1 && (
+            <select
+              aria-label="พอร์ต"
+              value={portfolioId}
+              onChange={(e) =>
+                setSearchParams(
+                  (current) => {
+                    const params = new URLSearchParams(current)
+                    params.set('portfolio', e.target.value)
+                    return params
+                  },
+                  { replace: true },
+                )
+              }
+              className="rounded-xl border border-edge bg-panel px-3 py-2 text-xs font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
+            >
+              {portfolios.map((p) => <option key={p.id} value={p.id}>พอร์ต: {p.name}</option>)}
+            </select>
+          )}
+        </div>
+      </div>
+      <CalendarTab portfolioId={portfolioId} />
+    </div>
+  )
+}
+
+function NewsDigest({ activeTab, onSelectTab }: { activeTab: NewsTab; onSelectTab: (tab: DigestTab) => void }) {
   const [newsFilter, setNewsFilter] = useState<'all' | 'portfolio' | 'unread'>('all')
 
   // Data states
@@ -74,7 +156,7 @@ export default function DailyDigest() {
   // 1. Initial Load: the saved digest and the candidates load separately, because candidates can take much longer
   useEffect(() => {
     loadLatestDigest()
-    loadCandidates('daily', { selectVideos: true })
+    loadCandidates(activeTabRef.current, { selectVideos: true })
   }, [])
 
   const loadLatestDigest = async () => {
@@ -124,24 +206,18 @@ export default function DailyDigest() {
   }
 
   // Load weekly digest & candidates on tab switch if not loaded
-  const handleTabChange = async (tab: 'daily' | 'weekly') => {
-    setActiveTab(tab)
-    if (tab === 'weekly') {
-      if (!weeklyData) {
-        try {
-          const res = await api.getWeeklyDigest()
-          setWeeklyData(res)
-        } catch (err: unknown) {
-          setError(getErrorMessage(err, 'ไม่สามารถโหลดสรุปรายสัปดาห์ได้'))
-        }
-      }
-      if (!weeklyCandidates) {
-        await loadCandidates('weekly')
-      }
-    } else if (!dailyCandidates) {
-      await loadCandidates('daily')
-    }
-  }
+  const needsWeeklyDigest = activeTab === 'weekly' && !weeklyData
+  useEffect(() => {
+    if (!needsWeeklyDigest) return
+    api
+      .getWeeklyDigest()
+      .then(setWeeklyData)
+      .catch((err: unknown) => setError(getErrorMessage(err, 'ไม่สามารถโหลดสรุปรายสัปดาห์ได้')))
+  }, [needsWeeklyDigest])
+  const needsCandidates = !candidatesData
+  useEffect(() => {
+    if (needsCandidates) void loadCandidates(activeTab)
+  }, [activeTab, needsCandidates])
 
   // Refresh candidates for current tab
   const handleRefreshCandidates = () => loadCandidates(activeTab, { force: true, selectVideos: true })
@@ -562,31 +638,7 @@ export default function DailyDigest() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Daily / Weekly View Switcher */}
-          <div className="flex rounded-xl bg-surface-2 p-1 border border-edge backdrop-blur-sm">
-            <button
-              onClick={() => handleTabChange('daily')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
-                activeTab === 'daily'
-                  ? 'bg-panel text-teal-800 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <SunIcon className="h-3.5 w-3.5 text-section-accent" />
-              <span>Daily Digest</span>
-            </button>
-            <button
-              onClick={() => handleTabChange('weekly')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
-                activeTab === 'weekly'
-                  ? 'bg-panel text-teal-800 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <CalendarIcon className="h-3.5 w-3.5 text-section-accent" />
-              <span>Weekly Matrix</span>
-            </button>
-          </div>
+          <DigestTabs value={activeTab} onSelect={onSelectTab} />
 
           {/* History Date Dropdown */}
           {activeTab === 'daily' && dailyData?.available_dates && dailyData.available_dates.length > 0 && (

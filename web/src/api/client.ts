@@ -383,6 +383,9 @@ export const api = {
   getPortfolioCalendar: (portfolioId: string = 'default') =>
     request<import('./types').PortfolioCalendarDTO>(`/api/portfolio/calendar?portfolio_id=${encodeURIComponent(portfolioId)}`),
 
+  getEconomicCalendar: () =>
+    cachedGet<import('./types').EconomicCalendarDTO>('/api/macro/economic-calendar', 300_000),
+
   getMacroIndicatorSeries: (indicatorId: string, range: '1m' | '3m' | '1y') =>
     request<import('./types').MacroIndicatorSeriesDTO>(
       `/api/macro/indicators/${encodeURIComponent(indicatorId)}/series?range=${range}`

@@ -18,6 +18,7 @@ vi.mock('../api/client', async (importOriginal) => {
       listPortfolios: vi.fn(),
       getActualWatchlist: vi.fn(),
       upsertWatchlistItem: vi.fn(),
+      removeWatchlistItem: vi.fn(),
       getScreenerPortfolioFit: vi.fn(),
       checkScreenerAccounts: vi.fn(),
     },
@@ -291,6 +292,67 @@ describe('Screener page', () => {
     show()
     await screen.findByText('อยู่ใน Watchlist')
     expect(screen.queryByRole('button', { name: 'เพิ่ม BRK-B เข้า Watchlist' })).not.toBeInTheDocument()
+  })
+
+  describe('Watchlist tab', () => {
+    const watched = (...symbols: string[]) => ({
+      last_updated: null,
+      items: symbols.map((symbol) => ({ symbol, asset_type: 'Fund', target_price: null, added_date: '2026-01-01', notes: null })),
+    })
+    const TWO = [{ id: 'default', name: 'หลัก' }, { id: 'growth', name: 'เติบโต' }]
+
+    it('opens from its address and works while the ranking cannot be read', async () => {
+      vi.mocked(api.getScreenerRanking).mockRejectedValue(new Error('503'))
+      vi.mocked(api.getActualWatchlist).mockResolvedValue(watched('SCBGOLD'))
+      show('/screener?tab=watchlist&portfolio=growth&sector=Technology')
+      expect(await screen.findByText('SCBGOLD')).toBeInTheDocument()
+      expect(api.getActualWatchlist).toHaveBeenCalledWith('growth')
+      expect(api.getScreenerRanking).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: 'ค้นหาหุ้น' }))
+      expect(await screen.findByText('โหลดอันดับหุ้นไม่สำเร็จ')).toBeInTheDocument()
+    })
+
+    it('updates the list and its count after a removal', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.mocked(api.getActualWatchlist).mockResolvedValue(watched('AAA', 'BBB'))
+      vi.mocked(api.removeWatchlistItem).mockResolvedValue(watched('BBB'))
+      show('/screener?tab=watchlist')
+      await screen.findByText('AAA')
+      await userEvent.click(screen.getAllByRole('button', { name: /Delete/ })[0]!)
+      expect(await screen.findByRole('button', { name: 'Watchlist (1)' })).toBeInTheDocument()
+      expect(screen.queryByText('AAA')).not.toBeInTheDocument()
+    })
+
+    it('never shows an old portfolio after a quick switch', async () => {
+      let answerDefault: (state: ReturnType<typeof watched>) => void = () => {}
+      let answerRemoval: (state: ReturnType<typeof watched>) => void = () => {}
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      vi.mocked(api.listPortfolios).mockResolvedValue(TWO)
+      vi.mocked(api.getActualWatchlist).mockImplementation((id) =>
+        id === 'growth' ? Promise.resolve(watched('GROWTH')) : new Promise((resolve) => { answerDefault = resolve }))
+      vi.mocked(api.removeWatchlistItem).mockReturnValue(new Promise((resolve) => { answerRemoval = resolve }))
+      show('/screener?tab=watchlist')
+      const picker = await screen.findByRole('combobox', { name: 'พอร์ต' })
+      await userEvent.selectOptions(picker, 'growth')
+      await screen.findByText('GROWTH')
+      await act(async () => answerDefault(watched('OLD')))
+      expect(screen.queryByText('OLD')).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /Delete/ }))
+      await userEvent.selectOptions(picker, 'default')
+      await act(async () => answerDefault(watched('MAIN')))
+      await act(async () => answerRemoval(watched('LATE')))
+      expect(screen.getByText('MAIN')).toBeInTheDocument()
+      expect(screen.queryByText('LATE')).not.toBeInTheDocument()
+    })
+
+    it('says so when it cannot be read, and tries again', async () => {
+      vi.mocked(api.getActualWatchlist).mockRejectedValueOnce(new Error('503')).mockResolvedValue(watched('AAA'))
+      show('/screener?tab=watchlist')
+      await userEvent.click(await screen.findByRole('button', { name: 'โหลด Watchlist อีกครั้ง' }))
+      expect(await screen.findByText('AAA')).toBeInTheDocument()
+      expect(screen.queryByText('โหลด Watchlist ไม่สำเร็จ')).not.toBeInTheDocument()
+    })
   })
 
   it('waits for the first build and then shows it', async () => {

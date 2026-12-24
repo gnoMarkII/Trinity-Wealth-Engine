@@ -2037,6 +2037,18 @@
         ]
       }
     },
+    "/api/macro/economic-calendar": {
+      "get": {
+        "operationId": "get_economic_calendar_api_macro_economic_calendar_get",
+        "tags": [],
+        "summary": "Get Economic Calendar",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
     "/api/macro/indicators/{indicator_id}/series": {
       "get": {
         "operationId": "get_macro_indicator_series_api_macro_indicators__indicator_id__series_get",

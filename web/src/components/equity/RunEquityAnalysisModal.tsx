@@ -3,6 +3,7 @@ import Modal from '../ui/Modal'
 import TextInput from '../ui/TextInput'
 import Button from '../ui/Button'
 import { api, ApiError } from '../../api/client'
+import { loadWatchlistStocks } from '../../lib/watchlistStocks'
 
 export interface StockOption {
   symbol: string
@@ -61,7 +62,7 @@ export const RunEquityAnalysisModal: React.FC<RunEquityAnalysisModalProps> = ({
 
     Promise.allSettled([
       api.getActualPortfolioState(),
-      api.getActualWatchlist(),
+      loadWatchlistStocks(),
     ]).then(([pResult, wResult]) => {
       if (!isMounted) return
 
@@ -80,21 +81,7 @@ export const RunEquityAnalysisModal: React.FC<RunEquityAnalysisModalProps> = ({
         setPortfolioOptions(stocks)
       }
 
-      if (wResult.status === 'fulfilled' && wResult.value?.items) {
-        const stocks = wResult.value.items
-          .filter((item) => item.asset_type === 'Stock' || item.asset_type?.toLowerCase() === 'stock')
-          .map((item) => {
-            const upper = item.symbol.trim().toUpperCase()
-            const isTH = upper.endsWith('.BK') || upper.endsWith('.TH')
-            return {
-              symbol: item.symbol,
-              market: (isTH ? 'TH' : 'US') as 'US' | 'TH',
-              label: item.notes || item.symbol,
-              source: 'watchlist' as const,
-            }
-          })
-        setWatchlistOptions(stocks)
-      }
+      if (wResult.status === 'fulfilled') setWatchlistOptions(wResult.value)
     }).finally(() => {
       if (isMounted) setLoadingStocks(false)
     })

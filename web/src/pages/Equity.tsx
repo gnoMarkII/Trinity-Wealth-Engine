@@ -21,6 +21,7 @@ import {
 } from '../components/ui/AppIcons'
 
 import { normalizeTicker } from './equityTickerUtils'
+import { loadWatchlistStocks } from '../lib/watchlistStocks'
 
 // For explicit mock mode
 const isMockMode = import.meta.env.VITE_EQUITY_MOCK === 'true' && import.meta.env.DEV
@@ -210,7 +211,7 @@ export default function Equity() {
 
     Promise.allSettled([
       api.getActualPortfolioState(),
-      api.getActualWatchlist(),
+      loadWatchlistStocks(),
     ]).then(([pResult, wResult]) => {
       if (!isMounted) return
 
@@ -229,21 +230,7 @@ export default function Equity() {
         setPortfolioStocks(stocks)
       }
 
-      if (wResult.status === 'fulfilled' && wResult.value?.items) {
-        const stocks: StockOption[] = wResult.value.items
-          .filter((item) => item.asset_type === 'Stock' || item.asset_type?.toLowerCase() === 'stock')
-          .map((item) => {
-            const upper = item.symbol.trim().toUpperCase()
-            const isTH = upper.endsWith('.BK') || upper.endsWith('.TH')
-            return {
-              symbol: item.symbol,
-              market: (isTH ? 'TH' : 'US') as 'US' | 'TH',
-              label: item.notes || item.symbol,
-              source: 'watchlist' as const,
-            }
-          })
-        setWatchlistStocks(stocks)
-      }
+      if (wResult.status === 'fulfilled') setWatchlistStocks(wResult.value)
     })
 
     return () => {

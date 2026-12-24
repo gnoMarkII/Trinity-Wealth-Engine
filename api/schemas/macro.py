@@ -512,6 +512,37 @@ class ThaiHardDataRecordDTO(BaseModel):
     gap_reason: str = ""
 
 
+class EconomicEventDTO(BaseModel):
+    kind: str
+    title: str
+    why: str
+    country: Literal["US", "TH", "EU", "JP"]
+    importance: Literal["high", "medium"]
+    event_date: str = Field(description="Date in Thailand")
+    event_time: Optional[str] = Field(default=None, description="Time in Thailand (HH:MM), null when no official time is known")
+    local_date: str = Field(description="Date where the announcement is made")
+    days_until: int
+    may_move: bool = Field(description="Taken from the yearly table, so a later change is not seen")
+    source_name: str
+    source_url: str
+
+
+class EconomicCalendarSourceDTO(BaseModel):
+    source_id: str
+    name: str
+    status: Literal["current", "saved", "missing", "ending", "ended"] = Field(
+        description="saved: the site cannot be read now; ending / ended: the schedule needs next year's dates"
+    )
+    fetched_at: Optional[str] = None
+    last_date: Optional[str] = None
+
+
+class EconomicCalendarDTO(BaseModel):
+    generated_at: str
+    events: list[EconomicEventDTO] = Field(default_factory=list)
+    sources: list[EconomicCalendarSourceDTO] = Field(default_factory=list)
+
+
 class ThaiHardDataSnapshotDTO(BaseModel):
     as_of_date: str
     last_refreshed_at: Optional[str] = None

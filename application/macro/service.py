@@ -106,7 +106,7 @@ class PortfolioCalendarApplicationService:
         tracked: list[dict[str, Any]] = []
         seen: set[str] = set()
 
-        def add(symbol: str, bucket: str, company_name: Optional[str]) -> None:
+        def add(symbol: str, bucket: str, company_name: Optional[str], source: Any) -> None:
             clean = symbol.strip().upper()
             if not clean or clean in seen or clean in self._CASH_SYMBOLS:
                 return
@@ -115,14 +115,16 @@ class PortfolioCalendarApplicationService:
                 "symbol": clean,
                 "company_name": company_name,
                 "bucket": bucket,
+                "is_stock": str(source.asset_type).lower() == "stock",
+                "has_us_price": getattr(source, "current_price_usd", None) is not None,
             })
 
         for holding in getattr(state, "holdings", []):
             if holding.symbol and holding.asset_type != "Cash":
-                add(holding.symbol, "holding", holding_names.get(holding.symbol.strip().upper()))
+                add(holding.symbol, "holding", holding_names.get(holding.symbol.strip().upper()), holding)
         for item in getattr(watchlist, "items", []):
             if item.symbol and item.asset_type != "Cash":
-                add(item.symbol, "watchlist", None)
+                add(item.symbol, "watchlist", None, item)
 
 
         now = datetime.now(timezone.utc).isoformat()
@@ -134,7 +136,7 @@ class PortfolioCalendarApplicationService:
         fetched = 0
         today = date.today()
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-            futures = {executor.submit(self._load, item["symbol"]): item for item in tracked}
+            futures = {executor.submit(self._load, item): item for item in tracked}
             for future in concurrent.futures.as_completed(futures):
                 item = futures[future]
                 try:
@@ -153,11 +155,16 @@ class PortfolioCalendarApplicationService:
             "tickers_failed": failed,
         }
 
-    def _load(self, symbol: str) -> Optional[Dict[str, Any]]:
-        """Return the symbol's calendar, or None when it is not a listed asset."""
+    def _load(self, item: dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Return the asset's calendar, or None when it is not listed (a Thai fund, for example)."""
+        symbol = item["symbol"]
         resolved = self._resolver.resolve(symbol)
         if resolved is not None and getattr(resolved, "confidence", None) == "low":
-            return None
+            if not item["is_stock"]:
+                return None
+            # Looking a stock up can fail when Yahoo is slow; its dates must not vanish without a word.
+            if not item["has_us_price"]:
+                raise LookupError(f"{symbol} could not be verified")
         return self._calendar.fetch(getattr(resolved, "provider_symbol", None) or symbol)
 
     @staticmethod

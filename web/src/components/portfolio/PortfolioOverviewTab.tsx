@@ -6,6 +6,7 @@ import AiBucketAssignModal from './Modals/AiBucketAssignModal'
 import { TradeIcon } from './icons/PortfolioIcons'
 import BucketShareSimulator from './BucketShareSimulator'
 import PortfolioPerformanceCard from './PortfolioPerformanceCard'
+import UpcomingEvents from './UpcomingEvents'
 import { PortfolioOverviewSkeleton } from '../ui/FlowSkeleton'
 
 interface Props {
@@ -602,6 +603,8 @@ export default function PortfolioOverviewTab({
           }}
         />
       )}
+
+      <UpcomingEvents key={portfolioId} portfolioId={portfolioId} />
 
       {/* Portfolio Performance & NAV Growth Card (Streamlined Overview Integration) */}
       <PortfolioPerformanceCard

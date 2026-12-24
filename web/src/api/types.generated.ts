@@ -1045,6 +1045,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/macro/economic-calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Economic Calendar
+         * @description วันที่ภาครัฐและธนาคารกลางจะประกาศตัวเลขสำคัญ ตามเวลาไทย
+         */
+        get: operations["get_economic_calendar_api_macro_economic_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/macro/notebooklm/exports": {
         parameters: {
             query?: never;
@@ -7546,6 +7566,77 @@ export interface components {
             consensus_eps: number;
             /** Surprise Pct */
             surprise_pct: number;
+        };
+        /** EconomicCalendarDTO */
+        EconomicCalendarDTO: {
+            /** Generated At */
+            generated_at: string;
+            /** Events */
+            events?: components["schemas"]["EconomicEventDTO"][];
+            /** Sources */
+            sources?: components["schemas"]["EconomicCalendarSourceDTO"][];
+        };
+        /** EconomicCalendarSourceDTO */
+        EconomicCalendarSourceDTO: {
+            /** Source Id */
+            source_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @description saved: the site cannot be read now; ending / ended: the schedule needs next year's dates
+             * @enum {string}
+             */
+            status: "current" | "saved" | "missing" | "ending" | "ended";
+            /** Fetched At */
+            fetched_at?: string | null;
+            /** Last Date */
+            last_date?: string | null;
+        };
+        /** EconomicEventDTO */
+        EconomicEventDTO: {
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Why */
+            why: string;
+            /**
+             * Country
+             * @enum {string}
+             */
+            country: "US" | "TH" | "EU" | "JP";
+            /**
+             * Importance
+             * @enum {string}
+             */
+            importance: "high" | "medium";
+            /**
+             * Event Date
+             * @description Date in Thailand
+             */
+            event_date: string;
+            /**
+             * Event Time
+             * @description Time in Thailand (HH:MM), null when no official time is known
+             */
+            event_time?: string | null;
+            /**
+             * Local Date
+             * @description Date where the announcement is made
+             */
+            local_date: string;
+            /** Days Until */
+            days_until: number;
+            /**
+             * May Move
+             * @description Taken from the yearly table, so a later change is not seen
+             */
+            may_move: boolean;
+            /** Source Name */
+            source_name: string;
+            /** Source Url */
+            source_url: string;
         };
         /** EditHoldingRequestDTO */
         EditHoldingRequestDTO: {
@@ -18818,6 +18909,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_economic_calendar_api_macro_economic_calendar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EconomicCalendarDTO"];
                 };
             };
         };

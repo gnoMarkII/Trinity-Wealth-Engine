@@ -820,6 +820,15 @@
       "expires_on": "2027-09-30"
     },
     {
+      "source": "tools/macro/adapters/economic_calendar_adapter.py",
+      "profile": "external_runtime",
+      "owner": "macro-adapter",
+      "reason": "atomic copy of the last official release schedules in data directory",
+      "target_pattern": "data/macro/economic_calendar.json",
+      "test_id": "test_economic_calendar",
+      "expires_on": "2027-09-30"
+    },
+    {
       "source": "tools/macro/digest_store.py",
       "profile": "external_runtime",
       "owner": "macro-adapter",

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
   PortfolioMetaDTO,
@@ -17,7 +17,6 @@ import { Toast } from '../components/common/Toast'
 import {
   AlertTriangleIcon,
   BoltStrategyIcon,
-  CalendarIcon,
   ChartTrendIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -34,13 +33,11 @@ import { getPvdValuationContext } from '../lib/pvdPresentation'
 import { TopLoadingRibbon } from '../components/ui/FlowSkeleton'
 
 const PortfolioHoldingsTab = lazy(() => import('../components/portfolio/PortfolioHoldingsTab'))
-const PortfolioWatchlistTab = lazy(() => import('../components/portfolio/PortfolioWatchlistTab'))
 const PortfolioGoalsTab = lazy(() => import('../components/portfolio/PortfolioGoalsTab'))
 const TradeModal = lazy(() => import('../components/portfolio/Modals/TradeModal'))
 const CashFlowModal = lazy(() => import('../components/portfolio/Modals/CashFlowModal'))
 const IncomeModal = lazy(() => import('../components/portfolio/Modals/IncomeModal'))
 const ResetConfirmModal = lazy(() => import('../components/portfolio/Modals/ResetConfirmModal'))
-const PortfolioCalendarTab = lazy(() => import('../components/portfolio/PortfolioCalendarTab'))
 const PortfolioTransactionsTab = lazy(() => import('../components/portfolio/PortfolioTransactionsTab'))
 const PortfolioIncomesTab = lazy(() => import('../components/portfolio/PortfolioIncomesTab'))
 const PortfolioAnalyticsTab = lazy(() => import('../components/portfolio/PortfolioAnalyticsTab'))
@@ -53,7 +50,6 @@ import {
   ResetIcon,
   ChartBarIcon,
   BriefcaseIcon,
-  WatchlistIcon,
   GoalIcon,
 } from '../components/portfolio/icons/PortfolioIcons'
 
@@ -113,24 +109,6 @@ const TABS = [
     ),
   },
   {
-    key: 'watchlist',
-    label: (
-      <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
-        <WatchlistIcon className="w-4 h-4 text-amber-500 shrink-0" />
-        <span>Watchlist</span>
-      </span>
-    ),
-  },
-  {
-    key: 'calendar',
-    label: (
-      <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
-        <CalendarIcon className="w-4 h-4 text-section-accent shrink-0" />
-        <span>Calendar</span>
-      </span>
-    ),
-  },
-  {
     key: 'pvd',
     label: (
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
@@ -141,7 +119,18 @@ const TABS = [
   },
 ]
 
+/** Watchlist and calendar live on other pages now; old links go there with their portfolio. */
 export default function Portfolio() {
+  const [searchParams] = useSearchParams()
+  const tab = searchParams.get('tab')
+  if (tab === 'watchlist' || tab === 'calendar') {
+    const params = new URLSearchParams({ tab, portfolio: searchParams.get('portfolio_id') || 'default' })
+    return <Navigate to={`${tab === 'watchlist' ? '/screener' : '/digest'}?${params}`} replace />
+  }
+  return <PortfolioHub />
+}
+
+function PortfolioHub() {
   const [searchParams, setSearchParams] = useSearchParams()
   const rawTab = searchParams.get('tab') || 'overview'
   const activeTab = rawTab === 'essence' ? 'principles' : rawTab
@@ -1083,23 +1072,6 @@ export default function Portfolio() {
                 onChangeDaysRange={setDaysRange}
                 holdings={portfolioState?.holdings ?? []}
               />
-            </div>
-          )}
-
-          {mountedTabs['watchlist'] && (
-            <div className={activeTab === 'watchlist' ? 'block' : 'hidden'}>
-              <PortfolioWatchlistTab
-                portfolioId={selectedPortfolioId}
-                items={watchlistState?.items ?? []}
-                lastUpdated={watchlistState?.last_updated ?? null}
-                onSuccess={(wState) => setWatchlistState(wState)}
-              />
-            </div>
-          )}
-
-          {mountedTabs['calendar'] && (
-            <div className={activeTab === 'calendar' ? 'block' : 'hidden'}>
-              <PortfolioCalendarTab selectedPortfolioId={selectedPortfolioId} />
             </div>
           )}
 

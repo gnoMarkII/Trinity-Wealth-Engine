@@ -17,6 +17,9 @@ vi.mock('../api/client', async (importOriginal) => {
       synthesizeWeeklyDigest: vi.fn(),
       updateDigestReadState: vi.fn(),
       appendJournal: vi.fn(),
+      listPortfolios: vi.fn(),
+      getPortfolioCalendar: vi.fn(),
+      getEconomicCalendar: vi.fn(),
     },
   }
 })
@@ -179,6 +182,32 @@ describe('DailyDigest Page', () => {
     // Check YouTube Highlight
     expect(screen.getByText(/เจาะลึกทิศทางเศรษฐกิจไตรมาส 4/i)).toBeInTheDocument()
     expect(screen.getAllByText(/Money Coach/i).length).toBeGreaterThan(0)
+  })
+
+  it('opens the calendar without loading any news, then keeps the news once it was opened', async () => {
+    vi.mocked(api.listPortfolios).mockResolvedValue([{ id: 'default', name: 'หลัก' }, { id: 'growth', name: 'เติบโต' }])
+    vi.mocked(api.getPortfolioCalendar).mockResolvedValue({ generated_at: '', events: [], tickers_fetched: 0, tickers_failed: [] })
+    vi.mocked(api.getEconomicCalendar).mockResolvedValue({ generated_at: '', events: [], sources: [] })
+    render(
+      <MemoryRouter initialEntries={['/digest?tab=calendar&portfolio=growth']}>
+        <DailyDigest />
+      </MemoryRouter>
+    )
+    expect(await screen.findByRole('heading', { name: 'ปฏิทินวันสำคัญ' })).toBeInTheDocument()
+    expect(api.getPortfolioCalendar).toHaveBeenCalledWith('growth')
+    expect(screen.queryByText(/เลือกข่าว\/คลิป/)).not.toBeInTheDocument()
+    expect(api.getDailyDigest).not.toHaveBeenCalled()
+    expect(api.getDigestCandidates).not.toHaveBeenCalled()
+
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'พอร์ต' }), 'default')
+    expect(api.getPortfolioCalendar).toHaveBeenLastCalledWith('default')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Daily Digest' }))
+    expect(await screen.findByText(/เฟดส่งสัญญาณตรึงดอกเบี้ย/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'ปฏิทิน' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Daily Digest' }))
+    expect(api.getDailyDigest).toHaveBeenCalledTimes(1)
+    expect(api.getDigestCandidates).toHaveBeenCalledTimes(1)
   })
 
   it('shows the saved digest while candidates are still loading', async () => {

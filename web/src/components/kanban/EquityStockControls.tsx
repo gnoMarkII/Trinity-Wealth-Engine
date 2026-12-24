@@ -3,6 +3,7 @@ import { api } from '../../api/client'
 import TextInput from '../ui/TextInput'
 
 import { parseEquityStock, updateEquityPromptAndTitle } from './equityStockControlHelpers'
+import { loadWatchlistStocks } from '../../lib/watchlistStocks'
 export type { ParsedEquityStock } from './equityStockControlHelpers'
 
 export interface StockOption {
@@ -52,7 +53,7 @@ export default function EquityStockControls({
 
     Promise.allSettled([
       api.getActualPortfolioState(),
-      api.getActualWatchlist(),
+      loadWatchlistStocks(),
     ]).then(([pResult, wResult]) => {
       if (!isMounted) return
 
@@ -71,21 +72,7 @@ export default function EquityStockControls({
         setPortfolioOptions(stocks)
       }
 
-      if (wResult.status === 'fulfilled' && wResult.value?.items) {
-        const stocks = wResult.value.items
-          .filter((item) => item.asset_type === 'Stock' || item.asset_type?.toLowerCase() === 'stock')
-          .map((item) => {
-            const upper = item.symbol.trim().toUpperCase()
-            const isTH = upper.endsWith('.BK') || upper.endsWith('.TH')
-            return {
-              symbol: item.symbol,
-              market: (isTH ? 'TH' : 'US') as 'US' | 'TH',
-              label: item.notes || item.symbol,
-              source: 'watchlist' as const,
-            }
-          })
-        setWatchlistOptions(stocks)
-      }
+      if (wResult.status === 'fulfilled') setWatchlistOptions(wResult.value)
     }).finally(() => {
       if (isMounted) setLoadingStocks(false)
     })

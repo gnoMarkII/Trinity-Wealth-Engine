@@ -1,7 +1,7 @@
 import { act, render as renderBare, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import PortfolioWatchlistTab from './PortfolioWatchlistTab'
+import WatchlistTab from './WatchlistTab'
 import { api } from '../../api/client'
 import type { ActualWatchlistItemDTO } from '../../api/types'
 
@@ -15,7 +15,7 @@ vi.mock('../../api/client', () => ({
 
 const render = (ui: React.ReactElement) => renderBare(ui, { wrapper: MemoryRouter })
 
-describe('PortfolioWatchlistTab', () => {
+describe('WatchlistTab', () => {
   const mockItems: ActualWatchlistItemDTO[] = [
     {
       symbol: 'MSFT',
@@ -49,7 +49,7 @@ describe('PortfolioWatchlistTab', () => {
     source_refs: ['screener:us:quality:us-1.1:2026-12-23:rank-5:on-list:none'],
   }
   const showItems = (items: ActualWatchlistItemDTO[]) =>
-    render(<PortfolioWatchlistTab portfolioId="growth" items={items} lastUpdated={null} onSuccess={vi.fn()} />)
+    render(<WatchlistTab portfolioId="growth" items={items} lastUpdated={null} onSuccess={vi.fn()} />)
 
   it('tells which picked stock left its list and why', async () => {
     vi.mocked(api.getScreenerWatchlistChanges).mockResolvedValue({
@@ -113,7 +113,7 @@ describe('PortfolioWatchlistTab', () => {
 
   it('renders watchlist table with Strategy Bucket and target prices', () => {
     render(
-      <PortfolioWatchlistTab
+      <WatchlistTab
         portfolioId="default"
         items={mockItems}
         lastUpdated="2026-10-19T10:00:00Z"
@@ -131,14 +131,9 @@ describe('PortfolioWatchlistTab', () => {
     expect(screen.getByText('N/A')).toBeInTheDocument()
   })
 
-  it('links to the stock screener, showing what the funds of this portfolio hold', () => {
-    showItems(mockItems)
-    expect(screen.getByRole('link', { name: 'ค้นหาหุ้น' })).toHaveAttribute('href', '/screener?held=funds&portfolio=growth')
-  })
-
   it('opens add watchlist modal on button click', () => {
     render(
-      <PortfolioWatchlistTab
+      <WatchlistTab
         portfolioId="default"
         items={mockItems}
         lastUpdated="2026-10-19T10:00:00Z"

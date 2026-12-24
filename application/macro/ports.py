@@ -1,5 +1,8 @@
 """Outbound ports for Macro and portfolio calendar use cases."""
-from typing import Any, Dict, List, Optional, Protocol
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Protocol, Tuple
+
+from core.macro.economic_calendar import EconomicRelease
 
 
 class StrategySnapshotPort(Protocol):
@@ -86,4 +89,26 @@ class ThaiHardDataPort(Protocol):
     def import_csv(
         self, series_id: str, csv_text: str, default_authority: str
     ) -> Dict[str, Any]:
+        ...
+
+
+class EconomicReleaseSourcePort(Protocol):
+    """One official schedule of announcements."""
+
+    source_id: str
+    name: str
+    is_yearly: bool  # a schedule kept in the project, which has to be extended every year
+
+    def fetch(self) -> List[EconomicRelease]:
+        """Read the schedule; raise when it cannot be read."""
+        ...
+
+
+class EconomicReleaseStorePort(Protocol):
+    """The last schedule read from each source, kept across restarts."""
+
+    def load(self, source_id: str) -> Optional[Tuple[datetime, List[EconomicRelease]]]:
+        ...
+
+    def save(self, source_id: str, fetched_at: datetime, releases: List[EconomicRelease]) -> None:
         ...

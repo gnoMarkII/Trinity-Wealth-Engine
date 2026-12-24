@@ -39,6 +39,7 @@ from .router_macro import (
     get_news_funnel_pending,
     get_news_funnel_filtered,
     delete_news_funnel_pending,
+    get_economic_calendar,
     get_portfolio_calendar,
 )
 from .router_state import (
@@ -121,6 +122,7 @@ __all__ = [
     "get_news_funnel_pending",
     "get_news_funnel_filtered",
     "delete_news_funnel_pending",
+    "get_economic_calendar",
     "get_portfolio_calendar",
     "get_actual_portfolio_state",
     "get_actual_bucket_allocations",

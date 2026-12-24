@@ -1,6 +1,6 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { MemoryRouter, useNavigate, useSearchParams } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import Portfolio from './Portfolio'
 import { api } from '../api/client'
 
@@ -25,6 +25,8 @@ vi.mock('../api/client', () => ({
     getActualPortfolioState: vi.fn(),
     getActualBucketAllocations: vi.fn(),
     getActualWatchlist: vi.fn(),
+    getPortfolioCalendar: vi.fn(),
+    getEconomicCalendar: vi.fn(),
     getActualGoals: vi.fn(),
     getActualPerformance: vi.fn(),
     getActualJournal: vi.fn(),
@@ -95,6 +97,8 @@ describe('Portfolio Page', () => {
       ],
     })
 
+    vi.mocked(api.getPortfolioCalendar).mockResolvedValue({ generated_at: '', events: [], tickers_fetched: 0, tickers_failed: [] })
+    vi.mocked(api.getEconomicCalendar).mockResolvedValue({ generated_at: '', events: [], sources: [] })
     vi.mocked(api.getActualWatchlist).mockResolvedValue({
       last_updated: null,
       items: [],
@@ -113,6 +117,27 @@ describe('Portfolio Page', () => {
       transactions: [],
       summary: { total_buy_count: 0, total_sell_count: 0, total_buy_thb: 0, total_sell_thb: 0, total_realized_pnl_thb: 0 },
     })
+  })
+
+  it.each([
+    ['watchlist&portfolio_id=growth', '/screener?tab=watchlist&portfolio=growth'],
+    ['calendar&portfolio_id=growth', '/digest?tab=calendar&portfolio=growth'],
+    ['calendar', '/digest?tab=calendar&portfolio=default'],
+  ])('sends the old address ?tab=%s to its new page', (query, target) => {
+    const Address = () => {
+      const { pathname, search } = useLocation()
+      return <output>{pathname + search}</output>
+    }
+    render(
+      <MemoryRouter initialEntries={[`/portfolio?tab=${query}`]}>
+        <Routes>
+          <Route path="/portfolio" element={<Portfolio />} />
+          <Route path="*" element={<Address />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    expect(screen.getByText(target)).toBeInTheDocument()
+    expect(api.getActualPortfolioState).not.toHaveBeenCalled()
   })
 
   it('renders Actual Portfolio Hub title and fetches initial data', async () => {

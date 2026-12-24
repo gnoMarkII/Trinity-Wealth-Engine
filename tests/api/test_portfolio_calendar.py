@@ -64,7 +64,7 @@ def test_get_portfolio_calendar_success_and_th_mapping(authed_client, isolated_c
     """Test calendar route correctly maps provider_symbol (e.g. PTT -> PTT.BK), populates company_name for holdings, and returns DTO events.
 
     FAILTICKER resolves with confidence='low' (ไม่ใช่ ticker จริง) จึงถูกกรองออกก่อนถึงขั้น fetch
-    calendar เลย ตาม Phase 1 ของ fix — ไม่ปรากฏใน tickers_fetched/tickers_failed อีกต่อไป
+    calendar เลย ตาม Phase 1 ของ fix — แต่เป็นหุ้นที่ถืออยู่ จึงต้องบอกใน tickers_failed ไม่หายไปเงียบๆ
     (เดิมทดสอบ path "fetch แล้ว fail" ผ่าน FAILTICKER, ย้ายไปทดสอบแยกใน
     test_get_portfolio_calendar_tickers_failed_on_fetch_error แทน)
     """
@@ -95,7 +95,7 @@ def test_get_portfolio_calendar_success_and_th_mapping(authed_client, isolated_c
 
     assert "generated_at" in data
     assert data["tickers_fetched"] == 3
-    assert data["tickers_failed"] == []
+    assert data["tickers_failed"] == ["FAILTICKER"]
 
     events = data["events"]
     tickers = [e["ticker"] for e in events]
@@ -192,7 +192,7 @@ def test_calendar_resolves_symbols_at_the_same_time():
 
     class Portfolio:
         def get_state(self, portfolio_id):
-            return NS(holdings=[NS(symbol=s, company_name=s, asset_type="Stock") for s in ("AAA", "BBB", "FUND")])
+            return NS(holdings=[NS(symbol=s, company_name=s, asset_type="Fund" if s == "FUND" else "Stock") for s in ("AAA", "BBB", "FUND")])
 
         def get_watchlist(self, portfolio_id):
             return NS(items=[])
@@ -209,3 +209,34 @@ def test_calendar_resolves_symbols_at_the_same_time():
     assert sorted(fetched) == ["AAA.BK", "BBB.BK"]
     assert result["tickers_fetched"] == 2
     assert result["tickers_failed"] == []
+
+
+def test_a_slow_symbol_lookup_does_not_hide_the_dates_of_a_held_stock():
+    """After a restart Yahoo can take longer than the lookup allows; a stock priced in USD is known to be listed."""
+    from types import SimpleNamespace as NS
+
+    from application.macro.service import PortfolioCalendarApplicationService
+
+    asked = []
+
+    class Calendar:
+        def fetch(self, provider_symbol):
+            asked.append(provider_symbol)
+            return {"Earnings Date": ["2027-01-15"]}
+
+    holdings = [
+        NS(symbol="UNH", company_name="UnitedHealth", asset_type="Stock", current_price_usd=300.0),
+        NS(symbol="K-FUND", company_name="Thai fund", asset_type="Fund", current_price_usd=None),
+    ]
+    service = PortfolioCalendarApplicationService(
+        portfolio=NS(
+            get_state=lambda _: NS(holdings=holdings),
+            get_watchlist=lambda _: NS(items=[NS(symbol="NEWCO", asset_type="Stock")]),
+        ),
+        resolver=NS(resolve=lambda symbol: NS(confidence="low", provider_symbol=symbol)),
+        calendar=Calendar(),
+    )
+    result = service.get_calendar()
+    assert asked == ["UNH"]
+    assert [e["ticker"] for e in result["events"]] == ["UNH"]
+    assert result["tickers_failed"] == ["NEWCO"]

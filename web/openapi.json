@@ -3133,6 +3133,25 @@
         }
       }
     },
+    "/api/macro/economic-calendar": {
+      "get": {
+        "summary": "Get Economic Calendar",
+        "description": "\u0e27\u0e31\u0e19\u0e17\u0e35\u0e48\u0e20\u0e32\u0e04\u0e23\u0e31\u0e10\u0e41\u0e25\u0e30\u0e18\u0e19\u0e32\u0e04\u0e32\u0e23\u0e01\u0e25\u0e32\u0e07\u0e08\u0e30\u0e1b\u0e23\u0e30\u0e01\u0e32\u0e28\u0e15\u0e31\u0e27\u0e40\u0e25\u0e02\u0e2a\u0e33\u0e04\u0e31\u0e0d \u0e15\u0e32\u0e21\u0e40\u0e27\u0e25\u0e32\u0e44\u0e17\u0e22",
+        "operationId": "get_economic_calendar_api_macro_economic_calendar_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EconomicCalendarDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/macro/notebooklm/exports": {
       "post": {
         "summary": "Export Macro To Notebooklm",
@@ -19190,6 +19209,174 @@
           "surprise_pct"
         ],
         "title": "EarningsSurpriseItemSchema"
+      },
+      "EconomicCalendarDTO": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EconomicEventDTO"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/EconomicCalendarSourceDTO"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at"
+        ],
+        "title": "EconomicCalendarDTO"
+      },
+      "EconomicCalendarSourceDTO": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "current",
+              "saved",
+              "missing",
+              "ending",
+              "ended"
+            ],
+            "title": "Status",
+            "description": "saved: the site cannot be read now; ending / ended: the schedule needs next year's dates"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "last_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id",
+          "name",
+          "status"
+        ],
+        "title": "EconomicCalendarSourceDTO"
+      },
+      "EconomicEventDTO": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          },
+          "country": {
+            "type": "string",
+            "enum": [
+              "US",
+              "TH",
+              "EU",
+              "JP"
+            ],
+            "title": "Country"
+          },
+          "importance": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium"
+            ],
+            "title": "Importance"
+          },
+          "event_date": {
+            "type": "string",
+            "title": "Event Date",
+            "description": "Date in Thailand"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "Time in Thailand (HH:MM), null when no official time is known"
+          },
+          "local_date": {
+            "type": "string",
+            "title": "Local Date",
+            "description": "Date where the announcement is made"
+          },
+          "days_until": {
+            "type": "integer",
+            "title": "Days Until"
+          },
+          "may_move": {
+            "type": "boolean",
+            "title": "May Move",
+            "description": "Taken from the yearly table, so a later change is not seen"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "title",
+          "why",
+          "country",
+          "importance",
+          "event_date",
+          "local_date",
+          "days_until",
+          "may_move",
+          "source_name",
+          "source_url"
+        ],
+        "title": "EconomicEventDTO"
       },
       "EditHoldingRequestDTO": {
         "properties": {
