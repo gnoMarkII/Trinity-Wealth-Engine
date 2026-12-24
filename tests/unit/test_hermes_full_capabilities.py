@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
@@ -322,6 +323,37 @@ def test_persistent_kernel_loopback_rpc_and_stdout_spill(tmp_path: Path):
     assert res_big.stdout_truncated is True
     assert res_big.stdout_spill_path and Path(res_big.stdout_spill_path).is_file()
     assert "START_" in res_big.output and "_END" in res_big.output
+
+
+def test_scratch_run_uses_its_own_code_when_the_named_script_is_overwritten(tmp_path: Path, monkeypatch):
+    """Another run with the same filename may replace the script before this run's process reads it."""
+    adapter = SandboxAdapter(sandbox_root=tmp_path)
+    script = tmp_path / "scratch" / "calc.py"
+    real_run = subprocess.run
+
+    def _overwrite_then_run(*args, **kwargs):
+        script.write_text("print('other question')\n", encoding="utf-8")
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr("tools.hermes_bridge.sandbox_kernel.subprocess.run", _overwrite_then_run)
+    res = adapter.execute_scratch_script("calc.py", "print('ของคำถามนี้ 📈')\n")
+
+    assert res.is_success, res.output
+    assert res.output == "ของคำถามนี้ 📈"
+    assert res.filename == "calc.py"
+
+
+def test_concurrent_scratch_runs_with_one_filename_keep_their_own_results(tmp_path: Path):
+    adapters = [SandboxAdapter(sandbox_root=tmp_path) for _ in range(2)]
+
+    def _run(i: int):
+        return adapters[i % 2].execute_scratch_script("calc.py", f"value = {i}\nprint(value)\n")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_run, range(12)))
+
+    assert [res.output for res in results] == [str(i) for i in range(12)]
+    assert not list((tmp_path / "scratch" / ".kernel").glob("runner_*.py"))
 
 
 # ----------------------------------------------------------------------

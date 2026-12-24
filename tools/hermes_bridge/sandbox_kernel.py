@@ -453,6 +453,7 @@ class SessionKernelManager:
             }
         self._write_file(state_in_path, json.dumps(payload, ensure_ascii=False))
 
+        # The runner carries the code itself: another run may overwrite the shared script file before it starts.
         runner_source = (
             "import json, os, sys, traceback\n"
             "from pathlib import Path\n"
@@ -476,7 +477,7 @@ for _def_src in _prior.get("definitions", []):
     except Exception:
         pass
 
-_code = Path(_SCRIPT_PATH).read_text(encoding="utf-8")
+_code = {code!r}
 _exit_code = 0
 try:
     exec(compile(_code, _SCRIPT_PATH, "exec"), _ns, _ns)
@@ -522,7 +523,8 @@ sys.exit(_exit_code)
                     [sys.executable, str(runner_path)],
                     cwd=str(scratch_dir),
                     capture_output=True,
-                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=timeout_seconds,
                     env=env,
                 )
