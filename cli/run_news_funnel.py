@@ -250,4 +250,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from api.data_health import recording_data_health
+
+    with recording_data_health():
+        main()

@@ -13,6 +13,7 @@ from typing import Literal, Optional
 
 from langchain_core.tools import tool
 
+from core.data_health import check
 from core.logger import get_logger
 from schemas.micro_quant_schemas import QuantSignals, ReverseDCFResult
 from tools.market.asset_resolver import resolve_asset
@@ -530,8 +531,11 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             if is_dgs10_stale and obs_item and getattr(obs_item, "source_file", "") != "mock" and "MagicMock" not in type(obs_item).__name__:
                 try:
                     import yfinance as yf
-                    tnx_ticker = yf.Ticker("^TNX")
-                    live_tnx = tnx_ticker.fast_info.get("lastPrice") or tnx_ticker.info.get("regularMarketPrice")
+                    with check("macro.markets", "^TNX") as answer:
+                        tnx_ticker = yf.Ticker("^TNX")
+                        live_tnx = answer.got(
+                            tnx_ticker.fast_info.get("lastPrice") or tnx_ticker.info.get("regularMarketPrice")
+                        )
                     if live_tnx and float(live_tnx) > 0:
                         today_str = now_dt.strftime("%Y-%m-%d")
                         macro_registry["obs_dgs10_live"] = MarketObservable(

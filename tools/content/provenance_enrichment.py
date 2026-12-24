@@ -25,6 +25,7 @@ from uuid import uuid4
 
 import requests
 
+from core.data_health import Outcome, report
 from core.logger import get_logger
 from schemas.youtube_pitch_schemas import YouTubeContentPitchItem
 
@@ -300,6 +301,8 @@ def refresh_url_provenance(
             logger.info("Playwright provenance fallback failed for %s: %s", clean_url, pw_exc)
             if result is None:
                 result = ProvenanceRefresh(fetch_error=f"Playwright fallback failed: {pw_exc} (Original: {exc})")
+    outcome = Outcome.FAILED if result.fetch_error else Outcome.OK
+    report("digest.articles", outcome, urlsplit(clean_url).netloc, "unreadable" if result.fetch_error else "")
     ttl = _CACHE_TTL_SECONDS if result.is_complete else _FAILURE_CACHE_TTL_SECONDS
     _CACHE[clean_url] = (result, now + ttl)
     return result

@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 
 import requests
 
+from core.data_health import watched
 from core.logger import get_logger
 from tools.macro.adapters._official_series import (
     OfficialSeriesSnapshot,
@@ -126,6 +127,7 @@ class OieMpiHttpAdapter:
         self._fixture_path = fixture_path
         self._timeout = timeout
 
+    @watched("macro.thai_output")
     def fetch_mpi_yoy(self) -> OfficialSeriesSnapshot:
         if self._fixture_path and self._fixture_path.exists():
             content = self._fixture_path.read_bytes()

@@ -10,6 +10,8 @@ import type {
   ThaiYieldCurveResponseDTO,
   ThaiPublicDebtResponseDTO,
   HarnessTelemetryDTO,
+  DataHealthDTO,
+  DataProblemCountDTO,
   DigestCandidatesResponseDTO,
   DailyDigestResponseDTO,
   DailyDigestSynthesizeRequestDTO,
@@ -1884,6 +1886,10 @@ export const api = {
     request<ThesisClaimDTO | null>(`/api/thesis/${encodeURIComponent(ticker)}/as-of?as_of_utc=${encodeURIComponent(asOfUtc)}`, { cache: 'no-store' }),
   getHarnessTelemetry: () =>
     request<HarnessTelemetryDTO>('/api/health/harness-telemetry', { cache: 'no-store' }),
+
+  getDataHealth: () => request<DataHealthDTO>('/api/health/data', { cache: 'no-store' }),
+
+  getDataProblemCount: () => request<DataProblemCountDTO>('/api/health/data/problems', { cache: 'no-store' }),
 
   getThaiYieldCurve: () =>
     request<ThaiYieldCurveResponseDTO>('/api/v2/market/thailand/yield-curve', { cache: 'no-store' }),

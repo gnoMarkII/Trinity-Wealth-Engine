@@ -1,6 +1,7 @@
 """Risk Correlation Analytics (Pillar 4) with quality guardrails (>= 45 overlapping trading days)."""
 from datetime import datetime
 from typing import Any, Optional
+from core.data_health import check
 from schemas.macro_schemas import MarketObservable
 
 
@@ -16,8 +17,10 @@ def _default_correlation_calculator(a1: str, a2: str, window: int = 60) -> Optio
         import yfinance as yf
         t1 = yf.Ticker(a1)
         t2 = yf.Ticker(a2)
-        h1 = t1.history(period="1y")
-        h2 = t2.history(period="1y")
+        with check("macro.markets", a1) as answer:
+            h1 = answer.got(t1.history(period="1y"))
+        with check("macro.markets", a2) as answer:
+            h2 = answer.got(t2.history(period="1y"))
         if h1.empty or h2.empty or "Close" not in h1.columns or "Close" not in h2.columns:
             return None
         s1 = h1["Close"].pct_change().dropna()

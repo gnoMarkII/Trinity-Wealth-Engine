@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import time
 import requests
+from core.data_health import check
 from core.equity_analytics.sector_policy import is_balance_sheet_business
 import pandas as pd
 import yfinance as yf
@@ -498,9 +499,11 @@ def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dic
             else:
                 tk = yf.Ticker(provider_symbol)
             info = tk.info or {}
-            financials = tk.financials
-            cashflow = tk.cashflow
-            balance_sheet = tk.balance_sheet
+            with check("equity.accounts_yahoo", provider_symbol) as answer:
+                financials = tk.financials
+                cashflow = tk.cashflow
+                balance_sheet = tk.balance_sheet
+                answer.got((financials, cashflow, balance_sheet))
             q_financials = getattr(tk, "quarterly_financials", None)
             q_cashflow = getattr(tk, "quarterly_cashflow", None)
             currencies = fetch_currencies(provider_symbol, timeout=3)

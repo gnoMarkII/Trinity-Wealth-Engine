@@ -11,6 +11,7 @@ import time
 import logging
 import pandas as pd
 import yfinance as yf
+from core.data_health import check
 from core.retry import with_retry as _with_retry
 
 log = logging.getLogger(__name__)
@@ -71,8 +72,9 @@ def fetch_earnings_dates(provider_symbol: str, tz_name: str) -> EarningsFetchRes
                 return EarningsFetchResult(rows=[], status="failed", source_as_of=None)
 
         try:
-            tk = yf.Ticker(clean_sym)
-            ed_df = _with_retry(lambda: tk.get_earnings_dates(limit=24))
+            with check("equity.earnings_dates", clean_sym) as answer:
+                tk = yf.Ticker(clean_sym)
+                ed_df = answer.got(_with_retry(lambda: tk.get_earnings_dates(limit=24)))
             rows = []
             if ed_df is not None and not ed_df.empty:
                 for ts, row in ed_df.iterrows():

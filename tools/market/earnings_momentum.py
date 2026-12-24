@@ -12,6 +12,7 @@ import pandas as pd
 import yfinance as yf
 from langsmith import traceable
 
+from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from .quant_scoring import _linear_score
@@ -29,8 +30,9 @@ _REVISION_ERROR_TTL_SECONDS = 60.0
 def _fetch_earnings_revision_raw(provider_symbol: str) -> Tuple[Optional[dict], Optional[str]]:
     try:
         tk = yf.Ticker(provider_symbol)
-        revisions = _with_retry(lambda: tk.eps_revisions)
-        trend = _with_retry(lambda: tk.eps_trend)
+        with check("equity.estimates", provider_symbol) as answer:
+            revisions = _with_retry(lambda: tk.eps_revisions)
+            trend = answer.got(_with_retry(lambda: tk.eps_trend))
     except Exception as e:
         log.warning("fetch_earnings_revision_data: fetch failed for %s: %s", provider_symbol, e)
         return None, "fetch_error:earnings_momentum"

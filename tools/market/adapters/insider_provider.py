@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import yfinance as yf
 
+from core.data_health import watched
 from application.equity.ports import InsiderHistoryProviderPort
 
 
@@ -73,6 +74,7 @@ class YFinanceInsiderHistoryAdapter(InsiderHistoryProviderPort):
     def __init__(self, ticker_factory=None) -> None:
         self._ticker_factory = ticker_factory or yf.Ticker
 
+    @watched("equity.insiders", item="ticker")
     def fetch(self, ticker: str) -> List[Dict[str, Any]]:
         table = self._ticker_factory(ticker).insider_transactions
         if table is None or getattr(table, "empty", True):

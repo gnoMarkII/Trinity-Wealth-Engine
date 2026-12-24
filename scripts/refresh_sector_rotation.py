@@ -103,4 +103,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from api.data_health import recording_data_health
+
+    with recording_data_health():
+        exit_code = main()
+    raise SystemExit(exit_code)

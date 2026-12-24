@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Literal, Optional, List, Dict, Tuple, Union
 from core.logger import get_logger
@@ -16,6 +17,7 @@ from .constants import (
     DEFAULT_DIVIDEND_WITHHOLDING_RATES,
 )
 from .models import (
+    FxToConfirm,
     Holding,
     PortfolioState,
     Summary,
@@ -194,6 +196,38 @@ def resolve_refresh_fx(
     if prior_rate is not None and prior_rate > 0:
         return float(prior_rate), f"{prior_rate:.4f} (fetch failed — kept previous)"
     return None, "unavailable (fetch failed, no previous rate)"
+
+
+# A real daily move of USD/THB is well under this, and the rate reprices every dollar asset at once.
+MAX_FX_MOVE_PCT = Decimal("5")
+MAX_PRICE_MOVE_PCT = Decimal("40")
+
+
+def price_jump_pct(
+    old: Optional[float], new: float, limit_pct: Union[Decimal, int] = MAX_PRICE_MOVE_PCT
+) -> Optional[Decimal]:
+    """Percent change when it is beyond the limit, else None. Nothing to compare with is no jump."""
+    if old is None or old <= 0:
+        return None
+    before = Decimal(str(old))
+    change = (Decimal(str(new)) - before) / before * 100
+    return change if abs(change) > limit_pct else None
+
+
+def confirm_refresh_fx(
+    prior_rate: Optional[float], fetched_rate: float, waiting: Optional[FxToConfirm], today: date
+) -> Tuple[bool, Optional[FxToConfirm]]:
+    """Whether to use a market rate now, and the rate still waiting to be confirmed.
+
+    A rate far from the saved one waits until a fetch on a later day gives about the same.
+    """
+    if price_jump_pct(prior_rate, fetched_rate, MAX_FX_MOVE_PCT) is None:
+        return True, None
+    if waiting is None or price_jump_pct(waiting.rate, fetched_rate, MAX_FX_MOVE_PCT) is not None:
+        return False, FxToConfirm(rate=fetched_rate, first_seen=today)
+    if waiting.first_seen < today:
+        return True, None
+    return False, waiting
 
 
 def calc_holding_currency(h: Holding) -> str:

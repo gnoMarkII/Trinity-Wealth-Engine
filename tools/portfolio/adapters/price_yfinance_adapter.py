@@ -5,6 +5,7 @@ from typing import Optional, Tuple, Literal, Dict
 
 import yfinance as yf
 
+from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry
 from tools.portfolio.domain.constants import (
@@ -13,7 +14,7 @@ from tools.portfolio.domain.constants import (
     _FLOAT_EPS,
     FUNDAMENTALS_TTL_SECONDS,
 )
-from tools.portfolio.domain.calculations import resolve_refresh_fx
+from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.ports.price_port import MarketPricePort
 
@@ -159,9 +160,7 @@ class PriceYFinanceAdapter(MarketPricePort):
 
         results: Dict[str, str] = dict(pvd_results)
         fetched_fx, fx_source = self.fetch_fx_rate()
-        fx_rate, fx_label = resolve_refresh_fx(state.fx_rates.get("USDTHB"), fetched_fx, fx_source)
-        if fx_rate is not None:
-            state.fx_rates["USDTHB"] = fx_rate
+        fx_rate, fx_label = refresh_fx(state, fetched_fx, fx_source)
         results["USDTHB"] = fx_label
 
         def _fetch_one(t: Tuple[Holding, str, str]) -> Tuple[Holding, Optional[float], str]:
@@ -177,6 +176,7 @@ class PriceYFinanceAdapter(MarketPricePort):
             for f in done:
                 try:
                     holding, price, ccy = f.result()
+                    note_price(holding, price, ccy)
                     if price is not None and price > 0:
                         if ccy == "USD":
                             holding.current_price_usd = price
@@ -194,10 +194,12 @@ class PriceYFinanceAdapter(MarketPricePort):
                 except Exception as e:
                     t = futs[f]
                     results[t[1]] = f"error: {e}"
+                    note_price(t[0], None, t[2])
 
             for f in not_done:
                 f.cancel()
                 t = futs[f]
+                note_price(t[0], None, t[2])
                 results[t[1]] = "timeout (kept previous)"
 
         state.price_refresh_info = results
@@ -220,7 +222,8 @@ class PriceYFinanceAdapter(MarketPricePort):
             yf_sym = _yf_symbol(h.symbol, ccy)
             try:
                 tk = yf.Ticker(yf_sym)
-                info = tk.info or {}
+                with check("portfolio.fundamentals", h.symbol) as answer:
+                    info = answer.got(tk.info or {})
 
                 pe = info.get("trailingPE") or info.get("peRatio")
                 eps = info.get("trailingEps") or info.get("epsTrailingTwelveMonths")

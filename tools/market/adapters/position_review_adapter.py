@@ -8,6 +8,7 @@ from typing import Any, Dict
 import pandas as pd
 import yfinance as yf
 
+from core.data_health import check, watched
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 
 log = logging.getLogger(__name__)
@@ -17,6 +18,7 @@ _EARNINGS_ROWS = 28  # five years plus the four quarters before them, with room 
 _history_cache = ThreadSafeTTLCache(default_ttl_seconds=_HISTORY_TTL_SECONDS, max_entries=200)
 
 
+@watched("equity.earnings_dates", item="ticker")
 def _load_history(ticker: str) -> Dict[str, Any]:
     """Quarterly reported EPS by announcement date, and five years of closes not adjusted for dividends."""
     tk = yf.Ticker(ticker)
@@ -54,7 +56,8 @@ class YFinancePositionReviewAdapter:
 
         try:
             tk = yf.Ticker(clean_ticker)
-            info = tk.info or {}
+            with check("equity.quotes", clean_ticker) as answer:
+                info = answer.got(tk.info or {})
             result["company_name"] = info.get("shortName") or info.get("longName") or clean_ticker
             
             f_eps = info.get("forwardEps")

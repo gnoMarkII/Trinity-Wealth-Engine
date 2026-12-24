@@ -7431,6 +7431,50 @@
         }
       }
     },
+    "/api/health/data": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Get Data Health",
+        "description": "\u0e2a\u0e16\u0e32\u0e19\u0e30\u0e02\u0e2d\u0e07\u0e41\u0e2b\u0e25\u0e48\u0e07\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e17\u0e38\u0e01\u0e41\u0e2b\u0e25\u0e48\u0e07\u0e17\u0e35\u0e48\u0e2b\u0e19\u0e49\u0e32\u0e40\u0e27\u0e47\u0e1a\u0e43\u0e0a\u0e49 \u0e1e\u0e23\u0e49\u0e2d\u0e21\u0e1b\u0e23\u0e30\u0e27\u0e31\u0e15\u0e34 30 \u0e27\u0e31\u0e19",
+        "operationId": "get_data_health_api_health_data_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataHealthDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health/data/problems": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Count Data Problems",
+        "description": "\u0e08\u0e33\u0e19\u0e27\u0e19\u0e41\u0e2b\u0e25\u0e48\u0e07\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e17\u0e35\u0e48\u0e21\u0e35\u0e1b\u0e31\u0e0d\u0e2b\u0e32 \u0e2a\u0e33\u0e2b\u0e23\u0e31\u0e1a\u0e15\u0e31\u0e27\u0e40\u0e25\u0e02\u0e43\u0e19\u0e40\u0e21\u0e19\u0e39",
+        "operationId": "count_data_problems_api_health_data_problems_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataProblemCountDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health/harness-telemetry": {
       "get": {
         "tags": [
@@ -17323,6 +17367,147 @@
         ],
         "title": "DataAnomalyWarningDTO"
       },
+      "DataDayDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "ok": {
+            "type": "integer",
+            "title": "Ok"
+          },
+          "empty": {
+            "type": "integer",
+            "title": "Empty"
+          },
+          "saved": {
+            "type": "integer",
+            "title": "Saved"
+          },
+          "suspect": {
+            "type": "integer",
+            "title": "Suspect"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "ok",
+          "empty",
+          "saved",
+          "suspect",
+          "failed"
+        ],
+        "title": "DataDayDTO"
+      },
+      "DataHealthDTO": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          },
+          "problem_count": {
+            "type": "integer",
+            "title": "Problem Count"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/DataPageDTO"
+            },
+            "type": "array",
+            "title": "Pages"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DataSourceDTO"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "problem_count",
+          "pages",
+          "sources"
+        ],
+        "title": "DataHealthDTO"
+      },
+      "DataPageDTO": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DataPageDTO"
+      },
+      "DataProblemCountDTO": {
+        "properties": {
+          "problem_count": {
+            "type": "integer",
+            "title": "Problem Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problem_count"
+        ],
+        "title": "DataProblemCountDTO"
+      },
+      "DataProblemDTO": {
+        "properties": {
+          "item": {
+            "type": "string",
+            "title": "Item"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "suspect",
+              "failed"
+            ],
+            "title": "Outcome"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "since": {
+            "type": "string",
+            "title": "Since"
+          },
+          "times": {
+            "type": "integer",
+            "title": "Times"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item",
+          "outcome",
+          "reason",
+          "since",
+          "times"
+        ],
+        "title": "DataProblemDTO"
+      },
       "DataQualityFlagLabelDTO": {
         "properties": {
           "label": {
@@ -17357,6 +17542,106 @@
           "category"
         ],
         "title": "DataQualityFlagLabelDTO"
+      },
+      "DataSourceDTO": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "pages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pages"
+          },
+          "impact": {
+            "type": "string",
+            "title": "Impact"
+          },
+          "called": {
+            "type": "string",
+            "title": "Called"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "partial",
+              "saved",
+              "failed",
+              "idle",
+              "unknown",
+              "unchecked"
+            ],
+            "title": "Status"
+          },
+          "needs_attention": {
+            "type": "boolean",
+            "title": "Needs Attention"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "last_report_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Report At"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/DataProblemDTO"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/DataDayDTO"
+            },
+            "type": "array",
+            "title": "History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "pages",
+          "impact",
+          "called",
+          "status",
+          "needs_attention",
+          "last_ok_at",
+          "last_report_at",
+          "problems",
+          "history"
+        ],
+        "title": "DataSourceDTO"
       },
       "DebatePillarCoverageDTO": {
         "properties": {

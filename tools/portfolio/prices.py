@@ -1,5 +1,6 @@
 from typing import Optional, Tuple, Literal, Dict
 import yfinance as yf
+from core.data_health import check
 from tools.portfolio import get_default_service
 from tools.portfolio.domain.models import PortfolioState
 from tools.portfolio.adapters.markdown.repository_adapter import _get_portfolio_lock
@@ -19,7 +20,8 @@ def _fetch_last_price(symbol: str) -> Optional[float]:
     return _yf_fetch_last_price(symbol)
 
 def _fetch_fx_rate() -> Optional[float]:
-    return _fetch_last_price(_USDTHB_TICKER)
+    with check("portfolio.fx", "ตอนบันทึกรายการ") as answer:
+        return answer.got(_fetch_last_price(_USDTHB_TICKER))
 
 def fetch_fx_rate(
     date_str: Optional[str] = None, fallback_rate: Optional[float] = None
@@ -57,7 +59,8 @@ def fetch_fx_rate(
 
         try:
             from core.retry import with_retry
-            rate = with_retry(_get_historical)
+            with check("portfolio.fx", "ย้อนหลัง") as answer:
+                rate = answer.got(with_retry(_get_historical))
             if rate is not None:
                 return rate, "historical"
         except Exception:

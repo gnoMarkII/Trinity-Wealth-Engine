@@ -1,6 +1,7 @@
 """Derived Pair Trade Ratios with structured machine-readable metadata (Pillar 3)."""
 from datetime import datetime
 from typing import Any, Optional
+from core.data_health import check
 from schemas.macro_schemas import MarketObservable
 
 
@@ -15,7 +16,8 @@ def _default_price_getter(symbol: str) -> Optional[float]:
     try:
         import yfinance as yf
         ticker = yf.Ticker(symbol)
-        hist = ticker.history(period="5d")
+        with check("macro.markets", symbol) as answer:
+            hist = answer.got(ticker.history(period="5d"))
         if not hist.empty and "Close" in hist.columns:
             return float(hist["Close"].iloc[-1])
         info = ticker.info if isinstance(ticker.info, dict) else {}
@@ -32,8 +34,10 @@ def _get_historical_ratio_stats(long_sym: str, short_sym: str) -> Optional[dict[
         import yfinance as yf
         t1 = yf.Ticker(long_sym)
         t2 = yf.Ticker(short_sym)
-        h1 = t1.history(period="1y")
-        h2 = t2.history(period="1y")
+        with check("macro.markets", long_sym) as answer:
+            h1 = answer.got(t1.history(period="1y"))
+        with check("macro.markets", short_sym) as answer:
+            h2 = answer.got(t2.history(period="1y"))
         if h1.empty or h2.empty or "Close" not in h1.columns or "Close" not in h2.columns:
             return None
         s1 = h1["Close"].dropna()

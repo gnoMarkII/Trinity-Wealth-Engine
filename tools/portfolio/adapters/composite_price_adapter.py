@@ -2,7 +2,7 @@ import concurrent.futures
 from typing import Optional, Tuple, Literal, Dict
 
 from core.logger import get_logger
-from tools.portfolio.domain.calculations import resolve_refresh_fx
+from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort, FundNavData
@@ -79,9 +79,7 @@ class CompositeMarketPriceAdapter(MarketPricePort):
             return results
 
         fetched_fx, fx_source = self.fetch_fx_rate()
-        fx_rate, fx_label = resolve_refresh_fx(state.fx_rates.get("USDTHB"), fetched_fx, fx_source)
-        if fx_rate is not None:
-            state.fx_rates["USDTHB"] = fx_rate
+        fx_rate, fx_label = refresh_fx(state, fetched_fx, fx_source)
         results["USDTHB"] = fx_label
 
         def _fetch_one(t: Tuple[Holding, str, str, bool]) -> Tuple[Holding, Optional[float], str, bool, Optional[str], Optional[str]]:
@@ -113,6 +111,7 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                     holding, price, ccy, is_fund, extra_info, fund_name = f.result()
                     if is_fund and fund_name:
                         holding.company_name = fund_name
+                    note_price(holding, price, ccy, is_fund)
                     if price is not None and price > 0:
                         if ccy == "USD":
                             holding.current_price_usd = price
@@ -134,10 +133,12 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                 except Exception as e:
                     t = futs[f]
                     results[t[1]] = f"error: {e}"
+                    note_price(t[0], None, t[2], t[3])
 
             for f in not_done:
                 f.cancel()
                 t = futs[f]
+                note_price(t[0], None, t[2], t[3])
                 results[t[1]] = "timeout (kept previous)"
 
         state.price_refresh_info = results

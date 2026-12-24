@@ -11,6 +11,7 @@ Consolidates all API tests across:
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from api.auth import require_session
@@ -669,3 +670,12 @@ def test_provider_failure_maps_to_503_unless_provider_gives_a_status(client):
 
     failing.get_options_chain.side_effect = ProviderError("not found", source="Cboe", status_code=404)
     assert client.get("/api/v2/market/equity/options/ZZZZ").status_code == 404
+
+
+def test_policy_rates_answer_503_while_bis_is_down(client, mock_service_offline, monkeypatch):
+    adapter = BisPolicyRatesHttpAdapter()
+    monkeypatch.setattr(
+        "tools.market.terminal_v2.adapters.bis_adapter.requests.get", MagicMock(side_effect=requests.ConnectionError("down"))
+    )
+    monkeypatch.setattr(mock_service_offline, "_global_policy_rates", adapter)
+    assert client.get("/api/v2/market/macro/global-policy-rates").status_code == 503

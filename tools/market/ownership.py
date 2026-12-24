@@ -4,6 +4,7 @@ from typing import Any, List, Optional, Tuple
 import pandas as pd
 import yfinance as yf
 from langsmith import traceable
+from core.data_health import check
 from core.logger import get_logger
 from schemas.micro_quant_schemas import DataStatus, InsiderConviction, SmartMoneyFlags
 
@@ -70,8 +71,8 @@ def compute_smart_money_flags(
 
     if info_dict is None:
         try:
-            tk = yf.Ticker(ticker)
-            info_dict = tk.info or {}
+            with check("equity.quotes", ticker) as answer:
+                info_dict = answer.got(yf.Ticker(ticker).info or {})
         except Exception as e:
             log.warning("Failed to fetch info for ownership flags (%s): %s", ticker, e)
             info_dict = {}
@@ -98,8 +99,8 @@ def compute_smart_money_flags(
         insider_buy_count = 0
         insider_sell_count = 0
         try:
-            tk = yf.Ticker(ticker)
-            insiders = tk.insider_transactions
+            with check("equity.insiders", ticker) as answer:
+                insiders = answer.got(yf.Ticker(ticker).insider_transactions)
             if insiders is not None and not insiders.empty and "Transaction" in insiders.columns:
                 date_col = next((c for c in ("Start Date", "Date") if c in insiders.columns), None)
                 if date_col is not None:
@@ -249,8 +250,8 @@ def compute_canonical_insider_conviction(
     # Fallback to yfinance if not obtained from SEC EDGAR
     if txs is None:
         try:
-            tk = yf.Ticker(ticker)
-            raw_insiders = tk.insider_transactions
+            with check("equity.insiders", ticker) as answer:
+                raw_insiders = answer.got(yf.Ticker(ticker).insider_transactions)
             if raw_insiders is not None and not raw_insiders.empty:
                 txs = []
                 date_col = next((c for c in ("Start Date", "Date") if c in raw_insiders.columns), None)

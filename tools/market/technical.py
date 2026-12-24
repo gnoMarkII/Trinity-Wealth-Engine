@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yfinance as yf
 from langchain_core.tools import tool
+from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from schemas.micro_quant_schemas import TacticalSetup
@@ -78,8 +79,9 @@ def ingest_stock_momentum(ticker: str, market: Market = "US") -> str:
         now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         try:
-            tk = yf.Ticker(yf_sym)
-            info = _with_retry(lambda: tk.info)
+            with check("equity.quotes", yf_sym) as answer:
+                tk = yf.Ticker(yf_sym)
+                info = answer.got(_with_retry(lambda: tk.info))
         except Exception as e:
             log.warning("yfinance fetch failed | %s (%s): %s", display_sym, market, e)
             return f"ERROR: ไม่สามารถดึงข้อมูล {display_sym} ({market}) ได้: {e}"
@@ -213,8 +215,8 @@ def compute_tactical_setup(
     if df is None or df.empty:
         try:
             resolved = resolve_asset(ticker, market_hint=market)
-            tk = yf.Ticker(resolved.provider_symbol)
-            df = tk.history(period="1y", auto_adjust=False)
+            with check("equity.price_history", resolved.provider_symbol) as answer:
+                df = answer.got(yf.Ticker(resolved.provider_symbol).history(period="1y", auto_adjust=False))
         except Exception as e:
             log.warning("Failed to fetch price history for tactical setup %s: %s", ticker, e)
             return TacticalSetup(status="unavailable"), ["price_history_unavailable:tactical"]

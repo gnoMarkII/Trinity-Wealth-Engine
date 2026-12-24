@@ -43,14 +43,17 @@ def detect_provider(model_name: str) -> str:
 
 def _build_primary(provider: str, model_name: str, temperature: float, max_output_tokens: Optional[int] = None) -> BaseChatModel:
     model_name = model_name.strip()
+    from core.data_health.model_calls import NoteModelHealth
+
+    callbacks = [NoteModelHealth(model_name)]
     if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(model=model_name, temperature=temperature, max_output_tokens=max_output_tokens, api_key=os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"))
+        return ChatGoogleGenerativeAI(model=model_name, temperature=temperature, max_output_tokens=max_output_tokens, api_key=os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"), callbacks=callbacks)
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model=model_name, temperature=temperature, max_tokens=max_output_tokens)
+        return ChatAnthropic(model=model_name, temperature=temperature, max_tokens=max_output_tokens, callbacks=callbacks)
     if provider == "openrouter":
         from langchain_openai import ChatOpenAI
 
@@ -60,6 +63,7 @@ def _build_primary(provider: str, model_name: str, temperature: float, max_outpu
             model=model_name,
             temperature=temperature,
             max_tokens=max_output_tokens,
+            callbacks=callbacks,
         )
     raise ValueError(f"Unknown provider '{provider}'. Choose 'anthropic', 'google', or 'openrouter'.")
 

@@ -1,7 +1,11 @@
 from typing import Literal
 import pandas as pd
 import yfinance as yf
+from core.data_health import watched
+from core.logger import get_logger
 from core.retry import with_retry as _with_retry
+
+log = get_logger(__name__)
 
 Market = Literal["TH", "US"]
 
@@ -19,13 +23,22 @@ def _currency_for(market: Market) -> str:
     """Derive currency code ของรายงานราคา/งบจาก market"""
     return "THB" if market == "TH" else "USD"
 
+@watched("equity.quotes", item="ticker")
 def _yf_info(ticker: str) -> dict:
     """ดึง yf.Ticker(ticker).info พร้อม retry — wrap ทุก info call เพื่อกัน rate-limit"""
     return _with_retry(lambda: yf.Ticker(ticker).info)
 
+@watched("equity.news_yahoo", item="ticker")
 def _yf_news(ticker: str) -> list:
-    return _with_retry(lambda: yf.Ticker(ticker).news)
+    try:
+        return yf.Ticker(ticker).news
+    except Exception as exc:
+        log.warning("Yahoo news page failed for %s, searching instead: %s", ticker, exc)
+    found = _with_retry(lambda: yf.Search(ticker, max_results=0, news_count=20, raise_errors=True).news)
+    # A search also matches words, so a short ticker brings news about something else.
+    return [item for item in found if ticker.upper() in (item.get("relatedTickers") or ())]
 
+@watched("equity.accounts_yahoo", item="ticker")
 def _yf_financials(ticker: str):
     return _with_retry(lambda: yf.Ticker(ticker).financials)
 

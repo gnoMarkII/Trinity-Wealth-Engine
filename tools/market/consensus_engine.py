@@ -12,6 +12,7 @@ import pandas as pd
 import yfinance as yf
 from langsmith import traceable
 
+from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from schemas.micro_quant_schemas import DataStatus
@@ -57,10 +58,12 @@ def probe_consensus_runtime(
     flags: list[str] = []
     try:
         tk = ticker_obj if ticker_obj is not None else yf.Ticker(provider_symbol)
-        if revisions is None:
-            revisions = _with_retry(lambda: tk.eps_revisions)
-        if trend is None:
-            trend = _with_retry(lambda: tk.eps_trend)
+        if revisions is None or trend is None:
+            with check("equity.estimates", provider_symbol) as answer:
+                if revisions is None:
+                    revisions = answer.got(_with_retry(lambda: tk.eps_revisions))
+                if trend is None:
+                    trend = answer.got(_with_retry(lambda: tk.eps_trend))
     except Exception as e:
         log.warning("probe_consensus_runtime: yfinance fetch failed for %s: %s", provider_symbol, e)
         return None, ["consensus_fetch_error"]

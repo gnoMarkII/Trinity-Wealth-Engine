@@ -3820,7 +3820,18 @@ def get_roundtable_service(request: Request = None):
         return _create_roundtable_service(current_key)
 
 
-def get_system_health_service():
+def get_data_health_service(request: Request):
+    """The service that is taking notes, or one that only reads them while recording is off."""
+    recording = getattr(request.app.state, "data_health", None)
+    if recording is not None:
+        return recording
+    from api.db.adapters import SqliteDataHealthAdapter
+    from application.resilience.data_health_service import DataHealthService
+
+    return DataHealthService(SqliteDataHealthAdapter())
+
+
+def get_system_health_service(data_health=Depends(get_data_health_service)):
     """Composition root provider for SystemHealthService (database, LLM, telemetry ports)."""
     from api.db.adapters import SqliteDatabaseHealthAdapter
     from application.resilience.health_service import SystemHealthService
@@ -3831,6 +3842,7 @@ def get_system_health_service():
         db_health=SqliteDatabaseHealthAdapter(),
         llm_health=check_llm_preflight,
         telemetry_stats=aggregate_probe_statistics,
+        market_status=lambda: data_health.get_component_status("portfolio.prices"),
     )
 
 

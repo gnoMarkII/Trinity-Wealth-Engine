@@ -2738,6 +2738,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/health/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Health
+         * @description สถานะของแหล่งข้อมูลทุกแหล่งที่หน้าเว็บใช้ พร้อมประวัติ 30 วัน
+         */
+        get: operations["get_data_health_api_health_data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/health/data/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Data Problems
+         * @description จำนวนแหล่งข้อมูลที่มีปัญหา สำหรับตัวเลขในเมนู
+         */
+        get: operations["count_data_problems_api_health_data_problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health/harness-telemetry": {
         parameters: {
             query?: never;
@@ -6730,6 +6770,60 @@ export interface components {
              */
             remedy_hint: string;
         };
+        /** DataDayDTO */
+        DataDayDTO: {
+            /** Day */
+            day: string;
+            /** Ok */
+            ok: number;
+            /** Empty */
+            empty: number;
+            /** Saved */
+            saved: number;
+            /** Suspect */
+            suspect: number;
+            /** Failed */
+            failed: number;
+        };
+        /** DataHealthDTO */
+        DataHealthDTO: {
+            /** Generated At */
+            generated_at: string;
+            /** Problem Count */
+            problem_count: number;
+            /** Pages */
+            pages: components["schemas"]["DataPageDTO"][];
+            /** Sources */
+            sources: components["schemas"]["DataSourceDTO"][];
+        };
+        /** DataPageDTO */
+        DataPageDTO: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** DataProblemCountDTO */
+        DataProblemCountDTO: {
+            /** Problem Count */
+            problem_count: number;
+        };
+        /** DataProblemDTO */
+        DataProblemDTO: {
+            /** Item */
+            item: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "saved" | "suspect" | "failed";
+            /** Reason */
+            reason: string;
+            /** Since */
+            since: string;
+            /** Times */
+            times: number;
+        };
         /** DataQualityFlagLabelDTO */
         DataQualityFlagLabelDTO: {
             /** Label */
@@ -6741,6 +6835,36 @@ export interface components {
              * @enum {string}
              */
             category: "critical_fallback" | "model_methodology" | "market_warning" | "low_impact_fallback";
+        };
+        /** DataSourceDTO */
+        DataSourceDTO: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Provider */
+            provider: string;
+            /** Pages */
+            pages: string[];
+            /** Impact */
+            impact: string;
+            /** Called */
+            called: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "partial" | "saved" | "failed" | "idle" | "unknown" | "unchecked";
+            /** Needs Attention */
+            needs_attention: boolean;
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /** Last Report At */
+            last_report_at: string | null;
+            /** Problems */
+            problems: components["schemas"]["DataProblemDTO"][];
+            /** History */
+            history: components["schemas"]["DataDayDTO"][];
         };
         /** DebatePillarCoverageDTO */
         DebatePillarCoverageDTO: {
@@ -21944,6 +22068,46 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    get_data_health_api_health_data_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataHealthDTO"];
+                };
+            };
+        };
+    };
+    count_data_problems_api_health_data_problems_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataProblemCountDTO"];
                 };
             };
         };

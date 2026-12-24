@@ -15,6 +15,7 @@ from youtube_transcript_api import (
     YouTubeTranscriptApi,
 )
 
+from core.data_health import Outcome, check, reason_of, report
 from core.logger import get_logger
 from core.model_registry import get_model_name
 from core.text_utils import strip_html_tags
@@ -292,17 +293,18 @@ def _extract_via_gemini_url_direct(url: str, video_id: str) -> str:
     canonical_yt_url = f"https://www.youtube.com/watch?v={video_id}" if video_id else url.split("&")[0]
     prompt = f"Source: YouTube: {video_id}\n\nกรุณาดู/ฟังวิดีโอ YouTube นี้ และสกัดข้อมูลการลงทุนตามคำสั่งใน System Prompt"
 
-    response = client.models.generate_content(
-        model=model_name,
-        contents=[
-            Part.from_uri(file_uri=canonical_yt_url, mime_type="video/mp4"),
-            prompt,
-        ],
-        config={
-            "system_instruction": _extractor_system_prompt(),
-            "temperature": 0.0,
-        },
-    )
+    with check("ai.models", model_name):
+        response = client.models.generate_content(
+            model=model_name,
+            contents=[
+                Part.from_uri(file_uri=canonical_yt_url, mime_type="video/mp4"),
+                prompt,
+            ],
+            config={
+                "system_instruction": _extractor_system_prompt(),
+                "temperature": 0.0,
+            },
+        )
     return str(response.text).strip()
 
 
@@ -341,11 +343,15 @@ def ingest_youtube_transcript(url: str) -> str:
         # 3. ดึงเนื้อหาและสกัดข้อมูล (3-Tier Zero-Download Pipeline)
         extracted = ""
         extraction_method = ""
+        has_text = False
+        trouble = ""  # why YouTube could not be read, as opposed to a clip without a transcript
 
         # Tier 1: youtube-transcript-api
         try:
             raw = _get_raw_transcript(video_id)
             if raw and raw.strip():
+                has_text = True
+                report("digest.videos", Outcome.OK, video_id)
                 if len(raw) > _TRANSCRIPT_CHAR_LIMIT:
                     raw = raw[:_TRANSCRIPT_CHAR_LIMIT] + "\n...[ตัดทอน — Transcript เกิน 20,000 ตัวอักษร]"
                 extracted = _call_extractor_llm(raw, f"YouTube: {video_id}")
@@ -363,6 +369,7 @@ def ingest_youtube_transcript(url: str) -> str:
             if "live event" in msg.lower() or "premieres" in msg.lower():
                 log.warning("YouTube video is upcoming live | video_id=%s", video_id)
                 return f"ข้าม: วิดีโอนี้ยังไม่ถึงเวลา Live หรือกำลังรอ Premiere (ID: {video_id})"
+            trouble = reason_of(e)
             log.warning("Tier 1 transcript fetch failed (%s), trying Tier 2 yt-dlp subtitle scraper", e)
 
         # Tier 2: yt-dlp Subtitle Scraper
@@ -370,6 +377,8 @@ def ingest_youtube_transcript(url: str) -> str:
             try:
                 ytdlp_text = _get_ytdlp_subtitles(video_id)
                 if ytdlp_text and ytdlp_text.strip():
+                    has_text = True
+                    report("digest.videos", Outcome.OK, video_id)
                     if len(ytdlp_text) > _TRANSCRIPT_CHAR_LIMIT:
                         ytdlp_text = ytdlp_text[:_TRANSCRIPT_CHAR_LIMIT] + "\n...[ตัดทอน — Transcript เกิน 20,000 ตัวอักษร]"
                     extracted = _call_extractor_llm(ytdlp_text, f"YouTube: {video_id}")
@@ -378,6 +387,8 @@ def ingest_youtube_transcript(url: str) -> str:
                 log.warning("Tier 2 yt-dlp subtitle fetch failed (%s), trying Tier 3 Gemini Multimodal", e)
 
         # Tier 3: Zero-Download Gemini Direct YouTube URL Understanding
+        if trouble and not has_text:
+            report("digest.videos", Outcome.FAILED, video_id, trouble)
         if not extracted:
             try:
                 extracted = _extract_via_gemini_url_direct(url, video_id)

@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Literal, Optional
 
+from core.data_health import Outcome, report
 from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
 from tools.market.financials.domain.reporting_currency import CURRENCY_UNCHECKED_WARNING
 from tools.market.financials.domain.stock_splits import SPLITS_UNCHECKED_WARNING
@@ -154,11 +155,14 @@ class FinancialsService:
                     synced_at=now_ts,
                 )
                 self._cache.save(mkt, sym, entry)
+                report("equity.financials", Outcome.OK, sym)
                 _BURST_FAIL_CACHE.pop(burst_key, None)
                 return fresh_dto
 
             # 5. Stale Recovery Fallback if live fetch failed
             _BURST_FAIL_CACHE[burst_key] = now_mono
+            # Without earlier accounts it may be a fund or a company that has none.
+            report("equity.financials", Outcome.SAVED if cached_entry else Outcome.EMPTY, sym, "no accounts")
             if cached_entry:
                 raw_synced = cached_entry.synced_at
                 age = now_ts - raw_synced

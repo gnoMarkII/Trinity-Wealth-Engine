@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal, Optional, List, Dict, Union, Tuple
 from typing_extensions import Annotated
@@ -237,6 +237,13 @@ class IncomeRecord(BaseModel):
     recorded_at: Optional[str] = None
 
 
+class FxToConfirm(BaseModel):
+    """A USD/THB rate too far from the saved one to be used before another day confirms it."""
+
+    rate: float
+    first_seen: date
+
+
 class PortfolioState(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -249,6 +256,7 @@ class PortfolioState(BaseModel):
     summary: Summary = Field(default_factory=Summary)
     # No default FX: a USD/THB rate must come from the market or the user (fail-closed, see A1).
     fx_rates: Dict[str, float] = Field(default_factory=dict)
+    fx_to_confirm: Optional[FxToConfirm] = None
     allocation_targets: List[AllocationTarget] = Field(default_factory=default_allocation_targets)
     holdings: List[Holding] = Field(default_factory=list)
     # User-recorded passive income, newest last; cash and YTD totals already include them.

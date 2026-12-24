@@ -1,8 +1,9 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
-import HarnessTelemetryWidget from './HarnessTelemetryWidget'
+import { useDataProblemCount } from '../hooks/useDataProblemCount'
 import {
+  ActivityPulseIcon,
   BoltStrategyIcon,
   BriefcasePortfolioIcon,
   ChartTrendIcon,
@@ -40,6 +41,8 @@ function loadCollapsedState(): boolean {
     return false
   }
 }
+
+const DATA_STATUS_PATH = '/data-status'
 
 const navSections: NavSection[] = [
   {
@@ -103,6 +106,16 @@ const navSections: NavSection[] = [
       },
     ],
   },
+  {
+    title: 'System',
+    items: [
+      {
+        to: DATA_STATUS_PATH,
+        label: 'สถานะระบบ',
+        Icon: ActivityPulseIcon,
+      },
+    ],
+  },
 ]
 
 interface SidebarProps {
@@ -113,6 +126,7 @@ interface SidebarProps {
 interface SidebarContentProps {
   isCollapsed: boolean
   isMobile?: boolean
+  problemCount: number
   onToggleCollapse?: () => void
   onCloseMobile?: () => void
   onLogout: () => void
@@ -121,6 +135,7 @@ interface SidebarContentProps {
 function SidebarContent({
   isCollapsed,
   isMobile = false,
+  problemCount,
   onToggleCollapse,
   onCloseMobile,
   onLogout,
@@ -196,12 +211,14 @@ function SidebarContent({
             <div className={`space-y-0.5 ${isCollapsed ? 'w-full flex flex-col items-center gap-1' : ''}`}>
               {section.items.map((item) => {
                 const { Icon } = item
+                const problems = item.to === DATA_STATUS_PATH ? problemCount : 0
+                const name = problems > 0 ? `${item.label} มีแหล่งข้อมูลที่ต้องดู ${problems} แหล่ง` : item.label
                 return (
                   <NavLink
                     key={item.to}
                     to={item.to}
-                    title={item.label}
-                    aria-label={item.label}
+                    title={name}
+                    aria-label={name}
                     onClick={() => isMobile && onCloseMobile?.()}
                     className={({ isActive }) =>
                       `group relative flex items-center rounded-xl text-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
@@ -245,6 +262,15 @@ function SidebarContent({
                             {item.badge}
                           </span>
                         )}
+                        {problems > 0 && (
+                          <span
+                            className={`rounded-full bg-rose-600 px-1.5 text-[11px] font-bold leading-[18px] text-white ${
+                              isCollapsed ? 'absolute -right-0.5 -top-0.5' : ''
+                            }`}
+                          >
+                            {problems}
+                          </span>
+                        )}
                       </>
                     )}
                   </NavLink>
@@ -254,9 +280,6 @@ function SidebarContent({
           </div>
         ))}
       </nav>
-
-      {/* Institutional Harness Telemetry */}
-      <HarnessTelemetryWidget collapsed={isCollapsed} />
 
       {/* Footer / Logout */}
       <div className={`mt-auto border-t border-sky-100/80 pt-3 ${isCollapsed ? 'w-full flex justify-center' : ''}`}>
@@ -281,6 +304,7 @@ function SidebarContent({
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   const { logout } = useAuth()
+  const problemCount = useDataProblemCount()
   const [isCollapsed, setIsCollapsed] = useState<boolean>(loadCollapsedState)
 
   useEffect(() => {
@@ -316,6 +340,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
       >
         <SidebarContent
           isCollapsed={isCollapsed}
+          problemCount={problemCount}
           onToggleCollapse={toggleCollapse}
           onLogout={() => logout()}
         />
@@ -333,6 +358,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
             <SidebarContent
               isCollapsed={false}
               isMobile
+              problemCount={problemCount}
               onCloseMobile={onCloseMobile}
               onLogout={() => logout()}
             />

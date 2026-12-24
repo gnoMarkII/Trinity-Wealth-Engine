@@ -1045,6 +1045,34 @@
         ]
       }
     },
+    "/api/health/data": {
+      "get": {
+        "operationId": "get_data_health_api_health_data_get",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Get Data Health",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
+    "/api/health/data/problems": {
+      "get": {
+        "operationId": "count_data_problems_api_health_data_problems_get",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Count Data Problems",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
     "/api/health/harness-telemetry": {
       "get": {
         "operationId": "get_harness_telemetry_api_health_harness_telemetry_get",

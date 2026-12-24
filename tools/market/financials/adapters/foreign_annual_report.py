@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import logging
 from typing import Any, Optional
 
+from core.data_health import check
 from tools.market.financials.adapters.edgar_subclient import (
     EdgarSubclient,
     has_statements,
@@ -31,12 +32,14 @@ def _annual_report(ticker: str, period_end: str) -> Optional[Any]:
         return None
     from edgar import Company
 
-    company = Company(ticker)
-    list_recent_filings_only(company)
+    with check("equity.financials_sec", ticker) as answer:
+        company = Company(ticker)
+        list_recent_filings_only(company)
+        listed = answer.got(list(company.get_filings(form=_FORMS) or []))
     # Asking a filing for its period downloads it, so only those filed in the year after are asked.
     end = date.fromisoformat(period_end)
     first, last = str(end), str(end + timedelta(days=366))
-    near = [f for f in company.get_filings(form=_FORMS) or [] if first < str(f.filing_date) <= last]
+    near = [f for f in listed if first < str(f.filing_date) <= last]
     filings = [f for f in near if str(f.period_of_report)[:10] == period_end]
     return next(iter(collect_distinct_authoritative_filings(filings, 1, has_statements)), None)
 
@@ -51,7 +54,9 @@ def read_year_before(
     """
     cells: dict[str, dict[str, FinancialCellDTO]] = {}
     try:
-        filing = _annual_report(ticker, next(iter(known.values())).period_end_date) if known else None
+        if not known:
+            return {}
+        filing = _annual_report(ticker, next(iter(known.values())).period_end_date)
         if filing is None:
             return {}
         statements = filing.xbrl().statements

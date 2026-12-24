@@ -4,6 +4,7 @@ from typing import Optional
 
 import yfinance as yf
 
+from core.data_health import check
 from tools.market.financials.domain.fiscal_calendar import parse_period_date
 from tools.market.financials.domain.stock_splits import StockSplit, parse_split
 from tools.market.yahoo_session import get_yahoo_session
@@ -15,7 +16,8 @@ def fetch_splits(symbol: str) -> Optional[list[StockSplit]]:
     """Return a US ticker's splits of the last ten years, or None when Yahoo could not be read."""
     symbol = symbol.replace(".", "-")  # BRK.B is BRK-B on Yahoo
     try:
-        history = yf.Ticker(symbol, session=get_yahoo_session()).history(period="10y", auto_adjust=False)
+        with check("equity.splits", symbol) as answer:
+            history = answer.got(yf.Ticker(symbol, session=get_yahoo_session()).history(period="10y", auto_adjust=False))
         if history.empty:
             return None
         ratios = history["Stock Splits"]

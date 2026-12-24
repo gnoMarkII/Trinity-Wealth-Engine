@@ -5,6 +5,7 @@ from typing import Dict, List, Mapping, Optional
 import pandas as pd
 import yfinance as yf
 
+from core.data_health import check
 from tools.portfolio.ports.dividend_port import DividendHistoryPort
 
 log = logging.getLogger(__name__)
@@ -42,7 +43,8 @@ class DividendYFinanceAdapter(DividendHistoryPort):
             currency = _MARKET_CONVENTIONS[market][1]
             try:
                 ticker = yf.Ticker(yf_sym)
-                divs = ticker.dividends
+                with check("portfolio.dividends", clean_sym) as answer:
+                    divs = answer.got(ticker.dividends)
                 if divs is None or divs.empty:
                     results[clean_sym] = []
                     continue

@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, PropertyMock
 from tools.market.consensus import ingest_stock_consensus
 from tools.market.news import ingest_stock_news, save_company_news_to_vault
 from tools.market.core import _normalize_yf_ticker, _currency_for, _yf_info, _yf_financials, _yf_news, _fmt_number, _fmt_large, _fmt_fin
@@ -35,6 +35,13 @@ class TestMarketCoreAddons:
         mock_instance.news = [{"test": 1}]
         mock_ticker.return_value = mock_instance
         assert _yf_news("AAPL") == [{"test": 1}]
+
+    @patch("tools.market.core.yf")
+    def test_yf_news_searches_when_the_news_page_is_gone(self, mock_yf):
+        type(mock_yf.Ticker.return_value).news = PropertyMock(side_effect=RuntimeError("down"))
+        about, other = {"title": "a", "relatedTickers": ["GL"]}, {"title": "b", "relatedTickers": ["XYZ"]}
+        mock_yf.Search.return_value.news = [about, other, {"title": "c"}]
+        assert _yf_news("GL") == [about]
 
     def test_fmt_fin(self):
         assert _fmt_fin(1_500_000_000, "USD") == "1.50B USD"

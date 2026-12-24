@@ -34,6 +34,19 @@ CREATE TABLE IF NOT EXISTS job_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_job_logs_job_id ON job_logs(job_id, seq);
 
+CREATE TABLE IF NOT EXISTS data_health_state (
+    dataset TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS data_health_daily (
+    dataset TEXT NOT NULL,
+    day TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    times INTEGER NOT NULL,
+    PRIMARY KEY (dataset, day, outcome)
+);
+
 CREATE TABLE IF NOT EXISTS used_eligibility_tokens (
     token_hash TEXT PRIMARY KEY,
     jti TEXT NOT NULL UNIQUE,

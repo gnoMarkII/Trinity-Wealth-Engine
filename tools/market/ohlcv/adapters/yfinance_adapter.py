@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import yfinance as yf
 
+from core.data_health import check
 from tools.market.ohlcv.ports.ohlcv_port import OhlcvProviderPort, CorporateActionProviderPort
 from core.retry import is_transient_error as _is_transient_error
 from core.retry import with_retry as _with_retry
@@ -46,18 +47,20 @@ class YFinanceOhlcvAdapter(OhlcvProviderPort, CorporateActionProviderPort):
                     kwargs["raise_errors"] = True
                 return tk.history(**kwargs)
 
-            if self._retry_attempts is None:
-                df = _with_retry(fetch)
-            else:
-                attempts = max(1, int(self._retry_attempts))
-                for attempt in range(attempts):
-                    try:
-                        df = fetch()
-                        break
-                    except Exception as exc:
-                        if attempt + 1 >= attempts or not _is_transient_error(exc):
-                            raise
-                        time.sleep(2 ** attempt)
+            with check("equity.price_history", symbol) as answer:
+                if self._retry_attempts is None:
+                    df = _with_retry(fetch)
+                else:
+                    attempts = max(1, int(self._retry_attempts))
+                    for attempt in range(attempts):
+                        try:
+                            df = fetch()
+                            break
+                        except Exception as exc:
+                            if attempt + 1 >= attempts or not _is_transient_error(exc):
+                                raise
+                            time.sleep(2 ** attempt)
+                answer.got(df)
             return df if df is not None else pd.DataFrame()
         except Exception as exc:
             log.warning("Failed to fetch OHLCV from yfinance for %s (period=%s, interval=%s): %s", symbol, period, interval, exc)
@@ -69,7 +72,8 @@ class YFinanceOhlcvAdapter(OhlcvProviderPort, CorporateActionProviderPort):
         tk = self._yf.Ticker(symbol)
         raw_dividends: list[dict] = []
         try:
-            div_s = _with_retry(lambda: tk.dividends)
+            with check("portfolio.dividends", symbol) as answer:
+                div_s = answer.got(_with_retry(lambda: tk.dividends))
             if div_s is not None and not div_s.empty:
                 for ts, amount in div_s.items():
                     if pd.notna(amount) and float(amount) > 0:
@@ -89,7 +93,8 @@ class YFinanceOhlcvAdapter(OhlcvProviderPort, CorporateActionProviderPort):
         tk = self._yf.Ticker(symbol)
         raw_splits: list[dict] = []
         try:
-            splits_s = _with_retry(lambda: tk.splits)
+            with check("equity.splits", symbol) as answer:
+                splits_s = answer.got(_with_retry(lambda: tk.splits))
             if splits_s is not None and not splits_s.empty:
                 for ts, ratio in splits_s.items():
                     if pd.notna(ratio) and float(ratio) > 0:

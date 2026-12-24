@@ -16,6 +16,7 @@ from typing import List, Optional, Tuple
 
 import requests
 
+from core.data_health import watched
 from core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -126,6 +127,7 @@ class BisThailandCpiHttpAdapter:
         self._fixture_path = fixture_path
         self._timeout = timeout
 
+    @watched("macro.thai_cpi_backup")
     def fetch_thailand_cpi_yoy(self) -> BisThailandCpiSnapshot:
         if self._fixture_path and self._fixture_path.exists():
             text = self._fixture_path.read_text(encoding="utf-8")

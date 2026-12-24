@@ -11,13 +11,15 @@ Raw SQL remains in ``api.db.repositories``.  This module is the outbound
 adapter boundary and contains only connection/row mapping concerns.
 """
 
+from collections import Counter
 from contextlib import closing, contextmanager
+from datetime import date
 import hashlib
 import json
 import sqlite3
 import uuid
 from pathlib import Path
-from typing import Any, Iterator, List, Optional, Dict, Sequence
+from typing import Any, Callable, Iterator, List, Optional, Dict, Sequence
 
 from application.equity.notebooklm_export_ports import (
     EquityExportRecord,
@@ -28,12 +30,15 @@ from application.macro.notebooklm_export_ports import (
     MacroExportRepositoryPort,
 )
 from application.manager.ports import AdvisorSessionRepoPort, PMReviewSignoffRepoPort
+from application.resilience.data_health_service import DataHealthStorePort
 from application.resilience.health_service import DatabaseHealthPort
 from application.roundtable.ports import RoundtableSessionRepoPort
 from application.thesis.ports import ThesisExceptionStorePort
+from core.data_health.state import Report, SourceState
 from core.roundtable.models import RoundtableSession, RoundtableTurn
 from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
 import api.db.repositories.advisor_chat_repository as advisor_chat_repo_dao
+import api.db.repositories.data_health_repository as data_health_repo_dao
 import api.db.repositories.equity_export_repository as equity_export_repo_dao
 import api.db.repositories.macro_export_repository as macro_export_repo_dao
 import api.db.repositories.roundtable_repository as roundtable_repo_dao
@@ -1415,6 +1420,34 @@ class SqliteDatabaseHealthAdapter(_SqliteAdapterBase, DatabaseHealthPort):
         with self._connection() as conn:
             conn.execute("SELECT 1").fetchone()
             return True
+
+
+class SqliteDataHealthAdapter(_SqliteAdapterBase, DataHealthStorePort):
+    """States and daily totals of outside sources; several programs may add to them at once."""
+
+    def add(self, reports: Sequence[Report], day_of: Callable[[Report], date], keep_from: date) -> None:
+        totals = Counter((r.dataset, day_of(r).isoformat(), r.outcome.value) for r in reports)
+        with self._connection(write=True) as conn:
+            stored = data_health_repo_dao.load_states(conn)
+            changed: Dict[str, SourceState] = {}
+            for r in reports:
+                if r.dataset not in changed:
+                    changed[r.dataset] = SourceState.from_dict(stored.get(r.dataset, {}))
+                changed[r.dataset].apply(r)
+            data_health_repo_dao.save_states(conn, {name: state.to_dict() for name, state in changed.items()})
+            data_health_repo_dao.add_daily(conn, [(*key, times) for key, times in totals.items()])
+            data_health_repo_dao.delete_daily_before(conn, keep_from.isoformat())
+
+    def load_states(self) -> Dict[str, SourceState]:
+        with self._connection() as conn:
+            return {name: SourceState.from_dict(raw) for name, raw in data_health_repo_dao.load_states(conn).items()}
+
+    def load_daily(self, since: date) -> Dict[str, Dict[str, Dict[str, int]]]:
+        out: Dict[str, Dict[str, Dict[str, int]]] = {}
+        with self._connection() as conn:
+            for row in data_health_repo_dao.load_daily(conn, since.isoformat()):
+                out.setdefault(row["dataset"], {}).setdefault(row["day"], {})[row["outcome"]] = row["times"]
+        return out
 
 
 class SqliteNotebookLMWorkerStateAdapter(_SqliteAdapterBase):

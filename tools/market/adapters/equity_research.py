@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 import yfinance as yf
 from pydantic import ValidationError
 
+from core.data_health import watched
 from schemas.micro_quant_schemas import MicroQuantOutput
 from tools.archivist.core import VAULT_PATH
 from tools.market.asset_resolver import resolve_asset
@@ -27,6 +28,7 @@ class YFinanceAnalystProviderAdapter:
         self._calendar_fetcher = calendar_fetcher or get_asset_calendar
         self._earnings_fetcher = earnings_fetcher or fetch_earnings_dates
 
+    @watched("equity.estimates", item="provider_symbol")
     def price_targets(self, provider_symbol: str) -> Dict[str, Any]:
         ticker = self._ticker_factory(provider_symbol)
         targets = ticker.get_analyst_price_targets() or {}

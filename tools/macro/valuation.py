@@ -5,6 +5,7 @@ from typing import Optional, Any, Callable
 import yfinance as yf
 from fredapi import Fred
 
+from core.data_health import check
 from core.logger import get_logger
 from schemas.macro_schemas import MarketObservable
 from .ticker_config import VALUATION_RICH_ERP_THRESHOLD, CREDIT_SPREAD_DANGER_THRESHOLD, CREDIT_SPREAD_WIDENING_3M_BPS
@@ -14,8 +15,8 @@ log = get_logger(__name__)
 
 def _default_ticker_info_getter(symbol: str) -> dict[str, Any]:
     try:
-        ticker = yf.Ticker(symbol)
-        info = ticker.info
+        with check("macro.markets", symbol) as answer:
+            info = answer.got(yf.Ticker(symbol).info)
         return info if isinstance(info, dict) else {}
     except Exception as e:
         log.warning(f"Failed to fetch info for symbol {symbol}: {e}")
@@ -81,8 +82,8 @@ def build_valuation_observables(
         try:
             api_key = os.getenv("FRED_API_KEY")
             if api_key:
-                fred = Fred(api_key=api_key)
-                s = fred.get_series("DGS10").dropna()
+                with check("macro.fred", "DGS10") as answer:
+                    s = answer.got(Fred(api_key=api_key).get_series("DGS10").dropna())
                 if not s.empty:
                     resolved_dgs10 = float(s.iloc[-1])
                     provider_source = "FRED API"
@@ -340,8 +341,8 @@ def build_credit_spread_observable(
         try:
             api_key = os.getenv("FRED_API_KEY")
             if api_key:
-                fred = Fred(api_key=api_key)
-                s = fred.get_series("BAMLH0A0HYM2").dropna()
+                with check("macro.fred", "BAMLH0A0HYM2") as answer:
+                    s = answer.got(Fred(api_key=api_key).get_series("BAMLH0A0HYM2").dropna())
                 if not s.empty:
                     val = float(s.iloc[-1])
         except Exception as e:
@@ -377,8 +378,9 @@ def _default_damodaran_page_fetcher(url: str) -> Optional[str]:
     import requests
 
     try:
-        resp = requests.get(url, timeout=10, headers={"User-Agent": "invest-agents-macro/1.0"})
-        resp.raise_for_status()
+        with check("macro.risk_premium"):
+            resp = requests.get(url, timeout=10, headers={"User-Agent": "invest-agents-macro/1.0"})
+            resp.raise_for_status()
         return resp.text
     except Exception as e:  # network is optional: the DCF falls back to the dated policy constant
         log.info("[DAMODARAN ERP] | fetch failed | %s", e)

@@ -11,6 +11,7 @@ from typing import Optional, Dict, Any, List, Tuple
 
 import requests
 
+from core.data_health import Outcome, check, reason_of, report
 from core.logger import get_logger
 from core.portfolio.fund_performance_models import (
     DividendPolicy,
@@ -223,11 +224,14 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                         self._fund_names = new_names
                     self._catalog_loaded_at = now
                     self._save_catalog_to_cache()
+                    report("funds.catalog", Outcome.OK)
                     log.info("Successfully loaded %d Thai mutual funds into catalog.", len(self._catalog))
                     return len(self._catalog)
                 else:
                     log.warning("Finnomena returned empty fund list.")
+                    report("funds.catalog", Outcome.SAVED if self._catalog else Outcome.FAILED, reason="no entries")
             except Exception as e:
+                report("funds.catalog", Outcome.SAVED if self._catalog else Outcome.FAILED, reason=reason_of(e))
                 log.warning("Failed to fetch Thai mutual funds from Finnomena: %s", e)
 
             return len(self._catalog)
@@ -510,6 +514,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             fetched_iso = self._epoch_to_iso(now)
             if not history_dict:
                 # Never cache empty responses as fresh or overwrite valid cached history.
+                report("funds.nav_history", Outcome.SAVED if has_cached else Outcome.EMPTY, label, "no entries")
                 if has_cached and cached is not None:
                     return "STALE", dict(cached), self._epoch_to_iso(cached_at)
                 return "NO_DATA", {}, fetched_iso
@@ -518,12 +523,14 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                 self._nav_history_cache[fund_id] = history_dict
                 self._nav_history_cached_at[fund_id] = now
             self._save_nav_history_for_fund(fund_id, history_dict, now)
+            report("funds.nav_history", Outcome.OK, label)
             return "OK", dict(history_dict), fetched_iso
         except Exception as e:
             log.warning("Failed to fetch historical NAV for %s (id=%s): %s", label, fund_id, e)
             with self._lock:
                 cached_after = self._nav_history_cache.get(fund_id)
                 cached_at_after = self._nav_history_cached_at.get(fund_id, 0.0)
+            report("funds.nav_history", Outcome.SAVED if cached_after else Outcome.FAILED, label, reason_of(e))
             if cached_after:
                 return "STALE", dict(cached_after), self._epoch_to_iso(cached_at_after)
             return "UNAVAILABLE", {}, None
@@ -532,11 +539,13 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         """Fetch one provider endpoint; None on any failure so callers never mistake it for 'no data'."""
         try:
             url = _FUND_FACT_URL_TEMPLATES[part].format(fund_id=fund_id)
-            resp = self._get_http_session().get(url, timeout=self._timeout)
-            resp.raise_for_status()
-            body = resp.json()
-            data = body.get("data") if isinstance(body, dict) else None
-            return data if isinstance(data, dict) else None
+            code = next((name for name, known in self._catalog.items() if known == fund_id), fund_id)
+            with check("funds.facts", f"{code} {part}") as answer:
+                resp = self._get_http_session().get(url, timeout=self._timeout)
+                resp.raise_for_status()
+                body = resp.json()
+                data = body.get("data") if isinstance(body, dict) else None
+                return answer.got(data if isinstance(data, dict) else None)
         except Exception as e:
             log.warning("Failed to fetch fund %s for id=%s: %s", part, fund_id, e)
             return None
@@ -814,7 +823,9 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                 res_json = resp.json()
                 if isinstance(res_json, dict):
                     data_payload = res_json.get("data") if "data" in res_json else res_json
+                report("funds.holdings", Outcome.OK if data_payload else Outcome.EMPTY, clean_sym)
             except Exception as e:
+                report("funds.holdings", Outcome.SAVED if cached_entry else Outcome.FAILED, clean_sym, reason_of(e))
                 log.warning("Failed to fetch fund portfolio for %s (id=%s): %s", resolved_sym, fund_id, e)
                 if cached_entry:
                     log.info("Returning stale cached constituents for %s", clean_sym)

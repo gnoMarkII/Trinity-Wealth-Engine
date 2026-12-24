@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
+from core.data_health import Outcome, reason_of, report
+
 log = logging.getLogger(__name__)
 
 # edgartools itself holds all threads together to 9 requests per second, below SEC's limit.
@@ -200,10 +202,13 @@ class EdgarSubclient:
             filings_10k = list(filings_10k_raw) if filings_10k_raw else []
             filings_10q = list(filings_10q_raw) if filings_10q_raw else []
             filings_8k = [f for f in filings_8k_raw or [] if is_earnings_release(f)]
+            report("equity.financials_sec", Outcome.OK, ticker)
 
             return filings_10k, filings_10q, filings_8k
         except Exception as e:
             log.warning("Failed to fetch SEC EDGAR filings for %s: %s", ticker, e)
+            unknown = type(e).__name__ == "CompanyNotFoundError"
+            report("equity.financials_sec", Outcome.EMPTY if unknown else Outcome.FAILED, ticker, reason_of(e))
             return None
 
     def read_statements(self, filings: list[Any]) -> list[FiledStatements]:

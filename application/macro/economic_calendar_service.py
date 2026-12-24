@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from application.macro.ports import EconomicReleaseSourcePort, EconomicReleaseStorePort
+from core.data_health import Outcome, reason_of, report
 from core.logger import get_logger
 from core.macro.economic_calendar import BANGKOK, RELEASE_KINDS, EconomicRelease
 
@@ -93,11 +94,13 @@ class EconomicCalendarService:
                 if not releases:
                     raise ValueError("the schedule has no dates")
                 self._failed_at.pop(source.source_id, None)
+                report("calendar.economic", Outcome.OK, source.name)
                 if not source.is_yearly:
                     self._save(source.source_id, now, releases)
                 return releases, now, "current"
             except Exception as exc:
                 self._failed_at[source.source_id] = now
+                report("calendar.economic", Outcome.SAVED if saved else Outcome.FAILED, source.name, reason_of(exc))
                 log.warning("[ECON_CALENDAR] | %s unreadable (%s) | using the saved schedule", source.source_id, exc)
         if saved is not None:
             return saved[1], saved[0], "saved"

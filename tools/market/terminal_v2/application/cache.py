@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Generic, Optional, TypeVar
 
+from core.data_health import Outcome, reason_of, report_cached
 from tools.market.terminal_v2.domain.errors import (
     DataUnavailableError,
     InvalidCapabilityError,
@@ -57,6 +58,12 @@ def is_transient_upstream_error(exc: Exception) -> bool:
         return True
     # General upstream failures (e.g. mock side_effect exceptions) are transient
     return True
+
+
+def _is_client_error(exc: Exception) -> bool:
+    """The source answered that it has nothing under this name."""
+    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500
 
 
 @dataclasses.dataclass
@@ -225,6 +232,7 @@ class ThreadSafeTTLCache:
                         monotonic_cached_at=time.monotonic(),
                     )
                     self._evict_if_needed()
+                report_cached(key, Outcome.SAVED if getattr(data, "is_stale", False) is True else Outcome.OK)
                 return data
             except Exception as exc:
                 if entry is not None and is_transient_upstream_error(exc):
@@ -236,6 +244,7 @@ class ThreadSafeTTLCache:
                             stale_age,
                             effective_max_stale,
                         )
+                        self._note_failure(key, exc)
                         raise DataUnavailableError(
                             f"Upstream unavailable and stale snapshot expired (age {stale_age:.0f}s > max {effective_max_stale:.0f}s)",
                         ) from exc
@@ -284,6 +293,7 @@ class ThreadSafeTTLCache:
                             else:
                                 new_dict[k] = v
                         stale_data = new_dict
+                    self._note_failure(key, exc, served_saved=True)
                     return stale_data
 
                 # Non-transient error or no cache exists: check optional fallback_loader
@@ -305,6 +315,7 @@ class ThreadSafeTTLCache:
                                     monotonic_cached_at=time.monotonic(),
                                 )
                                 self._evict_if_needed()
+                            self._note_failure(key, exc, served_saved=True)
                             return fallback_data
                     except Exception as fb_exc:
                         logger.debug("Terminal V2 Cache: fallback_loader failed for key '%s': %s", key, fb_exc)
@@ -315,7 +326,18 @@ class ThreadSafeTTLCache:
                     type(exc).__name__,
                     exc,
                 )
+                self._note_failure(key, exc)
                 raise exc
+
+    @staticmethod
+    def _note_failure(key: str, exc: Exception, served_saved: bool = False) -> None:
+        if isinstance(exc, (SymbolMarketMismatchError, InvalidCapabilityError)):
+            return  # a wrong question, not a failing source
+        if served_saved:
+            outcome = Outcome.SAVED
+        else:
+            outcome = Outcome.FAILED if is_transient_upstream_error(exc) or not _is_client_error(exc) else Outcome.EMPTY
+        report_cached(key, outcome, reason_of(exc))
 
     def invalidate(self, key: str) -> None:
         """Invalidate a specific key immediately."""

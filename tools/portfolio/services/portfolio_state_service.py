@@ -54,6 +54,7 @@ def _merge_refreshed_market_fields(
     if merge_prices:
         if refreshed.fx_rates:
             target.fx_rates.update(refreshed.fx_rates)
+        target.fx_to_confirm = refreshed.fx_to_confirm
         if getattr(refreshed, "price_refresh_info", None) is not None:
             target.price_refresh_info = dict(refreshed.price_refresh_info)
 

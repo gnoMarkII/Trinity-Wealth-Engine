@@ -30,6 +30,7 @@ import weakref
 import google.genai as genai
 from google.genai import types
 
+from core.data_health import check
 from application.roundtable.ports import AudioSynthesisResult, RoundtableTTSPort
 from core.model_registry import get_model_name
 from core.roundtable.models import PERSONA_BY_ID, SpeakerId
@@ -517,7 +518,7 @@ class GeminiTTSAdapter(RoundtableTTSPort):
         safe_tts_text, _ = redact_for_egress(cleaned_text)
         # An unbounded SDK request used to hold a playback slot for several
         # minutes. Own retries here so they also obey our pacing policy.
-        with genai.Client(
+        with check("ai.models", model_name), genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
                 timeout=DEFAULT_TTS_REQUEST_TIMEOUT_MS,

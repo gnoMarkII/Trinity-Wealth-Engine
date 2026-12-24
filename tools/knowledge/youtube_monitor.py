@@ -2,6 +2,7 @@ import os
 import urllib.request
 import xml.etree.ElementTree as ET
 import re
+from core.data_health import check
 from core.news_digest.engine import evaluate_freshness
 from datetime import datetime, timedelta, timezone, date
 from pathlib import Path
@@ -47,8 +48,9 @@ def get_youtube_candidates(lookback_days: int = 7) -> list[dict]:
         url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
         ch_candidates = []
         try:
-            xml_data = _fetch_rss_with_retry(url)
-            root = ET.fromstring(xml_data)
+            with check("digest.channels", handle):
+                xml_data = _fetch_rss_with_retry(url)
+                root = ET.fromstring(xml_data)
 
             channel_title_element = root.find('ns0:title', _YT_NS)
             channel_title = channel_title_element.text if channel_title_element is not None else handle

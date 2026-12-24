@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from bs4 import BeautifulSoup
 import httpx
 
+from core.data_health import Outcome, check, reason_of, report
 from core.datetime_utils import format_iso_date, parse_fiscal_quarter, parse_thai_or_iso_date
 from schemas.promise_schemas import TranscriptCallDTO
 
@@ -61,6 +62,8 @@ def discover_stockanalysis_calls(ticker: str, limit: int = 8) -> List[Transcript
             resp = client.get(url)
             if resp.status_code != 200:
                 log.warning("StockAnalysis transcripts index returned %d for %s", resp.status_code, ticker)
+                outcome = Outcome.EMPTY if resp.status_code == 404 else Outcome.FAILED
+                report("equity.transcripts", outcome, ticker, f"HTTP {resp.status_code}")
                 return []
             
             soup = BeautifulSoup(resp.text, "html.parser")
@@ -113,9 +116,11 @@ def discover_stockanalysis_calls(ticker: str, limit: int = 8) -> List[Transcript
                 if len(calls) >= limit:
                     break
             
+            report("equity.transcripts", Outcome.OK if calls else Outcome.EMPTY, ticker)
             return calls
     except Exception as exc:
         log.warning("Failed to discover StockAnalysis calls for %s: %s", ticker, exc)
+        report("equity.transcripts", Outcome.FAILED, ticker, reason_of(exc))
         return []
 
 
@@ -177,8 +182,12 @@ def fetch_transcript_text(call: TranscriptCallDTO) -> Tuple[str, int]:
     if not call.source_url:
         raise ValueError(f"No source_url specified for call {call.quarter}")
     
-    with httpx.Client(headers=DEFAULT_HEADERS, timeout=15.0, follow_redirects=True) as client:
+    ticker = call.source_url.rpartition("/stocks/")[2].partition("/")[0]
+    with check("equity.transcripts", ticker) as answer, httpx.Client(
+        headers=DEFAULT_HEADERS, timeout=15.0, follow_redirects=True
+    ) as client:
         resp = client.get(call.source_url)
         resp.raise_for_status()
         text, words = parse_stockanalysis_html(resp.text)
+        answer.got(text)
         return text, words

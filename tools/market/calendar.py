@@ -7,6 +7,7 @@ import threading
 import time
 from typing import Dict, Tuple
 import yfinance as yf
+from core.data_health import check
 from core.retry import with_retry as _with_retry
 from tools.market.yahoo_session import get_yahoo_session
 
@@ -61,7 +62,8 @@ def get_asset_calendar(provider_symbol: str) -> dict:
             raise RuntimeError(f"Calendar fetch previously failed for {clean_sym} (cached)")
 
     try:
-        cal = _fetch_yf_calendar_blocking(clean_sym)
+        with check("calendar.company", clean_sym) as answer:
+            cal = answer.got(_fetch_yf_calendar_blocking(clean_sym))
         _CALENDAR_CACHE[clean_sym] = (cal, now)
         return cal
     except Exception as exc:

@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock
 
 import pandas as pd
@@ -175,3 +176,9 @@ def test_stale_bis_feed_keeps_fred_row_labelled_as_discount_rate():
     spec = FRED_SERIES_SPECS['INTDSRBRM193N']
     assert 'policy rate' not in spec.name.lower()
     assert 'discount' in spec.name.lower()
+
+
+def test_us_sector_tool_answers_in_json_outside_a_report_run():
+    assert json.loads(ingest.ingest_us_sectors.invoke({})) == {
+        "status": "unavailable", "reason": "macro_run_binding_required",
+    }

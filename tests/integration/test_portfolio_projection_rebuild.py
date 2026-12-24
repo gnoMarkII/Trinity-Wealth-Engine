@@ -51,3 +51,23 @@ def test_transaction_source_ledger_replay_is_not_markdown_read(tmp_path: Path, m
     assert result[0]["Symbol"] == result[0]["symbol"] == "AAPL"
     assert result[0]["Action"] == result[0]["action"] == "BUY"
     assert store.replay_ledger("default") == [row]
+
+
+def test_a_held_back_exchange_rate_survives_a_restart_and_is_then_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import date
+
+    from tools.portfolio.domain.calculations import confirm_refresh_fx
+
+    repo, _ = _repo(tmp_path, monkeypatch)
+    repo.load_state("default")
+    _, waiting = confirm_refresh_fx(34.0, 40.0, None, date(2026, 12, 21))
+    with repo.unit_of_work("default") as uow:
+        state = uow.load_state()
+        state.fx_to_confirm = waiting
+        uow.commit(state, LedgerChange(kind="unchanged"))
+
+    reopened, _ = _repo(tmp_path, monkeypatch)
+    kept = reopened.load_state("default").fx_to_confirm
+    assert kept == waiting
+    assert MarkdownVaultRepositoryAdapter().load_state("default").fx_to_confirm == waiting
+    assert confirm_refresh_fx(34.0, 40.1, kept, date(2026, 12, 22)) == (True, None)

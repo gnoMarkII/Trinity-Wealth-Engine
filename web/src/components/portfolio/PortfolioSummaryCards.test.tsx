@@ -244,6 +244,7 @@ describe('PortfolioSummaryCards', () => {
       expect(isPriceRefreshSuccess('32.9100 (fallback)')).toBe(true)
       expect(isPriceRefreshSuccess('146.92 USD')).toBe(true)
       expect(isPriceRefreshSuccess('50.00 THB')).toBe(true)
+      expect(isPriceRefreshSuccess('34.0000 (kept: new rate 40.0000 moved +17.6%, waiting for another day)')).toBe(false)
       expect(isPriceRefreshSuccess('Statement NAV 10.25 THB (2026-06-30)')).toBe(false)
       expect(isPriceRefreshSuccess('Statement NAV unavailable')).toBe(false)
     })

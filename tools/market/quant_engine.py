@@ -14,6 +14,7 @@ import yfinance as yf
 from langsmith import traceable
 from pydantic import BaseModel
 
+from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from schemas.micro_quant_schemas import AtomicMarketSnapshot
@@ -70,7 +71,8 @@ def _get_price_history(provider_symbol: str, period: str) -> pd.DataFrame:
         del _HISTORY_ERROR_CACHE[key]
 
     try:
-        df = _with_retry(lambda: yf.Ticker(provider_symbol).history(period=period, auto_adjust=False))
+        with check("equity.price_history", provider_symbol) as answer:
+            df = answer.got(_with_retry(lambda: yf.Ticker(provider_symbol).history(period=period, auto_adjust=False)))
     except Exception as e:
         log.warning("_get_price_history failed | %s (%s): %s", provider_symbol, period, e)
         _HISTORY_ERROR_CACHE[key] = now

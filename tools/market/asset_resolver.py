@@ -8,6 +8,7 @@ import time
 import requests
 import yfinance as yf
 from pydantic import BaseModel
+from core.data_health import Outcome, report, watched
 from core.logger import get_logger
 from tools.market.yahoo_session import get_yahoo_session
 
@@ -109,6 +110,7 @@ _VERIFY_FAILED_CACHE: Dict[str, float] = {}
 _FAILED_CACHE_TTL_SECONDS = 60.0
 
 
+@watched("equity.lookup", item="symbol")
 def _fetch_yf_info_blocking(symbol: str) -> dict:
     return yf.Ticker(symbol, session=get_yahoo_session()).info
 
@@ -141,6 +143,7 @@ def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
         return None
     except (FuturesTimeoutError, TimeoutError) as e:
         log.debug("verify_asset_metadata timeout for %s: %s", clean_sym, e)
+        report("equity.lookup", Outcome.FAILED, clean_sym, "Timeout")
         _VERIFY_FAILED_CACHE[clean_sym] = now
         return None
     except Exception as e:

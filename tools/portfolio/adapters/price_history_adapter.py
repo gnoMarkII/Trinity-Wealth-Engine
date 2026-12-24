@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import yfinance as yf
 
+from core.data_health import watched
 from core.retry import with_retry
 from tools.portfolio.adapters.price_yfinance_adapter import _USDTHB_TICKER, _yf_symbol
 from tools.portfolio.domain.history_rebuild import PriceHistory
@@ -32,6 +33,7 @@ class PriceHistoryAdapter(PriceHistoryPort):
         return self._yahoo(_USDTHB_TICKER, start)[0]
 
     @staticmethod
+    @watched("portfolio.price_history", item="ticker")
     def _yahoo(ticker: str, start: str) -> tuple[tuple[tuple[str, Decimal], ...], tuple[str, ...]]:
         frame = with_retry(lambda: yf.Ticker(ticker).history(start=start, auto_adjust=False, actions=True))
         if frame is None or frame.empty:

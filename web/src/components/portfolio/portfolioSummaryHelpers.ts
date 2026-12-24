@@ -7,6 +7,7 @@ export function isPriceRefreshSuccess(status: string | undefined | null): boolea
   if (!status) return false
   const lower = status.toLowerCase()
   if (lower.trimStart().startsWith('statement nav')) return false
+  if (lower.includes('(kept')) return false // an unlikely new rate was held back
   if (
     lower.includes('fail') ||
     lower.includes('error') ||

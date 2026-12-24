@@ -2,9 +2,11 @@ from langsmith import traceable
 import os
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from langchain_core.tools import tool
 
+from core.data_health import Outcome, report
 from core.logger import get_logger
 from core.security import anonymize_pii
 from core.retry import with_retry
@@ -125,6 +127,12 @@ def extract_article_content(url: str, check_processed: bool = True) -> tuple[str
             raw_text, fetched_title = with_retry(fetch_tier3, url)
         except Exception as e:
             log.error(f"Tier3 (playwright) failed for {url}: {e}")
+
+    site = urlparse(url).netloc
+    if _is_valid_length(raw_text):
+        report("digest.articles", Outcome.OK, site)
+    else:
+        report("digest.articles", Outcome.FAILED, site, "too short")
 
     if fetched_title and title == url:
         title, _ = anonymize_pii(fetched_title.strip())

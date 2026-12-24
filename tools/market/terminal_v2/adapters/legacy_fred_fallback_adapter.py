@@ -7,6 +7,7 @@ Does NOT perform cross-asset substitution.
 import logging
 import os
 from typing import Optional
+from core.data_health import check
 from tools.market.terminal_v2.domain.errors import DataUnavailableError, ProviderError
 from tools.market.terminal_v2.domain.models import MacroSeries, MacroSeriesPoint
 from tools.market.terminal_v2.ports.driven_ports import MacroSeriesPort
@@ -32,8 +33,9 @@ class LegacyFredFallbackAdapter(MacroSeriesPort):
 
         try:
             from fredapi import Fred  # Lazy import
-            fred = Fred(api_key=self._api_key)
-            series_data = fred.get_series(sid).dropna()
+            with check("macro.fred", sid) as answer:
+                fred = Fred(api_key=self._api_key)
+                series_data = answer.got(fred.get_series(sid).dropna())
         except Exception as exc:
             raise ProviderError(
                 f"Legacy fredapi failed for series '{sid}': {exc}",

@@ -15,6 +15,7 @@ from application.equity.screener_ports import (
     ScreenerMarketPort,
     ScreenerSnapshotPort,
 )
+from core.data_health import Outcome, check, report
 from core.equity_screener.eligibility import select_universe
 from core.equity_screener.models import AnnualHistory, MarketData, Membership, ScreenedStock, ScreenResult, UniverseMember
 from core.equity_screener.ranking import screen, weighted_score
@@ -221,14 +222,19 @@ class EquityScreenerService:
         previous = self._latest()
         now = self._clock()
         as_of = now.date()
-        market = self._market.fetch_market_data()
+        with check("screener.market"):
+            market = self._market.fetch_market_data()
         universe, _ = select_universe(market.members)
         market, growth = self._with_dividend_growth(market, {m.symbol for m in universe}, previous, as_of)
-        histories: Dict[str, AnnualHistory] = dict(self._sec_accounts.fetch_histories([m.symbol for m in universe], as_of))
+        with check("screener.sec_accounts") as answer:
+            histories: Dict[str, AnnualHistory] = dict(
+                answer.got(self._sec_accounts.fetch_histories([m.symbol for m in universe], as_of))
+            )
         # Most foreign companies do not file yearly accounts in the SEC format, and those that do
         # restate each year at another exchange rate, so their own currency is the better series.
         uncovered = [m.symbol for m in universe if m.symbol not in histories or m.reporting_currency not in (None, "USD")]
-        histories.update(self._other_accounts.fetch_histories(uncovered, as_of))
+        with check("screener.other_accounts") as answer:
+            histories.update(answer.got(self._other_accounts.fetch_histories(uncovered, as_of)))
 
         same_recipe = previous is not None and previous["recipe_version"] == RECIPE_VERSION
         membership = (
@@ -256,9 +262,12 @@ class EquityScreenerService:
         }
         saved = (previous or {}).get("dividend_growth")
         if saved is None or as_of - date.fromisoformat(saved["as_of"]) > MAX_GROWTH_AGE:
+            report("screener.dividend_growth", Outcome.OK)
             return market, today
         if all(len(today[k]) >= len(saved[k]) * (1 - MAX_COVERAGE_DROP) for k in ("order", "growers")):
+            report("screener.dividend_growth", Outcome.OK)
             return market, today
+        report("screener.dividend_growth", Outcome.SAVED, reason=f"{len(today['order'])} of {len(saved['order'])} stocks")
         log.warning(
             "[SCREENER] | dividend growth for %d stocks, was %d | using %s", len(today["order"]), len(saved["order"]), saved["as_of"]
         )
@@ -269,7 +278,10 @@ class EquityScreenerService:
         """Rates for every foreign currency in the accounts; refuses when many companies would be left without one."""
         used = [histories[m.symbol].currency or m.reporting_currency for m in universe if m.symbol in histories]
         foreign = [c for c in used if c not in (None, "USD")]
-        rates = self._exchange_rates.fetch_usd_rates(sorted(set(foreign))) if foreign else {}
+        rates: Dict[str, Decimal] = {}
+        if foreign:
+            with check("screener.rates") as answer:
+                rates = answer.got(self._exchange_rates.fetch_usd_rates(sorted(set(foreign))))
         missing = sum(c not in rates for c in foreign)
         if missing > len(foreign) * MAX_WITHOUT_RATE:
             raise ScreenerDataError(f"no exchange rate for {missing} of {len(foreign)} foreign companies")

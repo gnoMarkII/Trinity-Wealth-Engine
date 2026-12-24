@@ -1,10 +1,12 @@
 from langsmith import traceable
 import concurrent.futures
+import json
 import os
 from datetime import datetime
 import yfinance as yf
 from fredapi import Fred
 from langchain_core.tools import tool
+from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 
@@ -41,7 +43,10 @@ def _fetch_price_once(symbol: str) -> tuple[float | None, float | None, str | No
     return last, prev, closes.index[-1].strftime("%Y-%m-%d")
 
 def _fetch_price(symbol: str) -> tuple[float | None, float | None, str | None]:
-    return _with_retry(_fetch_price_once, symbol)
+    with check("macro.markets", symbol) as answer:
+        found = _with_retry(_fetch_price_once, symbol)
+        answer.got(found[0])
+    return found
 
 def _fetch_fred_once(fred: Fred, series_id: str):
     if series_id in _FRED_YOY_SERIES:
@@ -50,7 +55,8 @@ def _fetch_fred_once(fred: Fred, series_id: str):
 
 def _fetch_fred_series(args: tuple):
     fred, series_id = args
-    return _with_retry(_fetch_fred_once, fred, series_id)
+    with check("macro.fred", series_id) as answer:
+        return answer.got(_with_retry(_fetch_fred_once, fred, series_id))
 
 @tool
 def ingest_global_macro() -> str:

@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.data_health import check
 from tools._atomic_io import _atomic_write_to
 
 log = logging.getLogger(__name__)
@@ -161,7 +162,8 @@ class YFinanceFiscalCalendarAdapter:
         import yfinance as yf
 
         try:
-            epoch = yf.Ticker(ticker.strip().upper()).info.get("lastFiscalYearEnd")
+            with check("equity.quotes", ticker) as answer:
+                epoch = answer.got(yf.Ticker(ticker.strip().upper()).info).get("lastFiscalYearEnd")
         except Exception as exc:  # provider outage: the service falls back to the stored / default month
             log.warning("[FISCAL CALENDAR] | yfinance lookup failed | %s: %s", ticker, exc)
             return None

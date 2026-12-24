@@ -50,6 +50,21 @@ WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from api import config
+    from api.data_health import recording_data_health
+
+    app.state.data_health = None
+    if not config.enable_background_workers():
+        async with _running(app):
+            yield
+        return
+    with recording_data_health() as app.state.data_health:
+        async with _running(app):
+            yield
+
+
+@asynccontextmanager
+async def _running(app: FastAPI):
+    from api import config
     from api.db.bootstrap import configure_content_outbox_sync
     if not config.get_webui_password():
         raise RuntimeError("WEBUI_PASSWORD must be set in environment variables.")

@@ -2,6 +2,7 @@
 
 Searches and retrieves trade confirmation emails and PDF attachments from Gmail via IMAP.
 """
+from datetime import datetime
 import email
 from email.header import decode_header
 import imaplib
@@ -9,6 +10,7 @@ import os
 import re
 from typing import List, Optional
 
+from core.data_health import Outcome, reason_of, report
 from core.logger import get_logger
 from tools.portfolio.ports.trade_ingestion_port import (
     TradeEmailSourcePort,
@@ -72,11 +74,17 @@ class GmailImapSourceAdapter(TradeEmailSourcePort):
         clean_pass = password.replace(" ", "").replace("-", "").strip() if password else ""
         if not clean_user or not clean_pass:
             raise ValueError("ยังไม่ได้กำหนดค่า GMAIL_IMAP_USER หรือ GMAIL_IMAP_PASSWORD ในไฟล์ .env")
-        mail = imaplib.IMAP4_SSL(self.host, self.port)
+        try:
+            mail = imaplib.IMAP4_SSL(self.host, self.port)
+        except OSError as e:
+            report("portfolio.mail", Outcome.FAILED, reason=reason_of(e))
+            raise
         try:
             mail.login(clean_user, clean_pass)
         except imaplib.IMAP4.error as e:
+            report("portfolio.mail", Outcome.FAILED, reason="sign-in refused")
             raise ValueError(f"เข้าสู่ระบบ Gmail IMAP ไม่สำเร็จ: {e} (กรุณาตรวจสอบ GMAIL_IMAP_USER และ App Password)") from e
+        report("portfolio.mail", Outcome.OK)
         return mail
 
     def search_dime_emails(

@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import feedparser
 from langchain_core.tools import tool
 
+from core.data_health import Outcome, reason_of, report
 from core.logger import get_logger
 from core.nlp_utils import calculate_freshness, group_similar_news, select_representative_news
 from core.news_digest.engine import evaluate_freshness
@@ -98,15 +99,19 @@ def _fetch_feed_entries(feed: Dict[str, Any]) -> List[Any]:
     if "fallback_url" in feed:
         urls_to_try.append(feed["fallback_url"])
 
+    reason = "no entries"
     for target_url in urls_to_try:
         try:
             feed_data = _fetch_rss_with_retry(target_url)
             if feed_data and getattr(feed_data, "entries", None):
+                report("digest.feeds", Outcome.OK, feed["name"])
                 return feed_data.entries
         except Exception as e:
             log.warning("Error parsing feed %s (%s): %s", feed["name"], target_url, e)
+            reason = reason_of(e)
 
     log.error("Failed to fetch feed %s after trying all endpoints", feed["name"])
+    report("digest.feeds", Outcome.FAILED, feed["name"], reason)
     return []
 
 

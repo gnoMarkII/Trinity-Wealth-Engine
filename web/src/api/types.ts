@@ -16,6 +16,7 @@ export interface HarnessTelemetryDTO {
   resolved_rate: number
   issue_counts: Record<string, number>
   top_recurring_issues: [string, number][]
+  error?: string
 }
 
 export interface WarningDTO {
@@ -4809,6 +4810,10 @@ export type ScreenerRecipe = ScreenerRankingDTO['recipe']
 export type PortfolioFitDTO = components['schemas']['PortfolioFitDTO']
 export type StockFitDTO = components['schemas']['StockFitDTO']
 export type AccountsCheckDTO = components['schemas']['AccountsCheckDTO']
+export type DataHealthDTO = components['schemas']['DataHealthDTO']
+export type DataSourceDTO = components['schemas']['DataSourceDTO']
+export type DataProblemDTO = components['schemas']['DataProblemDTO']
+export type DataProblemCountDTO = components['schemas']['DataProblemCountDTO']
 export type WatchlistChangesDTO = components['schemas']['WatchlistChangesDTO']
 export type WatchlistChangeDTO = components['schemas']['WatchlistChangeDTO']
 

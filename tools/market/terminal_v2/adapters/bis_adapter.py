@@ -15,6 +15,7 @@ from core.logger import get_logger
 from schemas.macro_schemas import MarketObservable
 from tools.market.terminal_v2.application.cache import TerminalTtlCache
 from tools.market.terminal_v2.domain.calculations import calculate_policy_rate_spreads
+from tools.market.terminal_v2.domain.errors import ProviderError
 from tools.market.terminal_v2.domain.models import (
     GlobalPolicyRateSnapshot,
     PolicyRateItem,
@@ -76,12 +77,15 @@ class BisPolicyRatesHttpAdapter(GlobalPolicyRatesPort):
             if self._fixture_path and self._fixture_path.exists():
                 text = self._fixture_path.read_text(encoding="utf-8")
             else:
-                resp = requests.get(
-                    BIS_CBPOL_URL,
-                    timeout=self._timeout,
-                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-                )
-                resp.raise_for_status()
+                try:
+                    resp = requests.get(
+                        BIS_CBPOL_URL,
+                        timeout=self._timeout,
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                    )
+                    resp.raise_for_status()
+                except requests.RequestException as exc:
+                    raise ProviderError(f"Failed to fetch BIS policy rates: {exc}", source="BIS") from exc
                 text = resp.text
 
             return self._parse_csv(text, as_of=ref_dt)

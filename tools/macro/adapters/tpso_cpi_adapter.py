@@ -19,6 +19,7 @@ import json
 
 import requests
 
+from core.data_health import watched
 from core.logger import get_logger
 from tools.macro.adapters._official_series import (
     OfficialSeriesSnapshot,
@@ -129,6 +130,7 @@ class TpsoCpiHttpAdapter:
         self._timeout = timeout
         self._today = today
 
+    @watched("macro.thai_cpi")
     def fetch_payload(self) -> Any:
         if self._fixture_path and self._fixture_path.exists():
             return json.loads(self._fixture_path.read_text(encoding="utf-8"))

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 import requests
 import yfinance as yf
 
+from core.data_health import Outcome, check, report
 from core.logger import get_logger
 from core.providers import ProviderConfig, with_provider_retry
 
@@ -149,7 +150,8 @@ def _get_yf_history(sid: str) -> Any:
 def _fetch_single_yf_series(item: Dict[str, str]) -> Optional[MacroObservation]:
     sid = item["series_id"]
     try:
-        hist = _get_yf_history(sid)
+        with check("macro.markets", sid) as answer:
+            hist = answer.got(_get_yf_history(sid))
         if hist is None or hist.empty or len(hist) < 2 or "Close" not in hist:
             return None
 
@@ -213,6 +215,7 @@ def _fetch_yf_batch_series(items: List[Dict[str, str]]) -> List[MacroObservation
             )
             if observation:
                 observations.append(observation)
+                report("macro.markets", Outcome.OK, sid)
         except Exception as exc:
             logger.warning(
                 "Yahoo Finance targeted batch could not parse %s (%s)",
@@ -226,35 +229,38 @@ def _fetch_yahoo_chart_series(item: Dict[str, str]) -> Optional[MacroObservation
     """Fetch one missing ticker without sharing yfinance's cookie/session state."""
     sid = item["series_id"]
     try:
-        response = requests.get(
-            f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(sid, safe='')}",
-            params={"range": "6mo", "interval": "1d", "events": "history"},
-            headers={"User-Agent": "Mozilla/5.0 (compatible; InvestAgents/1.0)"},
-            timeout=_PROVIDER_REQUEST_TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        chart = payload.get("chart") or {}
-        if chart.get("error"):
-            logger.warning("Yahoo chart recovery returned an error for %s", sid)
-            return None
-        results = chart.get("result") or []
-        if not results:
-            return None
-        result = results[0]
-        timestamps = result.get("timestamp") or []
-        quote_items = ((result.get("indicators") or {}).get("quote") or [])
-        closes = quote_items[0].get("close") if quote_items else []
-        observed_dates = [
-            datetime.fromtimestamp(float(timestamp), tz=timezone.utc)
-            for timestamp in timestamps
-        ]
-        return _build_yahoo_observation(
-            item,
-            observed_dates,
-            list(closes or []),
-            provider="Yahoo Finance (chart recovery)",
-        )
+        with check("macro.markets", sid) as answer:
+            answer.failed("no entries")  # until there is an observation
+            response = requests.get(
+                f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(sid, safe='')}",
+                params={"range": "6mo", "interval": "1d", "events": "history"},
+                headers={"User-Agent": "Mozilla/5.0 (compatible; InvestAgents/1.0)"},
+                timeout=_PROVIDER_REQUEST_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            chart = payload.get("chart") or {}
+            if chart.get("error"):
+                logger.warning("Yahoo chart recovery returned an error for %s", sid)
+                return None
+            results = chart.get("result") or []
+            if not results:
+                return None
+            result = results[0]
+            timestamps = result.get("timestamp") or []
+            quote_items = ((result.get("indicators") or {}).get("quote") or [])
+            closes = quote_items[0].get("close") if quote_items else []
+            observed_dates = [
+                datetime.fromtimestamp(float(timestamp), tz=timezone.utc)
+                for timestamp in timestamps
+            ]
+            observation = _build_yahoo_observation(
+                item,
+                observed_dates,
+                list(closes or []),
+                provider="Yahoo Finance (chart recovery)",
+            )
+            return answer.got(observation)
     except Exception as exc:
         logger.warning(
             "Yahoo chart recovery failed for %s (%s)",
@@ -433,20 +439,22 @@ def _yoy_by_date(values: List[tuple[str, float]], index: int) -> Optional[float]
 def _fetch_single_fred_series(item: Dict[str, str], api_key: str) -> Optional[MacroObservation]:
     sid = item["series_id"]
     try:
-        observations_payload = _fred_get_json(
-            "series/observations",
-            api_key=api_key,
-            params={
-                "series_id": sid,
-                "limit": 24,
-                "sort_order": "desc",
-            },
-        )
-        metadata_payload = _fred_get_json(
-            "series",
-            api_key=api_key,
-            params={"series_id": sid},
-        )
+        with check("macro.fred", sid) as answer:
+            observations_payload = _fred_get_json(
+                "series/observations",
+                api_key=api_key,
+                params={
+                    "series_id": sid,
+                    "limit": 24,
+                    "sort_order": "desc",
+                },
+            )
+            metadata_payload = _fred_get_json(
+                "series",
+                api_key=api_key,
+                params={"series_id": sid},
+            )
+            answer.got(observations_payload.get("observations"))
         values: List[tuple[str, float]] = []
         for observation in observations_payload.get("observations") or []:
             try:

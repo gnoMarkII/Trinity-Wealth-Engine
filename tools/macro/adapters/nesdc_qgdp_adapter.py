@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from core.data_health import watched
 from core.logger import get_logger
 from tools.macro.adapters._official_series import (
     OfficialSeriesSnapshot,
@@ -156,6 +157,7 @@ class NesdcQgdpHttpAdapter:
             _require_nesdc(resp.url)
             return resp.content
 
+    @watched("macro.thai_gdp")
     def fetch_real_gdp_yoy(self) -> OfficialSeriesSnapshot:
         if self._fixture_path and self._fixture_path.exists():
             content = self._fixture_path.read_bytes()

@@ -33,10 +33,12 @@ class SystemHealthService:
         db_health: DatabaseHealthPort,
         llm_health: LlmHealthPort | Callable[[], Tuple[bool, str]],
         telemetry_stats: TelemetryStatsPort | Callable[[], Dict[str, Any]],
+        market_status: Callable[[], str] = lambda: "unknown",
     ) -> None:
         self._db_health = db_health
         self._llm_health = llm_health
         self._telemetry_stats = telemetry_stats
+        self._market_status = market_status
 
     def get_component_health(self) -> dict[str, str]:
         """Check status of core system components (API, Database, Job Worker, Market Provider, LLM)."""
@@ -44,7 +46,7 @@ class SystemHealthService:
             "api": "ok",
             "database": "ok",
             "job_worker": "ok",
-            "market_provider": "ok",
+            "market_provider": "unknown",
             "llm": "ok",
         }
 
@@ -53,6 +55,11 @@ class SystemHealthService:
                 health["database"] = "unavailable"
         except Exception:
             health["database"] = "unavailable"
+
+        try:
+            health["market_provider"] = self._market_status()
+        except Exception:
+            pass  # stays unknown
 
         try:
             if callable(self._llm_health):
