@@ -570,6 +570,7 @@ describe('RoundtableStudio Page', () => {
         <RoundtableStudio />
       </MemoryRouter>,
     )
+    await user.click(await screen.findByRole('button', { name: /ที่นั่งสภากูรู/ }))
 
     const stage = await screen.findByRole('region', { name: /เวทีสภากูรูการลงทุน/i })
     const stageScope = within(stage)
@@ -814,6 +815,7 @@ describe('RoundtableStudio Page', () => {
         <RoundtableStudio />
       </MemoryRouter>,
     )
+    await user.click(await screen.findByRole('button', { name: /ที่นั่งสภากูรู/ }))
 
     // Stage preset badge + RaiseHand disabled seats warning rendered right from catalog
     expect(await screen.findByText(/Forensic Quality Auditor/i)).toBeInTheDocument()
@@ -1058,6 +1060,7 @@ describe('RoundtableStudio Page', () => {
     )
 
     // First mount shows actionable retry card instead of hanging indefinitely
+    await user.click(screen.getByRole('button', { name: 'เปิดหรือซ่อนประวัติห้องประชุม' }))
     expect((await screen.findAllByText(/เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ/)).length).toBeGreaterThan(0)
     await user.click(screen.getByRole('button', { name: /ลองโหลดใหม่/i }))
 
@@ -1085,13 +1088,36 @@ describe('RoundtableStudio Page', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('ประวัติห้องประชุม')).toBeInTheDocument()
-    const toggleBtn = screen.getByRole('button', { name: /เปิดหรือซ่อนประวัติห้องประชุม/i })
-    await user.click(toggleBtn)
+    // Hidden until asked for, so the 3D room gets the space
+    const toggleBtn = await screen.findByRole('button', { name: /เปิดหรือซ่อนประวัติห้องประชุม/i })
     expect(screen.queryByText('ประวัติห้องประชุม')).not.toBeInTheDocument()
 
     await user.click(toggleBtn)
     expect(await screen.findByText('ประวัติห้องประชุม')).toBeInTheDocument()
+    await user.click(toggleBtn)
+    expect(screen.queryByText('ประวัติห้องประชุม')).not.toBeInTheDocument()
+  })
+
+  it('remembers whether the history panel was left open or closed', async () => {
+    const user = userEvent.setup()
+    const page = (
+      <MemoryRouter initialEntries={['/roundtable']}>
+        <RoundtableStudio />
+      </MemoryRouter>
+    )
+    const first = render(page)
+    await user.click(await screen.findByRole('button', { name: 'เปิดหรือซ่อนประวัติห้องประชุม' }))
+    first.unmount()
+
+    const second = render(page)
+    expect(await screen.findByText('ประวัติห้องประชุม')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'ซ่อนแผงประวัติ' }))
+    expect(screen.queryByText('ประวัติห้องประชุม')).not.toBeInTheDocument()
+    second.unmount()
+
+    render(page)
+    await screen.findByRole('button', { name: 'เปิดหรือซ่อนประวัติห้องประชุม' })
+    expect(screen.queryByText('ประวัติห้องประชุม')).not.toBeInTheDocument()
   })
 
   it('uses Full-Bleed 3D HUD overlay by default with collapsible Playbook/Composer and switches cleanly to Classic 2D', async () => {
@@ -1134,5 +1160,68 @@ describe('RoundtableStudio Page', () => {
     )
     expect(window.localStorage.getItem('trinity_rt_stage_view_mode')).toBe('3d')
   })
-})
 
+  it('starts with every panel folded, and remembers the ones opened', async () => {
+    const user = userEvent.setup()
+    const page = (
+      <MemoryRouter initialEntries={['/roundtable']}>
+        <RoundtableStudio />
+      </MemoryRouter>
+    )
+    const first = render(page)
+    const seats = await screen.findByRole('button', { name: /ที่นั่งสภากูรู/ })
+    expect(seats).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByPlaceholderText(/พิมพ์โจทย์ให้สภากูรู/)).not.toBeInTheDocument()
+
+    // Asking for a new meeting opens the agenda box, but only for this visit
+    await user.click(screen.getByRole('button', { name: /เปิดประชุมใหม่/ }))
+    expect(screen.getByPlaceholderText(/พิมพ์โจทย์ให้สภากูรู/)).toBeInTheDocument()
+    await user.click(seats)
+    first.unmount()
+
+    const second = render(page)
+    expect(await screen.findByRole('button', { name: /ที่นั่งสภากูรู/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByPlaceholderText(/พิมพ์โจทย์ให้สภากูรู/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /▴ กางแผง/ }))
+    second.unmount()
+
+    render(page)
+    expect(await screen.findByPlaceholderText(/พิมพ์โจทย์ให้สภากูรู/)).toBeInTheDocument()
+  })
+
+  it('opens one phone sheet at a time so the 3D room stays visible', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width: 767px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    try {
+      render(
+        <MemoryRouter initialEntries={['/roundtable']}>
+          <RoundtableStudio />
+        </MemoryRouter>,
+      )
+      await screen.findByTestId('roundtable-roblox-stage-3d')
+
+      // Everything starts folded: seats, playbook and the composer
+      expect(screen.getByRole('button', { name: /ที่นั่งสภากูรู/ })).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByPlaceholderText(/พิมพ์โจทย์ให้สภากูรู/)).not.toBeInTheDocument()
+      const playbook = screen.getByRole('button', { name: /Playbook/ })
+      expect(playbook).toHaveAttribute('aria-expanded', 'false')
+
+      await user.click(playbook)
+      expect(await screen.findByText(/Portfolio Guard/i)).toBeInTheDocument()
+
+      // Opening the composer replaces the playbook sheet, and folding it brings the buttons back
+      await user.click(screen.getByRole('button', { name: /▴ กางแผง/ }))
+      expect(screen.getByPlaceholderText(/พิมพ์โจทย์ให้สภากูรู/)).toBeInTheDocument()
+      expect(screen.queryByText(/Portfolio Guard/i)).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /▾ ย่อแผง/ }))
+      expect(screen.getByRole('button', { name: /Playbook/ })).toHaveAttribute('aria-expanded', 'false')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})

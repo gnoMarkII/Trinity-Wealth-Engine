@@ -38,6 +38,9 @@ interface RaiseHandComposerProps {
   isStreaming?: boolean
   canResumeDebate?: boolean
   compactHud?: boolean
+  /** Set by a parent that decides itself when the compact dock is folded */
+  hudMinimized?: boolean
+  onHudMinimizedChange?: (minimized: boolean) => void
   onResumeDebate?: () => void
 }
 
@@ -75,11 +78,13 @@ export function RaiseHandComposer({
   isStreaming = false,
   canResumeDebate = false,
   compactHud = false,
+  hudMinimized = false,
+  onHudMinimizedChange,
   onResumeDebate,
 }: RaiseHandComposerProps) {
   const [tickerInput, setTickerInput] = useState('')
   const [listening, setListening] = useState(false)
-  const [hudMinimized, setHudMinimized] = useState(false)
+  const setHudMinimized = (minimized: boolean) => onHudMinimizedChange?.(minimized)
   const recognitionRef = useRef<any>(null)
 
   const speechSupported = useMemo(() => {
@@ -153,13 +158,19 @@ export function RaiseHandComposer({
 
   if (compactHud && hudMinimized) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-200/85 bg-white/88 px-3 py-1.5 shadow-xl backdrop-blur-xl">
+      <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-200/85 bg-white/90 px-3 py-1.5 shadow-xl backdrop-blur-xl">
         <button
           type="button"
           onClick={() => setHudMinimized(false)}
           className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-semibold text-slate-800 hover:text-sky-800"
         >
-          <span>{mode === 'new' ? '📝 ตั้งวาระเปิดประชุมสภากูรูใหม่' : '✋ ยกมือแทรกถามสภากูรู'}</span>
+          <span className="truncate">
+            {mode === 'new'
+              ? '📝 ตั้งวาระเปิดประชุมสภากูรูใหม่'
+              : targetSpeaker
+                ? `✋ ถาม @${getSpeakerMeta(targetSpeaker, personas).shortName}`
+                : '✋ ยกมือแทรกถามสภากูรู'}
+          </span>
           {mode === 'new' && agendaPrompt.trim() && (
             <span className="truncate text-[11px] font-normal text-slate-500">
               — {agendaPrompt.trim()}
@@ -172,7 +183,7 @@ export function RaiseHandComposer({
               type="button"
               disabled={!agendaPrompt.trim() || isCreating}
               onClick={onStartNewSession}
-              className="rounded-xl bg-gradient-to-r from-sky-600 to-cyan-600 px-3 py-1 text-[11px] font-bold text-white shadow-sm disabled:opacity-50"
+              className="rounded-xl bg-gradient-to-r from-sky-600 to-cyan-600 px-3 py-1 text-[11px] font-bold text-white shadow-sm disabled:opacity-50 max-md:disabled:hidden"
             >
               {isCreating ? 'กำลังเปิด...' : '🎙️ เริ่มประชุม'}
             </button>
@@ -207,7 +218,7 @@ export function RaiseHandComposer({
         aria-label="ตั้งวาระเปิดประชุมสภากูรูใหม่"
         className={`rounded-2xl border backdrop-blur-xl ${
           compactHud
-            ? 'space-y-1.5 border-sky-200/85 bg-white/88 px-3 py-2 shadow-xl'
+            ? 'space-y-1.5 border-sky-200/85 bg-white/90 px-3 py-2 shadow-xl'
             : 'space-y-2.5 border-sky-200/80 bg-white/85 p-3.5 shadow-sm'
         }`}
       >

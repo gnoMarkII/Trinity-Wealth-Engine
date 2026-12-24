@@ -11,6 +11,11 @@ export interface HologramUpdateState {
 
 export interface RobloxHologramHandle {
   group: THREE.Group
+  /** Invisible hit volumes: the whole hologram plus one per candle */
+  pickTargets: THREE.Object3D[]
+  /** Real price bar behind a candle, or null while the chart shows placeholder candles */
+  getCandleBar: (index: number) => OHLCVCandleDTO | null
+  setHoveredCandle: (index: number | null) => void
   updateState: (state: HologramUpdateState) => void
   animate: (
     elapsedSec: number,
@@ -32,16 +37,12 @@ interface CandleRig {
   wickCenterY: number
   isBull: boolean
   phaseOffset: number
+  hit: THREE.Mesh
+  bar: OHLCVCandleDTO | null
 }
 
-interface ParticleSeed {
-  radius: number
-  angle: number
-  speed: number
-  yOffset: number
-  spinSpeed: number
-  scaleBase: number
-}
+/** High enough to clear the heads of the gurus seated behind the chart */
+export const HEADER_Y = 3.05
 
 interface CandleProfilePoint {
   x: number
@@ -50,10 +51,10 @@ interface CandleProfilePoint {
   wickCenterY: number
   wickHeight: number
   bull: boolean
+  bar: OHLCVCandleDTO | null
 }
 
 const CANDLE_COUNT = 13
-const PARTICLE_COUNT = 36
 
 const DEFAULT_CANDLE_SEEDS: ReadonlyArray<{
   x: number
@@ -84,6 +85,7 @@ function buildDefaultProfile(): CandleProfilePoint[] {
     wickCenterY: s.baseY,
     wickHeight: s.height + 0.22,
     bull: s.bull,
+    bar: null,
   }))
 }
 
@@ -148,6 +150,7 @@ export function buildProfileFromOhlcv(rawCandles?: OHLCVCandleDTO[] | null): {
       wickCenterY,
       wickHeight,
       bull: bar.close >= bar.open,
+      bar,
     }
   })
 
@@ -158,38 +161,6 @@ export function buildProfileFromOhlcv(rawCandles?: OHLCVCandleDTO[] | null): {
   return { points, pctChange, hasLiveData: true }
 }
 
-function create3DArrowGeometry(pointsUp: boolean): THREE.ExtrudeGeometry {
-  const s = new THREE.Shape()
-  if (pointsUp) {
-    s.moveTo(-0.075, -0.26)
-    s.lineTo(0.075, -0.26)
-    s.lineTo(0.075, 0.04)
-    s.lineTo(0.21, 0.04)
-    s.lineTo(0, 0.30)
-    s.lineTo(-0.21, 0.04)
-    s.lineTo(-0.075, 0.04)
-    s.closePath()
-  } else {
-    s.moveTo(-0.075, 0.26)
-    s.lineTo(0.075, 0.26)
-    s.lineTo(0.075, -0.04)
-    s.lineTo(0.21, -0.04)
-    s.lineTo(0, -0.30)
-    s.lineTo(-0.21, -0.04)
-    s.lineTo(-0.075, -0.04)
-    s.closePath()
-  }
-  const geom = new THREE.ExtrudeGeometry(s, {
-    depth: 0.09,
-    bevelEnabled: true,
-    bevelThickness: 0.02,
-    bevelSize: 0.015,
-    bevelSegments: 2,
-  })
-  geom.center()
-  return geom
-}
-
 function createHoloHaloTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas')
   canvas.width = 128
@@ -197,10 +168,10 @@ function createHoloHaloTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')
   if (ctx) {
     const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62)
-    grad.addColorStop(0, 'rgba(165, 243, 252, 0.92)')
-    grad.addColorStop(0.35, 'rgba(34, 211, 238, 0.45)')
-    grad.addColorStop(0.75, 'rgba(14, 165, 233, 0.12)')
-    grad.addColorStop(1, 'rgba(14, 165, 233, 0.0)')
+    grad.addColorStop(0, 'rgba(255, 236, 196, 0.85)')
+    grad.addColorStop(0.35, 'rgba(255, 205, 128, 0.38)')
+    grad.addColorStop(0.75, 'rgba(230, 160, 80, 0.1)')
+    grad.addColorStop(1, 'rgba(230, 160, 80, 0.0)')
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, 128, 128)
   }
@@ -222,10 +193,10 @@ function drawTickerHologramHeader(
   ctx.clearRect(0, 0, W, H)
 
   const bg = ctx.createLinearGradient(20, 0, W - 20, 0)
-  bg.addColorStop(0, 'rgba(6, 78, 128, 0.0)')
-  bg.addColorStop(0.18, 'rgba(14, 116, 144, 0.42)')
-  bg.addColorStop(0.82, 'rgba(14, 116, 144, 0.42)')
-  bg.addColorStop(1, 'rgba(6, 78, 128, 0.0)')
+  bg.addColorStop(0, 'rgba(28, 40, 33, 0.0)')
+  bg.addColorStop(0.16, 'rgba(28, 40, 33, 0.82)')
+  bg.addColorStop(0.84, 'rgba(28, 40, 33, 0.82)')
+  bg.addColorStop(1, 'rgba(28, 40, 33, 0.0)')
   ctx.fillStyle = bg
   ctx.fillRect(14, 14, W - 28, H - 28)
 
@@ -259,9 +230,9 @@ function drawTickerHologramHeader(
   const rawTicker = state.primaryTicker?.trim().toUpperCase()
   const titleText = rawTicker ? `$${rawTicker}` : 'TRINITY HUB'
   ctx.save()
-  ctx.fillStyle = '#FFFFFF'
-  ctx.shadowColor = '#38BDF8'
-  ctx.shadowBlur = 18
+  ctx.fillStyle = '#FFF6E2'
+  ctx.shadowColor = '#E0A75A'
+  ctx.shadowBlur = 8
   ctx.font = '900 42px "Segoe UI", Tahoma, sans-serif'
   ctx.textBaseline = 'middle'
   ctx.fillText(titleText, 134, 54)
@@ -285,7 +256,7 @@ function drawTickerHologramHeader(
             ? 'SKEPTIC CAUTION ▼'
             : 'LIVE ROUNDTABLE TELEMETRY'
 
-  ctx.fillStyle = sentimentScore < -0.15 ? '#FCA5A5' : '#A5F3FC'
+  ctx.fillStyle = sentimentScore < -0.15 ? '#FCA5A5' : '#EBCF97'
   ctx.font = 'bold 16px "Segoe UI", Tahoma, sans-serif'
   ctx.fillText(subText, 136, 94)
 }
@@ -325,9 +296,7 @@ function buildTrendGeometries(profile: CandleProfilePoint[]): {
 /**
  * Builds the centerpiece 3D Volumetric Hologram Projector hovering above the circular Holo-Table:
  * - Supports live OHLCV stock candlesticks & dynamic moving-average trendline ribbon
- * - Reactive 3D Bull (Green Up) & Bear (Red Down) arrows
  * - Fake additive glow halos + expanding emitter scan rings
- * - GPU InstancedMesh for 36 rising holographic data particles (1 draw call)
  */
 export function buildCentralHologramProjector(): RobloxHologramHandle {
   const group = new THREE.Group()
@@ -348,7 +317,7 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
   hitCylinder.userData = { holoFocus: true }
   group.add(hitCylinder)
 
-  // 1. Additive Cyan Bloom Halos (emitter well disc glow & header backdrop glow)
+  // 1. Soft lamp-coloured halos (emitter well disc glow & header backdrop glow)
   const haloTex = createHoloHaloTexture()
   const wellHaloMat = new THREE.MeshBasicMaterial({
     map: haloTex,
@@ -374,12 +343,12 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
       side: THREE.DoubleSide,
     }),
   )
-  headerHaloMesh.position.set(0, 2.40, 0.01)
+  headerHaloMesh.position.set(0, HEADER_Y, 0.01)
   chartStage.add(headerHaloMesh)
 
-  // 2. Translucent Cyan Projection Cone Aura
+  // 2. Translucent Projection Cone Aura
   const auraMat = new THREE.MeshBasicMaterial({
-    color: '#22D3EE',
+    color: '#FFE7B8',
     transparent: true,
     opacity: 0.095,
     blending: THREE.AdditiveBlending,
@@ -397,7 +366,7 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
   const scanRings: Array<{ mesh: THREE.Mesh; phase: number }> = []
   for (let i = 0; i < 2; i += 1) {
     const ringMat = new THREE.MeshBasicMaterial({
-      color: '#67E8F9',
+      color: '#FFD694',
       transparent: true,
       opacity: 0.58,
       blending: THREE.AdditiveBlending,
@@ -417,7 +386,7 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
   const trendTube = new THREE.Mesh(
     initialTubes.innerGeom,
     new THREE.MeshBasicMaterial({
-      color: '#E0F2FE',
+      color: '#FFF3D6',
       transparent: true,
       opacity: 0.95,
     }),
@@ -425,7 +394,7 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
   const trendGlowTube = new THREE.Mesh(
     initialTubes.outerGeom,
     new THREE.MeshBasicMaterial({
-      color: '#22D3EE',
+      color: '#FFC871',
       transparent: true,
       opacity: 0.36,
       blending: THREE.AdditiveBlending,
@@ -436,6 +405,9 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
 
   // 5. 13 3D Volumetric Candlesticks sharing base BoxGeometry
   const candles: CandleRig[] = []
+  const candleHitGeom = new THREE.BoxGeometry(0.12, 1, 0.16)
+  const candleHitMat = new THREE.MeshBasicMaterial({ visible: false })
+  let hoveredCandle: number | null = null
   const sharedBodyGeom = new THREE.BoxGeometry(0.082, 1, 0.082)
   const sharedWickGeom = new THREE.BoxGeometry(0.018, 1, 0.018)
   const bullColor = new THREE.Color('#22C55E')
@@ -472,7 +444,10 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
     wick.scale.y = seed.wickHeight
     wick.position.y = seed.wickCenterY
 
-    cGroup.add(wick, body)
+    const hit = new THREE.Mesh(candleHitGeom, candleHitMat)
+    hit.scale.y = seed.wickHeight + 0.08
+    hit.position.y = seed.wickCenterY
+    cGroup.add(wick, body, hit)
     chartStage.add(cGroup)
 
     candles.push({
@@ -485,47 +460,19 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
       wickCenterY: seed.wickCenterY,
       isBull: seed.bull,
       phaseOffset: idx * 0.52,
+      hit,
+      bar: seed.bar,
     })
   })
 
-  // 6. Giant 3D Bullish Green (Up) & Bearish Red (Down) Arrows
-  const upArrowGeom = create3DArrowGeometry(true)
-  const downArrowGeom = create3DArrowGeometry(false)
-
-  const bullArrowMat = new THREE.MeshStandardMaterial({
-    color: '#4ADE80',
-    emissive: '#16A34A',
-    emissiveIntensity: 0.92,
-    transparent: true,
-    opacity: 0.9,
-    roughness: 0.2,
-  })
-  const bullArrow = new THREE.Mesh(upArrowGeom, bullArrowMat)
-  bullArrow.position.set(-0.96, 1.72, 0.10)
-  bullArrow.scale.setScalar(1.08)
-
-  const bearArrowMat = new THREE.MeshStandardMaterial({
-    color: '#F87171',
-    emissive: '#DC2626',
-    emissiveIntensity: 0.86,
-    transparent: true,
-    opacity: 0.88,
-    roughness: 0.2,
-  })
-  const bearArrow = new THREE.Mesh(downArrowGeom, bearArrowMat)
-  bearArrow.position.set(0.96, 1.48, -0.05)
-  bearArrow.scale.setScalar(1.0)
-
-  chartStage.add(bullArrow, bearArrow)
-
-  // 7. Floating 3D Ticker & Rating Canvas Billboard above chart
+  // 6. Floating 3D Ticker & Rating Canvas Billboard above chart
   const headerCanvas = document.createElement('canvas')
   headerCanvas.width = 512
   headerCanvas.height = 128
   const headerTex = new THREE.CanvasTexture(headerCanvas)
   headerTex.colorSpace = THREE.SRGBColorSpace
   const headerMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.22, 0.55),
+    new THREE.PlaneGeometry(1.78, 0.44),
     new THREE.MeshBasicMaterial({
       map: headerTex,
       transparent: true,
@@ -533,39 +480,8 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
       side: THREE.DoubleSide,
     }),
   )
-  headerMesh.position.set(0, 2.40, 0.04)
+  headerMesh.position.set(0, HEADER_Y, 0.04)
   chartStage.add(headerMesh)
-
-  // 8. 36 Rising Holographic Data Voxels using a single GPU InstancedMesh (1 draw call)
-  const particleGeom = new THREE.BoxGeometry(0.036, 0.036, 0.036)
-  const particleMat = new THREE.MeshBasicMaterial({
-    color: '#FFFFFF',
-    transparent: true,
-    opacity: 0.72,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  })
-  const particleInstanced = new THREE.InstancedMesh(particleGeom, particleMat, PARTICLE_COUNT)
-  particleInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  const particleSeeds: ParticleSeed[] = []
-  const tmpColor = new THREE.Color()
-  const tmpDummy = new THREE.Object3D()
-
-  for (let i = 0; i < PARTICLE_COUNT; i += 1) {
-    const colorHex = i % 5 === 0 ? '#86EFAC' : i % 7 === 0 ? '#FFFFFF' : '#67E8F9'
-    tmpColor.set(colorHex)
-    particleInstanced.setColorAt(i, tmpColor)
-    particleSeeds.push({
-      radius: 0.16 + ((i * 0.23) % 0.88),
-      angle: (i / PARTICLE_COUNT) * Math.PI * 2,
-      speed: 0.30 + (i % 4) * 0.085,
-      yOffset: (i * 0.17) % 1,
-      spinSpeed: 1.5 + (i % 3) * 0.4,
-      scaleBase: 0.7 + (i % 3) * 0.25,
-    })
-  }
-  if (particleInstanced.instanceColor) particleInstanced.instanceColor.needsUpdate = true
-  group.add(particleInstanced)
 
   let sentimentScore = 0.2
   let lastHeaderSig = ''
@@ -590,6 +506,11 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
         rig.wickHeight = pt.wickHeight
         rig.wickCenterY = pt.wickCenterY
         rig.isBull = pt.bull
+        rig.bar = pt.bar
+        rig.hit.scale.y = pt.wickHeight + 0.08
+        rig.hit.position.y = pt.wickCenterY
+        // Placeholder candles stay out of picking so they can never look like real prices
+        rig.hit.userData = pt.bar ? { candleIndex: idx } : {}
         const bMat = rig.body.material as THREE.MeshStandardMaterial
         bMat.color.copy(pt.bull ? bullColor : bearColor)
         bMat.emissive.copy(pt.bull ? bullEmissive : bearEmissive)
@@ -648,7 +569,7 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
           ? 0.11 + Math.sin(t * 4.5) * 0.02
           : 0.088) +
       clampedVoice * 0.045
-    auraMat.color.set(isCrossfire ? '#F59E0B' : isSandboxMathActive ? '#10B981' : '#22D3EE')
+    auraMat.color.set(isCrossfire ? '#F59E0B' : isSandboxMathActive ? '#A8D9A0' : '#FFE7B8')
     wellHaloMat.opacity = 0.65 + Math.sin(t * 2.2) * 0.1 + clampedVoice * 0.18
 
     scanRings.forEach((sr) => {
@@ -657,7 +578,7 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
       sr.mesh.scale.set(scale, scale, 1)
       const mat = sr.mesh.material as THREE.MeshBasicMaterial
       mat.opacity = (1 - cycle) * 0.58
-      mat.color.set(isCrossfire ? '#F87171' : '#67E8F9')
+      mat.color.set(isCrossfire ? '#F87171' : '#FFD694')
     })
 
     candles.forEach((c, idx) => {
@@ -672,41 +593,20 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
 
       const bMat = c.body.material as THREE.MeshStandardMaterial
       bMat.emissiveIntensity =
-        0.74 + Math.sin(t * 3.1 + c.phaseOffset) * 0.2 + clampedVoice * 0.28
+        0.74 +
+        Math.sin(t * 3.1 + c.phaseOffset) * 0.2 +
+        clampedVoice * 0.28 +
+        (idx === hoveredCandle ? 1.1 : 0)
+      const widen = idx === hoveredCandle ? 1.45 : 1
+      c.body.scale.x = widen
+      c.body.scale.z = widen
     })
 
     trendTube.position.y = Math.sin(t * 1.8) * 0.02 + sentimentScore * 0.03
     trendGlowTube.position.y = trendTube.position.y
 
-    const bullBias = Math.max(0.78, 1.0 + sentimentScore * 0.24)
-    const bearBias = Math.max(0.78, 1.0 - sentimentScore * 0.24 + (isCrossfire ? 0.22 : 0))
-
-    bullArrow.position.y = 1.72 + Math.sin(t * 2.3) * 0.08 + sentimentScore * 0.10
-    bullArrow.scale.setScalar(bullBias + (isCrossfire ? Math.sin(t * 6) * 0.05 : 0))
-    bullArrowMat.emissiveIntensity = 0.82 + Math.max(0, sentimentScore) * 0.5 + clampedVoice * 0.2
-
-    bearArrow.position.y = 1.48 + Math.cos(t * 2.5) * 0.08 - sentimentScore * 0.10
-    bearArrow.scale.setScalar(bearBias + (isCrossfire ? Math.cos(t * 6) * 0.07 : 0))
-    bearArrowMat.emissiveIntensity = isCrossfire
-      ? 1.15 + Math.sin(t * 8) * 0.3
-      : 0.78 + Math.max(0, -sentimentScore) * 0.5
-
-    headerMesh.position.y = 2.40 + Math.sin(t * 1.6) * 0.032
+    headerMesh.position.y = HEADER_Y + Math.sin(t * 1.6) * 0.032
     headerHaloMesh.position.y = headerMesh.position.y
-
-    for (let i = 0; i < PARTICLE_COUNT; i += 1) {
-      const p = particleSeeds[i]!
-      const progress = (t * p.speed + p.yOffset) % 1
-      const y = 0.68 + progress * 1.68
-      const spinAngle = p.angle + t * 0.45
-      const fade = Math.sin(progress * Math.PI)
-      tmpDummy.position.set(Math.cos(spinAngle) * p.radius, y, Math.sin(spinAngle) * p.radius)
-      tmpDummy.rotation.set(spinAngle * p.spinSpeed, spinAngle * 2, 0)
-      tmpDummy.scale.setScalar(Math.max(0.05, fade * p.scaleBase))
-      tmpDummy.updateMatrix()
-      particleInstanced.setMatrixAt(i, tmpDummy.matrix)
-    }
-    particleInstanced.instanceMatrix.needsUpdate = true
   }
 
   const dispose = () => {
@@ -723,6 +623,11 @@ export function buildCentralHologramProjector(): RobloxHologramHandle {
 
   return {
     group,
+    pickTargets: [hitCylinder, ...candles.map((c) => c.hit)],
+    getCandleBar: (index) => candles[index]?.bar ?? null,
+    setHoveredCandle: (index) => {
+      hoveredCandle = index
+    },
     updateState,
     animate,
     dispose,

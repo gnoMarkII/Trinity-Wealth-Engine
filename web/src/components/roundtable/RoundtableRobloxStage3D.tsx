@@ -11,9 +11,13 @@ import { getOrderedSeatIds, getSpeakerMeta, stanceBadgeClass, type SpeakerVisual
 import type { GuruPersonaDTO } from '../../api/types'
 import {
   ALL_STAGE_CHARACTER_IDS,
+  ROOM_LAYOUT,
   ROUNDTABLE_STEPPER_STEPS,
   computeObstacleAwareStep,
+  WORKSTATION_SLOTS,
   computeRoundtableChoreography,
+  type ChoreographyOutput,
+  type Vec3,
 } from './roundtableChoreography'
 import {
   animateRobloxR6Avatar,
@@ -21,12 +25,30 @@ import {
   disposeRobloxR6Avatar,
   type RobloxR6AvatarHandle,
 } from './roundtableRobloxAvatars'
+import { HEADER_Y } from './roundtableHologram'
+import { buildRobloxTycoonRoom, type RobloxRoomHandle } from './roundtableRobloxRoom'
 import {
-  buildRobloxTycoonRoom,
-  createStudioEnvironmentMap,
+  NO_INSETS,
+  arrangeLabelPair,
+  clampLabelPosition,
+  fitViewToPoints,
+  measureStageInsets,
+  normalizeInsets,
+  orbitAzimuthLimits,
+  pickClearView,
+  viewDistance,
+  type StageInsets,
+  type StageObstacle,
+  type StageView,
+} from './stageCamera'
+import {
+  STAGE_LIGHTING,
+  applyStageAtmosphere,
+  nextLightingMode,
   type LightingThemeMode,
-  type RobloxRoomHandle,
-} from './roundtableRobloxRoom'
+} from './stageLighting'
+import { describeBar, pickKey, resolvePick, type StagePick } from './stagePicking'
+import type { StagePostFx } from './stagePostFx'
 import {
   CompactLayoutIcon,
   ExpandIcon,
@@ -74,11 +96,10 @@ function canUseWebGL(): boolean {
   if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return false
   try {
     const testCanvas = document.createElement('canvas')
-    return Boolean(
-      testCanvas.getContext('webgl2') ||
-        testCanvas.getContext('webgl') ||
-        testCanvas.getContext('experimental-webgl'),
-    )
+    // Three.js draws with WebGL 2 only, so an older context must fall back to the 2D view
+    const gl = testCanvas.getContext('webgl2')
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    return Boolean(gl)
   } catch {
     return false
   }
@@ -91,20 +112,129 @@ function wrapAngleDelta(current: number, target: number): number {
   return diff
 }
 
-function getCameraPresetVectors(mode: CameraPresetMode): {
-  pos: THREE.Vector3
-  target: THREE.Vector3
-} {
+const HIGH_QUALITY_STORAGE_KEY = 'trinity_rt_stage_high_quality'
+const CAMERA_FOV = 38
+// Small windows need a long shot; this still keeps the camera inside the sky dome
+const MAX_CAMERA_DISTANCE = 44
+// Just inside the left and back window walls
+const WALL_X = -13.2
+const WALL_Z = -9.2
+const OVERVIEW_DIRECTION: Vec3 = { x: 0.42, y: 0.62, z: 1 }
+const NARROW_OVERVIEW_DIRECTION: Vec3 = { x: 1, y: 0.95, z: 0.2 }
+// Side angles to try around whoever is speaking, favourite first
+const SPEAKER_ANGLES = [0.55, -0.55, 0.95, -0.95, 0.15, 1.35, -1.35]
+// Things tall enough to hide a person: the hologram column, the calculator cabinet and the boards
+const TALL_FURNITURE: StageObstacle[] = [
+  { x: ROOM_LAYOUT.councilCenter.x, z: ROOM_LAYOUT.councilCenter.z, radius: 1.1, height: 2.6 },
+  { x: ROOM_LAYOUT.quantRackPos.x, z: ROOM_LAYOUT.quantRackPos.z, radius: 0.75, height: 2.3 },
+  { x: -1.8, z: 5.2, radius: 0.85, height: 2 },
+  { x: 6.9, z: 5.2, radius: 0.9, height: 2 },
+  { x: 10.7, z: 3.15, radius: 0.9, height: 2 },
+]
+const COUNCIL_DIRECTION: Vec3 = { x: 0.62, y: 0.56, z: 1 }
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function readHighQualityPreference(): boolean {
+  try {
+    return window.localStorage.getItem(HIGH_QUALITY_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+interface StageBubble {
+  el: HTMLDivElement
+  label: { x: number; y: number }
+  size: { width: number; height: number }
+}
+
+function placeLabel(el: HTMLDivElement, at: { x: number; y: number }): void {
+  el.style.transform = `translate3d(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px, 0) translate(-50%, -100%)`
+}
+
+function characterBox(at: Vec3, halfWidth = 0.55, height = 2.35): Vec3[] {
+  return [
+    { x: at.x - halfWidth, y: 0, z: at.z },
+    { x: at.x + halfWidth, y: 0, z: at.z },
+    { x: at.x, y: height, z: at.z - halfWidth },
+    { x: at.x, y: height, z: at.z + halfWidth },
+  ]
+}
+
+function councilPoints(): Vec3[] {
+  const { councilCenter: c, councilSeatRadius: radius } = ROOM_LAYOUT
+  const ring = radius + 0.45
+  const points: Vec3[] = [{ x: c.x, y: HEADER_Y + 0.3, z: c.z }]
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i * Math.PI) / 4
+    const x = c.x + Math.cos(a) * ring
+    const z = c.z + Math.sin(a) * ring
+    points.push({ x, y: 0, z }, { x, y: 2.1, z })
+  }
+  return points
+}
+
+/** Works out where the camera should be for the chosen mode, inside the space HUD panels leave free */
+function computeStageView(
+  mode: CameraPresetMode,
+  focusSpeakerId: string | null,
+  choreography: ChoreographyOutput,
+  width: number,
+  height: number,
+  insets: StageInsets,
+): StageView {
+  const freeW = (width - insets.left - insets.right) / width
+  const freeH = (height - insets.top - insets.bottom) / height
+  const fit = (points: Vec3[], direction: Vec3, minDistance: number) =>
+    fitViewToPoints(points, direction, CAMERA_FOV, width / height, freeW, freeH, minDistance)
+
+  const followId = mode === 'follow' ? choreography.spotlightSpeakerId : null
+  const person = choreography.targetsById[focusSpeakerId ?? followId ?? '']
+  if (person) {
+    // Look at the face from a slight side angle, high enough to clear desks and the table rim
+    const box = characterBox(person.targetPos, 0.75, 2.2)
+    const minDistance = focusSpeakerId ? 4.2 : 7.5
+    const others = Object.values(choreography.targetsById)
+      .filter((t) => t.speakerId !== person.speakerId)
+      .map((t) => ({ x: t.targetPos.x, z: t.targetPos.z, radius: 0.55, height: 2.2 }))
+    return pickClearView(
+      person.targetPos,
+      [...others, ...TALL_FURNITURE],
+      SPEAKER_ANGLES.flatMap((offset) =>
+        (focusSpeakerId ? [0.34, 0.6] : [0.5, 0.75, 1.05]).map((lift) => {
+          const yaw = person.targetRotY + offset
+          return fit(box, { x: Math.sin(yaw), y: lift, z: Math.cos(yaw) }, minDistance)
+        }),
+      ),
+      { fovDeg: CAMERA_FOV, aspect: width / height, freeW, freeH, wallX: WALL_X, wallZ: WALL_Z },
+    )
+  }
   if (mode === 'council') {
-    return {
-      pos: new THREE.Vector3(4.9, 4.7, 5.6),
-      target: new THREE.Vector3(0, 1.45, -1.2),
-    }
+    // Duelists stand just off the ring, so whoever is near the table counts too
+    const { x, z } = ROOM_LAYOUT.councilCenter
+    const nearby = Object.values(choreography.targetsById)
+      .filter((t) => Math.hypot(t.targetPos.x - x, t.targetPos.z - z) < 4.2)
+      .flatMap((t) => characterBox(t.targetPos))
+    return fit([...councilPoints(), ...nearby], COUNCIL_DIRECTION, 6)
   }
-  return {
-    pos: new THREE.Vector3(8.8, 8.6, 13.4),
-    target: new THREE.Vector3(0, 1.35, -1.25),
-  }
+
+  const everyone = Object.values(choreography.targetsById).flatMap((t) => {
+    const slot = WORKSTATION_SLOTS[t.speakerId]
+    const atDesk = slot && t.targetPos.x === slot.chairPos.x && t.targetPos.z === slot.chairPos.z
+    const body = characterBox(t.targetPos, atDesk ? 0.55 : 1.15)
+    return atDesk ? [...body, ...characterBox(slot.deskPos, 1.25, 1.2)] : body
+  })
+  const cast = [...councilPoints(), ...everyone]
+  const hero = fit(cast, OVERVIEW_DIRECTION, 8)
+  // A phone is too narrow for the row of desks side by side, so look along the row instead
+  return viewDistance(hero) > MAX_CAMERA_DISTANCE ? fit(cast, NARROW_OVERVIEW_DIRECTION, 8) : hero
 }
 
 function formatBangkokClock(): string {
@@ -151,7 +281,7 @@ export default function RoundtableRobloxStage3D({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const overlayRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
-  // HUD interactive controls — start in Metropolitan Morning ('day') matching reference aesthetic
+  // HUD interactive controls — the room opens in morning light
   const [showNameplates, setShowNameplates] = useState(true)
   const [showBubbles, setShowBubbles] = useState(true)
   const [lightingMode, setLightingMode] = useState<LightingThemeMode>('day')
@@ -159,22 +289,27 @@ export default function RoundtableRobloxStage3D({
   const [demoStepIndex, setDemoStepIndex] = useState<number | null>(null)
   const [demoAutoPlay, setDemoAutoPlay] = useState(false)
   const [clockLabel, setClockLabel] = useState(() => formatBangkokClock())
+  const [focusSpeakerId, setFocusSpeakerId] = useState<string | null>(null)
+  const [highQuality, setHighQuality] = useState(readHighQualityPreference)
+  const [hoverPick, setHoverPick] = useState<StagePick | null>(null)
+  const [priceCurrency, setPriceCurrency] = useState<string | null>(null)
+  const tooltipRef = useRef<HTMLDivElement | null>(null)
   const [webglReady] = useState(() => canUseWebGL())
   const [ohlcvCandles, setOhlcvCandles] = useState<OHLCVCandleDTO[] | undefined>(undefined)
 
   // Fetch live OHLCV bars for the central 3D candlestick hologram when WebGL & ticker are active
   useEffect(() => {
     const ticker = primaryTicker?.trim()
-    if (!webglReady || !ticker) {
-      setOhlcvCandles(undefined)
-      return
-    }
+    // Never leave the previous ticker's prices on screen under a new name
+    setOhlcvCandles(undefined)
+    if (!webglReady || !ticker) return
     const controller = new AbortController()
     api
       .getEquityOHLCV(ticker, '1mo', '1d', controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
           setOhlcvCandles(res.candles)
+          setPriceCurrency(res.currency)
         }
       })
       .catch(() => {
@@ -267,22 +402,33 @@ export default function RoundtableRobloxStage3D({
   hasRecentSandboxMathRef.current = hasRecentSandboxMath
   const getVoiceEnergyRef = useRef(getVoiceEnergy)
   getVoiceEnergyRef.current = getVoiceEnergy
-  const fullViewportRef = useRef(fullViewport)
-  fullViewportRef.current = fullViewport
-  const cameraTransitionRef = useRef<{
-    active: boolean
-    pos: THREE.Vector3
-    target: THREE.Vector3
-  }>({
-    active: false,
-    pos: new THREE.Vector3(),
-    target: new THREE.Vector3(),
-  })
+  const focusSpeakerIdRef = useRef(focusSpeakerId)
+  focusSpeakerIdRef.current = focusSpeakerId
   const callbacksRef = useRef({
     onMentionSpeaker,
     onInspectSpeaker,
   })
   callbacksRef.current = { onMentionSpeaker, onInspectSpeaker }
+
+  /** Clicking a guru (in the scene or on the nameplate) moves the camera in and tags them */
+  const selectGuru = (sid: string) => {
+    if (sceneHandlesRef.current) sceneHandlesRef.current.userDraggedCamera = false
+    setFocusSpeakerId(sid)
+    if (sid !== 'user' && choreographyRef.current.targetsById[sid]?.isEnabled) {
+      callbacksRef.current.onMentionSpeaker?.(sid)
+    }
+  }
+  const selectGuruRef = useRef(selectGuru)
+  selectGuruRef.current = selectGuru
+
+  useEffect(() => {
+    if (!focusSpeakerId) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFocusSpeakerId(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [focusSpeakerId])
 
   const wallboardPayload = useMemo(() => {
     const activeStep =
@@ -325,23 +471,18 @@ export default function RoundtableRobloxStage3D({
     avatars: Record<string, RobloxR6AvatarHandle>
     envRenderTarget: THREE.WebGLRenderTarget | null
     userDraggedCamera: boolean
+    maxPixelRatio: number
+    postFx: StagePostFx | null
+    resize: () => void
   } | null>(null)
 
-  // Sync LED Wallboards & lighting mode immediately on state changes
+  // Sync lighting mode immediately on state changes
   useEffect(() => {
     const handles = sceneHandlesRef.current
     if (!handles) return
     handles.room.applyLightingTheme(lightingMode)
-    const skyHex = lightingMode === 'day' ? '#A8D8F7' : '#0B1A2A'
-    const fogHex = lightingMode === 'day' ? '#BAE6FD' : '#0B1A2A'
-    handles.scene.background = new THREE.Color(skyHex)
-    handles.scene.fog = new THREE.Fog(fogHex, 32, 72)
-
     handles.envRenderTarget?.dispose()
-    const envRes = createStudioEnvironmentMap(handles.renderer, lightingMode)
-    handles.envRenderTarget = envRes?.renderTarget ?? null
-    handles.scene.environment = envRes?.texture ?? null
-    handles.scene.environmentIntensity = lightingMode === 'day' ? 0.65 : 0.48
+    handles.envRenderTarget = applyStageAtmosphere(handles.scene, handles.renderer, lightingMode)
   }, [lightingMode])
 
   useEffect(() => {
@@ -350,84 +491,48 @@ export default function RoundtableRobloxStage3D({
     handles.room.updateWallboards(wallboardPayload)
   }, [wallboardPayload])
 
-  // Smoothly animate camera when user switches camera preset button
+  // Choosing a camera mode or a guru hands the camera back to automatic framing
   useEffect(() => {
-    const handles = sceneHandlesRef.current
-    if (!handles) return
-    handles.userDraggedCamera = false
-    if (cameraMode === 'follow') {
-      cameraTransitionRef.current.active = false
-      return
-    }
-    const { pos, target } = getCameraPresetVectors(cameraMode)
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reducedMotion) {
-      cameraTransitionRef.current.active = false
-      handles.camera.position.copy(pos)
-      handles.controls.target.copy(target)
-      handles.controls.update()
-      return
-    }
-    cameraTransitionRef.current.pos.copy(pos)
-    cameraTransitionRef.current.target.copy(target)
-    cameraTransitionRef.current.active = true
-  }, [cameraMode])
+    if (sceneHandlesRef.current) sceneHandlesRef.current.userDraggedCamera = false
+  }, [cameraMode, focusSpeakerId])
 
   // Main Three.js Scene Initialization & Lifecycle
   useEffect(() => {
     const container = containerRef.current
     if (!container || !webglReady) return
 
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const reducedMotion = prefersReducedMotion()
 
     const scene = new THREE.Scene()
-    const initSkyHex = lightingModeRef.current === 'day' ? '#A8D8F7' : '#0B1A2A'
-    const initFogHex = lightingModeRef.current === 'day' ? '#BAE6FD' : '#0B1A2A'
-    scene.background = new THREE.Color(initSkyHex)
-    scene.fog = new THREE.Fog(initFogHex, 32, 72)
 
     const width = Math.max(container.clientWidth, 320)
     const height = Math.max(container.clientHeight, 240)
-    const camera = new THREE.PerspectiveCamera(38, width / height, 0.2, 85)
-    const initialCam = getCameraPresetVectors(cameraModeRef.current)
-    camera.position.copy(initialCam.pos)
+    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, width / height, 0.2, 420)
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.setSize(width, height)
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.type = THREE.PCFShadowMap
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.06
     renderer.domElement.style.display = 'block'
     renderer.domElement.style.width = '100%'
     renderer.domElement.style.height = '100%'
     renderer.domElement.setAttribute('aria-hidden', 'true')
     container.appendChild(renderer.domElement)
 
-    const initEnvRes = createStudioEnvironmentMap(renderer, lightingModeRef.current)
-    scene.environment = initEnvRes?.texture ?? null
-    scene.environmentIntensity = lightingModeRef.current === 'day' ? 0.65 : 0.48
+    const envRenderTarget = applyStageAtmosphere(scene, renderer, lightingModeRef.current)
 
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
     controls.dampingFactor = 0.08
-    controls.target.copy(initialCam.target)
-    controls.minDistance = 5.5
-    controls.maxDistance = 26
+    controls.minDistance = 2.6
+    controls.maxDistance = MAX_CAMERA_DISTANCE
     controls.minPolarAngle = 0.28
     controls.maxPolarAngle = Math.PI / 2.22 // Prevent orbiting underground
 
-    const room = buildRobloxTycoonRoom(metasById, renderer.capabilities.getMaxAnisotropy())
+    const room = buildRobloxTycoonRoom(renderer.capabilities.getMaxAnisotropy())
     room.applyLightingTheme(lightingModeRef.current)
     scene.add(room.group)
 
@@ -450,91 +555,256 @@ export default function RoundtableRobloxStage3D({
       liveRotY[sid] = avatar.root.rotation.y
     }
 
-    const handlesObj = {
+    const handlesObj: NonNullable<typeof sceneHandlesRef.current> = {
       room,
       scene,
       camera,
       renderer,
       controls,
       avatars,
-      envRenderTarget: initEnvRes?.renderTarget ?? null,
+      envRenderTarget,
       userDraggedCamera: false,
+      maxPixelRatio: 1.5,
+      postFx: null,
+      resize: () => handleResize(),
     }
     sceneHandlesRef.current = handlesObj
 
     // Initial Wallboard draw right after mount
     room.updateWallboards(wallboardPayloadRef.current)
 
-    // Raycast click detection on avatars, desks, & central hologram (distinguishes click vs drag)
+    // Pointer picking runs only against invisible hit volumes, at most once per frame
+    const pickTargets = [...room.pickTargets, ...Object.values(avatars).map((a) => a.hitMesh)]
     const raycaster = new THREE.Raycaster()
-    const pointerDownScreen = new THREE.Vector2()
-    const onPointerDown = (e: PointerEvent) => {
-      pointerDownScreen.set(e.clientX, e.clientY)
-      handlesObj.userDraggedCamera = true
-      cameraTransitionRef.current.active = false
-    }
-    const onPointerUp = (e: PointerEvent) => {
-      const movedPx = Math.hypot(e.clientX - pointerDownScreen.x, e.clientY - pointerDownScreen.y)
-      if (movedPx > 6) return
+    const ndc = new THREE.Vector2()
+    const pointer = { x: 0, y: 0, inside: false, changed: false }
+    const pointerDown = { x: 0, y: 0, active: false }
+    let hovered: StagePick | null = null
+
+    const pickAt = (clientX: number, clientY: number): StagePick | null => {
       const rect = renderer.domElement.getBoundingClientRect()
-      if (!rect.width || !rect.height) return
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      if (!rect.width || !rect.height) return null
+      ndc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
       )
       raycaster.setFromCamera(ndc, camera)
-      const hits = raycaster.intersectObjects(scene.children, true)
-      for (const hit of hits) {
-        let obj: THREE.Object3D | null = hit.object
-        while (obj) {
-          const ud = obj.userData as {
-            speakerId?: string
-            workstationSpeakerId?: string
-            holoFocus?: boolean
-          }
-          if (ud.speakerId && ud.speakerId !== 'user') {
-            callbacksRef.current.onMentionSpeaker?.(ud.speakerId)
-            return
-          }
-          if (ud.workstationSpeakerId) {
-            callbacksRef.current.onInspectSpeaker?.(ud.workstationSpeakerId)
-            return
-          }
-          if (ud.holoFocus) {
-            setCameraMode((prev) => (prev === 'council' ? 'overview' : 'council'))
-            return
-          }
-          obj = obj.parent
-        }
+      return resolvePick(raycaster.intersectObjects(pickTargets, false))
+    }
+    const applyHover = (next: StagePick | null) => {
+      if (pickKey(next) === pickKey(hovered)) return
+      hovered = next
+      room.hologram.setHoveredCandle(next?.kind === 'candle' ? next.index : null)
+      renderer.domElement.style.cursor = next ? 'pointer' : 'grab'
+      setHoverPick(next)
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      pointer.x = e.clientX
+      pointer.y = e.clientY
+      pointer.inside = e.pointerType !== 'touch'
+      pointer.changed = true
+      if (
+        pointerDown.active &&
+        Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 6
+      ) {
+        handlesObj.userDraggedCamera = true
       }
     }
-    renderer.domElement.addEventListener('pointerdown', onPointerDown)
-    renderer.domElement.addEventListener('pointerup', onPointerUp)
+    const onPointerLeave = () => {
+      pointer.inside = false
+      pointer.changed = true
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDown.x = e.clientX
+      pointerDown.y = e.clientY
+      pointerDown.active = true
+    }
+    const onPointerCancel = () => {
+      pointerDown.active = false
+    }
+    const onWheel = () => {
+      handlesObj.userDraggedCamera = true
+    }
+    const onPointerUp = (e: PointerEvent) => {
+      const wasDown = pointerDown.active
+      pointerDown.active = false
+      if (!wasDown || Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 6) return
+      const pick = pickAt(e.clientX, e.clientY)
+      if (!pick) return
+      if (pick.kind === 'avatar') {
+        selectGuruRef.current(pick.speakerId)
+      } else if (pick.kind === 'desk') {
+        callbacksRef.current.onInspectSpeaker?.(pick.speakerId)
+      } else {
+        setFocusSpeakerId(null)
+        setCameraMode((prev) => (prev === 'council' ? 'overview' : 'council'))
+      }
+    }
+    const canvasEl = renderer.domElement
+    canvasEl.style.cursor = 'grab'
+    canvasEl.addEventListener('pointermove', onPointerMove)
+    canvasEl.addEventListener('pointerleave', onPointerLeave)
+    canvasEl.addEventListener('pointerdown', onPointerDown)
+    canvasEl.addEventListener('pointerup', onPointerUp)
+    canvasEl.addEventListener('pointercancel', onPointerCancel)
+    canvasEl.addEventListener('wheel', onWheel, { passive: true })
+
+    // One glowing floor ring marks whatever the pointer is on
+    const hoverRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.86, 1, 56),
+      new THREE.MeshBasicMaterial({
+        color: '#FDE68A',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    )
+    hoverRing.rotation.x = -Math.PI / 2
+    hoverRing.position.y = 0.06
+    hoverRing.visible = false
+    scene.add(hoverRing)
 
     // Handle ResizeObserver dynamically when toggling Compact <-> Theatre or sidebar
     const handleResize = () => {
       if (!container) return
       const w = Math.max(container.clientWidth, 320)
       const h = Math.max(container.clientHeight, 240)
+      const ratio = Math.min(window.devicePixelRatio || 1, handlesObj.maxPixelRatio)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      renderer.setPixelRatio(ratio)
       renderer.setSize(w, h)
+      handlesObj.postFx?.setSize(w, h, ratio)
     }
+    handleResize()
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null
     ro?.observe(container)
 
-    const clock = new THREE.Clock()
+    const timer = new THREE.Timer()
     const anchorWorldPos = new THREE.Vector3()
+    const goalPos = new THREE.Vector3()
+    const goalTarget = new THREE.Vector3()
+    const viewShift = new THREE.Vector2()
+    const labelSizes: Record<string, { width: number; height: number }> = {}
+    let insets = NO_INSETS
+    // Labels keep clear of the panels exactly as they are, even where the scene has to run under them
+    let labelInsets = NO_INSETS
+    let framedKey = ''
+    let framedChoreo: ChoreographyOutput | null = null
+    let cameraMoving = false
+    let firstFrame = true
+    let frame = 0
     let rafId = 0
 
-    const tick = () => {
+    /** Re-frames only when the mode, focus, cast positions or free space actually change */
+    const updateCamera = (choreo: ChoreographyOutput, w: number, h: number, dt: number) => {
+      const mode = cameraModeRef.current
+      const focusId = focusSpeakerIdRef.current
+      const snap = reducedMotion || firstFrame
+      const key = [mode, focusId, w, h, ...Object.values(insets).map(Math.round)].join('|')
+      if (key !== framedKey || choreo !== framedChoreo) {
+        framedKey = key
+        framedChoreo = choreo
+        const view = computeStageView(mode, focusId, choreo, w, h, insets)
+        if (handlesObj.userDraggedCamera && mode === 'follow') {
+          // Keep the angle and distance the user chose; only slide along with the speaker
+          goalPos.copy(camera.position).sub(controls.target).add(view.target as THREE.Vector3)
+        } else {
+          goalPos.copy(view.pos as THREE.Vector3)
+        }
+        goalTarget.copy(view.target as THREE.Vector3)
+        cameraMoving = !handlesObj.userDraggedCamera || mode === 'follow'
+      }
+      if (pointerDown.active && handlesObj.userDraggedCamera) cameraMoving = false
+      if (cameraMoving) {
+        const alpha = snap ? 1 : 1 - Math.exp(-dt * 4.2)
+        camera.position.lerp(goalPos, alpha)
+        controls.target.lerp(goalTarget, alpha)
+        if (camera.position.distanceTo(goalPos) < 0.01) cameraMoving = false
+      }
+
+      // Slide the picture so the scene centre sits in the middle of the uncovered area
+      const shiftX = (insets.right - insets.left) / 2
+      const shiftY = (insets.bottom - insets.top) / 2
+      const shiftAlpha = snap ? 1 : 1 - Math.exp(-dt * 6)
+      viewShift.x += (shiftX - viewShift.x) * shiftAlpha
+      viewShift.y += (shiftY - viewShift.y) * shiftAlpha
+      camera.setViewOffset(w, h, viewShift.x, viewShift.y, w, h)
+      firstFrame = false
+    }
+
+    const updateHover = (elapsed: number, dt: number) => {
+      // Re-check while the camera glides too, because things move under a resting pointer
+      if (pointer.changed || (pointer.inside && frame % 6 === 0)) {
+        pointer.changed = false
+        const dragging = pointerDown.active && handlesObj.userDraggedCamera
+        applyHover(pointer.inside && !dragging ? pickAt(pointer.x, pointer.y) : null)
+      }
+      const mat = hoverRing.material
+      let radius = 0
+      if (hovered?.kind === 'avatar') {
+        const at = livePos[hovered.speakerId]
+        if (at) hoverRing.position.set(at.x, 0.06, at.z)
+        radius = 0.72
+      } else if (hovered?.kind === 'desk') {
+        const at = WORKSTATION_SLOTS[hovered.speakerId]?.deskPos
+        if (at) hoverRing.position.set(at.x, 0.06, at.z)
+        radius = 1.5
+      } else if (hovered) {
+        const { x, z } = ROOM_LAYOUT.councilCenter
+        hoverRing.position.set(x, 0.06, z)
+        radius = 2.2
+      }
+      mat.opacity = THREE.MathUtils.lerp(
+        mat.opacity,
+        hovered ? 0.95 : 0,
+        reducedMotion ? 1 : Math.min(1, dt * 14),
+      )
+      hoverRing.visible = mat.opacity > 0.02
+      if (radius) {
+        hoverRing.scale.setScalar(radius * (reducedMotion ? 1 : 1 + Math.sin(elapsed * 4) * 0.025))
+      }
+
+      const tip = tooltipRef.current
+      if (tip && hovered) {
+        const rect = container.getBoundingClientRect()
+        const x = Math.min(pointer.x - rect.left + 16, rect.width - tip.offsetWidth - 8)
+        const y = Math.min(pointer.y - rect.top + 18, rect.height - tip.offsetHeight - 8)
+        tip.style.transform = `translate3d(${x.toFixed(0)}px, ${y.toFixed(0)}px, 0)`
+      }
+    }
+
+    const tick = (now: number) => {
       rafId = window.requestAnimationFrame(tick)
-      const dt = Math.min(0.05, clock.getDelta())
-      const elapsed = clock.elapsedTime
+      timer.update(now)
+      frame += 1
+      const dt = Math.min(0.05, timer.getDelta())
+      const elapsed = timer.getElapsed()
       const curChoreo = choreographyRef.current
 
       const curW = container.clientWidth
       const curH = container.clientHeight
+      // Panels open and close outside this component, so their size is sampled a few times a second
+      if (curW > 0 && curH > 0) {
+        if (frame % 15 === 1) {
+          labelInsets = measureStageInsets(container)
+          insets = normalizeInsets(labelInsets, curW, curH)
+        }
+        updateCamera(curChoreo, curW, curH, dt)
+        const swing = orbitAzimuthLimits(
+          controls.target,
+          Math.hypot(camera.position.x - controls.target.x, camera.position.z - controls.target.z),
+          WALL_X,
+          WALL_Z,
+        )
+        controls.minAzimuthAngle = swing.min
+        controls.maxAzimuthAngle = swing.max
+        controls.update()
+        camera.updateMatrixWorld()
+      }
 
       // Sample live voice audio amplitude once per frame (with gentle demo fallback during walkthrough)
       const meteredEnergy = getVoiceEnergyRef.current?.() ?? 0
@@ -543,6 +813,8 @@ export default function RoundtableRobloxStage3D({
           ? 0.32 + 0.44 * Math.abs(Math.sin(elapsed * 8.4))
           : 0
       const activeVoiceEnergy = Math.max(meteredEnergy, demoFallbackEnergy)
+
+      const bubbles: StageBubble[] = []
 
       // 1. Move & Animate each Roblox R6 character toward choreography targets
       for (const sid of ALL_STAGE_CHARACTER_IDS) {
@@ -606,50 +878,52 @@ export default function RoundtableRobloxStage3D({
           if (anchorWorldPos.z >= -1 && anchorWorldPos.z <= 1) {
             const rawX = (anchorWorldPos.x * 0.5 + 0.5) * curW
             const rawY = (-anchorWorldPos.y * 0.5 + 0.5) * curH
-            const padX = curW > 220 ? 74 : 24
-            const minTopY = fullViewportRef.current ? 128 : 88
-            const screenX = Math.max(padX, Math.min(curW - padX, rawX))
-            const screenY = Math.max(minTopY, Math.min(Math.max(minTopY, curH - 16), rawY))
-            const depthOrder = Math.max(
-              1,
-              Math.min(100, Math.round((1 - (anchorWorldPos.z * 0.5 + 0.5)) * 100)),
+            if (frame % 6 === 1 || !labelSizes[sid]) {
+              labelSizes[sid] = { width: overlayEl.offsetWidth, height: overlayEl.offsetHeight }
+            }
+            const label = clampLabelPosition(
+              { x: rawX, y: rawY },
+              labelSizes[sid],
+              { width: curW, height: curH },
+              labelInsets,
             )
-            overlayEl.style.opacity = '1'
+            // A name far from its owner is misleading, so only the active speaker's label may travel
+            const strayed =
+              Math.hypot(label.x - rawX, label.y - rawY) > 90 ||
+              Math.abs(label.x - rawX) > 45 ||
+              rawY > curH - labelInsets.bottom
+            const visible = !strayed || target.isSpeaking || target.isThinking
+            const depthOrder = target.showBubble
+              ? 200
+              : Math.max(1, Math.min(100, Math.round((1 - (anchorWorldPos.z * 0.5 + 0.5)) * 100)))
+            if (target.showBubble && visible) bubbles.push({ el: overlayEl, label, size: labelSizes[sid] })
+            overlayEl.style.opacity = visible ? '1' : '0'
+            overlayEl.style.visibility = visible ? 'visible' : 'hidden'
             overlayEl.style.zIndex = String(depthOrder)
-            overlayEl.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%)`
+            placeLabel(overlayEl, label)
           } else {
             overlayEl.style.opacity = '0'
+            overlayEl.style.visibility = 'hidden'
           }
         }
       }
-
-      // 2. Smoothly ease camera between presets or gently follow active speaker
-      const camTrans = cameraTransitionRef.current
-      if (camTrans.active && cameraModeRef.current !== 'follow') {
-        const alpha = Math.min(1, dt * 6.5)
-        camera.position.lerp(camTrans.pos, alpha)
-        controls.target.lerp(camTrans.target, alpha)
-        if (
-          camera.position.distanceTo(camTrans.pos) < 0.03 &&
-          controls.target.distanceTo(camTrans.target) < 0.03
-        ) {
-          camera.position.copy(camTrans.pos)
-          controls.target.copy(camTrans.target)
-          camTrans.active = false
-        }
-      } else if (cameraModeRef.current === 'follow' && curChoreo.spotlightSpeakerId) {
-        const focusPos = livePos[curChoreo.spotlightSpeakerId]
-        if (focusPos) {
-          const desiredTarget = new THREE.Vector3(focusPos.x, 1.15, focusPos.z)
-          controls.target.lerp(desiredTarget, Math.min(1, dt * 3.5))
-          if (!handlesObj.userDraggedCamera) {
-            const desiredCam = new THREE.Vector3(focusPos.x + 5.2, 6.2, focusPos.z + 6.8)
-            camera.position.lerp(desiredCam, Math.min(1, dt * 2.4))
-          }
-        }
+      if (bubbles.length === 2) {
+        const [a, b] = bubbles as [StageBubble, StageBubble]
+        const stageSize = { width: curW, height: curH }
+        const moved = arrangeLabelPair(a.label, a.size, b.label, b.size, stageSize, labelInsets)
+        placeLabel(a.el, moved[0])
+        placeLabel(b.el, moved[1])
       }
 
-      // 3. Room ambient LED effects (Crossfire pad, Quant Sandbox rack LEDs, & voice-reactive hologram)
+      // 2. Pointer feedback and the spotlight on whoever has the floor
+      updateHover(elapsed, dt)
+      room.updateSpeakerSpot(
+        curChoreo.spotlightSpeakerId ? (livePos[curChoreo.spotlightSpeakerId] ?? null) : null,
+        dt,
+        reducedMotion,
+      )
+
+      // 3. Moving parts of the room: price chart, debate ring, calculator and clouds
       room.animateRoomEffects(
         elapsed,
         curChoreo.effectiveStage === 'crossfire',
@@ -659,8 +933,8 @@ export default function RoundtableRobloxStage3D({
         curChoreo.spotlightSpeakerId ? activeVoiceEnergy : 0,
       )
 
-      controls.update()
-      renderer.render(scene, camera)
+      if (handlesObj.postFx) handlesObj.postFx.render()
+      else renderer.render(scene, camera)
     }
 
     rafId = window.requestAnimationFrame(tick)
@@ -668,9 +942,19 @@ export default function RoundtableRobloxStage3D({
     return () => {
       window.cancelAnimationFrame(rafId)
       ro?.disconnect()
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown)
-      renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      canvasEl.removeEventListener('pointermove', onPointerMove)
+      canvasEl.removeEventListener('pointerleave', onPointerLeave)
+      canvasEl.removeEventListener('pointerdown', onPointerDown)
+      canvasEl.removeEventListener('pointerup', onPointerUp)
+      canvasEl.removeEventListener('pointercancel', onPointerCancel)
+      canvasEl.removeEventListener('wheel', onWheel)
+      setHoverPick(null)
       controls.dispose()
+      timer.dispose()
+      hoverRing.geometry.dispose()
+      hoverRing.material.dispose()
+      handlesObj.postFx?.dispose()
+      handlesObj.postFx = null
       handlesObj.envRenderTarget?.dispose()
       for (const sid of ALL_STAGE_CHARACTER_IDS) {
         const av = avatars[sid]
@@ -678,6 +962,8 @@ export default function RoundtableRobloxStage3D({
       }
       room.dispose()
       renderer.dispose()
+      // Hands the GPU memory back now; browsers also cap how many live contexts a page may hold
+      renderer.forceContextLoss()
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement)
       }
@@ -686,7 +972,43 @@ export default function RoundtableRobloxStage3D({
     // Re-build Three scene only if WebGL availability changes or persona catalog identities reset
   }, [webglReady, metasById])
 
+  // High-quality mode: glow is downloaded and created only when switched on
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HIGH_QUALITY_STORAGE_KEY, highQuality ? '1' : '0')
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+    const handles = sceneHandlesRef.current
+    if (!handles) return
+    let cancelled = false
+    handles.maxPixelRatio = highQuality ? 2 : 1.5
+    handles.resize()
+    if (highQuality) {
+      void import('./stagePostFx')
+        .then(({ createStagePostFx }) => {
+          if (cancelled) return
+          // Sunlight on the glossy floor is already bright, so daytime needs only a hint of glow
+          handles.postFx = createStagePostFx(
+            handles.renderer,
+            handles.scene,
+            handles.camera,
+            () => STAGE_LIGHTING[lightingModeRef.current].glow,
+          )
+        })
+        .catch(() => {
+          // The plain renderer keeps working when the optional effect cannot load
+        })
+    }
+    return () => {
+      cancelled = true
+      handles.postFx?.dispose()
+      handles.postFx = null
+    }
+  }, [highQuality, webglReady, metasById])
+
   const cycleCameraMode = () => {
+    setFocusSpeakerId(null)
     setCameraMode((prev) =>
       prev === 'overview' ? 'council' : prev === 'council' ? 'follow' : 'overview',
     )
@@ -701,6 +1023,34 @@ export default function RoundtableRobloxStage3D({
       setDemoAutoPlay(true)
     }
   }
+
+  const hoverInfo = ((): { title: string; lines: string[] } | null => {
+    if (!hoverPick) return null
+    if (hoverPick.kind === 'candle') {
+      const bar = sceneHandlesRef.current?.room.hologram.getCandleBar(hoverPick.index)
+      return bar ? describeBar(bar, primaryTicker, priceCurrency) : null
+    }
+    if (hoverPick.kind === 'holo') {
+      return {
+        title: 'โต๊ะสภากูรู',
+        lines: [cameraMode === 'council' ? 'คลิกเพื่อดูทั้งห้อง' : 'คลิกเพื่อซูมเข้าโต๊ะ'],
+      }
+    }
+    const meta = metasById[hoverPick.speakerId]
+    if (!meta) return null
+    if (hoverPick.kind === 'desk') {
+      return { title: `โต๊ะทำงานของ ${meta.shortName}`, lines: ['คลิกเพื่อดูกรอบคิด'] }
+    }
+    const canMention =
+      hoverPick.speakerId !== 'user' && choreography.targetsById[hoverPick.speakerId]?.isEnabled
+    return {
+      title: `${meta.emoji} ${meta.shortName}`,
+      lines: [
+        meta.roleLensLabel,
+        canMention ? 'คลิกเพื่อซูมดูและแท็กถาม' : 'คลิกเพื่อซูมดู',
+      ].filter(Boolean),
+    }
+  })()
 
   const cameraModeLabel =
     cameraMode === 'overview' ? 'ทั้งห้อง' : cameraMode === 'council' ? 'โต๊ะสภา' : 'ตามคนพูด'
@@ -774,7 +1124,7 @@ export default function RoundtableRobloxStage3D({
 
       {/* 3D-to-2D Projected Roblox BillboardGui Nameplates & Chat Bubbles */}
       {webglReady && (
-        <div className="pointer-events-none select-none absolute inset-0 overflow-hidden">
+        <div className="pointer-events-none select-none absolute inset-0 isolate overflow-hidden">
           {ALL_STAGE_CHARACTER_IDS.map((sid) => {
             const meta = metasById[sid]!
             const target = choreography.targetsById[sid]
@@ -830,12 +1180,12 @@ export default function RoundtableRobloxStage3D({
                         type="button"
                         disabled={sid === 'user' || !target.isEnabled}
                         onClick={() => {
-                          if (sid !== 'user' && target.isEnabled) onMentionSpeaker?.(sid)
+                          if (sid !== 'user' && target.isEnabled) selectGuru(sid)
                         }}
                         title={
                           sid === 'user'
                             ? 'อวาตาร์เจ้าของพอร์ต'
-                            : `คลิกเพื่อแท็ก @${meta.shortName}`
+                            : `คลิกเพื่อซูมดูและแท็ก @${meta.shortName}`
                         }
                         className="flex items-center gap-1 rounded-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:cursor-default"
                       >
@@ -898,8 +1248,27 @@ export default function RoundtableRobloxStage3D({
         </div>
       )}
 
+      {/* Pointer tooltip: names what is under the cursor and what a click does */}
+      {webglReady && (
+        <div
+          ref={tooltipRef}
+          data-testid="roundtable-stage-tooltip"
+          className={`pointer-events-none absolute left-0 top-0 z-10 max-w-[240px] rounded-xl border border-amber-200/40 bg-slate-900/95 px-2.5 py-1.5 text-[11px] text-slate-200 shadow-xl ${
+            hoverInfo ? '' : 'invisible'
+          }`}
+        >
+          <p className="font-bold text-amber-100">{hoverInfo?.title}</p>
+          {hoverInfo?.lines.map((line) => (
+            <p key={line} className="whitespace-pre tabular-nums">
+              {line}
+            </p>
+          ))}
+        </div>
+      )}
+
       {/* TOP HUD BAR: Compact 6-Step Stepper + Clock + Demo / 2D Toggle */}
       <div
+        data-stage-inset="top"
         className={`pointer-events-none absolute inset-x-0 top-0 flex flex-col gap-1.5 ${
           fullViewport ? 'px-3 pb-2 pt-[58px]' : 'p-2'
         }`}
@@ -959,7 +1328,7 @@ export default function RoundtableRobloxStage3D({
               {choreography.isDemoActive ? (
                 <>
                   <PauseIcon className="h-3 w-3" />
-                  <span>กลับไปดูงานจริง</span>
+                  <span>กลับ<span className="max-md:hidden">ไปดูงานจริง</span></span>
                 </>
               ) : (
                 <>
@@ -989,7 +1358,7 @@ export default function RoundtableRobloxStage3D({
                 type="button"
                 aria-pressed={showContextGuide}
                 onClick={onToggleContextGuide}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                className={`${fullViewport ? 'max-md:hidden ' : ''}rounded-full border px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                   showContextGuide
                     ? 'border-sky-300 bg-sky-500 text-white'
                     : 'border-white/15 bg-slate-900/70 text-slate-200 hover:bg-slate-800/85'
@@ -1038,7 +1407,7 @@ export default function RoundtableRobloxStage3D({
                 ) : (
                   <VolumeOffIcon className="h-3 w-3" />
                 )}
-                <span>เสียงพูด</span>
+                <span className="max-md:sr-only">เสียงพูด</span>
               </button>
             )}
           </div>
@@ -1049,22 +1418,45 @@ export default function RoundtableRobloxStage3D({
                 ลากหมุน · ซูม · คลิกตัวละคร @แท็กถาม
               </span>
             )}
+            {focusSpeakerId && metasById[focusSpeakerId] && (
+              <button
+                type="button"
+                onClick={() => setFocusSpeakerId(null)}
+                title="กลับไปมุมกล้องเดิม (Esc)"
+                className="rounded-full border border-amber-300/70 bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-amber-50 backdrop-blur-md transition-colors hover:bg-amber-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                กำลังดู {metasById[focusSpeakerId]!.shortName} ✕
+              </button>
+            )}
+            <button
+              type="button"
+              aria-pressed={highQuality}
+              onClick={() => setHighQuality((v) => !v)}
+              title="เพิ่มความคมและแสงฟุ้ง ใช้การ์ดจอมากขึ้น"
+              className={`hidden rounded-full border px-2.5 py-0.5 sm:inline-flex text-[11px] font-semibold backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                highQuality
+                  ? 'border-sky-300 bg-sky-500 text-white'
+                  : 'border-white/15 bg-slate-900/70 text-slate-100 hover:bg-slate-800/90'
+              }`}
+            >
+              ภาพคมสูง
+            </button>
             <button
               type="button"
               onClick={cycleCameraMode}
               title="สลับมุมกล้อง 3D"
-              className="rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-0.5 text-[11px] font-semibold text-slate-100 backdrop-blur-md transition-colors hover:bg-slate-800/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              className={`${focusSpeakerId ? 'max-md:hidden ' : ''}rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-0.5 text-[11px] font-semibold text-slate-100 backdrop-blur-md transition-colors hover:bg-slate-800/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400`}
             >
               📷 {cameraModeLabel}
             </button>
             <button
               type="button"
-              onClick={() => setLightingMode((m) => (m === 'twilight' ? 'day' : 'twilight'))}
-              title="สลับแสงห้อง Studio Twilight / Daylight"
+              onClick={() => setLightingMode(nextLightingMode)}
+              title="สลับแสงห้อง สาย / เย็น / กลางคืน"
               className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-0.5 text-[11px] font-semibold text-slate-100 backdrop-blur-md transition-colors hover:bg-slate-800/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
               <SunIcon className="h-3 w-3 text-amber-300" />
-              <span>{lightingMode === 'twilight' ? 'กลางคืน' : 'ยามสาย'}</span>
+              <span className="max-md:sr-only">{STAGE_LIGHTING[lightingMode].label}</span>
             </button>
             {onToggleExpanded && !fullViewport && (
               <button
@@ -1104,7 +1496,7 @@ export default function RoundtableRobloxStage3D({
         </div>
       ) : (
         choreography.isDemoActive && (
-          <div className="pointer-events-none absolute right-3 top-[122px] flex justify-end">
+          <div className="pointer-events-none absolute right-[176px] top-[122px] hidden md:flex justify-end">
             <span className="rounded-full border border-amber-400/50 bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-amber-100 backdrop-blur-md">
               ● กำลังสาธิตขั้นตอนสภากูรู
             </span>

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { getErrorMessage } from '../utils/errorUtils'
 import { MotionConfig } from 'motion/react'
 import { useSearchParams } from 'react-router-dom'
@@ -32,6 +33,8 @@ import {
   portfolioAttachmentLabel,
   stanceBadgeClass,
 } from '../components/roundtable/personas'
+import { PHONE_QUERY, useMediaQuery } from '../hooks/useMediaQuery'
+import { useStoredFlag } from '../hooks/useStoredFlag'
 import type { FeedbackKind } from '../components/roundtable/ui'
 import { useRoundtableVoicePlayer } from '../components/roundtable/useRoundtableVoicePlayer'
 
@@ -174,6 +177,37 @@ function mergeDraftOverridesIntoDtos(
   }).sort((a, b) => (a.debate_order ?? 99) - (b.debate_order ?? 99))
 }
 
+type PhoneSheet = 'stream' | 'playbook' | 'composer'
+
+function PhoneSheetButton({
+  open,
+  attention = false,
+  onToggle,
+  children,
+}: {
+  open: boolean
+  attention?: boolean
+  onToggle: (open: boolean) => void
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => onToggle(!open)}
+      className={`pointer-events-auto rounded-xl border px-3 py-1.5 text-[11px] font-bold shadow-lg backdrop-blur-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+        attention
+          ? 'border-amber-300 bg-amber-50 text-amber-900'
+          : open
+            ? 'border-sky-400 bg-sky-100 text-sky-900'
+            : 'border-sky-200/85 bg-white/90 text-slate-800'
+      }`}
+    >
+      {children} <span className="text-sky-700">{open ? '▾' : '▴'}</span>
+    </button>
+  )
+}
+
 export default function RoundtableStudio() {
   const [searchParams] = useSearchParams()
 
@@ -181,7 +215,10 @@ export default function RoundtableStudio() {
   const [loadingSessions, setLoadingSessions] = useState(true)
   const [sessionsError, setSessionsError] = useState<string | null>(null)
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null)
-  const [showHistoryRail, setShowHistoryRail] = useState(true)
+  const [showHistoryRail, changeHistoryRail] = useStoredFlag('trinity_rt_history_open')
+  const [composerKeptOpen, setComposerKeptOpen] = useStoredFlag('trinity_rt_composer_open')
+  // Opened for this visit by "new meeting" or a prefilled link, without changing the saved choice
+  const [composerRequested, setComposerRequested] = useState(false)
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false)
   const [stageViewMode, setStageViewMode] = useState<StageViewMode>(() => {
     try {
@@ -194,6 +231,9 @@ export default function RoundtableStudio() {
   const [rightHudExpanded, setRightHudExpanded] = useState(false)
   const [rightHudCollapsed, setRightHudCollapsed] = useState(false)
   const [streamHudCollapsed, setStreamHudCollapsed] = useState(false)
+  // Phones have room for one panel at a time, opened as a sheet above the command dock
+  const isPhone = useMediaQuery(PHONE_QUERY)
+  const [phoneSheet, setPhoneSheet] = useState<PhoneSheet | null>(null)
   const [activeDetail, setActiveDetail] = useState<RoundtableSessionDetailDTO | null>(null)
   const [isNewMode, setIsNewMode] = useState(true)
 
@@ -285,6 +325,7 @@ export default function RoundtableStudio() {
       setAgendaPrompt(
         `ประชุมสภากูรูวิเคราะห์หุ้น ${qpTicker} รอบด้าน — มูลค่าเหมาะสม ความเสี่ยง และคำแนะนำถือ/ซื้อ/ขายสำหรับพอร์ต`,
       )
+      setComposerRequested(true)
       setIsNewMode(true)
       setActiveDetail(null)
     } else if (qpAgenda === 'macro' || qpRefs) {
@@ -298,6 +339,7 @@ export default function RoundtableStudio() {
       setAgendaPrompt(
         'ประเมินภาพรวมเศรษฐกิจมหภาค สภาพคล่องโลก และจังหวะการจัดสรรเงินลงทุนในระยะถัดไป',
       )
+      setComposerRequested(true)
       setIsNewMode(true)
       setActiveDetail(null)
     }
@@ -399,6 +441,7 @@ export default function RoundtableStudio() {
       setPacedSessionId(sessionId)
       setRightHudCollapsed(false)
       setStreamHudCollapsed(false)
+      setPhoneSheet(null)
       setIsStreaming(true)
       setThinkingSpeakerId('hermes_moderator')
       setThinkingStage(initialDepth === 'deep_youtube' ? 'stage_intro' : 'opening')
@@ -550,6 +593,7 @@ export default function RoundtableStudio() {
       setIsNewMode(false)
       setRevealTurnIds(new Set())
       setMobileHistoryOpen(false)
+      setPhoneSheet('stream')
     } catch (err: unknown) {
       if (controller.signal.aborted || seq !== selectSeqRef.current || !mountedRef.current) return
       const message = isAbortError(err)
@@ -908,17 +952,31 @@ export default function RoundtableStudio() {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            void loadSessions()
-            if (!guruCatalog) void loadGuruCatalog()
-          }}
-          disabled={loadingSessions}
-          className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-sky-700 transition-colors hover:bg-sky-50 disabled:opacity-50"
-        >
-          {loadingSessions ? 'กำลังโหลด...' : 'รีเฟรช'}
-        </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              void loadSessions()
+              if (!guruCatalog) void loadGuruCatalog()
+            }}
+            disabled={loadingSessions}
+            className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-sky-700 transition-colors hover:bg-sky-50 disabled:opacity-50"
+          >
+            {loadingSessions ? 'กำลังโหลด...' : 'รีเฟรช'}
+          </button>
+          <button
+            type="button"
+            aria-label="ซ่อนแผงประวัติ"
+            title="ซ่อนแผงนี้ กดปุ่มประวัติด้านบนเพื่อเปิดอีกครั้ง"
+            onClick={() => {
+              if (mobileHistoryOpen) setMobileHistoryOpen(false)
+              else changeHistoryRail(false)
+            }}
+            className="rounded-lg px-1.5 py-0.5 text-xs font-bold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
@@ -1018,11 +1076,14 @@ export default function RoundtableStudio() {
     isStreaming || visibleTurns.length > 0 || toolRecords.length > 0
   const portfolioGuardBadge = portfolioAttachmentLabel(resolvedPortfolioAttachmentState)
 
+  const playbookNeedsAnswer = effectiveMissingPrerequisites.length > 0 || Boolean(effectiveContextDrift)
+  const phoneHidden = is3DHudMode ? 'max-md:hidden' : ''
+
   const renderStudioHeaderBar = (floatingHud: boolean) => (
     <header
       className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 backdrop-blur-xl ${
         floatingHud
-          ? 'border-sky-200/80 bg-white/86 py-1.5 shadow-lg'
+          ? 'border-sky-200/80 bg-white/90 py-1.5 shadow-lg'
           : 'border-sky-200/70 bg-white/80 py-2 shadow-sm'
       }`}
     >
@@ -1035,7 +1096,7 @@ export default function RoundtableStudio() {
             if (typeof window !== 'undefined' && window.innerWidth < 1024) {
               setMobileHistoryOpen((prev) => !prev)
             } else {
-              setShowHistoryRail((prev) => !prev)
+              changeHistoryRail(!showHistoryRail)
             }
           }}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
@@ -1055,11 +1116,14 @@ export default function RoundtableStudio() {
 
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h1 className="truncate text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">
+            {/* The app bar already names the page on phones, so the 3D room gets this row back */}
+            <h1 className={`${floatingHud ? 'max-md:sr-only ' : ''}truncate text-sm font-extrabold tracking-tight text-slate-900 sm:text-base`}>
               🎙️ Trinity Guru Roundtable Studio
             </h1>
             {activeDetail?.session.primary_ticker && (
-              <span className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+              <span
+                className={`${phoneHidden} rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-900`}
+              >
                 ${activeDetail.session.primary_ticker}
               </span>
             )}
@@ -1089,7 +1153,7 @@ export default function RoundtableStudio() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🎮 3D Roblox
+              🎮 3D<span className={phoneHidden}> Roblox</span>
             </button>
             <button
               type="button"
@@ -1101,7 +1165,7 @@ export default function RoundtableStudio() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🪪 ปกติ (2D)
+              🪪 <span className={phoneHidden}>ปกติ (</span>2D<span className={phoneHidden}>)</span>
             </button>
           </div>
         )}
@@ -1109,10 +1173,11 @@ export default function RoundtableStudio() {
         <button
           type="button"
           onClick={() => openCustomizationFor('value_guru')}
+          aria-label="ปรับแต่งกูรู & เสียง"
           className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
         >
           <SlidersIcon className="h-3.5 w-3.5 text-slate-500" />
-          <span>ปรับแต่งกูรู & เสียง</span>
+          <span className={phoneHidden}>ปรับแต่งกูรู & เสียง</span>
         </button>
         <button
           type="button"
@@ -1127,10 +1192,12 @@ export default function RoundtableStudio() {
             setRightHudExpanded(false)
             setRightHudCollapsed(false)
             setStreamHudCollapsed(false)
+            setPhoneSheet('composer')
+            setComposerRequested(true)
           }}
           className="rounded-xl border border-sky-300 bg-sky-50 px-3 py-1 text-xs font-bold text-sky-900 transition-colors hover:bg-sky-100"
         >
-          + เปิดประชุมใหม่
+          + <span className={phoneHidden}>เปิดประชุม</span>ใหม่
         </button>
       </div>
     </header>
@@ -1191,7 +1258,14 @@ export default function RoundtableStudio() {
       onCopyTurn={() => showNotice('คัดลอกข้อความกูรูแล้ว', 'success')}
       onTurnFeedback={handleTurnFeedback}
       onQuickThreadReply={submitInterjectionText}
-      onCollapseHud={is3DHudMode ? () => setStreamHudCollapsed(true) : undefined}
+      onCollapseHud={
+        is3DHudMode
+          ? () => {
+              setStreamHudCollapsed(true)
+              setPhoneSheet(null)
+            }
+          : undefined
+      }
     />
   )
 
@@ -1224,12 +1298,24 @@ export default function RoundtableStudio() {
       onRunSandboxMathChange={setRunSandboxMath}
       onSubmitInterjection={() => {
         setStreamHudCollapsed(false)
+        setPhoneSheet('stream')
         void submitInterjectionText(interjectText)
       }}
       isInterjecting={isInterjecting}
       isStreaming={isStreaming}
       canResumeDebate={canResumeDebate}
       compactHud={is3DHudMode}
+      hudMinimized={
+        isPhone ? phoneSheet !== 'composer' : !(composerKeptOpen || composerRequested)
+      }
+      onHudMinimizedChange={(minimized) => {
+        if (isPhone) {
+          setPhoneSheet(minimized ? null : 'composer')
+          return
+        }
+        setComposerRequested(false)
+        setComposerKeptOpen(!minimized)
+      }}
       onResumeDebate={() =>
         activeDetail && void startDebateStream(activeDetail.session.session_id)
       }
@@ -1248,8 +1334,14 @@ export default function RoundtableStudio() {
       decisionPlaybook={visibleDecisionPlaybook}
       pillarCoverage={visiblePillarCoverage}
       onFocusSpeakerTurn={(speakerId) => {
-        if (is3DHudMode) setStreamHudCollapsed(false)
         const target = [...visibleTurns].reverse().find((turn) => turn.speaker_id === speakerId)
+        if (is3DHudMode) {
+          // The transcript may be closed, so it has to be on the page before scrolling to the turn
+          flushSync(() => {
+            setStreamHudCollapsed(false)
+            setPhoneSheet('stream')
+          })
+        }
         if (target) {
           document
             .getElementById(`rt-turn-${target.turn_id}`)
@@ -1282,6 +1374,7 @@ export default function RoundtableStudio() {
           ? () => {
               setRightHudExpanded(false)
               setRightHudCollapsed(true)
+              setPhoneSheet(null)
             }
           : undefined
       }
@@ -1342,7 +1435,10 @@ export default function RoundtableStudio() {
   return (
     <MotionConfig reducedMotion="user">
       {is3DHudMode ? (
-        <div className="relative h-full w-full overflow-hidden bg-[#122638]">
+        <div
+          data-stage-hud-root
+          className="relative h-full w-full overflow-hidden bg-[#122638]"
+        >
           {/* Layer 0: Full-Bleed 3D Roblox Stage */}
           <div className="absolute inset-0 z-0">{stageElement}</div>
 
@@ -1354,11 +1450,12 @@ export default function RoundtableStudio() {
           {mobileDrawerAndNotice}
 
           {/* Layer 2 Left Stack: Floating History Rail + Active Live Transcript Feed */}
-          {(showHistoryRail || hasActiveStreamFeed) && (
-            <div className="pointer-events-none absolute bottom-[148px] left-3 top-[184px] z-20 flex w-[min(328px,calc(50vw-1rem))] flex-col gap-2 xl:w-[360px]">
+          {!isPhone && (showHistoryRail || hasActiveStreamFeed) && (
+            <div className="pointer-events-none absolute bottom-[148px] left-3 top-[212px] z-20 flex w-[min(328px,calc(50vw-1rem))] flex-col gap-2 xl:w-[360px]">
               {showHistoryRail && (
                 <aside
-                  className={`pointer-events-auto hidden min-h-0 w-[224px] shrink-0 flex-col rounded-2xl border border-sky-200/80 bg-white/86 p-2.5 shadow-xl backdrop-blur-xl lg:flex ${
+                  data-stage-inset="left"
+                  className={`pointer-events-auto hidden min-h-0 w-[224px] shrink-0 flex-col rounded-2xl border border-sky-200/80 bg-white/90 p-2.5 shadow-xl backdrop-blur-xl lg:flex ${
                     hasActiveStreamFeed && !streamHudCollapsed ? 'max-h-[38%]' : 'max-h-full'
                   }`}
                 >
@@ -1371,13 +1468,16 @@ export default function RoundtableStudio() {
                   <button
                     type="button"
                     onClick={() => setStreamHudCollapsed(false)}
-                    className="pointer-events-auto inline-flex items-center gap-1.5 self-start rounded-xl border border-sky-200/85 bg-white/88 px-3 py-1.5 text-[11px] font-bold text-slate-800 shadow-lg backdrop-blur-xl hover:border-sky-300 hover:bg-white"
+                    className="pointer-events-auto inline-flex items-center gap-1.5 self-start rounded-xl border border-sky-200/85 bg-white/90 px-3 py-1.5 text-[11px] font-bold text-slate-800 shadow-lg backdrop-blur-xl hover:border-sky-300 hover:bg-white"
                   >
                     <span>💬 บทสนทนา ({visibleTurns.length})</span>
                     <span className="text-sky-700">▴ กาง</span>
                   </button>
                 ) : (
-                  <div className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl shadow-xl">
+                  <div
+                    data-stage-inset="left"
+                    className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl shadow-xl"
+                  >
                     {streamElement}
                   </div>
                 ))}
@@ -1385,12 +1485,15 @@ export default function RoundtableStudio() {
           )}
 
           {/* Layer 2 Right Dock / Floating Guard & Playbook Drawer */}
-          {showRightHudPanel ? (
-            <div className="pointer-events-auto absolute bottom-[148px] right-3 top-[184px] z-20 flex w-[min(328px,calc(50vw-1rem))] flex-col rounded-2xl border border-sky-200/80 bg-white/90 p-2.5 shadow-xl backdrop-blur-xl xl:w-[356px]">
+          {isPhone ? null : showRightHudPanel ? (
+            <div
+              data-stage-inset="right"
+              className="pointer-events-auto absolute bottom-[148px] right-3 top-[212px] z-20 flex w-[min(328px,calc(50vw-1rem))] flex-col rounded-2xl border border-sky-200/80 bg-white/90 p-2.5 shadow-xl backdrop-blur-xl xl:w-[356px]"
+            >
               {playbookElement}
             </div>
           ) : (
-            <div className="pointer-events-none absolute right-3 top-[184px] z-20">
+            <div className="pointer-events-none absolute right-3 top-[212px] z-20">
               <button
                 type="button"
                 onClick={() => {
@@ -1398,7 +1501,7 @@ export default function RoundtableStudio() {
                   setRightHudExpanded(true)
                 }}
                 title={portfolioGuardBadge.detail}
-                className="pointer-events-auto inline-flex items-center gap-2 rounded-xl border border-sky-200/85 bg-white/86 px-3 py-1.5 text-[11px] font-bold text-slate-800 shadow-lg backdrop-blur-xl transition-colors hover:border-sky-300 hover:bg-white"
+                className="pointer-events-auto inline-flex items-center gap-2 rounded-xl border border-sky-200/85 bg-white/90 px-3 py-1.5 text-[11px] font-bold text-slate-800 shadow-lg backdrop-blur-xl transition-colors hover:border-sky-300 hover:bg-white"
               >
                 <span className="text-slate-600">🛡️ {portfolioGuardBadge.label}</span>
                 <span className="text-sky-700">⚖️ Playbook ▾</span>
@@ -1408,7 +1511,42 @@ export default function RoundtableStudio() {
 
           {/* Layer 2 Bottom Centered Command Dock */}
           <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-20 flex justify-center">
-            <div className="pointer-events-auto w-full max-w-[900px]">{composerElement}</div>
+            <div data-stage-inset="bottom" className="w-full max-w-[900px] space-y-1.5">
+              {isPhone && phoneSheet !== 'composer' && (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    {hasActiveStreamFeed && (
+                      <PhoneSheetButton
+                        open={phoneSheet === 'stream'}
+                        onToggle={(open) => setPhoneSheet(open ? 'stream' : null)}
+                      >
+                        💬 {activeDetail?.session.primary_ticker} บทสนทนา ({visibleTurns.length})
+                      </PhoneSheetButton>
+                    )}
+                    <PhoneSheetButton
+                      open={phoneSheet === 'playbook'}
+                      attention={playbookNeedsAnswer}
+                      onToggle={(open) => setPhoneSheet(open ? 'playbook' : null)}
+                    >
+                      ⚖️ {playbookNeedsAnswer ? 'Playbook · รอคุณตัดสินใจ' : 'Playbook'}
+                    </PhoneSheetButton>
+                  </div>
+                  {phoneSheet === 'stream' && hasActiveStreamFeed && (
+                    <div className="pointer-events-auto flex h-[40svh] flex-col rounded-2xl shadow-xl">
+                      {streamElement}
+                    </div>
+                  )}
+                  {phoneSheet === 'playbook' && (
+                    <div className="pointer-events-auto flex h-[40svh] flex-col rounded-2xl border border-sky-200/80 bg-white/90 p-2.5 shadow-xl backdrop-blur-xl">
+                      {playbookElement}
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="pointer-events-auto max-md:max-h-[62svh] max-md:overflow-y-auto">
+                {composerElement}
+              </div>
+            </div>
           </div>
         </div>
       ) : (

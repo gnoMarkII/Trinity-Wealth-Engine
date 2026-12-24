@@ -65,21 +65,21 @@ export const ROUNDTABLE_STEPPER_STEPS: readonly StepperStepSpec[] = [
     stepNumber: 4,
     shortLabel: '4. ปะทะเดือด',
     fullLabel: '4. Crossfire · ปะทะตัวต่อตัว',
-    description: 'คู่กูรูเห็นต่างเดินออกมายืนประจันหน้ากลางแท่น Crossfire Arena',
+    description: 'คู่กูรูเห็นต่างเดินออกมายืนประจันหน้ากลางพรมวงกลม',
   },
   {
     id: 'user_interjection',
     stepNumber: 5,
     shortLabel: '5. แทรกถาม',
     fullLabel: '5. เจ้าของพอร์ตแทรกถาม & Quant Math',
-    description: 'อวาตาร์ของคุณเดินจากห้อง CEO มาหน้าวง พร้อมส่งคำนวณที่ตู้ Sandbox',
+    description: 'อวาตาร์ของคุณเดินจากโต๊ะทำงานมาหน้าวง พร้อมส่งคำนวณที่ตู้เครื่องคิดเลข',
   },
   {
     id: 'synthesis',
     stepNumber: 6,
     shortLabel: '6. สรุปมติ CIO',
     fullLabel: '6. รอบที่ 3 · Hermes สรุปมติ',
-    description: 'Hermes ตกผลึกมติพอร์ตขึ้นจอ LED ใหญ่พร้อม Kill-Switch',
+    description: 'Hermes ตกผลึกมติพอร์ตขึ้นป้ายกลางโต๊ะพร้อม Kill-Switch',
   },
 ] as const
 
@@ -125,7 +125,6 @@ export interface WorkstationSlotSpec {
   deskPos: Vec3
   chairPos: Vec3
   rotY: number
-  propType: 'safe' | 'diamond' | 'rocket' | 'globe' | 'radar'
 }
 
 function buildWorkstationSlots(): Record<string, WorkstationSlotSpec> {
@@ -134,13 +133,12 @@ function buildWorkstationSlots(): Record<string, WorkstationSlotSpec> {
     x: number
     z: number
     rotY: number
-    propType: WorkstationSlotSpec['propType']
   }> = [
-    { speakerId: 'value_guru', x: -9.5, z: 5.0, rotY: -0.34, propType: 'safe' },
-    { speakerId: 'quality_guru', x: -5.0, z: 6.2, rotY: -0.22, propType: 'diamond' },
-    { speakerId: 'growth_guru', x: 0.0, z: 6.5, rotY: 0.0, propType: 'rocket' },
-    { speakerId: 'macro_tactical_guru', x: 5.0, z: 6.2, rotY: 0.22, propType: 'globe' },
-    { speakerId: 'skeptic_guru', x: 9.5, z: 5.0, rotY: 0.34, propType: 'radar' },
+    { speakerId: 'value_guru', x: -9.5, z: 5.0, rotY: -0.34 },
+    { speakerId: 'quality_guru', x: -5.0, z: 6.2, rotY: -0.22 },
+    { speakerId: 'growth_guru', x: 0.0, z: 6.5, rotY: 0.0 },
+    { speakerId: 'macro_tactical_guru', x: 5.0, z: 6.2, rotY: 0.22 },
+    { speakerId: 'skeptic_guru', x: 9.5, z: 5.0, rotY: 0.34 },
   ]
 
   const result: Record<string, WorkstationSlotSpec> = {}
@@ -153,7 +151,6 @@ function buildWorkstationSlots(): Record<string, WorkstationSlotSpec> {
       deskPos: { x: cfg.x, y: 0, z: cfg.z },
       chairPos: { x: cfg.x + backX, y: 0, z: cfg.z + backZ },
       rotY: cfg.rotY,
-      propType: cfg.propType,
     }
   }
   return result

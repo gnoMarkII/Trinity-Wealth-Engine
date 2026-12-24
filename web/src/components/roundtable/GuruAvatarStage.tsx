@@ -1,4 +1,5 @@
 import { Suspense, lazy, useState } from 'react'
+import { useStoredFlag } from '../../hooks/useStoredFlag'
 import { motion } from 'motion/react'
 import type {
   GuruPersonaDTO,
@@ -78,7 +79,8 @@ export function GuruAvatarStage({
   const [showContextGuide, setShowContextGuide] = useState(false)
   const [guideSeatId, setGuideSeatId] = useState<string>('all')
   const [is3DExpanded, setIs3DExpanded] = useState(false)
-  const [hudSeatDockOpen, setHudSeatDockOpen] = useState(true)
+  // Phones start with the seats folded so the room itself is what you see first
+  const [hudSeatDockOpen, setHudSeatDockOpen] = useStoredFlag('trinity_rt_seats_open')
   const [internalViewMode, setInternalViewMode] = useState<StageViewMode>(() => {
     try {
       const saved = window.localStorage.getItem(STAGE_VIEW_STORAGE_KEY)
@@ -199,7 +201,13 @@ export function GuruAvatarStage({
   const isHudFullBleed = hudLayout && stageViewMode === '3d'
 
   const renderCompactSeatGrid = (darkGlass: boolean) => (
-    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+    <div
+      className={
+        darkGlass
+          ? 'gap-1.5 max-md:flex max-md:overflow-x-auto md:grid md:grid-cols-3 lg:grid-cols-6'
+          : 'grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6'
+      }
+    >
       {orderedSeatIds.map((seatId) => {
         const meta = getSpeakerMeta(seatId, personas)
         const isSpeaking = activeSpeakerId === seatId
@@ -212,6 +220,8 @@ export function GuruAvatarStage({
           <div
             key={seatId}
             className={`group flex min-w-0 flex-col justify-between gap-0.5 rounded-xl border px-2 py-1 transition-colors ${
+              darkGlass ? 'max-md:w-[150px] max-md:shrink-0 ' : ''
+            }${
               darkGlass
                 ? isDisabled
                   ? 'border-dashed border-white/15 bg-slate-900/45 opacity-60 backdrop-blur-md'
@@ -486,12 +496,15 @@ export function GuruAvatarStage({
 
           {isHudFullBleed ? (
             <div className="pointer-events-none select-none absolute inset-x-3 top-[122px] z-10 flex flex-col gap-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div
+                data-stage-inset="top"
+                className="flex flex-wrap items-center justify-between gap-1.5"
+              >
                 <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     aria-expanded={hudSeatDockOpen}
-                    onClick={() => setHudSeatDockOpen((v) => !v)}
+                    onClick={() => setHudSeatDockOpen(!hudSeatDockOpen)}
                     className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md transition-colors hover:bg-slate-800/85"
                   >
                     <span>👥 ที่นั่งสภากูรู ({activeSeatCount} เสียง)</span>
@@ -499,7 +512,7 @@ export function GuruAvatarStage({
                   </button>
                   {spotlightMeta && (
                     <span
-                      className="inline-flex items-center gap-1 rounded-full border border-sky-400/50 bg-slate-900/75 px-2.5 py-0.5 text-[11px] font-semibold text-sky-100 backdrop-blur-md"
+                      className="hidden items-center gap-1 rounded-full border md:inline-flex border-sky-400/50 bg-slate-900/75 px-2.5 py-0.5 text-[11px] font-semibold text-sky-100 backdrop-blur-md"
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
                       {activeSpeakerId
@@ -508,7 +521,10 @@ export function GuruAvatarStage({
                     </span>
                   )}
                   {userRoleModels.length > 0 && (
-                    <span className="hidden rounded-full border border-amber-300/40 bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-100 backdrop-blur-md sm:inline-flex">
+                    <span
+                      title={userRoleModels.join(', ')}
+                      className="hidden max-w-[340px] truncate rounded-full border border-amber-300/40 bg-slate-900/70 px-2 py-0.5 text-[11px] font-semibold text-amber-100 backdrop-blur-md sm:block"
+                    >
                       ★ Role Models: {userRoleModels.join(', ')}
                     </span>
                   )}
@@ -542,7 +558,7 @@ export function GuruAvatarStage({
               </div>
 
               {hudSeatDockOpen && (
-                <div className="pointer-events-auto">{renderCompactSeatGrid(true)}</div>
+                <div data-stage-inset="top" className="pointer-events-auto">{renderCompactSeatGrid(true)}</div>
               )}
             </div>
           ) : (
@@ -721,7 +737,7 @@ export function GuruAvatarStage({
           aria-label="คำอธิบายกรอบคิดและจุดเน้นของกูรูแต่ละสาย"
           className={
             isHudFullBleed
-              ? 'pointer-events-auto absolute inset-x-3 top-[198px] z-30 mx-auto max-h-[calc(100%-15rem)] max-w-5xl space-y-2 overflow-y-auto rounded-2xl border border-sky-200 bg-white/95 p-3 shadow-2xl backdrop-blur-xl custom-scrollbar'
+              ? 'pointer-events-auto absolute inset-x-3 top-[150px] md:top-[252px] z-30 mx-auto lg:left-[250px] max-h-[calc(100%-16rem)] md:max-h-[calc(100%-15rem)] max-w-5xl space-y-2 overflow-y-auto rounded-2xl border border-sky-200 bg-white/95 p-3 shadow-2xl backdrop-blur-xl custom-scrollbar'
               : 'mt-2.5 space-y-2 rounded-xl border border-sky-200 bg-sky-50/45 p-2.5'
           }
         >

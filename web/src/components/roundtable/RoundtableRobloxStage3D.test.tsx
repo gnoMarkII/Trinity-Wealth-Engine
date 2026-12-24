@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import * as THREE from 'three'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GuruAvatarStage } from './GuruAvatarStage'
+import { getAvatarLook } from './avatarLooks'
 import { SPEAKER_META_MAP, STAGE_SEAT_ORDER, type SpeakerVisualMeta } from './personas'
 import {
   ALL_STAGE_CHARACTER_IDS,
@@ -14,8 +15,13 @@ import {
 } from './roundtableChoreography'
 import type { RoundtableTurnDTO } from '../../api/types'
 import { buildCentralHologramProjector, buildProfileFromOhlcv } from './roundtableHologram'
-import { createRobloxR6Avatar, disposeRobloxR6Avatar } from './roundtableRobloxAvatars'
+import {
+  animateRobloxR6Avatar,
+  createRobloxR6Avatar,
+  disposeRobloxR6Avatar,
+} from './roundtableRobloxAvatars'
 import { buildRobloxTycoonRoom } from './roundtableRobloxRoom'
+import { LIGHTING_MODES } from './stageLighting'
 
 function buildMetas(disabledIds: string[] = []): Record<string, SpeakerVisualMeta> {
   const out: Record<string, SpeakerVisualMeta> = {}
@@ -321,10 +327,15 @@ describe('Roundtable Roblox 3D Choreography & View Switcher', () => {
     expect(await screen.findByTestId('roundtable-roblox-stage-3d')).toBeInTheDocument()
     expect(window.localStorage.getItem('trinity_rt_stage_view_mode')).toBe('3d')
 
-    // Defaults to Metropolitan Morning lighting ('ยามสาย') and toggles to Night ('กลางคืน')
-    const lightBtn = screen.getByRole('button', { name: /ยามสาย/i })
-    await user.click(lightBtn)
-    expect(screen.getByRole('button', { name: /กลางคืน/i })).toBeInTheDocument()
+    // Opens in the morning, then steps through evening and night and back again
+    for (const [now, next] of [
+      [/ยามสาย/, /ยามเย็น/],
+      [/ยามเย็น/, /กลางคืน/],
+      [/กลางคืน/, /ยามสาย/],
+    ] as const) {
+      await user.click(screen.getByRole('button', { name: now }))
+      expect(screen.getByRole('button', { name: next })).toBeInTheDocument()
+    }
   })
 
   it('assigns holo_point / tap_terminal poses and subtle head-tracking around Circular Holo-Console', () => {
@@ -352,13 +363,6 @@ describe('Roundtable Roblox 3D Choreography & View Switcher', () => {
     const holo = buildCentralHologramProjector()
     expect(holo.group.name).toBe('central_holo_projector')
     expect(holo.group.userData).toMatchObject({ holoFocus: true })
-    expect(holo.group.children.length).toBeGreaterThanOrEqual(7)
-
-    const instancedParticles = holo.group.children.find(
-      (child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh,
-    )
-    expect(instancedParticles).toBeDefined()
-    expect(instancedParticles?.count).toBe(36)
 
     holo.updateState({
       primaryTicker: 'NVDA',
@@ -462,34 +466,55 @@ describe('Roundtable Roblox 3D Choreography & View Switcher', () => {
     ).toBe(false)
   })
 
-  it('builds Architectural Glass-Tile PBR multi-map floor and switches day/twilight sunlight & clouds cleanly', () => {
-    const room = buildRobloxTycoonRoom(buildMetas(), 8)
-    const floorMat = room.floorMesh.material as THREE.MeshStandardMaterial
-    expect(floorMat.map).toBeInstanceOf(THREE.CanvasTexture)
-    expect(floorMat.roughnessMap).toBeInstanceOf(THREE.CanvasTexture)
-    expect(floorMat.bumpMap).toBeInstanceOf(THREE.CanvasTexture)
-    expect(floorMat.emissiveMap).toBeInstanceOf(THREE.CanvasTexture)
-    expect(floorMat.emissiveIntensity).toBeCloseTo(0.42, 2)
+  it('keeps clouds drifting past the windows in every light, and warms the lamps after dark', () => {
+    const room = buildRobloxTycoonRoom()
+    expect((room.floorMesh.material as THREE.MeshStandardMaterial).map).toBeInstanceOf(
+      THREE.CanvasTexture,
+    )
+    const clouds = room.group.getObjectByName('drifting_clouds')!
+    const lampLight = () => {
+      let total = 0
+      room.group.traverse((o) => {
+        if (o instanceof THREE.PointLight) total += o.intensity
+      })
+      return total
+    }
+    const cloudAt = () => {
+      const m = new THREE.Matrix4()
+      ;(clouds.children[0] as THREE.InstancedMesh).getMatrixAt(0, m)
+      return new THREE.Vector3().setFromMatrixPosition(m)
+    }
 
-    const sunFx = room.group.getObjectByName('morning_sunlight_fx')
-    const clouds = room.group.getObjectByName('daytime_puffy_clouds')
-    expect(sunFx?.visible).toBe(true)
-    expect(clouds?.visible).toBe(true)
-    expect(clouds?.children.length).toBeGreaterThanOrEqual(8)
+    const lampByMode = LIGHTING_MODES.map((mode) => {
+      room.applyLightingTheme(mode)
+      expect(clouds.visible).toBe(true)
+      return lampLight()
+    })
+    expect(lampByMode[1]).toBeGreaterThan(lampByMode[0]!)
+    expect(lampByMode[2]).toBeGreaterThan(lampByMode[1]!)
 
-    room.applyLightingTheme('twilight')
-    expect(floorMat.emissiveIntensity).toBeCloseTo(0.74, 2)
-    expect(sunFx?.visible).toBe(false)
-    expect(clouds?.visible).toBe(false)
-
-    room.applyLightingTheme('day')
-    expect(floorMat.emissiveIntensity).toBeCloseTo(0.42, 2)
-    expect(sunFx?.visible).toBe(true)
-    expect(clouds?.visible).toBe(true)
-
-    room.animateRoomEffects(1.25, true, true, false, 0.6)
-    room.animateRoomEffects(2.5, false, false, true, 0)
+    // Reduced motion leaves the clouds in the sky but holds them still
+    const start = cloudAt()
+    room.animateRoomEffects(30, false, false, true, 0)
+    expect(cloudAt().distanceTo(start)).toBe(0)
+    room.animateRoomEffects(30, true, true, false, 0.6)
+    expect(cloudAt().distanceTo(start)).toBeGreaterThan(0.5)
     room.dispose()
+  })
+
+  it('gives every character a look of their own and lands seated feet on the floor', () => {
+    const ids = [...PANEL_GURU_IDS, 'hermes_moderator', 'user']
+    expect(new Set(ids.map((id) => getAvatarLook(id))).size).toBe(ids.length)
+
+    const avatar = createRobloxR6Avatar(SPEAKER_META_MAP.macro_tactical_guru!)
+    for (let i = 0; i < 240; i += 1) {
+      animateRobloxR6Avatar(avatar, 'sit_desk', i / 60, false, false, false, 0, 1 / 60)
+    }
+    avatar.root.updateMatrixWorld(true)
+    const shoes = new THREE.Box3().setFromObject(avatar.leftKnee)
+    expect(shoes.min.y).toBeGreaterThan(-0.06)
+    expect(shoes.min.y).toBeLessThan(0.08)
+    disposeRobloxR6Avatar(avatar)
   })
 
   it('disposes all four cached R6 avatar face mood textures on unmount cleanup', () => {
