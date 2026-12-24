@@ -148,17 +148,22 @@ def invoke_with_retry(
         finally:
             retries_left -= 1
 
-    # Record failure telemetry event if issues were encountered
-    if initial_issues:
+    # Outputs without warnings of their own are not checked here, so passing says nothing about them.
+    if initial_issues or hasattr(direction, "validation_warnings"):
         from validators.telemetry_hook import emit_probe_event
 
+        if not initial_issues:
+            event_type = "probe_clean_first_pass"
+        else:
+            event_type = "probe_failed" if quality.should_retry else "probe_resolved"
         emit_probe_event(
             domain="macro",
-            event_type="probe_resolved" if not quality.should_retry else "probe_failed",
+            event_type=event_type,
             issues=initial_issues,
             resolved=not quality.should_retry,
             retries_count=max_retries - retries_left,
-            context_meta={"agent": agent_name},
+            # Until 24 Dec 2026 only checks that found a problem were recorded.
+            context_meta={"agent": agent_name, "clean_recorded": True},
         )
 
     # After all retries exhausted, check if explicit fallback placeholders are needed for coverage

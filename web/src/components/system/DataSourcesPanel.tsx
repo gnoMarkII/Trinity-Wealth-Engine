@@ -4,6 +4,7 @@ import type { DataHealthDTO, DataProblemDTO, DataSourceDTO } from '../../api/typ
 import { RefreshIcon } from '../ui/AppIcons'
 import Button from '../ui/Button'
 import { TopLoadingRibbon } from '../ui/FlowSkeleton'
+import PercentCard from './PercentCard'
 
 const STATUS: Record<DataSourceDTO['status'], { label: string; tone: string }> = {
   ok: { label: 'ปกติ', tone: 'border-emerald-200 bg-emerald-50 text-emerald-800' },
@@ -186,6 +187,7 @@ export default function DataSourcesPanel() {
   const good = sources.filter((s) => s.status === 'ok')
   const waiting = sources.filter((s) => s.status === 'idle' || s.status === 'unknown')
   const unchecked = sources.filter((s) => s.status === 'unchecked')
+  const answered = problems.length + minor.length + good.length
 
   return (
     <div className="space-y-5">
@@ -217,10 +219,14 @@ export default function DataSourcesPanel() {
           โหลดสถานะข้อมูลไม่สำเร็จ{data ? ' ที่เห็นอยู่เป็นผลครั้งก่อน' : ''}
         </p>
       )}
-      {data && problems.length + minor.length + good.length === 0 && (
-        <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800">
-          ยังไม่มีผลการดึงข้อมูลให้แสดง
-        </p>
+      {data && (
+        <PercentCard
+          label="แหล่งข้อมูลที่ใช้งานได้ปกติ"
+          good={good.length}
+          total={answered}
+          detail={`ปกติ ${good.length} จาก ${answered} แหล่งที่มีผลแล้ว ไม่นับอีก ${waiting.length + unchecked.length} แหล่งที่ยังไม่รู้ผล`}
+          empty="ยังไม่มีผลการดึงข้อมูลให้แสดง"
+        />
       )}
       {data && problems.length === 0 && minor.length + good.length > 0 && (
         <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">

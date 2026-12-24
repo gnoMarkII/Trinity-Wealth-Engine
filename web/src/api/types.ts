@@ -16,6 +16,7 @@ export interface HarnessTelemetryDTO {
   resolved_rate: number
   issue_counts: Record<string, number>
   top_recurring_issues: [string, number][]
+  first_pass: Record<'equity' | 'macro', { passed: number; checked: number }>
   error?: string
 }
 

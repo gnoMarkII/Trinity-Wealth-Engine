@@ -1,6 +1,9 @@
 """Unit tests for structured_output_retry layer."""
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from unittest.mock import MagicMock
+
+import pytest
 from schemas.macro_schemas import (
     AssetAllocationView,
     AssetStance,
@@ -177,3 +180,17 @@ def test_best_of_selection_retains_better_candidate_when_retry_is_worse():
     # The returned candidate must be initial_dir (InitialBest), not worse_dir
     assert res_dir.conviction_rationale == "InitialBest"
     assert PT_EXECUTION_GUARDRAIL not in res_quality.critical_ids
+
+
+@pytest.mark.parametrize(("output", "recorded"), [
+    (SimpleNamespace(validation_warnings=[]), ["probe_clean_first_pass"]),
+    (SimpleNamespace(), []),
+])
+def test_a_clean_pass_is_recorded_only_for_output_that_was_checked(monkeypatch, output, recorded):
+    events = []
+    monkeypatch.setattr("validators.telemetry_hook._probe_recorder", lambda **event: events.append(event))
+    model = MagicMock()
+    model.with_structured_output.return_value.invoke.return_value = output
+    invoke_with_retry(model, [], MacroStrategyDirection, {})
+    assert [e["event_type"] for e in events] == recorded
+    assert all(e["resolved"] and e["context_meta"]["clean_recorded"] for e in events)

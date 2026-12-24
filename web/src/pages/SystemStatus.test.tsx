@@ -52,6 +52,14 @@ describe('Data sources', () => {
     expect(within(trouble).getByRole('img')).toHaveAccessibleName('30 วันล่าสุด มีปัญหา 1 จาก 1 วันที่ใช้งาน')
   })
 
+  it('gives the share of answering sources that work, leaving out the silent ones', async () => {
+    vi.spyOn(api, 'getDataHealth').mockResolvedValue(HEALTH)
+    open()
+    const card = (await screen.findByRole('heading', { name: 'แหล่งข้อมูลที่ใช้งานได้ปกติ' })).parentElement!
+    expect(card).toHaveTextContent('50%')
+    expect(card).toHaveTextContent('ปกติ 1 จาก 2 แหล่งที่มีผลแล้ว ไม่นับอีก 2 แหล่งที่ยังไม่รู้ผล')
+  })
+
   it('does not call a source fine before it has answered', async () => {
     vi.spyOn(api, 'getDataHealth').mockResolvedValue(HEALTH)
     open()
@@ -100,6 +108,7 @@ describe('AI work', () => {
   beforeEach(() => vi.restoreAllMocks())
   const CHECKS = {
     total_events: 64, resolved_rate: 0.9688, issue_counts: {},
+    first_pass: { equity: { passed: 55, checked: 56 }, macro: { passed: 0, checked: 0 } },
     top_recurring_issues: [['COVERAGE_WARNING_INCOMPLETE', 5], ['บทสรุปสั้นเกินไป', 1]] as [string, number][],
   }
 
@@ -112,6 +121,8 @@ describe('AI work', () => {
     expect(screen.getByText('ผ่านเกณฑ์ให้ใช้ต่อ').parentElement).toHaveTextContent('62 ครั้ง')
     expect(screen.getByText('ให้มุมมองไม่ครบสินทรัพย์หลัก 5 กลุ่ม').closest('li')).toHaveTextContent('5 ครั้ง')
     expect(screen.getByText('บทสรุปสั้นเกินไป')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'บทวิเคราะห์หุ้น' }).parentElement).toHaveTextContent('98%')
+    expect(screen.getByRole('heading', { name: 'มุมมองเศรษฐกิจ' }).parentElement).toHaveTextContent('ยังไม่มี %')
   })
 
   it('moves between tabs with the arrow keys', async () => {
@@ -135,7 +146,7 @@ describe('AI work', () => {
   })
 
   it('does not call it fine before anything was checked', async () => {
-    vi.spyOn(api, 'getHarnessTelemetry').mockResolvedValue({ total_events: 0, resolved_rate: 0, issue_counts: {}, top_recurring_issues: [] })
+    vi.spyOn(api, 'getHarnessTelemetry').mockResolvedValue({ total_events: 0, resolved_rate: 0, issue_counts: {}, top_recurring_issues: [], first_pass: CHECKS.first_pass })
     open('/data-status?tab=ai')
     expect(await screen.findByText('ยังไม่มีผลตรวจงาน AI')).toBeInTheDocument()
   })

@@ -123,6 +123,18 @@ def read_probe_events(
     return events
 
 
+def _first_pass(events: List[Dict[str, Any]]) -> Dict[str, Dict[str, int]]:
+    """How many checks each kind of work passed at once, out of those recorded whether or not they passed."""
+    totals = {domain: {"passed": 0, "checked": 0} for domain in ("equity", "macro")}
+    for event in events:
+        domain = event.get("domain")
+        # Older macro records hold only the checks that found a problem, so they give no rate.
+        if domain == "equity" or (domain == "macro" and (event.get("context_meta") or {}).get("clean_recorded")):
+            totals[domain]["checked"] += 1
+            totals[domain]["passed"] += event.get("event_type") == "probe_clean_first_pass"
+    return totals
+
+
 def aggregate_probe_statistics(
     events: Optional[List[Dict[str, Any]]] = None,
     input_path: Optional[Path | str] = None,
@@ -138,6 +150,7 @@ def aggregate_probe_statistics(
             "resolved_rate": 0.0,
             "issue_counts": {},
             "top_recurring_issues": [],
+            "first_pass": _first_pass([]),
         }
 
     resolved_count = sum(1 for e in events if e.get("resolved") is True)
@@ -154,6 +167,7 @@ def aggregate_probe_statistics(
         "resolved_rate": round(resolved_count / total_events, 4) if total_events else 0.0,
         "issue_counts": issue_freq,
         "top_recurring_issues": sorted_issues,
+        "first_pass": _first_pass(events),
     }
 
 

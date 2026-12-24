@@ -46,3 +46,16 @@ def test_record_and_read_probe_events(tmp_path: Path):
     assert stats["issue_counts"]["SUPPORTING_DATA_MISMATCH"] == 1
     assert stats["issue_counts"]["dcf_contradiction"] == 1
 
+
+def test_first_pass_share_leaves_out_records_that_only_kept_problems():
+    def event(domain, kind, **meta):
+        return {"domain": domain, "event_type": kind, "issues": [], "resolved": True, "context_meta": meta}
+
+    stats = aggregate_probe_statistics([
+        event("equity", "probe_clean_first_pass"),
+        event("equity", "probe_resolved"),
+        event("macro", "probe_resolved"),
+        event("macro", "probe_clean_first_pass", clean_recorded=True),
+        event("macro", "probe_failed", clean_recorded=True),
+    ])
+    assert stats["first_pass"] == {"equity": {"passed": 1, "checked": 2}, "macro": {"passed": 1, "checked": 2}}

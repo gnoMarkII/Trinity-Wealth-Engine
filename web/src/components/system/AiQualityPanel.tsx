@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { HarnessTelemetryDTO } from '../../api/types'
 import { TopLoadingRibbon } from '../ui/FlowSkeleton'
+import PercentCard from './PercentCard'
 
 // The macro checks report codes (schemas/warning_registry.py); the stock checks already report Thai sentences.
 const ISSUES: Record<string, string> = {
@@ -19,6 +20,18 @@ const ISSUES: Record<string, string> = {
   US_EQUITY_CONTRADICTION: 'แนะนำเพิ่มหุ้น ทั้งที่อ้างสัญญาณเศรษฐกิจที่ไม่ดี',
   REGIME_CONTRADICTION: 'สรุปว่าภาวะเศรษฐกิจเอื้อต่อการลงทุน ทั้งที่อ้างว่าเงินเฟ้อสูง',
   CONVICTION_CONTRADICTION: 'แนะนำเพิ่มทั้งหุ้นเติบโตและพันธบัตรโดยไม่อธิบายเหตุผล',
+}
+
+function FirstPass({ label, passed, checked }: { label: string; passed: number; checked: number }) {
+  return (
+    <PercentCard
+      label={label}
+      good={passed}
+      total={checked}
+      detail={`ผ่านตั้งแต่รอบแรก ${passed.toLocaleString('th-TH')} จาก ${checked.toLocaleString('th-TH')} ครั้ง`}
+      empty="เดิมบันทึกเฉพาะครั้งที่พบปัญหา % จะขึ้นหลังตรวจงานครั้งถัดไป"
+    />
+  )
 }
 
 function Figure({ label, value, warn = false }: { label: string; value: number; warn?: boolean }) {
@@ -75,15 +88,16 @@ export default function AiQualityPanel() {
         <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800">ยังไม่มีผลตรวจงาน AI</p>
       ) : (
         <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FirstPass label="บทวิเคราะห์หุ้น" {...data.first_pass.equity} />
+            <FirstPass label="มุมมองเศรษฐกิจ" {...data.first_pass.macro} />
+          </div>
           <div className="rounded-2xl border border-edge bg-white">
             <dl className="grid divide-y divide-slate-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
               <Figure label="ผลตรวจที่บันทึกไว้" value={total} />
               <Figure label="ผ่านเกณฑ์ให้ใช้ต่อ" value={passed} />
               <Figure label="ยังไม่ผ่านหลังให้แก้" value={total - passed} warn={total > passed} />
             </dl>
-            <p className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-700">
-              งานเศรษฐกิจบันทึกเฉพาะครั้งที่พบปัญหา ส่วนงานหุ้นบันทึกทุกครั้ง ตัวเลขนี้จึงใช้คิดเป็นอัตราผ่านไม่ได้
-            </p>
           </div>
           <section>
             <h2 className="mb-2 text-sm font-bold text-slate-900">ปัญหาที่พบ</h2>
