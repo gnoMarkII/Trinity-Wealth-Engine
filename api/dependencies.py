@@ -2247,6 +2247,7 @@ def get_equity_screener_service() -> EquityScreenerService:
     from tools.market.adapters.sec_frames_adapter import SecFramesAdapter
     from tools.market.adapters.yahoo_screener_adapter import (
         YahooAnnualAccountsAdapter,
+        YahooDividendAdapter,
         YahooExchangeRateAdapter,
         YahooScreenerAdapter,
     )
@@ -2257,6 +2258,7 @@ def get_equity_screener_service() -> EquityScreenerService:
         market=YahooScreenerAdapter(),
         sec_accounts=SecFramesAdapter(cache / "sec_frames"),
         other_accounts=YahooAnnualAccountsAdapter(cache / "yahoo_accounts.json"),
+        dividend_history=YahooDividendAdapter(cache / "yahoo_dividends.json"),
         exchange_rates=YahooExchangeRateAdapter(),
         store=FileScreenerSnapshotStore(data / "screener"),
     )

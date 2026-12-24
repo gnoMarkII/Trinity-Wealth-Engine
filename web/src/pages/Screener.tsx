@@ -275,6 +275,7 @@ function StockSearch({ portfolioId, watchlisted, searchParams, setParam, setToas
 
   // Results of the previous choice stay out of sight, so a rank is never read under the wrong recipe.
   const ready = !loading && !failed && ranking?.status === 'ready' ? ranking : null
+  const dividendPaused = recipe === 'dividend' && ready?.dividend_growth_as_of === null
   const held = ready && 'has_funds' in ready ? (ready as FundHeldRankingDTO) : null
   const stocks = ready?.stocks ?? []
   const symbols = stocks.map((s) => s.symbol).join(',')
@@ -347,6 +348,11 @@ function StockSearch({ portfolioId, watchlisted, searchParams, setParam, setToas
           จำนวนปีที่ปันผลโตใช้ข้อมูลวันที่ {formatThaiShortDate(ready.dividend_growth_as_of)} เพราะ Yahoo ส่งข้อมูลล่าสุดมาไม่ครบ ส่วนอื่นเป็นข้อมูลล่าสุด
         </p>
       )}
+      {ready && dividendPaused && (
+        <p role="status" className="text-xs font-semibold text-amber-900">
+          พักสูตรปันผลไว้ก่อน เพราะ Yahoo ส่งประวัติการจ่ายปันผลมาไม่พอ สูตรอื่นยังอัปเดตตามปกติ
+        </p>
+      )}
       {ready?.refresh_error && !working && (
         <p role="alert" className="text-xs font-semibold text-rose-700">
           อัปเดตล่าสุดไม่สำเร็จ กำลังแสดงข้อมูลวันที่ {formatThaiShortDate(ready.as_of)}
@@ -365,7 +371,7 @@ function StockSearch({ portfolioId, watchlisted, searchParams, setParam, setToas
         </div>
       )}
 
-      {ready && stocks.length === 0 && (
+      {ready && stocks.length === 0 && !dividendPaused && (
         <p className="rounded-2xl border border-dashed border-edge bg-white p-8 text-center text-sm text-slate-600">
           {held && !held.has_funds
             ? 'พอร์ตนี้ยังไม่มีกองทุน'

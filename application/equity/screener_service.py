@@ -10,6 +10,7 @@ from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Se
 
 from application.equity.screener_ports import (
     AnnualHistoryPort,
+    DividendHistoryPort,
     ExchangeRatePort,
     ScreenerDataError,
     ScreenerMarketPort,
@@ -17,8 +18,9 @@ from application.equity.screener_ports import (
 )
 from core.data_health import Outcome, check, report
 from core.equity_screener.eligibility import select_universe
-from core.equity_screener.models import AnnualHistory, MarketData, Membership, ScreenedStock, ScreenResult, UniverseMember
-from core.equity_screener.ranking import screen, weighted_score
+from core.equity_screener.factors import dividend_cover, usable_years, yearly_profitability
+from core.equity_screener.models import AnnualHistory, AnnualRow, DividendHistory, Membership, ScreenedStock, ScreenResult, UniverseMember
+from core.equity_screener.ranking import MIN_DIVIDEND_YIELD, screen, weighted_score
 from core.equity_screener.recipes import RECIPE_VERSION, RECIPES
 from core.equity_screener.tracking import Baseline, warnings_of
 from core.portfolio.security_identity import share_class_key
@@ -31,8 +33,14 @@ RETRY_AFTER = timedelta(minutes=10)
 MAX_UNIVERSE_DROP = Decimal("0.10")
 MAX_COVERAGE_DROP = Decimal("0.25")
 MAX_WITHOUT_RATE = Decimal("0.10")
-# How long a saved record of dividend growth may stand in; it changes about once a year per company.
-MAX_GROWTH_AGE = timedelta(days=90)
+# Above this share of companies read on an earlier day, the page says so.
+MAX_OLD_DIVIDENDS = Decimal("0.05")
+# After a merger SEC lists the new company while Yahoo can still give the old one's accounts.
+MAX_ASSETS_GAP = Decimal("0.10")
+# Looser when only a newer quarter can be compared, because a company also grows by itself.
+MAX_ASSETS_CHANGE = Decimal("1.5")
+MAX_GROSS_GAP = Decimal("0.10")
+MAX_CAPEX_GAP = Decimal("0.10")
 SNAPSHOT_FORMAT = 1
 OUTSIDE_UNIVERSE = "outside_universe"
 
@@ -55,6 +63,7 @@ class EquityScreenerService:
         market: ScreenerMarketPort,
         sec_accounts: AnnualHistoryPort,
         other_accounts: AnnualHistoryPort,
+        dividend_history: DividendHistoryPort,
         exchange_rates: ExchangeRatePort,
         store: ScreenerSnapshotPort,
         *,
@@ -64,6 +73,7 @@ class EquityScreenerService:
         self._market = market
         self._sec_accounts = sec_accounts
         self._other_accounts = other_accounts
+        self._dividend_history = dividend_history
         self._exchange_rates = exchange_rates
         self._store = store
         self._clock = clock
@@ -225,22 +235,18 @@ class EquityScreenerService:
         with check("screener.market"):
             market = self._market.fetch_market_data()
         universe, _ = select_universe(market.members)
-        market, growth = self._with_dividend_growth(market, {m.symbol for m in universe}, previous, as_of)
+        dividends, dividends_as_of = self._dividends(universe, as_of)
         with check("screener.sec_accounts") as answer:
             histories: Dict[str, AnnualHistory] = dict(
                 answer.got(self._sec_accounts.fetch_histories([m.symbol for m in universe], as_of))
             )
-        # Most foreign companies do not file yearly accounts in the SEC format, and those that do
-        # restate each year at another exchange rate, so their own currency is the better series.
-        uncovered = [m.symbol for m in universe if m.symbol not in histories or m.reporting_currency not in (None, "USD")]
-        with check("screener.other_accounts") as answer:
-            histories.update(answer.got(self._other_accounts.fetch_histories(uncovered, as_of)))
+        histories = self._with_other_accounts(universe, histories, as_of)
 
         same_recipe = previous is not None and previous["recipe_version"] == RECIPE_VERSION
         membership = (
             {name: Membership(**value) for name, value in previous["membership"].items()} if previous and same_recipe else None
         )
-        result = screen(market, histories, as_of, membership, self._usd_rates(universe, histories))
+        result = screen(market, histories, dividends, as_of, membership, self._usd_rates(universe, histories))
         self._check_against(previous, result)
         chosen = {m.name.strip().casefold(): m.symbol for m in universe}
         other_classes = {
@@ -248,31 +254,76 @@ class EquityScreenerService:
             for m in market.members
             if (name := m.name.strip().casefold()) in chosen and chosen[name] != m.symbol
         }
-        return {**self._to_snapshot(result, now), "other_classes": other_classes, "dividend_growth": growth}
+        return {**self._to_snapshot(result, now), "other_classes": other_classes, "dividend_growth": {"as_of": dividends_as_of and dividends_as_of.isoformat()}}
 
-    @staticmethod
-    def _with_dividend_growth(
-        market: MarketData, universe: Collection[str], previous: Optional[Dict[str, Any]], as_of: date
-    ) -> Tuple[MarketData, Dict[str, Any]]:
-        """Today's record of dividend growth, or the last complete one when the provider has lost much of it."""
-        today = {
-            "as_of": as_of.isoformat(),
-            "order": [s for s in market.factor_order["dividend_growth_years"] if s in universe],
-            "growers": sorted(s for s in market.dividend_growers if s in universe),
+    def _dividends(
+        self, universe: Sequence[UniverseMember], as_of: date
+    ) -> Tuple[Optional[Dict[str, DividendHistory]], Optional[date]]:
+        """Payments and the day they are complete to, or nothing when too many companies are missing."""
+        payers = [m.symbol for m in universe if m.dividend_yield_pct]
+        found = self._dividend_history.fetch_payments(payers, as_of)
+        if len(found) < len(payers) * (1 - MAX_COVERAGE_DROP):
+            report("screener.dividend_growth", Outcome.FAILED, reason=f"{len(found)} of {len(payers)} stocks")
+            log.warning("[SCREENER] | dividends of %d of %d stocks | dividend recipe paused", len(found), len(payers))
+            return None, None
+        old = [h.fetched_on for h in found.values() if h.fetched_on < as_of]
+        if len(old) <= len(payers) * MAX_OLD_DIVIDENDS:
+            report("screener.dividend_growth", Outcome.OK)
+            return found, as_of
+        report("screener.dividend_growth", Outcome.SAVED, reason=f"{len(found) - len(old)} of {len(payers)} stocks")
+        return found, min(old)
+
+    def _with_other_accounts(
+        self, universe: Sequence[UniverseMember], histories: Dict[str, AnnualHistory], as_of: date
+    ) -> Dict[str, AnnualHistory]:
+        """Fill in from the second source, one whole history at a time: years of two sources never mix."""
+        # Most foreign companies do not file yearly accounts in the SEC format, and those that do
+        # restate each year at another exchange rate, so their own currency is the better series.
+        replaced = {m.symbol for m in universe if m.symbol not in histories or m.reporting_currency not in (None, "USD")}
+        gaps = {m.symbol for m in universe if m.symbol not in replaced and not _is_complete(histories[m.symbol], as_of)}
+        # Banks and insurers are not scored on gross profit.
+        derived = {m.symbol for m in universe if m.symbol in histories and histories[m.symbol].gross_is_derived and not m.is_financial}
+        listed = {m.symbol: m.first_trade for m in universe}
+        payers = {
+            m.symbol: m.pays_dividends_from_profit
+            for m in universe
+            if m.symbol not in replaced | gaps and (m.dividend_yield_pct or 0) >= MIN_DIVIDEND_YIELD
         }
-        saved = (previous or {}).get("dividend_growth")
-        if saved is None or as_of - date.fromisoformat(saved["as_of"]) > MAX_GROWTH_AGE:
-            report("screener.dividend_growth", Outcome.OK)
-            return market, today
-        if all(len(today[k]) >= len(saved[k]) * (1 - MAX_COVERAGE_DROP) for k in ("order", "growers")):
-            report("screener.dividend_growth", Outcome.OK)
-            return market, today
-        report("screener.dividend_growth", Outcome.SAVED, reason=f"{len(today['order'])} of {len(saved['order'])} stocks")
-        log.warning(
-            "[SCREENER] | dividend growth for %d stocks, was %d | using %s", len(today["order"]), len(saved["order"]), saved["as_of"]
-        )
-        orders = {**market.factor_order, "dividend_growth_years": saved["order"]}
-        return replace(market, factor_order=orders, dividend_growers=frozenset(saved["growers"])), saved
+        # Cover from profit needs only the dividends; cover from cash also needs investment, often a partial line at SEC.
+        payers = {
+            s: from_profit
+            for s, from_profit in payers.items()
+            if not from_profit or dividend_cover(usable_years(histories[s].rows, as_of), from_profit) is None
+        }
+        unprofiled = {
+            m.symbol
+            for m in universe
+            if m.symbol not in replaced | gaps and not m.is_financial and not _yearly_profit(histories[m.symbol], as_of)
+        }
+        with check("screener.other_accounts") as answer:
+            others = answer.got(self._other_accounts.fetch_histories(sorted(replaced | gaps | derived | unprofiled | payers.keys()), as_of))
+        out = dict(histories)
+        for symbol, other in others.items():
+            if symbol not in replaced | gaps:
+                continue
+            if symbol in gaps and not _is_same_company(histories[symbol], other, listed[symbol]):
+                log.warning("[SCREENER] | %s has accounts of another company at Yahoo | not used", symbol)
+                continue
+            if symbol in replaced or _is_complete(other, as_of) or (
+                not usable_years(histories[symbol].rows, as_of) and usable_years(other.rows, as_of)
+            ):
+                sec = histories.get(symbol)
+                out[symbol] = replace(other, latest_assets=sec.latest_assets) if sec else other
+        for symbol, from_profit in payers.items():
+            other = others.get(symbol)
+            if other and _needs_other_cover(histories[symbol], other, from_profit, as_of):
+                out[symbol] = replace(out[symbol], dividend_rows=other.rows)
+        for symbol in unprofiled & others.keys():
+            other = others[symbol]
+            # An adjusted profit would flatter these next to companies judged on the reported one.
+            if not other.operating_is_adjusted and _yearly_profit(other, as_of) and _is_same_company(histories[symbol], other, None):
+                out[symbol] = replace(out[symbol], profit_rows=other.rows)
+        return {s: h if _gross_is_confirmed(h, others.get(s)) else _without_gross(h) for s, h in out.items()}
 
     def _usd_rates(self, universe: Sequence[UniverseMember], histories: Dict[str, AnnualHistory]) -> Dict[str, Decimal]:
         """Rates for every foreign currency in the accounts; refuses when many companies would be left without one."""
@@ -298,6 +349,8 @@ class EquityScreenerService:
         if len(result.stocks) < before * (1 - MAX_UNIVERSE_DROP):
             raise ScreenerDataError(f"only {len(result.stocks)} stocks, was {before}")
         for factor, count in previous["factor_coverage"].items():
+            if factor == "dividend_growth_years":  # judged on its own, because only one recipe needs it
+                continue
             if result.factor_coverage.get(factor, 0) < count * (1 - MAX_COVERAGE_DROP):
                 raise ScreenerDataError(f"{factor} covers {result.factor_coverage.get(factor, 0)} stocks, was {count}")
 
@@ -316,6 +369,60 @@ class EquityScreenerService:
         }
 
 
+def _is_complete(history: AnnualHistory, as_of: date) -> bool:
+    rows = usable_years(history.rows, as_of)
+    return bool(rows) and all(r.revenue is not None for r in rows)
+
+
+def _yearly_profit(history: AnnualHistory, as_of: date) -> List[Decimal]:
+    return yearly_profitability(usable_years(history.rows, as_of), False)
+
+
+def _same_years(a: AnnualHistory, b: AnnualHistory) -> List[Tuple[AnnualRow, AnnualRow]]:
+    return [(x, y) for x in a.rows for y in b.rows if abs((x.fiscal_end - y.fiscal_end).days) <= 10]
+
+
+def _is_same_company(sec: AnnualHistory, other: AnnualHistory, first_trade: Optional[date]) -> bool:
+    """Compare total assets at the latest year end both sources have; nothing to compare counts as the same."""
+    pairs = _same_years(sec, other)
+    if not pairs:
+        newest = max(other.rows, key=lambda r: r.fiscal_end, default=None)
+        # An old listing under a new SEC id is a successor; a new listing has just raised capital instead.
+        if not sec.is_new_filer or not sec.latest_assets or newest is None or (first_trade and first_trade > newest.fiscal_end):
+            return True
+        return 1 / MAX_ASSETS_CHANGE <= sec.latest_assets / newest.assets <= MAX_ASSETS_CHANGE
+    ours, theirs = max(pairs, key=lambda pair: pair[0].fiscal_end)
+    return abs(ours.assets - theirs.assets) <= theirs.assets * MAX_ASSETS_GAP
+
+
+def _needs_other_cover(sec: AnnualHistory, other: AnnualHistory, from_profit: bool, as_of: date) -> bool:
+    """True when SEC lacks a line for dividend cover, or its investment line leaves out a part such as software."""
+    years = usable_years(other.rows, as_of)
+    if not years or dividend_cover(years, from_profit) is None or not _is_same_company(sec, other, None):
+        return False
+    if dividend_cover(usable_years(sec.rows, as_of), from_profit) is None:
+        return True
+    capex = [(a.capex, b.capex) for a, b in _same_years(sec, other) if a.capex is not None and b.capex is not None]
+    ours, theirs = (sum(side, Decimal(0)) for side in zip(*capex)) if capex else (Decimal(0), Decimal(0))
+    return not from_profit and theirs > ours * (1 + MAX_CAPEX_GAP)
+
+
+def _gross_is_confirmed(history: AnnualHistory, other: Optional[AnnualHistory]) -> bool:
+    """A derived gross profit counts only when the second source has about the same one.
+
+    UnitedHealth and Yum name only a part of their costs as cost of sales, which makes them look far too profitable.
+    """
+    if not history.gross_is_derived:
+        return True
+    known = [(a.gross_profit, b.gross_profit) for a, b in _same_years(history, other)] if other else []
+    pairs = [(a, b) for a, b in known if a is not None and b is not None]
+    return bool(pairs) and all(abs(a - b) <= MAX_GROSS_GAP * abs(b) for a, b in pairs)
+
+
+def _without_gross(history: AnnualHistory) -> AnnualHistory:
+    return replace(history, rows=tuple(replace(r, gross_profit=None) for r in history.rows), gross_is_derived=False)
+
+
 def _recipe_score(stock: Dict[str, Any], recipe: str) -> Optional[float]:
     """Score under a recipe, also for a stock its entry rules keep off that list."""
     if recipe in stock["recipes"]:
@@ -327,7 +434,6 @@ def _recipe_score(stock: Dict[str, Any], recipe: str) -> Optional[float]:
 
 def _stock_dict(s: ScreenedStock) -> Dict[str, Any]:
     m = s.member
-    foreign = any(c not in (None, "USD") for c in (m.reporting_currency, s.accounts_currency))
     return {
         "symbol": m.symbol,
         "name": m.name,
@@ -336,8 +442,6 @@ def _stock_dict(s: ScreenedStock) -> Dict[str, Any]:
         "price": _number(m.price),
         "market_cap": _number(m.market_cap, 0),
         "trailing_pe": _number(m.trailing_pe, 2),
-        # Yahoo divides a dollar price by book value in the reporting currency, so the figure is wrong for these.
-        "price_to_book": None if foreign else _number(m.price_to_book, 2),
         "dividend_yield_pct": _number(m.dividend_yield_pct, 2),
         "reporting_currency": s.accounts_currency,
         "next_earnings": m.next_earnings.isoformat() if m.next_earnings else None,

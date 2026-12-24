@@ -6,12 +6,14 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Mapping, Optional, Sequence
 
+from core.equity_screener.dividends import DividendRecord, dividend_record
 from core.equity_screener.eligibility import select_universe
 from core.equity_screener.factors import compute_metrics, growing_years, usable_years
 from core.equity_screener.flags import WEAK_PRICE_PERCENTILE, compute_flags
 from core.equity_screener.models import (
     AnnualHistory,
     AnnualRow,
+    DividendHistory,
     MarketData,
     Membership,
     RecipeResult,
@@ -28,6 +30,8 @@ from core.equity_screener.recipes import (
 )
 
 MIN_DIVIDEND_YIELD = Decimal("2")
+MIN_DIVIDEND_GROWTH_YEARS = 5
+NO_DIVIDEND_HISTORY = "dividend_history_unknown"
 MIN_QUALITY = Decimal("30")  # for Value and Dividend
 QUALITY_MIN_CHEAPNESS = Decimal("20")
 _HUNDRED = Decimal("100")
@@ -74,7 +78,7 @@ def _quality_problem(s: ScreenedStock) -> Optional[str]:
     return "low_quality" if quality <= MIN_QUALITY else None
 
 
-def _gate(recipe: str, s: ScreenedStock, rows: Sequence[AnnualRow], growers: frozenset[str]) -> Optional[str]:
+def _gate(recipe: str, s: ScreenedStock, rows: Sequence[AnnualRow], record: Optional[DividendRecord]) -> Optional[str]:
     """Why a stock may not enter a recipe, or None."""
     financial = s.member.is_financial
     if recipe == "quality":
@@ -87,11 +91,15 @@ def _gate(recipe: str, s: ScreenedStock, rows: Sequence[AnnualRow], growers: fro
     if recipe == "growth":
         steps = growing_years(rows)
         if steps is None:
-            return "history_too_short"
+            return "revenue_unknown"
         return "growth_not_steady" if steps[1] - steps[0] > 1 else None
     if s.member.dividend_yield_pct is None or s.member.dividend_yield_pct < MIN_DIVIDEND_YIELD:
         return "yield_too_low"
-    if s.member.symbol not in growers:
+    if record is None:
+        return NO_DIVIDEND_HISTORY
+    if record.was_cut:
+        return "dividend_cut"
+    if record.years_of_growth < MIN_DIVIDEND_GROWTH_YEARS:
         return "dividend_not_growing"
     cover = s.metrics.get("dividend_cover_5y")
     if cover is None:
@@ -99,7 +107,7 @@ def _gate(recipe: str, s: ScreenedStock, rows: Sequence[AnnualRow], growers: fro
     if cover <= 1:
         return "dividend_not_covered"
     if rows[-4].revenue is None or rows[-1].revenue is None:
-        return "history_too_short"
+        return "revenue_unknown"
     if rows[-1].revenue < rows[-4].revenue:
         return "revenue_shrinking"
     return _quality_problem(s)
@@ -133,26 +141,42 @@ def _update_membership(results: Dict[str, RecipeResult], previous: Membership, a
 def screen(
     market: MarketData,
     histories: Mapping[str, AnnualHistory],
+    dividends: Optional[Mapping[str, DividendHistory]],
     as_of: date,
     previous: Mapping[str, Membership] | None = None,
     usd_rates: Mapping[str, Decimal] | None = None,
 ) -> ScreenResult:
-    """`usd_rates` gives the dollar value of one unit of each foreign currency used in the accounts."""
+    """`usd_rates` gives the dollar value of one unit of each foreign currency used in the accounts.
+
+    Without `dividends` the dividend recipe ranks nothing and its list stays as it was; the others are not affected.
+    """
     rates = {**(usd_rates or {}), "USD": Decimal(1)}
     members, excluded = select_universe(market.members)
     stocks: Dict[str, ScreenedStock] = {}
     years: Dict[str, List[AnnualRow]] = {}
+    records: Dict[str, Optional[DividendRecord]] = {}
     for m in members:
         history = histories.get(m.symbol)
         rows = usable_years(history.rows, as_of) if history else []
         source = history.source if history and rows else None
         currency = (history.currency if history and rows else None) or m.reporting_currency or "USD"
-        metrics = compute_metrics(m, rows, rates.get(currency))
+        dividend_rows = usable_years(history.dividend_rows, as_of) if history else []
+        profit_rows = usable_years(history.profit_rows, as_of) if history else []
+        metrics = compute_metrics(m, rows, rates.get(currency), as_of, dividend_rows, profit_rows)
+        paid = (dividends or {}).get(m.symbol)
+        records[m.symbol] = record = dividend_record(paid.payments, as_of, currency == "USD") if paid else None
+        if record is not None:
+            metrics["dividend_growth_years"] = Decimal(record.years_of_growth)
+        flags = compute_flags(m, rows, metrics, source, currency, as_of, history.latest_assets if history else None, profit_rows)
+        if rows and dividend_rows:
+            flags.append("cover_from_yahoo")
+        if rows and profit_rows:
+            flags.append("profit_from_yahoo")
         years[m.symbol] = rows
         stocks[m.symbol] = ScreenedStock(
             member=m,
             metrics=metrics,
-            flags=compute_flags(m, rows, metrics, source, currency, as_of),
+            flags=flags,
             fundamentals_source=source,
             accounts_currency=currency,
             fiscal_end=rows[-1].fiscal_end if rows else None,
@@ -190,12 +214,18 @@ def screen(
     not_ranked: Dict[str, Dict[str, int]] = {}
     membership: Dict[str, Membership] = {}
     for name, recipe in RECIPES.items():
+        if name == "dividend" and dividends is None:
+            for s in stocks.values():
+                s.not_ranked[name] = NO_DIVIDEND_HISTORY
+            membership[name] = (previous or {}).get(name, Membership())
+            not_ranked[name] = {NO_DIVIDEND_HISTORY: len(stocks)}
+            continue
         results: Dict[str, RecipeResult] = {}
         for symbol, s in stocks.items():
             if not years[symbol]:
                 s.not_ranked[name] = "history_too_short"
                 continue
-            reason = _gate(name, s, years[symbol], market.dividend_growers)
+            reason = _gate(name, s, years[symbol], records[symbol])
             if reason:
                 s.not_ranked[name] = reason
                 continue

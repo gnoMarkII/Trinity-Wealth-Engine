@@ -13,6 +13,7 @@ MIN_YEARS = 4
 REPORTING_LAG = timedelta(days=90)
 MAX_REPORT_AGE = timedelta(days=550)
 _HUNDRED = Decimal("100")
+PRICE_YEAR = timedelta(days=365)
 
 
 def usable_years(rows: Sequence[AnnualRow], as_of: date) -> List[AnnualRow]:
@@ -46,12 +47,18 @@ def _std(values: Sequence[Decimal]) -> Decimal:
 
 
 def yearly_profitability(rows: Sequence[AnnualRow], is_financial: bool) -> List[Decimal]:
-    """Profit over assets per year; one definition for all years so a change in reporting is not read as a trend."""
-    if not is_financial and all(r.operating_income is not None for r in rows):
-        return [r.operating_income / r.assets for r in rows]  # type: ignore[operator]
+    """Profit over assets per year; one definition for all years so a change in reporting is not read as a trend.
+
+    Older years without the figure are left off, a missing latest year is not.
+    """
     if is_financial:
         return [r.net_income / r.assets for r in rows]
-    return []
+    known: List[Decimal] = []
+    for r in reversed(rows):
+        if r.operating_income is None:
+            break
+        known.insert(0, r.operating_income / r.assets)
+    return known if len(known) >= MIN_YEARS else []
 
 
 def revenue_cagr(rows: Sequence[AnnualRow]) -> Optional[Decimal]:
@@ -75,12 +82,15 @@ def dividend_cover(rows: Sequence[AnnualRow], from_profit: bool) -> Optional[Dec
     return None if free_cash is None else free_cash / paid
 
 
-def momentum_12_1(m: UniverseMember) -> Optional[Decimal]:
+def momentum_12_1(m: UniverseMember, as_of: date) -> Optional[Decimal]:
     """Twelve-month move without roughly the last month.
 
     The 50-day average is centred about a month ago, so it stands in for the price at that time.
     """
     if m.price is None or m.avg_price_50d is None or m.change_52w_pct is None:
+        return None
+    # For a younger listing the quoted change starts at its first day, not a year ago.
+    if m.first_trade is not None and as_of - m.first_trade < PRICE_YEAR:
         return None
     growth = 1 + m.change_52w_pct / _HUNDRED
     if growth <= 0 or m.price <= 0:
@@ -88,13 +98,24 @@ def momentum_12_1(m: UniverseMember) -> Optional[Decimal]:
     return m.avg_price_50d / (m.price / growth) - 1
 
 
-def compute_metrics(m: UniverseMember, rows: Sequence[AnnualRow], usd_rate: Optional[Decimal]) -> Dict[str, Decimal]:
-    """`usd_rate` is the dollar value of one unit of the accounts' currency, None when unknown."""
-    out: Dict[str, Optional[Decimal]] = {"momentum_12_1": momentum_12_1(m)}
+def compute_metrics(
+    m: UniverseMember,
+    rows: Sequence[AnnualRow],
+    usd_rate: Optional[Decimal],
+    as_of: date,
+    dividend_rows: Sequence[AnnualRow] = (),
+    profit_rows: Sequence[AnnualRow] = (),
+) -> Dict[str, Decimal]:
+    """`usd_rate` is the dollar value of one unit of the accounts' currency, None when unknown.
+
+    Dividend cover comes from `dividend_rows` and yearly profitability from `profit_rows` alone when given:
+    one figure never mixes two sources.
+    """
+    out: Dict[str, Optional[Decimal]] = {"momentum_12_1": momentum_12_1(m, as_of)}
     if m.dividend_yield_pct is not None and m.dividend_yield_pct > 0:
         out["dividend_yield"] = m.dividend_yield_pct / _HUNDRED
     if rows:
-        profit = yearly_profitability(rows, m.is_financial)
+        profit = yearly_profitability(profit_rows or rows, m.is_financial)
         if profit:
             out["operating_profitability_5y"] = _mean(profit)
             out["latest_profitability"] = profit[-1]
@@ -111,8 +132,10 @@ def compute_metrics(m: UniverseMember, rows: Sequence[AnnualRow], usd_rate: Opti
         if all(r.equity is not None and r.equity > 0 for r in rows):
             out["roe_5y"] = _mean([r.net_income / r.equity for r in rows])  # type: ignore[operator]
         out["revenue_cagr_5y"] = revenue_cagr(rows)
-        out["dividend_cover_5y"] = dividend_cover(rows, m.pays_dividends_from_profit)
+        out["dividend_cover_5y"] = dividend_cover(dividend_rows or rows, m.pays_dividends_from_profit)
         if usd_rate is not None and m.market_cap:
+            if rows[-1].equity is not None and rows[-1].equity > 0:
+                out["latest_year_pb"] = m.market_cap / (rows[-1].equity * usd_rate)
             out["earnings_yield_5y"] = _mean([r.net_income for r in rows]) * usd_rate / m.market_cap
             if rows[-1].net_income > 0:
                 out["latest_year_pe"] = m.market_cap / (rows[-1].net_income * usd_rate)

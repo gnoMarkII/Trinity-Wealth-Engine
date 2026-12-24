@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import json
@@ -16,7 +17,7 @@ from yfinance.const import EQUITY_SCREENER_EQ_MAP
 
 from application.equity.screener_ports import ScreenerDataError
 from core.equity_screener.eligibility import MIN_MARKET_CAP
-from core.equity_screener.models import AnnualHistory, AnnualRow, MarketData, UniverseMember
+from core.equity_screener.models import AnnualHistory, AnnualRow, DividendHistory, DividendPayment, MarketData, UniverseMember
 from core.equity_screener.recipes import PROVIDER_FACTORS
 from tools._atomic_io import _atomic_write_to
 from tools.market.fx_quote import FxQuote, fetch_fx_close
@@ -31,7 +32,6 @@ ATTEMPTS = 3
 MIN_COMPLETE = 0.97
 EXCHANGES = ("NMS", "NYQ", "NGM", "NCM", "ASE")
 SECTORS = tuple(sorted(EQUITY_SCREENER_EQ_MAP["sector"]))
-MIN_DIVIDEND_GROWTH_YEARS = 5
 
 # factor -> (Yahoo field, lowest value that counts, whether a high value is good)
 _FACTOR_FIELDS: Dict[str, tuple[str, float, bool]] = {
@@ -39,7 +39,6 @@ _FACTOR_FIELDS: Dict[str, tuple[str, float, bool]] = {
     "pe": ("peratio.lasttwelvemonths", 0, False),
     "pb": ("pricebookratio.quarterly", 0, False),
     "revenue_growth_ttm": ("totalrevenues1yrgrowth.lasttwelvemonths", -1e12, True),
-    "dividend_growth_years": ("consecutive_years_of_dividend_growth_count", 0, True),
 }
 assert set(_FACTOR_FIELDS) == set(PROVIDER_FACTORS)
 
@@ -47,13 +46,18 @@ _ROW_LABELS: Dict[str, tuple[str, tuple[str, ...]]] = {
     "assets": ("balance_sheet", ("Total Assets",)),
     "equity": ("balance_sheet", ("Stockholders Equity", "Total Equity Gross Minority Interest")),
     "net_income": ("income_stmt", ("Net Income",)),
-    "operating_income": ("income_stmt", ("Operating Income", "Total Operating Income As Reported")),
+    "operating_income": ("income_stmt", ("Operating Income",)),  # without special charges
+    "operating_reported": ("income_stmt", ("Total Operating Income As Reported",)),
+    "pretax_income": ("income_stmt", ("Pretax Income",)),
+    "interest_expense": ("income_stmt", ("Interest Expense",)),
     "revenue": ("income_stmt", ("Total Revenue", "Operating Revenue")),
     "gross_profit": ("income_stmt", ("Gross Profit",)),
     "operating_cash_flow": ("cashflow", ("Operating Cash Flow",)),
     "capex": ("cashflow", ("Capital Expenditure",)),
     "dividends_paid": ("cashflow", ("Common Stock Dividend Paid", "Cash Dividends Paid")),
 }
+
+_ROW_FIELDS = tuple(f.name for f in fields(AnnualRow))
 
 
 def _dec(value: Any) -> Optional[Decimal]:
@@ -66,10 +70,19 @@ def _dec(value: Any) -> Optional[Decimal]:
     return out if out.is_finite() else None
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def _next_earnings(quote: Dict[str, Any], today: date) -> Optional[date]:
     stamps = [quote.get(k) for k in ("earningsTimestamp", "earningsTimestampStart", "earningsTimestampEnd")]
     days = [datetime.fromtimestamp(s, timezone.utc).date() for s in stamps if isinstance(s, (int, float))]
     return min((d for d in days if d >= today), default=None)
+
+
+def _first_trade(quote: Dict[str, Any]) -> Optional[date]:
+    stamp = quote.get("firstTradeDateMilliseconds")
+    # Added to the epoch because old listings started before 1970, which fromtimestamp refuses on Windows.
+    return (_EPOCH + timedelta(milliseconds=stamp)).date() if isinstance(stamp, (int, float)) else None
 
 
 class YahooScreenerAdapter:
@@ -134,9 +147,7 @@ class YahooScreenerAdapter:
             for factor, (field, lowest, high_is_good) in _FACTOR_FIELDS.items():
                 quotes = self._all(pool, [EquityQuery("gt", [field, lowest])], field, not high_is_good)
                 orders[factor] = [q["symbol"] for q in quotes]
-            years_field = _FACTOR_FIELDS["dividend_growth_years"][0]
-            growers = self._all(pool, [EquityQuery("gte", [years_field, MIN_DIVIDEND_GROWTH_YEARS])], years_field)
-        return MarketData(members, orders, frozenset(q["symbol"] for q in growers))
+        return MarketData(members, orders)
 
     def _member(self, q: Dict[str, Any], sector: str, is_reit: bool, is_manager: bool) -> UniverseMember:
         return UniverseMember(
@@ -152,10 +163,10 @@ class YahooScreenerAdapter:
             has_earnings_date=q.get("earningsTimestamp") is not None,
             next_earnings=_next_earnings(q, self._today()),
             trailing_pe=_dec(q.get("trailingPE")),
-            price_to_book=_dec(q.get("priceToBook")),
             dividend_yield_pct=_dec(q.get("dividendYield")),
             change_52w_pct=_dec(q.get("fiftyTwoWeekChangePercent")),
             avg_price_50d=_dec(q.get("fiftyDayAverage")),
+            first_trade=_first_trade(q),
         )
 
 
@@ -171,6 +182,72 @@ class YahooExchangeRateAdapter:
             # Asked as units per dollar: the other way round Yahoo rounds weak currencies to one or two digits.
             quotes = pool.map(lambda c: self._quote("USD", c), wanted)
             return {c: 1 / q.rate for c, q in zip(wanted, quotes) if q is not None}
+
+
+_CHART_URL = "https://query2.finance.yahoo.com/v8/finance/chart/{symbol}"
+
+
+def _read_payments(symbol: str) -> List[List[str]]:
+    """[day, dollars per share] of each dividend. Longer steps than a month make Yahoo drop payments."""
+    response = get_yahoo_session().get(
+        _CHART_URL.format(symbol=symbol), params={"range": "30y", "interval": "1mo", "events": "div"}, timeout=20
+    )
+    response.raise_for_status()
+    events = response.json()["chart"]["result"][0].get("events", {}).get("dividends", {})
+    return sorted([(_EPOCH + timedelta(seconds=e["date"])).date().isoformat(), str(e["amount"])] for e in events.values())
+
+
+class YahooDividendAdapter:
+    """Implements DividendHistoryPort, keeping the last good answer of each company for the days Yahoo fails."""
+
+    KEEP = timedelta(days=90)  # a dividend changes about once a year
+    GIVE_UP_AFTER = 30
+
+    def __init__(self, cache_file: Path, read_payments: Callable[[str], List[List[str]]] = _read_payments) -> None:
+        self._cache_file = cache_file
+        self._read_payments = read_payments
+
+    def fetch_payments(self, symbols: Iterable[str], as_of: date) -> Dict[str, DividendHistory]:
+        cache = _load_cache(self._cache_file)
+        wanted = sorted(set(symbols))
+        today = as_of.isoformat()
+        failed: List[str] = []
+
+        def read(symbol: str) -> Optional[List[List[str]]]:
+            if len(failed) >= self.GIVE_UP_AFTER:
+                return None
+            try:
+                return self._read_payments(symbol)
+            except Exception as exc:
+                failed.append(symbol)
+                log.warning("Yahoo dividends failed for %s: %s", symbol, type(exc).__name__)
+                return None
+
+        missing = [s for s in wanted if cache.get(s, {}).get("fetched_on") != today]
+        if missing:
+            with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+                for symbol, payments in zip(missing, pool.map(read, missing)):
+                    if payments:  # these companies pay, so an empty answer is a gap
+                        cache[symbol] = {"fetched_on": today, "payments": payments}
+            self._cache_file.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_to(self._cache_file, json.dumps(cache, separators=(",", ":")))
+        out: Dict[str, DividendHistory] = {}
+        for symbol in wanted:
+            entry = cache.get(symbol)
+            if entry and as_of - date.fromisoformat(entry["fetched_on"]) <= self.KEEP:
+                payments = tuple(DividendPayment(date.fromisoformat(day), Decimal(amount)) for day, amount in entry["payments"])
+                out[symbol] = DividendHistory(payments, date.fromisoformat(entry["fetched_on"]))
+        return out
+
+
+def _load_cache(path: Path) -> Dict[str, Any]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("Screener cache %s is unreadable and will be rebuilt: %s", path.name, exc)
+        return {}
 
 
 _STATEMENTS_URL = "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}"
@@ -195,11 +272,30 @@ def _read_currencies(symbol: str) -> Dict[str, str]:
     return out
 
 
+def _operating_profit(rows: Sequence[Dict[str, Any]]) -> tuple[List[Optional[Decimal]], bool]:
+    """One measure for all years, and whether it is Yahoo's own one that leaves out special charges.
+
+    The reported line is the one SEC has. Profit before tax plus interest stands in for it there too.
+    """
+    reported = [r.get("operating_reported") for r in rows]
+    if None not in reported:
+        return reported, False
+    before_interest = [
+        None if r.get("pretax_income") is None or r.get("interest_expense") is None else r["pretax_income"] + r["interest_expense"]
+        for r in rows
+    ]
+    if None not in before_interest:
+        return before_interest, False
+    return [r.get("operating_income") for r in rows], True
+
+
 class YahooAnnualAccountsAdapter:
     """Implements AnnualHistoryPort one company at a time, keeping answers on disk for a month."""
 
     KEEP = timedelta(days=30)
     KEEP_EMPTY = timedelta(days=7)
+    # Yahoo refuses everything after some 800 companies in a row. Saved accounts can wait for the next refresh.
+    MAX_RENEWED = 250
 
     def __init__(
         self,
@@ -212,13 +308,15 @@ class YahooAnnualAccountsAdapter:
         self._read_currencies = read_currencies
 
     def fetch_histories(self, symbols: Iterable[str], as_of: date) -> Dict[str, AnnualHistory]:
-        cache = self._load()
+        cache = _load_cache(self._cache_file)
         wanted = sorted(set(symbols))
-        missing = [s for s in wanted if not self._is_fresh(cache.get(s), as_of)]
+        old = sorted((s for s in wanted if s in cache and not self._is_fresh(cache[s], as_of)), key=lambda s: cache[s]["fetched_on"])
+        missing = [s for s in wanted if s not in cache] + old[: self.MAX_RENEWED]
         if missing:
             with ThreadPoolExecutor(max_workers=WORKERS) as pool:
                 for symbol, rows in zip(missing, pool.map(self._fetch, missing)):
-                    if rows is not None:
+                    # Yahoo sometimes answers with nothing for a company it has; the saved accounts stay then.
+                    if rows or (rows is not None and not cache.get(symbol, {}).get("rows")):
                         cache[symbol] = {"fetched_on": as_of.isoformat(), "rows": rows}
             self._cache_file.parent.mkdir(parents=True, exist_ok=True)
             _atomic_write_to(self._cache_file, json.dumps(cache))
@@ -229,17 +327,8 @@ class YahooAnnualAccountsAdapter:
                 out[symbol] = self._history(rows)
         return out
 
-    def _load(self) -> Dict[str, Any]:
-        try:
-            return json.loads(self._cache_file.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError) as exc:
-            log.warning("Screener accounts cache is unreadable and will be rebuilt: %s", exc)
-            return {}
-
     def _is_fresh(self, entry: Optional[Dict[str, Any]], as_of: date) -> bool:
-        if not entry or any("currency" not in row for row in entry["rows"]):  # saved before currencies were kept
+        if not entry or any(not {"currency", *_ROW_LABELS} <= row.keys() for row in entry["rows"]):  # saved before a line was kept
             return False
         keep = self.KEEP if entry["rows"] else self.KEEP_EMPTY
         return as_of - date.fromisoformat(entry["fetched_on"]) < keep
@@ -274,9 +363,16 @@ class YahooAnnualAccountsAdapter:
     def _history(cls, raw: List[Dict[str, Optional[str]]]) -> AnnualHistory:
         """Years in the currency of the latest report; earlier ones in another currency cannot be compared with it."""
         currency = max(raw, key=lambda r: r["fiscal_end"] or "").get("currency")
-        return AnnualHistory(tuple(cls._row(r) for r in raw if r.get("currency") == currency), "yahoo", currency)
+        rows = [cls._amounts(r) for r in raw if r.get("currency") == currency]
+        profit, is_adjusted = _operating_profit(rows)
+        return AnnualHistory(
+            tuple(AnnualRow(**{**{k: r.get(k) for k in _ROW_FIELDS}, "operating_income": p}) for r, p in zip(rows, profit)),  # type: ignore[arg-type]
+            "yahoo",
+            currency,
+            operating_is_adjusted=is_adjusted,
+        )
 
     @staticmethod
-    def _row(raw: Dict[str, Optional[str]]) -> AnnualRow:
-        amounts = {k: Decimal(v) if v is not None else None for k, v in raw.items() if k not in ("fiscal_end", "currency")}
-        return AnnualRow(fiscal_end=date.fromisoformat(raw["fiscal_end"]), **amounts)  # type: ignore[arg-type]
+    def _amounts(raw: Dict[str, Optional[str]]) -> Dict[str, Any]:
+        amounts: Dict[str, Any] = {k: Decimal(v) if v is not None else None for k, v in raw.items() if k not in ("currency", "fiscal_end")}
+        return {**amounts, "fiscal_end": date.fromisoformat(raw["fiscal_end"] or "")}

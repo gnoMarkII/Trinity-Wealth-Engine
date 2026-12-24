@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, Iterable, Optional, Protocol, Sequence
 
-from core.equity_screener.models import AnnualHistory, MarketData
+from core.equity_screener.models import AnnualHistory, DividendHistory, MarketData
 from core.opportunity_finder.models import FundHeldStocks, ListedStock, PortfolioFit
 
 
@@ -22,6 +22,12 @@ class ScreenerMarketPort(Protocol):
 class AnnualHistoryPort(Protocol):
     def fetch_histories(self, symbols: Iterable[str], as_of: date) -> Dict[str, AnnualHistory]:
         """Yearly accounts for the symbols the source knows. Raises ScreenerDataError when it cannot answer."""
+        ...
+
+
+class DividendHistoryPort(Protocol):
+    def fetch_payments(self, symbols: Iterable[str], as_of: date) -> Dict[str, DividendHistory]:
+        """Dividends paid, for the symbols that could be read now or not long ago."""
         ...
 
 

@@ -1,5 +1,5 @@
 """Screener adapters against recorded-shape answers; nothing here reaches the network."""
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import json
 
@@ -12,6 +12,7 @@ from tools.market.adapters.screener_snapshot_store import FileScreenerSnapshotSt
 from tools.market.adapters.yahoo_screener_adapter import (
     PAGE_SIZE,
     YahooAnnualAccountsAdapter,
+    YahooDividendAdapter,
     YahooExchangeRateAdapter,
     YahooScreenerAdapter,
 )
@@ -108,6 +109,29 @@ def test_yahoo_accounts_are_read_once_a_month(tmp_path):
     assert asked == ["TSM", "TSM"]
 
 
+def test_old_accounts_are_renewed_a_part_at_a_time_and_used_meanwhile(tmp_path):
+    """All were first read on one day, so all grow old on one day, more than Yahoo answers in a row."""
+    asked = []
+    adapter = YahooAnnualAccountsAdapter(tmp_path / "y.json", lambda s: asked.append(s) or FakeTicker(), in_twd)
+    adapter.MAX_RENEWED = 2
+    adapter.fetch_histories(["A", "B", "C"], TODAY)
+    asked.clear()
+    later = TODAY + timedelta(days=40)
+    assert set(adapter.fetch_histories(["A", "B", "C", "NEW"], later)) == {"A", "B", "C", "NEW"}
+    assert sorted(asked) == ["A", "B", "NEW"]
+    asked.clear()
+    adapter.fetch_histories(["A", "B", "C", "NEW"], later)
+    assert asked == ["C"]
+
+
+def test_an_empty_answer_does_not_replace_saved_accounts(tmp_path):
+    path, empty = tmp_path / "y.json", FakeTicker()
+    empty.income_stmt = pd.DataFrame()
+    YahooAnnualAccountsAdapter(path, lambda _: FakeTicker(), in_twd).fetch_histories(["UMC"], TODAY)
+    later = YahooAnnualAccountsAdapter(path, lambda _: empty, in_twd).fetch_histories(["UMC", "NEW"], TODAY + timedelta(days=40))
+    assert set(later) == {"UMC"}
+
+
 def test_yahoo_accounts_failure_is_asked_again(tmp_path):
     def fail(_):
         raise RuntimeError("down")
@@ -138,12 +162,75 @@ def test_accounts_saved_without_a_currency_are_read_again(tmp_path):
     assert history.currency == "TWD"
 
 
+def yearly_income(*years):
+    """One income statement column a year, newest first; every year has Yahoo's own adjusted profit of 900."""
+    ends = [f"{2025 - i}-12-31" for i in range(len(years))]
+    ticker = FakeTicker()
+    ticker.income_stmt = pd.DataFrame({pd.Timestamp(e): {"Net Income": 80.0, "Operating Income": 900.0, **y} for e, y in zip(ends, years)})
+    for name in ("balance_sheet", "cashflow"):
+        column = getattr(ticker, name).iloc[:, 0]
+        setattr(ticker, name, pd.DataFrame({pd.Timestamp(e): column for e in ends}))
+    return ticker, dict.fromkeys(ends, "USD")
+
+
+@pytest.mark.parametrize(("years", "profit", "adjusted"), [
+    (({"Total Operating Income As Reported": 100.0, "Pretax Income": 1.0, "Interest Expense": 1.0},) * 2, [100, 100], False),
+    (({"Total Operating Income As Reported": 100.0, "Pretax Income": 60.0, "Interest Expense": 5.0},
+      {"Pretax Income": 50.0, "Interest Expense": 5.0}), [65, 55], False),  # never one measure for one year, another for the next
+    (({"Pretax Income": 60.0}, {"Pretax Income": 50.0, "Interest Expense": 5.0}), [900, 900], True),
+])
+def test_yahoo_operating_profit_is_the_reported_one_when_possible(tmp_path, years, profit, adjusted):
+    """Illumina's impairments and Take-Two's write-downs are left out of the line Yahoo calls operating income."""
+    ticker, currencies = yearly_income(*years)
+    history = YahooAnnualAccountsAdapter(tmp_path / "y.json", lambda _: ticker, lambda _: currencies).fetch_histories(["ILMN"], TODAY)["ILMN"]
+    assert [r.operating_income for r in history.rows] == profit
+    assert history.operating_is_adjusted is adjusted
+
+
 def test_exchange_rates_are_dollars_per_unit_and_gaps_stay_gaps():
     def quote(source, target):
         assert source == "USD"
         return FxQuote("USD", "IDR", Decimal(16000), "2026-12-22", "USDIDR=X") if target == "IDR" else None
 
     assert YahooExchangeRateAdapter(quote).fetch_usd_rates(["IDR", "KZT"]) == {"IDR": Decimal(1) / 16000}
+
+
+def test_payments_are_read_daily_and_the_last_good_answer_stands_in(tmp_path):
+    asked, answers = [], {"KO": [["2026-12-01", "0.53"]], "PEP": [["2026-12-04", "1.4"]]}
+
+    def read(symbol):
+        asked.append(symbol)
+        if answers[symbol] is None:
+            raise RuntimeError("down")
+        return answers[symbol]
+
+    adapter = YahooDividendAdapter(tmp_path / "d.json", read)
+    first = adapter.fetch_payments(["KO", "PEP"], TODAY)
+    assert first["KO"].payments[0].amount == Decimal("0.53") and first["KO"].fetched_on == TODAY
+    adapter.fetch_payments(["KO", "PEP"], TODAY)
+    assert sorted(asked) == ["KO", "PEP"]
+    answers.update(KO=None, PEP=[])  # an error, and an empty answer for a company that pays
+    assert adapter.fetch_payments(["KO", "PEP"], TODAY + timedelta(days=90)) == first
+    assert adapter.fetch_payments(["KO", "PEP"], TODAY + timedelta(days=91)) == {}
+
+
+def test_payments_stop_being_asked_when_yahoo_is_down(tmp_path):
+    asked = []
+
+    def down(symbol):
+        asked.append(symbol)
+        raise RuntimeError("down")
+
+    assert YahooDividendAdapter(tmp_path / "d.json", down).fetch_payments([f"S{i}" for i in range(500)], TODAY) == {}
+    assert len(asked) < 40
+
+
+def test_first_trading_day_may_be_before_1970():
+    old, new = quote("KO", firstTradeDateMilliseconds=-252322200000), quote("MDA", firstTradeDateMilliseconds=1773322200000)
+    adapter = YahooScreenerAdapter(today=lambda: TODAY)
+    assert adapter._member(old, "X", False, False).first_trade == date(1962, 1, 2)
+    assert adapter._member(new, "X", False, False).first_trade == date(2026, 3, 12)
+    assert adapter._member(quote("A"), "X", False, False).first_trade is None
 
 
 def d(text):
@@ -187,7 +274,7 @@ THREE_YEARS = ("2023-12-31", "2024-12-31", "2025-12-31")
 
 
 def yearly(*values):
-    return dict(zip(THREE_YEARS, values))
+    return {end: v for end, v in zip(THREE_YEARS, values) if v is not None}
 
 
 PRETAX = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
@@ -284,6 +371,21 @@ def test_sec_revenue_is_the_total_not_one_part():
     assert [r.revenue for r in sec.build_history(from_costs, 1).rows] == [500, 520, 540]
 
 
+def test_sec_revenue_lines_that_disagree_are_settled_by_the_costs_or_refused():
+    base = dict(NetIncomeLoss=yearly(60, 60, 60), Assets=yearly(9000, 9000, 9000))
+    # Hasbro: "Revenues" also counts sales between its own units.
+    hasbro = facts(
+        **base, Revenues=yearly(6420, 6666, 5711), RevenueFromContractWithCustomerExcludingAssessedTax=yearly(6420, 5857, 5003),
+        OperatingIncomeLoss=yearly(763, 408, 690), CostsAndExpenses=yearly(5657, 5449, 4313),
+    )
+    assert [r.revenue for r in sec.build_history(hasbro, 1).rows] == [6420, 5857, 5003]
+    # Arcus: the line known for every year holds only a part of the income.
+    arcus = dict(RevenueFromContractWithCustomerExcludingAssessedTax=yearly(38, 37, 51))
+    assert sec.build_history(facts(**base, **arcus, Revenues={"2025-12-31": 258}), 1) is None
+    # General Mills: here "Revenues" is the smaller part.
+    assert sec.build_history(facts(**base, **arcus, Revenues={"2025-12-31": 20}), 1) is not None
+
+
 def test_sec_operating_income_is_rebuilt_for_all_years_or_none():
     base = dict(
         NetIncomeLoss=yearly(60, 60, 60), Assets=yearly(1000, 1000, 1000), OperatingIncomeLoss=yearly(500),
@@ -373,3 +475,21 @@ def test_store_keeps_the_first_result_of_a_month(tmp_path):
     assert json.loads((tmp_path / "monthly" / "2026-12_v1.json").read_text(encoding="utf-8"))["n"] == 1
     (tmp_path / "latest.json").write_text("{", encoding="utf-8")
     assert store.load_latest() is None
+
+
+def test_sec_id_without_yearly_accounts_still_gives_its_latest_assets():
+    end = d("2026-09-30")
+    quarters = {"Assets": {7: {d("2026-06-30"): Decimal(90), end: Decimal(130)}}}
+    new = sec.SecFramesAdapter._history(quarters, 7)
+    assert (new.rows, new.latest_assets, new.is_new_filer) == ((), Decimal(130), True)
+    assert sec.SecFramesAdapter._history({}, 7) is None
+    refused = sec.SecFramesAdapter._history({**quarters, "NetIncomeLoss": {7: {d("2025-12-31"): Decimal(1)}}}, 7)
+    assert refused.rows == () and refused.is_new_filer is False
+
+
+def test_sec_operating_profit_is_derived_when_that_covers_more_years():
+    base = dict(Assets=yearly(1000, 1000, 1000), NetIncomeLoss=yearly(80, 80, 80), **{PRETAX: yearly(100, 110, 120)})
+    interest = facts(**base, OperatingIncomeLoss=yearly(90, None, None), InterestExpense=yearly(None, 5, 5))
+    assert [r.operating_income for r in sec.build_history(interest, 1).rows] == [None, 115, 125]
+    reported = facts(**base, OperatingIncomeLoss=yearly(None, 95, 105), InterestExpense=yearly(5, 5, None))
+    assert [r.operating_income for r in sec.build_history(reported, 1).rows] == [None, 95, 105]

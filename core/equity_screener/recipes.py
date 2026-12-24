@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Dict, Mapping
 
-RECIPE_VERSION = "us-1.1"
+RECIPE_VERSION = "us-1.2"
 
 # A recipe is scored only when the factors a stock has carry at least this share of the weight.
 MIN_WEIGHT_PCT = Decimal("70")
@@ -14,8 +14,8 @@ ENTER_PERCENTILE = Decimal("80")
 EXIT_PERCENTILE = Decimal("65")
 
 # Factors the market data provider ranks for us (best first).
-PROVIDER_FACTORS = ("ev_ebitda", "pe", "pb", "revenue_growth_ttm", "dividend_growth_years")
-# Factors computed here from several years of accounts or from quotes; higher is better.
+PROVIDER_FACTORS = ("ev_ebitda", "pe", "pb", "revenue_growth_ttm")
+# Factors computed here from several years of accounts, payments or from quotes; higher is better.
 COMPUTED_FACTORS = (
     "operating_profitability_5y",
     "gross_profitability_5y",
@@ -27,6 +27,7 @@ COMPUTED_FACTORS = (
     "revenue_cagr_5y",
     "momentum_12_1",
     "dividend_yield",
+    "dividend_growth_years",
     "dividend_cover_5y",
 )
 

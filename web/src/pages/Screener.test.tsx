@@ -40,7 +40,7 @@ const stock = (symbol: string, rank: number, changes: Partial<ScreenerStockDTO> 
     { name: 'ev_ebitda', weight: 30, percentile: 20 },
     { name: 'pe', weight: 20, percentile: null },
   ],
-  metrics: { earnings_yield_5y: 0.123, latest_year_pe: 8.4 },
+  metrics: { earnings_yield_5y: 0.123, latest_year_pe: 8.4, latest_year_pb: 2.5 },
   flags: [],
   price: 50,
   market_cap: 12_300_000_000,
@@ -132,6 +132,26 @@ describe('Screener page', () => {
     await waitFor(() => expect(api.getScreenerRanking).toHaveBeenLastCalledWith('value', undefined))
     expect(await screen.findByText('DOX Inc.')).toBeInTheDocument()
     expect(screen.queryByText(/จำนวนปีที่ปันผลโตใช้ข้อมูล/)).not.toBeInTheDocument()
+  })
+
+  it('says that the dividend recipe is paused instead of showing an empty list', async () => {
+    vi.mocked(api.getScreenerRanking).mockImplementation(async (recipe) =>
+      ranking(recipe === 'dividend' ? { recipe, stocks: [], ranked_count: 0, dividend_growth_as_of: null } : { recipe, dividend_growth_as_of: null }))
+    show('/screener?recipe=dividend')
+    expect(await screen.findByText(/พักสูตรปันผลไว้ก่อน/)).toBeInTheDocument()
+    expect(screen.queryByText(/ไม่มีหุ้นใน sector นี้/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'ราคาถูก' }))
+    expect(await screen.findByText('DOX Inc.')).toBeInTheDocument()
+    expect(screen.queryByText(/พักสูตรปันผลไว้ก่อน/)).not.toBeInTheDocument()
+  })
+
+  it('shows price to book from the accounts and warns when the company changed size', async () => {
+    vi.mocked(api.getScreenerRanking).mockResolvedValue(ranking({ stocks: [stock('SNN', 1, { flags: ['size_changed'] })] }))
+    show('/screener')
+    expect((await screen.findAllByText('ขนาดเปลี่ยนมาก')).length).toBeGreaterThan(0)
+    await userEvent.click(screen.getByRole('button', { name: 'รายละเอียด SNN' }))
+    expect(await screen.findByText('P/B จากงบปีล่าสุด')).toBeInTheDocument()
+    expect(screen.getByText('2.5 เท่า')).toBeInTheDocument()
   })
 
   it('opens a stock from the map with its details and actions, and counts what the map cannot show', async () => {

@@ -1,4 +1,5 @@
 """Background building, failure handling and the HTTP contract of the screener."""
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -11,7 +12,8 @@ from api.dependencies import get_equity_screener_service
 from api.routers.screener_router import router
 from application.equity.screener_ports import ScreenerDataError
 from application.equity.screener_service import EquityScreenerService, ScreenerUnavailableError
-from tests.unit.equity_screener.test_ranking import history, market, member
+from core.equity_screener.models import AnnualHistory, DividendHistory
+from tests.unit.equity_screener.test_ranking import RISING, history, market, member
 
 
 class Clock:
@@ -44,19 +46,23 @@ class World:
         self.store = Store()
         self.members = {}
         self.rates = {"TWD": Decimal("0.03")}
-        self.dividend_record = None  # symbols with a record of dividend growth; all when None
+        self.paid = {}  # symbol -> day its payments were read, None when unknown; today for the rest
+        self.sec = {}  # symbol -> history that SEC gives instead of a complete one
+        self.elsewhere = {}
         self.service = self.new_service()
 
+    def pay_no_dividends(self):
+        """Accounts of companies that pay are read from both sources."""
+        self.members = {s: member(s, dividend_yield_pct=None) for s in self.symbols}
+
     def new_service(self):
-        return EquityScreenerService(self, SecAccounts(self), OtherAccounts(self), Rates(self), self.store, clock=self.clock, start=self.jobs.append)
+        return EquityScreenerService(self, SecAccounts(self), OtherAccounts(self), Dividends(self), Rates(self), self.store, clock=self.clock, start=self.jobs.append)
 
     def fetch_market_data(self):
         if self.error:
             raise self.error
         members = [self.members.get(s) or member(s) for s in self.symbols]
-        if self.dividend_record is None:
-            return market(members)
-        return market(members, growers=self.dividend_record, dividend_growth_years=self.dividend_record)
+        return market(members)
 
     def run(self):
         while self.jobs:
@@ -68,13 +74,23 @@ class SecAccounts:
         self.world = world
 
     def fetch_histories(self, symbols, as_of: date):
-        return {s: history((200 - i,) * 5) for i, s in enumerate(symbols) if not s.startswith("F")}
+        found = {s: history((200 - i,) * 5) for i, s in enumerate(symbols) if not s.startswith("F")}
+        return {**found, **self.world.sec}
 
 
 class OtherAccounts(SecAccounts):
     def fetch_histories(self, symbols, as_of: date):
         self.world.asked_elsewhere = list(symbols)
-        return {s: history(source="yahoo") for s in symbols}
+        return {s: self.world.elsewhere.get(s) or history(source="yahoo") for s in symbols}
+
+
+class Dividends:
+    def __init__(self, world):
+        self.world = world
+
+    def fetch_payments(self, symbols, as_of: date):
+        days = {s: self.world.paid.get(s, as_of) for s in symbols}
+        return {s: DividendHistory(RISING.payments, day) for s, day in days.items() if day is not None}
 
 
 class Rates:
@@ -185,13 +201,15 @@ def test_membership_survives_a_restart(world):
 
 def test_only_companies_without_sec_accounts_are_asked_elsewhere():
     world = World(["A", "FOREIGN"])
-    world.members["FOREIGN"] = member("FOREIGN", reporting_currency="TWD", price_to_book=66)
+    world.pay_no_dividends()
+    world.members["FOREIGN"] = member("FOREIGN", reporting_currency="TWD")
     world.service.start_refresh()
     world.run()
     assert world.asked_elsewhere == ["FOREIGN"]
     stock = next(s for s in world.store.saved[0]["stocks"] if s["symbol"] == "FOREIGN")
-    assert stock["price_to_book"] is None and stock["fundamentals_source"] == "yahoo"
+    assert stock["fundamentals_source"] == "yahoo"
     assert stock["metrics"]["earnings_yield_5y"] is not None
+    assert stock["metrics"]["latest_year_pb"] == pytest.approx(stock["market_cap"] / (600 * 0.03))
 
 
 def test_ranking_is_refused_when_exchange_rates_are_missing():
@@ -231,27 +249,153 @@ def refresh_later(world, days):
     return world.service.get_ranking("dividend")
 
 
-def test_lost_dividend_growth_record_is_replaced_by_the_last_complete_one():
+def test_saved_payments_stand_in_and_their_day_is_shown():
     world = World([f"S{i}" for i in range(10)])
-    first = refresh_later(world, 0)
-    assert first["ranked_count"] > 1 and first["dividend_growth_as_of"] == first["as_of"] == "2026-12-22"
-
-    world.dividend_record = ["S9"]
-    world.members["S0"] = member("S0", price=Decimal(111))
-    for day in ("2026-12-23", "2026-12-24"):  # the saved record lasts more than one refresh
-        kept = refresh_later(world, 1)
-        assert kept["refresh_error"] is None and kept["as_of"] == day
-        assert kept["dividend_growth_as_of"] == "2026-12-22"
-        assert [s["symbol"] for s in kept["stocks"]] == [s["symbol"] for s in first["stocks"]]
-    assert next(s for s in world.service.stocks() if s["symbol"] == "S0")["price"] == 111
-
-    world.dividend_record = None
-    assert refresh_later(world, 1)["dividend_growth_as_of"] == "2026-12-25"
+    world.paid = {"S1": date(2026, 12, 20), "S2": date(2026, 12, 18)}
+    shown = refresh_later(world, 0)
+    assert shown["ranked_count"] > 1
+    assert shown["dividend_growth_as_of"] == "2026-12-18" and shown["as_of"] == "2026-12-22"
+    world.paid = {}
+    assert refresh_later(world, 1)["dividend_growth_as_of"] == "2026-12-23"
 
 
-def test_dividend_growth_record_that_is_too_old_is_not_used():
+def test_lost_payments_pause_only_the_dividend_list():
     world = World([f"S{i}" for i in range(10)])
+    world.members["S0"] = member("S0", dividend_yield_pct=Decimal(5))
     refresh_later(world, 0)
-    world.dividend_record = ["S9"]
-    assert "dividend_growth_years covers 1" in refresh_later(world, 91)["refresh_error"]
-    assert len(world.store.saved) == 1
+    members = world.store.saved[-1]["membership"]["dividend"]["members"]
+    assert members == {"S0": "2026-12-22"}
+    world.paid = {f"S{i}": None for i in range(3)}
+    world.members["S0"] = member("S0", price=Decimal(111), dividend_yield_pct=Decimal(5))
+    paused = refresh_later(world, 1)
+    assert paused["refresh_error"] is None and paused["as_of"] == "2026-12-23"
+    assert paused["ranked_count"] == 0 and paused["dividend_growth_as_of"] is None
+    assert world.service.get_ranking("growth")["ranked_count"] == 10
+    assert world.store.saved[-1]["membership"]["dividend"]["members"] == members
+    assert next(s for s in world.service.stocks() if s["symbol"] == "S0")["price"] == 111
+    world.paid = {}
+    assert refresh_later(world, 1)["ranked_count"] > 0
+    assert world.store.saved[-1]["membership"]["dividend"]["members"] == members
+
+
+def test_accounts_with_gaps_are_read_elsewhere_and_never_mixed():
+    whole = history()
+    no_sales = AnnualHistory(tuple(replace(r, revenue=None) for r in whole.rows), "sec")
+    world = World(["GOOD", "LOSTYEAR", "NOSALES", "BIOTECH", "YOUNG"])
+    world.pay_no_dividends()
+    world.sec = {
+        "LOSTYEAR": AnnualHistory(tuple(r for r in whole.rows if r.fiscal_end.year != 2023), "sec"),  # as Lam Research
+        "NOSALES": no_sales,
+        "BIOTECH": no_sales,
+        "YOUNG": AnnualHistory(whole.rows[-2:], "sec"),
+    }
+    world.elsewhere = {
+        "BIOTECH": AnnualHistory(no_sales.rows, "yahoo"),
+        "YOUNG": AnnualHistory(whole.rows[-3:], "yahoo"),
+    }
+    world.service.start_refresh()
+    world.run()
+    assert world.asked_elsewhere == ["BIOTECH", "LOSTYEAR", "NOSALES", "YOUNG"]
+    found = {s["symbol"]: s for s in world.store.saved[0]["stocks"]}
+    assert {s: x["fundamentals_source"] for s, x in found.items()} == {
+        "GOOD": "sec", "LOSTYEAR": "yahoo", "NOSALES": "yahoo", "BIOTECH": "sec", "YOUNG": None,
+    }
+    assert found["BIOTECH"]["not_ranked"]["growth"] == "revenue_unknown"
+    assert found["YOUNG"]["not_ranked"]["growth"] == "history_too_short"
+
+
+def test_accounts_of_the_company_before_a_merger_are_not_used():
+    """Supernus, December 2026: SEC had three years of the merged company, Yahoo four of the old one."""
+    whole = history()
+    world = World(["GOOD", "MERGED", "RESTATED"])
+    short = whole.rows[-3:]
+    bigger = tuple(replace(r, assets=r.assets * Decimal("1.2")) for r in whole.rows)
+    old_year_differs = (replace(short[0], assets=short[0].assets * 2), *short[1:])
+    world.sec = {"MERGED": AnnualHistory(short, "sec"), "RESTATED": AnnualHistory(old_year_differs, "sec")}
+    world.elsewhere = {"MERGED": AnnualHistory(bigger, "yahoo")}
+    world.service.start_refresh()
+    world.run()
+    found = {s["symbol"]: s for s in world.store.saved[0]["stocks"]}
+    assert found["MERGED"]["fundamentals_source"] is None
+    assert found["MERGED"]["not_ranked"]["quality"] == "history_too_short"
+    assert found["RESTATED"]["fundamentals_source"] == "yahoo"
+
+
+def test_a_new_sec_id_is_checked_against_its_latest_total_assets():
+    """Pinnacle Financial after Synovus: SEC had only quarters under the new id, Yahoo the smaller old bank."""
+    world = World(["SAME", "MERGED", "LISTED", "REFUSED"])
+    assets = history().rows[-1].assets
+
+    def quarters(ratio, is_new_filer=True):
+        return AnnualHistory((), "sec", "USD", latest_assets=assets * Decimal(ratio), is_new_filer=is_new_filer)
+
+    world.sec = {"SAME": quarters("1.1"), "MERGED": quarters("2.3"), "LISTED": quarters("5"), "REFUSED": quarters("2.3", False)}
+    world.members["LISTED"] = member("LISTED", first_trade=date(2026, 5, 14))
+    world.service.start_refresh()
+    world.run()
+    found = {s["symbol"]: s for s in world.store.saved[0]["stocks"]}
+    assert {s: x["fundamentals_source"] for s, x in found.items()} == {
+        "SAME": "yahoo", "MERGED": None, "LISTED": "yahoo", "REFUSED": "yahoo",
+    }
+    assert [s for s, x in found.items() if "size_changed" in x["flags"]] == ["LISTED", "REFUSED"]
+
+
+def test_gross_profit_from_a_cost_line_needs_a_second_source():
+    """UnitedHealth names a small part of its costs as cost of sales; most companies name all of them."""
+    whole = history()
+    derived = replace(whole, gross_is_derived=True)
+    partial = replace(derived, rows=tuple(replace(r, gross_profit=r.gross_profit * 2) for r in whole.rows))
+    world = World(["STATED", "AGREES", "PARTIAL", "NOANSWER"])
+    world.pay_no_dividends()
+    world.sec = {"STATED": whole, "AGREES": derived, "PARTIAL": partial, "NOANSWER": derived}
+    world.elsewhere = {"NOANSWER": AnnualHistory(tuple(replace(r, gross_profit=None) for r in whole.rows), "yahoo")}
+    world.service.start_refresh()
+    world.run()
+    assert world.asked_elsewhere == ["AGREES", "NOANSWER", "PARTIAL"]
+    found = {s["symbol"]: s for s in world.store.saved[0]["stocks"]}
+    assert {x["fundamentals_source"] for x in found.values()} == {"sec"}
+    assert [s for s, x in found.items() if "gross_profitability_5y" in x["metrics"]] == ["AGREES", "STATED"]
+
+
+def test_dividend_cover_uses_the_second_source_when_sec_lacks_or_understates_a_line():
+    """Johnson & Johnson has no dividend line at SEC; Comcast's investment line there leaves out software."""
+    whole = history()
+    cash = [r.operating_cash_flow for r in whole.rows][0]
+
+    def with_lines(source="sec", **changes):
+        return AnnualHistory(tuple(replace(r, **changes) for r in whole.rows), source)
+
+    world = World(["AGREES", "NOLINE", "PARTIAL", "NEITHER", "LOWYIELD"])
+    world.members = {s: member(s, dividend_yield_pct=Decimal(3)) for s in world.symbols[:4]}
+    world.members["LOWYIELD"] = member("LOWYIELD", dividend_yield_pct=Decimal(1))
+    no_line = with_lines(dividends_paid=None)
+    world.sec = {"AGREES": whole, "NOLINE": no_line, "PARTIAL": whole, "NEITHER": no_line, "LOWYIELD": no_line}
+    world.elsewhere = {"PARTIAL": with_lines("yahoo", capex=Decimal(60)), "NEITHER": with_lines("yahoo", dividends_paid=None)}
+    world.service.start_refresh()
+    world.run()
+    assert world.asked_elsewhere == ["AGREES", "NEITHER", "NOLINE", "PARTIAL"]
+    found = {s["symbol"]: s for s in world.store.saved[0]["stocks"]}
+    assert {x["fundamentals_source"] for x in found.values()} == {"sec"}
+    full, partial = float((cash - 20) / 40), float((cash - 60) / 40)
+    assert {s: x["metrics"].get("dividend_cover_5y") for s, x in found.items()} == {
+        "AGREES": full, "NOLINE": full, "PARTIAL": partial, "NEITHER": None, "LOWYIELD": None,
+    }
+    assert [s for s, x in found.items() if "cover_from_yahoo" in x["flags"]] == ["NOLINE", "PARTIAL"]
+
+
+def test_companies_without_operating_profit_at_sec_get_it_from_the_second_source():
+    """Johnson & Johnson's interest line at SEC stops in 2023, so its profit cannot be worked out there."""
+    whole, bare = history(), history(operating_income=None)
+    other = replace(whole, source="yahoo")
+    merged = replace(other, rows=tuple(replace(r, assets=r.assets * 2) for r in whole.rows))
+    world = World(["JNJ", "ADJUSTED", "MERGED", "HASIT", "BANK"])
+    world.pay_no_dividends()
+    world.members["BANK"] = member("BANK", "Financial Services", dividend_yield_pct=None)
+    world.sec = {"JNJ": bare, "ADJUSTED": bare, "MERGED": bare, "HASIT": whole, "BANK": bare}
+    world.elsewhere = {"JNJ": other, "ADJUSTED": replace(other, operating_is_adjusted=True), "MERGED": merged}
+    world.service.start_refresh()
+    world.run()
+    assert world.asked_elsewhere == ["ADJUSTED", "JNJ", "MERGED"]
+    found = {s["symbol"]: s for s in world.store.saved[0]["stocks"]}
+    assert [s for s, x in found.items() if "profit_from_yahoo" in x["flags"]] == ["JNJ"]
+    assert [s for s in ("ADJUSTED", "JNJ", "MERGED") if "operating_profitability_5y" in found[s]["metrics"]] == ["JNJ"]

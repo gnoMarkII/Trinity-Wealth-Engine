@@ -26,10 +26,10 @@ class UniverseMember:
     has_earnings_date: bool = False
     next_earnings: Optional[date] = None
     trailing_pe: Optional[Decimal] = None
-    price_to_book: Optional[Decimal] = None
     dividend_yield_pct: Optional[Decimal] = None
     change_52w_pct: Optional[Decimal] = None
     avg_price_50d: Optional[Decimal] = None
+    first_trade: Optional[date] = None
 
     @property
     def is_financial(self) -> bool:
@@ -68,6 +68,26 @@ class AnnualHistory:
     rows: Tuple[AnnualRow, ...]
     source: str  # "sec" or "yahoo"
     currency: Optional[str] = None  # of every row; None when the source does not say
+    gross_is_derived: bool = False  # revenue less a cost line, which some companies fill with only a part of their costs
+    latest_assets: Optional[Decimal] = None  # in dollars, from the newest report of any kind
+    dividend_rows: Tuple[AnnualRow, ...] = ()  # second source's years for dividend cover, when these rows cannot give it
+    profit_rows: Tuple[AnnualRow, ...] = ()  # the same for profit before interest and tax
+    operating_is_adjusted: bool = False  # operating profit leaves out special charges, unlike the reported one
+    is_new_filer: bool = False  # SEC has no yearly accounts under the company's present id
+
+
+@dataclass(frozen=True)
+class DividendPayment:
+    """One cash payment per share in dollars, adjusted for later splits."""
+
+    paid_on: date
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class DividendHistory:
+    payments: Tuple[DividendPayment, ...]
+    fetched_on: date
 
 
 @dataclass(frozen=True)
@@ -76,7 +96,6 @@ class MarketData:
 
     members: List[UniverseMember]
     factor_order: Dict[str, List[str]]
-    dividend_growers: frozenset[str]
 
 
 @dataclass

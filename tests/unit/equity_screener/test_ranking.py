@@ -6,8 +6,9 @@ from decimal import Decimal
 from core.equity_screener.eligibility import select_universe
 from core.equity_screener.factors import compute_metrics, momentum_12_1, usable_years
 from core.equity_screener.flags import compute_flags
-from core.equity_screener.models import AnnualHistory, AnnualRow, MarketData, Membership, UniverseMember
-from core.equity_screener.ranking import screen
+from core.equity_screener import ranking
+from core.equity_screener.dividends import dividend_record
+from core.equity_screener.models import AnnualHistory, AnnualRow, DividendHistory, DividendPayment, MarketData, Membership, UniverseMember
 from core.equity_screener.recipes import COMPUTED_FACTORS, PROVIDER_FACTORS, RECIPES
 
 TODAY = date(2026, 12, 22)
@@ -40,9 +41,25 @@ def history(profits=(100, 100, 100, 100, 100), source="sec", **changes) -> Annua
     return AnnualHistory(tuple(rows), source)
 
 
-def market(members, growers=None, **orders) -> MarketData:
+def paid(*yearly, last=2026, months=(3, 6, 9, 12)):
+    """The same payment in each of the months, one amount a year, ending in `last`."""
+    first = last - len(yearly) + 1
+    return tuple(DividendPayment(date(first + i, m, 15), D(a)) for i, a in enumerate(yearly) for m in months)
+
+
+RISING = DividendHistory(paid(1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6), TODAY)
+FLAT = DividendHistory(paid(1, 1, 1, 1, 1, 1, 1), TODAY)
+
+
+def screen(data, histories, as_of, previous=None, usd_rates=None, dividends=()):
+    """Every stock raises its dividend yearly unless `dividends` says otherwise."""
+    payments = None if dividends is None else {**{m.symbol: RISING for m in data.members}, **dict(dividends)}
+    return ranking.screen(data, histories, payments, as_of, previous, usd_rates)
+
+
+def market(members, **orders) -> MarketData:
     symbols = [m.symbol for m in members]
-    return MarketData(members, {f: orders.get(f, symbols) for f in PROVIDER_FACTORS}, frozenset(symbols if growers is None else growers))
+    return MarketData(members, {f: orders.get(f, symbols) for f in PROVIDER_FACTORS})
 
 
 def by_symbol(result):
@@ -91,9 +108,25 @@ def test_history_must_be_long_recent_and_unbroken():
 
 def test_operating_profit_missing_in_one_year_is_not_replaced_by_another_measure():
     rows = [*history().rows[:4], year(date(2025, 12, 31), operating_income=None)]
-    metrics = compute_metrics(member("A"), rows, D(1))
+    metrics = compute_metrics(member("A"), rows, D(1), TODAY)
     assert "operating_profitability_5y" not in metrics
     assert "gross_profitability_5y" in metrics
+
+
+def test_operating_profit_missing_only_in_the_oldest_year_uses_the_later_ones():
+    rows = [year(date(2021, 12, 31), operating_income=None), *history((100, 200, 300, 400)).rows]
+    assert compute_metrics(member("A"), rows, D(1), TODAY)["operating_profitability_5y"] == D("0.25")
+    assert "operating_profitability_5y" not in compute_metrics(member("A"), [*rows[:2], *rows[:1], *rows[3:]], D(1), TODAY)
+
+
+def test_profit_from_the_second_source_is_used_for_every_profit_figure():
+    """Its assets come along, and the net income checked against it is from the same accounts."""
+    accounts = history((100,) * 5, operating_income=None, net_income=D(500))
+    accounts = replace(accounts, profit_rows=history((100, 100, 100, 200), assets=D(2000)).rows)
+    stock = by_symbol(screen(market([member("JNJ")]), {"JNJ": accounts}, TODAY))["JNJ"]
+    assert stock.metrics["operating_profitability_5y"] == D("0.0625") and stock.metrics["latest_profitability"] == D("0.1")
+    assert stock.fundamentals_source == "sec" and stock.metrics["low_liabilities"] == D("0.6")
+    assert "profit_from_yahoo" in stock.flags and "non_operating_gain" not in stock.flags
 
 
 def test_foreign_profit_is_converted_before_it_meets_the_dollar_market_value():
@@ -116,7 +149,7 @@ def test_currency_of_the_accounts_wins_over_the_quoted_one():
 def test_average_yield_does_not_follow_a_wrong_quoted_pe():
     """CXW: a quoted P/E of 2.13 against 24 from the accounts made the average yield 38% instead of 3.4%."""
     m, rows = member("CXW", market_cap=D(1920), trailing_pe=D("2.13")), history().rows
-    metrics = compute_metrics(m, rows, D(1))
+    metrics = compute_metrics(m, rows, D(1), TODAY)
     assert metrics["earnings_yield_5y"] == D(80) / D(1920)
     assert "pe_differs_from_accounts" in compute_flags(m, rows, metrics, "yahoo", "USD", TODAY)
     assert "pe_differs_from_accounts" not in compute_flags(replace(m, trailing_pe=D(20)), rows, metrics, "yahoo", "USD", TODAY)
@@ -133,7 +166,14 @@ def test_losses_and_weak_prices_are_flagged_but_stay_ranked():
 
 def test_momentum_leaves_out_the_last_month():
     m = member("A", price=D(150), change_52w_pct=D(50), avg_price_50d=D(120))
-    assert momentum_12_1(m) == D("0.2")
+    assert momentum_12_1(m, TODAY) == D("0.2")
+
+
+def test_a_listing_younger_than_a_year_has_no_twelve_month_price():
+    new, old = (member(s, first_trade=TODAY - timedelta(days=d)) for s, d in (("NEW", 364), ("OLD", 365)))
+    result = by_symbol(screen(market([new, old]), {"NEW": history(), "OLD": history()}, TODAY))
+    assert "momentum_12_1" not in result["NEW"].metrics and "momentum_12_1" in result["OLD"].metrics
+    assert result["NEW"].recipes["growth"].factors_used_pct == 80
 
 
 def test_ranks_compare_within_the_sector_only():
@@ -192,16 +232,74 @@ def test_quality_gate_removes_the_most_expensive():
 def test_dividend_gate_reasons():
     members = [
         member("OK"), member("LOWYIELD", dividend_yield_pct=D(1)), member("NOGROW"), member("UNCOVERED"),
-        member("SHRINK"), member("NEW"),
+        member("SHRINK"), member("NEW"), member("CUT"), member("SILENT"), member("NOSALES"),
     ]
     shrinking = [year(date(2021 + i, 12, 31), revenue=D(500 - i)) for i in range(5)]
-    histories = {s: history() for s in ("OK", "LOWYIELD", "NOGROW")}
+    histories = {s: history() for s in ("OK", "LOWYIELD", "NOGROW", "CUT", "SILENT")}
     histories.update(UNCOVERED=history(dividends_paid=D(200)), SHRINK=AnnualHistory(tuple(shrinking), "sec"))
-    result = screen(market(members, growers=["OK", "UNCOVERED", "SHRINK", "NEW", "LOWYIELD"]), histories, TODAY)
+    histories["NOSALES"] = AnnualHistory(tuple(replace(r, revenue=None) for r in history().rows), "sec")
+    cut = DividendHistory(paid(1, 1.1, 1.2, 1.3, 1.4, 1.5, last=2025) + paid(0.6), TODAY)
+    payments = {"NOGROW": FLAT, "CUT": cut, "SILENT": DividendHistory(paid(1, last=2024), TODAY)}
+    result = screen(market(members), histories, TODAY, dividends=payments)
     assert [s for s, x in by_symbol(result).items() if "dividend" in x.recipes] == ["OK"]
     assert result.not_ranked["dividend"] == {
         "yield_too_low": 1, "dividend_not_growing": 1, "dividend_not_covered": 1, "revenue_shrinking": 1, "history_too_short": 1,
+        "dividend_cut": 1, "dividend_history_unknown": 1, "revenue_unknown": 1,
     }
+    assert result.not_ranked["growth"]["revenue_unknown"] == 1
+
+
+def test_without_payments_only_the_dividend_list_stands_still():
+    before = {"dividend": Membership(members={"A": "2026-11-01"})}
+    result = screen(market([member("A"), member("B")]), {"A": history((200,) * 5), "B": history()}, TODAY, before, dividends=None)
+    assert result.membership["dividend"] == before["dividend"]
+    assert result.not_ranked["dividend"] == {"dividend_history_unknown": 2}
+    assert "growth" in by_symbol(result)["A"].recipes
+
+
+def record(payments, in_dollars=True, as_of=TODAY):
+    found = dividend_record(payments, as_of, in_dollars)
+    return found and (found.years_of_growth, found.was_cut)
+
+
+def test_dividend_growth_counts_finished_years_in_a_row():
+    assert record(paid(1, 1, 1.1, 1.2, 1.3)) == (2, False)  # 2026 is not over
+    assert record(paid(1, 1, 1.1, 1.2, 1.3), as_of=date(2027, 1, 5)) == (3, False)
+    assert record(paid(1, 1.1, 1.2, 1.3, 1.3, 1.4)) == (0, False)  # Hershey: held in 2025, raised in 2026
+
+
+def test_one_raise_late_in_the_year_counts_for_that_year():
+    raised_in_december = tuple(replace(p, amount=p.amount + D("0.1")) if p.paid_on.month == 12 else p for p in paid(1, 1.1, 1.2, 1.3))
+    assert record(raised_in_december) == (2, False)
+
+
+def test_special_dividends_are_neither_growth_nor_a_cut():
+    special = [DividendPayment(date(y, 12, 28), D(9)) for y in (2023, 2025)]  # as CME and Landstar pay
+    assert record((*paid(1, 1.1, 1.2, 1.3, 1.4), *special)) == (3, False)
+
+
+def test_interim_and_final_payments_are_compared_with_their_own_season():
+    uneven = [DividendPayment(date(y, m, 15), D(a) * (1 + D(y - 2020) / 10)) for y in range(2020, 2027) for m, a in ((5, 1), (11, 2))]
+    assert record(uneven) == (5, False)
+
+
+def test_a_cut_shows_before_the_year_is_over():
+    telus = (*paid(1, 1.1, 1.2, 1.3, 1.4, 1.5, last=2025), *paid(1.6, months=(3, 6)), *paid(0.8, months=(9, 12)))
+    assert record(telus) == (5, True)
+
+
+def test_exchange_rates_may_move_a_foreign_dividend_a_little():
+    toronto = paid(1, 1.1, 1.2, 1.19, 1.25)
+    assert record(toronto) == (0, False)
+    assert record(toronto, in_dollars=False) == (3, False)
+    assert record(paid(1, 1, 1, 1, 1), in_dollars=False) == (0, False)
+    assert record(paid(1, 1, 1, 1, 0.8), in_dollars=False) == (0, True)
+
+
+def test_payments_that_stopped_or_are_too_few_prove_nothing():
+    assert record(paid(1, 1.1, 1.2, last=2025)) is None
+    assert record(paid(1, months=(12,))) is None
+    assert record(()) is None
 
 
 def test_dividend_list_needs_quality():
@@ -256,3 +354,19 @@ def test_dividend_yield_is_ranked_from_the_quotes():
     found = {s: x.percentiles.get("dividend_yield") for s, x in by_symbol(result).items()}
     assert found == {"HIGH": 100, "LOW": 0, "NONE": None}
     assert result.factor_coverage["dividend_yield"] == 2
+
+
+def test_a_special_payment_a_year_ago_is_not_a_cut():
+    """Millicom: 0.75 a quarter, with 2.00 in the same quarter of the year before."""
+    amounts = {(2025, 1): 1, (2025, 4): 0.75, (2025, 7): 0.75, (2025, 10): 2, (2026, 1): 0.75, (2026, 4): 2, (2026, 7): 0.75, (2026, 10): 0.75}
+    millicom = tuple(DividendPayment(date(y, m, 8), D(a)) for (y, m), a in amounts.items())
+    assert not dividend_record(millicom, TODAY, True).was_cut
+    lower = (*millicom[:-1], replace(millicom[-1], amount=D(0.4)))
+    assert dividend_record(lower, TODAY, True).was_cut
+
+
+def test_a_large_change_in_total_assets_is_flagged():
+    m, h = member("A"), history()
+    for ratio, flagged in ((0.6, True), (0.9, False), (1.8, False), (2.2, True)):
+        changed = replace(h, latest_assets=h.rows[-1].assets * D(ratio))
+        assert ("size_changed" in by_symbol(screen(market([m]), {"A": changed}, TODAY))["A"].flags) is flagged

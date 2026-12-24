@@ -9045,7 +9045,7 @@ export interface components {
             built_at?: string | null;
             /**
              * Dividend Growth As Of
-             * @description Date of the dividend growth record; earlier than as_of when the provider had lost much of it
+             * @description Date of the dividends paid; earlier than as_of when some are saved ones, None while the recipe is paused
              */
             dividend_growth_as_of?: string | null;
             /**
@@ -14447,7 +14447,7 @@ export interface components {
             built_at?: string | null;
             /**
              * Dividend Growth As Of
-             * @description Date of the dividend growth record; earlier than as_of when the provider had lost much of it
+             * @description Date of the dividends paid; earlier than as_of when some are saved ones, None while the recipe is paused
              */
             dividend_growth_as_of?: string | null;
             /**
@@ -14545,8 +14545,6 @@ export interface components {
             market_cap?: number | null;
             /** Trailing Pe */
             trailing_pe?: number | null;
-            /** Price To Book */
-            price_to_book?: number | null;
             /** Dividend Yield Pct */
             dividend_yield_pct?: number | null;
             /** Reporting Currency */

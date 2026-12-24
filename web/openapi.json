@@ -23102,7 +23102,7 @@
               }
             ],
             "title": "Dividend Growth As Of",
-            "description": "Date of the dividend growth record; earlier than as_of when the provider had lost much of it"
+            "description": "Date of the dividends paid; earlier than as_of when some are saved ones, None while the recipe is paused"
           },
           "refreshing": {
             "type": "boolean",
@@ -35599,7 +35599,7 @@
               }
             ],
             "title": "Dividend Growth As Of",
-            "description": "Date of the dividend growth record; earlier than as_of when the provider had lost much of it"
+            "description": "Date of the dividends paid; earlier than as_of when some are saved ones, None while the recipe is paused"
           },
           "refreshing": {
             "type": "boolean",
@@ -35817,17 +35817,6 @@
               }
             ],
             "title": "Trailing Pe"
-          },
-          "price_to_book": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Price To Book"
           },
           "dividend_yield_pct": {
             "anyOf": [

@@ -33,7 +33,6 @@ class ScreenerStockDTO(BaseModel):
     price: Optional[float] = None
     market_cap: Optional[float] = None
     trailing_pe: Optional[float] = None
-    price_to_book: Optional[float] = None
     dividend_yield_pct: Optional[float] = None
     reporting_currency: Optional[str] = None
     next_earnings: Optional[str] = None
@@ -51,7 +50,7 @@ class ScreenerRankingDTO(BaseModel):
     as_of: Optional[str] = None
     built_at: Optional[str] = None
     dividend_growth_as_of: Optional[str] = Field(
-        default=None, description="Date of the dividend growth record; earlier than as_of when the provider had lost much of it"
+        default=None, description="Date of the dividends paid; earlier than as_of when some are saved ones, None while the recipe is paused"
     )
     refreshing: bool = False
     refresh_error: Optional[str] = None

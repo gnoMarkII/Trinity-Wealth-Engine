@@ -6,6 +6,7 @@ A history that looks wrong is refused, and the caller reads that company elsewhe
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 import json
@@ -78,6 +79,7 @@ SMALLEST_SHARE_OF_ASSETS = {
 UNIT_ERROR_RATIO = 200
 SAME_AMOUNT_GAP = Decimal("0.05")
 PARTIAL_SALES_GAP = Decimal("0.03")
+EXACT_GAP = Decimal("0.01")
 LARGEST_DIVIDEND_SPREAD = 300
 SMALLEST_ASSET_STEP, LARGEST_ASSET_STEP = Decimal("0.65"), Decimal("2.5")
 
@@ -114,6 +116,10 @@ def _combine(
     a: Sequence[Optional[Decimal]], b: Sequence[Optional[Decimal]], sign: int = 1
 ) -> List[Optional[Decimal]]:
     return [None if x is None or y is None else x + sign * y for x, y in zip(a, b)]
+
+
+def _known(values: Sequence[Optional[Decimal]]) -> int:
+    return sum(v is not None for v in values)
 
 
 def _net_income(columns: Mapping[str, Sequence[Optional[Decimal]]]) -> List[Optional[Decimal]]:
@@ -169,12 +175,40 @@ def _fill_in(columns: Dict[str, List[Optional[Decimal]]], total_revenue_known: b
                 columns["revenue"] = total
     else:
         before_interest = _combine(columns["pretax_income"], columns["interest_expense"])
-        if None not in before_interest:
+        if _known(before_interest) > _known(columns["operating_income"]):
             columns["operating_income"] = before_interest
     if None in columns["revenue"]:
         banking = _combine(columns["net_interest_income"], columns["noninterest_income"])
         if None not in banking:
             columns["revenue"] = banking
+
+
+def _exceeds(a: Optional[Decimal], b: Optional[Decimal], gap: Decimal) -> bool:
+    return a is not None and b is not None and a - b > gap * abs(a)
+
+
+def _settle_revenue(
+    columns: Dict[str, List[Optional[Decimal]]], total: Sequence[Optional[Decimal]], sales: Sequence[Optional[Decimal]]
+) -> bool:
+    """Decide between two revenue lines that disagree; False when the accounts do not settle it.
+
+    Hasbro's "Revenues" also counts sales between its own units: only its sales line equals operating profit
+    plus costs. Arcus reports all income under "Revenues" for some years, and only a part of it as sales.
+    """
+    used = slice(-(YEARS_BACK - 1), None)
+    from_costs = _combine(columns["operating_income"], columns["costs_and_expenses"])[used]
+
+    def fits(line: Sequence[Optional[Decimal]]) -> bool:
+        return all(
+            a is not None and b is not None and abs(a - b) <= EXACT_GAP * abs(b) for a, b in zip(line[used], from_costs)
+        )
+
+    chosen = columns["revenue"]
+    if any(_exceeds(a, b, PARTIAL_SALES_GAP) for a, b in zip(total[used], chosen[used])):
+        return fits(chosen)
+    if any(_exceeds(a, b, PARTIAL_SALES_GAP) for a, b in zip(chosen[used], sales[used])) and fits(sales):
+        columns["revenue"] = list(sales)
+    return True
 
 
 def _is_doubtful(columns: Mapping[str, Sequence[Optional[Decimal]]]) -> bool:
@@ -193,17 +227,23 @@ def _is_doubtful(columns: Mapping[str, Sequence[Optional[Decimal]]]) -> bool:
     return any(not SMALLEST_ASSET_STEP < b / a < LARGEST_ASSET_STEP for a, b in zip(assets, assets[1:]))
 
 
-def build_history(facts: Facts, cik: int) -> Optional[AnnualHistory]:
+def _year_ends(facts: Facts, cik: int) -> List[date]:
     by_tag = [facts.get(tag, {}).get(cik, {}) for tag in ("NetCashProvidedByUsedInOperatingActivities", "NetIncomeLoss", "ProfitLoss")]
-    ends = sorted(max(by_tag, key=len))[-YEARS_BACK:]
+    return sorted(max(by_tag, key=len))[-YEARS_BACK:]
+
+
+def build_history(facts: Facts, cik: int) -> Optional[AnnualHistory]:
+    ends = _year_ends(facts, cik)
     if not ends:
         return None
     columns = {metric: _one_tag(facts, metric, cik, ends) for metric in _ALL_TAGS}
     total_revenue = [_near(facts.get("Revenues", {}).get(cik, {}), end) for end in ends]
     _fill_in(columns, _covers_used_years(total_revenue))
-    if _is_doubtful(columns):
+    sales = [_near(facts.get("RevenueFromContractWithCustomerExcludingAssessedTax", {}).get(cik, {}), end) for end in ends]
+    if not _settle_revenue(columns, total_revenue, sales) or _is_doubtful(columns):
         return None
     rows: List[AnnualRow] = []
+    gross_is_derived = False
     for i, end in enumerate(ends):
         v = {metric: values[i] for metric, values in columns.items()}
         if v["assets"] is None or v["net_income"] is None:
@@ -211,6 +251,7 @@ def build_history(facts: Facts, cik: int) -> Optional[AnnualHistory]:
         gross = v["gross_profit"]
         if gross is None and v["revenue"] is not None and v["cost"] is not None:
             gross = v["revenue"] - v["cost"]
+            gross_is_derived = True
         rows.append(
             AnnualRow(
                 fiscal_end=end,
@@ -225,7 +266,7 @@ def build_history(facts: Facts, cik: int) -> Optional[AnnualHistory]:
                 dividends_paid=v["dividends_paid"],
             )
         )
-    return AnnualHistory(tuple(rows), "sec", "USD") if rows else None
+    return AnnualHistory(tuple(rows), "sec", "USD", gross_is_derived) if rows else None
 
 
 class SecFramesAdapter:
@@ -253,8 +294,18 @@ class SecFramesAdapter:
         facts: Facts = {}
         for year in range(as_of.year - YEARS_BACK, as_of.year + 1):
             self._merge(facts, self._year(year, as_of), set(wanted.values()))
-        histories = {s: build_history(facts, cik) for s, cik in wanted.items()}
-        return {s: h for s, h in histories.items() if h is not None}
+        return {s: h for s, cik in wanted.items() if (h := self._history(facts, cik)) is not None}
+
+    @staticmethod
+    def _history(facts: Facts, cik: int) -> Optional[AnnualHistory]:
+        """Without usable yearly accounts, still the newest total assets, to check another source against."""
+        history = build_history(facts, cik)
+        assets = facts.get("Assets", {}).get(cik, {})
+        if not assets:
+            return history
+        if history is None:
+            history = AnnualHistory((), "sec", "USD", is_new_filer=not _year_ends(facts, cik))
+        return replace(history, latest_assets=assets[max(assets)])
 
     @staticmethod
     def _merge(facts: Facts, year: Mapping[str, Mapping[str, Sequence[Sequence[Any]]]], ciks: Set[int]) -> None:
