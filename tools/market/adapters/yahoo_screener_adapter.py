@@ -39,7 +39,6 @@ _FACTOR_FIELDS: Dict[str, tuple[str, float, bool]] = {
     "pe": ("peratio.lasttwelvemonths", 0, False),
     "pb": ("pricebookratio.quarterly", 0, False),
     "revenue_growth_ttm": ("totalrevenues1yrgrowth.lasttwelvemonths", -1e12, True),
-    "dividend_yield": ("forward_dividend_yield", 0, True),
     "dividend_growth_years": ("consecutive_years_of_dividend_growth_count", 0, True),
 }
 assert set(_FACTOR_FIELDS) == set(PROVIDER_FACTORS)

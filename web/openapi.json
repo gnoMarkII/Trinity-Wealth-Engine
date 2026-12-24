@@ -22807,6 +22807,18 @@
             ],
             "title": "Built At"
           },
+          "dividend_growth_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Growth As Of",
+            "description": "Date of the dividend growth record; earlier than as_of when the provider had lost much of it"
+          },
           "refreshing": {
             "type": "boolean",
             "title": "Refreshing",
@@ -35291,6 +35303,18 @@
               }
             ],
             "title": "Built At"
+          },
+          "dividend_growth_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Growth As Of",
+            "description": "Date of the dividend growth record; earlier than as_of when the provider had lost much of it"
           },
           "refreshing": {
             "type": "boolean",

@@ -124,6 +124,16 @@ describe('Screener page', () => {
     expect(api.getScreenerRanking).toHaveBeenCalledWith('value', undefined)
   })
 
+  it('dates the dividend growth record when it is older than the ranking', async () => {
+    vi.mocked(api.getScreenerRanking).mockImplementation(async (recipe) => ranking({ recipe, dividend_growth_as_of: '2026-12-20' }))
+    show('/screener?recipe=dividend')
+    expect(await screen.findByText(/จำนวนปีที่ปันผลโตใช้ข้อมูลวันที่ 20 ธ.ค. 2569/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'ราคาถูก' }))
+    await waitFor(() => expect(api.getScreenerRanking).toHaveBeenLastCalledWith('value', undefined))
+    expect(await screen.findByText('DOX Inc.')).toBeInTheDocument()
+    expect(screen.queryByText(/จำนวนปีที่ปันผลโตใช้ข้อมูล/)).not.toBeInTheDocument()
+  })
+
   it('opens a stock from the map with its details and actions, and counts what the map cannot show', async () => {
     vi.mocked(api.getScreenerRanking).mockResolvedValue(
       ranking({

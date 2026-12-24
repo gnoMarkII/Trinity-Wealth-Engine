@@ -8920,6 +8920,11 @@ export interface components {
             /** Built At */
             built_at?: string | null;
             /**
+             * Dividend Growth As Of
+             * @description Date of the dividend growth record; earlier than as_of when the provider had lost much of it
+             */
+            dividend_growth_as_of?: string | null;
+            /**
              * Refreshing
              * @default false
              */
@@ -14316,6 +14321,11 @@ export interface components {
             as_of?: string | null;
             /** Built At */
             built_at?: string | null;
+            /**
+             * Dividend Growth As Of
+             * @description Date of the dividend growth record; earlier than as_of when the provider had lost much of it
+             */
+            dividend_growth_as_of?: string | null;
             /**
              * Refreshing
              * @default false

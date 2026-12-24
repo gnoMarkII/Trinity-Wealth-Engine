@@ -50,6 +50,9 @@ class ScreenerRankingDTO(BaseModel):
     returns_proven: bool = Field(default=False, description="False until the recipe passes the survivorship-free backtest")
     as_of: Optional[str] = None
     built_at: Optional[str] = None
+    dividend_growth_as_of: Optional[str] = Field(
+        default=None, description="Date of the dividend growth record; earlier than as_of when the provider had lost much of it"
+    )
     refreshing: bool = False
     refresh_error: Optional[str] = None
     sectors: List[str] = Field(default_factory=list)

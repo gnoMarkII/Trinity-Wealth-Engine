@@ -44,6 +44,7 @@ class World:
         self.store = Store()
         self.members = {}
         self.rates = {"TWD": Decimal("0.03")}
+        self.dividend_record = None  # symbols with a record of dividend growth; all when None
         self.service = self.new_service()
 
     def new_service(self):
@@ -52,7 +53,10 @@ class World:
     def fetch_market_data(self):
         if self.error:
             raise self.error
-        return market([self.members.get(s) or member(s) for s in self.symbols])
+        members = [self.members.get(s) or member(s) for s in self.symbols]
+        if self.dividend_record is None:
+            return market(members)
+        return market(members, growers=self.dividend_record, dividend_growth_years=self.dividend_record)
 
     def run(self):
         while self.jobs:
@@ -218,3 +222,36 @@ def test_map_scores_equal_the_recipe_scores_and_cover_stocks_a_rule_keeps_out(wo
 
     del stock["percentiles"]["profit_stability"], stock["percentiles"]["low_liabilities"]
     assert world.service.get_ranking("value")["stocks"][0]["quality_score"] is None
+
+
+def refresh_later(world, days):
+    world.clock.now += timedelta(days=days)
+    world.service.start_refresh()
+    world.run()
+    return world.service.get_ranking("dividend")
+
+
+def test_lost_dividend_growth_record_is_replaced_by_the_last_complete_one():
+    world = World([f"S{i}" for i in range(10)])
+    first = refresh_later(world, 0)
+    assert first["ranked_count"] > 1 and first["dividend_growth_as_of"] == first["as_of"] == "2026-12-22"
+
+    world.dividend_record = ["S9"]
+    world.members["S0"] = member("S0", price=Decimal(111))
+    for day in ("2026-12-23", "2026-12-24"):  # the saved record lasts more than one refresh
+        kept = refresh_later(world, 1)
+        assert kept["refresh_error"] is None and kept["as_of"] == day
+        assert kept["dividend_growth_as_of"] == "2026-12-22"
+        assert [s["symbol"] for s in kept["stocks"]] == [s["symbol"] for s in first["stocks"]]
+    assert next(s for s in world.service.stocks() if s["symbol"] == "S0")["price"] == 111
+
+    world.dividend_record = None
+    assert refresh_later(world, 1)["dividend_growth_as_of"] == "2026-12-25"
+
+
+def test_dividend_growth_record_that_is_too_old_is_not_used():
+    world = World([f"S{i}" for i in range(10)])
+    refresh_later(world, 0)
+    world.dividend_record = ["S9"]
+    assert "dividend_growth_years covers 1" in refresh_later(world, 91)["refresh_error"]
+    assert len(world.store.saved) == 1

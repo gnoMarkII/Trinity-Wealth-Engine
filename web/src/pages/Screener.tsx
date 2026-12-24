@@ -342,6 +342,11 @@ function StockSearch({ portfolioId, watchlisted, searchParams, setParam, setToas
           <span><strong>ยังไม่พิสูจน์ผลตอบแทน:</strong> อันดับบอกลักษณะของหุ้นวันนี้ ยังไม่มีหลักฐานว่าสูตรนี้ชนะตลาด</span>
         </p>
       )}
+      {ready && recipe === 'dividend' && ready.dividend_growth_as_of && ready.dividend_growth_as_of !== ready.as_of && (
+        <p className="text-xs font-semibold text-amber-900">
+          จำนวนปีที่ปันผลโตใช้ข้อมูลวันที่ {formatThaiShortDate(ready.dividend_growth_as_of)} เพราะ Yahoo ส่งข้อมูลล่าสุดมาไม่ครบ ส่วนอื่นเป็นข้อมูลล่าสุด
+        </p>
+      )}
       {ready?.refresh_error && !working && (
         <p role="alert" className="text-xs font-semibold text-rose-700">
           อัปเดตล่าสุดไม่สำเร็จ กำลังแสดงข้อมูลวันที่ {formatThaiShortDate(ready.as_of)}

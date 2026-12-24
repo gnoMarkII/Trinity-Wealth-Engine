@@ -14,7 +14,7 @@ ENTER_PERCENTILE = Decimal("80")
 EXIT_PERCENTILE = Decimal("65")
 
 # Factors the market data provider ranks for us (best first).
-PROVIDER_FACTORS = ("ev_ebitda", "pe", "pb", "revenue_growth_ttm", "dividend_yield", "dividend_growth_years")
+PROVIDER_FACTORS = ("ev_ebitda", "pe", "pb", "revenue_growth_ttm", "dividend_growth_years")
 # Factors computed here from several years of accounts or from quotes; higher is better.
 COMPUTED_FACTORS = (
     "operating_profitability_5y",
@@ -26,6 +26,7 @@ COMPUTED_FACTORS = (
     "earnings_yield_5y",
     "revenue_cagr_5y",
     "momentum_12_1",
+    "dividend_yield",
     "dividend_cover_5y",
 )
 

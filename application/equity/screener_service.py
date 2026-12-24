@@ -1,11 +1,12 @@
 """Stock screener use case: build a dated ranking in the background and serve the latest one."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import logging
 import threading
-from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from application.equity.screener_ports import (
     AnnualHistoryPort,
@@ -15,7 +16,7 @@ from application.equity.screener_ports import (
     ScreenerSnapshotPort,
 )
 from core.equity_screener.eligibility import select_universe
-from core.equity_screener.models import AnnualHistory, Membership, ScreenedStock, ScreenResult, UniverseMember
+from core.equity_screener.models import AnnualHistory, MarketData, Membership, ScreenedStock, ScreenResult, UniverseMember
 from core.equity_screener.ranking import screen, weighted_score
 from core.equity_screener.recipes import RECIPE_VERSION, RECIPES
 from core.equity_screener.tracking import Baseline, warnings_of
@@ -29,6 +30,8 @@ RETRY_AFTER = timedelta(minutes=10)
 MAX_UNIVERSE_DROP = Decimal("0.10")
 MAX_COVERAGE_DROP = Decimal("0.25")
 MAX_WITHOUT_RATE = Decimal("0.10")
+# How long a saved record of dividend growth may stand in; it changes about once a year per company.
+MAX_GROWTH_AGE = timedelta(days=90)
 SNAPSHOT_FORMAT = 1
 OUTSIDE_UNIVERSE = "outside_universe"
 
@@ -146,6 +149,7 @@ class EquityScreenerService:
             "recipe_version": snapshot["recipe_version"],
             "as_of": snapshot["as_of"],
             "built_at": snapshot["built_at"],
+            "dividend_growth_as_of": snapshot.get("dividend_growth", snapshot)["as_of"],
             "refreshing": self._refreshing,
             "refresh_error": self._error,
             "sectors": sectors,
@@ -219,6 +223,7 @@ class EquityScreenerService:
         as_of = now.date()
         market = self._market.fetch_market_data()
         universe, _ = select_universe(market.members)
+        market, growth = self._with_dividend_growth(market, {m.symbol for m in universe}, previous, as_of)
         histories: Dict[str, AnnualHistory] = dict(self._sec_accounts.fetch_histories([m.symbol for m in universe], as_of))
         # Most foreign companies do not file yearly accounts in the SEC format, and those that do
         # restate each year at another exchange rate, so their own currency is the better series.
@@ -237,7 +242,28 @@ class EquityScreenerService:
             for m in market.members
             if (name := m.name.strip().casefold()) in chosen and chosen[name] != m.symbol
         }
-        return {**self._to_snapshot(result, now), "other_classes": other_classes}
+        return {**self._to_snapshot(result, now), "other_classes": other_classes, "dividend_growth": growth}
+
+    @staticmethod
+    def _with_dividend_growth(
+        market: MarketData, universe: Collection[str], previous: Optional[Dict[str, Any]], as_of: date
+    ) -> Tuple[MarketData, Dict[str, Any]]:
+        """Today's record of dividend growth, or the last complete one when the provider has lost much of it."""
+        today = {
+            "as_of": as_of.isoformat(),
+            "order": [s for s in market.factor_order["dividend_growth_years"] if s in universe],
+            "growers": sorted(s for s in market.dividend_growers if s in universe),
+        }
+        saved = (previous or {}).get("dividend_growth")
+        if saved is None or as_of - date.fromisoformat(saved["as_of"]) > MAX_GROWTH_AGE:
+            return market, today
+        if all(len(today[k]) >= len(saved[k]) * (1 - MAX_COVERAGE_DROP) for k in ("order", "growers")):
+            return market, today
+        log.warning(
+            "[SCREENER] | dividend growth for %d stocks, was %d | using %s", len(today["order"]), len(saved["order"]), saved["as_of"]
+        )
+        orders = {**market.factor_order, "dividend_growth_years": saved["order"]}
+        return replace(market, factor_order=orders, dividend_growers=frozenset(saved["growers"])), saved
 
     def _usd_rates(self, universe: Sequence[UniverseMember], histories: Dict[str, AnnualHistory]) -> Dict[str, Decimal]:
         """Rates for every foreign currency in the accounts; refuses when many companies would be left without one."""

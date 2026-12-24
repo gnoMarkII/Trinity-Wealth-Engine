@@ -91,6 +91,8 @@ def momentum_12_1(m: UniverseMember) -> Optional[Decimal]:
 def compute_metrics(m: UniverseMember, rows: Sequence[AnnualRow], usd_rate: Optional[Decimal]) -> Dict[str, Decimal]:
     """`usd_rate` is the dollar value of one unit of the accounts' currency, None when unknown."""
     out: Dict[str, Optional[Decimal]] = {"momentum_12_1": momentum_12_1(m)}
+    if m.dividend_yield_pct is not None and m.dividend_yield_pct > 0:
+        out["dividend_yield"] = m.dividend_yield_pct / _HUNDRED
     if rows:
         profit = yearly_profitability(rows, m.is_financial)
         if profit:

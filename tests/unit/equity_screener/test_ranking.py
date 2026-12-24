@@ -248,3 +248,11 @@ def test_member_that_fails_a_gate_is_reported_as_dropped():
     before = {"dividend": Membership(members={"A": "2026-11-01"})}
     result = screen(market([member("A", dividend_yield_pct=D(1))]), {"A": history()}, TODAY, before)
     assert result.membership["dividend"].dropped == {"A": "2026-12-22"}
+
+
+def test_dividend_yield_is_ranked_from_the_quotes():
+    members = [member("LOW", dividend_yield_pct=D(2)), member("HIGH", dividend_yield_pct=D(5)), member("NONE", dividend_yield_pct=D(0))]
+    result = screen(market(members), {m.symbol: history() for m in members}, TODAY)
+    found = {s: x.percentiles.get("dividend_yield") for s, x in by_symbol(result).items()}
+    assert found == {"HIGH": 100, "LOW": 0, "NONE": None}
+    assert result.factor_coverage["dividend_yield"] == 2
