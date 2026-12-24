@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, vi } from 'vitest'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
@@ -74,6 +74,38 @@ describe('Macro Cockpit Components', () => {
     rerender(<YieldCurveChart data={invertedData} />)
     expect(screen.getByText('INVERTED (กลับหัว)')).toBeInTheDocument()
     expect(screen.getByText('−0.45% (−45 bps)')).toBeInTheDocument()
+  })
+
+  it('reads out any point of the yield curve by pointer or arrow keys', () => {
+    render(
+      <YieldCurveChart
+        data={{
+          observation_date: '2026-09-26',
+          yields: [
+            { maturity: '3 Mo', yield_percent: 4.5 },
+            { maturity: '2 Yr', yield_percent: 4.1 },
+            { maturity: '10 Yr', yield_percent: 4.3 },
+            { maturity: '30 Yr', yield_percent: 4.7 },
+          ],
+          spread_10y_2y_bps: 20,
+          fetched_at: 1727337600,
+          source: 'US Treasury',
+          unit: '%',
+          is_stale: false,
+        }}
+      />,
+    )
+    const curve = screen.getByRole('slider', { name: /Yield Curve Chart/ })
+    expect(curve).toHaveAttribute('aria-valuetext', '10 ปี 4.30%')
+    expect(screen.getByText(/สูงกว่า 2 ปี\s*0\.20 จุด/)).toBeInTheDocument()
+    fireEvent.keyDown(curve, { key: 'ArrowRight' })
+    fireEvent.keyDown(curve, { key: 'ArrowRight' })
+    expect(curve).toHaveAttribute('aria-valuetext', '30 ปี 4.70%')
+
+    curve.getBoundingClientRect = () => ({ left: 0, width: 640 }) as DOMRect
+    fireEvent.pointerDown(curve, { clientX: 130 })
+    expect(curve).toHaveAttribute('aria-valuetext', '3 เดือน 4.50%')
+    expect(screen.getByText(/ขยับตามดอกเบี้ยนโยบาย/)).toBeInTheDocument()
   })
 
   it('renders OfrStressBar with plain-Thai sigma translation and zero dev jargon', () => {

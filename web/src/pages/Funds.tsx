@@ -11,7 +11,7 @@ import { Toast } from '../components/common/Toast'
 import { TopLoadingRibbon } from '../components/ui/FlowSkeleton'
 import FundComparePicker from '../components/funds/FundComparePicker'
 import FundCompareTable from '../components/funds/FundCompareTable'
-import FundCorrelationMatrix from '../components/funds/FundCorrelationMatrix'
+import FundCorrelationMatrix, { type FundPair } from '../components/funds/FundCorrelationMatrix'
 import FundNavChart from '../components/funds/FundNavChart'
 import FundOverlapPanel from '../components/funds/FundOverlapPanel'
 import FundPerformanceCards from '../components/funds/FundPerformanceCards'
@@ -73,6 +73,9 @@ export default function Funds() {
   const [constituentsLoading, setConstituentsLoading] = useState(false)
 
   const [compareData, setCompareData] = useState<FundCompareResponseDTO | null>(null)
+  const [fundPair, setFundPair] = useState<FundPair | null>(null)
+  // A pair chosen earlier counts only while both funds are still compared.
+  const shownPair = fundPair && fundPair.every((s) => compareData?.funds?.some((f) => f.symbol === s)) ? fundPair : null
   const [compareLoading, setCompareLoading] = useState(false)
   const [compareError, setCompareError] = useState<{ status: number | null; message: string } | null>(null)
 
@@ -505,10 +508,14 @@ export default function Funds() {
                   symbols={(compareData.funds ?? []).map((f) => f.symbol)}
                   correlations={compareData.correlations ?? []}
                   correlationWindow={compareData.correlation_window}
+                  selected={shownPair}
+                  onSelect={setFundPair}
                 />
                 <FundOverlapPanel
                   symbols={(compareData.funds ?? []).map((f) => f.symbol)}
                   overlaps={compareData.overlapping_holdings ?? []}
+                  pair={shownPair}
+                  onClearPair={() => setFundPair(null)}
                 />
               </div>
             </>

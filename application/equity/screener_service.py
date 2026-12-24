@@ -16,7 +16,7 @@ from application.equity.screener_ports import (
 )
 from core.equity_screener.eligibility import select_universe
 from core.equity_screener.models import AnnualHistory, Membership, ScreenedStock, ScreenResult, UniverseMember
-from core.equity_screener.ranking import screen
+from core.equity_screener.ranking import screen, weighted_score
 from core.equity_screener.recipes import RECIPE_VERSION, RECIPES
 from core.equity_screener.tracking import Baseline, warnings_of
 from core.portfolio.security_identity import share_class_key
@@ -169,6 +169,8 @@ class EquityScreenerService:
         row["factors"] = [
             {"name": name, "weight": weight, "percentile": stock["percentiles"].get(name)} for name, weight in weights.items()
         ]
+        row["quality_score"] = _recipe_score(stock, "quality")
+        row["cheapness_score"] = _recipe_score(stock, "value")
         return row
 
     def _latest(self) -> Optional[Dict[str, Any]]:
@@ -274,6 +276,15 @@ class EquityScreenerService:
             "membership": {k: {"members": m.members, "dropped": m.dropped} for k, m in result.membership.items()},
             "stocks": [_stock_dict(s) for s in result.stocks],
         }
+
+
+def _recipe_score(stock: Dict[str, Any], recipe: str) -> Optional[float]:
+    """Score under a recipe, also for a stock its entry rules keep off that list."""
+    if recipe in stock["recipes"]:
+        return stock["recipes"][recipe]["score"]
+    percentiles = {name: Decimal(str(value)) for name, value in stock["percentiles"].items() if value is not None}
+    scored = weighted_score(percentiles, RECIPES[recipe].weights(stock["is_financial"]))
+    return None if scored is None else float(scored[0])
 
 
 def _stock_dict(s: ScreenedStock) -> Dict[str, Any]:

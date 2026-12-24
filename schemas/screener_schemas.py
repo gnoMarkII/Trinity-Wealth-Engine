@@ -26,6 +26,8 @@ class ScreenerStockDTO(BaseModel):
     member_since: Optional[str] = None
     factors_used_pct: float = Field(description="Share of the recipe weight that had data")
     factors: List[ScreenerFactorDTO]
+    quality_score: Optional[float] = Field(default=None, description="Quality recipe score, 100 is best in the sector")
+    cheapness_score: Optional[float] = Field(default=None, description="Value recipe score, 100 is cheapest in the sector")
     metrics: Dict[str, Optional[float]]
     flags: List[str]
     price: Optional[float] = None

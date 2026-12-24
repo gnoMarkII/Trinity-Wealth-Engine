@@ -22,6 +22,7 @@ from api.schemas import (
     HoldingsBucketRecommendationResponseDTO,
     BatchRemoveHoldingsRequestDTO,
 )
+from schemas.portfolio_simulation_schemas import BucketSimulationDTO, SimulateBucketsRequestDTO
 from api.routers.portfolio.common import handle_portfolio_exceptions
 
 router = APIRouter(dependencies=[Depends(require_session)])
@@ -102,6 +103,18 @@ def get_actual_bucket_allocations(
             warning=warning,
             summaries=[BucketAllocationSummaryDTO.model_validate(s) for s in summaries],
         )
+
+
+@router.post("/api/portfolio/actual/allocations/simulate", response_model=BucketSimulationDTO)
+def simulate_bucket_shares_endpoint(
+    payload: SimulateBucketsRequestDTO,
+    portfolio_id: str = "default",
+    service: PortfolioService = Depends(get_portfolio_service),
+) -> BucketSimulationDTO:
+    """ลองปรับสัดส่วน Bucket โดยไม่บันทึก"""
+    with handle_portfolio_exceptions("Allocation lock timeout"):
+        shares = {s.bucket_id: s.share_pct for s in payload.shares}
+        return BucketSimulationDTO.model_validate(service.simulate_bucket_shares(shares, portfolio_id=portfolio_id))
 
 
 @router.put("/api/portfolio/actual/allocations/targets", response_model=ActualPortfolioStateDTO)

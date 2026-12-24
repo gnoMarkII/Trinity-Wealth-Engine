@@ -1,5 +1,8 @@
 import { useState } from 'react'
-import type { GoalAdjustmentLeversDTO } from '../../api/types'
+import { api } from '../../api/client'
+import type { GoalAdjustmentLeversDTO, GoalSimulationDTO } from '../../api/types'
+import { useDebouncedRequest } from '../../hooks/useDebouncedRequest'
+import { monthsFromDays } from '../../lib/goalMonths'
 import { formatTHB } from '../../utils/formatters'
 
 export interface GoalFundingTensionSimulatorProps {
@@ -7,472 +10,319 @@ export interface GoalFundingTensionSimulatorProps {
   targetAmountThb: number
   currentAmountThb: number
   monthlySavingsThb: number
-  deadlineDaysLeft?: number | null
+  deadlineDaysLeft: number
   requiredReturnPct?: number | null
-  tensionLevel?: 'CRITICAL_TENSION' | 'MODERATE_TENSION' | 'BALANCED' | 'INSUFFICIENT_DATA' | string | null
+  tensionLevel?: string | null
   adjustmentLevers: GoalAdjustmentLeversDTO
   expectedAnnualReturn?: number
   defaultExpanded?: boolean
 }
 
-function formatMonthsToYears(months: number): string {
+interface Plan {
+  savings: number
+  months: number
+  returnPct: number
+  target: number
+}
+
+// Limits of the simulate endpoint.
+const MAX_MONTHS = 600
+const MAX_RETURN_PCT = 60
+
+const baht = (value: number) => `฿${Math.round(value).toLocaleString('en-US')}`
+const roundUp = (value: number, step: number) => Math.ceil(value / step) * step
+
+function formatMonths(months: number): string {
   if (months < 12) return `${months} เดือน`
-  const years = Math.floor(months / 12)
-  const rem = months % 12
-  return rem === 0 ? `${years} ปี` : `${years} ปี ${rem} เดือน`
+  const rest = months % 12
+  return rest === 0 ? `${months / 12} ปี` : `${Math.floor(months / 12)} ปี ${rest} เดือน`
+}
+
+function monthFromNow(months: number): string {
+  const today = new Date()
+  return new Date(today.getFullYear(), today.getMonth() + months, 1).toLocaleDateString('th-TH', { month: 'short', year: 'numeric' })
+}
+
+interface SliderProps {
+  label: string
+  value: number
+  text: string
+  before: string | null
+  min: number
+  max: number
+  step: number
+  onChange: (value: number) => void
+}
+
+function PlanSlider({ label, value, text, before, min, max, step, onChange }: SliderProps) {
+  return (
+    <label className="block rounded-xl border border-edge/70 bg-white p-3">
+      <span className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="font-semibold text-slate-700">{label}</span>
+        <span className="font-mono text-sm font-bold tabular-nums text-slate-900">{text}</span>
+      </span>
+      <input
+        type="range"
+        aria-label={label}
+        aria-valuetext={text}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="mt-2 h-6 w-full cursor-pointer accent-sky-600"
+      />
+      {before && <span className="block text-[11px] text-slate-500">แผนเดิม {before}</span>}
+    </label>
+  )
+}
+
+function outcome(result: GoalSimulationDTO, months: number): { tone: string; title: string } {
+  const reach = result.months_to_reach ?? 0
+  switch (result.status) {
+    case 'already_reached':
+      return { tone: 'text-emerald-800', title: 'เงินที่มีตอนนี้ถึงเป้าแล้ว' }
+    case 'on_time':
+      return {
+        tone: 'text-emerald-800',
+        title: `ถึงเป้าราว ${monthFromNow(reach)}${reach < months ? ` เร็วกว่าเวลาที่ตั้งไว้ ${formatMonths(months - reach)}` : ' ทันเวลาที่ตั้งไว้'}`,
+      }
+    case 'late':
+      return { tone: 'text-amber-900', title: `ถึงเป้าราว ${monthFromNow(reach)} ช้ากว่าเวลาที่ตั้งไว้ ${formatMonths(reach - months)}` }
+    default:
+      return { tone: 'text-rose-800', title: 'แผนนี้ไปไม่ถึงเป้า เพราะไม่มีเงินออมหรือผลตอบแทนมาเพิ่มเงิน' }
+  }
 }
 
 export default function GoalFundingTensionSimulator({
   goalName,
   targetAmountThb,
-  currentAmountThb: _currentAmountThb,
+  currentAmountThb,
   monthlySavingsThb,
   deadlineDaysLeft,
   requiredReturnPct,
   tensionLevel,
-  adjustmentLevers,
+  adjustmentLevers: levers,
   expectedAnnualReturn = 7.0,
   defaultExpanded = false,
 }: GoalFundingTensionSimulatorProps) {
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
-  const [selectedLever, setSelectedLever] = useState<
-    'save_more' | 'extend_timeline' | 'downsize_target' | 'accept_risk'
-  >('save_more')
+  const [changes, setChanges] = useState<Partial<Plan>>({})
 
   const isCritical = tensionLevel === 'CRITICAL_TENSION'
-  const reqPct = requiredReturnPct ?? expectedAnnualReturn
-  const gapPct = Math.max(0, reqPct - expectedAnnualReturn)
+  const isTense = isCritical || tensionLevel === 'MODERATE_TENSION'
+  const original: Plan = {
+    savings: monthlySavingsThb,
+    months: Math.min(MAX_MONTHS, monthsFromDays(deadlineDaysLeft)),
+    returnPct: expectedAnnualReturn,
+    target: targetAmountThb,
+  }
+  const plan: Plan = { ...original, ...changes }
+  const isChanged = (Object.keys(original) as Array<keyof Plan>).some((k) => plan[k] !== original[k])
 
-  // Current months remaining
-  const currentMonths = deadlineDaysLeft != null && deadlineDaysLeft > 0
-    ? Math.max(1, Math.ceil(deadlineDaysLeft / 30.4375))
-    : (adjustmentLevers.total_months_needed - adjustmentLevers.extend_timeline_months) || 12
+  const { result, pending, failed } = useDebouncedRequest(isExpanded ? JSON.stringify([currentAmountThb, plan]) : null, () =>
+    api.simulateGoal({
+      current_amount: currentAmountThb,
+      target_amount: plan.target,
+      monthly_savings: plan.savings,
+      months: plan.months,
+      annual_return_pct: plan.returnPct,
+    }),
+  )
 
-  // Gauge bar math (min 0%, max 35%)
-  const gaugeMax = Math.max(30, Math.ceil(reqPct * 1.2))
-  const basePos = Math.min(100, Math.max(5, (expectedAnnualReturn / gaugeMax) * 100))
-  const reqPos = Math.min(95, Math.max(basePos + 8, (reqPct / gaugeMax) * 100))
+  const reqPct = requiredReturnPct ?? null
+  const presets: Array<{ key: string; title: string; detail: string; change: Partial<Plan> }> = [
+    {
+      key: 'save_more',
+      title: 'ออมเพิ่ม',
+      detail: `เป็น ${baht(levers.total_monthly_savings_needed_thb)}/ด.`,
+      change: { savings: levers.total_monthly_savings_needed_thb },
+    },
+    {
+      key: 'extend_timeline',
+      title: 'ยืดเวลา',
+      detail: `เป็น ${formatMonths(levers.total_months_needed)}`,
+      change: { months: levers.total_months_needed },
+    },
+    {
+      key: 'downsize_target',
+      title: 'ลดเป้า',
+      detail: `เหลือ ${baht(levers.downsized_target_thb)}`,
+      change: { target: levers.downsized_target_thb },
+    },
+    {
+      key: 'accept_risk',
+      title: 'รับเสี่ยงเพิ่ม',
+      detail: `ต้องได้ ${reqPct?.toFixed(1)}% ต่อปี`,
+      change: { returnPct: reqPct ?? expectedAnnualReturn },
+    },
+  ].filter(
+    ({ key, change }) =>
+      (key !== 'save_more' || levers.save_more_monthly_thb > 0) &&
+      (key !== 'extend_timeline' || (levers.extend_timeline_months > 0 && levers.total_months_needed <= MAX_MONTHS)) &&
+      (key !== 'downsize_target' || (levers.downsized_target_thb > 0 && levers.downsized_target_thb < targetAmountThb)) &&
+      (key !== 'accept_risk' || (reqPct !== null && reqPct > expectedAnnualReturn && (change.returnPct ?? 0) <= MAX_RETURN_PCT)),
+  )
 
-  const targetReduction = Math.max(0, targetAmountThb - adjustmentLevers.downsized_target_thb)
-  const targetReductionPct = targetAmountThb > 0 ? (targetReduction / targetAmountThb) * 100 : 0
+  const targetStep = targetAmountThb >= 1_000_000 ? 10_000 : 1_000
+  const set = (change: Partial<Plan>) => setChanges((now) => ({ ...now, ...change }))
+  // Savings are rounded to a satang, which can leave a baht or so missing in a plan that is on time.
+  const isShort = result?.status === 'late' || result?.status === 'never'
+  const summary = result && outcome(result, plan.months)
 
   return (
     <div
       data-testid="goal-funding-tension-simulator"
-      className={`rounded-2xl border transition-all shadow-sm overflow-hidden ${
-        isCritical
-          ? 'border-rose-200/90 bg-gradient-to-b from-rose-50/70 via-white to-rose-50/30 text-rose-950'
-          : 'border-amber-200/90 bg-gradient-to-b from-amber-50/70 via-white to-amber-50/30 text-amber-950'
+      className={`overflow-hidden rounded-2xl border shadow-sm ${
+        isCritical ? 'border-rose-200 bg-rose-50/50' : isTense ? 'border-amber-200 bg-amber-50/50' : 'border-sky-200 bg-sky-50/50'
       }`}
     >
-      {/* 1. Collapsible Header Banner */}
       <button
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
         aria-expanded={isExpanded}
-        aria-label={isCritical ? 'เป้าหมายมีความตึงเครียดสูง' : 'เป้าหมายต้องพึ่งพาผลตอบแทนเชิงรุก'}
-        className={`w-full text-left p-3 sm:p-3.5 transition-colors flex items-center justify-between gap-2.5 cursor-pointer ${
-          isExpanded ? 'border-b border-edge/60 bg-black/[0.015]' : 'hover:bg-black/[0.02]'
-        }`}
+        className="flex w-full cursor-pointer items-center justify-between gap-3 p-3 text-left hover:bg-black/[0.02] sm:p-3.5"
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="text-base sm:text-lg shrink-0">{isCritical ? '⚠️' : '⚡'}</span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h4 className="font-bold text-xs sm:text-sm text-slate-900 tracking-tight">
-                {isCritical
-                  ? 'เป้าหมายมีความตึงเครียดสูง (Required Return สูงกว่าพอร์ต)'
-                  : 'เป้าหมายต้องพึ่งพาผลตอบแทนเชิงรุก'}
-              </h4>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-bold border uppercase tracking-wider shrink-0 ${
-                  isCritical
-                    ? 'bg-rose-100 text-rose-800 border-rose-300'
-                    : 'bg-amber-100 text-amber-800 border-amber-300'
-                }`}
-              >
-                Risk Gap: +{gapPct.toFixed(1)}% ต่อปี
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-              {isExpanded
-                ? `ผลตอบแทนที่ต้องการ (${reqPct.toFixed(1)}%) สูงกว่าพอร์ต (${expectedAnnualReturn.toFixed(1)}%) • ปรับแผนได้ด้วย 4 คานงัด:`
-                : `ผลตอบแทนที่ต้องการ (${reqPct.toFixed(1)}%) สูงกว่าพอร์ต (${expectedAnnualReturn.toFixed(1)}%) • คลิกเพื่อเปิดจำลอง 4 คานงัด`}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="hidden sm:inline-block text-[11px] font-bold text-slate-600">
-            {isExpanded ? 'หุบแบบจำลอง' : 'จำลอง 4 คานงัด'}
+        <span className="min-w-0">
+          <span className="block text-xs font-bold text-slate-900 sm:text-sm">
+            {isCritical ? 'เป้านี้ต้องการผลตอบแทนสูงมาก' : isTense ? 'เป้านี้ต้องพึ่งผลตอบแทนค่อนข้างสูง' : 'ลองปรับแผนของเป้านี้'}
           </span>
-          <span
-            className={`w-6 h-6 rounded-full flex items-center justify-center border text-xs font-bold transition-transform duration-200 shadow-sm ${
-              isExpanded
-                ? 'rotate-180 bg-slate-800 text-white border-slate-800'
-                : 'bg-white text-slate-700 border-slate-300'
-            }`}
-          >
-            ▾
+          <span className="mt-0.5 block text-[11px] text-slate-600">
+            {isTense && reqPct !== null
+              ? `ต้องได้ ${reqPct.toFixed(1)}% ต่อปี เทียบกับสมมติฐาน ${expectedAnnualReturn.toFixed(1)}%`
+              : 'ดูว่าออมหรือใช้เวลาต่างไปแล้วเป็นอย่างไร'}
           </span>
-        </div>
+        </span>
+        <span className="shrink-0 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-bold text-slate-700">
+          {isExpanded ? 'ซ่อน' : 'ลองปรับแผน'}
+        </span>
       </button>
 
-      {/* 2, 3, 4: Collapsible Details */}
       {isExpanded && (
-        <div className="p-4 sm:p-5 pt-3.5 space-y-4">
-          {/* 2. Tension Gap Meter (Visual Gauge) */}
-          <div className="space-y-1.5 rounded-xl border border-edge/60 bg-white/90 p-3 shadow-sm">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
-              <span className="flex items-center gap-1 text-emerald-700">
-                <span>🛡️</span>
-                <span>พอร์ตคาดหวังทั่วไป: <strong>{expectedAnnualReturn.toFixed(1)}% ต่อปี</strong></span>
-              </span>
-              <span className="flex items-center gap-1 text-rose-700 font-bold">
-                <span>🎯</span>
-                <span>เป้าหมายเรียกร้อง: <strong>{reqPct.toFixed(1)}% ต่อปี</strong></span>
-              </span>
-            </div>
-
-            {/* Gauge Track */}
-            <div className="relative w-full h-3.5 rounded-full bg-slate-100 overflow-hidden border border-edge/50">
-              {/* Gradient background track */}
-              <div className="absolute inset-0 bg-gradient-to-r from-emerald-300 via-amber-300 to-rose-500 opacity-60" />
-
-              {/* Gap highlight area */}
-              <div
-                className="absolute top-0 bottom-0 bg-rose-600/30 border-y border-rose-500"
-                style={{
-                  left: `${basePos}%`,
-                  width: `${Math.max(5, reqPos - basePos)}%`,
-                }}
-              />
-
-              {/* Baseline pin */}
-              <div
-                className="absolute top-0 bottom-0 w-1 bg-emerald-700 shadow-sm"
-                style={{ left: `${basePos}%` }}
-                title={`Baseline Return: ${expectedAnnualReturn.toFixed(1)}%`}
-              />
-
-              {/* Required return pin */}
-              <div
-                className="absolute top-0 bottom-0 w-1.5 bg-rose-700 shadow-sm animate-pulse"
-                style={{ left: `${reqPos}%` }}
-                title={`Required Return: ${reqPct.toFixed(1)}%`}
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono pt-0.5">
-              <span>0%</span>
-              <span className="text-rose-700 font-bold">
-                ⚡ ช่องว่างผลตอบแทนที่เกินกำลังพอร์ต: +{gapPct.toFixed(1)}% ต่อปี
-              </span>
-              <span>{gaugeMax}%</span>
-            </div>
-          </div>
-
-      {/* 3. The 4 Interactive Lever Cards */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-slate-500">
-          <span className="flex items-center gap-1">
-            <span>🎮</span>
-            <span>จำลอง 4 คานงัด (Interactive Simulator):</span>
-          </span>
-          <span className="text-slate-500 text-[11px] shrink-0">คลิกการ์ดเพื่อสลับดูผล</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {/* Lever 1: Save More */}
-          <button
-            type="button"
-            onClick={() => setSelectedLever('save_more')}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative ${
-              selectedLever === 'save_more'
-                ? 'bg-emerald-50/90 border-emerald-400 ring-2 ring-emerald-500 shadow-sm'
-                : 'bg-white/90 border-edge/80 hover:border-emerald-300 hover:bg-emerald-50/30'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 mb-1.5">
-              <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5 shrink-0">
-                <span className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                  selectedLever === 'save_more'
-                    ? 'border-emerald-600 bg-emerald-600'
-                    : 'border-slate-300 bg-white'
-                }`}>
-                  {selectedLever === 'save_more' && <span className="w-1.5 h-1.5 rounded-full bg-white block" />}
-                </span>
-                <span>💰 1. ออมเพิ่ม</span>
-              </span>
-              <span className="text-[11px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
-                ควบคุมได้
-              </span>
-            </div>
-            <div className="font-mono font-black text-sm sm:text-base text-emerald-950 mt-1 whitespace-nowrap">
-              +{formatTHB(adjustmentLevers.save_more_monthly_thb)}/ด.
-            </div>
-            <div className="text-[11px] text-slate-500 mt-1 font-mono truncate">
-              รวมใหม่: {formatTHB(adjustmentLevers.total_monthly_savings_needed_thb)}/ด.
-            </div>
-          </button>
-
-          {/* Lever 2: Extend Timeline */}
-          <button
-            type="button"
-            onClick={() => setSelectedLever('extend_timeline')}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative ${
-              selectedLever === 'extend_timeline'
-                ? 'bg-sky-50/90 border-sky-400 ring-2 ring-sky-500 shadow-sm'
-                : 'bg-white/90 border-edge/80 hover:border-sky-300 hover:bg-sky-50/30'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 mb-1.5">
-              <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5 shrink-0">
-                <span className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                  selectedLever === 'extend_timeline'
-                    ? 'border-sky-600 bg-sky-600'
-                    : 'border-slate-300 bg-white'
-                }`}>
-                  {selectedLever === 'extend_timeline' && <span className="w-1.5 h-1.5 rounded-full bg-white block" />}
-                </span>
-                <span>⏳ 2. ยืดเวลา</span>
-              </span>
-              <span className="text-[11px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
-                เวลาทบต้น
-              </span>
-            </div>
-            <div className="font-mono font-black text-sm sm:text-base text-sky-950 mt-1 whitespace-nowrap">
-              +{adjustmentLevers.extend_timeline_months} เดือน
-            </div>
-            <div className="text-[11px] text-slate-500 mt-1 font-mono truncate">
-              ({formatMonthsToYears(adjustmentLevers.extend_timeline_months)}) • รวม {adjustmentLevers.total_months_needed} ด.
-            </div>
-          </button>
-
-          {/* Lever 3: Downsize Target */}
-          <button
-            type="button"
-            onClick={() => setSelectedLever('downsize_target')}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative ${
-              selectedLever === 'downsize_target'
-                ? 'bg-amber-50/90 border-amber-400 ring-2 ring-amber-500 shadow-sm'
-                : 'bg-white/90 border-edge/80 hover:border-amber-300 hover:bg-amber-50/30'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 mb-1.5">
-              <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5 shrink-0">
-                <span className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                  selectedLever === 'downsize_target'
-                    ? 'border-amber-600 bg-amber-600'
-                    : 'border-slate-300 bg-white'
-                }`}>
-                  {selectedLever === 'downsize_target' && <span className="w-1.5 h-1.5 rounded-full bg-white block" />}
-                </span>
-                <span>📉 3. ปรับเป้าหมาย</span>
-              </span>
-              <span className="text-[11px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
-                เป้าสอดคล้อง
-              </span>
-            </div>
-            <div className="font-mono font-black text-sm sm:text-base text-amber-950 mt-1 whitespace-nowrap">
-              เหลือ {formatTHB(adjustmentLevers.downsized_target_thb)}
-            </div>
-            <div className="text-[11px] text-slate-500 mt-1 font-mono truncate">
-              ลดลง -{formatTHB(targetReduction)} (-{targetReductionPct.toFixed(1)}%)
-            </div>
-          </button>
-
-          {/* Lever 4: Accept Risk */}
-          <button
-            type="button"
-            onClick={() => setSelectedLever('accept_risk')}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer relative ${
-              selectedLever === 'accept_risk'
-                ? 'bg-rose-50/90 border-rose-400 ring-2 ring-rose-500 shadow-sm'
-                : 'bg-white/90 border-edge/80 hover:border-rose-300 hover:bg-rose-50/30'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 mb-1.5">
-              <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5 shrink-0">
-                <span className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                  selectedLever === 'accept_risk'
-                    ? 'border-rose-600 bg-rose-600'
-                    : 'border-slate-300 bg-white'
-                }`}>
-                  {selectedLever === 'accept_risk' && <span className="w-1.5 h-1.5 rounded-full bg-white block" />}
-                </span>
-                <span>🚀 4. รับเสี่ยงเพิ่ม</span>
-              </span>
-              <span className="text-[11px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-200 shrink-0">
-                เสี่ยงพิเศษ
-              </span>
-            </div>
-            <div className="font-mono font-black text-sm sm:text-base text-rose-950 mt-1 whitespace-nowrap">
-              พอร์ต {reqPct.toFixed(1)}% CAGR
-            </div>
-            <div className="text-[11px] text-slate-500 mt-1 font-mono truncate">
-              เกินเกณฑ์ปกติ +{gapPct.toFixed(1)}% ต่อปี
-            </div>
-          </button>
-        </div>
-      </div>
-
-      {/* 4. Simulator Preview Drawer (Before vs After Plan Comparison) */}
-      <div className="rounded-xl border border-edge/80 bg-white p-3.5 space-y-3 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge/50 pb-2">
-          <div className="flex items-center gap-2">
-            <div className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-              <span>📋</span>
-              <span>
-                ผลลัพธ์จำลองเมื่อเลือก:{' '}
-                <strong className="text-slate-950 underline decoration-indigo-400 underline-offset-2">
-                  {selectedLever === 'save_more' && 'คานงัดที่ 1: ออมเพิ่มรายเดือน'}
-                  {selectedLever === 'extend_timeline' && 'คานงัดที่ 2: ขยายระยะเวลา'}
-                  {selectedLever === 'downsize_target' && 'คานงัดที่ 3: ปรับขนาดเป้าหมาย'}
-                  {selectedLever === 'accept_risk' && 'คานงัดที่ 4: รับความเสี่ยงเพิ่มขึ้น'}
-                </strong>
-              </span>
-            </div>
-          </div>
-          <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-            เป้าหมาย: {goalName}
-          </span>
-        </div>
-
-        {/* 4-Metric Before vs After Comparison Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-          {/* Monthly Savings */}
-          <div className="rounded-lg bg-surface p-2.5 border border-edge/60 space-y-1">
-            <span className="text-[11px] text-slate-500 font-bold uppercase block">เงินออมต่อเดือน</span>
-            <div className="font-mono">
-              {selectedLever === 'save_more' ? (
-                <div>
-                  <div className="text-xs line-through text-slate-500">{formatTHB(monthlySavingsThb)}/ด.</div>
-                  <div className="text-sm font-bold text-emerald-700">
-                    {formatTHB(adjustmentLevers.total_monthly_savings_needed_thb)}/ด.
-                  </div>
-                </div>
-              ) : (
-                <div className="text-xs font-semibold text-slate-800">
-                  {formatTHB(monthlySavingsThb)}/ด. <span className="text-[11px] text-slate-500">(คงเดิม)</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Timeline */}
-          <div className="rounded-lg bg-surface p-2.5 border border-edge/60 space-y-1">
-            <span className="text-[11px] text-slate-500 font-bold uppercase block">ระยะเวลาที่เหลือ</span>
-            <div className="font-mono">
-              {selectedLever === 'extend_timeline' ? (
-                <div>
-                  <div className="text-xs line-through text-slate-500">{currentMonths} เดือน</div>
-                  <div className="text-sm font-bold text-sky-700">
-                    {adjustmentLevers.total_months_needed} เดือน ({formatMonthsToYears(adjustmentLevers.total_months_needed)})
-                  </div>
-                </div>
-              ) : (
-                <div className="text-xs font-semibold text-slate-800">
-                  {currentMonths} เดือน <span className="text-[11px] text-slate-500">(คงเดิม)</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Target Amount */}
-          <div className="rounded-lg bg-surface p-2.5 border border-edge/60 space-y-1">
-            <span className="text-[11px] text-slate-500 font-bold uppercase block">เงินเป้าหมาย</span>
-            <div className="font-mono">
-              {selectedLever === 'downsize_target' ? (
-                <div>
-                  <div className="text-xs line-through text-slate-500">{formatTHB(targetAmountThb)}</div>
-                  <div className="text-sm font-bold text-amber-700">
-                    {formatTHB(adjustmentLevers.downsized_target_thb)}
-                  </div>
-                </div>
-              ) : (
-                <div className="text-xs font-semibold text-slate-800">
-                  {formatTHB(targetAmountThb)} <span className="text-[11px] text-slate-500">(คงเดิม)</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Required Return / Risk */}
-          <div className="rounded-lg bg-surface p-2.5 border border-edge/60 space-y-1">
-            <span className="text-[11px] text-slate-500 font-bold uppercase block">ผลตอบแทนที่ต้องการ</span>
-            <div className="font-mono">
-              {selectedLever === 'accept_risk' ? (
-                <div>
-                  <div className="text-sm font-bold text-rose-700">{reqPct.toFixed(1)}% ต่อปี</div>
-                  <span className="text-[11px] text-rose-600 font-sans block">⚠️ เสี่ยงสูงพิเศษ</span>
-                </div>
-              ) : (
-                <div>
-                  <div className="text-xs line-through text-slate-500">{reqPct.toFixed(1)}% ต่อปี</div>
-                  <div className="text-sm font-bold text-emerald-700">
-                    {expectedAnnualReturn.toFixed(1)}% ต่อปี
-                  </div>
-                  <span className="text-[11px] text-emerald-600 font-sans block">✅ เกณฑ์ปลอดภัย</span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Narrative Strategic Guidance */}
-        <div className="text-[11px] leading-relaxed p-2.5 rounded-lg bg-slate-50 border border-edge/50 text-slate-700">
-          {selectedLever === 'save_more' && (
-            <div className="space-y-0.5">
-              <span className="font-bold text-emerald-900 block">💡 ข้อแนะนำเชิงกลยุทธ์ (วินัยการเงิน):</span>
-              <span>
-                เมื่อคุณเพิ่มเงินออมเป็น <strong>{formatTHB(adjustmentLevers.total_monthly_savings_needed_thb)}/ด.</strong> (+{formatTHB(adjustmentLevers.save_more_monthly_thb)}/ด.) พอร์ตจะสามารถบรรลุเป้าหมายเดิมได้ในกำหนดเวลาเดิม โดยพึ่งพาผลตอบแทนมาตรฐานเพียง <strong>{expectedAnnualReturn.toFixed(1)}% ต่อปี</strong> ซึ่งปลอดภัยและลดความเสี่ยงขาดทุนลงได้มากที่สุด
-              </span>
+        <div className="space-y-3 border-t border-edge/60 p-3 sm:p-4" role="group" aria-label={`ลองปรับแผน ${goalName}`}>
+          {presets.length > 0 && (
+            <div>
+              <p className="text-[11px] font-semibold text-slate-600">ปรับเพียงอย่างเดียวให้ถึงเป้า</p>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {presets.map(({ key, title, detail, change }) => {
+                  const wanted = { ...original, ...change }
+                  const active = (Object.keys(original) as Array<keyof Plan>).every((k) => plan[k] === wanted[k])
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setChanges(change)}
+                      className={`cursor-pointer rounded-xl border px-3 py-2 text-left transition-colors ${
+                        active ? 'border-sky-500 bg-sky-50 ring-1 ring-sky-500' : 'border-edge bg-white hover:border-sky-300 hover:bg-sky-50/50'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold text-slate-900">{title}</span>
+                      <span className="block text-[11px] tabular-nums text-slate-600">{detail}</span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           )}
 
-          {selectedLever === 'extend_timeline' && (
-            <div className="space-y-0.5">
-              <span className="font-bold text-sky-900 block">💡 ข้อแนะนำเชิงกลยุทธ์ (พลังเวลาทบต้น):</span>
-              <span>
-                หากขยายเวลาออกไปอีก <strong>+{adjustmentLevers.extend_timeline_months} เดือน</strong> ({formatMonthsToYears(adjustmentLevers.extend_timeline_months)}) คุณจะสามารถออมเงินด้วยยอดเดิม ({formatTHB(monthlySavingsThb)}/ด.) ต่อไปได้สบายๆ โดยปล่อยให้พลังดอกเบี้ยทบต้นทำงานที่ <strong>{expectedAnnualReturn.toFixed(1)}% ต่อปี</strong> จนบรรลุเป้าหมาย
-              </span>
-            </div>
-          )}
+          <div className="grid gap-2">
+            <PlanSlider
+              label="เงินออมต่อเดือน"
+              value={plan.savings}
+              text={baht(plan.savings)}
+              before={plan.savings === original.savings ? null : baht(original.savings)}
+              min={0}
+              max={roundUp(Math.max(levers.total_monthly_savings_needed_thb * 1.5, original.savings * 2, 10_000), 1_000)}
+              step={500}
+              onChange={(savings) => set({ savings })}
+            />
+            <PlanSlider
+              label="ระยะเวลา"
+              value={plan.months}
+              text={formatMonths(plan.months)}
+              before={plan.months === original.months ? null : formatMonths(original.months)}
+              min={1}
+              max={Math.min(MAX_MONTHS, Math.max(original.months * 2, levers.total_months_needed + 24, 60))}
+              step={1}
+              onChange={(months) => set({ months })}
+            />
+            <PlanSlider
+              label="ผลตอบแทนต่อปี"
+              value={plan.returnPct}
+              text={`${plan.returnPct.toFixed(1)}%`}
+              before={plan.returnPct === original.returnPct ? null : `${original.returnPct.toFixed(1)}%`}
+              min={0}
+              max={Math.min(MAX_RETURN_PCT, Math.max(15, Math.ceil(reqPct ?? 0)))}
+              step={0.5}
+              onChange={(returnPct) => set({ returnPct })}
+            />
+            <PlanSlider
+              label="เงินเป้าหมาย"
+              value={plan.target}
+              text={baht(plan.target)}
+              before={plan.target === original.target ? null : baht(original.target)}
+              min={targetStep}
+              max={roundUp(original.target * 2, targetStep)}
+              step={targetStep}
+              onChange={(target) => set({ target })}
+            />
+          </div>
 
-          {selectedLever === 'downsize_target' && (
-            <div className="space-y-0.5">
-              <span className="font-bold text-amber-900 block">💡 ข้อแนะนำเชิงกลยุทธ์ (ปรับสเกลเป้าหมาย):</span>
-              <span>
-                หากคุณไม่ต้องการเพิ่มเงินออมและไม่ต้องการยืดเวลา การปรับขนาดเป้าหมายลงเหลือ <strong>{formatTHB(adjustmentLevers.downsized_target_thb)}</strong> จะทำให้แผนการเงินเป็นไปได้จริงทันทีโดยไม่ก่อให้เกิดความตึงเครียดต่อพอร์ตการลงทุน
-              </span>
-            </div>
-          )}
+          <div className="rounded-xl border border-edge bg-white p-3.5" aria-live="polite" aria-busy={pending}>
+            {failed && <p className="text-xs font-semibold text-rose-700">คำนวณไม่สำเร็จ ลองขยับแถบอีกครั้ง</p>}
+            {!result && !failed && <p className="text-xs text-slate-500">กำลังคำนวณ...</p>}
+            {result && summary && (
+              <div className={`transition-opacity ${pending ? 'opacity-50' : ''}`}>
+                <p className={`text-sm font-bold ${summary.tone}`}>{summary.title}</p>
+                <div className="mt-2.5 h-2.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-300 ${isShort ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                    style={{ width: `${Math.min(100, (result.projected_amount_thb / plan.target) * 100)}%` }}
+                  />
+                </div>
+                <dl className="mt-2.5 grid gap-y-1.5 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-600">เงินเมื่อครบเวลา</dt>
+                    <dd className="font-mono font-bold tabular-nums text-slate-900">{formatTHB(result.projected_amount_thb)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-600">ขาดจากเป้า</dt>
+                    <dd className="font-mono font-bold tabular-nums text-slate-900">{formatTHB(isShort ? result.shortfall_thb : 0)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-600">เงินที่ออมเพิ่มทั้งหมด</dt>
+                    <dd className="font-mono tabular-nums text-slate-900">{formatTHB(result.total_saved_thb)}</dd>
+                  </div>
+                  {isShort && (
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-slate-600">ต้องออมเดือนละเท่าไรจึงทัน</dt>
+                      <dd className="font-mono tabular-nums text-slate-900">{formatTHB(result.monthly_savings_needed_thb)}</dd>
+                    </div>
+                  )}
+                </dl>
+              </div>
+            )}
+            {plan.returnPct > expectedAnnualReturn && (
+              <p className="mt-2.5 text-xs text-amber-900">
+                ผลตอบแทนที่สูงกว่า {expectedAnnualReturn.toFixed(1)}% ต่อปีต้องรับความเสี่ยงขาดทุนมากขึ้น และอาจทำไม่ได้จริง
+              </p>
+            )}
+          </div>
 
-          {selectedLever === 'accept_risk' && (
-            <div className="space-y-0.5">
-              <span className="font-bold text-rose-900 block">⚠️ ข้อแนะนำเชิงกลยุทธ์ (ความเสี่ยงสูงมาก):</span>
-              <span>
-                การคงแผนเดิมโดยไม่ปรับตัวแปรใดๆ จะบังคับให้พอร์ตต้องทำผลตอบแทนสูงถึง <strong>{reqPct.toFixed(1)}% ต่อปี</strong> ซึ่งเกินกว่าผลตอบแทนเฉลี่ยของตลาดหุ้นระยะยาวอย่างมาก และอาจทำให้พอร์ตเผชิญกับ Drawdown หนักหรือเป้าหมายล้มเหลวหากตลาดปรับฐาน
-              </span>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-600">เป็นการประมาณโดยให้ผลตอบแทนเท่ากันทุกปี ไม่ใช่การรับประกัน และไม่บันทึกลงเป้าหมายจริง</p>
+            <button
+              type="button"
+              disabled={!isChanged}
+              onClick={() => setChanges({})}
+              className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-default disabled:opacity-40"
+            >
+              กลับไปแผนเดิม
+            </button>
+          </div>
         </div>
-      </div>
-
-      {/* Bottom quick-collapse toggle */}
-      <div className="pt-0.5 flex justify-center">
-        <button
-          type="button"
-          onClick={() => setIsExpanded(false)}
-          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-100 px-3.5 py-1 rounded-full border border-slate-200 transition-colors cursor-pointer bg-white/80 shadow-sm"
-        >
-          <span>▴</span>
-          <span>หุบแบบจำลอง 4 คานงัด</span>
-        </button>
-      </div>
+      )}
     </div>
-  )}
-</div>
   )
 }

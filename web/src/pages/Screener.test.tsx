@@ -123,6 +123,31 @@ describe('Screener page', () => {
     expect(api.getScreenerRanking).toHaveBeenCalledWith('value', undefined)
   })
 
+  it('opens a stock from the map with its details and actions, and counts what the map cannot show', async () => {
+    vi.mocked(api.getScreenerRanking).mockResolvedValue(
+      ranking({
+        stocks: [
+          stock('DOX', 1, { quality_score: 80, cheapness_score: 70 }),
+          stock('BRK-B', 2, { quality_score: 60, cheapness_score: 90 }),
+          stock('NEW', 3, { quality_score: null, cheapness_score: 50 }),
+        ],
+      }),
+    )
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'แผนที่' }))
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByText(/ไม่แสดง 1 ตัว/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /^DOX: ความถูก 70, คุณภาพ 80/ }))
+    expect(screen.getByText('EV/EBITDA ต่ำ')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'เพิ่ม DOX เข้า Watchlist' })).toBeInTheDocument()
+    expect(screen.queryByText('BRK-B Inc.')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'ตาราง' }))
+    expect(screen.getByText('BRK-B Inc.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'รายละเอียด DOX' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('opens the factors and key figures of one stock', async () => {
     show()
     await userEvent.click(await screen.findByRole('button', { name: 'รายละเอียด DOX' }))

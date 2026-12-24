@@ -331,6 +331,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/actual/allocations/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate Bucket Shares Endpoint
+         * @description ลองปรับสัดส่วน Bucket โดยไม่บันทึก
+         */
+        post: operations["simulate_bucket_shares_endpoint_api_portfolio_actual_allocations_simulate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/actual/allocations/targets": {
         parameters: {
             query?: never;
@@ -708,6 +728,26 @@ export interface paths {
         get: operations["get_actual_goals_api_portfolio_actual_goals_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/actual/goals/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate Goal Endpoint
+         * @description ลองปรับแผนเป้าหมายโดยไม่บันทึก
+         */
+        post: operations["simulate_goal_endpoint_api_portfolio_actual_goals_simulate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5816,6 +5856,33 @@ export interface components {
              */
             affected_holding_count: number;
         };
+        /** BucketShareDTO */
+        BucketShareDTO: {
+            /** Bucket Id */
+            bucket_id: string;
+            /** Share Pct */
+            share_pct: number | string;
+        };
+        /** BucketSimulationDTO */
+        BucketSimulationDTO: {
+            /** Total Thb */
+            total_thb: number;
+            /**
+             * Left Out Thb
+             * @description Holdings in no bucket; they are not moved
+             */
+            left_out_thb: number;
+            /** Moved Thb */
+            moved_thb: number;
+            /**
+             * Pvd
+             * @description Whether provident fund money, which can only be switched, is included
+             * @enum {string}
+             */
+            pvd: "none" | "mixed" | "only";
+            /** Buckets */
+            buckets: components["schemas"]["SimulatedBucketDTO"][];
+        };
         /** CalendarEventDTO */
         CalendarEventDTO: {
             /** Ticker */
@@ -9202,6 +9269,38 @@ export interface components {
              * @default false
              */
             is_stale: boolean;
+        };
+        /** GoalSimulationDTO */
+        GoalSimulationDTO: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "already_reached" | "on_time" | "late" | "never";
+            /**
+             * Months To Reach
+             * @description 0 when already reached, null when never reached
+             */
+            months_to_reach?: number | null;
+            /**
+             * Projected Amount Thb
+             * @description Estimated amount when the time is up
+             */
+            projected_amount_thb: number;
+            /** Shortfall Thb */
+            shortfall_thb: number;
+            /** Total Saved Thb */
+            total_saved_thb: number;
+            /**
+             * Monthly Savings Needed Thb
+             * @description Savings that reach the target exactly on time
+             */
+            monthly_savings_needed_thb: number;
+            /**
+             * Required Return Pct
+             * @description Return that reaches the target on time
+             */
+            required_return_pct?: number | null;
         };
         /** GoldPriceDetailSchema */
         GoldPriceDetailSchema: {
@@ -14189,6 +14288,16 @@ export interface components {
             factors_used_pct: number;
             /** Factors */
             factors: components["schemas"]["ScreenerFactorDTO"][];
+            /**
+             * Quality Score
+             * @description Quality recipe score, 100 is best in the sector
+             */
+            quality_score?: number | null;
+            /**
+             * Cheapness Score
+             * @description Value recipe score, 100 is cheapest in the sector
+             */
+            cheapness_score?: number | null;
             /** Metrics */
             metrics: {
                 [key: string]: number | null;
@@ -14651,6 +14760,38 @@ export interface components {
             current_question?: components["schemas"]["GeneratedQuestionSchema"] | null;
             /** Qa History */
             qa_history?: components["schemas"]["QAItemSchema"][];
+        };
+        /** SimulateBucketsRequestDTO */
+        SimulateBucketsRequestDTO: {
+            /** Shares */
+            shares: components["schemas"]["BucketShareDTO"][];
+        };
+        /** SimulateGoalRequestDTO */
+        SimulateGoalRequestDTO: {
+            /** Current Amount */
+            current_amount: number | string;
+            /** Target Amount */
+            target_amount: number | string;
+            /** Monthly Savings */
+            monthly_savings: number | string;
+            /** Months */
+            months: number;
+            /** Annual Return Pct */
+            annual_return_pct: number | string;
+        };
+        /** SimulatedBucketDTO */
+        SimulatedBucketDTO: {
+            /** Bucket Id */
+            bucket_id: string;
+            /** Share Pct */
+            share_pct: number;
+            /** Value Thb */
+            value_thb: number;
+            /**
+             * Change Thb
+             * @description Positive: money to move in; negative: money to move out
+             */
+            change_thb: number;
         };
         /** SkillManifestDTO */
         SkillManifestDTO: {
@@ -17189,6 +17330,41 @@ export interface operations {
             };
         };
     };
+    simulate_bucket_shares_endpoint_api_portfolio_actual_allocations_simulate_post: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateBucketsRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BucketSimulationDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upsert_allocation_targets_api_portfolio_actual_allocations_targets_put: {
         parameters: {
             query?: {
@@ -18027,6 +18203,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActualGoalsResponseDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    simulate_goal_endpoint_api_portfolio_actual_goals_simulate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateGoalRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalSimulationDTO"];
                 };
             };
             /** @description Validation Error */

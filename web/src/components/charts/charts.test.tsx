@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import { RadialGauge } from './RadialGauge'
 import { CalendarHeatmap } from './CalendarHeatmap'
 import { OptionsOiStrikeLadder } from './OptionsOiStrikeLadder'
@@ -296,7 +296,35 @@ describe('Terminal V2 Phase 3 Institutional Charts', () => {
         sizeLabel="Cap"
       />
     )
-    expect(screen.getByText(/No cross-sectional multi-dimensional data available/i)).toBeInTheDocument()
+    expect(screen.getByText(/ยังไม่มีข้อมูลพอสำหรับแสดงแผนที่/)).toBeInTheDocument()
+  })
+
+  it('BubbleChart opens a bubble by click or keyboard and keeps scores within their limits', () => {
+    const onBubbleClick = vi.fn()
+    render(
+      <BubbleChart
+        data={[
+          { id: 'A', label: 'A', x: 2, y: 98, size: 5 },
+          { id: 'B', label: 'B', x: 90, y: 10, size: 9 },
+        ]}
+        xLabel="ความถูก"
+        yLabel="คุณภาพ"
+        sizeLabel="มูลค่า"
+        limits={[0, 100]}
+        selectedId="B"
+        onBubbleClick={onBubbleClick}
+      />
+    )
+    const a = screen.getByRole('button', { name: /^A:/ })
+    fireEvent.click(a)
+    fireEvent.keyDown(a, { key: 'Enter' })
+    fireEvent.keyDown(a, { key: ' ' })
+    fireEvent.keyDown(a, { key: 'Tab' })
+    expect(onBubbleClick).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole('button', { name: /^B:/ })).toHaveAttribute('aria-pressed', 'true')
+    const ticks = Array.from(document.querySelectorAll('svg > g > line + text')).map((t) => parseFloat(t.textContent ?? ''))
+    expect(Math.min(...ticks)).toBe(0)
+    expect(Math.max(...ticks)).toBe(100)
   })
 
   it('OptionsVolSmile renders call/put IV smile and handles insufficient quotes gracefully', () => {

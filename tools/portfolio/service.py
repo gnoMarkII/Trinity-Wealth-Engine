@@ -3,8 +3,10 @@
 This module exposes the unified `PortfolioService` facade, delegating domain operations
 to specialized sub-services under `tools.portfolio.services`.
 """
+from decimal import Decimal
 from typing import Optional, List, Dict, Tuple, Literal, Union
 
+from core.investor_essence.models import GoalPlanSimulation
 from tools.portfolio.domain.models import (
     PortfolioState,
     PortfolioMeta,
@@ -120,6 +122,9 @@ class PortfolioService:
         self, state: Optional[PortfolioState] = None, portfolio_id: str = "default"
     ) -> Tuple[List[Dict], Optional[str]]:
         return self._state_service.get_structured_bucket_allocation(state=state, portfolio_id=portfolio_id)
+
+    def simulate_bucket_shares(self, shares_pct: Dict[str, Decimal], portfolio_id: str = "default") -> Dict:
+        return self._state_service.simulate_bucket_shares(shares_pct, portfolio_id=portfolio_id)
 
     def structured_assign_holding_bucket(
         self, symbol: str, bucket_id: Optional[str], portfolio_id: str = "default"
@@ -588,6 +593,9 @@ class PortfolioService:
 
     def get_structured_goals(self, portfolio_id: Optional[str] = None) -> List[Dict]:
         return self._goal_service.get_structured_goals(portfolio_id=portfolio_id)
+
+    def simulate_goal(self, **plan) -> GoalPlanSimulation:
+        return self._goal_service.simulate_goal(**plan)
 
     def structured_upsert_goal(
         self,

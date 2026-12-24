@@ -212,6 +212,19 @@ describe('api client', () => {
     expect(res.items[0]?.period).toBe('Q4 2024')
   })
 
+  it('การลองปรับแผนไม่ล้าง cache แต่การบันทึกจริงล้าง', async () => {
+    const answer = () => Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(answer)
+    await cachedGet('/api/test-kept', 60_000, undefined, true)
+    await api.simulateBucketShares({ shares: [] }, 'default')
+    await cachedGet('/api/test-kept', 60_000, undefined, true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await api.removeGoal('x')
+    await cachedGet('/api/test-kept', 60_000, undefined, true)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    fetchMock.mockRestore()
+  })
+
   it('cachedGet ให้ผลลัพธ์จาก cache เมื่อเรียกซ้ำและ invalidateApiCache เคลียร์ค่า', async () => {
     const fetchMock = mockFetchOnce({ jsonBody: { value: 42 } })
     const res1 = await cachedGet<{ value: number }>('/api/test-cache', 60_000, undefined, true)

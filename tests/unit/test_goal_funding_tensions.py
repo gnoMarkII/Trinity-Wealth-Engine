@@ -10,6 +10,7 @@ from core.investor_essence.funding import (
     calculate_required_return,
     calculate_goal_adjustment_levers,
     evaluate_goal_tension,
+    simulate_goal_plan,
 )
 from core.investor_essence.models import GoalTensionLevel
 
@@ -152,3 +153,38 @@ def test_calculate_required_return_long_horizon_no_overflow():
     assert r is not None
     assert r > Decimal("30.00")
 
+
+def _plan(current, target, savings, months, annual_return="7"):
+    return simulate_goal_plan(Decimal(current), Decimal(target), Decimal(savings), months, Decimal(annual_return))
+
+
+def test_simulated_plan_agrees_with_the_levers():
+    levers = calculate_goal_adjustment_levers("566658.57", "10000000", "20000", 121)
+    plan = _plan("566658.57", "10000000", "20000", 121)
+    assert plan.projected_amount_thb == levers.downsized_target_thb == Decimal("4581383.52")
+    assert plan.months_to_reach == levers.total_months_needed == 212
+    assert plan.status == "late"
+    assert plan.shortfall_thb == Decimal("10000000") - plan.projected_amount_thb
+
+
+@pytest.mark.parametrize("current,target,months,annual_return", [
+    ("566658.57", "10000000", 121, "7"), ("100000", "200000", 25, "7"), ("0", "1000000", 60, "0"), ("388873.45", "10000000", 263, "12.5"),
+])
+def test_saving_the_needed_amount_reaches_the_goal_on_time(current, target, months, annual_return):
+    needed = _plan(current, target, "0", months, annual_return).monthly_savings_needed_thb
+    plan = _plan(current, target, str(needed), months, annual_return)
+    assert (plan.status, plan.months_to_reach) == ("on_time", months)
+
+
+@pytest.mark.parametrize("current,savings,annual_return,status,months", [
+    ("0", "0", "7", "never", None), ("100", "0", "0", "never", None), ("500", "0", "0", "already_reached", 0), ("490", "0", "7", "on_time", 4),
+])
+def test_a_goal_never_reached_or_already_reached_is_said_so(current, savings, annual_return, status, months):
+    plan = _plan(current, "500", savings, 12, annual_return)
+    assert (plan.status, plan.months_to_reach) == (status, months)
+
+
+def test_a_plan_needs_a_target_and_time():
+    for target, months in (("0", 12), ("500", 0)):
+        with pytest.raises(ValueError):
+            _plan("1", target, "1", months)

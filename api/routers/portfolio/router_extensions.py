@@ -16,6 +16,7 @@ from api.schemas import (
     AppendJournalRequestDTO,
     PerformanceSnapshotDTO,
 )
+from schemas.portfolio_simulation_schemas import GoalSimulationDTO, SimulateGoalRequestDTO
 from api.routers.portfolio.common import handle_portfolio_exceptions
 
 router = APIRouter(dependencies=[Depends(require_session)])
@@ -86,6 +87,16 @@ def get_actual_goals(
             goals=[ActualGoalItemDTO.model_validate(g) for g in goals],
             generated_at=datetime.now(timezone.utc).isoformat(),
         )
+
+
+@router.post("/api/portfolio/actual/goals/simulate", response_model=GoalSimulationDTO)
+def simulate_goal_endpoint(
+    payload: SimulateGoalRequestDTO,
+    service: PortfolioService = Depends(get_portfolio_service),
+) -> GoalSimulationDTO:
+    """ลองปรับแผนเป้าหมายโดยไม่บันทึก"""
+    with handle_portfolio_exceptions():
+        return GoalSimulationDTO.model_validate(service.simulate_goal(**payload.model_dump()))
 
 
 @router.put("/api/portfolio/actual/goals/{name}", response_model=ActualGoalsResponseDTO)

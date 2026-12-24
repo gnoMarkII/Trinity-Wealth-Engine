@@ -1,4 +1,8 @@
 import type {
+  BucketSimulationDTO,
+  GoalSimulationDTO,
+  SimulateBucketsRequestDTO,
+  SimulateGoalRequestDTO,
   FinancialStressResponseDTO,
   MetalsCotResponseDTO,
   GlobalPolicyRatesResponseDTO,
@@ -236,7 +240,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, detail)
   }
-  if (method !== 'GET') {
+  // Trying something out stores nothing, so what was read before is still right.
+  if (method !== 'GET' && !/\/simulate(\?|$)/.test(path)) {
     invalidateApiCache()
   }
   if (res.status === 204) return undefined as T
@@ -726,6 +731,17 @@ export const api = {
   removeWatchlistItem: (symbol: string, portfolioId: string) =>
     request<ActualWatchlistStateDTO>(`/api/portfolio/actual/watchlist/${encodeURIComponent(symbol)}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
       method: 'DELETE',
+    }),
+
+  /** Tries out a plan; nothing is stored. */
+  simulateGoal: (payload: SimulateGoalRequestDTO) =>
+    request<GoalSimulationDTO>('/api/portfolio/actual/goals/simulate', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /** Tries out bucket shares; nothing is stored. */
+  simulateBucketShares: (payload: SimulateBucketsRequestDTO, portfolioId: string) =>
+    request<BucketSimulationDTO>(`/api/portfolio/actual/allocations/simulate?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   upsertGoal: (name: string, payload: UpsertGoalPayload) =>

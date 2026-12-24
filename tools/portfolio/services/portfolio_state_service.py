@@ -16,6 +16,7 @@ from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.calculations import (
     compute_realized_pnl_ytd,
     compute_target_allocation_variance,
+    simulate_bucket_shares,
     passive_income_ytd_as_of,
     compute_allocation_breakdown,
     recalc_all,
@@ -187,6 +188,9 @@ class PortfolioStateService:
         pid = validate_portfolio_id(portfolio_id)
         st = state or self.repo.load_state(pid)
         return compute_target_allocation_variance(st)
+
+    def simulate_bucket_shares(self, shares_pct: Dict[str, Decimal], portfolio_id: str = "default") -> Dict:
+        return simulate_bucket_shares(self.repo.load_state(validate_portfolio_id(portfolio_id)), shares_pct)
 
     def structured_assign_holding_bucket(
         self, symbol: str, bucket_id: Optional[str], portfolio_id: str = "default"

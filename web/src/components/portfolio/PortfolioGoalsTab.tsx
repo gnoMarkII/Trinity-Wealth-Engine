@@ -263,14 +263,14 @@ export default function PortfolioGoalsTab({
                     ) : null}
                   </div>
 
-                  {/* Tension Alert Box & Interactive 4 Levers Simulator */}
-                  {goal.adjustment_levers && (goal.tension_level === 'CRITICAL_TENSION' || goal.tension_level === 'MODERATE_TENSION') && (
+                  {/* Income of the year so far does not grow like savings, so those goals have no simulator. */}
+                  {goal.adjustment_levers && goal.goal_type !== 'passive_income_ytd' && !isCompleted && (goal.deadline_days_left ?? 0) > 0 && (
                     <GoalFundingTensionSimulator
                       goalName={goal.name}
                       targetAmountThb={goal.target_amount_thb}
                       currentAmountThb={goal.current_amount_thb}
                       monthlySavingsThb={goal.monthly_savings_thb || 0}
-                      deadlineDaysLeft={goal.deadline_days_left}
+                      deadlineDaysLeft={goal.deadline_days_left ?? 0}
                       requiredReturnPct={goal.required_return_pct}
                       tensionLevel={goal.tension_level}
                       adjustmentLevers={goal.adjustment_levers}

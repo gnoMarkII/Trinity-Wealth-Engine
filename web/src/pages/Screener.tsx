@@ -5,6 +5,7 @@ import type { FundHeldRankingDTO, PortfolioFitDTO, PortfolioMetaDTO, ScreenerRan
 import { Toast } from '../components/common/Toast'
 import RunEquityAnalysisModal from '../components/equity/RunEquityAnalysisModal'
 import WatchlistModal, { type WatchlistDraft } from '../components/portfolio/Modals/WatchlistModal'
+import ScreenerMap from '../components/screener/ScreenerMap'
 import ScreenerTable from '../components/screener/ScreenerTable'
 import { RECIPES, SECTORS, isRecipe, reasonLabel, symbolKey } from '../components/screener/screenerLabels'
 import Button from '../components/ui/Button'
@@ -14,6 +15,10 @@ import SegmentedControl from '../components/ui/SegmentedControl'
 import { usePageVisibility } from '../hooks/usePageVisibility'
 import { formatThaiShortDate } from '../lib/dateFormat'
 
+const VIEW_OPTIONS = [
+  { key: 'table', label: 'ตาราง' },
+  { key: 'map', label: 'แผนที่' },
+]
 const POLL_MS = 5_000
 const RECIPE_OPTIONS = Object.entries(RECIPES).map(([key, { label }]) => ({ key, label }))
 const SELECT_CLASS =
@@ -96,6 +101,9 @@ export default function Screener() {
 
   const fundsOnly = searchParams.get('held') === 'funds'
 
+  const showMap = searchParams.get('view') === 'map'
+
+  const [openStock, setOpenStock] = useState<{ list: string; symbol: string } | null>(null)
   const [ranking, setRanking] = useState<ScreenerRankingDTO | FundHeldRankingDTO | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
@@ -202,6 +210,9 @@ export default function Screener() {
       cancelled = true
     }
   }, [fitKey, symbols, portfolioId])
+  // Details stay open only within the list they were opened in.
+  const listKey = `${recipe}:${sector}:${heldBy ?? ''}`
+  const open = openStock?.list === listKey ? openStock.symbol : null
   const currentFit = fit?.key === fitKey ? fit : null
   const dropped = useMemo(() => Object.entries(ready?.dropped ?? {}), [ready])
 
@@ -285,18 +296,29 @@ export default function Screener() {
       )}
       {ready && stocks.length > 0 && (
         <>
-          <p className="text-xs text-slate-600">
-            แสดง {stocks.length} จาก {ready.ranked_count.toLocaleString()} ตัวที่จัดอันดับได้ · "ผ่านเกณฑ์" คืออยู่ใน 20% แรกของ sector และคงอยู่จนกว่าจะหลุด 35% แรก
-          </p>
-          <ScreenerTable
-            key={`${recipe}:${sector}:${heldBy ?? ''}`}
-            stocks={stocks}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <p className="text-xs text-slate-600">
+              แสดง {stocks.length} จาก {ready.ranked_count.toLocaleString()} ตัวที่จัดอันดับได้ · "ผ่านเกณฑ์" คืออยู่ใน 20% แรกของ sector และคงอยู่จนกว่าจะหลุด 35% แรก
+            </p>
+            <span id="screener-view" className="sr-only">มุมมอง</span>
+            <SegmentedControl
+              options={VIEW_OPTIONS}
+              value={showMap ? 'map' : 'table'}
+              onChange={(v) => setParam('view', v === 'map' ? v : '')}
+              ariaLabelledby="screener-view"
+            />
+          </div>
+          {showMap && <ScreenerMap stocks={stocks} selected={open} onSelect={(symbol) => setOpenStock({ list: listKey, symbol })} />}
+          {(!showMap || open) && <ScreenerTable
+            stocks={showMap ? stocks.filter((s) => s.symbol === open) : stocks}
+            open={open}
+            onOpenChange={(symbol) => setOpenStock(symbol ? { list: listKey, symbol } : null)}
             watchlisted={watchlisted}
             portfolioFit={currentFit?.result ?? null}
             portfolioFitFailed={currentFit?.result === null}
             onAddToWatchlist={(s) => setDraft(watchlistDraft(s, ready))}
             onAnalyze={(s) => setAnalyzing(s.symbol)}
-          />
+          />}
         </>
       )}
 

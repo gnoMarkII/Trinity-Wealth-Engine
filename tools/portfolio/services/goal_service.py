@@ -2,6 +2,8 @@
 import json
 from typing import Optional, List, Dict, Literal
 
+from core.investor_essence.funding import simulate_goal_plan
+from core.investor_essence.models import GoalPlanSimulation
 from tools.portfolio.domain.models import GoalsState, GoalItem, _now_iso
 from tools.portfolio.ports.goals_port import GoalsRepositoryPort
 
@@ -53,6 +55,11 @@ class PortfolioGoalService:
         from tools.portfolio.goals import _compute_structured_goals
         state = self.goals_repo.load_goals(portfolio_id=portfolio_id)
         return _compute_structured_goals(goals_state=state, portfolio_id=portfolio_id)
+
+    @staticmethod
+    def simulate_goal(**plan) -> GoalPlanSimulation:
+        """Try out a plan; reads and stores nothing."""
+        return simulate_goal_plan(**plan)
 
     def structured_upsert_goal(
         self,

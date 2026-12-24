@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useMemo } from 'react'
 import type { PortfolioFitDTO, ScreenerStockDTO, StockFitDTO } from '../../api/types'
 import { formatThaiShortDate } from '../../lib/dateFormat'
 import { BoltStrategyIcon, CheckSmallIcon, ChevronDownIcon, ChevronUpIcon, StarIcon } from '../ui/AppIcons'
@@ -10,6 +10,9 @@ interface Props {
   watchlisted: ReadonlySet<string>
   portfolioFit: PortfolioFitDTO | null
   portfolioFitFailed: boolean
+  /** Symbol whose details are open. */
+  open: string | null
+  onOpenChange: (symbol: string | null) => void
   onAddToWatchlist: (stock: ScreenerStockDTO) => void
   onAnalyze: (stock: ScreenerStockDTO) => void
 }
@@ -101,8 +104,7 @@ function StockDetail({ stock, fit, portfolioFit, portfolioFitFailed }: DetailPro
   )
 }
 
-export default function ScreenerTable({ stocks, watchlisted, portfolioFit, portfolioFitFailed, onAddToWatchlist, onAnalyze }: Props) {
-  const [open, setOpen] = useState<string | null>(null)
+export default function ScreenerTable({ stocks, watchlisted, portfolioFit, portfolioFitFailed, open, onOpenChange, onAddToWatchlist, onAnalyze }: Props) {
   const fits = useMemo(() => new Map(portfolioFit?.stocks.map((f) => [f.symbol, f])), [portfolioFit])
 
   return (
@@ -130,7 +132,7 @@ export default function ScreenerTable({ stocks, watchlisted, portfolioFit, portf
                   <td className="px-2 py-3 sm:px-3 sm:min-w-36">
                     <button
                       type="button"
-                      onClick={() => setOpen(isOpen ? null : s.symbol)}
+                      onClick={() => onOpenChange(isOpen ? null : s.symbol)}
                       aria-expanded={isOpen}
                       aria-controls={detailId}
                       aria-label={`รายละเอียด ${s.symbol}`}

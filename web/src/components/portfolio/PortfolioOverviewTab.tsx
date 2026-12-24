@@ -4,6 +4,7 @@ import { formatTHB } from '../../utils/formatters'
 import BucketTargetModal from './Modals/BucketTargetModal'
 import AiBucketAssignModal from './Modals/AiBucketAssignModal'
 import { TradeIcon } from './icons/PortfolioIcons'
+import BucketShareSimulator from './BucketShareSimulator'
 import PortfolioPerformanceCard from './PortfolioPerformanceCard'
 import { PortfolioOverviewSkeleton } from '../ui/FlowSkeleton'
 
@@ -122,6 +123,8 @@ export default function PortfolioOverviewTab({
 
   const activeSummary = hoveredBucket ? summaries.find((s) => s.bucket_id === hoveredBucket) : null
   const activeTarget = hoveredBucket ? targets.find((t) => t.bucket_id === hoveredBucket) : null
+
+  const namedBuckets = summaries.filter((s) => s.bucket_id !== 'unassigned')
 
   // Total Absolute Variance
   const totalVariance = summaries.reduce((acc, s) => acc + Math.abs(s.variance), 0)
@@ -587,6 +590,18 @@ export default function PortfolioOverviewTab({
           </div>
         </div>
       </div>
+
+      {namedBuckets.length > 1 && namedBuckets.some((s) => s.actual_value_thb > 0) && (
+        <BucketShareSimulator
+          key={`${portfolioId}:${namedBuckets.map((s) => s.bucket_id).join()}`}
+          portfolioId={portfolioId}
+          buckets={namedBuckets}
+          colorOf={(id) => {
+            const idx = summaries.findIndex((s) => s.bucket_id === id)
+            return getBucketColor(idx, summaries[idx]?.color)
+          }}
+        />
+      )}
 
       {/* Portfolio Performance & NAV Growth Card (Streamlined Overview Integration) */}
       <PortfolioPerformanceCard

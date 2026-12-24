@@ -2,6 +2,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Literal, Optional, List, Dict, Tuple, Union
 from core.logger import get_logger
 from .constants import (
+    ALLOCATION_SUM_TOLERANCE_PCT,
     CASH_THB_SYMBOL,
     CASH_USD_SYMBOL,
     _DEC_EPS,
@@ -715,6 +716,43 @@ def compute_target_allocation_variance(
         })
 
     return summaries, warning_flag
+
+
+def simulate_bucket_shares(state: PortfolioState, shares_pct: Dict[str, Decimal]) -> Dict:
+    """Baht to move in or out of each bucket to reach the given shares. Nothing is stored.
+
+    Shares are of the money already sorted into buckets; the rest stays where it is.
+    Money in always equals money out, to the satang.
+    """
+    summaries, _ = compute_target_allocation_variance(state)
+    actual = {s["bucket_id"]: _d(s["actual_value_thb"]) for s in summaries if s["bucket_id"] != "unassigned"}
+    if set(shares_pct) != set(actual):
+        raise ValueError("ต้องระบุสัดส่วนให้ครบทุก Bucket ของพอร์ต")
+    if any(share < _ZERO for share in shares_pct.values()):
+        raise ValueError("สัดส่วนต้องไม่ติดลบ")
+    total_pct = sum(shares_pct.values(), _ZERO)
+    if abs(total_pct - _HUNDRED) > _d(ALLOCATION_SUM_TOLERANCE_PCT):
+        raise ValueError(f"ผลรวมสัดส่วน ({total_pct:.2f}%) ต้องเท่ากับ 100%")
+    pool = sum(actual.values(), _ZERO)
+    if pool <= _ZERO:
+        raise ValueError("พอร์ตนี้ยังไม่มีมูลค่าให้ลองปรับ")
+
+    wanted = {b: quantize_decimal(pool * share / _HUNDRED, MONEY_QUANTUM) for b, share in shares_pct.items()}
+    largest = max(wanted, key=lambda b: wanted[b])
+    wanted[largest] += pool - sum(wanted.values(), _ZERO)
+
+    held = [h for h in state.holdings if h.bucket_id in actual and _d(h.market_value_thb) > _ZERO]
+    pvd = [h for h in held if h.asset_type == "PVD"]
+    changes = {b: wanted[b] - actual[b] for b in actual}
+    return {
+        "total_thb": pool,
+        "left_out_thb": max(_ZERO, quantize_decimal(_d(state.summary.total_value_thb), MONEY_QUANTUM) - pool),
+        "moved_thb": sum((c for c in changes.values() if c > _ZERO), _ZERO),
+        "pvd": "none" if not pvd else "only" if len(pvd) == len(held) else "mixed",
+        "buckets": [
+            {"bucket_id": b, "share_pct": shares_pct[b], "value_thb": wanted[b], "change_thb": changes[b]} for b in actual
+        ],
+    }
 
 
 def _replay_symbol_trades(

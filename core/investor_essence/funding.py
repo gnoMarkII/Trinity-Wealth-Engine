@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from core.investor_essence.bucket_policy import BucketPolicy, InflowRoutingMode
 from core.investor_essence.models import (
     GoalAdjustmentLevers,
+    GoalPlanSimulation,
     GoalTensionLevel,
     GoalTensionReport,
 )
@@ -311,6 +312,31 @@ def calculate_required_return(
     return annual_cagr.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def _monthly_rate(annual_return_pct: Decimal) -> Decimal:
+    """Monthly rate that compounds to the given annual return; 0 when there is no return."""
+    if annual_return_pct <= ZERO_MONEY:
+        return ZERO_MONEY
+    one = Decimal("1")
+    return ((one + annual_return_pct / HUNDRED).ln() / Decimal("12")).exp() - one
+
+
+def _months_to_reach(pv: Decimal, fv: Decimal, pmt: Decimal, r_m: Decimal) -> Optional[int]:
+    """Whole months until the goal is reached: 0 when it already is, None when it never will be."""
+    if pv >= fv:
+        return 0
+    one = Decimal("1")
+    if r_m > Decimal("1e-9"):
+        if pv * r_m + pmt <= ZERO_MONEY:
+            return None
+        months = ((fv * r_m + pmt) / (pv * r_m + pmt)).ln() / (one + r_m).ln()
+    elif pmt > ZERO_MONEY:
+        months = (fv - pv) / pmt
+    else:
+        return None
+    # Savings are rounded to the satang, which must not push a goal met on time into the next month.
+    return max(1, int((months - Decimal("0.01")).to_integral_value(rounding="ROUND_CEILING")))
+
+
 def calculate_goal_adjustment_levers(
     pv: Any,
     fv: Any,
@@ -337,11 +363,7 @@ def calculate_goal_adjustment_levers(
 
     one = Decimal("1")
     months_dec = Decimal(months)
-    r_annual = exp_ret_dec / Decimal("100")
-    if r_annual <= ZERO_MONEY:
-        r_m = ZERO_MONEY
-    else:
-        r_m = ((one + r_annual).ln() / Decimal("12")).exp() - one
+    r_m = _monthly_rate(exp_ret_dec)
 
     tiny = Decimal("1e-9")
 
@@ -360,19 +382,7 @@ def calculate_goal_adjustment_levers(
     save_more = max(ZERO_MONEY, pmt_needed - pmt_dec)
 
     # 2. Lever 2: Extend Timeline (Months needed at current PMT and expected return)
-    if r_m > tiny and (pv_dec * r_m + pmt_dec) > ZERO_MONEY and (fv_dec * r_m + pmt_dec) > ZERO_MONEY:
-        ratio = (fv_dec * r_m + pmt_dec) / (pv_dec * r_m + pmt_dec)
-        if ratio > one:
-            months_needed_dec = ratio.ln() / (one + r_m).ln()
-            total_months_needed = int(months_needed_dec.to_integral_value(rounding="ROUND_CEILING"))
-        else:
-            total_months_needed = months
-    else:
-        if pmt_dec > ZERO_MONEY:
-            gap_dec = max(ZERO_MONEY, fv_dec - pv_dec)
-            total_months_needed = int((gap_dec / pmt_dec).to_integral_value(rounding="ROUND_CEILING"))
-        else:
-            total_months_needed = months
+    total_months_needed = _months_to_reach(pv_dec, fv_dec, pmt_dec, r_m) or months
 
     extend_months = max(0, total_months_needed - months)
 
@@ -391,6 +401,37 @@ def calculate_goal_adjustment_levers(
         total_months_needed=total_months_needed,
         downsized_target_thb=achievable_fv,
         required_risk_cagr_pct=required_cagr,
+    )
+
+
+def simulate_goal_plan(
+    current_amount: Decimal,
+    target_amount: Decimal,
+    monthly_savings: Decimal,
+    months: int,
+    annual_return_pct: Decimal,
+) -> GoalPlanSimulation:
+    """What one plan leads to, with the same formulas as the adjustment levers."""
+    pv, fv, pmt = to_money(current_amount), to_money(target_amount), to_money(monthly_savings)
+    annual_return = to_money(annual_return_pct)
+    if fv <= ZERO_MONEY or months <= 0:
+        raise ValueError("เงินเป้าหมายและระยะเวลาต้องมากกว่า 0")
+    levers = calculate_goal_adjustment_levers(pv, fv, pmt, months, annual_return)
+    months_to_reach = _months_to_reach(pv, fv, pmt, _monthly_rate(annual_return))
+    if months_to_reach is None:
+        status = "never"
+    elif months_to_reach == 0:
+        status = "already_reached"
+    else:
+        status = "on_time" if months_to_reach <= months else "late"
+    return GoalPlanSimulation(
+        status=status,
+        months_to_reach=months_to_reach,
+        projected_amount_thb=levers.downsized_target_thb,
+        shortfall_thb=max(ZERO_MONEY, fv - levers.downsized_target_thb),
+        total_saved_thb=pmt * months,
+        monthly_savings_needed_thb=levers.total_monthly_savings_needed_thb,
+        required_return_pct=calculate_required_return(pv, fv, pmt, months),
     )
 
 

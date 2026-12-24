@@ -907,6 +907,57 @@
         }
       }
     },
+    "/api/portfolio/actual/allocations/simulate": {
+      "post": {
+        "summary": "Simulate Bucket Shares Endpoint",
+        "description": "\u0e25\u0e2d\u0e07\u0e1b\u0e23\u0e31\u0e1a\u0e2a\u0e31\u0e14\u0e2a\u0e48\u0e27\u0e19 Bucket \u0e42\u0e14\u0e22\u0e44\u0e21\u0e48\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01",
+        "operationId": "simulate_bucket_shares_endpoint_api_portfolio_actual_allocations_simulate_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateBucketsRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BucketSimulationDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/actual/allocations/targets": {
       "put": {
         "summary": "Upsert Allocation Targets",
@@ -2153,6 +2204,45 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ActualGoalsResponseDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/actual/goals/simulate": {
+      "post": {
+        "summary": "Simulate Goal Endpoint",
+        "description": "\u0e25\u0e2d\u0e07\u0e1b\u0e23\u0e31\u0e1a\u0e41\u0e1c\u0e19\u0e40\u0e1b\u0e49\u0e32\u0e2b\u0e21\u0e32\u0e22\u0e42\u0e14\u0e22\u0e44\u0e21\u0e48\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01",
+        "operationId": "simulate_goal_endpoint_api_portfolio_actual_goals_simulate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateGoalRequestDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalSimulationDTO"
                 }
               }
             }
@@ -15207,6 +15297,77 @@
         ],
         "title": "BucketRemappingSchema"
       },
+      "BucketShareDTO": {
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "title": "Bucket Id"
+          },
+          "share_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Share Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bucket_id",
+          "share_pct"
+        ],
+        "title": "BucketShareDTO"
+      },
+      "BucketSimulationDTO": {
+        "properties": {
+          "total_thb": {
+            "type": "number",
+            "title": "Total Thb"
+          },
+          "left_out_thb": {
+            "type": "number",
+            "title": "Left Out Thb",
+            "description": "Holdings in no bucket; they are not moved"
+          },
+          "moved_thb": {
+            "type": "number",
+            "title": "Moved Thb"
+          },
+          "pvd": {
+            "type": "string",
+            "enum": [
+              "none",
+              "mixed",
+              "only"
+            ],
+            "title": "Pvd",
+            "description": "Whether provident fund money, which can only be switched, is included"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/SimulatedBucketDTO"
+            },
+            "type": "array",
+            "title": "Buckets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_thb",
+          "left_out_thb",
+          "moved_thb",
+          "pvd",
+          "buckets"
+        ],
+        "title": "BucketSimulationDTO"
+      },
       "CalendarEventDTO": {
         "properties": {
           "ticker": {
@@ -23343,6 +23504,71 @@
           "spreads_vs_bot_repo"
         ],
         "title": "GlobalPolicyRatesResponse"
+      },
+      "GoalSimulationDTO": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "already_reached",
+              "on_time",
+              "late",
+              "never"
+            ],
+            "title": "Status"
+          },
+          "months_to_reach": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Months To Reach",
+            "description": "0 when already reached, null when never reached"
+          },
+          "projected_amount_thb": {
+            "type": "number",
+            "title": "Projected Amount Thb",
+            "description": "Estimated amount when the time is up"
+          },
+          "shortfall_thb": {
+            "type": "number",
+            "title": "Shortfall Thb"
+          },
+          "total_saved_thb": {
+            "type": "number",
+            "title": "Total Saved Thb"
+          },
+          "monthly_savings_needed_thb": {
+            "type": "number",
+            "title": "Monthly Savings Needed Thb",
+            "description": "Savings that reach the target exactly on time"
+          },
+          "required_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Return Pct",
+            "description": "Return that reaches the target on time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "projected_amount_thb",
+          "shortfall_thb",
+          "total_saved_thb",
+          "monthly_savings_needed_thb"
+        ],
+        "title": "GoalSimulationDTO"
       },
       "GoldPriceDetailSchema": {
         "properties": {
@@ -35002,6 +35228,30 @@
             "type": "array",
             "title": "Factors"
           },
+          "quality_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality Score",
+            "description": "Quality recipe score, 100 is best in the sector"
+          },
+          "cheapness_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cheapness Score",
+            "description": "Value recipe score, 100 is cheapest in the sector"
+          },
           "metrics": {
             "additionalProperties": {
               "anyOf": [
@@ -36400,6 +36650,128 @@
           "is_complete"
         ],
         "title": "SessionResponse"
+      },
+      "SimulateBucketsRequestDTO": {
+        "properties": {
+          "shares": {
+            "items": {
+              "$ref": "#/components/schemas/BucketShareDTO"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Shares"
+          }
+        },
+        "type": "object",
+        "required": [
+          "shares"
+        ],
+        "title": "SimulateBucketsRequestDTO"
+      },
+      "SimulateGoalRequestDTO": {
+        "properties": {
+          "current_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Current Amount"
+          },
+          "target_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Target Amount"
+          },
+          "monthly_savings": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Monthly Savings"
+          },
+          "months": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Months"
+          },
+          "annual_return_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 60.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Annual Return Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current_amount",
+          "target_amount",
+          "monthly_savings",
+          "months",
+          "annual_return_pct"
+        ],
+        "title": "SimulateGoalRequestDTO"
+      },
+      "SimulatedBucketDTO": {
+        "properties": {
+          "bucket_id": {
+            "type": "string",
+            "title": "Bucket Id"
+          },
+          "share_pct": {
+            "type": "number",
+            "title": "Share Pct"
+          },
+          "value_thb": {
+            "type": "number",
+            "title": "Value Thb"
+          },
+          "change_thb": {
+            "type": "number",
+            "title": "Change Thb",
+            "description": "Positive: money to move in; negative: money to move out"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bucket_id",
+          "share_pct",
+          "value_thb",
+          "change_thb"
+        ],
+        "title": "SimulatedBucketDTO"
       },
       "SkillManifestDTO": {
         "properties": {

@@ -199,3 +199,22 @@ def test_ranking_is_refused_when_exchange_rates_are_missing():
     assert not world.store.saved
     with pytest.raises(ScreenerUnavailableError, match="no exchange rate for 1 of 1"):
         world.service.get_ranking("quality")
+
+
+def test_map_scores_equal_the_recipe_scores_and_cover_stocks_a_rule_keeps_out(world):
+    world.service.start_refresh()
+    world.run()
+    snapshot = world.store.saved[-1]
+    stock = snapshot["stocks"][0]
+    factors = ("operating_profitability_5y", "gross_profitability_5y", "profit_stability", "low_liabilities", "cash_backed_profit",
+               "earnings_yield_5y", "ev_ebitda", "pe", "pb")
+    stock["percentiles"] = {name: 40.0 for name in factors}
+    listed = {"score": 71.5, "sector_percentile": 90.0, "rank": 1, "is_member": True, "member_since": None, "factors_used_pct": 100.0}
+    stock["recipes"], stock["not_ranked"] = {"value": listed}, {"quality": "too_expensive"}
+
+    row = world.service.get_ranking("value")["stocks"][0]
+    assert row["cheapness_score"] == row["score"] == 71.5
+    assert row["quality_score"] == 40.0
+
+    del stock["percentiles"]["profit_stability"], stock["percentiles"]["low_liabilities"]
+    assert world.service.get_ranking("value")["stocks"][0]["quality_score"] is None

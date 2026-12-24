@@ -105,13 +105,14 @@ def _gate(recipe: str, s: ScreenedStock, rows: Sequence[AnnualRow], growers: fro
     return _quality_problem(s)
 
 
-def _score(s: ScreenedStock, weights: Mapping[str, int]) -> Optional[tuple[Decimal, Decimal]]:
-    known = {f: w for f, w in weights.items() if f in s.percentiles}
+def weighted_score(percentiles: Mapping[str, Decimal], weights: Mapping[str, int]) -> Optional[tuple[Decimal, Decimal]]:
+    """Score and the share of the weight that had data, or None when too much is missing."""
+    known = {f: w for f, w in weights.items() if f in percentiles}
     weight = Decimal(sum(known.values()))
     share = _HUNDRED * weight / sum(weights.values())
     if share < MIN_WEIGHT_PCT:
         return None
-    total = sum((s.percentiles[f] * w for f, w in known.items()), Decimal(0))
+    total = sum((percentiles[f] * w for f, w in known.items()), Decimal(0))
     return (total / weight).quantize(_CENT, rounding=ROUND_HALF_UP), share.quantize(_CENT)
 
 
@@ -181,7 +182,7 @@ def screen(
     quality = {
         s: scored[0]
         for s, x in stocks.items()
-        if (scored := _score(x, RECIPES["quality"].weights(x.member.is_financial))) is not None
+        if (scored := weighted_score(x.percentiles, RECIPES["quality"].weights(x.member.is_financial))) is not None
     }
     for symbol, value in _rank_within_sectors(stocks, quality).items():
         stocks[symbol].percentiles["quality"] = value
@@ -198,7 +199,7 @@ def screen(
             if reason:
                 s.not_ranked[name] = reason
                 continue
-            scored = _score(s, recipe.weights(s.member.is_financial))
+            scored = weighted_score(s.percentiles, recipe.weights(s.member.is_financial))
             if scored is None:
                 s.not_ranked[name] = "not_enough_data"
                 continue

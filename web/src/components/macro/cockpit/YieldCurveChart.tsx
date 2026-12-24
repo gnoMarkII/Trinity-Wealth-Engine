@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import type { TreasuryYieldCurveDTO } from '../../../api/types'
 import { SourceProvenanceBadge } from './SourceProvenanceBadge'
 import { StaleDataBanner } from './StaleDataBanner'
@@ -30,12 +30,24 @@ const TENOR_ORDER = [
   '30 Yr',
 ]
 
+const tenorName = (tenor: string) => tenor.replace(' Mo', ' เดือน').replace(' Yr', ' ปี')
+
+function tenorMeaning(tenor: string): string {
+  const [amount, unit] = tenor.split(' ')
+  const years = unit === 'Mo' ? 0 : Number(amount)
+  if (years <= 1) return 'ขยับตามดอกเบี้ยนโยบายของ Fed เป็นหลัก'
+  if (years <= 5) return 'สะท้อนว่าตลาดคาดดอกเบี้ยนโยบายช่วงไม่กี่ปีข้างหน้าไว้อย่างไร'
+  if (years <= 10) return 'ใช้อ้างอิงดอกเบี้ยกู้บ้านและการประเมินมูลค่าหุ้น'
+  return 'สะท้อนมุมมองเรื่องเงินเฟ้อและหนี้รัฐบาลในระยะยาว'
+}
+
 export const YieldCurveChart: React.FC<YieldCurveChartProps> = ({
   data,
   loading = false,
   error = null,
   className = '',
 }) => {
+  const [pointedTenor, setPointedTenor] = useState('10 Yr')
   const yieldsMap = useMemo(() => {
     if (!data?.yields) return new Map<string, number>()
     const m = new Map<string, number>()
@@ -85,6 +97,23 @@ export const YieldCurveChart: React.FC<YieldCurveChartProps> = ({
       return { ...p, x, y }
     })
   }, [orderedPoints, plotWidth, plotHeight, padLeft, padTop, minYield, yieldRange])
+
+  const points = coords.filter((c): c is typeof c & { y: number; yield: number } => c.y !== null && c.yield !== null)
+  const pointed = points.find((p) => p.tenor === pointedTenor) ?? points[points.length - 1]
+  const twoYear = yieldsMap.get('2 Yr')
+
+  const pointAt = (clientX: number, box: DOMRect) => {
+    const x = ((clientX - box.left) / box.width) * width
+    const nearest = points.reduce<(typeof points)[number] | undefined>(
+      (best, p) => (!best || Math.abs(p.x - x) < Math.abs(best.x - x) ? p : best),
+      undefined,
+    )
+    if (nearest) setPointedTenor(nearest.tenor)
+  }
+  const step = (by: number) => {
+    const next = points[points.findIndex((p) => p === pointed) + by]
+    if (next) setPointedTenor(next.tenor)
+  }
 
   const polylinePoints = useMemo(() => {
     return coords
@@ -220,7 +249,38 @@ export const YieldCurveChart: React.FC<YieldCurveChartProps> = ({
 
       {/* SVG Cross-Section Chart */}
       <div className="mt-4 overflow-hidden rounded-xl border border-sky-100 bg-gradient-to-b from-slate-50/80 via-white to-sky-50/20 p-3.5 shadow-sm">
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto select-none" role="img" aria-label="Yield Curve Chart">
+        {pointed && (
+          <div className="mb-2 min-h-9 text-xs text-slate-700">
+            <strong className="text-sm text-slate-900">
+              {tenorName(pointed.tenor)} <span className="font-mono tabular-nums text-sky-800">{pointed.yield.toFixed(2)}%</span>
+            </strong>
+            {twoYear !== undefined && pointed.tenor !== '2 Yr' && (
+              <span className="ml-2 tabular-nums">
+                {pointed.yield === twoYear ? 'เท่ากับ' : pointed.yield > twoYear ? 'สูงกว่า' : 'ต่ำกว่า'} 2 ปี
+                {pointed.yield !== twoYear && ` ${Math.abs(pointed.yield - twoYear).toFixed(2)} จุด`}
+              </span>
+            )}
+            <span className="block">{tenorMeaning(pointed.tenor)}</span>
+          </div>
+        )}
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="h-auto w-full cursor-crosshair select-none rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          role="slider"
+          tabIndex={0}
+          aria-label="Yield Curve Chart ใช้ปุ่มลูกศรเลือกอายุพันธบัตร"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, points.length - 1)}
+          aria-valuenow={pointed ? points.indexOf(pointed) : 0}
+          aria-valuetext={pointed ? `${tenorName(pointed.tenor)} ${pointed.yield.toFixed(2)}%` : 'ไม่มีข้อมูล'}
+          onPointerMove={(e) => pointAt(e.clientX, e.currentTarget.getBoundingClientRect())}
+          onPointerDown={(e) => pointAt(e.clientX, e.currentTarget.getBoundingClientRect())}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+            e.preventDefault()
+            step(e.key === 'ArrowRight' ? 1 : -1)
+          }}
+        >
           {/* Y Axis Grid lines */}
           {[0, 0.25, 0.5, 0.75, 1].map((frac, i) => {
             const y = padTop + plotHeight * (1 - frac)
@@ -245,6 +305,13 @@ export const YieldCurveChart: React.FC<YieldCurveChartProps> = ({
               strokeLinejoin="round"
               points={polylinePoints}
             />
+          )}
+
+          {pointed && (
+            <g pointerEvents="none">
+              <line x1={pointed.x} y1={padTop} x2={pointed.x} y2={padTop + plotHeight} stroke="#0f172a" strokeWidth="1" strokeDasharray="4 3" />
+              <circle cx={pointed.x} cy={pointed.y} r={10} fill="#0284c7" fillOpacity={0.2} />
+            </g>
           )}
 
           {/* Data Points */}

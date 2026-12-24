@@ -2810,6 +2810,30 @@
         ]
       }
     },
+    "/api/portfolio/actual/allocations/simulate": {
+      "post": {
+        "operationId": "simulate_bucket_shares_endpoint_api_portfolio_actual_allocations_simulate_post",
+        "tags": [],
+        "summary": "Simulate Bucket Shares Endpoint",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/portfolio/actual/allocations/targets": {
       "put": {
         "operationId": "upsert_allocation_targets_api_portfolio_actual_allocations_targets_put",
@@ -2912,6 +2936,19 @@
           }
         ],
         "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/actual/goals/simulate": {
+      "post": {
+        "operationId": "simulate_goal_endpoint_api_portfolio_actual_goals_simulate_post",
+        "tags": [],
+        "summary": "Simulate Goal Endpoint",
+        "parameters": [],
+        "has_request_body": true,
         "responses": [
           "200",
           "422"

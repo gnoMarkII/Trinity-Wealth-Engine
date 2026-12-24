@@ -1412,6 +1412,50 @@
       ],
       "return_annotation": "str"
     },
+    "simulate_bucket_shares": {
+      "name": "simulate_bucket_shares",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "shares_pct",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "Dict"
+        },
+        {
+          "name": "portfolio_id",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "default",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "Dict"
+    },
+    "simulate_goal": {
+      "name": "simulate_goal",
+      "docstring": null,
+      "parameters": [
+        {
+          "name": "self",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        },
+        {
+          "name": "plan",
+          "kind": "VAR_KEYWORD",
+          "default": "<EMPTY>",
+          "annotation": "empty"
+        }
+      ],
+      "return_annotation": "GoalPlanSimulation"
+    },
     "structured_append_journal": {
       "name": "structured_append_journal",
       "docstring": null,

@@ -224,3 +224,69 @@ def test_fx_rate_route_fails_closed_on_fallback(authed_client):
         assert "36.5" not in r.text
     finally:
         app.dependency_overrides.pop(get_portfolio_service, None)
+
+
+def test_simulate_goal_route(authed_client):
+    plan = {"current_amount": 566658.57, "target_amount": 10_000_000, "monthly_savings": 20_000, "months": 121, "annual_return_pct": 7}
+    r = authed_client.post("/api/portfolio/actual/goals/simulate", json=plan)
+    assert r.status_code == 200
+    assert r.json()["projected_amount_thb"] == 4581383.52
+    assert r.json()["months_to_reach"] == 212
+    for wrong in ({"months": 0}, {"annual_return_pct": 61}, {"target_amount": 0}, {"monthly_savings": -1}):
+        assert authed_client.post("/api/portfolio/actual/goals/simulate", json={**plan, **wrong}).status_code == 422
+
+
+def _simulate_buckets(client, **shares):
+    body = {"shares": [{"bucket_id": b, "share_pct": s} for b, s in shares.items()]}
+    return client.post("/api/portfolio/actual/allocations/simulate", json=body)
+
+
+def _three_buckets(asset_types=("Stock", "Stock", "Cash")):
+    from tools.portfolio.domain.models import AllocationTarget, Holding, PortfolioState
+
+    symbols = ("AAA", "BBB", "CASH_THB")
+    return PortfolioState(
+        last_updated="2026-12-24",
+        allocation_targets=[AllocationTarget(bucket_id=b, name=b, target_percent=p) for b, p in (("a", 50), ("b", 30), ("c", 20))],
+        holdings=[
+            Holding(symbol=s, asset_type=t, units=v, current_price_thb=1, avg_cost_thb=1, bucket_id=b)
+            for s, t, v, b in zip(symbols, asset_types, (333.33, 333.33, 333.35), ("a", "b", "c"))
+        ],
+    )
+
+
+def test_simulated_bucket_moves_cancel_out_and_store_nothing(authed_client, isolated_api_portfolio):
+    from tools.portfolio import core
+
+    post, state = core._load_or_init()
+    new = _three_buckets()
+    state.allocation_targets, state.holdings = new.allocation_targets, new.holdings
+    core._save(post, state)
+    before = authed_client.get("/api/portfolio/actual/state").json()
+
+    r = _simulate_buckets(authed_client, a=33.34, b=33.33, c=33.33)
+    assert r.status_code == 200
+    body = r.json()
+    assert round(sum(b["change_thb"] for b in body["buckets"]), 2) == 0
+    assert round(sum(b["value_thb"] for b in body["buckets"]), 2) == body["total_thb"] == 1000.01
+
+    assert _simulate_buckets(authed_client, a=100, b=0, c=0).json()["moved_thb"] == 666.68
+    for wrong in ({"a": 50, "b": 50}, {"a": 50, "b": 30, "c": 10}, {"a": 50, "b": 30, "x": 20}):
+        assert _simulate_buckets(authed_client, **wrong).status_code == 422
+    assert authed_client.get("/api/portfolio/actual/state").json() == before
+
+
+def test_simulated_buckets_leave_unsorted_holdings_alone_and_know_provident_funds():
+    from decimal import Decimal
+    from tools.portfolio.domain.calculations import simulate_bucket_shares
+
+    shares = {"a": Decimal(50), "b": Decimal(30), "c": Decimal(20)}
+    state = _three_buckets()
+    assert simulate_bucket_shares(state, shares)["pvd"] == "none"
+    assert simulate_bucket_shares(_three_buckets(("PVD", "PVD", "PVD")), shares)["pvd"] == "only"
+
+    state = _three_buckets(("PVD", "Stock", "Cash"))
+    state.holdings[1].bucket_id = None
+    result = simulate_bucket_shares(state, shares)
+    assert result["pvd"] == "mixed"
+    assert (result["total_thb"], result["left_out_thb"]) == (Decimal("666.68"), Decimal("333.33"))

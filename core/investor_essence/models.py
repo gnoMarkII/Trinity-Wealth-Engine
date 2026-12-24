@@ -542,6 +542,18 @@ class GoalAdjustmentLevers:
 
 
 @dataclass(frozen=True)
+class GoalPlanSimulation:
+    """Outcome of a plan the investor tries out: an estimate at a steady return, not a forecast."""
+    status: str  # already_reached | on_time | late | never
+    months_to_reach: Optional[int]
+    projected_amount_thb: Decimal
+    shortfall_thb: Decimal
+    total_saved_thb: Decimal
+    monthly_savings_needed_thb: Decimal
+    required_return_pct: Optional[Decimal]
+
+
+@dataclass(frozen=True)
 class GoalTensionReport:
     """Tension analysis comparing Risk Required with Expected/Sustainable Return."""
     required_return_cagr_pct: Optional[Decimal]

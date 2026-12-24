@@ -20,6 +20,14 @@ describe('PortfolioGoalsTab', () => {
       monthly_savings_thb: 5000,
       required_return_pct: 0.0,
       tension_level: 'BALANCED',
+      adjustment_levers: {
+        save_more_monthly_thb: 0,
+        total_monthly_savings_needed_thb: 5000,
+        extend_timeline_months: 0,
+        total_months_needed: 15,
+        downsized_target_thb: 300000,
+        required_risk_cagr_pct: 0,
+      },
     },
     {
       name: 'Retirement Growth',
@@ -128,11 +136,27 @@ describe('PortfolioGoalsTab', () => {
     // Required Return & Tension 4 Levers
     expect(screen.getByText(/0.0% \(ออมครบตามแผน\)/i)).toBeInTheDocument()
     expect(screen.getAllByText(/28.5% ต่อปี/i).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText(/เป้าหมายมีความตึงเครียดสูง/i)).toBeInTheDocument()
+    // A balanced goal with a deadline can be tried out too
+    expect(screen.getAllByText('ลองปรับแผน')).toHaveLength(2)
     // Collapsed by default; click to expand simulator
-    fireEvent.click(screen.getByText(/เป้าหมายมีความตึงเครียดสูง/i))
-    expect(screen.getAllByText(/1. ออมเพิ่ม/i).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText(/2. ยืดเวลา/i).length).toBeGreaterThanOrEqual(1)
+    fireEvent.click(screen.getByText('เป้านี้ต้องการผลตอบแทนสูงมาก'))
+    expect(screen.getByRole('button', { name: /^ออมเพิ่ม/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^ยืดเวลา/ })).toBeInTheDocument()
+  })
+
+  it('offers no simulator for income goals, finished goals or goals without a deadline', () => {
+    const goal = mockGoals[2]!
+    render(
+      <PortfolioGoalsTab
+        goals={[
+          { ...goal, name: 'a', goal_type: 'passive_income_ytd' },
+          { ...goal, name: 'b', progress_pct: 100 },
+          { ...goal, name: 'c', deadline_days_left: null },
+        ]}
+        generatedAt={null}
+      />
+    )
+    expect(screen.queryByText('ลองปรับแผน')).not.toBeInTheDocument()
   })
 
 
