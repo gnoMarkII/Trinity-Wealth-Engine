@@ -24533,7 +24533,14 @@
             "title": "Current Bucket Id"
           },
           "recommended_bucket_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Recommended Bucket Id"
           },
           "is_changed": {
@@ -24543,13 +24550,22 @@
           "reason": {
             "type": "string",
             "title": "Reason"
+          },
+          "is_evaluated": {
+            "type": "boolean",
+            "title": "Is Evaluated",
+            "default": true
+          },
+          "weight_percent": {
+            "type": "number",
+            "title": "Weight Percent",
+            "default": 0.0
           }
         },
         "type": "object",
         "required": [
           "symbol",
           "asset_type",
-          "recommended_bucket_id",
           "is_changed",
           "reason"
         ],

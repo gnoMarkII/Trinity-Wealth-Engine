@@ -246,9 +246,10 @@ class PriceYFinanceAdapter(MarketPricePort):
 
                 div_yield_val = None
                 if div_yield_raw is not None and div_yield_raw >= 0:
-                    div_yield_val = float(div_yield_raw * 100) if div_yield_raw <= 1.0 else float(div_yield_raw)
+                    # Yahoo sends this one in percent already (0.74 = 0.74%), the trailing one as a fraction
+                    div_yield_val = float(div_yield_raw)
                 elif trailing_yield_raw is not None and trailing_yield_raw >= 0:
-                    div_yield_val = float(trailing_yield_raw * 100) if trailing_yield_raw <= 1.0 else float(trailing_yield_raw)
+                    div_yield_val = float(trailing_yield_raw * 100)
 
                 if div_yield_val is not None:
                     h.dividend_yield = round(div_yield_val, 2)

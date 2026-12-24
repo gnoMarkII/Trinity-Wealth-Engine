@@ -46,6 +46,10 @@ class FundFacts:
     dividends: Optional[Tuple[Tuple[str, Decimal], ...]] = None
     # (calendar year, provider total return %), used only to cross-check completeness.
     annual_returns_pct: Tuple[Tuple[int, Decimal], ...] = ()
+    category: Optional[str] = None
+    # Thai regulator scale: 1 (money market) to 8 (alternative assets)
+    risk_level: Optional[int] = None
+    investment_strategy: Optional[str] = None
 
 
 @dataclass(frozen=True)

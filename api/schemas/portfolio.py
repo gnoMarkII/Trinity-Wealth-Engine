@@ -283,9 +283,11 @@ class HoldingBucketRecommendationItemDTO(BaseModel):
     symbol: str
     asset_type: str
     current_bucket_id: Optional[str] = None
-    recommended_bucket_id: str
+    recommended_bucket_id: Optional[str] = None
     is_changed: bool
     reason: str
+    is_evaluated: bool = True
+    weight_percent: float = 0.0
 
 
 class HoldingsBucketRecommendationResponseDTO(BaseModel):

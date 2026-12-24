@@ -23,7 +23,7 @@ def test_fetch_fundamentals_ttl_and_caching(isolated_portfolio):
         "payoutRatio": 0.4,
         "marketCap": 250_000_000_000,
         "dividendRate": 1.5,
-        "dividendYield": 0.015,
+        "dividendYield": 0.74,  # percent, as Yahoo sends it
         "longName": "Apple Inc.",
     }
 
@@ -39,7 +39,7 @@ def test_fetch_fundamentals_ttl_and_caching(isolated_portfolio):
         assert h.payout_ratio == 40.0
         assert h.market_cap_value == 250_000_000_000
         assert h.dividend_per_share == 1.5
-        assert h.dividend_yield == 1.5
+        assert h.dividend_yield == 0.74
         assert h.company_name == "Apple Inc."
         assert h.fundamentals_updated_at is not None
         assert mock_ticker.call_count == 1
@@ -51,6 +51,17 @@ def test_fetch_fundamentals_ttl_and_caching(isolated_portfolio):
         # Force call should trigger yfinance call again
         results3 = pt._fetch_fundamentals(state, force=True)
         assert mock_ticker.call_count == 2
+
+
+def test_dividend_yield_falls_back_to_the_trailing_fraction(isolated_portfolio):
+    pt = isolated_portfolio
+    _, state = pt._load_or_init()
+    h = pt.Holding(symbol="NVDA", asset_type="Stock", units=1, avg_cost_usd=100.0, current_price_usd=130.0)
+    state.holdings.append(h)
+    with patch("yfinance.Ticker") as mock_ticker:
+        mock_ticker.return_value = MagicMock(info={"trailingAnnualDividendYield": 0.0038})
+        pt._fetch_fundamentals(state, force=True)
+    assert h.dividend_yield == 0.38
 
 
 def test_recalc_fundamentals_derived(isolated_portfolio):

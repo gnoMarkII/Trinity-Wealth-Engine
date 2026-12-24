@@ -622,6 +622,9 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             ),
             dividends=dividends,
             annual_returns_pct=tuple(annual),
+            category=str(profile.get("aimc_category_name_th") or "").strip() or None,
+            risk_level=profile["risk_level"] if isinstance(profile.get("risk_level"), int) else None,
+            investment_strategy=str(profile.get("investment_strategy") or "").strip() or None,
         )
 
     def _ensure_nav_history(self, symbol: str) -> Optional[Dict[str, float]]:

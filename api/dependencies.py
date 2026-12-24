@@ -3896,9 +3896,11 @@ def get_wealthx_sync_service(
 
 def get_bucket_recommendation_fn():
     """Dependency provider for AI holding bucket recommender."""
+    from functools import partial
+
     from tools.portfolio.services.bucket_ai_service import recommend_holding_buckets
 
-    return recommend_holding_buckets
+    return partial(recommend_holding_buckets, fund_provider=_get_pvd_finnomena_adapter())
 
 
 from tools.market.terminal_v2.bootstrap import (  # noqa: E402

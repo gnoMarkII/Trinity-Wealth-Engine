@@ -866,9 +866,11 @@ export interface HoldingBucketRecommendationItemDTO {
   symbol: string
   asset_type: string
   current_bucket_id?: string | null
-  recommended_bucket_id: string
+  recommended_bucket_id?: string | null
   is_changed: boolean
   reason: string
+  is_evaluated?: boolean
+  weight_percent?: number
 }
 
 export interface HoldingsBucketRecommendationResponseDTO {

@@ -45,7 +45,7 @@ describe('PortfolioIncomesTab', () => {
         payout_ratio: 0.15,
         market_cap_value: null,
         dividend_per_share: 0.96,
-        dividend_yield: 0.0053,
+        dividend_yield: 0.53,
         accumulated_dividend_thb: 3450.0,
         accumulated_dividend_native: 94.52,
         upcoming_dividend_thb: 87.6,
@@ -105,7 +105,7 @@ describe('PortfolioIncomesTab', () => {
         payout_ratio: 0.55,
         market_cap_value: null,
         dividend_per_share: 2.0,
-        dividend_yield: 0.055,
+        dividend_yield: 5.5,
         accumulated_dividend_thb: 8500.0,
         accumulated_dividend_native: 8500.0,
         dividend_rounds: [

@@ -15,6 +15,9 @@ interface Props {
   onSuccess: (state: ActualPortfolioStateDTO) => void
 }
 
+/** Percent points over target before a bucket is worth a warning; the advisory plan trims from the same line. */
+const OVER_TARGET_LIMIT = 5
+
 export default function AiBucketAssignModal({ portfolioId, targets, onClose, onSuccess }: Props) {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -38,7 +41,7 @@ export default function AiBucketAssignModal({ portfolioId, targets, onClose, onS
       setData(res)
       const initialMap: Record<string, string | null> = {}
       res.recommendations.forEach((item) => {
-        initialMap[item.symbol] = item.recommended_bucket_id
+        initialMap[item.symbol] = item.recommended_bucket_id ?? null
       })
       setAssignments(initialMap)
       // If no changes recommended, default to show all items
@@ -74,6 +77,22 @@ export default function AiBucketAssignModal({ portfolioId, targets, onClose, onS
       return current !== assigned
     }).length
   }, [data, assignments])
+
+  // Buckets whose weight the chosen moves would change
+  const weightChanges = useMemo(() => {
+    const items = data?.recommendations ?? []
+    const weightOf = (bucketId: string, pick: (item: (typeof items)[number]) => string | null | undefined) =>
+      items.reduce((sum, item) => (pick(item) === bucketId ? sum + (item.weight_percent ?? 0) : sum), 0)
+    return targets
+      .map((target) => {
+        const before = weightOf(target.bucket_id, (item) => item.current_bucket_id)
+        const after = weightOf(target.bucket_id, (item) => assignments[item.symbol])
+        return { target, before, after, isOver: after > before && after > target.target_percent + OVER_TARGET_LIMIT }
+      })
+      .filter(({ before, after }) => Math.abs(after - before) >= 0.05)
+  }, [data, assignments, targets])
+
+  const unevaluatedCount = data?.recommendations.filter((item) => item.is_evaluated === false).length ?? 0
 
   const filteredRecommendations = useMemo(() => {
     if (!data) return []
@@ -263,6 +282,35 @@ export default function AiBucketAssignModal({ portfolioId, targets, onClose, onS
               </div>
             )}
 
+            {unevaluatedCount > 0 && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                AI ไม่ได้ประเมิน {unevaluatedCount} รายการ ระบบจึงคงไว้ตามเดิม กรุณาเลือกกลุ่มเองถ้าต้องการเปลี่ยน
+              </p>
+            )}
+
+            {weightChanges.length > 0 && (
+              <section aria-label="น้ำหนักก่อนและหลังย้าย" className="rounded-xl border border-slate-200 p-3.5 text-xs">
+                <h4 className="font-bold text-slate-900">น้ำหนักของกลุ่มถ้ายืนยัน</h4>
+                <ul className="mt-2 space-y-1.5">
+                  {weightChanges.map(({ target, before, after, isOver }) => (
+                    <li key={target.bucket_id} className="flex flex-wrap items-baseline justify-between gap-x-4 text-slate-600">
+                      <span className="font-semibold text-slate-800">{target.name}</span>
+                      <span className="tabular-nums">
+                        {before.toFixed(1)}% → <b className={isOver ? 'text-amber-700' : 'text-slate-900'}>{after.toFixed(1)}%</b>
+                        {' '}(เป้า {target.target_percent}%)
+                        {isOver && (
+                          <span className="font-semibold text-amber-700">
+                            {' '}เกินเป้า {(after - target.target_percent).toFixed(1)}%
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-slate-500">การย้ายกลุ่มเปลี่ยนแค่ป้ายกำกับ ไม่ได้ซื้อขายหรือเปลี่ยนความเสี่ยงของพอร์ต</p>
+              </section>
+            )}
+
             {/* Filter and Search Bar */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pt-1">
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
@@ -303,7 +351,7 @@ export default function AiBucketAssignModal({ portfolioId, targets, onClose, onS
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-500">
                         {showOnlyChanged
-                          ? 'ไม่มีรายการที่มีการปรับเปลี่ยนกลุ่ม (ทุกสินทรัพย์จัดสรรถูกต้องแล้ว)'
+                          ? 'AI ไม่ได้แนะนำให้ย้ายรายการใด'
                           : 'ไม่พบรายการที่ตรงกับคำค้นหา'}
                       </td>
                     </tr>
@@ -368,6 +416,10 @@ export default function AiBucketAssignModal({ portfolioId, targets, onClose, onS
                             ) : isChanged ? (
                               <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 border border-amber-200">
                                 🔄 ย้ายกลุ่ม
+                              </span>
+                            ) : item.is_evaluated === false ? (
+                              <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200">
+                                ไม่ได้ประเมิน
                               </span>
                             ) : (
                               <span className="inline-flex items-center rounded-md bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-500 border border-slate-200">

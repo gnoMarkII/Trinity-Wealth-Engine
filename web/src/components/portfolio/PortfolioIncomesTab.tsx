@@ -472,7 +472,7 @@ export default function PortfolioIncomesTab({
 
                           <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-800 text-sm sm:text-base">
                             {h.dividend_yield !== null && h.dividend_yield !== undefined
-                              ? `${(h.dividend_yield * 100).toFixed(2)}%`
+                              ? `${h.dividend_yield.toFixed(2)}%`
                               : '-'}
                           </td>
 

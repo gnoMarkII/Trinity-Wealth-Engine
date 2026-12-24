@@ -9750,11 +9750,21 @@ export interface components {
             /** Current Bucket Id */
             current_bucket_id?: string | null;
             /** Recommended Bucket Id */
-            recommended_bucket_id: string;
+            recommended_bucket_id?: string | null;
             /** Is Changed */
             is_changed: boolean;
             /** Reason */
             reason: string;
+            /**
+             * Is Evaluated
+             * @default true
+             */
+            is_evaluated: boolean;
+            /**
+             * Weight Percent
+             * @default 0
+             */
+            weight_percent: number;
         };
         /** HoldingSummaryDTO */
         HoldingSummaryDTO: {

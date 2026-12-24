@@ -207,4 +207,35 @@ describe('AiBucketAssignModal', () => {
     await screen.findByText('NVDA')
     expect(api.recommendHoldingBuckets).toHaveBeenCalledTimes(1)
   })
+
+  it('shows each bucket before and after the chosen moves and warns when one goes well over target', async () => {
+    const weights: Record<string, number> = { NVDA: 10, CASH_THB: 20, TLT: 30 }
+    vi.mocked(api.recommendHoldingBuckets).mockResolvedValueOnce({
+      ...mockRecommendations,
+      recommendations: mockRecommendations.recommendations.map((r) => ({ ...r, weight_percent: weights[r.symbol]! })),
+    })
+    render(<AiBucketAssignModal portfolioId="default" targets={mockTargets} onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+    const panel = await screen.findByRole('region', { name: 'น้ำหนักก่อนและหลังย้าย' })
+    expect(panel).toHaveTextContent('Core Growth20.0% → 10.0% (เป้า 70%)')
+    expect(panel).toHaveTextContent('Emergency Reserve30.0% → 50.0% (เป้า 30%) เกินเป้า 20.0%')
+
+    fireEvent.change(screen.getAllByRole('combobox')[1]!, { target: { value: 'growth' } })
+    expect(panel).toHaveTextContent('Core Growth20.0% → 30.0% (เป้า 70%)')
+    expect(panel).not.toHaveTextContent('Emergency Reserve')
+  })
+
+  it('says so when the AI left a holding out', async () => {
+    vi.mocked(api.recommendHoldingBuckets).mockResolvedValueOnce({
+      ...mockRecommendations,
+      recommendations: [
+        { symbol: 'NVDA', asset_type: 'Stock', current_bucket_id: null, recommended_bucket_id: null, is_changed: false, is_evaluated: false, reason: 'AI ไม่ได้ประเมินรายการนี้ จึงคงไว้ตามเดิม' },
+      ],
+    })
+    render(<AiBucketAssignModal portfolioId="default" targets={mockTargets} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(await screen.findByText(/AI ไม่ได้ประเมิน 1 รายการ/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(screen.getByText('ไม่ได้ประเมิน')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /ยืนยันการจัดกลุ่ม/ })).toBeDisabled()
+  })
 })
