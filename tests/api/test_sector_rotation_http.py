@@ -105,8 +105,10 @@ def test_latest_cold_store_returns_202_accepted(authed_client: TestClient, tmp_p
     """When cache is cold and background refresh is running, endpoint returns 202."""
     runtime = tmp_path / "runtime"
     store = SectorSnapshotStore(runtime / "sector_cache")
-    # Simulate cold running state
-    store.update_state(refresh_state="running", last_attempt_at="2026-10-02T10:00:00Z")
+    # The refresh must have started within its 120 s lease; with an older start, latest() begins a
+    # real one, which fails without providers and can turn the answer into 503
+    started = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    store.update_state(refresh_state="running", last_attempt_at=started)
 
     service = SectorRotationApplicationService(
         store=store,

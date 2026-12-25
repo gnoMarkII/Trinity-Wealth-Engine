@@ -495,7 +495,8 @@ describe('ManagerKanbanView Component', () => {
 
     const queue = await screen.findByTestId('kanban-priority-queue')
     expect(queue).toBeInTheDocument()
-    expect(screen.getByText('รออนุมัติ (Request Approve)')).toBeInTheDocument()
+    // The queue is on screen before its cards have loaded
+    expect(await screen.findByText('รออนุมัติ (Request Approve)')).toBeInTheDocument()
     expect(screen.getByText('คิวงาน (Backlog)')).toBeInTheDocument()
 
     // Approval card renders above Backlog card in priority order without tab switching

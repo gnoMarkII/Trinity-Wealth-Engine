@@ -483,7 +483,9 @@ describe('RoundtableStudio Page', () => {
     const mathToggle = screen.getByLabelText(/คำนวณ Decimal/i)
     await user.click(mathToggle)
     const interjectInput = screen.getByLabelText(/ยกมือแทรกถามสภากูรู/i)
-    await user.type(interjectInput, 'ถ้าซื้อเพิ่มอีก 20 หุ้นที่ 110 ต้นทุนเฉลี่ยจะเท่าไร')
+    // Pasted: typing redraws the page for every letter, which can outlast the time limit on a busy machine
+    await user.click(interjectInput)
+    await user.paste('ถ้าซื้อเพิ่มอีก 20 หุ้นที่ 110 ต้นทุนเฉลี่ยจะเท่าไร')
     await user.click(screen.getByRole('button', { name: /ส่งคำถาม/i }))
 
     await waitFor(() => {
