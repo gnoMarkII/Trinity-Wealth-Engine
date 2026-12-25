@@ -2,9 +2,11 @@
 import json
 import time
 import uuid
+from datetime import datetime
 from typing import Optional, List, Dict, Tuple, Literal, Union
 
 from decimal import Decimal
+from core.market_calendar import BANGKOK_TZ
 from tools.portfolio.domain.constants import (
     CASH_THB_SYMBOL,
     CASH_USD_SYMBOL,
@@ -261,6 +263,7 @@ class PortfolioTradingService:
                         holding.status = "active"
                         holding.archived_at = None
                         holding.units = 0.0
+                        holding.price_as_of = None  # the price from before it was sold no longer counts
 
                     if currency == "USD":
                         holding.avg_cost_usd = price
@@ -277,12 +280,18 @@ class PortfolioTradingService:
                 new_avg = calc_weighted_avg_cost(old_units, old_cost, units, price)
                 holding.units = to_decimal(holding.units) + to_decimal(units)
 
+                # A trade entered late must not replace a market price from after it
+                trade_day = ts_str[:10]
                 if currency == "USD":
                     holding.avg_cost_usd = new_avg
-                    holding.current_price_usd = price
                 else:
                     holding.avg_cost_thb = new_avg
-                    holding.current_price_thb = price
+                if holding.price_as_of is None or trade_day >= holding.price_as_of:
+                    if currency == "USD":
+                        holding.current_price_usd = price
+                    else:
+                        holding.current_price_thb = price
+                    holding.price_as_of = trade_day
 
                 curr_prefix = "$" if currency == "USD" else "฿"
                 avg_text = f" (Avg cost updated to {curr_prefix}{new_avg:,.2f})" if old_units > _FLOAT_EPS else ""
@@ -532,6 +541,7 @@ class PortfolioTradingService:
                     h.status = "active"
                     h.archived_at = None
 
+                    price_day: Optional[str] = datetime.now(BANGKOK_TZ).date().isoformat()
                     if item.get("current_price") is not None:
                         cprice = float(item["current_price"])
                         provided_count += 1
@@ -549,6 +559,7 @@ class PortfolioTradingService:
                         else:
                             cprice = avg_cost
                             fallback_count += 1
+                            price_day = None  # the cost stands in for a price nobody has seen
 
                     if ccy == "USD":
                         h.avg_cost_usd = avg_cost
@@ -561,6 +572,7 @@ class PortfolioTradingService:
                         h.avg_cost_usd = None
                         h.current_price_thb = cprice
                         h.current_price_usd = round(cprice / current_fx, _MONEY_DP) if current_fx > 0 else None
+                    h.price_as_of = price_day
 
                 recalc_all(state)
                 uow.commit(state, LedgerChange(kind="unchanged"))

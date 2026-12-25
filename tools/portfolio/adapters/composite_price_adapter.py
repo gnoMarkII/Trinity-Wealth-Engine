@@ -2,7 +2,7 @@ import concurrent.futures
 from typing import Optional, Tuple, Literal, Dict
 
 from core.logger import get_logger
-from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx
+from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx, today_in_bangkok
 from tools.portfolio.domain.models import PortfolioState, Holding
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort, FundNavData
@@ -113,6 +113,7 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                         holding.company_name = fund_name
                     note_price(holding, price, ccy, is_fund)
                     if price is not None and price > 0:
+                        holding.price_as_of = today_in_bangkok()
                         if ccy == "USD":
                             holding.current_price_usd = price
                             if fx_rate:

@@ -26,7 +26,7 @@ from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.price_port import MarketPricePort
 
 
-_PRICE_FIELDS = ("current_price_thb", "current_price_usd", "fx_rate")
+_PRICE_FIELDS = ("current_price_thb", "current_price_usd", "fx_rate", "price_as_of")
 _FUNDAMENTAL_FIELDS = (
     "company_name",
     "pe_ratio",

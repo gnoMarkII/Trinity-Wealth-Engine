@@ -157,6 +157,9 @@ class Holding(BaseModel):
     current_price_thb: Optional[Money] = None
     current_price_usd: Optional[Money] = None
     fx_rate: Optional[Money] = None
+    # Bangkok day (YYYY-MM-DD) the current price was last obtained; a failed refresh keeps
+    # the old day. None = unknown, which advice treats as too old to act on.
+    price_as_of: Optional[str] = None
     # THB cost of the units still held, at each BUY's own FX (from ledger replay; C2).
     # None for USD holdings not backed by ledger rows -> valued at current FX and flagged.
     cost_basis_thb: Optional[Money] = None

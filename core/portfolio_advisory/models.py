@@ -46,7 +46,7 @@ class AdvisoryActionCode(str, Enum):
 
     # 4. Data Anomaly & Price Guard
     QUARANTINED_DATA_ANOMALY = "QUARANTINED_DATA_ANOMALY"  # Price scale, currency mismatch, or invalid split
-    WAIT_PRICE_REFRESH = "WAIT_PRICE_REFRESH"  # Price older than 3 business days
+    WAIT_PRICE_REFRESH = "WAIT_PRICE_REFRESH"  # Price older than 3 days, or of an unknown day
 
 
 @dataclass

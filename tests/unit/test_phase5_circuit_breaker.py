@@ -1,6 +1,8 @@
+from datetime import datetime
 from decimal import Decimal
 import pytest
 
+from core.market_calendar import BANGKOK_TZ
 from core.portfolio_advisory.circuit_breaker import (
     DrawdownPostureTier,
     PortfolioDrawdownPosture,
@@ -122,6 +124,7 @@ def test_r16_unrounded_threshold_boundaries_validation_and_engine_enforcement():
             self.market = "TH"
             self.currency = "THB"
             self.status = "active"
+            self.price_as_of = datetime.now(BANGKOK_TZ).date().isoformat()
             self.name = symbol
 
     class B:

@@ -14,7 +14,7 @@ from tools.portfolio.domain.constants import (
     _FLOAT_EPS,
     FUNDAMENTALS_TTL_SECONDS,
 )
-from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx
+from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx, today_in_bangkok
 from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.ports.price_port import MarketPricePort
 
@@ -178,6 +178,7 @@ class PriceYFinanceAdapter(MarketPricePort):
                     holding, price, ccy = f.result()
                     note_price(holding, price, ccy)
                     if price is not None and price > 0:
+                        holding.price_as_of = today_in_bangkok()
                         if ccy == "USD":
                             holding.current_price_usd = price
                             if fx_rate:

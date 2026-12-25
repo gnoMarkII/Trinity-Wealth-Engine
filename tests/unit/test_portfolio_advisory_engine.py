@@ -7,10 +7,12 @@ Verifies:
 - I5: Cash Overdraft & FX conversion calculation
 - I6: Post-LLM Narrative Consistency & Contradiction Detection
 """
+from datetime import datetime
 from decimal import Decimal
 from unittest.mock import MagicMock
 import pytest
 
+from core.market_calendar import BANGKOK_TZ
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.models import (
     AdvisoryActionCode,
@@ -45,6 +47,7 @@ def _build_mock_holding(
     h.avg_cost_usd = avg_cost_usd
     h.bucket_id = bucket_id
     h.unrealized_pnl_percent = unrealized_pnl_percent
+    h.price_as_of = datetime.now(BANGKOK_TZ).date().isoformat()
     return h
 
 
@@ -285,6 +288,7 @@ def test_real_portfolio_state_schema_integration():
                 units=200.0,
                 avg_cost_thb=220.0,
                 current_price_thb=250.0,
+                price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
                 market_value_thb=50000.0,
                 company_name="Advanced Info Service PCL",
             ),
@@ -295,6 +299,7 @@ def test_real_portfolio_state_schema_integration():
                 units=10.0,
                 avg_cost_usd=400.0,
                 current_price_usd=420.0,
+                price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
                 current_price_thb=420.0 * 36.25,
                 market_value_thb=10.0 * 420.0 * 36.25,
                 company_name="Microsoft Corp.",

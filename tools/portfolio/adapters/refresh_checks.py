@@ -30,6 +30,10 @@ def refresh_fx(state: PortfolioState, fetched_rate: Optional[float], source: str
     return rate, label
 
 
+def today_in_bangkok() -> str:
+    return datetime.now(BANGKOK_TZ).date().isoformat()
+
+
 def note_price(holding: Holding, new_price: Optional[float], currency: str, is_fund: bool = False) -> None:
     """Call before the new price replaces the old one."""
     old = holding.current_price_usd if currency == "USD" else holding.current_price_thb

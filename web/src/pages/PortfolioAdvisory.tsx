@@ -1041,6 +1041,8 @@ function HoldingRow({ holding: h }: { holding: HoldingAdvisoryDTO }) {
         return 'bg-teal-50 text-teal-800 border-teal-200'
       case 'HOLD_LOCKED_VEHICLE':
         return 'bg-slate-100 text-slate-700 border-slate-200'
+      case 'WAIT_PRICE_REFRESH':
+        return 'bg-amber-50 text-amber-800 border-amber-300'
       case 'QUARANTINED_DATA_ANOMALY':
         return 'bg-red-50 text-red-700 border-red-200'
       default:
@@ -1142,7 +1144,7 @@ function HoldingRow({ holding: h }: { holding: HoldingAdvisoryDTO }) {
               h.action_code
             )}`}
           >
-            {h.action_code}
+            {h.action_code === 'WAIT_PRICE_REFRESH' ? 'รอรีเฟรชราคา' : h.action_code}
           </span>
         </td>
 

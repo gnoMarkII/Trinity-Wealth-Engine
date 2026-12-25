@@ -815,13 +815,6 @@ def evaluate_portfolio_advisory(
         if can_sector != "Other" and asset_class in ("EQUITY", "REIT"):
             sector_exposure_thb[can_sector] = sector_exposure_thb.get(can_sector, Decimal("0")) + h_val_thb
 
-        # Temporal and Price Sanity Guardrails (T2, I1)
-        h_price_date = _extract(h, "price_as_of") or _extract(h, "as_of_date")
-        sc_date = _extract(sidecar, "analysis_date")
-        is_price_stale, stale_warn = check_stale_portfolio_price(h_price_date, sc_date)
-        if stale_warn:
-            warnings.append(replace(stale_warn, ticker=sym))
-
         sidecar_price = safe_decimal(_extract(sidecar_signals, "raw_analysis_price"), default=None, quantum="0.0001")
 
         # Hard-Fail Missing Price Policy (Ch. 8, p. 57)
@@ -894,6 +887,14 @@ def evaluate_portfolio_advisory(
                 data_warnings=[price_anomaly_warn.message],
             ))
             continue
+
+        # Price age (T2). A provident fund is valued from its statement, not from a market price
+        h_price_date = _extract(h, "price_as_of")
+        is_price_stale = False
+        if "pvd" not in lower_type and not sym.startswith("PVD_"):
+            is_price_stale, stale_warn = check_stale_portfolio_price(h_price_date, _extract(sidecar, "analysis_date"))
+            if stale_warn:
+                warnings.append(replace(stale_warn, ticker=sym))
 
         # Extract Micro Signals
         core_conv = None
@@ -986,11 +987,22 @@ def evaluate_portfolio_advisory(
         rationale = f"สัดส่วน ({current_weight_pct}%) อยู่ในกรอบสมดุลของถัง {bname} (เป้าหมาย {target_weight_pct}%)"
         is_immediate = False
         target_rebalance_val_thb = Decimal("0")
+        is_above_buy_zone = buy_zone_max is not None and current_price_native > buy_zone_max
+        is_false_underweight = unassigned_drift_active and weight_drift_pct < Decimal("0")
 
         # Track 3: Tax Locked Preservation
         if eval_track == AssetEvaluationTrack.TRACK_3_LOCKED_VEHICLE:
             action_code = AdvisoryActionCode.HOLD_LOCKED_VEHICLE
             rationale = "สินทรัพย์ลดหย่อนภาษี/เงินสำรองเกษียณ — ห้ามสั่งขายเพื่อปรับพอร์ต"
+
+        # Too old a price: no order in either direction, but say so if it already broke a stop level
+        elif is_price_stale:
+            action_code = AdvisoryActionCode.WAIT_PRICE_REFRESH
+            price_age = f"เป็นของวันที่ {h_price_date} เก่าเกิน 3 วัน" if h_price_date else "ไม่ทราบวันที่"
+            rationale = f"ราคาล่าสุดในพอร์ต{price_age} — ระงับคำแนะนำซื้อขายจนกว่าจะรีเฟรชราคา"
+            if breached_falsifiers or (stop_loss and stop_loss > Decimal("0") and current_price_native < stop_loss):
+                rationale += f" (ราคาเดิม {current_price_native} หลุดจุดตัดขาดทุนแล้ว ควรรีเฟรชโดยเร็ว)"
+                breached_falsifiers = []
 
         # Anti-Falling-Knife & Urgent Reduce (D5)
         elif (
@@ -1048,37 +1060,42 @@ def evaluate_portfolio_advisory(
                 target_rebalance_val_thb = -((trim_pct / Decimal("100")) * total_nav_thb)
             is_immediate = True
 
-        # Accumulation / Buy Actions (Anti-Falling-Knife blocks buys during STAGE_4_MARKDOWN)
+        # Too much money outside every bucket: the holding may only look below its target
+        elif (
+            action_stance in ("ACCUMULATE_NOW", "BREAKOUT_BUY", "ACCUMULATE_ON_DIP")
+            and price_stage != "STAGE_4_MARKDOWN"
+            and is_false_underweight
+        ):
+            rationale = (
+                f"มีสัญญาณซื้อ แต่สินทรัพย์ที่ยังไม่จัดเข้าถังมีอยู่ {unassigned_nav_pct:.1f}% ของพอร์ต "
+                "สัดส่วนเทียบเป้าจึงยังเชื่อไม่ได้ — ถือไว้ก่อน จัดเข้าถังให้ครบแล้วค่อยพิจารณาซื้อ"
+            )
+
+        # Accumulation / Buy Actions (Anti-Falling-Knife blocks buys during STAGE_4_MARKDOWN).
+        # A buy signal above its zone goes on to the dip plan below
         elif (
             action_stance in ("ACCUMULATE_NOW", "BREAKOUT_BUY")
             and price_stage != "STAGE_4_MARKDOWN"
-            and not is_price_stale
+            and not is_above_buy_zone
         ):
-            in_buy_zone = (
-                buy_zone_max is None or current_price_native <= buy_zone_max
+            action_code = (
+                AdvisoryActionCode.BREAKOUT_BUY
+                if action_stance == "BREAKOUT_BUY"
+                else AdvisoryActionCode.ACCUMULATE_NOW
             )
-            if in_buy_zone and not (unassigned_drift_active and weight_drift_pct < Decimal("0")):
-                action_code = (
-                    AdvisoryActionCode.BREAKOUT_BUY
-                    if action_stance == "BREAKOUT_BUY"
-                    else AdvisoryActionCode.ACCUMULATE_NOW
-                )
-                add_pct = (
-                    min(max(abs(weight_drift_pct), Decimal("2.0")), Decimal("4.0"))
-                    if weight_drift_pct < Decimal("0")
-                    else Decimal("2.5")
-                )
-                rationale = f"สัญญาณ Conviction สูง ({core_conv}/10) และราคาอยู่ในโซนสะสม — แนะนำเคาะซื้อวันนี้ (Immediate Execution)"
-                is_immediate = True
-                target_rebalance_val_thb = (add_pct / Decimal("100")) * total_nav_thb
+            add_pct = (
+                min(max(abs(weight_drift_pct), Decimal("2.0")), Decimal("4.0"))
+                if weight_drift_pct < Decimal("0")
+                else Decimal("2.5")
+            )
+            rationale = f"สัญญาณ Conviction สูง ({core_conv}/10) และราคาอยู่ในโซนสะสม — แนะนำเคาะซื้อวันนี้ (Immediate Execution)"
+            is_immediate = True
+            target_rebalance_val_thb = (add_pct / Decimal("100")) * total_nav_thb
 
-        elif price_stage != "STAGE_4_MARKDOWN" and (
-            action_stance == "ACCUMULATE_ON_DIP"
-            or (
-                action_stance in ("ACCUMULATE_NOW", "BREAKOUT_BUY")
-                and buy_zone_max
-                and current_price_native > buy_zone_max
-            )
+        elif price_stage != "STAGE_4_MARKDOWN" and action_stance in (
+            "ACCUMULATE_ON_DIP",
+            "ACCUMULATE_NOW",
+            "BREAKOUT_BUY",
         ):
             action_code = AdvisoryActionCode.ACCUMULATE_ON_DIP
             add_pct = (
@@ -1089,10 +1106,6 @@ def evaluate_portfolio_advisory(
             rationale = f"ปัจจัยพื้นฐานดีแต่ราคาปัจจุบันสูงกว่าโซนซื้อ — ตั้ง Limit Order หรือรอรับในกรอบ ({buy_zone_min} – {buy_zone_max})"
             is_immediate = False
             target_rebalance_val_thb = (add_pct / Decimal("100")) * total_nav_thb
-
-        elif is_price_stale:
-            action_code = AdvisoryActionCode.WAIT_PRICE_REFRESH
-            rationale = "ราคาค้างเกิน 3 วันทำการ — ระงับคำสั่งซื้อขายจนกว่าจะรีเฟรชราคาตลาดล่าสุด"
 
         else:
             # Portfolio-aware contextual rationale for holdings within band or awaiting micro sidecar

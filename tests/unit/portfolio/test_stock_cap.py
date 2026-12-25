@@ -1,4 +1,5 @@
 """The investor's own single-stock limit must hold wherever the portfolio is judged, and only for single stocks."""
+from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace as NS
 
@@ -8,6 +9,7 @@ from application.portfolio.advisory_service import PortfolioAdvisoryService
 from application.portfolio.fund_look_through_service import FundLookThroughService
 from application.portfolio.opportunity_service import PortfolioOpportunityService
 from application.roundtable.context_portfolio import _build_portfolio_overview_lines
+from core.market_calendar import BANGKOK_TZ
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap, resolve_stock_cap
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
@@ -22,6 +24,7 @@ def holding(symbol, value, asset_type="Stock"):
         symbol=symbol, name=symbol, company_name=symbol, asset_type=asset_type, status="active", market="US", units=100,
         market_value_thb=value, current_price_thb=value / 100, current_price_usd=value / 3500, avg_cost_thb=None,
         avg_cost_usd=value / 7000, bucket_id="core", unrealized_pnl_percent=50.0,
+        price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
     )
 
 

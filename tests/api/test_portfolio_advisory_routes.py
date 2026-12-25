@@ -1,6 +1,9 @@
 """Tests for Portfolio Advisory Endpoints (/api/portfolio/advisory and /api/portfolio/advisory/synthesize)."""
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 import pytest
+
+from core.market_calendar import BANGKOK_TZ
 
 from schemas.portfolio_advisory_schemas import (
     DataAnomalyWarningDTO,
@@ -133,6 +136,7 @@ def test_get_portfolio_advisory_end_to_end_new_radar_and_holding_fields_survive_
                 status="active",
                 units=Decimal("5000"),
                 current_price_thb=Decimal("100"),
+                price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
                 current_price_usd=None,
                 market_value_thb=Decimal("500000"),
                 avg_cost_thb=Decimal("95"),
@@ -150,6 +154,7 @@ def test_get_portfolio_advisory_end_to_end_new_radar_and_holding_fields_survive_
                 status="active",
                 units=Decimal("5000"),
                 current_price_thb=Decimal("100"),
+                price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
                 current_price_usd=None,
                 market_value_thb=Decimal("500000"),
                 avg_cost_thb=Decimal("95"),

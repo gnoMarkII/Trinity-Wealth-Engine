@@ -13,6 +13,7 @@ Exercises real multi-module pipelines without mocking internal domain/applicatio
 """
 from __future__ import annotations
 
+from datetime import datetime
 import csv
 from decimal import Decimal
 import json
@@ -21,6 +22,7 @@ import pandas as pd
 import pytest
 
 from application.portfolio.advisory_service import _convert_report_to_dto
+from core.market_calendar import BANGKOK_TZ
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
 from schemas.micro_quant_schemas import (
@@ -91,6 +93,7 @@ def test_flow1_advisory_sidecar_to_dto_and_llm_payload_contract():
                 market="TH",
                 units=1000.0,
                 current_price_thb=30.0,
+                price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
                 market_value_thb=30_000.0,
                 bucket_id="core",
             ),
@@ -100,6 +103,7 @@ def test_flow1_advisory_sidecar_to_dto_and_llm_payload_contract():
                 market="TH",
                 units=300.0,
                 current_price_thb=100.0,
+                price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
                 market_value_thb=30_000.0,
                 bucket_id="core",
             ),

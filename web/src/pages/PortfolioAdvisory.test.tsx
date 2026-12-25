@@ -162,6 +162,18 @@ describe('PortfolioAdvisory Desk Page', () => {
     expect(screen.getByText(/Macro report is 5 days old/i)).toBeInTheDocument()
   })
 
+  it('says in Thai that a holding waits for a price refresh', async () => {
+    const [first, ...rest] = mockAdvisoryData.holdings_advisory
+    vi.mocked(api.getPortfolioAdvisory).mockResolvedValue({
+      ...mockAdvisoryData,
+      holdings_advisory: [{ ...first!, action_code: 'WAIT_PRICE_REFRESH', lot_sizing: null }, ...rest],
+    })
+    render(<PortfolioAdvisory />)
+
+    expect(await screen.findByText('รอรีเฟรชราคา')).toBeInTheDocument()
+    expect(screen.queryByText('WAIT_PRICE_REFRESH')).not.toBeInTheDocument()
+  })
+
   it('shows a dash instead of crashing when the portfolio has no valid FX rate', async () => {
     vi.mocked(api.getPortfolioAdvisory).mockResolvedValue({
       ...mockAdvisoryData,

@@ -1,6 +1,8 @@
+from datetime import datetime
 from decimal import Decimal
 import pytest
 
+from core.market_calendar import BANGKOK_TZ
 from core.portfolio_advisory.risk_parity import (
     compute_bucket_active_share_pct,
     compute_risk_contributions_and_parity,
@@ -89,6 +91,7 @@ def test_advisory_engine_radar_integration():
             self.market = market
             self.currency = currency
             self.status = "active"
+            self.price_as_of = datetime.now(BANGKOK_TZ).date().isoformat()
             self.name = symbol
 
     class MockSummary:
@@ -238,6 +241,7 @@ def test_r01_nested_quant_signals_dict_and_model_risk_contributions_and_friction
             self.market = market
             self.currency = currency
             self.status = "active"
+            self.price_as_of = datetime.now(BANGKOK_TZ).date().isoformat()
             self.name = symbol
 
     class B:
@@ -365,6 +369,7 @@ def test_r14_bucket_active_share_includes_unassigned_unconfigured_unbucketed_and
             self.market_value_thb = Decimal(str(mkt_val))
             self.bucket_id = bid
             self.status = "active"
+            self.price_as_of = datetime.now(BANGKOK_TZ).date().isoformat()
 
     class B:
         def __init__(self, bid, pct):
@@ -428,6 +433,7 @@ def test_r08_new_radar_holding_and_drawdown_fields_survive_dto_json_and_synthesi
             self.market = "TH"
             self.currency = "THB"
             self.status = "active"
+            self.price_as_of = datetime.now(BANGKOK_TZ).date().isoformat()
             self.name = symbol
 
     class B:

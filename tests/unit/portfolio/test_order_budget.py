@@ -1,9 +1,11 @@
 """One plan's orders fit together: sales stay within a bucket's excess and purchases within the cash."""
+from datetime import datetime
 from decimal import Decimal as D
 from types import SimpleNamespace as NS
 
 import pytest
 
+from core.market_calendar import BANGKOK_TZ
 from core.portfolio.look_through_models import LookThroughCoverage
 from core.portfolio.stock_cap import StockCap
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
@@ -20,7 +22,7 @@ def _holding(symbol, value, kind="Stock", bucket="growth", usd=False, price=10.0
         currency="USD" if usd else "THB", market="US" if usd else "TH", units=value / (price * (FX if usd else 1)),
         market_value_thb=value, market_value_usd=value / FX if usd else None, sector="Technology",
         current_price=price, current_price_usd=price if usd else None, current_price_thb=price * FX if usd else price,
-        unrealized_pnl_percent=0, avg_cost_thb=price, avg_cost_usd=price, last_updated=None, price_updated_at=None,
+        unrealized_pnl_percent=0, avg_cost_thb=price, avg_cost_usd=price, price_as_of=datetime.now(BANGKOK_TZ).date().isoformat(),
     )
 
 
@@ -321,3 +323,31 @@ def test_fallback_plan_tells_how_much_follows_foreign_money():
 
     assert "45.0% ขึ้นลงตามค่าเงินต่างประเทศ (ดอลลาร์ 25.0%, กองทุนที่ไม่ป้องกันค่าเงิน 20.0%)" in risks(250_000)
     assert "ขึ้นลงตามค่าเงิน" not in risks(150_000)
+
+
+@pytest.mark.parametrize("stance", ["ACCUMULATE_NOW", "BREAKOUT_BUY"])
+def test_a_buy_signal_above_its_zone_becomes_a_plan_to_buy_lower(stance):
+    def advice(price_zone_max, stage="STAGE_2_UPTREND"):
+        signals = {"AAA": _signals(stance, zone_max=price_zone_max)}
+        signals["AAA"]["quant_signals"]["tactical_setup"]["price_stage"] = stage
+        return _advise([_holding("AAA", 50_000)], {"growth": 50, "cash": 50}, thb=950_000, signals=signals)[1]["AAA"]
+
+    inside, above = advice(10.0), advice(9.0)
+    assert (inside.action_code.value, inside.is_immediate_execution) == (stance, True)
+    assert (above.action_code.value, above.is_immediate_execution) == ("ACCUMULATE_ON_DIP", False)
+    assert above.lot_sizing.estimated_execution_price_native == 9  # sized at the zone, not today's price
+    assert advice(9.0, stage="STAGE_4_MARKDOWN").action_code.value == "HOLD_WITHIN_BAND"
+
+
+@pytest.mark.parametrize("stance", ["ACCUMULATE_NOW", "BREAKOUT_BUY", "ACCUMULATE_ON_DIP"])
+@pytest.mark.parametrize("zone_max", [9.0, 11.0])
+def test_no_buy_of_any_kind_while_much_money_is_outside_every_bucket(stance, zone_max):
+    def advice(unassigned):
+        holdings = [_holding("AAA", 50_000), _holding("LOOSE", unassigned, bucket=None)]
+        signals = {"AAA": _signals(stance, zone_max=zone_max)}
+        return _advise(holdings, {"growth": 50, "cash": 50}, thb=950_000 - unassigned, signals=signals)[1]["AAA"]
+
+    held = advice(200_000)
+    assert (held.action_code.value, held.lot_sizing) == ("HOLD_WITHIN_BAND", None)
+    assert "ยังไม่จัดเข้าถังมีอยู่ 20.0%" in held.action_rationale
+    assert advice(40_000).action_code.value != "HOLD_WITHIN_BAND"  # 4% is small enough to ignore

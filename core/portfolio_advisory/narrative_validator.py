@@ -240,6 +240,7 @@ def validate_advisory_narrative_consistency(
                 AdvisoryActionCode.URGENT_REDUCE,
                 AdvisoryActionCode.TRIM_OVERWEIGHT,
                 AdvisoryActionCode.QUARANTINED_DATA_ANOMALY,
+                AdvisoryActionCode.WAIT_PRICE_REFRESH,
             ):
                 sentences = [s for s in immediate_sentences if contains_ticker_boundary(s, sym)]
                 for s in sentences:

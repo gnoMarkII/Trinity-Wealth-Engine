@@ -13,9 +13,10 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
 import math
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from core.portfolio.security_identity import same_security, split_listing_suffix
+from core.market_calendar import BANGKOK_TZ
+from core.portfolio.security_identity import bare_symbol, same_security, split_listing_suffix
 
 from core.portfolio_advisory.models import (
     DataAnomalyWarning,
@@ -61,6 +62,26 @@ def safe_decimal(
         except InvalidOperation:
             return default
     return res
+
+
+def native_prices_by_symbol(holdings: Iterable[Any]) -> Dict[str, Decimal]:
+    """Latest positive price of every holding in the currency it trades in, by full and bare symbol."""
+    prices: Dict[str, Decimal] = {}
+    for holding in holdings:
+        symbol = str(getattr(holding, "symbol", "") or "").strip().upper()
+        _, currency = resolve_holding_currency_and_market(holding)
+        field = "current_price_usd" if currency == "USD" else "current_price_thb"
+        raw = getattr(holding, field, None) or getattr(holding, "current_price", None)
+        if not symbol or raw is None:
+            continue
+        try:
+            price = Decimal(str(raw))
+        except InvalidOperation:
+            continue
+        if price.is_finite() and price > 0:
+            prices[symbol] = price
+            prices[bare_symbol(symbol)] = price
+    return prices
 
 
 def resolve_holding_currency_and_market(holding: Any) -> Tuple[str, str]:
@@ -147,11 +168,14 @@ def check_stale_portfolio_price(
     sidecar_date: Optional[str],
     max_days: int = 3,
 ) -> Tuple[bool, Optional[DataAnomalyWarning]]:
-    """T2: Checks if portfolio holding price is older than sidecar price or older than max_days.
+    """T2: Checks if the portfolio price is too old to act on, or merely older than the analysis.
+
+    A price is stale when it was obtained more than max_days ago or on an unknown day. An analysis
+    newer than the price is only a warning: stocks are analysed before the day's prices arrive.
 
     Returns (is_stale, warning).
     """
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(BANGKOK_TZ).date()
     p_date: Optional[date] = None
     s_date: Optional[date] = None
 
@@ -161,7 +185,7 @@ def check_stale_portfolio_price(
         except Exception as exc:
             _log.warning("T2 check_stale_portfolio_price failed to parse price_date '%s': %s", price_date, exc)
             warn = DataAnomalyWarning(
-                guardrail_code="PORTFOLIO_PRICE_OLDER_THAN_SIDECAR",
+                guardrail_code="STALE_PORTFOLIO_PRICE",
                 ticker="",
                 message=f"Malformed portfolio price date '{price_date}' — failing closed as stale",
                 severity="warning",
@@ -169,33 +193,39 @@ def check_stale_portfolio_price(
             )
             return True, warn
 
+    if p_date is None:
+        return True, DataAnomalyWarning(
+            guardrail_code="STALE_PORTFOLIO_PRICE",
+            ticker="",
+            message="ไม่ทราบว่าราคาในพอร์ตเป็นของวันไหน — รอรีเฟรชราคาก่อนใช้คำแนะนำซื้อขาย",
+            severity="warning",
+            remedy_hint="Trigger a price refresh to update market valuations before executing market orders.",
+        )
+
+    days_old = (today - p_date).days
+    if days_old > max_days:
+        return True, DataAnomalyWarning(
+            guardrail_code="STALE_PORTFOLIO_PRICE",
+            ticker="",
+            message=f"ราคาในพอร์ตเป็นของวันที่ {p_date} เก่า {days_old} วัน (เกิน {max_days} วัน) — รอรีเฟรชราคาก่อนใช้คำแนะนำซื้อขาย",
+            severity="warning",
+            remedy_hint="Trigger a price refresh to update market valuations before executing market orders.",
+        )
+
     if sidecar_date:
         try:
             s_date = date.fromisoformat(str(sidecar_date)[:10])
         except Exception as exc:
             _log.warning("T2 check_stale_portfolio_price failed to parse sidecar_date '%s': %s", sidecar_date, exc)
 
-    if p_date and s_date and p_date < s_date:
-        warn = DataAnomalyWarning(
+    if s_date and p_date < s_date:
+        return False, DataAnomalyWarning(
             guardrail_code="PORTFOLIO_PRICE_OLDER_THAN_SIDECAR",
             ticker="",
             message=f"Portfolio price date ({p_date}) is older than sidecar analysis date ({s_date})",
             severity="warning",
             remedy_hint="Trigger a price refresh to synchronize portfolio prices with the latest equity analysis.",
         )
-        return True, warn
-
-    if p_date:
-        days_old = (today - p_date).days
-        if days_old > max_days:
-            warn = DataAnomalyWarning(
-                guardrail_code="PORTFOLIO_PRICE_OLDER_THAN_SIDECAR",
-                ticker="",
-                message=f"Portfolio price date ({p_date}) is {days_old} days old (exceeds {max_days} days limit)",
-                severity="warning",
-                remedy_hint="Trigger a price refresh to update market valuations before executing market orders.",
-            )
-            return True, warn
 
     return False, None
 

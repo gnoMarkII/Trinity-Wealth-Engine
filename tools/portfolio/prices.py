@@ -10,6 +10,7 @@ from tools.portfolio.adapters.price_yfinance_adapter import (
     _fetch_last_price as _yf_fetch_last_price,
     _PRICE_FETCH_TIMEOUT as _DEFAULT_TIMEOUT,
 )
+from tools.portfolio.adapters.refresh_checks import today_in_bangkok
 from langchain_core.tools import tool
 
 _PRICE_FETCH_TIMEOUT = _DEFAULT_TIMEOUT
@@ -110,6 +111,7 @@ def _legacy_refresh_prices(state: PortfolioState) -> Dict[str, str]:
             try:
                 price = future.result(timeout=timeout)
                 if price is not None:
+                    h.price_as_of = today_in_bangkok()
                     if curr == "USD":
                         h.current_price_usd = price
                     else:
