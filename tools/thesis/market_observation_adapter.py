@@ -2,11 +2,12 @@
 import logging
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from application.thesis.ports import MarketObservationPort
 from tools.portfolio.adapters.advisory_vault_adapter import EquitySidecarAdapter
 from core.portfolio.security_identity import symbol_lookup_variants
+from core.thesis.metrics import operating_margin_pct
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +25,17 @@ class _SidecarSnapshot:
         return self._sidecars
 
 
+def _read_once(reader: Callable[[], Dict[str, Decimal]]) -> Callable[[], Dict[str, Decimal]]:
+    cached: Dict[str, Dict[str, Decimal]] = {}
+
+    def read() -> Dict[str, Decimal]:
+        if "prices" not in cached:
+            cached["prices"] = reader()
+        return cached["prices"]
+
+    return read
+
+
 class VaultMarketObservationAdapter(MarketObservationPort):
     @staticmethod
     def _first_not_none(*values: Any) -> Any:
@@ -32,13 +44,39 @@ class VaultMarketObservationAdapter(MarketObservationPort):
 
     """Adapts Obsidian Vault equity analysis sidecars into the MarketObservationPort."""
 
-    def __init__(self, sidecar_adapter: Optional[EquitySidecarAdapter] = None) -> None:
+    def __init__(
+        self,
+        sidecar_adapter: Optional[EquitySidecarAdapter] = None,
+        holding_prices: Optional[Callable[[], Dict[str, Decimal]]] = None,
+    ) -> None:
         self._sidecar_adapter = sidecar_adapter or EquitySidecarAdapter()
+        self._holding_prices = holding_prices
 
     def snapshot(self) -> "VaultMarketObservationAdapter":
-        return VaultMarketObservationAdapter(_SidecarSnapshot(self._sidecar_adapter))
+        return VaultMarketObservationAdapter(
+            _SidecarSnapshot(self._sidecar_adapter),
+            _read_once(self._holding_prices) if self._holding_prices else None,
+        )
 
     def get_financial_metric(self, ticker: str, metric_name: str) -> Optional[Decimal]:
+        if metric_name in ("current_price", "price"):
+            # The portfolio price is refreshed daily; the analysis price is as old as the analysis.
+            held = self._holding_price(ticker)
+            if held is not None:
+                return held
+        return self._sidecar_metric(ticker, metric_name)
+
+    def _holding_price(self, ticker: str) -> Optional[Decimal]:
+        """Portfolio price of a held asset; the only price source for gold and funds."""
+        if self._holding_prices is None:
+            return None
+        try:
+            return self._holding_prices().get(ticker.strip().upper())
+        except Exception as e:
+            log.warning("Could not read portfolio prices for %s: %s", ticker, e)
+            return None
+
+    def _sidecar_metric(self, ticker: str, metric_name: str) -> Optional[Decimal]:
         clean = ticker.strip().upper()
         try:
             sidecars = self._sidecar_adapter.get_all_equity_sidecars()
@@ -68,8 +106,7 @@ class VaultMarketObservationAdapter(MarketObservationPort):
                 item.get("revenue_growth_yoy"),
             )
         elif metric_name in ("operating_margin", "operating_margin_pct"):
-            val = self._first_not_none(quant.get("operating_margin_pct"),
-                                       quant.get("operating_margin"), item.get("operating_margin_pct"))
+            val = self._first_not_none(operating_margin_pct(quant), item.get("operating_margin_pct"))
         elif metric_name in ("fcf_margin", "fcf_margin_pct"):
             val = self._first_not_none(quant.get("fcf_margin_pct"),
                                        quant.get("fcf_margin"), item.get("fcf_margin_pct"))

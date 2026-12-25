@@ -14,17 +14,18 @@ from __future__ import annotations
 
 
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from decimal import Decimal
 
 import logging
 import threading
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 
+from core.market_calendar import BANGKOK_TZ
 from core.provenance import is_available_as_of, normalize_utc_iso
 
 from core.security import validate_ticker
@@ -32,6 +33,7 @@ from core.security import validate_ticker
 from core.thesis.evaluator import ThesisEvaluator
 
 from core.thesis.evidence_taxonomy import EvidenceTier
+from core.thesis.metrics import STATEMENT_METRICS, QuarterFigure, RuleReading, is_entered_by_hand
 
 from core.thesis.models import (
 
@@ -48,6 +50,7 @@ from core.thesis.models import (
 from application.thesis.ports import (
 
     MarketObservationPort,
+    QuarterFigurePort,
 
     ThesisExceptionStorePort,
 
@@ -80,6 +83,8 @@ class ThesisApplicationService:
 
         market_observer: Optional[MarketObservationPort] = None,
 
+        quarter_figures: Optional[QuarterFigurePort] = None,
+
     ) -> None:
 
         self._store = store
@@ -87,6 +92,8 @@ class ThesisApplicationService:
         self._exception_store = exception_store
 
         self._market_observer = market_observer
+
+        self._quarter_figures = quarter_figures
 
 
 
@@ -113,6 +120,17 @@ class ThesisApplicationService:
         """Records initial version (v1) of an investment thesis claim."""
 
         clean_ticker = validate_ticker(ticker)
+
+        if self._store.load_claims(clean_ticker) and self._store.get_active_claim(clean_ticker) is None:
+            return self.revise_thesis(
+                ticker=clean_ticker,
+                claim_statement=claim_statement,
+                falsifiers=falsifiers,
+                catalysts=catalysts,
+                evidence_tier=evidence_tier,
+                author_role=author_role,
+                as_of_utc=as_of_utc,
+            )
 
         now_utc = normalize_utc_iso(as_of_utc) if as_of_utc else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -200,7 +218,51 @@ class ThesisApplicationService:
             )
             self._store.save_claim(claim)
             log.info("Appended revised thesis claim %s (parent: %s) for %s", claim_id, parent_id, clean_ticker)
+            self._close_superseded_exceptions(history)
+
             return claim
+
+
+
+    def retire_thesis(self, ticker: str, author_role: str = "HUMAN_PM") -> Optional[ThesisClaimRecord]:
+        """Stops watching a ticker by appending a RETIRED version; earlier versions stay in history."""
+
+        clean_ticker = validate_ticker(ticker)
+
+        with self._get_ticker_lock(clean_ticker):
+            history = self._store.load_claims(clean_ticker)
+            current = self._store.get_active_claim(clean_ticker)
+            if current is None:
+                self._close_superseded_exceptions(history)
+                return None
+
+            version = max(c.version for c in history) + 1
+            claim = ThesisClaimRecord.create(
+                claim_id=f"TH-{clean_ticker}-v{version}",
+                ticker=clean_ticker,
+                version=version,
+                as_of_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                claim_statement=current.claim_statement,
+                falsifiers=current.falsifiers,
+                linked_catalysts=current.linked_catalysts,
+                status="RETIRED",
+                evidence_tier=current.evidence_tier,
+                author_role=author_role,
+                prior_claim_id=current.claim_id,
+            )
+            self._store.save_claim(claim)
+            log.info("Retired thesis claim %s for %s", current.claim_id, clean_ticker)
+            self._close_superseded_exceptions(history)
+            return claim
+
+    def _close_superseded_exceptions(self, replaced: Sequence[ThesisClaimRecord]) -> None:
+        """Pending alerts are read by ticker, so alerts of replaced versions must be closed here."""
+        if not self._exception_store or not replaced:
+            return
+        try:
+            self._exception_store.supersede_exceptions([c.claim_id for c in replaced])
+        except Exception as err:
+            log.warning("Could not close alerts of replaced thesis versions for %s: %s", replaced[-1].ticker, err)
 
 
 
@@ -367,7 +429,7 @@ class ThesisApplicationService:
 
         """Scans active claims against market reality and records exceptions."""
 
-        now_date = as_of_date_str or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        now_date = as_of_date_str or datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d")
 
         now_utc = f"{now_date}T00:00:00Z" if as_of_date_str else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -394,15 +456,7 @@ class ThesisApplicationService:
                     if k not in metrics:
                         metrics[k] = v
 
-            if observer:
-                for f in claim.falsifiers:
-                    if f.metric_name not in metrics:
-                        val = observer.get_financial_metric(claim.ticker, f.metric_name)
-                        if val is not None:
-                            try:
-                                metrics[f.metric_name] = Decimal(str(val))
-                            except Exception:
-                                pass
+            figures, notes = self._fill_metrics(claim, observer, metrics, date.fromisoformat(now_date[:10]))
 
             events: Dict[str, Dict[str, Any]] = {}
             if observed_events_override:
@@ -429,6 +483,10 @@ class ThesisApplicationService:
 
                 observed_events=events,
 
+                source_citations={name: f"{fig.source} งวด {fig.period}" for name, fig in figures.items()},
+
+                unavailable_notes=notes,
+
             )
 
 
@@ -447,7 +505,113 @@ class ThesisApplicationService:
 
                         log.warning("Could not persist exception %s: %s", exc.exception_id, err)
 
+            self._resolve_cleared_alerts(claim, exceptions, metrics, now_date)
+
 
 
         return all_exceptions
+
+
+
+    def _fill_metrics(
+        self,
+        claim: ThesisClaimRecord,
+        observer: Optional[MarketObservationPort],
+        metrics: Dict[str, Decimal],
+        as_of: date,
+    ) -> Tuple[Dict[str, QuarterFigure], Dict[str, str]]:
+        """Adds the metrics the claim's rules need: from saved analyses, else the latest reported quarter.
+
+        Returns the quarterly figures used, and why a figure at hand was not used.
+        """
+        figures: Dict[str, QuarterFigure] = {}
+        notes: Dict[str, str] = {}
+        for name in dict.fromkeys(f.metric_name for f in claim.falsifiers):
+            if name in metrics:
+                continue
+            val = observer.get_financial_metric(claim.ticker, name) if observer else None
+            if val is not None:
+                try:
+                    metrics[name] = Decimal(str(val))
+                except Exception:
+                    pass
+                continue
+            figure = self._quarter_figures.latest(claim.ticker, name) if self._quarter_figures else None
+            if figure is None or not figure.is_known_on(as_of):
+                continue
+            if figure.is_too_old_on(as_of):
+                notes[name] = f"ตัวเลขเก่าเกินไป: งวด {figure.period} จบ {figure.period_end}"
+                continue
+            figures[name] = figure
+            metrics[name] = figure.value
+        return figures, notes
+
+    def read_rules(self, ticker: str) -> List[RuleReading]:
+        """What each rule of the active thesis is checked against today. Raises no alerts."""
+        claim = self.get_active_thesis(ticker)
+        if claim is None:
+            return []
+        now = datetime.now(BANGKOK_TZ)
+        metrics: Dict[str, Decimal] = {}
+        observer = self._market_observer.snapshot() if self._market_observer else None
+        figures, notes = self._fill_metrics(claim, observer, metrics, now.date())
+        readings = []
+        for rule in claim.falsifiers:
+            name = rule.metric_name
+            value = metrics.get(name)
+            breached = None
+            if value is not None:
+                breached = ThesisEvaluator.evaluate_falsifier(claim, rule, value, now.isoformat()) is not None
+            readings.append(
+                RuleReading(rule, breached, value, figures.get(name), notes.get(name, ""), is_entered_by_hand(name))
+            )
+        return readings
+
+    def record_figure(self, ticker: str, metric_name: str, figure: QuarterFigure) -> None:
+        """Saves a figure the company published, for a rule of the active thesis that needs one."""
+        claim = self.get_active_thesis(ticker)
+        if claim is None:
+            raise LookupError(f"ไม่พบ thesis ที่ใช้งานอยู่ของ {ticker}")
+        if self._quarter_figures is None or not is_entered_by_hand(metric_name) or metric_name not in {
+            f.metric_name for f in claim.falsifiers
+        }:
+            raise ValueError(f"กรอก {metric_name} เองไม่ได้")
+        if not figure.value.is_finite():
+            raise ValueError("ค่าต้องเป็นตัวเลข")
+        if not figure.is_known_on(datetime.now(BANGKOK_TZ).date()):
+            raise ValueError("วันจบงวดต้องไม่อยู่ในอนาคต")
+        self._quarter_figures.record(claim.ticker, metric_name, figure)
+        log.info("[THESIS FIGURE] | %s %s %s | %s", claim.ticker, metric_name, figure.value, figure.period)
+
+    def refresh_statement_figures(self) -> None:
+        """Fetches statements for the theses whose rules read them, so that checks never wait for it."""
+        if self._quarter_figures is None:
+            return
+        for claim in self.list_active_theses():
+            if any(f.metric_name in STATEMENT_METRICS for f in claim.falsifiers):
+                try:
+                    self._quarter_figures.refresh(claim.ticker)
+                except Exception as err:
+                    log.warning("Could not refresh statements of %s: %s", claim.ticker, err)
+
+    def _resolve_cleared_alerts(
+        self,
+        claim: ThesisClaimRecord,
+        raised: Sequence[ThesisExceptionRow],
+        metrics: Dict[str, Decimal],
+        as_of_date_str: str,
+    ) -> None:
+        """Closes earlier alerts of a claim whose rule was checked again and is back to normal."""
+        if not self._exception_store:
+            return
+        try:
+            rows = self._exception_store.list_pending_exceptions(claim.ticker, limit=1000)
+            cleared = ThesisEvaluator.cleared_rule_alerts(
+                [r for r in rows if r.claim_id == claim.claim_id], raised, metrics, as_of_date_str
+            )
+            if cleared:
+                self._exception_store.resolve_exceptions([r.exception_id for r in cleared])
+                log.info("Resolved %d cleared thesis alerts for %s", len(cleared), claim.ticker)
+        except Exception as err:
+            log.warning("Could not resolve cleared alerts for %s: %s", claim.ticker, err)
 

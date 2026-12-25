@@ -8,7 +8,7 @@ Strictly zero imports from API, infrastructure, or external frameworks.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 import logging
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -22,6 +22,7 @@ from core.thesis.claim_validator import (
     batch_validate_claims,
     validate_claim_evidence,
 )
+from core.thesis.metrics import company_floor, operating_margin_pct
 from core.thesis.models import (
     CatalystEvent,
     FalsifierRule,
@@ -29,9 +30,12 @@ from core.thesis.models import (
 )
 from core.portfolio_advisory.guardrails import resolve_holding_currency_and_market
 from application.thesis.thesis_service import ThesisApplicationService
-from core.portfolio.security_identity import market_currency, resolve_market, same_security
+from core.portfolio.security_identity import classify_asset_type, market_currency, resolve_market, same_security
 
 log = logging.getLogger(__name__)
+
+# Only these report revenue, margins and earnings; everything else is watched by price.
+_COMPANY_ASSET_CLASSES = ("EQUITY", "REIT")
 
 
 class ThesisSynthesisApplicationService:
@@ -85,26 +89,39 @@ class ThesisSynthesisApplicationService:
         is_th = market == "TH"
         unit_currency = market_currency(market)
 
+        holding = self._find_holding(clean_ticker, portfolio_id)
+        has_company_floors = custom_growth_floor is not None or custom_margin_floor is not None
+        # Naming a growth or margin floor is the caller's own statement that this is a company.
+        if holding is None and not sidecar_data and self._portfolio_reader and not has_company_floors:
+            raise ValueError(
+                f"{clean_ticker} has no readable holding and no equity analysis, so its asset type and price are unknown."
+            )
+        asset_class = classify_asset_type(
+            clean_ticker,
+            asset_type_raw=getattr(holding, "asset_type", None),
+            name=getattr(holding, "company_name", None),
+        )
+        is_company = asset_class in _COMPANY_ASSET_CLASSES
+        if not is_company and has_company_floors:
+            raise ValueError(
+                f"{clean_ticker} is {asset_class}, not a company: revenue growth and margin floors do not apply."
+            )
+
         raw_price = quant.get("raw_analysis_price") or 0.0
         current_price = Decimal(str(raw_price)) if raw_price > 0 else Decimal("0")
 
         # Fallback to portfolio holdings if price missing from sidecar
-        if current_price <= Decimal("0") and self._portfolio_reader:
+        if current_price <= Decimal("0") and holding is not None:
             try:
-                p_state = self._portfolio_reader(portfolio_id=portfolio_id, refresh_prices=False)
-                for h in getattr(p_state, "holdings", []) or []:
-                    sym = str(getattr(h, "symbol", "")).strip().upper()
-                    if same_security(sym, clean_ticker):
-                        _, native_curr = resolve_holding_currency_and_market(h)
-                        if native_curr:
-                            unit_currency = native_curr
-                        p_val = getattr(h, "current_price_thb", None) if unit_currency == "THB" else getattr(h, "current_price_usd", None)
-                        if p_val is None:
-                            p_val = getattr(h, "current_price", None)
-                        if p_val:
-                            current_price = Decimal(str(p_val))
-                            company_name = getattr(h, "company_name", None) or company_name
-                        break
+                _, native_curr = resolve_holding_currency_and_market(holding)
+                if native_curr:
+                    unit_currency = native_curr
+                p_val = getattr(holding, "current_price_thb", None) if unit_currency == "THB" else getattr(holding, "current_price_usd", None)
+                if p_val is None:
+                    p_val = getattr(holding, "current_price", None)
+                if p_val:
+                    current_price = Decimal(str(p_val))
+                    company_name = getattr(holding, "company_name", None) or company_name
             except Exception as exc:
                 log.warning("Could not resolve portfolio holding price for %s: %s", clean_ticker, exc)
 
@@ -133,23 +150,19 @@ class ThesisSynthesisApplicationService:
                     stop_loss = (current_price * Decimal("0.85")).quantize(Decimal("0.01"))
 
         # 4. Determine Growth Floor threshold
-        q1 = Decimal("0.1")
         growth_floor: Optional[Decimal] = None
         yoy_growth = quant.get("revenue_growth_yoy_pct")
         if custom_growth_floor is not None:
             growth_floor = Decimal(str(custom_growth_floor))
-        elif yoy_growth is not None and not isinstance(yoy_growth, bool):
-            growth_floor = max(
-                Decimal("5.0"),
-                (Decimal(str(yoy_growth)) * Decimal("0.70")).quantize(q1, rounding=ROUND_HALF_UP),
-            )
+        elif is_company:
+            growth_floor = company_floor(yoy_growth)
 
         # 5. Determine Margin Floor threshold (separating operating_margin vs fcf_margin)
         margin_floor: Optional[Decimal] = None
         margin_metric = "operating_margin"
         if custom_margin_floor is not None:
             margin_floor = Decimal(str(custom_margin_floor))
-        else:
+        elif is_company:
             match_margin = re.search(r"Margin\s*ไม่ให้ต่ำกว่า\s*([\d\.]+)%", base_summary)
             if match_margin:
                 try:
@@ -157,19 +170,12 @@ class ThesisSynthesisApplicationService:
                 except Exception:
                     margin_floor = None
             if margin_floor is None:
-                op_margin = quant.get("operating_margin_pct") or quant.get("ebit_margin_pct")
-                if op_margin is not None and not isinstance(op_margin, bool):
-                    margin_metric = "operating_margin"
-                    margin_floor = max(
-                        Decimal("5.0"),
-                        (Decimal(str(op_margin)) * Decimal("0.70")).quantize(q1, rounding=ROUND_HALF_UP),
-                    )
-                elif quant.get("fcf_margin_pct") is not None and not isinstance(quant.get("fcf_margin_pct"), bool):
+                op_margin = operating_margin_pct(quant)
+                if op_margin is not None:
+                    margin_floor = company_floor(op_margin)
+                else:
+                    margin_floor = company_floor(quant.get("fcf_margin_pct"))
                     margin_metric = "fcf_margin"
-                    margin_floor = max(
-                        Decimal("5.0"),
-                        (Decimal(str(quant.get("fcf_margin_pct"))) * Decimal("0.70")).quantize(q1, rounding=ROUND_HALF_UP),
-                    )
 
         # 6. Formulate Falsifier Rules
         falsifiers: List[FalsifierRule] = []
@@ -217,8 +223,9 @@ class ThesisSynthesisApplicationService:
 
         # 7. Formulate Catalyst Event (Check real calendar if available)
         catalyst_date_str = str(quant.get("next_earnings_date") or quant.get("next_reporting_date") or "")
-        if catalyst_date_str:
-            catalysts: List[CatalystEvent] = [
+        catalysts: List[CatalystEvent] = []
+        if is_company and catalyst_date_str:
+            catalysts = [
                 CatalystEvent(
                     catalyst_id=f"CAT-{clean_ticker}-EARNINGS",
                     event_name=f"{clean_ticker} Quarterly Earnings Release",
@@ -229,8 +236,8 @@ class ThesisSynthesisApplicationService:
                     direction="N/A",
                 )
             ]
-        else:
-            catalysts: List[CatalystEvent] = [
+        elif is_company:
+            catalysts = [
                 CatalystEvent(
                     catalyst_id=f"CAT-{clean_ticker}-DISCLOSURE",
                     event_name=f"{clean_ticker} Periodic Financial Disclosure",
@@ -280,19 +287,12 @@ class ThesisSynthesisApplicationService:
         primary_facts: Dict[str, Any] = dict(raw_primary_facts) if has_independent_source else {}
         source_citation = raw_locator if has_independent_source else f"Internal sidecar analysis for {clean_ticker} (unverified against primary regulatory filing)"
 
-        claimed_margin_val = (
-            quant.get("operating_margin_pct")
-            if quant.get("operating_margin_pct") is not None
-            else (
-                quant.get("ebit_margin_pct")
-                if quant.get("ebit_margin_pct") is not None
-                else quant.get("fcf_margin_pct")
-            )
-        )
+        op_margin_val = operating_margin_pct(quant)
+        claimed_margin_val = op_margin_val if op_margin_val is not None else quant.get("fcf_margin_pct")
 
         # Build claim records to validate primary cited facts against disclosure
         claims_to_validate: List[ClaimRecord] = []
-        if custom_growth_floor is None and yoy_growth is not None:
+        if is_company and custom_growth_floor is None and yoy_growth is not None:
             claims_to_validate.append(
                 ClaimRecord(
                     claim_id=f"CLM-{clean_ticker}-REV-GROWTH",
@@ -305,7 +305,7 @@ class ThesisSynthesisApplicationService:
                     tolerance_bps=100, # Strict 1% verification against disclosure
                 )
             )
-        if custom_margin_floor is None and claimed_margin_val is not None:
+        if is_company and custom_margin_floor is None and claimed_margin_val is not None:
             claims_to_validate.append(
                 ClaimRecord(
                     claim_id=f"CLM-{clean_ticker}-MARGIN-FLOOR",
@@ -339,11 +339,12 @@ class ThesisSynthesisApplicationService:
             resolved_evidence_tier = EvidenceTier.INFERRED
 
         # 9. Investment Claim Statement
-        thesis_statement = (
-            base_summary.strip()
-            if len(base_summary.strip()) > 20
-            else f"Long position in {company_name} ({clean_ticker}) supported by structural secular growth and resilient margin profile."
-        )
+        if len(base_summary.strip()) > 20:
+            thesis_statement = base_summary.strip()
+        elif is_company:
+            thesis_statement = f"Long position in {company_name} ({clean_ticker}) supported by structural secular growth and resilient margin profile."
+        else:
+            thesis_statement = self.price_only_statement(clean_ticker, asset_class)
 
         now_utc = datetime.now(timezone.utc).isoformat()
         claim_record = ThesisClaimRecord.create(
@@ -392,6 +393,28 @@ class ThesisSynthesisApplicationService:
             res["security_warning"] = "UNTRUSTED_INSTRUCTION_DETECTED"
             res["sanitization_exceptions"] = [e.pattern_name for e in sanitization.exceptions]
         return res
+
+    @staticmethod
+    def price_only_statement(ticker: str, asset_class: str) -> str:
+        """Statement for gold, funds and other holdings that have no company accounts."""
+        return (
+            f"{ticker} is held as {asset_class.lower()} and is watched by price only; "
+            "revenue, margin and earnings rules do not apply. Its share of the portfolio is governed by the bucket targets."
+        )
+
+    def _find_holding(self, ticker: str, portfolio_id: str) -> Optional[Any]:
+        """Returns the holding for a ticker, or None when it is not held or the portfolio is unreadable."""
+        if not self._portfolio_reader:
+            return None
+        try:
+            state = self._portfolio_reader(portfolio_id=portfolio_id, refresh_prices=False)
+        except Exception as exc:
+            log.warning("Could not read portfolio holdings for %s: %s", ticker, exc)
+            return None
+        for h in getattr(state, "holdings", []) or []:
+            if same_security(str(getattr(h, "symbol", "")).strip().upper(), ticker):
+                return h
+        return None
 
     def validate_thesis_claims(
         self,

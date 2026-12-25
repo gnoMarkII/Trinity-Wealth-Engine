@@ -1,4 +1,5 @@
 """Unit tests for ThesisApplicationService."""
+from dataclasses import replace
 from decimal import Decimal
 from typing import List, Optional
 import pytest
@@ -50,6 +51,19 @@ class InMemoryExceptionStore:
         if ticker:
             return [e for e in self.exceptions if e.ticker == ticker and e.status == "PENDING"][:limit]
         return [e for e in self.exceptions if e.status == "PENDING"][:limit]
+
+    def supersede_exceptions(self, claim_ids) -> int:
+        self.exceptions = [
+            replace(e, status="REVISED") if e.claim_id in claim_ids and e.status == "PENDING" else e
+            for e in self.exceptions
+        ]
+        return 0
+
+    def resolve_exceptions(self, exception_ids) -> int:
+        self.exceptions = [
+            replace(e, status="RESOLVED") if e.exception_id in exception_ids else e for e in self.exceptions
+        ]
+        return 0
 
     def acknowledge_exception(self, exception_id: str) -> None:
         for e in self.exceptions:

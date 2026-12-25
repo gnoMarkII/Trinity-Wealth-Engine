@@ -16,6 +16,8 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Dict, List, Optional, Sequence
 
+from core.thesis.metrics import group_alerts
+
 
 class SampleType(str, Enum):
     """Categorization of review sample items based on risk hierarchy."""
@@ -97,9 +99,9 @@ def select_review_sample(
         if len(sampled) >= 3:
             break
 
-    # 1.2 Thesis Exceptions (if quota remains)
+    # 1.2 Broken thesis rules (if quota remains); a late event or a rule without data is not a breach
     if len(sampled) < 3:
-        for exc in thesis_exceptions:
+        for exc in group_alerts(thesis_exceptions).breaches:
             sym = _extract_symbol(exc)
             if not sym or sym in seen_symbols:
                 continue

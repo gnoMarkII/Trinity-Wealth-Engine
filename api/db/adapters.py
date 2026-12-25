@@ -1063,6 +1063,26 @@ class SqliteThesisExceptionRepositoryAdapter(_SqliteAdapterBase, ThesisException
         with self._connection(write=True) as conn:
             thesis_sqlite_dao.acknowledge_exception(conn, exception_id)
 
+    def supersede_exceptions(self, claim_ids: Sequence[str]) -> int:
+        with self._connection(write=True) as conn:
+            return thesis_sqlite_dao.supersede_exceptions(conn, claim_ids)
+
+    def resolve_exceptions(self, exception_ids: Sequence[str]) -> int:
+        with self._connection(write=True) as conn:
+            return thesis_sqlite_dao.resolve_exceptions(conn, exception_ids)
+
+
+
+class SqliteEnteredFigureRepositoryAdapter(_SqliteAdapterBase):
+    """Company figures entered by hand for thesis rules."""
+
+    def latest_figure(self, ticker: str, metric_name: str) -> Any:
+        with self._connection() as conn:
+            return thesis_sqlite_dao.latest_entered_figure(conn, ticker, metric_name)
+
+    def add_figure(self, ticker: str, metric_name: str, figure: Any) -> None:
+        with self._connection(write=True) as conn:
+            thesis_sqlite_dao.add_entered_figure(conn, ticker, metric_name, figure)
 
 
 class SqliteInstitutionalLedgerRepositoryAdapter(_SqliteAdapterBase):

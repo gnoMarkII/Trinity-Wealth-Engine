@@ -256,3 +256,15 @@ def test_router_performance_snapshot_all_endpoint():
         assert data["default"] == "Recorded snapshot"
     finally:
         app.dependency_overrides.pop(get_portfolio_service, None)
+
+
+def test_statements_are_refreshed_once_a_day():
+    now = [MORNING]
+    refresh = MagicMock()
+    worker = PortfolioDailySnapshotWorker(MagicMock(), clock=lambda: now[0], refresh_statements=refresh)
+    worker.refresh_statements_once_a_day()
+    worker.refresh_statements_once_a_day()
+    assert refresh.call_count == 1
+    now[0] = MORNING + timedelta(days=1)
+    worker.refresh_statements_once_a_day()
+    assert refresh.call_count == 2

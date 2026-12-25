@@ -440,6 +440,19 @@ CREATE TABLE IF NOT EXISTS thesis_exceptions (
 );
 CREATE INDEX IF NOT EXISTS idx_thesis_exceptions_ticker ON thesis_exceptions(ticker, status);
 
+CREATE TABLE IF NOT EXISTS thesis_entered_figures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker TEXT NOT NULL,
+    metric_name TEXT NOT NULL,
+    value TEXT NOT NULL,
+    period TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_url TEXT,
+    recorded_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_thesis_entered_figures ON thesis_entered_figures(ticker, metric_name, period_end DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS pm_review_signoffs (
     signoff_id TEXT PRIMARY KEY,
     portfolio_id TEXT NOT NULL DEFAULT 'default',

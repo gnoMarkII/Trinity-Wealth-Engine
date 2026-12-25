@@ -11045,6 +11045,110 @@
         }
       }
     },
+    "/api/thesis/{ticker}/readings": {
+      "get": {
+        "tags": [
+          "thesis"
+        ],
+        "summary": "Get Rule Readings",
+        "description": "What each rule of the active thesis is checked against; raises no alerts.",
+        "operationId": "get_rule_readings_api_thesis__ticker__readings_get",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleReadingDTO"
+                  },
+                  "title": "Response Get Rule Readings Api Thesis  Ticker  Readings Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/thesis/{ticker}/figures": {
+      "post": {
+        "tags": [
+          "thesis"
+        ],
+        "summary": "Enter Company Figure",
+        "description": "Saves a figure the company published and returns the rules as they now read.",
+        "operationId": "enter_company_figure_api_thesis__ticker__figures_post",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnterFigureRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleReadingDTO"
+                  },
+                  "title": "Response Enter Company Figure Api Thesis  Ticker  Figures Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/thesis/evaluate": {
       "post": {
         "tags": [
@@ -19900,6 +20004,61 @@
         },
         "type": "object",
         "title": "EditTransactionRequestDTO"
+      },
+      "EnterFigureRequestDTO": {
+        "properties": {
+          "metric_name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Metric Name"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Value"
+          },
+          "in_billions": {
+            "type": "boolean",
+            "title": "In Billions",
+            "description": "The value is in billions of the rule's currency",
+            "default": false
+          },
+          "period": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Period"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date",
+            "title": "Period End"
+          },
+          "source_url": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^https?://\\S+$",
+            "title": "Source Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric_name",
+          "value",
+          "period",
+          "period_end",
+          "source_url"
+        ],
+        "title": "EnterFigureRequestDTO",
+        "description": "A figure the company published, typed in by the user."
       },
       "EquityDetailDTO": {
         "properties": {
@@ -35065,6 +35224,105 @@
         ],
         "title": "RoutineStatusReportDTO",
         "description": "Freshness status of an institutional routine."
+      },
+      "RuleReadingDTO": {
+        "properties": {
+          "falsifier_id": {
+            "type": "string",
+            "title": "Falsifier Id"
+          },
+          "metric_name": {
+            "type": "string",
+            "title": "Metric Name"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "breached",
+              "unchecked"
+            ],
+            "title": "State"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "can_enter": {
+            "type": "boolean",
+            "title": "Can Enter",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "falsifier_id",
+          "metric_name",
+          "state",
+          "unit"
+        ],
+        "title": "RuleReadingDTO",
+        "description": "What one thesis rule is checked against today."
       },
       "SCBAMBatchScanRequestDTO": {
         "properties": {

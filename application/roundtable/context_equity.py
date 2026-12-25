@@ -30,6 +30,7 @@ from core.roundtable.models import (
     InstrumentIdentityAnchor,
     PortfolioHoldingGuardState,
 )
+from core.thesis.metrics import group_alerts
 
 _EQUITY_BLOAT_KEYS = frozenset(
     {
@@ -67,8 +68,13 @@ def _collect_ticker_extra_flags(
     age_days = _compute_sidecar_age_days(detail, now_iso)
     if age_days is not None and age_days > 14:
         extra_flags.append(f"sidecar_stale_{age_days}d:freshness")
-    if dedup_exceptions:
+    alerts = group_alerts(dedup_exceptions)
+    if alerts.breaches:
         extra_flags.append("active_thesis_breached:thesis_watchdog")
+    if alerts.calendar:
+        extra_flags.append("thesis_event_overdue_or_moved:thesis_watchdog")
+    if alerts.unchecked:
+        extra_flags.append("thesis_rule_not_evaluable:thesis_watchdog")
     return age_days, extra_flags
 
 
@@ -1105,9 +1111,18 @@ def _build_curated_equity_brief(
         header_lines.append(
             f"- [STALE SIDECAR WARNING]: ข้อมูลวิเคราะห์ล่าสุดอายุ {sidecar_age_days} วัน (> 14 วัน) — ต้องระวังสมมติฐาน ราคา หรือ Macro Regime ที่อาจเปลี่ยนไปแล้ว"
         )
-    if dedup_exc:
+    alerts = group_alerts(dedup_exc)
+    if alerts.breaches:
         header_lines.append(
-            f"- [ACTIVE THESIS BREACH ALERT]: พบสัญญาณผิดเกณฑ์ Watchdog PENDING จำนวน {len(dedup_exc)} รายการ — ตรวจรายละเอียดใน RISKS_THESIS"
+            f"- [ACTIVE THESIS BREACH ALERT]: พบสัญญาณผิดเกณฑ์ Watchdog PENDING จำนวน {len(alerts.breaches)} รายการ — ตรวจรายละเอียดใน RISKS_THESIS"
+        )
+    if alerts.calendar:
+        header_lines.append(
+            f"- [THESIS EVENTS OVERDUE OR MOVED]: กำหนดการที่ติดตามเลยกำหนดหรือเปลี่ยนวัน {len(alerts.calendar)} รายการ — ไม่ใช่การผิดเกณฑ์ของ Thesis"
+        )
+    if alerts.unchecked:
+        header_lines.append(
+            f"- [THESIS RULES NOT CHECKED]: ไม่มีข้อมูลพอให้ตรวจ {len(alerts.unchecked)} เกณฑ์ — ห้ามตีความว่าผิดเกณฑ์หรือผ่านเกณฑ์"
         )
     if disc_warn:
         header_lines.append(f"- [DCF DISCREPANCY WARNING]: {_clip(disc_warn, 260 if tight else 500)}")
@@ -1621,9 +1636,14 @@ def _build_curated_equity_brief(
 
     # 6. RISKS, FALSIFIERS, POSITION REVIEW & ACTIVE THESIS
     risk_lines: List[str] = ["<!-- SEC:RISKS_THESIS -->"]
-    if dedup_exc:
-        risk_lines.append("- [WATCHDOG BREACHES (PENDING)]:")
-        for ex in dedup_exc[:(3 if tight else 8)]:
+    for title, rows in (
+        ("WATCHDOG BREACHES (PENDING)", alerts.breaches),
+        ("EVENTS OVERDUE OR MOVED", alerts.calendar),
+        ("RULES NOT CHECKED — DATA UNAVAILABLE", alerts.unchecked),
+    ):
+        if rows:
+            risk_lines.append(f"- [{title}]:")
+        for ex in rows[:(3 if tight else 8)]:
             rep_cnt = int(ex.get("repeat_count") or 1)
             det_s = str(ex.get("detected_at_utc") or "")[:10] or "N/A"
             rep_tag = f" (Detected {det_s}, x{rep_cnt})" if rep_cnt > 1 else f" (Detected {det_s})"

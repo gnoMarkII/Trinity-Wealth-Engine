@@ -2845,12 +2845,25 @@ def get_thesis_service():
     """Dependency provider for ThesisApplicationService."""
     from application.thesis.thesis_service import ThesisApplicationService
     from tools.thesis.thesis_file_store import ThesisFileStore
-    from api.db.adapters import SqliteThesisExceptionRepositoryAdapter
+    from api.db.adapters import SqliteEnteredFigureRepositoryAdapter, SqliteThesisExceptionRepositoryAdapter
     from tools.thesis.market_observation_adapter import VaultMarketObservationAdapter
+    from tools.thesis.quarter_figure_adapter import QuarterFigureAdapter
+    from decimal import Decimal
+    from core.portfolio_advisory.guardrails import native_prices_by_symbol
+    from tools.portfolio.core import get_structured_portfolio_state
+
+    def _holding_prices() -> Dict[str, Decimal]:
+        return native_prices_by_symbol(get_structured_portfolio_state(refresh_prices=False).holdings or [])
+
     return ThesisApplicationService(
         store=ThesisFileStore(),
         exception_store=SqliteThesisExceptionRepositoryAdapter(),
-        market_observer=VaultMarketObservationAdapter(),
+        market_observer=VaultMarketObservationAdapter(holding_prices=_holding_prices),
+        quarter_figures=QuarterFigureAdapter(
+            saved_statements=_read_offline_cached_financials,
+            fetch_statements=lambda ticker, market: get_financials_service().get_financial_statements(ticker, market),
+            entered=SqliteEnteredFigureRepositoryAdapter(),
+        ),
     )
 
 

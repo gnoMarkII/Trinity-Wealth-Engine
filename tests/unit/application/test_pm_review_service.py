@@ -1,4 +1,5 @@
 """Unit tests for PMReviewApplicationService."""
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence
 import pytest
@@ -807,3 +808,40 @@ def test_r07_pm_review_uses_economic_nav_for_xd_continuity():
     assert delta["daily_pnl_value"] == 0.0
     assert delta["daily_pnl_pct"] == 0.0
     assert delta["daily_pnl_nav_basis"] == "economic_nav"
+
+
+@pytest.mark.parametrize("now, expected", [
+    ("2026-12-24T23:10:00+00:00", "2026-12-25"),  # 06:10 in Bangkok, after the morning snapshot
+    ("2026-12-25T00:10:00+00:00", "2026-12-25"),
+    ("2026-12-25T16:59:00+00:00", "2026-12-25"),
+    ("2026-12-25T17:01:00+00:00", "2026-12-26"),
+])
+def test_the_review_day_is_the_bangkok_day(monkeypatch, now, expected):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(now).astimezone(tz)
+
+    scanned = []
+    monkeypatch.setattr("application.manager.pm_review_service.datetime", Clock)
+    monkeypatch.setattr("application.thesis.thesis_service.datetime", Clock)
+    monkeypatch.setattr(
+        "application.thesis.thesis_service.ThesisEvaluator.evaluate_claim",
+        lambda **kwargs: scanned.append(kwargs["as_of_date_str"]) or [],
+    )
+    flow = {"Flow_Coverage_Status": "COMPLETE", "Net_External_Flow_THB": "0.00"}
+    day = date.fromisoformat(expected)
+    history = [
+        {"Date": (day - timedelta(days=back)).isoformat(), "Total_NAV": nav, "Total_NAV_THB": nav, **flow}
+        for back, nav in ((2, "100.00"), (1, "110.00"), (0, "125.00"))
+    ]
+    theses = ThesisApplicationService(store=InMemoryThesisStore())
+    theses.record_new_thesis("NVDA", "price", [FalsifierRule("F", "current_price", "<", Decimal("1"))])
+    packet = PMReviewApplicationService(
+        signoff_repo=InMemorySignoffRepo(), performance_reader=lambda **kwargs: history
+    ).build_morning_packet()
+    theses.run_watchdog_scan()
+
+    assert packet.review_date == expected
+    assert packet.portfolio_delta["daily_pnl_value"] == 15.0  # includes this morning's snapshot
+    assert scanned == [expected]

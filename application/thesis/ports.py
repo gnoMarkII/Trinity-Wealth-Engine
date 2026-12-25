@@ -9,6 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Protocol, Sequence
 
+from core.thesis.metrics import QuarterFigure
 from core.thesis.models import (
     ThesisClaimRecord,
     ThesisExceptionRow,
@@ -45,6 +46,30 @@ class ThesisExceptionStorePort(Protocol):
         ...
 
     def acknowledge_exception(self, exception_id: str) -> None:
+        ...
+
+    def supersede_exceptions(self, claim_ids: Sequence[str]) -> int:
+        """Closes pending rows raised against claims that are no longer in force."""
+        ...
+
+    def resolve_exceptions(self, exception_ids: Sequence[str]) -> int:
+        """Closes pending rows whose condition has cleared."""
+        ...
+
+
+class QuarterFigurePort(Protocol):
+    """Port for reported quarterly figures that saved analyses do not hold."""
+
+    def latest(self, ticker: str, metric_name: str) -> Optional[QuarterFigure]:
+        """Latest saved figure; never waits for the network."""
+        ...
+
+    def record(self, ticker: str, metric_name: str, figure: QuarterFigure) -> None:
+        """Adds a figure entered by hand; earlier entries stay in history."""
+        ...
+
+    def refresh(self, ticker: str) -> None:
+        """Fetches the company's latest statements."""
         ...
 
 

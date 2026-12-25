@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
@@ -14,7 +14,9 @@ from api.schemas.thesis import (
     CreateThesisRequestDTO,
     EarningsBridgeDriverDTO,
     EarningsBridgeRequestDTO,
+    EnterFigureRequestDTO,
     FalsifierRuleDTO,
+    RuleReadingDTO,
     SynthesizeThesisRequestDTO,
     ThesisClaimDTO,
     WatchdogScanResponseDTO,
@@ -23,8 +25,10 @@ from application.thesis.thesis_service import ThesisApplicationService
 from application.thesis.thesis_synthesis_service import ThesisSynthesisApplicationService
 from core.equity_analytics.earnings_bridge import DriverCategory, EarningsBridgeEngine, EarningsDriver
 from core.logger import get_logger
+from core.market_calendar import BANGKOK_TZ
 from core.security import validate_ticker
 from core.thesis.evidence_taxonomy import EvidenceTier
+from core.thesis.metrics import QuarterFigure, RuleReading
 from core.thesis.models import CatalystEvent, FalsifierRule
 from api.routers.thesis.router_catalyst import router as catalyst_router
 
@@ -65,6 +69,54 @@ def get_thesis_as_of(
     if not claim:
         return None
     return ThesisClaimDTO(**claim.to_dict())
+
+
+def _reading_dto(reading: RuleReading) -> RuleReadingDTO:
+    figure = reading.figure
+    return RuleReadingDTO(
+        falsifier_id=reading.falsifier.falsifier_id,
+        metric_name=reading.falsifier.metric_name,
+        state="unchecked" if reading.breached is None else "breached" if reading.breached else "ok",
+        value=None if reading.value is None else f"{reading.value:f}",
+        unit=reading.falsifier.unit,
+        period=figure.period if figure else None,
+        period_end=figure.period_end.isoformat() if figure else None,
+        source=figure.source if figure else None,
+        source_url=figure.source_url if figure else None,
+        note=reading.note,
+        can_enter=reading.can_enter,
+    )
+
+
+@router.get("/{ticker}/readings", response_model=List[RuleReadingDTO])
+def get_rule_readings(
+    ticker: str,
+    service: ThesisApplicationService = Depends(get_thesis_service),
+) -> List[RuleReadingDTO]:
+    """What each rule of the active thesis is checked against; raises no alerts."""
+    try:
+        return [_reading_dto(r) for r in service.read_rules(validate_ticker(ticker))]
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+
+
+@router.post("/{ticker}/figures", response_model=List[RuleReadingDTO])
+def enter_company_figure(
+    ticker: str,
+    req: EnterFigureRequestDTO,
+    service: ThesisApplicationService = Depends(get_thesis_service),
+) -> List[RuleReadingDTO]:
+    """Saves a figure the company published and returns the rules as they now read."""
+    try:
+        clean = validate_ticker(ticker)
+        value = req.value * (10**9 if req.in_billions else 1)
+        figure = QuarterFigure(value, req.period.strip(), req.period_end, "กรอกเอง", req.source_url)
+        service.record_figure(clean, req.metric_name, figure)
+        return [_reading_dto(r) for r in service.read_rules(clean)]
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
 @router.post("/evaluate", response_model=WatchdogScanResponseDTO)
@@ -146,7 +198,7 @@ def generate_earnings_bridge(
 ) -> Dict[str, Any]:
     """Calculates deterministic reported-vs-expected driver bridge with math invariant validation."""
     try:
-        now_date = req.as_of_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        now_date = req.as_of_date or datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d")
         drivers = []
         if req.revenue_drivers:
             for d in req.revenue_drivers:

@@ -6048,6 +6048,56 @@
         ]
       }
     },
+    "/api/thesis/{ticker}/figures": {
+      "post": {
+        "operationId": "enter_company_figure_api_thesis__ticker__figures_post",
+        "tags": [
+          "thesis"
+        ],
+        "summary": "Enter Company Figure",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/thesis/{ticker}/readings": {
+      "get": {
+        "operationId": "get_rule_readings_api_thesis__ticker__readings_get",
+        "tags": [
+          "thesis"
+        ],
+        "summary": "Get Rule Readings",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/v2/market/commodities/metals/cot": {
       "get": {
         "operationId": "get_metals_cot_api_v2_market_commodities_metals_cot_get",

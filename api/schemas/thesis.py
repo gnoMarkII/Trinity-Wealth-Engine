@@ -1,5 +1,7 @@
 """Structured Theses, Falsifiers, Catalyst Exception Queue & Earnings Bridge API Schemas."""
-from typing import Any, Dict, List, Optional
+from datetime import date
+from decimal import Decimal
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -58,6 +60,31 @@ class ThesisClaimDTO(BaseModel):
     evidence_tier: str
     author_role: str
     checksum_sha256: str
+
+
+class RuleReadingDTO(BaseModel):
+    """What one thesis rule is checked against today."""
+    falsifier_id: str
+    metric_name: str
+    state: Literal["ok", "breached", "unchecked"]
+    value: Optional[str] = None
+    unit: str
+    period: Optional[str] = None
+    period_end: Optional[str] = None
+    source: Optional[str] = None
+    source_url: Optional[str] = None
+    note: str = ""
+    can_enter: bool = False
+
+
+class EnterFigureRequestDTO(BaseModel):
+    """A figure the company published, typed in by the user."""
+    metric_name: str = Field(..., min_length=1, max_length=60)
+    value: Decimal
+    in_billions: bool = Field(default=False, description="The value is in billions of the rule's currency")
+    period: str = Field(..., min_length=1, max_length=20)
+    period_end: date
+    source_url: str = Field(..., max_length=500, pattern=r"^https?://\S+$")
 
 
 class CreateThesisRequestDTO(BaseModel):

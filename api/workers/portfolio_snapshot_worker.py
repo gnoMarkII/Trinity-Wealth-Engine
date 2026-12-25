@@ -37,7 +37,10 @@ class PortfolioDailySnapshotWorker:
         service: PortfolioService,
         check_interval_seconds: float = 1800.0,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        refresh_statements: Optional[Callable[[], None]] = None,
     ) -> None:
+        self._refresh_statements = refresh_statements
+        self._statements_day = ""
         self._service = service
         self._clock = clock
         self._price_attempts: dict[tuple[str, str], int] = {}
@@ -88,6 +91,14 @@ class PortfolioDailySnapshotWorker:
                 log.warning("PortfolioDailySnapshotWorker: Error snapshotting %s: %s", pid, exc)
 
         return results
+
+    def refresh_statements_once_a_day(self) -> None:
+        """Company statements behind thesis rules; pages only ever read the saved copy."""
+        today_str = self._clock().astimezone(BANGKOK_TZ).date().isoformat()
+        if self._refresh_statements is None or self._statements_day == today_str:
+            return
+        self._statements_day = today_str
+        self._refresh_statements()
 
     @staticmethod
     def _covers_today(row: Mapping[str, Any], today_str: str) -> bool:
@@ -148,6 +159,7 @@ class PortfolioDailySnapshotWorker:
                 loop = asyncio.get_running_loop()
                 # Run synchronous filesystem/portfolio work in threadpool executor
                 await loop.run_in_executor(None, self.snapshot_all_portfolios, True, False)
+                await loop.run_in_executor(None, self.refresh_statements_once_a_day)
             except asyncio.CancelledError:
                 break
             except Exception as exc:

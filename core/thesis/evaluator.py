@@ -6,7 +6,7 @@ SQLite, or yfinance) per Hexagonal Architecture AST Domain Layer Isolation rules
 """
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence
 import hashlib
 
 from core.thesis.models import (
@@ -175,6 +175,7 @@ class ThesisEvaluator:
         as_of_date_str: str,
         detected_at_utc: Optional[str] = None,
         observed_events: Optional[Dict[str, Dict[str, Any]]] = None,
+        unavailable_notes: Optional[Mapping[str, str]] = None,
         source_citations: Optional[Dict[str, str]] = None,
     ) -> List[ThesisExceptionRow]:
         """Runs comprehensive scan across all falsifiers and catalysts for an active claim."""
@@ -213,7 +214,9 @@ class ThesisEvaluator:
                         exception_type="NOT_EVALUABLE",
                         metric_name=m_name,
                         expected_value=f"{falsifier.operator} {falsifier.threshold_value} {falsifier.unit}",
-                        observed_value="Required metric unavailable; rule was not evaluated.",
+                        observed_value=(unavailable_notes or {}).get(
+                            m_name, "Required metric unavailable; rule was not evaluated."
+                        ),
                         source_citation=citations.get(m_name),
                         delta_impact="DATA_UNAVAILABLE",
                         human_action="REVIEW_REQUIRED",
@@ -239,3 +242,23 @@ class ThesisEvaluator:
 
         return exceptions
 
+    @staticmethod
+    def cleared_rule_alerts(
+        pending: Sequence[ThesisExceptionRow],
+        raised: Sequence[ThesisExceptionRow],
+        checked_metrics: Collection[str],
+        as_of_date_str: str,
+    ) -> List[ThesisExceptionRow]:
+        """Earlier rule alerts of one claim whose condition no longer holds.
+
+        A rule must have been checked with data in this scan to clear anything, and a
+        backdated scan never clears an alert detected after its date.
+        """
+        still_raised = {(r.exception_type, r.metric_name, r.expected_value) for r in raised}
+        return [
+            row for row in pending
+            if row.exception_type in ("FALSIFIER_BREACHED", "NOT_EVALUABLE")
+            and row.metric_name in checked_metrics
+            and (row.exception_type, row.metric_name, row.expected_value) not in still_raised
+            and row.detected_at_utc[:10] <= as_of_date_str[:10]
+        ]

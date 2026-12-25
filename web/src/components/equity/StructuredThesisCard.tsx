@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import type { ThesisClaimDTO } from '../../api/types'
+import type { RuleReadingDTO, ThesisClaimDTO } from '../../api/types'
+import { ThesisRuleReading } from './ThesisRuleReading'
 
 export interface StructuredThesisCardProps {
   ticker: string
@@ -51,6 +52,8 @@ const getMetricFriendlyName = (metricName: string) => {
   if (normalized.includes('gross_margin')) return 'อัตรากำไรขั้นต้น'
   if (normalized.includes('operating_margin') || normalized.includes('ebit_margin')) return 'อัตรากำไรจากการดำเนินงาน'
   if (normalized.includes('net_margin')) return 'อัตรากำไรสุทธิ'
+  if (normalized.includes('azure')) return 'การเติบโตของ Azure'
+  if (normalized.includes('datacenter')) return 'รายได้ Data Center'
   if (normalized.includes('revenue')) return 'ยอดขาย/รายได้'
   if (normalized.includes('price')) return 'ราคาหุ้น / จุดตัดขาดทุน'
   if (normalized.includes('free_cash_flow') || normalized.includes('fcf')) return 'กระแสเงินสดอิสระ'
@@ -108,6 +111,27 @@ export const StructuredThesisCard: React.FC<StructuredThesisCardProps> = ({
       cancelled = true
     }
   }, [ticker, initialClaim])
+
+  const [readings, setReadings] = useState<RuleReadingDTO[]>([])
+  const claimId = claim?.claim_id
+  const claimTicker = claim?.ticker
+  useEffect(() => {
+    setReadings([])
+    if (!claimId || !claimTicker) return
+    let cancelled = false
+    const loadReadings = async () => {
+      try {
+        const rows = await api.getThesisReadings(claimTicker)
+        if (!cancelled) setReadings(rows)
+      } catch {
+        // The rules stay readable without their latest figures
+      }
+    }
+    loadReadings()
+    return () => {
+      cancelled = true
+    }
+  }, [claimId, claimTicker])
 
   if (loading && !claim) {
     return (
@@ -218,14 +242,16 @@ export const StructuredThesisCard: React.FC<StructuredThesisCardProps> = ({
         {claim.falsifiers.length === 0 ? (
           <p className="text-xs text-slate-500 italic">No quantitative falsifiers defined.</p>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {claim.falsifiers.map((f) => (
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
+            {claim.falsifiers.map((f) => {
+              const reading = readings.find((r) => r.falsifier_id === f.falsifier_id)
+              return (
               <div
                 key={f.falsifier_id}
                 className="rounded-xl border border-edge/80 bg-surface/80 p-3.5 space-y-2"
               >
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-bold text-slate-900">{f.metric_name}</span>
                     <span className="text-[11px] text-slate-500 font-normal">({getMetricFriendlyName(f.metric_name)})</span>
                   </div>
@@ -239,6 +265,7 @@ export const StructuredThesisCard: React.FC<StructuredThesisCardProps> = ({
                 <div className="font-mono text-xs font-semibold text-rose-600">
                   Floor: {f.operator} {f.threshold_value} {f.unit} ({f.period_basis})
                 </div>
+                {reading && <ThesisRuleReading ticker={claim.ticker} reading={reading} onSaved={setReadings} />}
                 <div className="text-[11px] text-rose-700 font-medium bg-rose-50/50 rounded px-2 py-0.5 border border-rose-100">
                   ⚠️ จุดผิดแผน: {getInvalidationFriendlyNote(f.invalidation_impact)}
                 </div>
@@ -248,7 +275,8 @@ export const StructuredThesisCard: React.FC<StructuredThesisCardProps> = ({
                   </p>
                 )}
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>

@@ -10,10 +10,11 @@ from decimal import Decimal
 import json
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.thesis.evidence_taxonomy import EvidenceTier
+from core.thesis.metrics import QuarterFigure
 from core.thesis.models import (
     CatalystEvent,
     FalsifierRule,
@@ -156,7 +157,10 @@ def insert_exception(conn: sqlite3.Connection, exc: ThesisExceptionRow) -> None:
         ON CONFLICT(exception_id) DO UPDATE SET
             observed_value=excluded.observed_value,
             expected_value=excluded.expected_value,
-            detected_at_utc=excluded.detected_at_utc
+            source_citation=excluded.source_citation,
+            detected_at_utc=excluded.detected_at_utc,
+            status=CASE WHEN thesis_exceptions.status = 'RESOLVED' THEN excluded.status
+                        ELSE thesis_exceptions.status END
         """,
         (
             exc.exception_id,
@@ -224,6 +228,54 @@ def acknowledge_exception(conn: sqlite3.Connection, exception_id: str) -> None:
         (exception_id,),
     )
 
+
+def supersede_exceptions(conn: sqlite3.Connection, claim_ids: Sequence[str]) -> int:
+    """Marks pending rows REVISED once their claim was revised or retired (nobody reviewed them)."""
+    cursor = conn.executemany(
+        "UPDATE thesis_exceptions SET status = 'REVISED' WHERE claim_id = ? AND status = 'PENDING'",
+        [(claim_id,) for claim_id in claim_ids],
+    )
+    return max(cursor.rowcount, 0)
+
+
+def resolve_exceptions(conn: sqlite3.Connection, exception_ids: Sequence[str]) -> int:
+    """Marks pending rows RESOLVED once their condition cleared; the same alert reopens if it returns."""
+    cursor = conn.executemany(
+        "UPDATE thesis_exceptions SET status = 'RESOLVED' WHERE exception_id = ? AND status = 'PENDING'",
+        [(exception_id,) for exception_id in exception_ids],
+    )
+    return max(cursor.rowcount, 0)
+
+
+
+def add_entered_figure(conn: sqlite3.Connection, ticker: str, metric_name: str, figure: QuarterFigure) -> None:
+    """Appends a figure entered by hand; a correction is a newer row for the same quarter."""
+    conn.execute(
+        """
+        INSERT INTO thesis_entered_figures (
+            ticker, metric_name, value, period, period_end, source, source_url, recorded_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            ticker, metric_name, str(figure.value), figure.period, figure.period_end.isoformat(),
+            figure.source, figure.source_url, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ),
+    )
+
+
+def latest_entered_figure(conn: sqlite3.Connection, ticker: str, metric_name: str) -> Optional[QuarterFigure]:
+    """The latest quarter; the newest entry for a quarter's name corrects the earlier ones, dates included."""
+    row = conn.execute(
+        """
+        SELECT value, period, period_end, source, source_url FROM thesis_entered_figures
+        WHERE id IN (
+            SELECT MAX(id) FROM thesis_entered_figures WHERE ticker = ? AND metric_name = ? GROUP BY period
+        )
+        ORDER BY period_end DESC, id DESC LIMIT 1
+        """,
+        (ticker, metric_name),
+    ).fetchone()
+    return QuarterFigure(Decimal(row[0]), row[1], date.fromisoformat(row[2]), row[3], row[4]) if row else None
 
 
 def save_packet_snapshot(

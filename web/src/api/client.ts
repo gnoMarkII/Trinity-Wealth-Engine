@@ -29,6 +29,8 @@ import type {
   MacroVintageWalkResponseDTO,
   FactorExposureSnapshotDTO,
   ThesisClaimDTO,
+  RuleReadingDTO,
+  EnterFigureRequestDTO,
   ActiveAgentStatusDTO,
   JobOutputsDTO,
   JobStatusDTO,
@@ -1883,6 +1885,15 @@ export const api = {
 
   getActiveThesis: (ticker: string) =>
     request<ThesisClaimDTO | null>(`/api/thesis/${encodeURIComponent(ticker)}`, { cache: 'no-store' }),
+
+  getThesisReadings: (ticker: string) =>
+    request<RuleReadingDTO[]>(`/api/thesis/${encodeURIComponent(ticker)}/readings`, { cache: 'no-store' }),
+
+  enterThesisFigure: (ticker: string, figure: EnterFigureRequestDTO) =>
+    request<RuleReadingDTO[]>(`/api/thesis/${encodeURIComponent(ticker)}/figures`, {
+      method: 'POST',
+      body: JSON.stringify(figure),
+    }),
 
   getThesisAsOf: (ticker: string, asOfUtc: string) =>
     request<ThesisClaimDTO | null>(`/api/thesis/${encodeURIComponent(ticker)}/as-of?as_of_utc=${encodeURIComponent(asOfUtc)}`, { cache: 'no-store' }),

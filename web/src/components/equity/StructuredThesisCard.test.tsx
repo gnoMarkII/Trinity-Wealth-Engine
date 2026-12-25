@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../../api/client'
 import { StructuredThesisCard } from './StructuredThesisCard'
-import type { ThesisClaimDTO } from '../../api/types'
+import type { RuleReadingDTO, ThesisClaimDTO } from '../../api/types'
 
 const mockClaim: ThesisClaimDTO = {
   claim_id: 'TH-NVDA-v1',
@@ -38,7 +40,25 @@ const mockClaim: ThesisClaimDTO = {
   checksum_sha256: 'a1b2c3d4e5f6789012345678',
 }
 
+const reading: RuleReadingDTO = {
+  falsifier_id: 'FAL-MARGIN',
+  metric_name: 'gross_margin',
+  state: 'ok',
+  value: '74.82',
+  unit: 'PERCENT',
+  period: '2027-Q3',
+  period_end: '2026-10-25',
+  source: 'งบการเงิน',
+  note: '',
+  can_enter: false,
+}
+
 describe('StructuredThesisCard Component', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.spyOn(api, 'getThesisReadings').mockResolvedValue([])
+  })
+
   it('renders thesis statement, falsifiers, and catalysts correctly', () => {
     render(<StructuredThesisCard ticker="NVDA" initialClaim={mockClaim} />)
 
@@ -70,5 +90,41 @@ describe('StructuredThesisCard Component', () => {
     render(<StructuredThesisCard ticker="NVDA" initialClaim={null} />)
     expect(screen.getByTestId('structured-thesis-card-loading')).toBeInTheDocument()
   })
-})
 
+  it('shows what each rule was checked against', async () => {
+    vi.mocked(api.getThesisReadings).mockResolvedValue([reading])
+    render(<StructuredThesisCard ticker="NVDA" initialClaim={mockClaim} />)
+    expect(await screen.findByText('ผ่าน')).toBeInTheDocument()
+    expect(screen.getByText('ล่าสุด 74.82%')).toBeInTheDocument()
+    expect(screen.getByText('งวด 2027-Q3 (จบ 2026-10-25)')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'กรอกตัวเลขไตรมาสใหม่' })).not.toBeInTheDocument()
+  })
+
+  it('saves a company figure in billions and shows the new result', async () => {
+    const user = userEvent.setup()
+    const empty: RuleReadingDTO = {
+      ...reading, state: 'unchecked', value: null, unit: 'USD', period: null, period_end: null, source: null, can_enter: true,
+    }
+    const save = vi.spyOn(api, 'enterThesisFigure').mockRejectedValueOnce(new Error('บันทึกไม่ได้')).mockResolvedValue([
+      { ...empty, state: 'ok', value: '107600000000', source: 'กรอกเอง', source_url: 'https://example.com/q3' },
+    ])
+    vi.mocked(api.getThesisReadings).mockResolvedValue([empty])
+    render(<StructuredThesisCard ticker="NVDA" initialClaim={mockClaim} />)
+
+    await user.click(await screen.findByRole('button', { name: 'กรอกตัวเลขไตรมาสใหม่' }))
+    await user.type(screen.getByLabelText('ค่า (พันล้าน USD)'), '107.6')
+    await user.type(screen.getByLabelText('งวด'), 'FY27 Q3')
+    await user.type(screen.getByLabelText('วันจบงวด'), '2026-10-25')
+    await user.type(screen.getByLabelText('ลิงก์แหล่งที่มา'), 'https://example.com/q3')
+    await user.click(screen.getByRole('button', { name: 'บันทึก' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('บันทึกไม่ได้')
+    await user.click(screen.getByRole('button', { name: 'บันทึก' }))
+
+    expect(await screen.findByText('ล่าสุด 107.6 พันล้าน USD')).toBeInTheDocument()
+    expect(save).toHaveBeenLastCalledWith('NVDA', {
+      metric_name: 'gross_margin', value: '107.6', in_billions: true,
+      period: 'FY27 Q3', period_end: '2026-10-25', source_url: 'https://example.com/q3',
+    })
+    expect(screen.getByRole('link', { name: 'กรอกเอง' })).toHaveAttribute('href', 'https://example.com/q3')
+  })
+})

@@ -265,7 +265,7 @@ class ThesisExceptionRow:
     source_citation: Optional[str] = None
     delta_impact: Optional[str] = None
     human_action: str = "REVIEW_REQUIRED" # Institutional Hard Rule: AI cannot unilaterally dismiss or approve
-    status: str = "PENDING"              # "PENDING", "ACKNOWLEDGED", "REVISED"
+    status: str = "PENDING"              # "PENDING", "ACKNOWLEDGED", "REVISED", "RESOLVED"
 
     def to_dict(self) -> Dict[str, Any]:
         return {

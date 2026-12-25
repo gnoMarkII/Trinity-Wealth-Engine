@@ -130,6 +130,7 @@ async def _running(app: FastAPI):
             get_investment_axis_service,
             get_investor_uow_factory,
             get_portfolio_service,
+            get_thesis_service,
         )
 
         app.state.earnings_call_outbox_worker = EarningsCallOutboxWorker(
@@ -138,7 +139,8 @@ async def _running(app: FastAPI):
         app.state.earnings_call_outbox_worker.start()
 
         app.state.portfolio_snapshot_worker = PortfolioDailySnapshotWorker(
-            service=get_portfolio_service()
+            service=get_portfolio_service(),
+            refresh_statements=get_thesis_service().refresh_statement_figures,
         )
         app.state.portfolio_snapshot_worker.start()
 

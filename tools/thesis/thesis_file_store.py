@@ -90,12 +90,12 @@ class ThesisFileStore:
                     raise ValueError(f"Referenced prior claim {claim.prior_claim_id} not found in history for {clean_ticker}")
                 if prior.ticker != clean_ticker:
                     raise ValueError(f"Cross-ticker parent reference detected: {prior.ticker} != {clean_ticker}")
-                latest_active = next((c for c in reversed(claims) if c.status.upper() == "ACTIVE"), None)
+                latest_active = self._claim_in_force(claims)
                 if latest_active and latest_active.claim_id != claim.prior_claim_id:
                     raise ValueError(
                         f"Stale parent conflict: prior claim {claim.prior_claim_id} is superseded by latest active claim {latest_active.claim_id}"
                     )
-            elif len(claims) > 0 and any(c.status.upper() == "ACTIVE" for c in claims):
+            elif self._claim_in_force(claims) is not None:
                 raise ValueError(
                     f"Initial create rejected: active thesis already exists for {clean_ticker}. Must specify prior_claim_id to revise."
                 )
@@ -152,10 +152,13 @@ class ThesisFileStore:
             raise ValueError(f"Corrupted thesis store detected for {ticker}. History preserved in quarantine.") from exc
 
     def get_active_claim(self, ticker: str) -> Optional[ThesisClaimRecord]:
-        """Returns the latest ACTIVE, verified claim for the ticker."""
-        claims = self.load_claims(ticker)
-        active = [c for c in claims if c.status.upper() == "ACTIVE" and c.verify_integrity()]
-        return active[-1] if active else None
+        """Returns the claim in force for the ticker, or None when its thesis was retired."""
+        return self._claim_in_force(self.load_claims(ticker))
+
+    @staticmethod
+    def _claim_in_force(claims: List[ThesisClaimRecord]) -> Optional[ThesisClaimRecord]:
+        """Only the last appended version counts: earlier rows keep the status they were written with."""
+        return claims[-1] if claims and claims[-1].status.upper() == "ACTIVE" else None
 
     def list_all_active_claims(self) -> List[ThesisClaimRecord]:
         """Scans data_dir for all active claims across all tickers."""

@@ -4184,6 +4184,29 @@ export interface CatalystEventDTO {
   observed_date_str?: string | null
 }
 
+export interface RuleReadingDTO {
+  falsifier_id: string
+  metric_name: string
+  state: 'ok' | 'breached' | 'unchecked'
+  value?: string | null
+  unit: string
+  period?: string | null
+  period_end?: string | null
+  source?: string | null
+  source_url?: string | null
+  note: string
+  can_enter: boolean
+}
+
+export interface EnterFigureRequestDTO {
+  metric_name: string
+  value: string
+  in_billions: boolean
+  period: string
+  period_end: string
+  source_url: string
+}
+
 export interface ThesisClaimDTO {
   claim_id: string
   ticker: string

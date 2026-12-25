@@ -4233,6 +4233,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/thesis/{ticker}/readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Rule Readings
+         * @description What each rule of the active thesis is checked against; raises no alerts.
+         */
+        get: operations["get_rule_readings_api_thesis__ticker__readings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/thesis/{ticker}/figures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter Company Figure
+         * @description Saves a figure the company published and returns the rules as they now read.
+         */
+        post: operations["enter_company_figure_api_thesis__ticker__figures_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/thesis/evaluate": {
         parameters: {
             query?: never;
@@ -7848,6 +7888,31 @@ export interface components {
              * @default true
              */
             adjust_cash: boolean;
+        };
+        /**
+         * EnterFigureRequestDTO
+         * @description A figure the company published, typed in by the user.
+         */
+        EnterFigureRequestDTO: {
+            /** Metric Name */
+            metric_name: string;
+            /** Value */
+            value: number | string;
+            /**
+             * In Billions
+             * @description The value is in billions of the rule's currency
+             * @default false
+             */
+            in_billions: boolean;
+            /** Period */
+            period: string;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /** Source Url */
+            source_url: string;
         };
         /** EquityDetailDTO */
         EquityDetailDTO: {
@@ -14222,6 +14287,43 @@ export interface components {
             grace_period_minutes: number;
             /** Freshness Label */
             freshness_label: string;
+        };
+        /**
+         * RuleReadingDTO
+         * @description What one thesis rule is checked against today.
+         */
+        RuleReadingDTO: {
+            /** Falsifier Id */
+            falsifier_id: string;
+            /** Metric Name */
+            metric_name: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "breached" | "unchecked";
+            /** Value */
+            value?: string | null;
+            /** Unit */
+            unit: string;
+            /** Period */
+            period?: string | null;
+            /** Period End */
+            period_end?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Can Enter
+             * @default false
+             */
+            can_enter: boolean;
         };
         /** SCBAMBatchScanRequestDTO */
         SCBAMBatchScanRequestDTO: {
@@ -24647,6 +24749,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThesisClaimDTO"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_rule_readings_api_thesis__ticker__readings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticker: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleReadingDTO"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enter_company_figure_api_thesis__ticker__figures_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticker: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnterFigureRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleReadingDTO"][];
                 };
             };
             /** @description Validation Error */

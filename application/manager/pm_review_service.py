@@ -18,6 +18,7 @@ import uuid
 from application.manager.ports import PMReviewSignoffRepoPort
 from application.thesis.thesis_service import ThesisApplicationService
 from application.macro.vintage_service import MacroVintageApplicationService
+from core.market_calendar import BANGKOK_TZ
 from core.equity_analytics.factor_exposure import (
     calculate_descriptive_factor_beta,
     calculate_portfolio_exposure,
@@ -26,18 +27,18 @@ from core.equity_analytics.factor_exposure import (
     PositionSide,
     ReturnObservation,
 )
-from core.portfolio_advisory.guardrails import check_late_run_guard, check_missing_price_policy, resolve_holding_currency_and_market
+from core.portfolio_advisory.guardrails import check_late_run_guard, check_missing_price_policy, native_prices_by_symbol, resolve_holding_currency_and_market
 from core.portfolio_advisory.review_sampling import ReviewSampleItem, select_review_sample
 from core.portfolio_advisory.state_integrity import (
     StateIntegrityReport,
     StateManifest,
 )
+from core.thesis.metrics import group_alerts
 from core.resilience.failure_atlas import (
     FailureClass,
     FailureIncident,
     triage_failure,
 )
-from core.portfolio.security_identity import bare_symbol
 
 log = logging.getLogger(__name__)
 
@@ -224,11 +225,12 @@ class PMReviewApplicationService:
     ) -> MorningReviewPacket:
         """Assembles the 2-minute delta packet across 4 quadrants."""
         now_utc = datetime.now(timezone.utc)
-        target_date = review_date or now_utc.strftime("%Y-%m-%d")
+        # Review days are Bangkok days, like the portfolio snapshots they compare
+        target_date = review_date or now_utc.astimezone(BANGKOK_TZ).strftime("%Y-%m-%d")
         try:
             target_end = datetime.strptime(target_date, "%Y-%m-%d").replace(
-                hour=23, minute=59, second=59, microsecond=999999, tzinfo=timezone.utc
-            )
+                hour=23, minute=59, second=59, microsecond=999999, tzinfo=BANGKOK_TZ
+            ).astimezone(timezone.utc)
         except ValueError as exc:
             raise ValueError("review_date must use YYYY-MM-DD") from exc
         packet_cutoff_utc = min(now_utc, target_end).isoformat().replace("+00:00", "Z")
@@ -558,24 +560,10 @@ class PMReviewApplicationService:
         }
         if self._thesis_service:
             try:
-                observed_by_ticker: Dict[str, Dict[str, Decimal]] = {}
-                for h in raw_holdings:
-                    sym = getattr(h, "symbol", "")
-                    market, native_curr = resolve_holding_currency_and_market(h)
-                    if native_curr == "USD":
-                        p = getattr(h, "current_price_usd", None) or getattr(h, "current_price", None)
-                    else:
-                        p = getattr(h, "current_price_thb", None) or getattr(h, "current_price", None)
-                    if sym and p is not None:
-                        try:
-                            dec_p = Decimal(str(p))
-                            if dec_p > 0:
-                                clean_s = sym.strip().upper()
-                                observed_by_ticker[clean_s] = {"current_price": dec_p}
-                                observed_by_ticker[bare_symbol(clean_s)] = {"current_price": dec_p}
-                        except Exception:
-                            pass
-
+                observed_by_ticker: Dict[str, Dict[str, Decimal]] = {
+                    symbol: {"current_price": price}
+                    for symbol, price in native_prices_by_symbol(raw_holdings).items()
+                }
                 raw_exceptions = self._thesis_service.run_watchdog_scan(
                     as_of_date_str=target_date,
                     observed_metrics_by_ticker=observed_by_ticker,
@@ -673,13 +661,20 @@ class PMReviewApplicationService:
                 log.warning("Could not read advisory recommendations: %s", err)
 
         if not pending_decisions and thesis_exceptions:
-            # Default decision item based on breached falsifier
-            exc_incident = triage_failure("Thesis falsifier condition breached", context={"artifact": "thesis_exceptions"})
+            alerts = group_alerts(thesis_exceptions)
+            breaches = alerts.breaches
+            exc_incident = triage_failure(
+                "Thesis falsifier condition breached" if breaches else "Thesis alerts without a broken rule",
+                context={"artifact": "thesis_exceptions"},
+            )
             pending_decisions.append({
                 "decision_id": f"DEC-{target_date}-01",
-                "action": "Acknowledge Falsifier Exceptions",
-                "urgency": "HIGH",
-                "narrative": f"Review {len(thesis_exceptions)} detected thesis exceptions requiring PM sign-off.",
+                "action": "Acknowledge Falsifier Exceptions" if breaches else "Acknowledge Thesis Alerts",
+                "urgency": "HIGH" if breaches else "NORMAL",
+                "narrative": (
+                    f"Thesis alerts: {len(breaches)} rules breached, {len(alerts.calendar)} events overdue or moved, "
+                    f"{len(alerts.unchecked)} rules not checked for lack of data. All require PM sign-off."
+                ),
                 "failure_class": exc_incident.failure_class.value,
                 "smallest_repair": exc_incident.smallest_repair,
             })
