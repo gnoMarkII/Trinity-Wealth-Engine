@@ -717,7 +717,7 @@ class EarningsSurpriseItem:
 
 @dataclass(frozen=True)
 class AnalystRatingConsensus:
-    """Sell-side analyst ratings consensus from Nasdaq."""
+    """Sell-side analyst ratings consensus."""
     symbol: str
     consensus: str
     analyst_count: int
@@ -726,7 +726,7 @@ class AnalystRatingConsensus:
 
 @dataclass(frozen=True)
 class NasdaqEarningsConsensusSnapshot:
-    """Equity earnings calendar, surprise history, and sell-side consensus from Nasdaq."""
+    """Equity earnings calendar, surprise history, and sell-side consensus."""
     symbol: str
     coverage_status: Literal["full", "partial", "no_coverage"]
     has_earnings_surprise: bool
@@ -734,7 +734,7 @@ class NasdaqEarningsConsensusSnapshot:
     upcoming_earnings: Optional[EarningsDateItem] = None
     surprise_history: Tuple[EarningsSurpriseItem, ...] = field(default_factory=tuple)
     ratings: Optional[AnalystRatingConsensus] = None
-    source: str = "Nasdaq"
+    source: str = "Yahoo Finance"
     is_stale: bool = False
 
 

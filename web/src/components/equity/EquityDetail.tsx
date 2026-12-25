@@ -208,23 +208,29 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
     }
   }, [data?.ticker, data?.market])
 
+  // Both charts show one expiry, the one max pain is worked out for
+  const optionsExpiry = maxPain?.expiry ?? optionsChain?.contracts?.[0]?.expiry
+  const expiryContracts = React.useMemo(
+    () => (optionsChain?.contracts ?? []).filter((c) => c.is_standard && c.expiry === optionsExpiry),
+    [optionsChain, optionsExpiry],
+  )
+
   const strikeLadderData = React.useMemo(() => {
-    if (!optionsChain?.contracts || !Array.isArray(optionsChain.contracts)) return []
     const map = new Map<number, { strike: number; callOi: number; putOi: number }>()
-    optionsChain.contracts.forEach((c) => {
+    expiryContracts.forEach((c) => {
       const s = Number(c.strike)
       if (isNaN(s)) return
       if (!map.has(s)) map.set(s, { strike: s, callOi: 0, putOi: 0 })
       const item = map.get(s)!
       const oi = Number(c.open_interest || 0)
-      if (c.option_type?.toLowerCase() === 'call') {
+      if (c.side === 'call') {
         item.callOi += oi
       } else {
         item.putOi += oi
       }
     })
     return Array.from(map.values()).sort((a, b) => a.strike - b.strike)
-  }, [optionsChain])
+  }, [expiryContracts])
 
   if (status === 'idle') {
     return null
@@ -768,15 +774,15 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                       </h3>
                       <p className="text-xs text-slate-500">
                         {optionsUnavailable && strikeLadderData.length === 0
-                          ? 'Nasdaq Analyst Consensus (ข้อมูล Cboe Options ไม่พร้อมใช้งานขณะนี้)'
-                          : 'Cboe Options Open Interest Ladder, Volatility Smile & Nasdaq Analyst Consensus'}
+                          ? 'Analyst Consensus (ข้อมูล Options ไม่พร้อมใช้งานขณะนี้)'
+                          : 'Options Open Interest Ladder, Volatility Smile & Analyst Consensus'}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {maxPain?.max_pain_strike != null && (
+                    {maxPain != null && (
                       <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700">
-                        Max Pain: ${maxPain.max_pain_strike.toFixed(2)}
+                        Max Pain: ${maxPain.strike.toFixed(2)}
                       </span>
                     )}
                     <span className="text-xs font-medium text-section-accent hover:text-blue-900">
@@ -787,7 +793,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                 {isDerivativesExpanded && (
                   <Suspense fallback={null}>
                     <div className="mt-5 space-y-6 pt-4 border-t border-edge/60 animate-fade-in">
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] gap-6 items-start">
                         {nasdaqConsensus && (
                           <NasdaqConsensusCard
                             symbol={nasdaqConsensus.symbol}
@@ -804,29 +810,27 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                             symbol={data.ticker}
                             strikes={strikeLadderData}
                             currentPrice={resolvedCurrentPrice ?? undefined}
-                            maxPainStrike={maxPain?.max_pain_strike ?? undefined}
-                            expirationDate={maxPain?.expiry ?? optionsChain?.contracts?.[0]?.expiry ?? undefined}
-                            putCallRatio={maxPain?.put_call_oi_ratio ?? undefined}
+                            maxPainStrike={maxPain?.strike}
+                            expirationDate={optionsExpiry}
                           />
                         )}
                       </div>
                       {consensusUnavailable && (
                         <p className="text-xs text-slate-500 rounded-lg border border-edge/60 bg-slate-50 px-3 py-2">
-                          ดึงข้อมูลนักวิเคราะห์จาก Nasdaq ไม่ได้ขณะนี้ (แหล่งข้อมูลไม่ตอบสนอง) — ไม่ได้หมายความว่าไม่มีนักวิเคราะห์ติดตามหุ้นนี้
+                          ดึงข้อมูลนักวิเคราะห์จาก Yahoo Finance ไม่ได้ขณะนี้ (แหล่งข้อมูลไม่ตอบสนอง) — ไม่ได้หมายความว่าไม่มีนักวิเคราะห์ติดตามหุ้นนี้
                         </p>
                       )}
                       {optionsUnavailable && (
                         <p className="text-xs text-slate-500 rounded-lg border border-edge/60 bg-slate-50 px-3 py-2">
-                          ข้อมูล Options จาก Cboe ไม่พร้อมใช้งานขณะนี้ (แหล่งข้อมูลปฏิเสธการเชื่อมต่อ) — จึงไม่แสดง OI Ladder และ Volatility Smile
+                          ข้อมูล Options จาก Yahoo Finance ไม่พร้อมใช้งานขณะนี้ (แหล่งข้อมูลไม่ตอบสนอง) — จึงไม่แสดง OI Ladder และ Volatility Smile
                         </p>
                       )}
-                      {optionsChain?.contracts && optionsChain.contracts.length > 0 && (
+                      {optionsExpiry && expiryContracts.length > 0 && (
                         <OptionsVolSmile
                           symbol={data.ticker}
-                          expiry={maxPain?.expiry || optionsChain.contracts[0]?.expiry || 'Current Expiry'}
+                          expiry={optionsExpiry}
                           currentPrice={resolvedCurrentPrice ?? undefined}
-                          contracts={optionsChain.contracts}
-                          asOfDate={optionsChain.as_of_date}
+                          contracts={expiryContracts}
                         />
                       )}
                     </div>

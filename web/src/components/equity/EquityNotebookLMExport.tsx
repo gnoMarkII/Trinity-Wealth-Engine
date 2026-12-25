@@ -31,7 +31,7 @@ const DOCUMENT_ITEMS = [
   { prefix: '04', label: 'ธุรกรรมผู้บริหาร SEC Form 4 & โครงสร้างผู้ถือหุ้น (Insider & Ownership)' },
   { prefix: '05', label: 'สรุปการประชุมผลประกอบการ (Earnings Calls)' },
   { prefix: '06', label: 'ข่าวสารบริษัทที่คัดกรองแล้ว (Curated News)' },
-  { prefix: '07', label: 'ตลาดอนุพันธ์ Cboe Options, Max Pain & Analyst Consensus' },
+  { prefix: '07', label: 'ตลาดอนุพันธ์ Options, Max Pain & Analyst Consensus' },
   { prefix: '08', label: 'ข้อมูลราคาตลาด OHLCV & บันทึกนักลงทุน (Price & User Notes)' },
   { prefix: '09', label: 'ภาคผนวกข้อมูลโครงสร้างเชิงลึก (Structured JSON Appendix)' },
 ]

@@ -3,7 +3,7 @@ import { AlertTriangleIcon } from '../ui/AppIcons'
 
 export interface VolSmileContract {
   strike: number
-  option_type: 'call' | 'put'
+  side: string
   implied_volatility?: number | null
   open_interest?: number | null
   volume?: number | null
@@ -15,7 +15,6 @@ export interface OptionsVolSmileProps {
   currentPrice?: number | null
   contracts: VolSmileContract[]
   delayMinutes?: number
-  asOfDate?: string
   title?: string
   height?: number
   className?: string
@@ -27,7 +26,6 @@ export const OptionsVolSmile: React.FC<OptionsVolSmileProps> = ({
   currentPrice,
   contracts,
   delayMinutes = 15,
-  asOfDate,
   title,
   height = 340,
   className = '',
@@ -47,14 +45,12 @@ export const OptionsVolSmile: React.FC<OptionsVolSmileProps> = ({
   const plotWidth = width - padLeft - padRight
   const plotHeight = height - padTop - padBottom
 
-  // Normalizes IV to percentage (e.g. 0.25 -> 25.0, 25.0 -> 25.0)
+  // The server sends a fraction: 0.25 is 25%, and 3 is 300%, common close to expiry
   const normalizeIv = (rawIv?: number | null): number | null => {
     if (rawIv === null || rawIv === undefined || isNaN(rawIv) || rawIv <= 0) {
       return null
     }
-    // If <= 2.5, assume decimal form (e.g. 0.25 -> 25%)
-    // If > 2.5, assume already percent form (e.g. 25.0 -> 25%)
-    return rawIv <= 2.5 ? rawIv * 100.0 : rawIv
+    return rawIv * 100
   }
 
   // Filter and organize by strike
@@ -67,8 +63,8 @@ export const OptionsVolSmile: React.FC<OptionsVolSmileProps> = ({
       if (iv === null) continue
 
       const entry = map.get(c.strike) || {}
-      if (c.option_type === 'call') entry.callIv = iv
-      if (c.option_type === 'put') entry.putIv = iv
+      if (c.side === 'call') entry.callIv = iv
+      if (c.side === 'put') entry.putIv = iv
       map.set(c.strike, entry)
     }
 
@@ -155,12 +151,11 @@ export const OptionsVolSmile: React.FC<OptionsVolSmileProps> = ({
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Expiry: <span className="font-semibold text-slate-700">{expiry}</span> (Single Expiry View)
-            {asOfDate && <span> • As of: {asOfDate}</span>}
           </p>
         </div>
         <div className="text-right">
           <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
-            ⏱ Delayed by {delayMinutes}m (Cboe)
+            ⏱ Delayed by {delayMinutes}m (Yahoo Finance)
           </span>
         </div>
       </div>

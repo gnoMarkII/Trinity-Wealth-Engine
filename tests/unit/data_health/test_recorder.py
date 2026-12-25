@@ -86,9 +86,17 @@ def test_the_status_of_a_plain_urllib_error_is_kept():
 
 
 @pytest.mark.parametrize(("dataset", "outcome"), [
-    ("digest.channels", "failed"), ("digest.feeds", "failed"), ("macro.thai_debt", "failed"), ("equity.lookup", "empty"),
+    ("digest.channels", "failed"), ("digest.feeds", "failed"), ("macro.thai_debt", "failed"), ("equity.estimates", "empty"),
 ])
 def test_an_address_the_app_chose_that_is_gone_is_a_failure(notes, dataset, outcome):
     with pytest.raises(HTTPError), check(dataset, "x"):
         raise HTTPError("https://example.com", 404, "gone", None, None)
     assert [n.outcome.value for n in notes] == [outcome]
+
+
+def test_looking_up_names_yahoo_does_not_know_says_nothing_about_yahoo(notes):
+    for name in ("K-FIXED", "FUND1", "FUND2", "FUND3", "FUND4", "FUND5"):
+        report("equity.lookup", Outcome.EMPTY, name)
+    assert notes == []
+    report("equity.lookup", Outcome.FAILED, "NVDA", "Timeout")
+    assert [n.item for n in notes] == ["NVDA"]

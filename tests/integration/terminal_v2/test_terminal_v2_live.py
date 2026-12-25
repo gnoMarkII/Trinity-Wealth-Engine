@@ -3,7 +3,7 @@
 Tests live HTTP network connectivity across all Terminal V2 keyless providers:
 1. Macro: US Treasury (yield curve, national debt, completed auctions), New York Fed reference rates, OFR Financial Stress Index, BIS central bank policy rates, FRED keyless CSV
 2. Fixed Income: MOF Thailand public debt
-3. Equity: FINRA short volume, Cboe options chains & Max Pain, Nasdaq consensus & surprise, SEC EDGAR company facts & Form 4 XML, RSS news discovery
+3. Equity: FINRA short volume, options chains & Max Pain, consensus & surprise, SEC EDGAR company facts & Form 4 XML, RSS news discovery
 4. Derivatives: Cboe commodity volatility (GVZ), CFTC commitments of traders (gold), Hyperliquid synthetic crypto perps
 5. Fund Flows: Settrade SET/mai investor flow, Gold Traders Association Thai retail physical gold, SEC Thailand mutual fund asset allocation, Polymarket prediction markets, SoSoValue spot ETF flows
 
@@ -16,11 +16,11 @@ import pytest
 from tools.market.terminal_v2.adapters.bis_adapter import BisPolicyRatesHttpAdapter
 from tools.market.terminal_v2.adapters.cboe_commodity_vol_adapter import CboeCommodityVolAdapter
 from tools.market.terminal_v2.adapters.cftc_cot_adapter import CftcCotHttpAdapter
-from tools.market.terminal_v2.adapters.nasdaq_adapter import NasdaqHttpAdapter
 from tools.market.terminal_v2.adapters.ofr_adapter import OfrHttpAdapter
 from tools.market.terminal_v2.adapters.rss_news_adapter import RssNewsDiscoveryAdapter
 from tools.market.terminal_v2.adapters.sec_edgar_adapter import SecEdgarAdapter
 from tools.market.terminal_v2.adapters.treasury_adapter import TreasuryAdapter
+from tools.market.terminal_v2.adapters.yfinance_consensus_adapter import YFinanceConsensusAdapter
 from tools.market.terminal_v2.bootstrap import get_terminal_data_service, get_terminal_service
 from tools.market.terminal_v2.domain.errors import DataUnavailableError, ProviderError
 from tools.market.terminal_v2.domain.models import (
@@ -117,7 +117,7 @@ def test_live_finra_short_volume():
 
 
 @pytest.mark.integration
-def test_live_cboe_options():
+def test_live_options():
     service = get_terminal_data_service()
     try:
         chain = service.get_options_chain("AAPL")
@@ -129,7 +129,7 @@ def test_live_cboe_options():
         assert isinstance(pain, OptionsMaxPainResult)
         assert pain.strike > 0
     except (DataUnavailableError, ProviderError) as exc:
-        pytest.skip(f"Cboe live options quote unreachable: {exc}")
+        pytest.skip(f"Live options quote unreachable: {exc}")
 
 
 @pytest.mark.integration
@@ -266,19 +266,19 @@ def test_live_bis_policy_rates():
 
 
 @pytest.mark.integration
-def test_live_nasdaq_consensus():
-    adapter = NasdaqHttpAdapter(timeout=20)
+def test_live_consensus():
+    adapter = YFinanceConsensusAdapter()
     try:
         snap = adapter.fetch_earnings_consensus("NVDA")
         assert snap.symbol == "NVDA"
-        assert snap.source == "Nasdaq"
+        assert snap.source == "Yahoo Finance"
         assert snap.coverage_status in ("full", "partial", "no_coverage")
         if snap.has_earnings_surprise:
             assert len(snap.surprise_history) > 0
         if snap.has_analyst_ratings:
             assert snap.ratings is not None
     except (DataUnavailableError, ProviderError) as exc:
-        pytest.skip(f"Nasdaq live endpoint unreachable: {exc}")
+        pytest.skip(f"Consensus live endpoint unreachable: {exc}")
 
 
 # ============================================================================

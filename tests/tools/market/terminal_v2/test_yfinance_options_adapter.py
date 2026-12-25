@@ -1,16 +1,12 @@
-"""Yahoo Finance options fallback: parses into the Cboe snapshot shape and is used only when Cboe fails."""
+"""Yahoo Finance options parse into the snapshot the calculations use."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
-from tools.market.terminal_v2.adapters.yfinance_options_adapter import (
-    FallbackOptionsChainAdapter,
-    YFinanceOptionsAdapter,
-)
-from tools.market.terminal_v2.domain.errors import DataUnavailableError, ProviderError
-from tools.market.terminal_v2.domain.models import OptionsChainSnapshot
+from tools.market.terminal_v2.adapters.yfinance_options_adapter import YFinanceOptionsAdapter
+from tools.market.terminal_v2.domain.errors import DataUnavailableError
 
 
 def _frame(rows):
@@ -39,41 +35,18 @@ def test_yahoo_chain_maps_to_snapshot_shape():
     assert put.open_interest == 0 and put.implied_volatility is None  # NaN OI and 0 IV are "no data"
 
 
+def test_yahoo_placeholder_volatility_is_missing_not_zero():
+    tk = _fake_ticker()
+    tk.option_chain.return_value.calls["impliedVolatility"] = 1.0000000000000003e-05
+    with patch("tools.market.terminal_v2.adapters.yfinance_options_adapter.yf.Ticker", return_value=tk):
+        snap = YFinanceOptionsAdapter(max_expiries=1).get_options_chain("NVDA")
+    call = next(c for c in snap.contracts if c.side == "call")
+    assert call.implied_volatility is None and call.open_interest == 1200
+
+
 def test_yahoo_without_listed_options_is_unavailable():
     tk = MagicMock()
     tk.options = ()
     with patch("tools.market.terminal_v2.adapters.yfinance_options_adapter.yf.Ticker", return_value=tk):
         with pytest.raises(DataUnavailableError):
             YFinanceOptionsAdapter().get_options_chain("PTT")
-
-
-def _snap(source):
-    return OptionsChainSnapshot(underlying="NVDA", underlying_price=1.0, iv30_decimal=None, delay_minutes=15,
-                                contracts=(), fetched_at=0.0, source=source)
-
-
-def test_fallback_used_only_when_primary_fails():
-    primary, fallback = MagicMock(), MagicMock()
-    primary.get_options_chain.return_value = _snap("Cboe")
-    assert FallbackOptionsChainAdapter(primary, fallback).get_options_chain("NVDA").source == "Cboe"
-    fallback.get_options_chain.assert_not_called()
-
-    primary.get_options_chain.side_effect = ProviderError("403 Forbidden", source="Cboe")
-    fallback.get_options_chain.return_value = _snap("Yahoo Finance")
-    assert FallbackOptionsChainAdapter(primary, fallback).get_options_chain("NVDA").source == "Yahoo Finance"
-
-
-def test_when_both_fail_the_primary_error_is_raised():
-    primary, fallback = MagicMock(), MagicMock()
-    primary.get_options_chain.side_effect = ProviderError("403 Forbidden", source="Cboe")
-    fallback.get_options_chain.side_effect = DataUnavailableError("none", source="Yahoo Finance")
-    with pytest.raises(ProviderError, match="403"):
-        FallbackOptionsChainAdapter(primary, fallback).get_options_chain("NVDA")
-
-
-def test_bad_symbol_is_not_retried_on_the_fallback():
-    primary, fallback = MagicMock(), MagicMock()
-    primary.get_options_chain.side_effect = ProviderError("Empty symbol", source="Cboe", status_code=400)
-    with pytest.raises(ProviderError):
-        FallbackOptionsChainAdapter(primary, fallback).get_options_chain(" ")
-    fallback.get_options_chain.assert_not_called()

@@ -1,7 +1,6 @@
-"""Yahoo Finance listed-options adapter, used as the fallback when the Cboe delayed-quotes feed refuses us.
+"""Yahoo Finance listed-options adapter.
 
-Driven adapter (hexagonal): implements OptionsChainPort with the same OptionsChainSnapshot shape as Cboe,
-so max pain and put/call ratios work unchanged. Yahoo has no Greeks or 30-day IV in this feed: those stay None.
+Driven adapter (hexagonal): implements OptionsChainPort. Cboe has refused programs since September 2026. Yahoo has no Greeks or 30-day IV in this feed: those stay None.
 """
 from __future__ import annotations
 
@@ -24,6 +23,8 @@ YF_OPTIONS_TTL_SECONDS = 300.0
 YF_OPTIONS_MAX_STALE_SECONDS = 900.0
 # Nearest expiries only: max pain and the OI ladder use the front expiry, and each expiry is one request.
 YF_MAX_EXPIRIES = 4
+# Yahoo sends 0.00001 when it could not work out a volatility
+NO_QUOTE_IV = 0.0001
 YF_DELAY_MINUTES = 15
 
 
@@ -89,7 +90,7 @@ class YFinanceOptionsAdapter(OptionsChainPort):
                             bid=_flt(row.get("bid")),
                             ask=_flt(row.get("ask")),
                             last_price=_flt(row.get("lastPrice")),
-                            implied_volatility=iv if (iv is not None and iv > 0) else None,
+                            implied_volatility=iv if (iv is not None and iv > NO_QUOTE_IV) else None,
                             multiplier=100,
                             is_standard=is_standard,
                         )
@@ -106,7 +107,7 @@ class YFinanceOptionsAdapter(OptionsChainPort):
             fetched_at=time.time(),
             source="Yahoo Finance",
             limitations=(
-                f"Yahoo Finance fallback (Cboe unavailable): nearest {len(expiries)} expiries, delayed ~15 minutes, "
+                f"Yahoo Finance: nearest {len(expiries)} expiries, delayed ~15 minutes, "
                 "no Greeks or 30-day IV."
             ),
         )
@@ -121,25 +122,3 @@ class YFinanceOptionsAdapter(OptionsChainPort):
             ttl_seconds=YF_OPTIONS_TTL_SECONDS,
             max_stale_seconds=YF_OPTIONS_MAX_STALE_SECONDS,
         )
-
-
-class FallbackOptionsChainAdapter(OptionsChainPort):
-    """Tries the primary source, then the fallback; if both fail the primary's error is raised."""
-
-    def __init__(self, primary: OptionsChainPort, fallback: OptionsChainPort):
-        self._primary = primary
-        self._fallback = fallback
-
-    def get_options_chain(self, symbol: str) -> OptionsChainSnapshot:
-        try:
-            return self._primary.get_options_chain(symbol)
-        except (ProviderError, DataUnavailableError) as primary_exc:
-            if getattr(primary_exc, "status_code", None) == 400:
-                raise
-            try:
-                snap = self._fallback.get_options_chain(symbol)
-            except Exception as fallback_exc:
-                log.warning("[OPTIONS FALLBACK] | both sources failed | %s: %s / %s", symbol, primary_exc, fallback_exc)
-                raise primary_exc
-            log.info("[OPTIONS FALLBACK] | primary failed, using %s | %s", snap.source, symbol)
-            return snap

@@ -2958,7 +2958,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Fetch delayed listed equity options chain from Cboe */
+        /** Fetch delayed listed equity options chain from Yahoo Finance */
         get: operations["get_equity_options_chain_api_v2_market_equity_options__symbol__get"];
         put?: never;
         post?: never;
@@ -3298,7 +3298,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Fetch Nasdaq earnings surprise history, upcoming date status, and analyst ratings */
+        /** Fetch earnings surprise history and analyst ratings from Yahoo Finance */
         get: operations["get_nasdaq_consensus_api_v2_market_equity_consensus__symbol__get"];
         put?: never;
         post?: never;
@@ -11482,7 +11482,7 @@ export interface components {
             ratings?: components["schemas"]["AnalystRatingConsensusSchema"] | null;
             /**
              * Source
-             * @default Nasdaq
+             * @default Yahoo Finance
              */
             source: string;
             /**

@@ -2,7 +2,7 @@
 
 Covers:
 1. Short volume (FINRA)
-2. Options chains & OCC parsing (Cboe)
+2. OCC option symbol parsing
 3. Reference rates (NY Fed)
 4. US Treasury (Yield curve, completed auctions, national debt, auction history)
 5. Thai institutional fund allocation (SEC Thailand)
@@ -12,7 +12,6 @@ Covers:
 9. Financial stress index (OFR)
 10. Metals positioning & COT (CFTC)
 11. Central bank policy rates (BIS)
-12. Equity consensus & earnings surprise (Nasdaq)
 13. Commodity volatility indices (Cboe GVZ/VXSLV/OVX)
 14. Company-filed XBRL facts & Form 4 ownership (SEC EDGAR)
 15. News search & discovery (RSS Google News)
@@ -25,15 +24,10 @@ import pytest
 
 from tools.market.terminal_v2.adapters.bis_adapter import BisPolicyRatesHttpAdapter
 from tools.market.terminal_v2.adapters.cboe_commodity_vol_adapter import CboeCommodityVolAdapter
-from tools.market.terminal_v2.adapters.cboe_options_adapter import (
-    CboeOptionsAdapter,
-    parse_occ_symbol,
-)
 from tools.market.terminal_v2.adapters.cftc_cot_adapter import CftcCotHttpAdapter
 from tools.market.terminal_v2.adapters.etf_flows_adapter import SoSoValueEtfFlowsAdapter
 from tools.market.terminal_v2.adapters.finra_adapter import FinraAdapter
 from tools.market.terminal_v2.adapters.mof_th_adapter import MofThailandAdapter
-from tools.market.terminal_v2.adapters.nasdaq_adapter import NasdaqHttpAdapter
 from tools.market.terminal_v2.adapters.nyfed_adapter import NyFedAdapter
 from tools.market.terminal_v2.adapters.ofr_adapter import OfrHttpAdapter
 from tools.market.terminal_v2.adapters.polymarket_adapter import PolymarketAdapter
@@ -42,6 +36,7 @@ from tools.market.terminal_v2.adapters.sec_edgar_adapter import SecEdgarAdapter
 from tools.market.terminal_v2.adapters.sec_th_adapter import SecThailandAdapter
 from tools.market.terminal_v2.adapters.treasury_adapter import TreasuryAdapter
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
+from tools.market.terminal_v2.domain.occ_symbols import parse_occ_symbol
 from tools.market.terminal_v2.domain.errors import DataUnavailableError, ProviderError
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent.parent / "fixtures" / "terminal_v2"
@@ -112,7 +107,7 @@ def test_finra_serves_stale_on_upstream_failure():
 
 
 # ============================================================================
-# 2. Cboe Options Adapter Tests
+# 2. OCC Option Symbol Tests
 # ============================================================================
 
 def test_occ_symbol_parser():
@@ -135,32 +130,6 @@ def test_occ_symbol_parser():
     assert parsed_adj[4] is False
 
     assert parse_occ_symbol("INVALID", expected_root="AAPL") is None
-
-
-def test_cboe_options_adapter_parses_fixture():
-    fixture_json = json.loads(_read_fixture("cboe_options_aapl.json"))
-    cache = ThreadSafeTTLCache(default_ttl_seconds=300.0)
-    adapter = CboeOptionsAdapter(cache=cache)
-
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = fixture_json
-    mock_resp.raise_for_status = MagicMock()
-
-    with patch("requests.get", return_value=mock_resp):
-        snap = adapter.get_options_chain("AAPL")
-
-    assert snap.underlying == "AAPL"
-    assert snap.underlying_price == 341.4603
-    assert snap.iv30_decimal == 0.22215
-    assert snap.delay_minutes == 15
-    assert len(snap.contracts) > 0
-
-    first_contract = snap.contracts[0]
-    assert first_contract.underlying == "AAPL"
-    assert first_contract.strike == 110.0
-    assert first_contract.side == "call"
-    assert first_contract.implied_volatility is None
 
 
 # ============================================================================
@@ -615,59 +584,6 @@ def test_bis_policy_rates_adapter_with_fixture():
     diff_obs = obs_map["obs_diff_us_th_policy_rate_bis"]
     assert diff_obs.value == "250.0"
     assert diff_obs.unit == "bps"
-
-
-# ============================================================================
-# 12. Nasdaq Equity Intelligence Tests
-# ============================================================================
-
-def test_nasdaq_adapter_with_fixtures():
-    surprise_fixture = FIXTURES_DIR / "nasdaq_earnings_surprise_nvda.json"
-    ratings_fixture = FIXTURES_DIR / "nasdaq_ratings_nvda.json"
-    assert surprise_fixture.exists()
-    assert ratings_fixture.exists()
-
-    adapter = NasdaqHttpAdapter(
-        surprise_fixture_path=surprise_fixture,
-        ratings_fixture_path=ratings_fixture,
-    )
-    snapshot = adapter.fetch_earnings_consensus("NVDA")
-
-    assert snapshot.symbol == "NVDA"
-    assert snapshot.coverage_status == "full"
-    assert snapshot.has_earnings_surprise is True
-    assert snapshot.has_analyst_ratings is True
-
-    assert len(snapshot.surprise_history) == 4
-    latest_s = snapshot.surprise_history[0]
-    assert latest_s.fiscal_quarter_end == "Jul 2026"
-    assert latest_s.date_reported == "2026-08-26"
-    assert latest_s.eps == 0.68
-    assert latest_s.consensus_eps == 0.64
-    assert latest_s.surprise_pct == 6.25
-
-    assert snapshot.ratings is not None
-    r = snapshot.ratings
-    assert r.consensus == "Strong Buy"
-    assert r.analyst_count == 42
-    assert "GOLDMAN SACHS" in r.broker_names
-
-
-def test_nasdaq_adapter_no_coverage_fallback():
-    mock_resp = MagicMock()
-    mock_resp.status_code = 404
-    with patch("requests.get", return_value=mock_resp):
-        adapter = NasdaqHttpAdapter(
-            surprise_fixture_path=Path("non_existent_surprise.json"),
-            ratings_fixture_path=Path("non_existent_ratings.json"),
-        )
-        snapshot = adapter.fetch_earnings_consensus("SMALLCAP")
-        assert snapshot.symbol == "SMALLCAP"
-        assert snapshot.coverage_status == "no_coverage"
-        assert snapshot.has_earnings_surprise is False
-        assert snapshot.has_analyst_ratings is False
-        assert snapshot.ratings is None
-        assert snapshot.surprise_history == ()
 
 
 # ============================================================================

@@ -19,6 +19,7 @@ NETWORK = {
 
 # Files that reach the network and say nothing themselves, with the reason.
 REPORTED_ELSEWHERE = {
+    "tools/market/bis_bulk_file.py": "tools/macro/adapters/bis_th_cpi_adapter.py",
     "core/llm_factory.py": "core/data_health/model_calls.py",
     "tools/macro/adapters/economic_calendar_adapter.py": "application/macro/economic_calendar_service.py",
     "tools/market/adapters/sec_frames_adapter.py": "application/equity/screener_service.py",

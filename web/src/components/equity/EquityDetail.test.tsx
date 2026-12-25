@@ -75,7 +75,7 @@ describe('EquityDetail', () => {
     expect(screen.getByRole('button', { name: '📑 Financials' })).toBeInTheDocument()
   })
 
-  it('says the options data is unavailable when the Cboe fetch fails', async () => {
+  it('says the options data is unavailable when the options fetch fails', async () => {
     vi.mocked(api.getNasdaqConsensus).mockResolvedValue({
       symbol: 'AAPL', coverage_status: 'available', has_earnings_surprise: false, has_analyst_ratings: false,
       upcoming_earnings: null, ratings: null, surprise_history: [],
@@ -84,14 +84,34 @@ describe('EquityDetail', () => {
     render(<EquityDetail status="success" data={mockEquityDetailAAPL} />)
     const toggle = await screen.findByText('▼ ดูข้อมูลอนุพันธ์')
     await userEvent.click(toggle)
-    expect(await screen.findByText(/ข้อมูล Options จาก Cboe ไม่พร้อมใช้งาน/)).toBeInTheDocument()
+    expect(await screen.findByText(/ข้อมูล Options จาก Yahoo Finance ไม่พร้อมใช้งาน/)).toBeInTheDocument()
   })
 
-  it('says analyst data is unavailable, not missing, when the Nasdaq fetch fails', async () => {
+  it('counts calls and puts of the shown expiry apart', async () => {
+    const contract = (side: string, open_interest: number, expiry = '2026-12-28', strike = 200) => ({
+      occ_symbol: `${side}${expiry}${strike}`, underlying: 'AAPL', side, open_interest, expiry, strike,
+      volume: 0, multiplier: 100, is_standard: true,
+    })
+    vi.mocked(api.getOptionsChain).mockResolvedValue({
+      underlying: 'AAPL', contracts: [
+        contract('call', 1500), contract('put', 600), contract('call', 500, '2026-12-28', 210),
+        contract('put', 99000, '2027-01-08'),
+      ],
+    } as any)
+    vi.mocked(api.getOptionsMaxPain).mockResolvedValue({ underlying: 'AAPL', expiry: '2026-12-28', strike: 210 } as any)
+    render(<EquityDetail status="success" data={mockEquityDetailAAPL} />)
+    expect(await screen.findByText('Max Pain: $210.00')).toBeInTheDocument()
+    await userEvent.click(screen.getByText('▼ ดูข้อมูลอนุพันธ์'))
+    expect((await screen.findByText('Total Calls')).nextSibling).toHaveTextContent('2,000')
+    expect(screen.getByText('Total Puts').nextSibling).toHaveTextContent('600')
+    expect(screen.getByText('P/C Ratio').nextSibling).toHaveTextContent('0.30')
+  })
+
+  it('says analyst data is unavailable, not missing, when the consensus fetch fails', async () => {
     vi.mocked(api.getNasdaqConsensus).mockRejectedValue(new Error('503'))
     render(<EquityDetail status="success" data={mockEquityDetailAAPL} />)
     await userEvent.click(await screen.findByText('▼ ดูข้อมูลอนุพันธ์'))
-    expect(await screen.findByText(/ดึงข้อมูลนักวิเคราะห์จาก Nasdaq ไม่ได้ขณะนี้/)).toBeInTheDocument()
+    expect(await screen.findByText(/ดึงข้อมูลนักวิเคราะห์จาก Yahoo Finance ไม่ได้ขณะนี้/)).toBeInTheDocument()
     expect(screen.queryByText('No Coverage')).not.toBeInTheDocument()
   })
 

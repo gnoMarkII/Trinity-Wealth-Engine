@@ -239,7 +239,7 @@ def fetch_finra_short_volume(symbol: str) -> str:
 
 @tool
 def fetch_cboe_options_max_pain(symbol: str, expiry: Optional[str] = None) -> str:
-    """คำนวณ Options Max Pain และอัตราส่วน Put/Call จาก Cboe Delayed Quotes (~15 min)
+    """คำนวณ Options Max Pain และอัตราส่วน Put/Call จาก Yahoo Finance (ล่าช้า ~15 นาที)
 
     [Usage/When to use]
     ใช้ดูแนวรับแนวต้านเชิงอนุพันธ์ (Options Expiry Pain Point) และ Put/Call Ratio
@@ -267,7 +267,7 @@ def fetch_cboe_options_max_pain(symbol: str, expiry: Optional[str] = None) -> st
         oi_ratio = f"{pcr.oi_ratio:.2f}" if pcr.oi_ratio is not None else "N/A"
 
         lines = [
-            f"### 🎯 Cboe Options Max Pain: {pain.underlying} (Expiry: {pain.expiry})",
+            f"### 🎯 Options Max Pain: {pain.underlying} (Expiry: {pain.expiry})",
             f"- **Max Pain Strike:** ${pain.strike:,.2f}",
             f"- **Spot Price:** {spot_str} | **Gap (Spot - Max Pain):** {gap_str}",
             f"- **Put/Call Volume Ratio:** {vol_ratio} (P: {pcr.put_volume:,} / C: {pcr.call_volume:,})",
@@ -650,7 +650,7 @@ def fetch_global_policy_rates() -> str:
 
 @tool
 def fetch_nasdaq_equity_consensus(symbol: str) -> str:
-    """ดึงข้อมูลปฏิทินงบการเงิน, ประวัติ EPS Surprise และบทวิเคราะห์ Sell-side Consensus จาก Nasdaq
+    """ดึงประวัติ EPS Surprise และ Sell-side Consensus จาก Yahoo Finance
 
     [Usage/When to use]
     ใช้เมื่อต้องการวิเคราะห์ความแม่นยำของผลประกอบการหุ้นสหรัฐฯ (Beat/Miss Rate) และฉันทามติของนักวิเคราะห์
@@ -672,13 +672,13 @@ def fetch_nasdaq_equity_consensus(symbol: str) -> str:
         try:
             snap = service.get_nasdaq_consensus(symbol=clean_sym)
         except (DataUnavailableError, ProviderError, ValueError) as exc:
-            return f"⚠️ ไม่สามารถดึงข้อมูล Nasdaq Consensus สำหรับ {clean_sym} ได้ในขณะนี้: {exc}"
+            return f"⚠️ ไม่สามารถดึงข้อมูล Consensus สำหรับ {clean_sym} ได้ในขณะนี้: {exc}"
 
         if snap.coverage_status == "no_coverage":
-            return f"ℹ️ หุ้น **{clean_sym}** ไม่มีข้อมูลบทวิเคราะห์หรือ EPS Surprise บน Nasdaq ในขณะนี้ (Coverage: No Coverage)"
+            return f"ℹ️ หุ้น **{clean_sym}** ไม่มีข้อมูลบทวิเคราะห์หรือ EPS Surprise บน Yahoo Finance ในขณะนี้ (Coverage: No Coverage)"
 
         lines = [
-            f"### 📈 Nasdaq Equity Consensus: **{clean_sym}** (Coverage: {snap.coverage_status.capitalize()})",
+            f"### 📈 Equity Consensus: **{clean_sym}** (Coverage: {snap.coverage_status.capitalize()})",
         ]
 
         if snap.ratings:
@@ -701,9 +701,9 @@ def fetch_nasdaq_equity_consensus(symbol: str) -> str:
             ])
             for s in snap.surprise_history:
                 surp_fmt = f"`{s.surprise_pct:+.2f}%`" if s.surprise_pct is not None else "-"
-                lines.append(f"| {s.fiscal_quarter_end} | {s.date_reported} | ${s.eps:.2f} | ${s.consensus_eps:.2f} | {surp_fmt} |")
+                lines.append(f"| {s.fiscal_quarter_end} | {s.date_reported or '-'} | ${s.eps:.2f} | ${s.consensus_eps:.2f} | {surp_fmt} |")
 
-        lines.append("\n*ข้อจำกัดข้อมูล:* ข้อมูลนี้รวบรวมจากนักวิเคราะห์ Sell-side ที่รายงานกับ Nasdaq ไม่ใช่การการันตีผลกำไรหรือมูลค่าพื้นฐาน")
+        lines.append("\n*ข้อจำกัดข้อมูล:* ข้อมูลนี้รวบรวมจากนักวิเคราะห์ Sell-side ใน Yahoo Finance ไม่ใช่การการันตีผลกำไรหรือมูลค่าพื้นฐาน")
         return "\n".join(lines)
     except Exception as exc:
         return f"Error: {exc}"

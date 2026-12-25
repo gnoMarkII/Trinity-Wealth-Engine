@@ -18,6 +18,7 @@ import requests
 
 from core.data_health import watched
 from core.logger import get_logger
+from tools.market.bis_bulk_file import fetch_monthly_csv
 
 logger = get_logger(__name__)
 
@@ -132,11 +133,15 @@ class BisThailandCpiHttpAdapter:
         if self._fixture_path and self._fixture_path.exists():
             text = self._fixture_path.read_text(encoding="utf-8")
         else:
-            resp = requests.get(
-                BIS_TH_CPI_YOY_URL,
-                timeout=self._timeout,
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-            )
-            resp.raise_for_status()
-            text = resp.text
+            try:
+                resp = requests.get(
+                    BIS_TH_CPI_YOY_URL,
+                    timeout=self._timeout,
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                )
+                resp.raise_for_status()
+                text = resp.text
+            except requests.RequestException as exc:
+                logger.warning("BIS API failed, reading the download file instead: %s", exc)
+                text = fetch_monthly_csv("WS_LONG_CPI", {"REF_AREA": {"TH"}, "UNIT_MEASURE": {"771"}}, self._timeout)
         return parse_bis_th_cpi_csv(text)

@@ -43,14 +43,14 @@ def test_shared_cache_tells_old_data_from_none(notes):
 
 def test_an_unknown_symbol_is_not_an_outage(notes):
     def not_found():
-        raise ProviderError("no such symbol", source="Nasdaq", status_code=404)
+        raise ProviderError("no such symbol", source="Yahoo Finance", status_code=404)
 
     def wrong_question():
         raise InvalidCapabilityError("x")
 
     for loader in (not_found, wrong_question):
         with pytest.raises(Exception):
-            ThreadSafeTTLCache().get_or_set("nasdaq:consensus:XXXX", loader)
+            ThreadSafeTTLCache().get_or_set("yahoo:consensus:XXXX", loader)
     assert outcomes(notes) == ["empty"]
 
 

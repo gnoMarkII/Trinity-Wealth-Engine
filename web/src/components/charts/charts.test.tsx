@@ -114,13 +114,12 @@ describe('Terminal V2 Phase 3 Institutional Charts', () => {
         currentPrice={124.5}
         maxPainStrike={125.0}
         expirationDate="2026-10-16"
-        putCallRatio={0.87}
       />
     )
 
     expect(screen.getByText(/NVDA Options Open Interest by Strike/i)).toBeInTheDocument()
     expect(screen.getByText('Exp: 2026-10-16')).toBeInTheDocument()
-    expect(screen.getByText('0.87')).toBeInTheDocument()
+    expect(screen.getByText('0.88')).toBeInTheDocument()
     expect(screen.getByText(/Max Pain is calculated from cumulative open interest/i)).toBeInTheDocument()
     expect(screen.getAllByText('$125.0').length).toBeGreaterThanOrEqual(1)
   })
@@ -365,12 +364,12 @@ describe('Terminal V2 Phase 3 Institutional Charts', () => {
 
   it('OptionsVolSmile renders call/put IV smile and handles insufficient quotes gracefully', () => {
     const contracts = [
-      { strike: 120, option_type: 'call' as const, implied_volatility: 0.28 },
-      { strike: 120, option_type: 'put' as const, implied_volatility: 0.32 },
-      { strike: 125, option_type: 'call' as const, implied_volatility: 0.24 },
-      { strike: 125, option_type: 'put' as const, implied_volatility: 0.26 },
-      { strike: 130, option_type: 'call' as const, implied_volatility: 0.22 },
-      { strike: 130, option_type: 'put' as const, implied_volatility: 0.23 },
+      { strike: 120, side: 'call' as const, implied_volatility: 0.28 },
+      { strike: 120, side: 'put' as const, implied_volatility: 0.32 },
+      { strike: 125, side: 'call' as const, implied_volatility: 0.24 },
+      { strike: 125, side: 'put' as const, implied_volatility: 0.26 },
+      { strike: 130, side: 'call' as const, implied_volatility: 0.22 },
+      { strike: 130, side: 'put' as const, implied_volatility: 0.23 },
     ]
 
     const { rerender } = render(
@@ -395,7 +394,7 @@ describe('Terminal V2 Phase 3 Institutional Charts', () => {
       <OptionsVolSmile
         symbol="NVDA"
         expiry="2026-10-16"
-        contracts={[{ strike: 120, option_type: 'call', implied_volatility: 0.25 }]}
+        contracts={[{ strike: 120, side: 'call', implied_volatility: 0.25 }]}
       />
     )
 

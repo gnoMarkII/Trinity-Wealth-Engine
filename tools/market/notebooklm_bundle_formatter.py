@@ -997,7 +997,7 @@ def format_research_guide(snapshot: EquityCorpusSnapshot) -> str:
         f"| **04-insider-ownership.md** | Form 4 transactions, SQLite 180D insider intelligence, ownership structure | {'Available' if snapshot.sec_insider_trades or snapshot.insider_db or (snapshot.latest_analysis and snapshot.latest_analysis.get('quant_signals')) else 'Unavailable'} |",
         f"| **05-earnings-calls.md** | Earnings call notes, guidance takeaways, transcripts, runs & 8Q Promise Credibility | {'Available' if (snapshot.earnings_calls or snapshot.promise_scores or snapshot.raw_transcripts or snapshot.earnings_call_runs) else '0 records'} ({len(snapshot.earnings_calls)} notes) |",
         f"| **06-news.md** | Curated news funnel, why-it-matters impact analysis, and YouTube mentions | {len(snapshot.news)} news / {len(snapshot.youtube_mentions)} video |",
-        f"| **07-market-derivatives.md** | Nasdaq consensus, analyst estimates/catalysts, FINRA shortvol, Cboe options & Max Pain | {'Available' if snapshot.options_chain or snapshot.max_pain or snapshot.put_call_ratios or snapshot.consensus or snapshot.analyst_context or snapshot.finra_shortvol or snapshot.estimate_records or snapshot.catalyst_ledger or (snapshot.latest_analysis and snapshot.latest_analysis.get('quant_signals')) else 'Unavailable'} |",
+        f"| **07-market-derivatives.md** | Analyst consensus, estimates/catalysts, FINRA shortvol, options & Max Pain | {'Available' if snapshot.options_chain or snapshot.max_pain or snapshot.put_call_ratios or snapshot.consensus or snapshot.analyst_context or snapshot.finra_shortvol or snapshot.estimate_records or snapshot.catalyst_ledger or (snapshot.latest_analysis and snapshot.latest_analysis.get('quant_signals')) else 'Unavailable'} |",
         f"| **08-price-and-notes.md** | OHLCV technicals, all retained notes, PIT ledger, DCF history, Thesis history & Roundtable | {'Available' if snapshot.ohlcv_summary or snapshot.portfolio_holding or snapshot.watchlist_item or snapshot.notes or snapshot.analysis_note_content or snapshot.latest_analysis or snapshot.pit_ledger or snapshot.dcf_evaluations or snapshot.thesis_history or snapshot.roundtable_sessions else 'Empty'} |",
         "| **09-structured-appendix.md** | Machine-readable JSON data payload | Loaded |",
         f"- **Guru Roundtable Parity Context:** Portfolio Overview `{'Loaded' if snapshot.portfolio_overview else 'None'}` | Investor Essence/Policy `{'Loaded' if snapshot.investor_essence_context else 'None'}` | Live Macro `{'Loaded' if snapshot.macro_context else 'None'}` | Daily Digest `{'Loaded' if snapshot.daily_digest else 'None'}` | Weekly Digest `{'Loaded' if snapshot.weekly_digest else 'None'}` | Roundtable Sessions `{len(snapshot.roundtable_sessions)}`",
@@ -2279,7 +2279,7 @@ def format_news_and_references(snapshot: EquityCorpusSnapshot) -> str:
 
 
 def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
-    """Part 07: Market Derivatives, Cboe Options & Consensus."""
+    """Part 07: Market Derivatives, Options & Consensus."""
     lines = [
         f"# {snapshot.ticker} Derivatives & Consensus Telemetry",
         "",
@@ -2293,7 +2293,7 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
     rev_dcf = quant.get("reverse_dcf_result") or {}
     ccy = _currency_prefix(snapshot)
 
-    # 1. Consensus Resolution & Nasdaq Upcoming/Surprise Earnings
+    # 1. Consensus Resolution & Upcoming/Surprise Earnings
     ratings_raw = cons.get("ratings")
     consensus_stance = "N/A"
     analyst_count = "N/A"
@@ -2323,7 +2323,7 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
 
     if mean_target != "N/A" or consensus_stance != "N/A" or up_earnings or surprise_hist:
         lines.extend([
-            "## 1. Nasdaq / Wall Street Consensus",
+            "## 1. Wall Street Consensus",
             f"- **Consensus Stance:** `{consensus_stance}`",
             f"- **Mean Target Price:** `{ccy}{mean_target}`",
             f"- **High Target Price:** `{ccy}{high_target}`",
@@ -2353,14 +2353,14 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
         if surprise_hist:
             lines.extend([
                 "",
-                "### Nasdaq Historical EPS Surprise Log",
+                "### Historical EPS Surprise Log",
                 "| Fiscal Quarter End | Date Reported | Actual EPS | Consensus EPS | Surprise % |",
                 "| :--- | :--- | :--- | :--- | :--- |",
             ])
             for sh in surprise_hist:
                 if isinstance(sh, dict):
                     lines.append(
-                        f"| `{sh.get('fiscal_quarter_end', 'N/A')}` | `{sh.get('date_reported', 'N/A')}` | "
+                        f"| `{sh.get('fiscal_quarter_end', 'N/A')}` | `{sh.get('date_reported') or 'N/A'}` | "
                         f"`{_fmt_num(sh.get('eps'), prefix=ccy)}` | `{_fmt_num(sh.get('consensus_eps'), prefix=ccy)}` | "
                         f"`{_fmt_num(sh.get('surprise_pct'), suffix='%')}` |"
                     )
@@ -2372,7 +2372,7 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
         put_oi = pcr.get("put_open_interest") if pcr.get("put_open_interest") is not None else mp.get("total_put_oi")
         oi_ratio = pcr.get("oi_ratio") if pcr.get("oi_ratio") is not None else mp.get("pcr", "N/A")
         lines.extend([
-            "## 2. Cboe Max Pain & Put/Call Ratios",
+            "## 2. Max Pain & Put/Call Ratios",
             f"- **Target Expiry:** `{mp.get('expiry') or pcr.get('expiry', 'N/A')}` | **Max Pain Strike:** `{_fmt_num(mp_strike, prefix=ccy)}`",
             f"- **Spot Price:** `{_fmt_num(mp.get('spot_price'), prefix=ccy)}` | **Distance from Spot:** `{_fmt_num(mp.get('distance_from_spot'), prefix=ccy)}` (`{_fmt_num(mp.get('distance_pct'), suffix='%')}`)",
             f"- **Total Call OI:** `{_fmt_num(call_oi, fmt=',.0f')}` | **Total Put OI:** `{_fmt_num(put_oi, fmt=',.0f')}` | **Put/Call OI Ratio:** `{_fmt_num(oi_ratio)}`",
@@ -2423,7 +2423,7 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
         )
         contract_total = len(contracts) if contracts else opt.get("contract_count", 0)
         lines.extend([
-            "## 3. Cboe Delayed Options Chain Summary",
+            "## 3. Delayed Options Chain Summary",
             f"- **Nearest Expiration Date:** {expiry_line}",
             f"- **Underlying Spot Price:** `{_fmt_num(opt.get('underlying_price'), prefix=ccy)}` | **IV 30-Day Metric:** `{opt.get('iv30_decimal', 'N/A')}`",
             f"- **Total Contracts Listed:** `{contract_total}` | **Source:** `{opt.get('source', 'N/A')}` (Fetched: `{opt.get('fetched_at', 'N/A')}` | Stale: `{opt.get('is_stale', False)}`)",

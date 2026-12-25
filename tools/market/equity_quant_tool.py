@@ -934,18 +934,6 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         elif fundamental_growth_pct is not None and raw_hist_growth is not None:
             forecast_rev_growth = round(0.5 * raw_hist_growth + 0.5 * fundamental_growth_pct, 2)
 
-        # Analyst consensus count: enrich with Nasdaq Equity Intelligence if missing from vendor
-        analyst_opinions = info.get("numberOfAnalystOpinions")
-        if (analyst_opinions is None or analyst_opinions == 0) and market == "US":
-            try:
-                from tools.market.terminal_v2.bootstrap import get_terminal_data_service
-                nasdaq_snap = get_terminal_data_service().get_nasdaq_consensus(provider_symbol)
-                # Nasdaq reports 0 when its summary text gives no count: that is unknown, not zero.
-                if nasdaq_snap and nasdaq_snap.ratings and nasdaq_snap.ratings.analyst_count > 0:
-                    analyst_opinions = nasdaq_snap.ratings.analyst_count
-            except Exception:
-                pass
-
         cash_earnings_flags: list[str] = []
         if currency_blocked:
             reverse_dcf_result = ReverseDCFResult(
@@ -1013,7 +1001,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 consensus_target_price=info.get("targetMeanPrice"),
                 consensus_target_high=info.get("targetHighPrice"),
                 consensus_target_low=info.get("targetLowPrice"),
-                analyst_count=analyst_opinions,
+                analyst_count=info.get("numberOfAnalystOpinions"),
                 base_revenue_period_type=base_revenue_period_type,
                 roe_pct=roe_pct,
                 book_value_per_share=info.get("bookValue"),

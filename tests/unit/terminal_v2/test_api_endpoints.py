@@ -3,8 +3,8 @@
 Consolidates all API tests across:
 1. Macro: Yield curve, National Debt, NY Fed rates, BIS policy rates, OFR financial stress, Treasury auction demand
 2. Fixed Income: Thai corporate bond stats & issuance, Thai public debt
-3. Equity: FINRA short volume, Cboe Max Pain & Put/Call, Nasdaq earnings consensus & surprise, SEC XBRL financials, SEC Form 4 insider trades, RSS news discovery
-4. Derivatives: Cboe options chains, Cboe commodity volatility (GVZ, VXSLV, OVX), Metals COT positioning (CFTC)
+3. Equity: FINRA short volume, Max Pain & Put/Call, earnings consensus & surprise, SEC XBRL financials, SEC Form 4 insider trades, RSS news discovery
+4. Derivatives: options chains, Cboe commodity volatility (GVZ, VXSLV, OVX), Metals COT positioning (CFTC)
 5. Fund Flows: SET/mai 4-investor-type flow, Thai retail gold, Spot ETF flows (BTC/ETH), Polymarket prediction markets, Thai mutual fund asset allocation
 6. Robustness: Upstream timeouts (503 Service Unavailable), Bad requests (400), Invalid tickers
 """
@@ -19,7 +19,6 @@ from api.main import app
 from tools.market.terminal_v2.adapters.bis_adapter import BisPolicyRatesHttpAdapter
 from tools.market.terminal_v2.adapters.cboe_commodity_vol_adapter import CboeCommodityVolAdapter
 from tools.market.terminal_v2.adapters.cftc_cot_adapter import CftcCotHttpAdapter
-from tools.market.terminal_v2.adapters.nasdaq_adapter import NasdaqHttpAdapter
 from tools.market.terminal_v2.adapters.ofr_adapter import OfrHttpAdapter
 from tools.market.terminal_v2.adapters.rss_news_adapter import RssNewsDiscoveryAdapter
 from tools.market.terminal_v2.adapters.sec_edgar_adapter import SecEdgarAdapter
@@ -31,6 +30,9 @@ from tools.market.terminal_v2.bootstrap import (
 )
 from tools.market.terminal_v2.domain.errors import DataUnavailableError, ProviderError
 from tools.market.terminal_v2.domain.models import (
+    AnalystRatingConsensus,
+    EarningsSurpriseItem,
+    NasdaqEarningsConsensusSnapshot,
     CryptoBenchmarkSnapshot,
     CryptoMacroLiquiditySnapshot,
     FinraShortVolumeSnapshot,
@@ -79,10 +81,11 @@ def mock_service_offline():
     base._ofr_stress = OfrHttpAdapter(fixture_path=FIXTURES_DIR / "ofr_fsi_fixture.csv")
     base._metals_cot = CftcCotHttpAdapter(fixture_path=FIXTURES_DIR / "cftc_cot_gold_fixture.json")
     base._global_policy_rates = BisPolicyRatesHttpAdapter(fixture_path=FIXTURES_DIR / "bis_cbpol_fixture.csv")
-    base._nasdaq_intelligence = NasdaqHttpAdapter(
-        surprise_fixture_path=FIXTURES_DIR / "nasdaq_earnings_surprise_nvda.json",
-        ratings_fixture_path=FIXTURES_DIR / "nasdaq_ratings_nvda.json",
-        calendar_fixture_path=FIXTURES_DIR / "nasdaq_calendar_fixture.json",
+    base._nasdaq_intelligence = MagicMock()
+    base._nasdaq_intelligence.fetch_earnings_consensus.return_value = NasdaqEarningsConsensusSnapshot(
+        symbol="NVDA", coverage_status="full", has_earnings_surprise=True, has_analyst_ratings=True,
+        surprise_history=(EarningsSurpriseItem("Oct 2026", "", 2.68, 2.48, 8.28),),
+        ratings=AnalystRatingConsensus("NVDA", "Strong Buy", 59, ()),
     )
     return base
 
@@ -206,7 +209,7 @@ def test_endpoint_finra_short_volume(client):
         assert "NOT short interest" in data["limitations"]
 
 
-def test_endpoint_cboe_max_pain(client):
+def test_endpoint_max_pain(client):
     mock_pain = OptionsMaxPainResult(
         underlying="AAPL",
         expiry="2026-10-16",
@@ -509,7 +512,7 @@ def test_endpoint_upstream_unavailable_returns_503(client):
 
 
 # ============================================================================
-# Phase 3 Endpoints (Financial Stress, Metals COT, BIS, Nasdaq Consensus)
+# Phase 3 Endpoints (Financial Stress, Metals COT, BIS, Consensus)
 # ============================================================================
 
 def test_api_financial_stress(client):
@@ -552,7 +555,7 @@ def test_api_global_policy_rates(client):
     assert data["spreads_vs_bot_repo"]["TH"] == 0.0
 
 
-def test_api_nasdaq_consensus(client):
+def test_api_consensus(client):
     resp = client.get("/api/v2/market/equity/consensus/NVDA")
     assert resp.status_code == 200
     data = resp.json()
@@ -561,7 +564,8 @@ def test_api_nasdaq_consensus(client):
     assert data["has_earnings_surprise"] is True
     assert data["has_analyst_ratings"] is True
     assert data["ratings"]["consensus"] == "Strong Buy"
-    assert len(data["surprise_history"]) == 4
+    assert len(data["surprise_history"]) == 1
+    assert data["source"] == "Yahoo Finance"
 
 
 # ============================================================================
@@ -665,10 +669,10 @@ def test_provider_failure_maps_to_503_unless_provider_gives_a_status(client):
     failing = MagicMock()
     app.dependency_overrides[get_terminal_data_service] = lambda: failing
 
-    failing.get_options_chain.side_effect = ProviderError("403 Forbidden from upstream", source="Cboe")
+    failing.get_options_chain.side_effect = ProviderError("403 Forbidden from upstream", source="Yahoo Finance")
     assert client.get("/api/v2/market/equity/options/NVDA").status_code == 503
 
-    failing.get_options_chain.side_effect = ProviderError("not found", source="Cboe", status_code=404)
+    failing.get_options_chain.side_effect = ProviderError("not found", source="Yahoo Finance", status_code=404)
     assert client.get("/api/v2/market/equity/options/ZZZZ").status_code == 404
 
 

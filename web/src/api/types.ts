@@ -2712,43 +2712,11 @@ export interface NewsDiscoverySnapshotDTO {
   limitations: string[]
 }
 
-export interface OptionContractDTO {
-  symbol: string
-  expiry: string
-  strike: number
-  option_type: 'call' | 'put'
-  bid?: number | null
-  ask?: number | null
-  last_price?: number | null
-  volume?: number | null
-  open_interest?: number | null
-  implied_volatility?: number | null
-  delta?: number | null
-  gamma?: number | null
-  theta?: number | null
-  vega?: number | null
-}
+export type OptionContractDTO = components['schemas']['OptionContractSchema']
 
-export interface OptionsChainResponseDTO {
-  underlying: string
-  underlying_price?: number | null
-  iv30_decimal?: number | null
-  delay_minutes: number
-  contracts: OptionContractDTO[]
-  as_of_date: string
-  source: string
-  is_stale: boolean
-}
+export type OptionsChainResponseDTO = components['schemas']['OptionsChainResponse']
 
-export interface OptionsMaxPainResponseDTO {
-  symbol: string
-  expiry: string
-  max_pain_strike: number
-  current_price?: number | null
-  put_call_oi_ratio?: number | null
-  source: string
-  as_of_date: string
-}
+export type OptionsMaxPainResponseDTO = components['schemas']['OptionsMaxPainResponse']
 
 export interface UsNationalDebtDTO {
   record_date: string

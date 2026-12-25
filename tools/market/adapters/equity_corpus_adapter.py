@@ -551,16 +551,10 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         if clean_market == "US":
             if cache:
                 try:
-                    opt_entry = self._cache_lookup(cache, f"cboe:options:{clean_ticker}")
+                    opt_entry = self._cache_lookup(cache, f"yahoo:options:{clean_ticker}")
                     if opt_entry is not None:
                         options_chain = _serialize_cache_object(opt_entry)
-                    max_entry = self._cache_lookup(cache, f"cboe:maxpain:{clean_ticker}")
-                    if max_entry is not None:
-                        max_pain = _serialize_cache_object(max_entry)
-                    pcr_entry = self._cache_lookup(cache, f"cboe:pcr:{clean_ticker}")
-                    if pcr_entry is not None:
-                        put_call_ratios = _serialize_cache_object(pcr_entry)
-                    cons_entry = self._cache_lookup(cache, f"nasdaq:consensus:{clean_ticker}")
+                    cons_entry = self._cache_lookup(cache, f"yahoo:consensus:{clean_ticker}")
                     if cons_entry is not None:
                         consensus = _serialize_cache_object(cons_entry)
                     sv_entry = self._cache_lookup(cache, "finra:shortvol:latest")
@@ -696,11 +690,11 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
                     logger.debug("[EquityCorpusAdapter] Options derivation failed for %s: %s", clean_ticker, exc)
 
             if not options_chain:
-                warnings.append(f"Cboe Options Chain data not cached for {clean_ticker}")
+                warnings.append(f"Options chain data not cached for {clean_ticker}")
             if not consensus and not analyst_context:
-                warnings.append(f"Nasdaq consensus estimates not cached for {clean_ticker}")
+                warnings.append(f"Analyst consensus not cached for {clean_ticker}")
         else:
-            warnings.append(f"Cboe Options / Nasdaq Consensus not applicable for {clean_market} market")
+            warnings.append(f"US options / analyst consensus not applicable for {clean_market} market")
 
         # Merge/backfill NASQ consensus fields from analyst_context when cache lacks target prices
         if isinstance(analyst_context, dict):

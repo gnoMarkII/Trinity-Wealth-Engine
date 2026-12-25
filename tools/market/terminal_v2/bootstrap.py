@@ -9,8 +9,8 @@ from typing import Optional
 
 from tools.market.terminal_v2.adapters.bis_adapter import BisPolicyRatesHttpAdapter
 from tools.market.terminal_v2.adapters.cboe_commodity_vol_adapter import CboeCommodityVolAdapter
-from tools.market.terminal_v2.adapters.cboe_options_adapter import CboeOptionsAdapter
-from tools.market.terminal_v2.adapters.yfinance_options_adapter import FallbackOptionsChainAdapter, YFinanceOptionsAdapter
+from tools.market.terminal_v2.adapters.yfinance_consensus_adapter import YFinanceConsensusAdapter
+from tools.market.terminal_v2.adapters.yfinance_options_adapter import YFinanceOptionsAdapter
 from tools.market.terminal_v2.adapters.cftc_cot_adapter import CftcCotHttpAdapter
 from tools.market.terminal_v2.adapters.crypto_benchmark_adapter import CryptoBenchmarkAdapter
 from tools.market.terminal_v2.adapters.defillama_stablecoin_adapter import DefiLlamaStablecoinsAdapter
@@ -22,7 +22,6 @@ from tools.market.terminal_v2.adapters.goldtraders_adapter import GoldTradersAda
 from tools.market.terminal_v2.adapters.hyperliquid_adapter import HyperliquidAdapter
 from tools.market.terminal_v2.adapters.legacy_fred_fallback_adapter import LegacyFredFallbackAdapter
 from tools.market.terminal_v2.adapters.mof_th_adapter import MofThailandAdapter
-from tools.market.terminal_v2.adapters.nasdaq_adapter import NasdaqHttpAdapter
 from tools.market.terminal_v2.adapters.nyfed_adapter import NyFedAdapter
 from tools.market.terminal_v2.adapters.ofr_adapter import OfrHttpAdapter
 from tools.market.terminal_v2.adapters.polymarket_adapter import PolymarketAdapter
@@ -98,10 +97,7 @@ def create_terminal_data_service(
 
     # Adapters instantiation
     finra_adapter = FinraAdapter(cache=cache)
-    # Cboe first; Yahoo Finance when Cboe refuses or is down (same snapshot shape, source labelled).
-    options_adapter = FallbackOptionsChainAdapter(
-        primary=CboeOptionsAdapter(cache=cache), fallback=YFinanceOptionsAdapter(cache=cache)
-    )
+    options_adapter = YFinanceOptionsAdapter(cache=cache)
     cboe_vol_adapter = CboeCommodityVolAdapter(cache=cache)
     nyfed_adapter = NyFedAdapter(cache=cache)
     treasury_adapter = TreasuryAdapter(cache=cache)
@@ -113,7 +109,7 @@ def create_terminal_data_service(
     ofr_adapter = OfrHttpAdapter(cache=cache)
     cot_adapter = CftcCotHttpAdapter(cache=cache)
     bis_adapter = BisPolicyRatesHttpAdapter(cache=cache)
-    nasdaq_adapter = NasdaqHttpAdapter(cache=cache)
+    consensus_adapter = YFinanceConsensusAdapter(cache=cache)
     sec_edgar_adapter = SecEdgarAdapter(cache=cache)
     rss_news_adapter = RssNewsDiscoveryAdapter(cache=cache)
     thaibma_adapter = ThaiBmaPublicAdapter(cache=cache)
@@ -122,7 +118,7 @@ def create_terminal_data_service(
 
     return TerminalDataService(
         short_volume=finra_adapter,
-        nasdaq_intelligence=nasdaq_adapter,
+        nasdaq_intelligence=consensus_adapter,
         sec_financials=sec_edgar_adapter,
         sec_insider_trades=sec_edgar_adapter,
         ticker_news=rss_news_adapter,

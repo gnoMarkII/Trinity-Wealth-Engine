@@ -931,7 +931,7 @@ class NasdaqConsensusResponse(BaseModel):
     upcoming_earnings: Optional[EarningsDateItemSchema] = None
     surprise_history: List[EarningsSurpriseItemSchema]
     ratings: Optional[AnalystRatingConsensusSchema] = None
-    source: str = "Nasdaq"
+    source: str = "Yahoo Finance"
     is_stale: bool = False
 
 

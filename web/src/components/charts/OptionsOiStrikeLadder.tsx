@@ -14,7 +14,6 @@ export interface OptionsOiStrikeLadderProps {
   currentPrice?: number
   maxPainStrike?: number
   expirationDate?: string
-  putCallRatio?: number
   className?: string
 }
 
@@ -24,7 +23,6 @@ export const OptionsOiStrikeLadder: React.FC<OptionsOiStrikeLadderProps> = ({
   currentPrice,
   maxPainStrike,
   expirationDate,
-  putCallRatio,
   className = '',
 }) => {
   const [hoveredStrike, setHoveredStrike] = useState<StrikeOiItem | null>(null)
@@ -48,8 +46,8 @@ export const OptionsOiStrikeLadder: React.FC<OptionsOiStrikeLadderProps> = ({
     const totalCallOi = strikes.reduce((sum, s) => sum + s.callOi, 0)
     const totalPutOi = strikes.reduce((sum, s) => sum + s.putOi, 0)
     const pcr = totalCallOi > 0 ? totalPutOi / totalCallOi : 0
-    return { totalCallOi, totalPutOi, pcr: putCallRatio ?? pcr }
-  }, [strikes, putCallRatio])
+    return { totalCallOi, totalPutOi, pcr }
+  }, [strikes])
 
   return (
     <div
@@ -69,12 +67,12 @@ export const OptionsOiStrikeLadder: React.FC<OptionsOiStrikeLadderProps> = ({
             )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Cboe Institutional Options Chain • Call OI (Left) vs Put OI (Right)
+            Options Chain (Yahoo Finance) • Call OI (Left) vs Put OI (Right)
           </p>
         </div>
 
         {/* Stats Summary */}
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="rounded-lg bg-emerald-50 px-2.5 py-1 text-right">
             <span className="block text-[11px] uppercase font-bold text-emerald-700">Total Calls</span>
             <span className="font-mono font-bold text-emerald-800">

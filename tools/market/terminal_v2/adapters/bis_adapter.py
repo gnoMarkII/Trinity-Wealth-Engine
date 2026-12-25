@@ -6,6 +6,7 @@ Keyless, CORS-open SDMX v2 REST API covering 12 major central banks.
 import csv
 import io
 import re
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -13,6 +14,7 @@ import requests
 
 from core.logger import get_logger
 from schemas.macro_schemas import MarketObservable
+from tools.market.bis_bulk_file import fetch_monthly_csv
 from tools.market.terminal_v2.application.cache import TerminalTtlCache
 from tools.market.terminal_v2.domain.calculations import calculate_policy_rate_spreads
 from tools.market.terminal_v2.domain.errors import ProviderError
@@ -84,9 +86,13 @@ class BisPolicyRatesHttpAdapter(GlobalPolicyRatesPort):
                         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
                     )
                     resp.raise_for_status()
+                    text = resp.text
                 except requests.RequestException as exc:
-                    raise ProviderError(f"Failed to fetch BIS policy rates: {exc}", source="BIS") from exc
-                text = resp.text
+                    logger.warning("BIS API failed, reading the download file instead: %s", exc)
+                    try:
+                        text = fetch_monthly_csv("WS_CBPOL", {"REF_AREA": COUNTRY_METADATA}, self._timeout)
+                    except (requests.RequestException, zipfile.BadZipFile, KeyError) as bulk_exc:
+                        raise ProviderError(f"Failed to fetch BIS policy rates: {exc}", source="BIS") from bulk_exc
 
             return self._parse_csv(text, as_of=ref_dt)
 

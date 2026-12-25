@@ -1271,7 +1271,7 @@ def test_equity_corpus_adapter_live_portfolio_cik_expired_cache_sqlite_v6_and_pa
         ttl_seconds=-1.0,
     )
     cache.set(
-        "cboe:options:NVDA",
+        "yahoo:options:NVDA",
         OptionsChainSnapshot(
             underlying="NVDA",
             underlying_price=135.0,
@@ -1289,7 +1289,7 @@ def test_equity_corpus_adapter_live_portfolio_cik_expired_cache_sqlite_v6_and_pa
         ttl_seconds=-1.0,
     )
     cache.set(
-        "nasdaq:consensus:NVDA",
+        "yahoo:consensus:NVDA",
         NasdaqEarningsConsensusSnapshot(
             symbol="NVDA",
             coverage_status="full",
@@ -1492,8 +1492,8 @@ def test_format_derivatives_real_schemas_and_part04_part09_plus_parity():
 
     p7 = format_market_derivatives(snap)
     assert "### Upcoming Earnings Consensus Schedule" in p7
-    assert "### Nasdaq Historical EPS Surprise Log" in p7
-    assert "## 2. Cboe Max Pain & Put/Call Ratios" in p7
+    assert "### Historical EPS Surprise Log" in p7
+    assert "## 2. Max Pain & Put/Call Ratios" in p7
     assert "$135.00" in p7
     assert "12,000" in p7
     assert "Nearest Expiration Date:** `2026-11-20` (2 expiries tracked" in p7
@@ -2292,7 +2292,7 @@ def test_equity_corpus_adapter_captures_discovery_finra_options_consensus_transc
                     }
                 }
             },
-            "cboe:options:NVDA": {
+            "yahoo:options:NVDA": {
                 "data": {
                     "expiration_date": "2030-01-18",
                     "underlying_price": 135.0,

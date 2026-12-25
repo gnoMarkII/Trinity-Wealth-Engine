@@ -97,7 +97,7 @@ def _select_nearest_expiry(chain: OptionsChainSnapshot) -> str:
         raise DataUnavailableError(
             f"No listed option expirations found for {chain.underlying}",
             capability="options-max-pain",
-            source="Cboe",
+            source=chain.source,
         )
 
     # Find first expiry with total open interest > 0

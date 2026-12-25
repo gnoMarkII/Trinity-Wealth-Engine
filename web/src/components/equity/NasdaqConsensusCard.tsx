@@ -45,6 +45,7 @@ export const NasdaqConsensusCard: React.FC<NasdaqConsensusCardProps> = ({
   surpriseHistory = [],
   className = '',
 }) => {
+  const hasReportDates = surpriseHistory.some((s) => s.date_reported)
   if (coverageStatus === 'no_coverage') {
     return (
       <div
@@ -57,10 +58,10 @@ export const NasdaqConsensusCard: React.FC<NasdaqConsensusCardProps> = ({
               No Coverage
             </span>
           </div>
-          <span className="text-xs text-slate-500">Nasdaq Intelligence</span>
+          <span className="text-xs text-slate-500">Yahoo Finance</span>
         </div>
         <div className="py-6 text-center text-xs text-slate-500">
-          No sell-side analyst ratings or earnings surprise history currently reported by Nasdaq for{' '}
+          No sell-side analyst ratings or earnings surprise history currently reported by Yahoo Finance for{' '}
           <span className="font-semibold font-mono text-slate-700">{symbol}</span>.
         </div>
       </div>
@@ -87,7 +88,7 @@ export const NasdaqConsensusCard: React.FC<NasdaqConsensusCardProps> = ({
             {coverageStatus.toUpperCase()}
           </span>
         </div>
-        <span className="font-mono text-xs text-slate-500">Source: Nasdaq Institutional Feed</span>
+        <span className="font-mono text-xs text-slate-500">Source: Yahoo Finance</span>
       </div>
 
       {/* Upcoming Earnings Date Banner */}
@@ -178,7 +179,7 @@ export const NasdaqConsensusCard: React.FC<NasdaqConsensusCardProps> = ({
               <thead>
                 <tr className="border-b border-slate-100 text-[11px] uppercase font-bold text-slate-500">
                   <th className="pb-1.5 font-semibold">Quarter</th>
-                  <th className="pb-1.5 font-semibold">Reported</th>
+                  {hasReportDates && <th className="pb-1.5 font-semibold">Reported</th>}
                   <th className="pb-1.5 font-semibold text-right">Actual EPS</th>
                   <th className="pb-1.5 font-semibold text-right">Consensus</th>
                   <th className="pb-1.5 font-semibold text-right">Surprise %</th>
@@ -191,7 +192,9 @@ export const NasdaqConsensusCard: React.FC<NasdaqConsensusCardProps> = ({
                   return (
                     <tr key={idx} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-1.5 text-slate-700 font-medium">{s.fiscal_quarter_end}</td>
-                      <td className="py-1.5 text-slate-500 text-[11px]">{s.date_reported}</td>
+                      {hasReportDates && (
+                        <td className="py-1.5 text-slate-500 text-[11px]">{s.date_reported || '—'}</td>
+                      )}
                       <td className="py-1.5 text-right font-bold text-slate-800">
                         {s.eps !== undefined ? `$${s.eps.toFixed(2)}` : '—'}
                       </td>

@@ -254,7 +254,7 @@ def get_equity_short_volume(
 @router.get(
     "/equity/options/{symbol}",
     response_model=OptionsChainResponse,
-    summary="Fetch delayed listed equity options chain from Cboe",
+    summary="Fetch delayed listed equity options chain from Yahoo Finance",
 )
 def get_equity_options_chain(
     symbol: str,
@@ -655,7 +655,7 @@ def get_global_policy_rates(
 @router.get(
     "/equity/consensus/{symbol}",
     response_model=NasdaqConsensusResponse,
-    summary="Fetch Nasdaq earnings surprise history, upcoming date status, and analyst ratings",
+    summary="Fetch earnings surprise history and analyst ratings from Yahoo Finance",
 )
 def get_nasdaq_consensus(
     symbol: str,

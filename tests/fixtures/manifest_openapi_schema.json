@@ -6217,7 +6217,7 @@
         "tags": [
           "Terminal V2 Market Data"
         ],
-        "summary": "Fetch Nasdaq earnings surprise history, upcoming date status, and analyst ratings",
+        "summary": "Fetch earnings surprise history and analyst ratings from Yahoo Finance",
         "parameters": [
           {
             "name": "symbol",
@@ -6322,7 +6322,7 @@
         "tags": [
           "Terminal V2 Market Data"
         ],
-        "summary": "Fetch delayed listed equity options chain from Cboe",
+        "summary": "Fetch delayed listed equity options chain from Yahoo Finance",
         "parameters": [
           {
             "name": "symbol",

@@ -7881,7 +7881,7 @@
         "tags": [
           "Terminal V2 Market Data"
         ],
-        "summary": "Fetch delayed listed equity options chain from Cboe",
+        "summary": "Fetch delayed listed equity options chain from Yahoo Finance",
         "operationId": "get_equity_options_chain_api_v2_market_equity_options__symbol__get",
         "parameters": [
           {
@@ -8607,7 +8607,7 @@
         "tags": [
           "Terminal V2 Market Data"
         ],
-        "summary": "Fetch Nasdaq earnings surprise history, upcoming date status, and analyst ratings",
+        "summary": "Fetch earnings surprise history and analyst ratings from Yahoo Finance",
         "operationId": "get_nasdaq_consensus_api_v2_market_equity_consensus__symbol__get",
         "parameters": [
           {
@@ -28449,7 +28449,7 @@
           "source": {
             "type": "string",
             "title": "Source",
-            "default": "Nasdaq"
+            "default": "Yahoo Finance"
           },
           "is_stale": {
             "type": "boolean",
