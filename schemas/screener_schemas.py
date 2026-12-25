@@ -63,6 +63,28 @@ class ScreenerRankingDTO(BaseModel):
     stocks: List[ScreenerStockDTO] = Field(default_factory=list)
 
 
+class TalkedAboutStockDTO(BaseModel):
+    rank: int
+    symbol: str
+    name: str
+    mentions: int = Field(description="Reddit posts and comments that name it over the last 24 hours, share classes together")
+    mentions_day_before: Optional[int] = Field(default=None, description="The 24 hours before that; null when it was not on the list")
+    is_rising: bool = Field(description="At least 10 mentions and twice the day before")
+    is_trending: bool = Field(description="Also among the tickers looked up most on Yahoo Finance")
+    price: Optional[float] = None
+    change_pct: Optional[float] = Field(default=None, description="Price change of the latest trading day")
+    in_screener: bool
+    on_lists: List[RecipeName] = Field(description="Recipes that have the stock on their list")
+
+
+class StockBuzzDTO(BaseModel):
+    updated_at: str
+    is_old: bool = Field(description="The latest update failed, so this is an earlier answer")
+    trending_known: bool
+    stocks: List[TalkedAboutStockDTO] = Field(description="The 50 stocks talked about most; funds are left out")
+    doubtful: List[TalkedAboutStockDTO] = Field(description="Tickers that are also common words, so the count means little")
+
+
 class FundStockLeftOutDTO(BaseModel):
     symbol: str
     name: str

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../api/client'
-import type { FundHeldRankingDTO, PortfolioFitDTO, ScreenerRankingDTO, ScreenerStockDTO, StockFitDTO } from '../api/types'
+import type { StockBuzzDTO, TalkedAboutStockDTO, FundHeldRankingDTO, PortfolioFitDTO, ScreenerRankingDTO, ScreenerStockDTO, StockFitDTO } from '../api/types'
 import Screener from './Screener'
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -15,6 +15,7 @@ vi.mock('../api/client', async (importOriginal) => {
       getScreenerRanking: vi.fn(),
       getFundHeldRanking: vi.fn(),
       refreshScreener: vi.fn(),
+      getStockBuzz: vi.fn(),
       listPortfolios: vi.fn(),
       getActualWatchlist: vi.fn(),
       upsertWatchlistItem: vi.fn(),
@@ -96,12 +97,87 @@ const portfolioFit = (changes: Partial<PortfolioFitDTO> = {}): PortfolioFitDTO =
   ...changes,
 })
 
+const talked = (symbol: string, rank: number, changes: Partial<TalkedAboutStockDTO> = {}): TalkedAboutStockDTO => ({
+  rank,
+  symbol,
+  name: `${symbol} Inc.`,
+  mentions: 30,
+  mentions_day_before: 25,
+  is_rising: false,
+  is_trending: false,
+  price: 10,
+  change_pct: 1.2,
+  in_screener: true,
+  on_lists: [],
+  ...changes,
+})
+
+const buzz = (changes: Partial<StockBuzzDTO> = {}): StockBuzzDTO => ({
+  updated_at: '2026-12-24T11:12:00+00:00',
+  is_old: false,
+  trending_known: true,
+  stocks: [
+    talked('NVDA', 1, { mentions: 306, mentions_day_before: 287, on_lists: ['quality', 'growth'] }),
+    talked('GPRO', 2, { mentions: 16, mentions_day_before: 1, is_rising: true, is_trending: true, change_pct: 56.12, in_screener: false }),
+    talked('PDD', 3, { mentions: 5, mentions_day_before: null, change_pct: -0.4 }),
+  ],
+  doubtful: [talked('DTE', 1, { mentions: 50 })],
+  ...changes,
+})
+
 const show = (url = '/screener?recipe=value') =>
   render(
     <MemoryRouter initialEntries={[url]}>
       <Screener />
     </MemoryRouter>,
   )
+
+describe('Talked-about stocks', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(api.getStockBuzz).mockResolvedValue(buzz())
+    vi.mocked(api.listPortfolios).mockResolvedValue([])
+    vi.mocked(api.getActualWatchlist).mockResolvedValue({ last_updated: null, items: [] })
+  })
+  const row = async (symbol: string) => (await screen.findByRole('link', { name: new RegExp(`^${symbol} `) })).closest('li')!
+
+  it('lists them with the change since the day before, without loading a ranking', async () => {
+    show('/screener?tab=buzz')
+    const nvda = within(await row('NVDA'))
+    expect(nvda.getByText('306 ครั้ง')).toBeInTheDocument()
+    expect(nvda.getByText('วันก่อน 287')).toBeInTheDocument()
+    expect(nvda.getByText('+1.2%')).toHaveTextContent('ราคา +1.2%')
+    expect(nvda.getByText('ผ่านเกณฑ์คุณภาพ, เติบโต')).toBeInTheDocument()
+    expect(within(await row('PDD')).getByText('วันก่อนไม่ติดรายชื่อ')).toBeInTheDocument()
+    expect(within(await row('GPRO')).getByText('ติดกระแส Yahoo')).toBeInTheDocument()
+    expect(within(await row('GPRO')).getByText('ไม่อยู่ในตัวสแกน')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^NVDA / })).toHaveAttribute('href', '/equity/NVDA')
+    expect(screen.getByText(/DTE \(50\)/)).toBeInTheDocument()
+    expect(api.getScreenerRanking).not.toHaveBeenCalled()
+  })
+
+  it('narrows to the ones that just took off', async () => {
+    show('/screener?tab=buzz')
+    await row('NVDA')
+    await userEvent.click(screen.getByRole('button', { name: 'เพิ่งพุ่ง (1)' }))
+    expect(screen.queryByRole('link', { name: /^NVDA / })).not.toBeInTheDocument()
+    expect(await row('GPRO')).toBeInTheDocument()
+  })
+
+  it('says when the answer is an earlier one and when Yahoo is missing', async () => {
+    vi.mocked(api.getStockBuzz).mockResolvedValue(buzz({ is_old: true, trending_known: false }))
+    show('/screener?tab=buzz')
+    expect(await screen.findByText(/อัปเดตล่าสุดไม่สำเร็จ/)).toBeInTheDocument()
+    expect(screen.getByText(/ไม่มีป้าย "ติดกระแส Yahoo"/)).toBeInTheDocument()
+  })
+
+  it('can be tried again after a failure', async () => {
+    vi.mocked(api.getStockBuzz).mockRejectedValueOnce(new Error('503'))
+    show('/screener?tab=buzz')
+    await userEvent.click(await screen.findByRole('button', { name: 'ลองใหม่' }))
+    expect(await row('NVDA')).toBeInTheDocument()
+  })
+})
 
 describe('Screener page', () => {
   beforeEach(() => {

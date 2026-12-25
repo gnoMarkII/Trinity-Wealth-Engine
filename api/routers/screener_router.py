@@ -4,10 +4,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 
 from api.auth import require_session
-from api.dependencies import get_equity_screener_service, get_screener_follow_up_service
+from api.dependencies import get_equity_screener_service, get_screener_follow_up_service, get_stock_buzz_service
 from api.error_mapping import handle_domain_exceptions
 from application.equity.screener_follow_up import AccountsUnavailableError, ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService, ScreenerUnavailableError
+from application.equity.stock_buzz_service import BuzzUnavailableError, StockBuzzService
 from application.portfolio.opportunity_service import FundHoldingsUnavailableError
 from schemas.screener_schemas import (
     AccountsCheckDTO,
@@ -16,6 +17,7 @@ from schemas.screener_schemas import (
     RecipeName,
     ScreenerRankingDTO,
     ScreenerRefreshDTO,
+    StockBuzzDTO,
     WatchlistChangesDTO,
 )
 
@@ -76,6 +78,15 @@ def get_fund_held_ranking(
     if ranking["status"] == "building":
         response.status_code = status.HTTP_202_ACCEPTED
     return FundHeldRankingDTO.model_validate(ranking)
+
+
+@router.get("/us/buzz", response_model=StockBuzzDTO)
+def get_stock_buzz(service: StockBuzzService = Depends(get_stock_buzz_service)) -> StockBuzzDTO:
+    """หุ้นสหรัฐที่คนพูดถึงมากบน Reddit ใน 24 ชั่วโมงล่าสุด ไม่เกี่ยวกับคะแนนของตัวสแกน"""
+    try:
+        return StockBuzzDTO.model_validate(service.current())
+    except BuzzUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/us/portfolio-fit", response_model=PortfolioFitDTO)

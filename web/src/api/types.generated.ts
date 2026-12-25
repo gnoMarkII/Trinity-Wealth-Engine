@@ -4721,6 +4721,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screener/us/buzz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stock Buzz
+         * @description หุ้นสหรัฐที่คนพูดถึงมากบน Reddit ใน 24 ชั่วโมงล่าสุด ไม่เกี่ยวกับคะแนนของตัวสแกน
+         */
+        get: operations["get_stock_buzz_api_screener_us_buzz_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screener/us/portfolio-fit": {
         parameters: {
             query?: never;
@@ -15243,6 +15263,28 @@ export interface components {
              */
             clear_downstream: boolean;
         };
+        /** StockBuzzDTO */
+        StockBuzzDTO: {
+            /** Updated At */
+            updated_at: string;
+            /**
+             * Is Old
+             * @description The latest update failed, so this is an earlier answer
+             */
+            is_old: boolean;
+            /** Trending Known */
+            trending_known: boolean;
+            /**
+             * Stocks
+             * @description The 50 stocks talked about most; funds are left out
+             */
+            stocks: components["schemas"]["TalkedAboutStockDTO"][];
+            /**
+             * Doubtful
+             * @description Tickers that are also common words, so the count means little
+             */
+            doubtful: components["schemas"]["TalkedAboutStockDTO"][];
+        };
         /** StockFitDTO */
         StockFitDTO: {
             /** Symbol */
@@ -15376,6 +15418,49 @@ export interface components {
              * @default HERMES_ADVISOR
              */
             author_role: string;
+        };
+        /** TalkedAboutStockDTO */
+        TalkedAboutStockDTO: {
+            /** Rank */
+            rank: number;
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /**
+             * Mentions
+             * @description Reddit posts and comments that name it over the last 24 hours, share classes together
+             */
+            mentions: number;
+            /**
+             * Mentions Day Before
+             * @description The 24 hours before that; null when it was not on the list
+             */
+            mentions_day_before?: number | null;
+            /**
+             * Is Rising
+             * @description At least 10 mentions and twice the day before
+             */
+            is_rising: boolean;
+            /**
+             * Is Trending
+             * @description Also among the tickers looked up most on Yahoo Finance
+             */
+            is_trending: boolean;
+            /** Price */
+            price?: number | null;
+            /**
+             * Change Pct
+             * @description Price change of the latest trading day
+             */
+            change_pct?: number | null;
+            /** In Screener */
+            in_screener: boolean;
+            /**
+             * On Lists
+             * @description Recipes that have the stock on their list
+             */
+            on_lists: ("quality" | "value" | "growth" | "dividend")[];
         };
         /**
          * TaskRouteRecordDTO
@@ -25407,6 +25492,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stock_buzz_api_screener_us_buzz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockBuzzDTO"];
                 };
             };
         };

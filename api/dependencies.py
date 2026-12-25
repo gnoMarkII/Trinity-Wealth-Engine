@@ -67,6 +67,7 @@ from application.equity.service import (
 from application.equity.query_service import EquityResearchQueryService
 from application.equity.screener_follow_up import ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService
+from application.equity.stock_buzz_service import StockBuzzService
 from application.macro.economic_calendar_service import EconomicCalendarService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
 from application.macro.sector_rotation_service import SectorRotationApplicationService
@@ -2262,6 +2263,14 @@ def get_equity_screener_service() -> EquityScreenerService:
         exchange_rates=YahooExchangeRateAdapter(),
         store=FileScreenerSnapshotStore(data / "screener"),
     )
+
+
+@lru_cache(maxsize=1)
+def get_stock_buzz_service() -> StockBuzzService:
+    """One per process, so page views share the hourly answer."""
+    from tools.market.adapters.stock_buzz_adapter import StockBuzzAdapter
+
+    return StockBuzzService(source=StockBuzzAdapter(), screener=get_equity_screener_service())
 
 
 def get_equity_analyst_service() -> EquityAnalystApplicationService:

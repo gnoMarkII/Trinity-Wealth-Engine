@@ -5651,6 +5651,20 @@
         ]
       }
     },
+    "/api/screener/us/buzz": {
+      "get": {
+        "operationId": "get_stock_buzz_api_screener_us_buzz_get",
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Stock Buzz",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
     "/api/screener/us/fund-held": {
       "get": {
         "operationId": "get_fund_held_ranking_api_screener_us_fund_held_get",

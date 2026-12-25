@@ -5,6 +5,7 @@ import type { ActualWatchlistStateDTO, FundHeldRankingDTO, PortfolioFitDTO, Port
 import { Toast } from '../components/common/Toast'
 import RunEquityAnalysisModal from '../components/equity/RunEquityAnalysisModal'
 import WatchlistModal, { type WatchlistDraft } from '../components/portfolio/Modals/WatchlistModal'
+import BuzzTab from '../components/screener/BuzzTab'
 import ScreenerMap from '../components/screener/ScreenerMap'
 import ScreenerTable from '../components/screener/ScreenerTable'
 import WatchlistTab from '../components/screener/WatchlistTab'
@@ -94,7 +95,9 @@ function FundHoldingsNote({ held, recipeLabel }: { held: FundHeldRankingDTO; rec
 export default function Screener() {
   const [searchParams, setSearchParams] = useSearchParams()
   const portfolioId = searchParams.get('portfolio') || 'default'
-  const showWatchlist = searchParams.get('tab') === 'watchlist'
+  const tabParam = searchParams.get('tab')
+  const tab = tabParam === 'watchlist' || tabParam === 'buzz' ? tabParam : 'search'
+  const showWatchlist = tab === 'watchlist'
   const [portfolios, setPortfolios] = useState<PortfolioMetaDTO[]>([])
   const [watchlist, setWatchlist] = useState<ActualWatchlistStateDTO | 'failed' | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
@@ -149,20 +152,21 @@ export default function Screener() {
         <SegmentedControl
           options={[
             { key: 'search', label: 'ค้นหาหุ้น' },
+            { key: 'buzz', label: 'คนพูดถึง' },
             { key: 'watchlist', label: items ? `Watchlist (${items.length})` : 'Watchlist' },
           ]}
-          value={showWatchlist ? 'watchlist' : 'search'}
-          onChange={(v) => setParam('tab', v === 'watchlist' ? v : '')}
+          value={tab}
+          onChange={(v) => setParam('tab', v === 'search' ? '' : v)}
           ariaLabelledby="screener-tab"
         />
-        {portfolios.length > 1 && (
+        {tab !== 'buzz' && portfolios.length > 1 && (
           <select aria-label="พอร์ต" value={portfolioId} onChange={(e) => setParam('portfolio', e.target.value)} className={SELECT_CLASS}>
             {portfolios.map((p) => <option key={p.id} value={p.id}>พอร์ต: {p.name}</option>)}
           </select>
         )}
       </div>
 
-      {watchlist === 'failed' && (
+      {watchlist === 'failed' && tab !== 'buzz' && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
           <span>
             <strong>โหลด Watchlist ไม่สำเร็จ</strong>
@@ -172,7 +176,8 @@ export default function Screener() {
         </div>
       )}
 
-      {!showWatchlist && (
+      {tab === 'buzz' && <BuzzTab />}
+      {tab === 'search' && (
         <StockSearch
           portfolioId={portfolioId}
           watchlisted={watchlisted}

@@ -597,6 +597,8 @@ export const api = {
     return request<import('./types').FundHeldRankingDTO>(`/api/screener/us/fund-held?${params.toString()}`)
   },
 
+  getStockBuzz: () => request<import('./types').StockBuzzDTO>('/api/screener/us/buzz'),
+
   refreshScreener: () => request<{ started: boolean }>('/api/screener/us/refresh', { method: 'POST' }),
 
   getScreenerPortfolioFit: (symbols: string[], portfolioId: string) => {

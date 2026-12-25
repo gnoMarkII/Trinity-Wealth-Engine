@@ -12256,6 +12256,28 @@
         }
       }
     },
+    "/api/screener/us/buzz": {
+      "get": {
+        "tags": [
+          "screener"
+        ],
+        "summary": "Get Stock Buzz",
+        "description": "\u0e2b\u0e38\u0e49\u0e19\u0e2a\u0e2b\u0e23\u0e31\u0e10\u0e17\u0e35\u0e48\u0e04\u0e19\u0e1e\u0e39\u0e14\u0e16\u0e36\u0e07\u0e21\u0e32\u0e01\u0e1a\u0e19 Reddit \u0e43\u0e19 24 \u0e0a\u0e31\u0e48\u0e27\u0e42\u0e21\u0e07\u0e25\u0e48\u0e32\u0e2a\u0e38\u0e14 \u0e44\u0e21\u0e48\u0e40\u0e01\u0e35\u0e48\u0e22\u0e27\u0e01\u0e31\u0e1a\u0e04\u0e30\u0e41\u0e19\u0e19\u0e02\u0e2d\u0e07\u0e15\u0e31\u0e27\u0e2a\u0e41\u0e01\u0e19",
+        "operationId": "get_stock_buzz_api_screener_us_buzz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockBuzzDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/screener/us/portfolio-fit": {
       "get": {
         "tags": [
@@ -37738,6 +37760,48 @@
         "type": "object",
         "title": "StartSessionRequest"
       },
+      "StockBuzzDTO": {
+        "properties": {
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "is_old": {
+            "type": "boolean",
+            "title": "Is Old",
+            "description": "The latest update failed, so this is an earlier answer"
+          },
+          "trending_known": {
+            "type": "boolean",
+            "title": "Trending Known"
+          },
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/TalkedAboutStockDTO"
+            },
+            "type": "array",
+            "title": "Stocks",
+            "description": "The 50 stocks talked about most; funds are left out"
+          },
+          "doubtful": {
+            "items": {
+              "$ref": "#/components/schemas/TalkedAboutStockDTO"
+            },
+            "type": "array",
+            "title": "Doubtful",
+            "description": "Tickers that are also common words, so the count means little"
+          }
+        },
+        "type": "object",
+        "required": [
+          "updated_at",
+          "is_old",
+          "trending_known",
+          "stocks",
+          "doubtful"
+        ],
+        "title": "StockBuzzDTO"
+      },
       "StockFitDTO": {
         "properties": {
           "symbol": {
@@ -38044,6 +38108,102 @@
         },
         "type": "object",
         "title": "SynthesizeThesisRequestDTO"
+      },
+      "TalkedAboutStockDTO": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "mentions": {
+            "type": "integer",
+            "title": "Mentions",
+            "description": "Reddit posts and comments that name it over the last 24 hours, share classes together"
+          },
+          "mentions_day_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mentions Day Before",
+            "description": "The 24 hours before that; null when it was not on the list"
+          },
+          "is_rising": {
+            "type": "boolean",
+            "title": "Is Rising",
+            "description": "At least 10 mentions and twice the day before"
+          },
+          "is_trending": {
+            "type": "boolean",
+            "title": "Is Trending",
+            "description": "Also among the tickers looked up most on Yahoo Finance"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct",
+            "description": "Price change of the latest trading day"
+          },
+          "in_screener": {
+            "type": "boolean",
+            "title": "In Screener"
+          },
+          "on_lists": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "quality",
+                "value",
+                "growth",
+                "dividend"
+              ]
+            },
+            "type": "array",
+            "title": "On Lists",
+            "description": "Recipes that have the stock on their list"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "symbol",
+          "name",
+          "mentions",
+          "is_rising",
+          "is_trending",
+          "in_screener",
+          "on_lists"
+        ],
+        "title": "TalkedAboutStockDTO"
       },
       "TaskRouteRecordDTO": {
         "properties": {

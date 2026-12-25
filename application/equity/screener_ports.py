@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, Iterable, Optional, Protocol, Sequence
+from typing import Any, Collection, Dict, Iterable, List, Optional, Protocol, Sequence
 
+from core.equity_screener.buzz import ListedNow, Mentions
 from core.equity_screener.models import AnnualHistory, DividendHistory, MarketData
 from core.opportunity_finder.models import FundHeldStocks, ListedStock, PortfolioFit
 
@@ -41,6 +42,24 @@ class ScreenerSnapshotPort(Protocol):
     def load_latest(self) -> Optional[Dict[str, Any]]: ...
 
     def save(self, snapshot: Dict[str, Any]) -> None: ...
+
+
+class StockBuzzPort(Protocol):
+    def fetch_mentions(self) -> List[Mentions]:
+        """Posts per ticker over the last day, funds included. Raises ScreenerDataError when it cannot answer."""
+        ...
+
+    def fetch_listed(self, symbols: Sequence[str]) -> Dict[str, ListedNow]:
+        """What each ticker is, with today's price. Raises ScreenerDataError when it cannot answer."""
+        ...
+
+    def fetch_trending(self) -> Optional[Collection[str]]:
+        """Tickers looked up most now, None when that list could not be read."""
+        ...
+
+
+class ScreenedStocksPort(Protocol):
+    def find(self, symbols: Iterable[str]) -> Dict[str, Dict[str, Any]]: ...
 
 
 class PortfolioFitPort(Protocol):
