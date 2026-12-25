@@ -470,6 +470,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         self,
         fund_id: str,
         label: str,
+        refresh: bool = False,
     ) -> Tuple[NavHistoryStatus, Dict[str, float], Optional[str]]:
         """Fetch or load cached NAV history dict by fund_id without caching empty responses."""
         self._load_nav_history_for_fund(fund_id)
@@ -479,7 +480,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             cached_at = self._nav_history_cached_at.get(fund_id, 0.0)
             has_cached = bool(cached)
             is_fresh = has_cached and (cached_at == 0.0 or (now - cached_at) < self._catalog_ttl)
-            if is_fresh and cached is not None:
+            if is_fresh and cached is not None and not refresh:
                 return "OK", dict(cached), self._epoch_to_iso(cached_at)
 
         url = _NAV_HISTORY_URL_TEMPLATE.format(fund_id=fund_id)
@@ -648,7 +649,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
             return None
         return history_dict
 
-    def fetch_nav_history(self, symbol: str) -> FundNavHistory:
+    def fetch_nav_history(self, symbol: str, *, refresh: bool = False) -> FundNavHistory:
         """Fetch full NAV history with explicit status and provenance (no suffix fallback)."""
         clean_sym = (symbol or "").strip()
         if not clean_sym:
@@ -679,7 +680,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         if not fund_id:
             return FundNavHistory(status="NOT_FOUND", requested_symbol=clean_sym)
 
-        status, history_dict, fetched_at = self._fetch_or_load_nav_history_by_id(fund_id, clean_sym)
+        status, history_dict, fetched_at = self._fetch_or_load_nav_history_by_id(fund_id, clean_sym, refresh)
         series_list: List[Tuple[str, Decimal]] = []
         for d_str in sorted(history_dict.keys()):
             val = history_dict[d_str]

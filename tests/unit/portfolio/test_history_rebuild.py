@@ -91,10 +91,7 @@ def test_a_new_fund_without_a_price_is_valued_at_the_trade_and_reported():
     "trades, prices, message",
     [
         ([BUY], {}, "no price history for AAA"),
-        ([BUY], {"AAA": _closes(("2026-01-05", "10"), splits=("2026-01-07",))}, "split"),
-        # Sold before the split: the closes of the holding period are restated all the same
-        ([BUY, _trade("2026-01-06", "SELL", "100", "12")],
-         {"AAA": _closes(("2026-01-05", "10"), splits=("2026-01-08",))}, "split"),
+        ([BUY], {"AAA": _closes(("2026-01-05", "5"), splits=(("2026-01-07", D("2")),))}, "split"),
         ([_trade("2026-01-05", "PVD_SNAPSHOT", "10", "10")], {"AAA": AAA}, "statement"),
     ],
 )
@@ -103,9 +100,28 @@ def test_refuses_what_prices_cannot_explain(trades, prices, message):
         rebuild_history(trades, prices, FX, date(2026, 1, 9))
 
 
-def test_a_split_before_the_first_purchase_is_fine():
-    prices = {"AAA": _closes(("2026-01-05", "10"), splits=("2026-01-02",))}
-    assert rebuild_history([BUY], prices, FX, date(2026, 1, 6)).rows
+# Closes of 10, 12 and 12 as the source gives them after a split into ten on the 8th
+SPLIT = {"AAA": _closes(("2026-01-05", "1"), ("2026-01-06", "1.2"), ("2026-01-08", "1.2"),
+                        splits=(("2026-01-08", D("10")),))}
+
+
+@pytest.mark.parametrize("trades, values", [
+    ([BUY, _trade("2026-01-07", "SELL", "100", "12", realized="200.00")], ["1000", "1200", "0", "0"]),  # sold before
+    ([_trade("2026-01-05", "BUY", "1000", "1")], ["1000", "1200", "1200", "1200"]),  # corrected to the new units
+    ([_trade("2026-01-08", "BUY", "1000", "1.2")], ["1200"]),  # bought after
+])
+def test_a_split_changes_no_value(trades, values):
+    rows = _by_day(rebuild_history(trades, SPLIT, FX, date(2026, 1, 9)))
+    assert [rows[d]["Total_NAV_THB"] for d in rows] == [D(v) for v in values]
+
+
+def test_each_split_is_judged_by_itself():
+    # Bought at 60, split in two on the 6th (30) and corrected for it, sold, then split in three on the 8th (10)
+    prices = {"AAA": _closes(("2026-01-05", "10"), ("2026-01-08", "11"),
+                             splits=(("2026-01-06", D("2")), ("2026-01-08", D("3"))))}
+    trades = [_trade("2026-01-05", "BUY", "20", "30"), _trade("2026-01-07", "SELL", "20", "30", realized="0.00")]
+    rows = _by_day(rebuild_history(trades, prices, FX, date(2026, 1, 9)))
+    assert [rows[d]["Total_NAV_THB"] for d in rows] == [D("600"), D("600"), D("0"), D("0")]
 
 
 # ---------------------------------------------------------------- cash of trades imported late
@@ -259,6 +275,29 @@ def test_total_realized_adds_up_all_years_to_the_date():
         _trade("2026-02-01", "SELL", "1", "1", realized="5.00"),
     ]
     assert compute_realized_pnl_total(rows, "2026-01-05") == D("69.50")
+
+
+def test_rebuilding_fewer_days_keeps_the_gain_of_the_rebuilt_days_after(tmp_vault):
+    # Sold on the last day of 2025 and on the 6th: a rebuilt day has the sales of the days before, not its own
+    trades = (
+        _trade("2025-12-29", "BUY", "200", "10"),
+        _trade("2025-12-31", "SELL", "60", "11", realized="60.00"),
+        _trade("2026-01-06", "SELL", "40", "12", realized="80.00"),
+    )
+    service = _service(units=100, trades=trades)
+    _record("2026-01-08", "1500.00")
+
+    def realized():
+        rows = MarkdownPerformanceAdapter().read_history("default")
+        return {r["Date"]: (r["Realized_PnL_Total"], r["Realized_PnL_YTD"]) for r in rows}
+
+    service.rebuild("default", date(2026, 1, 7), apply=True)
+    whole = realized()
+    assert [whole[d] for d in ("2025-12-31", "2026-01-01", "2026-01-06", "2026-01-07", "2026-01-08")] == [
+        ("0.00", "0.00"), ("60.00", "0.00"), ("60.00", "0.00"), ("140.00", "80.00"), ("140.00", "80.00"),
+    ]
+    service.rebuild("default", date(2025, 12, 30), apply=True)
+    assert realized() == whole
 
 
 def test_rebuilding_again_changes_nothing_and_kept_days_get_the_right_gain(tmp_vault):

@@ -24,8 +24,17 @@ export default function PortfolioPerformanceCard({
     return [...performanceRows].sort((a, b) => a.Date.localeCompare(b.Date))
   }, [performanceRows])
 
-  // Profit needs the realized part, which older snapshots do not carry
-  const profitRows = useMemo(() => sortedRows.filter((r) => r.Realized_PnL_Total != null), [sortedRows])
+  // The profit view draws the profit worked out from the trades, not the one recorded in the snapshot.
+  // It needs the sold part, which older snapshots do not carry.
+  const profitRows = useMemo(
+    () =>
+      sortedRows.flatMap((r) =>
+        r.Profit_Unrealized == null || r.Profit_Realized == null
+          ? []
+          : [{ ...r, Unrealized_PnL: r.Profit_Unrealized, Realized_PnL_Total: r.Profit_Realized }]
+      ),
+    [sortedRows]
+  )
   const canShowProfit = profitRows.length >= 2
   const showProfit = wantsProfit && canShowProfit
   const chartRows = showProfit ? profitRows : sortedRows

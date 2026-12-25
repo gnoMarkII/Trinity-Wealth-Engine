@@ -30,6 +30,7 @@ from tools.portfolio.bootstrap import (
     build_legacy_portfolio_service,
 )
 from tools.portfolio.service import PortfolioService
+from tools.portfolio.services.yearly_report_service import YearlyReportService
 from application.jobs.service import JobApplicationService
 from application.kanban.service import KanbanApplicationService
 from application.notebooklm.service import (
@@ -203,6 +204,20 @@ def get_portfolio_service() -> PortfolioService:
 def get_portfolio_application() -> PortfolioApplication:
     """Dependency provider for granular PortfolioApplication aggregate."""
     return build_portfolio_application()
+
+
+@lru_cache(maxsize=1)
+def get_yearly_report_service() -> YearlyReportService:
+    """One per process, so page views and the morning run share a build."""
+    from tools.portfolio.adapters.price_history_adapter import PriceHistoryAdapter
+    from tools.portfolio.adapters.yearly_report_store_adapter import YearlyReportStoreAdapter
+
+    deps = build_default_portfolio_dependencies()
+    return YearlyReportService(
+        repo=deps.repo,
+        prices=PriceHistoryAdapter(deps.thai_fund_adapter),
+        store=YearlyReportStoreAdapter(Path(__file__).resolve().parents[1] / "data" / "portfolio_yearly"),
+    )
 
 
 def get_pvd_sync_service():

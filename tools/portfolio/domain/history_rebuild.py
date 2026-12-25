@@ -18,6 +18,7 @@ from tools.portfolio.domain.calculations import (
     compute_realized_pnl_ytd,
     replay_symbol_ledger,
 )
+from tools.portfolio.domain.errors import LedgerNotPricedError
 
 _CENT = Decimal("0.01")
 _NO_UNITS = Decimal("1e-6")
@@ -28,11 +29,11 @@ REBUILT_ID_PREFIX = "REBUILT-"
 
 @dataclass(frozen=True)
 class PriceHistory:
-    """Closing prices of one asset in its own currency, oldest first."""
+    """Closing prices of one asset in its own currency, oldest first, restated for later splits."""
 
     asset_class: str
     closes: tuple[tuple[str, Decimal], ...]
-    split_dates: tuple[str, ...] = ()
+    splits: tuple[tuple[str, Decimal], ...] = ()  # first day at the new price, new units per old one
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,9 @@ class RebuiltHistory:
     estimated: dict[str, list[str]] = field(default_factory=dict)
 
 
-class _Series:
+class DailySeries:
+    """Dated values, oldest first, looked up by day."""
+
     def __init__(self, closes: Sequence[tuple[str, Decimal]]) -> None:
         self._days = [day for day, _ in closes]
         self._values = [value for _, value in closes]
@@ -50,6 +53,9 @@ class _Series:
     def on_or_before(self, day: str) -> Optional[tuple[str, Decimal]]:
         at = bisect_right(self._days, day)
         return (self._days[at - 1], self._values[at - 1]) if at else None
+
+    def scaled_before(self, day: str, ratio: Decimal) -> DailySeries:
+        return DailySeries([(d, v * ratio if d < day else v) for d, v in zip(self._days, self._values)])
 
 
 @dataclass(frozen=True)
@@ -71,13 +77,94 @@ def _positions(symbol: str, currency: str, trades: list[dict]) -> list[_Position
     return steps
 
 
-def _reject_unsupported(symbol: str, trades: list[dict], history: PriceHistory, steps: list[_Position]) -> None:
-    if any(str(r.get("Action") or "").upper() not in ("BUY", "SELL") for r in trades):
-        raise ValueError(f"{symbol} is valued by statement, which cannot be rebuilt from prices")
-    for split in history.split_dates:
-        # Closes before a split are restated for it, even when the asset was sold by then
-        if steps[0].since < split:
-            raise ValueError(f"{symbol} was split on {split}, after it was bought; its closes do not match the units")
+def symbol_of(row: Mapping[str, Any]) -> str:
+    return str(row["Symbol"]).strip().upper()
+
+
+def _in_old_units(trade: Mapping[str, Any], closes: DailySeries, ratio: Decimal) -> bool:
+    """Whether a trade from before a split is still entered as it happened: its price tells."""
+    close = closes.on_or_before(str(trade["Timestamp"])[:10])
+    if close is None:
+        return True
+    price = Decimal(str(trade["Price"]))
+    return abs(price / close[1] - 1) > abs(price / (close[1] * ratio) - 1)
+
+
+def valued_by_statement(trades: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Assets whose rows are statement balances instead of trades."""
+    return sorted({symbol_of(r) for r in trades if str(r.get("Action") or "").upper() not in ("BUY", "SELL")})
+
+
+class LedgerBook:
+    """Units held and THB price of every traded asset at the end of any day."""
+
+    def __init__(
+        self,
+        trades: Sequence[dict],
+        prices: Mapping[str, PriceHistory],
+        usd_thb: Sequence[tuple[str, Decimal]],
+    ) -> None:
+        """Args as for ``rebuild_history``; ``trades`` without the reversed ones."""
+        by_symbol: dict[str, list[dict]] = {}
+        for row in trades:
+            by_symbol.setdefault(symbol_of(row), []).append(row)
+        statement = valued_by_statement(trades)
+        if statement:
+            raise LedgerNotPricedError(
+                "statement", statement,
+                f"{', '.join(statement)} is valued by statement, which cannot be rebuilt from prices",
+            )
+        missing = sorted(set(by_symbol) - set(prices))
+        if missing:
+            raise LedgerNotPricedError("prices", missing, f"no price history for {', '.join(missing)}")
+
+        self.symbols = tuple(by_symbol)
+        self._currency = {s: str(rows[0]["Currency"]).strip().upper() for s, rows in by_symbol.items()}
+        self._steps = {s: _positions(s, self._currency[s], rows) for s, rows in by_symbol.items()}
+        self._since = {s: [step.since for step in steps] for s, steps in self._steps.items()}
+        self._closes = {s: self._closes_per_unit(s, rows, prices[s]) for s, rows in by_symbol.items()}
+        self._fx = DailySeries(usd_thb)
+
+    def _closes_per_unit(self, symbol: str, trades: list[dict], history: PriceHistory) -> DailySeries:
+        """Closes of the units the ledger counts: the source divides every older close by a later split."""
+        closes = DailySeries(history.closes)
+        for split, ratio in sorted(history.splits, reverse=True):
+            earlier = [t for t in trades if str(t["Timestamp"])[:10] < split]
+            if not any(_in_old_units(t, closes, ratio) for t in earlier):
+                continue  # bought after the split, or corrected for it
+            if self.position(symbol, (date.fromisoformat(split) - timedelta(days=1)).isoformat()):
+                raise LedgerNotPricedError(
+                    "split", [symbol],
+                    f"{symbol} was split on {split} while it was held; its older trades still count the old units",
+                )
+            closes = closes.scaled_before(split, ratio)
+        return closes
+
+    def _step(self, symbol: str, day: str) -> Optional[_Position]:
+        at = bisect_right(self._since[symbol], day)
+        return self._steps[symbol][at - 1] if at else None
+
+    def position(self, symbol: str, day: str) -> Optional[_Position]:
+        """What was held at the end of ``day``, or None."""
+        held = self._step(symbol, day)
+        return held if held and held.units > _NO_UNITS else None
+
+    def usd_thb(self, day: str) -> Decimal:
+        rate = self._fx.on_or_before(day)
+        if rate is None:
+            raise ValueError(f"no USD/THB rate on or before {day}")
+        return rate[1]
+
+    def price_thb(self, symbol: str, day: str) -> tuple[Decimal, Optional[str]]:
+        """THB price of one unit and the day of that close; without one yet, the last trade price and None."""
+        close = self._closes[symbol].on_or_before(day)
+        if close is None:
+            step = self._step(symbol, day)
+            if step is None:
+                raise ValueError(f"no price of {symbol} on or before {day}")
+            close = (None, step.last_trade_price)
+        rate = self.usd_thb(day) if self._currency[symbol] == "USD" else Decimal("1")
+        return close[1] * rate, close[0]
 
 
 def _imported_at(row: Mapping[str, Any]) -> Optional[datetime]:
@@ -167,46 +254,24 @@ def rebuild_history(
     trades = active_trade_rows(list(trade_rows))
     if not trades:
         return RebuiltHistory(rows=[])
-
-    by_symbol: dict[str, list[dict]] = {}
-    for row in trades:
-        by_symbol.setdefault(str(row["Symbol"]).strip().upper(), []).append(row)
-    missing = sorted(set(by_symbol) - set(prices))
-    if missing:
-        raise ValueError(f"no price history for {', '.join(missing)}")
-
-    currency = {s: str(rows[0]["Currency"]).strip().upper() for s, rows in by_symbol.items()}
-    steps = {s: _positions(s, currency[s], rows) for s, rows in by_symbol.items()}
-    for symbol, rows in by_symbol.items():
-        _reject_unsupported(symbol, rows, prices[symbol], steps[symbol])
-    closes = {s: _Series(prices[s].closes) for s in by_symbol}
-    fx = _Series(usd_thb)
-    cash = _Series(sorted((cash_by_date or {}).items()))
+    book = LedgerBook(trades, prices, usd_thb)
+    cash = DailySeries(sorted((cash_by_date or {}).items()))
 
     result = RebuiltHistory(rows=[])
     day = date.fromisoformat(min(str(r["Timestamp"])[:10] for r in trades)) + timedelta(days=1)
     while day <= through:
         label, before = day.isoformat(), (day - timedelta(days=1)).isoformat()
-        rate = fx.on_or_before(before)
-        if rate is None:
-            raise ValueError(f"no USD/THB rate on or before {before}")
         classes: dict[str, Decimal] = {}
         cost = Decimal("0")
-        for symbol, positions in steps.items():
-            at = bisect_right([p.since for p in positions], before)
-            if not at or positions[at - 1].units <= _NO_UNITS:
+        for symbol in book.symbols:
+            held = book.position(symbol, before)
+            if held is None:
                 continue
-            held = positions[at - 1]
-            close = closes[symbol].on_or_before(before)
-            if close is None:
-                price = held.last_trade_price
-            else:
-                price = close[1]
-            if close is None or (day - date.fromisoformat(close[0])).days > _OLD_PRICE_DAYS:
+            price, close_day = book.price_thb(symbol, before)
+            if close_day is None or (day - date.fromisoformat(close_day)).days > _OLD_PRICE_DAYS:
                 result.estimated.setdefault(symbol, []).append(label)
-            value = held.units * price * (rate[1] if currency[symbol] == "USD" else Decimal("1"))
             name = prices[symbol].asset_class
-            classes[name] = classes.get(name, Decimal("0")) + value
+            classes[name] = classes.get(name, Decimal("0")) + held.units * price
             cost += held.cost_thb
 
         known_cash = cash.on_or_before(before)

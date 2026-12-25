@@ -8,7 +8,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Callable, Optional, List, Dict, Sequence
+from typing import Callable, Optional, List, Dict, Sequence, Tuple
 from uuid import uuid4
 
 from core.logger import get_logger
@@ -185,8 +185,7 @@ class MarkdownPerformanceAdapter(PerformanceRepositoryPort):
         portfolio_id: str,
         rows: Sequence[Dict],
         keep_after: str,
-        realized_total: Callable[[str], Decimal],
-        realized_ytd: Callable[[str], Decimal],
+        realized: Callable[[Dict], Tuple[Decimal, Decimal]],
     ) -> str:
         pid = validate_portfolio_id(portfolio_id)
         if not rows:
@@ -197,13 +196,12 @@ class MarkdownPerformanceAdapter(PerformanceRepositoryPort):
             kept = [row for row in _read_csv(path) if row["Date"][:10] > keep_after]
             latest: Dict[str, Dict] = {}
             for row in kept:
-                row["Realized_PnL_Total"] = row["Realized_PnL_Total"] or _money(realized_total(row["Date"][:10]))
+                row["Realized_PnL_Total"] = row["Realized_PnL_Total"] or _money(realized(row)[0])
                 day = row["Date"][:10]
                 if day not in latest or int(row["Revision"] or 0) >= int(latest[day]["Revision"] or 0):
                     latest[day] = row
-            for day, row in latest.items():
-                row["Realized_PnL_Total"] = _money(realized_total(day))
-                row["Realized_PnL_YTD"] = _money(realized_ytd(day))
+            for row in latest.values():
+                row["Realized_PnL_Total"], row["Realized_PnL_YTD"] = map(_money, realized(row))
             now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             rebuilt = [
                 {

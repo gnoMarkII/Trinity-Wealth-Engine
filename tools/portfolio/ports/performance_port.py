@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from decimal import Decimal
-from typing import Callable, Optional, List, Dict, Sequence
+from typing import Callable, Optional, List, Dict, Sequence, Tuple
 
 
 class PerformanceRepositoryPort(ABC):
@@ -24,13 +24,12 @@ class PerformanceRepositoryPort(ABC):
         portfolio_id: str,
         rows: Sequence[Dict],
         keep_after: str,
-        realized_total: Callable[[str], Decimal],
-        realized_ytd: Callable[[str], Decimal],
+        realized: Callable[[Dict], Tuple[Decimal, Decimal]],
     ) -> str:
         """Replace all snapshots dated up to ``keep_after`` with ``rows``; later ones are kept.
 
-        The latest kept snapshot of each day gets its realized P/L from ``realized_total(date)`` and
-        ``realized_ytd(date)``; superseded ones only gain a missing total.
+        The latest kept snapshot of each day gets its realized P/L, since the first trade and in its
+        year, from ``realized(snapshot)``; superseded ones only gain a missing total.
         Returns where the replaced history was backed up.
         """
         raise NotImplementedError

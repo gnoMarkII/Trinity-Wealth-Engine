@@ -2554,6 +2554,88 @@
         }
       }
     },
+    "/api/portfolio/actual/yearly": {
+      "get": {
+        "summary": "Get Yearly Report",
+        "description": "What each calendar year earned. Ask again after a few seconds while ``refreshing``.",
+        "operationId": "get_yearly_report_api_portfolio_actual_yearly_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YearlyReportDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/actual/yearly/refresh": {
+      "post": {
+        "summary": "Refresh Yearly Report",
+        "description": "Read the prices again and work the years out anew, in the background. Follow it with the GET above.",
+        "operationId": "refresh_yearly_report_api_portfolio_actual_yearly_refresh_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YearlyReportDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/actual/performance/snapshot": {
       "post": {
         "summary": "Trigger Performance Snapshot",
@@ -14755,6 +14837,24 @@
         ],
         "title": "AssetAllocationDTO"
       },
+      "AssetProfitDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "profit": {
+            "type": "number",
+            "title": "Profit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "profit"
+        ],
+        "title": "AssetProfitDTO"
+      },
       "AssignBucketRequestDTO": {
         "properties": {
           "bucket_id": {
@@ -26515,6 +26615,25 @@
         ],
         "title": "KnowledgeWriteResponse"
       },
+      "LateNavDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "day"
+        ],
+        "title": "LateNavDTO",
+        "description": "A fund that counts at the NAV of an earlier day, because there is none for the last day."
+      },
       "LatestQuarterDTO": {
         "properties": {
           "end": {
@@ -28262,6 +28381,29 @@
           "percentile_52w"
         ],
         "title": "MetalsCotResponse"
+      },
+      "MonthReturnDTO": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "portfolio_pct": {
+            "type": "number",
+            "title": "Portfolio Pct"
+          },
+          "index_pct": {
+            "type": "number",
+            "title": "Index Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "portfolio_pct",
+          "index_pct"
+        ],
+        "title": "MonthReturnDTO"
       },
       "MorningReviewPacketDTO": {
         "properties": {
@@ -30058,6 +30200,39 @@
               }
             ],
             "title": "Realized Pnl Total"
+          },
+          "Profit_Unrealized": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Unrealized"
+          },
+          "Profit_Realized": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Realized"
+          },
+          "Profit_Day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Day"
           },
           "Asset_Class_Values_THB": {
             "anyOf": [
@@ -42800,6 +42975,239 @@
           "weekly_summary"
         ],
         "title": "WeeklyPortfolioMatrixRowDTO"
+      },
+      "YearPointDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "portfolio_pct": {
+            "type": "number",
+            "title": "Portfolio Pct"
+          },
+          "index_pct": {
+            "type": "number",
+            "title": "Index Pct"
+          },
+          "held_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "portfolio_pct",
+          "index_pct"
+        ],
+        "title": "YearPointDTO",
+        "description": "Returns in percent since the start of the year."
+      },
+      "YearResultDTO": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "measured_from": {
+            "type": "string",
+            "title": "Measured From"
+          },
+          "last_day": {
+            "type": "string",
+            "title": "Last Day"
+          },
+          "start_value": {
+            "type": "number",
+            "title": "Start Value"
+          },
+          "net_bought": {
+            "type": "number",
+            "title": "Net Bought"
+          },
+          "profit": {
+            "type": "number",
+            "title": "Profit"
+          },
+          "end_value": {
+            "type": "number",
+            "title": "End Value"
+          },
+          "realized": {
+            "type": "number",
+            "title": "Realized"
+          },
+          "unrealized_change": {
+            "type": "number",
+            "title": "Unrealized Change"
+          },
+          "portfolio_pct": {
+            "type": "number",
+            "title": "Portfolio Pct"
+          },
+          "index_pct": {
+            "type": "number",
+            "title": "Index Pct"
+          },
+          "held_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Pct"
+          },
+          "index_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Profit"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AssetProfitDTO"
+            },
+            "type": "array",
+            "title": "Assets"
+          },
+          "estimated_trades": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Estimated Trades"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/YearPointDTO"
+            },
+            "type": "array",
+            "title": "Points"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/MonthReturnDTO"
+            },
+            "type": "array",
+            "title": "Months"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "measured_from",
+          "last_day",
+          "start_value",
+          "net_bought",
+          "profit",
+          "end_value",
+          "realized",
+          "unrealized_change",
+          "portfolio_pct",
+          "index_pct",
+          "assets",
+          "estimated_trades",
+          "points",
+          "months"
+        ],
+        "title": "YearResultDTO",
+        "description": "One year in THB, without cash and dividends."
+      },
+      "YearlyProblemDTO": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "no_trades",
+              "statement",
+              "holdings",
+              "prices",
+              "split",
+              "totals",
+              "failed"
+            ],
+            "title": "Reason"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "YearlyProblemDTO"
+      },
+      "YearlyReportDTO": {
+        "properties": {
+          "refreshing": {
+            "type": "boolean",
+            "title": "Refreshing"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YearlyProblemDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "built_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built At"
+          },
+          "late_navs": {
+            "items": {
+              "$ref": "#/components/schemas/LateNavDTO"
+            },
+            "type": "array",
+            "title": "Late Navs",
+            "default": []
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/YearResultDTO"
+            },
+            "type": "array",
+            "title": "Years"
+          }
+        },
+        "type": "object",
+        "required": [
+          "refreshing",
+          "years"
+        ],
+        "title": "YearlyReportDTO"
       }
     }
   }

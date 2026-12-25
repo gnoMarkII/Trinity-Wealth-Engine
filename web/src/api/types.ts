@@ -833,6 +833,10 @@ export interface PerformanceSnapshotDTO {
   Accrued_Dividend_Receivable_THB?: number | null
   Economic_NAV_THB?: number | null
   Realized_PnL_Total?: number | null
+  /** Profit since the first trade, and since the day before; every row of one answer has the same source. */
+  Profit_Unrealized?: number | null
+  Profit_Realized?: number | null
+  Profit_Day?: number | null
   Asset_Class_Values_THB?: Record<string, number> | null
   coverage_warning?: string | null
 }
@@ -4810,6 +4814,12 @@ export type DataProblemDTO = components['schemas']['DataProblemDTO']
 export type DataProblemCountDTO = components['schemas']['DataProblemCountDTO']
 export type WatchlistChangesDTO = components['schemas']['WatchlistChangesDTO']
 export type WatchlistChangeDTO = components['schemas']['WatchlistChangeDTO']
+
+export type YearlyReportDTO = components['schemas']['YearlyReportDTO']
+export type YearlyProblemDTO = components['schemas']['YearlyProblemDTO']
+export type LateNavDTO = components['schemas']['LateNavDTO']
+export type YearResultDTO = components['schemas']['YearResultDTO']
+export type AssetProfitDTO = components['schemas']['AssetProfitDTO']
 
 export type FundReturnMetricsDTO = components['schemas']['FundReturnMetricsDTO']
 export type FundRiskMetricsDTO = components['schemas']['FundRiskMetricsDTO']

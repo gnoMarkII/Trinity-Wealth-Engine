@@ -38,7 +38,9 @@ class PortfolioDailySnapshotWorker:
         check_interval_seconds: float = 1800.0,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         refresh_statements: Optional[Callable[[], None]] = None,
+        rebuild_yearly_reports: Optional[Callable[[], None]] = None,
     ) -> None:
+        self._rebuild_yearly_reports = rebuild_yearly_reports
         self._refresh_statements = refresh_statements
         self._statements_day = ""
         self._service = service
@@ -159,6 +161,8 @@ class PortfolioDailySnapshotWorker:
                 loop = asyncio.get_running_loop()
                 # Run synchronous filesystem/portfolio work in threadpool executor
                 await loop.run_in_executor(None, self.snapshot_all_portfolios, True, False)
+                if self._rebuild_yearly_reports is not None:
+                    await loop.run_in_executor(None, self._rebuild_yearly_reports)
                 await loop.run_in_executor(None, self.refresh_statements_once_a_day)
             except asyncio.CancelledError:
                 break

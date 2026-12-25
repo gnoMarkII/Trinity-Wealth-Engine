@@ -21,7 +21,8 @@ class PriceHistoryAdapter(PriceHistoryPort):
 
     def fetch_closes(self, symbol: str, currency: str, start: str) -> PriceHistory:
         if currency == "THB" and self._funds.has_fund(symbol):
-            history = self._funds.fetch_nav_history(symbol)
+            # NAVs come out at any hour, so a copy read earlier today may be missing the latest one
+            history = self._funds.fetch_nav_history(symbol, refresh=True)
             if history.status != "OK" or not history.series:
                 raise ValueError(f"no NAV history for {symbol} ({history.status})")
             return PriceHistory("Fund", history.series)
@@ -34,7 +35,7 @@ class PriceHistoryAdapter(PriceHistoryPort):
 
     @staticmethod
     @watched("portfolio.price_history", item="ticker")
-    def _yahoo(ticker: str, start: str) -> tuple[tuple[tuple[str, Decimal], ...], tuple[str, ...]]:
+    def _yahoo(ticker: str, start: str) -> tuple[tuple[tuple[str, Decimal], ...], tuple[tuple[str, Decimal], ...]]:
         frame = with_retry(lambda: yf.Ticker(ticker).history(start=start, auto_adjust=False, actions=True))
         if frame is None or frame.empty:
             raise ValueError(f"no price history for {ticker}")
@@ -43,5 +44,7 @@ class PriceHistoryAdapter(PriceHistoryPort):
             for day, close in frame["Close"].items()
             if close == close and close > 0
         )
-        splits = tuple(day.date().isoformat() for day, ratio in frame["Stock Splits"].items() if ratio)
+        splits = tuple(
+            (day.date().isoformat(), Decimal(str(ratio))) for day, ratio in frame["Stock Splits"].items() if ratio
+        )
         return closes, splits

@@ -3,6 +3,7 @@ import pytest
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 
+from tools.portfolio.adapters.price_history_adapter import PriceHistoryAdapter
 from tools.portfolio.adapters.thai_fund.finnomena_adapter import FinnomenaFundAdapter
 from tools.portfolio.ports.thai_fund_port import FundNavData
 
@@ -294,6 +295,31 @@ def test_per_fund_nav_cache_and_legacy_fallback(tmp_path):
         res_b2 = adapter2.fetch_nav_history("FUND-B")
         assert res_a2.status == "OK" and len(res_a2.series) == 1
         assert res_b2.status == "OK" and len(res_b2.series) == 2
+
+
+def test_closing_prices_include_a_nav_that_came_out_after_the_last_look(tmp_path):
+    from decimal import Decimal
+
+    adapter = FinnomenaFundAdapter(cache_dir=str(tmp_path))
+    adapter._catalog = {"FUND-A": "FID_A"}
+    adapter._catalog_loaded_at = 9999999999.0
+    navs = [{"date": "2026-12-23T00:00:00Z", "value": 10.0}]
+    response = MagicMock()
+    response.json.side_effect = lambda: {"data": {"navs": list(navs)}}
+    closes = PriceHistoryAdapter(adapter)
+
+    with patch.object(adapter._session, "get", return_value=response) as get:
+        adapter.fetch_nav_history("FUND-A")
+        navs.append({"date": "2026-12-24T00:00:00Z", "value": 11.0})
+        assert len(adapter.fetch_nav_history("FUND-A").series) == 1  # the copy of a moment ago will do elsewhere
+        assert get.call_count == 1
+        history = closes.fetch_closes("FUND-A", "THB", "2026-12-01")
+        assert (history.asset_class, history.closes[-1]) == ("Fund", ("2026-12-24", Decimal("11.0")))
+        assert len(adapter.fetch_nav_history("FUND-A").series) == 2
+
+    with patch.object(adapter._session, "get", side_effect=RuntimeError("timeout")):
+        with pytest.raises(ValueError, match="FUND-A"):  # the kept copy may be out of date, so say so
+            closes.fetch_closes("FUND-A", "THB", "2026-12-01")
 
 
 def test_fetch_fund_facts_parses_caches_and_separates_unavailable_from_empty(tmp_path):

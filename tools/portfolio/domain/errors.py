@@ -1,3 +1,6 @@
+from typing import Iterable
+
+
 class PortfolioDomainError(ValueError):
     """Base exception for all portfolio domain errors."""
     pass
@@ -21,6 +24,15 @@ class HoldingNotFoundError(PortfolioDomainError):
 class IncomeRecordNotFoundError(PortfolioDomainError):
     """Raised when a recorded income id does not exist in the portfolio."""
     pass
+
+
+class LedgerNotPricedError(PortfolioDomainError):
+    """Raised when closing prices cannot value a trade ledger, with the reason and the assets concerned."""
+
+    def __init__(self, reason: str, symbols: Iterable[str], message: str) -> None:
+        super().__init__(message)
+        self.reason = reason  # "statement", "split", "prices", "holdings" or "totals"
+        self.symbols = tuple(sorted(symbols))
 
 
 class PortfolioNotFoundError(PortfolioDomainError):

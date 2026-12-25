@@ -3902,6 +3902,54 @@
         ]
       }
     },
+    "/api/portfolio/actual/yearly": {
+      "get": {
+        "operationId": "get_yearly_report_api_portfolio_actual_yearly_get",
+        "tags": [],
+        "summary": "Get Yearly Report",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/actual/yearly/refresh": {
+      "post": {
+        "operationId": "refresh_yearly_report_api_portfolio_actual_yearly_refresh_post",
+        "tags": [],
+        "summary": "Refresh Yearly Report",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "202",
+          "422"
+        ]
+      }
+    },
     "/api/portfolio/advisory": {
       "get": {
         "operationId": "get_portfolio_advisory_endpoint_api_portfolio_advisory_get",

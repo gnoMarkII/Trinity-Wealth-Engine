@@ -807,6 +807,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/actual/yearly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Yearly Report
+         * @description What each calendar year earned. Ask again after a few seconds while ``refreshing``.
+         */
+        get: operations["get_yearly_report_api_portfolio_actual_yearly_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/actual/yearly/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Yearly Report
+         * @description Read the prices again and work the years out anew, in the background. Follow it with the GET above.
+         */
+        post: operations["refresh_yearly_report_api_portfolio_actual_yearly_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/actual/performance/snapshot": {
         parameters: {
             query?: never;
@@ -5667,6 +5707,13 @@ export interface components {
              * @default []
              */
             warnings: components["schemas"]["WarningDTO"][];
+        };
+        /** AssetProfitDTO */
+        AssetProfitDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Profit */
+            profit: number;
         };
         /** AssignBucketRequestDTO */
         AssignBucketRequestDTO: {
@@ -10600,6 +10647,16 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * LateNavDTO
+         * @description A fund that counts at the NAV of an earlier day, because there is none for the last day.
+         */
+        LateNavDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Day */
+            day: string;
+        };
         /** LatestQuarterDTO */
         LatestQuarterDTO: {
             /**
@@ -11400,6 +11457,15 @@ export interface components {
              */
             is_stale: boolean;
         };
+        /** MonthReturnDTO */
+        MonthReturnDTO: {
+            /** Month */
+            month: string;
+            /** Portfolio Pct */
+            portfolio_pct: number;
+            /** Index Pct */
+            index_pct: number;
+        };
         /** MorningReviewPacketDTO */
         MorningReviewPacketDTO: {
             /** Review Date */
@@ -12109,6 +12175,12 @@ export interface components {
             Economic_NAV_THB?: number | null;
             /** Realized Pnl Total */
             Realized_PnL_Total?: number | null;
+            /** Profit Unrealized */
+            Profit_Unrealized?: number | null;
+            /** Profit Realized */
+            Profit_Realized?: number | null;
+            /** Profit Day */
+            Profit_Day?: number | null;
             /** Asset Class Values Thb */
             Asset_Class_Values_THB?: {
                 [key: string]: number;
@@ -17112,6 +17184,88 @@ export interface components {
             /** Weekly Summary */
             weekly_summary: string;
         };
+        /**
+         * YearPointDTO
+         * @description Returns in percent since the start of the year.
+         */
+        YearPointDTO: {
+            /** Day */
+            day: string;
+            /** Portfolio Pct */
+            portfolio_pct: number;
+            /** Index Pct */
+            index_pct: number;
+            /** Held Pct */
+            held_pct?: number | null;
+        };
+        /**
+         * YearResultDTO
+         * @description One year in THB, without cash and dividends.
+         */
+        YearResultDTO: {
+            /** Year */
+            year: number;
+            /** Measured From */
+            measured_from: string;
+            /** Last Day */
+            last_day: string;
+            /** Start Value */
+            start_value: number;
+            /** Net Bought */
+            net_bought: number;
+            /** Profit */
+            profit: number;
+            /** End Value */
+            end_value: number;
+            /** Realized */
+            realized: number;
+            /** Unrealized Change */
+            unrealized_change: number;
+            /** Portfolio Pct */
+            portfolio_pct: number;
+            /** Index Pct */
+            index_pct: number;
+            /** Held Pct */
+            held_pct?: number | null;
+            /** Index Profit */
+            index_profit?: number | null;
+            /** Assets */
+            assets: components["schemas"]["AssetProfitDTO"][];
+            /** Estimated Trades */
+            estimated_trades: string[];
+            /** Points */
+            points: components["schemas"]["YearPointDTO"][];
+            /** Months */
+            months: components["schemas"]["MonthReturnDTO"][];
+        };
+        /** YearlyProblemDTO */
+        YearlyProblemDTO: {
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_trades" | "statement" | "holdings" | "prices" | "split" | "totals" | "failed";
+            /**
+             * Symbols
+             * @default []
+             */
+            symbols: string[];
+        };
+        /** YearlyReportDTO */
+        YearlyReportDTO: {
+            /** Refreshing */
+            refreshing: boolean;
+            problem?: components["schemas"]["YearlyProblemDTO"] | null;
+            /** Built At */
+            built_at?: string | null;
+            /**
+             * Late Navs
+             * @default []
+             */
+            late_navs: components["schemas"]["LateNavDTO"][];
+            /** Years */
+            years: components["schemas"]["YearResultDTO"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -18825,6 +18979,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PerformanceSnapshotDTO"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_yearly_report_api_portfolio_actual_yearly_get: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YearlyReportDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_yearly_report_api_portfolio_actual_yearly_refresh_post: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YearlyReportDTO"];
                 };
             };
             /** @description Validation Error */

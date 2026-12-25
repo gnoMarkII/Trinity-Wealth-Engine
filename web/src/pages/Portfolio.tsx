@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, invalidateApiCache } from '../api/client'
 import type {
   PortfolioMetaDTO,
   ActualPortfolioStateDTO,
@@ -17,6 +17,7 @@ import { Toast } from '../components/common/Toast'
 import {
   AlertTriangleIcon,
   BoltStrategyIcon,
+  CalendarIcon,
   ChartTrendIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -40,6 +41,7 @@ const IncomeModal = lazy(() => import('../components/portfolio/Modals/IncomeModa
 const ResetConfirmModal = lazy(() => import('../components/portfolio/Modals/ResetConfirmModal'))
 const PortfolioTransactionsTab = lazy(() => import('../components/portfolio/PortfolioTransactionsTab'))
 const PortfolioIncomesTab = lazy(() => import('../components/portfolio/PortfolioIncomesTab'))
+const PortfolioYearlyTab = lazy(() => import('../components/portfolio/PortfolioYearlyTab'))
 const PortfolioAnalyticsTab = lazy(() => import('../components/portfolio/PortfolioAnalyticsTab'))
 const InvestorPrinciplesTab = lazy(() => import('../components/portfolio/essence/InvestorPrinciplesTab'))
 const PvdAllocationStudio = lazy(() => import('../components/portfolio/pvd/PvdAllocationStudio'))
@@ -96,6 +98,15 @@ const TABS = [
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <IncomeIcon className="w-4 h-4 text-emerald-500 shrink-0" />
         <span>Dividends</span>
+      </span>
+    ),
+  },
+  {
+    key: 'yearly',
+    label: (
+      <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
+        <CalendarIcon className="w-4 h-4 text-flow-blue shrink-0" />
+        <span>ผลงานรายปี</span>
       </span>
     ),
   },
@@ -351,7 +362,14 @@ function PortfolioHub() {
     void fetchAllData(false)
   }, [fetchAllData])
 
-  // Load performance when daysRange or portfolio_id changes
+  // The profit of each day comes out of the same calculation as the yearly results
+  const [yearlyRebuilds, setYearlyRebuilds] = useState(0)
+  const handleYearlyRebuilt = useCallback(() => {
+    invalidateApiCache('/api/portfolio/actual/performance')
+    setYearlyRebuilds((count) => count + 1)
+  }, [])
+
+  // Load performance when daysRange or portfolio_id changes, or its profits were worked out anew
   useEffect(() => {
     let isMounted = true
     api
@@ -361,7 +379,7 @@ function PortfolioHub() {
     return () => {
       isMounted = false
     }
-  }, [daysRange, selectedPortfolioId])
+  }, [daysRange, selectedPortfolioId, yearlyRebuilds])
 
   // Load journal when keyword or portfolio_id changes
   useEffect(() => {
@@ -1060,6 +1078,18 @@ function PortfolioHub() {
                 selectedPortfolioId={selectedPortfolioId}
                 onSuccess={handlePortfolioStateSuccess}
                 onOpenIncomeModal={() => setIncomeModalOpen(true)}
+              />
+            </div>
+          )}
+
+          {mountedTabs['yearly'] && (
+            <div className={activeTab === 'yearly' ? 'block' : 'hidden'}>
+              <PortfolioYearlyTab
+                key={selectedPortfolioId}
+                portfolioId={selectedPortfolioId}
+                active={activeTab === 'yearly'}
+                portfolio={portfolioState}
+                onRebuilt={handleYearlyRebuilt}
               />
             </div>
           )}

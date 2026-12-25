@@ -240,6 +240,10 @@ class PerformanceSnapshotDTO(BaseModel):
     Accrued_Dividend_Receivable_THB: Optional[float] = None
     Economic_NAV_THB: Optional[float] = None
     Realized_PnL_Total: Optional[float] = None
+    # Profit since the first trade and since the day before; all rows of one answer have the same source
+    Profit_Unrealized: Optional[float] = None
+    Profit_Realized: Optional[float] = None
+    Profit_Day: Optional[float] = None
     Asset_Class_Values_THB: Optional[dict[str, float]] = None
     coverage_warning: Optional[str] = None
 
@@ -250,6 +254,68 @@ class PerformanceSnapshotDTO(BaseModel):
             if abs(bd_sum - self.Total_NAV) > 1.0:
                 self.coverage_warning = f"Asset class breakdown sum ({bd_sum:,.2f} THB) differs from NAV ({self.Total_NAV:,.2f} THB)"
         return self
+
+
+class YearPointDTO(BaseModel):
+    """Returns in percent since the start of the year."""
+
+    day: str
+    portfolio_pct: float
+    index_pct: float
+    held_pct: Optional[float] = None
+
+
+class MonthReturnDTO(BaseModel):
+    month: str
+    portfolio_pct: float
+    index_pct: float
+
+
+class AssetProfitDTO(BaseModel):
+    symbol: str
+    profit: float
+
+
+class YearResultDTO(BaseModel):
+    """One year in THB, without cash and dividends."""
+
+    year: int
+    measured_from: str
+    last_day: str
+    start_value: float
+    net_bought: float
+    profit: float
+    end_value: float
+    realized: float
+    unrealized_change: float
+    portfolio_pct: float
+    index_pct: float
+    held_pct: Optional[float] = None  # the assets of the start of the year left alone
+    index_profit: Optional[float] = None  # the same money put into the index on the same days
+    assets: list[AssetProfitDTO]
+    estimated_trades: list[str]
+    points: list[YearPointDTO]
+    months: list[MonthReturnDTO]
+
+
+class YearlyProblemDTO(BaseModel):
+    reason: Literal["no_trades", "statement", "holdings", "prices", "split", "totals", "failed"]
+    symbols: list[str] = []
+
+
+class LateNavDTO(BaseModel):
+    """A fund that counts at the NAV of an earlier day, because there is none for the last day."""
+
+    symbol: str
+    day: str
+
+
+class YearlyReportDTO(BaseModel):
+    refreshing: bool
+    problem: Optional[YearlyProblemDTO] = None  # why there are no years, or why they are not up to date
+    built_at: Optional[str] = None  # Bangkok time the prices were read
+    late_navs: list[LateNavDTO] = []  # in the latest year
+    years: list[YearResultDTO]
 
 
 class JournalEntryDTO(BaseModel):

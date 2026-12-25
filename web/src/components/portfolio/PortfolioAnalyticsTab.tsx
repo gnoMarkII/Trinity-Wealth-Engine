@@ -27,19 +27,11 @@ export default function PortfolioAnalyticsTab({
     return [...performanceRows].sort((a, b) => a.Date.localeCompare(b.Date))
   }, [performanceRows])
 
-  // Heatmap daily performance conversion
-  const heatmapData = useMemo<HeatmapDay[]>(() => {
-    return sortedRows.map((r, idx) => {
-      const prev = idx > 0 ? sortedRows[idx - 1] : null
-      const dailyDelta = prev ? r.Total_NAV - prev.Total_NAV : r.Unrealized_PnL
-      return {
-        date: r.Date,
-        value: dailyDelta,
-        count: 1,
-        label: `NAV: ${formatTHB(r.Total_NAV)}`,
-      }
-    })
-  }, [sortedRows])
+  // Not the change in value, which would count money put in or taken out as profit or loss
+  const dailyProfit = useMemo<HeatmapDay[]>(
+    () => sortedRows.flatMap((r) => (r.Profit_Day == null ? [] : [{ date: r.Date, value: r.Profit_Day }])),
+    [sortedRows]
+  )
 
   // Current Holdings Asset-Type Treemap
   const treemapItems = useMemo<TreemapItem[]>(() => {
@@ -449,11 +441,10 @@ export default function PortfolioAnalyticsTab({
         )}
       </div>
 
-      {/* Trading Performance Calendar Heatmap */}
       <CalendarHeatmap
-        data={heatmapData}
-        title="Trading Performance & Daily NAV Heatmap"
-        subtitle="Daily portfolio return intensity, win rates, and consistency calendar"
+        data={dailyProfit}
+        title="กำไรขาดทุนรายวัน"
+        subtitle="เทียบกับวันก่อนหน้า ไม่นับเงินที่ซื้อเพิ่มหรือขายออก วันที่คือวันบันทึก ซึ่งใช้ราคาปิดของวันก่อน"
         unit="฿"
         colorScheme="pnl"
       />

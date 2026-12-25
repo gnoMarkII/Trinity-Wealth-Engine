@@ -43,6 +43,7 @@ import type {
   ActualWatchlistStateDTO,
   ActualGoalsResponseDTO,
   PerformanceSnapshotDTO,
+  YearlyReportDTO,
   JournalEntryDTO,
   UpsertAllocationTargetsPayload,
   AssignBucketPayload,
@@ -627,6 +628,16 @@ export const api = {
     const params = new URLSearchParams({ portfolio_id: portfolioId, days: (days ?? 0).toString() })
     return cachedGet<PerformanceSnapshotDTO[]>(`/api/portfolio/actual/performance?${params.toString()}`, 45_000)
   },
+
+  /** Not cached: the page asks again until `refreshing` is over. */
+  getYearlyReport: (portfolioId: string = 'default') =>
+    request<YearlyReportDTO>(`/api/portfolio/actual/yearly?portfolio_id=${encodeURIComponent(portfolioId)}`),
+
+  /** Reads the prices again in the background; `getYearlyReport` tells when it is done. */
+  refreshYearlyReport: (portfolioId: string = 'default') =>
+    request<YearlyReportDTO>(`/api/portfolio/actual/yearly/refresh?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'POST',
+    }),
 
   triggerPerformanceSnapshot: (refreshPrices: boolean = false, portfolioId: string = 'default') =>
     request<PerformanceSnapshotDTO[]>(`/api/portfolio/actual/performance/snapshot?refresh_prices=${refreshPrices}&portfolio_id=${encodeURIComponent(portfolioId)}`, {

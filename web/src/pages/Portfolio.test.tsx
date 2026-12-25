@@ -2,7 +2,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi, beforeAll, beforeEach } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import Portfolio from './Portfolio'
-import { api } from '../api/client'
+import { api, invalidateApiCache } from '../api/client'
 
 function CurrentQuery() {
   const [searchParams] = useSearchParams()
@@ -29,10 +29,13 @@ vi.mock('../api/client', () => ({
     getEconomicCalendar: vi.fn(),
     getActualGoals: vi.fn(),
     getActualPerformance: vi.fn(),
+    getYearlyReport: vi.fn(),
+    refreshYearlyReport: vi.fn(),
     getActualJournal: vi.fn(),
     listPortfolios: vi.fn(),
     removeHolding: vi.fn(),
   },
+  invalidateApiCache: vi.fn(),
 }))
 
 describe('Portfolio Page', () => {
@@ -429,6 +432,47 @@ describe('Portfolio Page', () => {
     })
   })
 
+  it('asks for the yearly results of the chosen portfolio once their tab is open', async () => {
+    vi.mocked(api.getYearlyReport).mockResolvedValue({
+      refreshing: false,
+      problem: { reason: 'no_trades', symbols: [] },
+      late_navs: [],
+      years: [],
+    })
+    render(
+      <MemoryRouter initialEntries={['/portfolio?portfolio_id=growth']}>
+        <Portfolio />
+      </MemoryRouter>
+    )
+    await waitFor(() => expect(api.getActualPortfolioState).toHaveBeenCalled())
+    expect(api.getYearlyReport).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'ผลงานรายปี' }))
+
+    expect(await screen.findByText(/ยังไม่มีรายการซื้อขาย จึงยังไม่มีผลงานรายปี/)).toBeInTheDocument()
+    expect(api.getYearlyReport).toHaveBeenCalledWith('growth')
+  })
+
+  it('reads the profit of each day again once the yearly results were worked out anew', async () => {
+    const report = { refreshing: false, late_navs: [], years: [] }
+    vi.mocked(api.getYearlyReport).mockResolvedValue({ ...report, built_at: '2026-02-04T06:05:09+07:00' })
+    vi.mocked(api.refreshYearlyReport).mockResolvedValue({ ...report, built_at: '2026-02-04T16:21:42+07:00' })
+    render(
+      <MemoryRouter initialEntries={['/portfolio?tab=yearly&portfolio_id=growth']}>
+        <Portfolio />
+      </MemoryRouter>
+    )
+    const button = await screen.findByRole('button', { name: 'อัปเดต' })
+    const asked = vi.mocked(api.getActualPerformance).mock.calls.length
+    vi.mocked(invalidateApiCache).mockClear()
+
+    fireEvent.click(button)
+
+    await waitFor(() => expect(api.getActualPerformance).toHaveBeenCalledTimes(asked + 1))
+    expect(vi.mocked(api.getActualPerformance).mock.lastCall?.[1]).toBe('growth')
+    expect(invalidateApiCache).toHaveBeenCalledExactlyOnceWith('/api/portfolio/actual/performance')
+  })
+
   it('switches to Analytics tab and renders PortfolioAnalyticsTab with charts and table', async () => {
     vi.mocked(api.getActualPerformance).mockResolvedValue([
       {
@@ -459,7 +503,7 @@ describe('Portfolio Page', () => {
 
     expect(await screen.findByText(/Performance History \(2 จุดข้อมูล\)/i)).toBeInTheDocument()
     expect(screen.getByText('Asset-Type Allocation (Current Holdings)')).toBeInTheDocument()
-    expect(screen.getByText('Trading Performance & Daily NAV Heatmap')).toBeInTheDocument()
+    expect(screen.getByText('กำไรขาดทุนรายวัน')).toBeInTheDocument()
     expect(screen.getByText('ตารางบันทึกประวัติ Snapshot (Table Data)')).toBeInTheDocument()
   })
 

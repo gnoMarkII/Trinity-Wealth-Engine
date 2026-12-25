@@ -85,8 +85,12 @@ class ThaiFundPricePort(ABC):
         """Fetch sorted ascending (YYYY-MM-DD, Decimal_nav) history series for a fund."""
         return []
 
-    def fetch_nav_history(self, symbol: str) -> FundNavHistory:
-        """Fetch full NAV history with explicit status and resolution provenance."""
+    def fetch_nav_history(self, symbol: str, *, refresh: bool = False) -> FundNavHistory:
+        """Fetch full NAV history with explicit status and resolution provenance.
+
+        Args:
+            refresh: Ask the provider even when a copy less than a day old is at hand.
+        """
         return FundNavHistory(status="NOT_FOUND", requested_symbol=symbol)
 
     def fetch_fund_facts(self, fund_id: str) -> FundFacts:

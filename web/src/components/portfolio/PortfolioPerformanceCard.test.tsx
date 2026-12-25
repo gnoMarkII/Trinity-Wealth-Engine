@@ -121,7 +121,14 @@ describe('PortfolioPerformanceCard', () => {
   })
 
   it('switches to total profit, sold and unsold together', () => {
-    const rows = mockRows.map((r, i) => ({ ...r, Realized_PnL_Total: [0, 1000, -20000][i]! }))
+    // The recorded profit of the last day is off; the profit view does not use it
+    const rows = mockRows.map((r, i) => ({
+      ...r,
+      Unrealized_PnL: i === 2 ? 99999 : r.Unrealized_PnL,
+      Realized_PnL_Total: 0,
+      Profit_Unrealized: r.Unrealized_PnL,
+      Profit_Realized: [0, 1000, -20000][i]!,
+    }))
     render(<PortfolioPerformanceCard performanceRows={rows} daysRange={30} onChangeDaysRange={vi.fn()} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'กำไรสะสม' }))
@@ -136,8 +143,9 @@ describe('PortfolioPerformanceCard', () => {
     expect(screen.getByText('฿55,000.00')).toBeInTheDocument()
   })
 
-  it('keeps the value view when snapshots carry no realized profit', () => {
-    render(<PortfolioPerformanceCard performanceRows={mockRows} daysRange={30} onChangeDaysRange={vi.fn()} />)
+  it('keeps the value view when the sold part is unknown', () => {
+    const rows = mockRows.map((r) => ({ ...r, Profit_Unrealized: r.Unrealized_PnL, Profit_Realized: null }))
+    render(<PortfolioPerformanceCard performanceRows={rows} daysRange={30} onChangeDaysRange={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'กำไรสะสม' })).toBeDisabled()
   })
 

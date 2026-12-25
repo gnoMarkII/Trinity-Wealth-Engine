@@ -135,6 +135,33 @@ describe('PortfolioAnalyticsTab Component (Phase 4)', () => {
     expect(screen.getByText(/Toggle between absolute THB and 100% normalized mode/i)).toBeInTheDocument()
   })
 
+  it('shows the profit of each day, not the money put in, and leaves out days without one', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 8, 26, 9))
+      const row = mockRowsWithBreakdown[0]!
+      render(
+        <PortfolioAnalyticsTab
+          performanceRows={[
+            { ...row, Date: '2026-09-24', Total_NAV: 120000, Profit_Day: null },
+            { ...row, Date: '2026-09-25', Total_NAV: 320000, Profit_Day: 1250.5 },
+            { ...row, Date: '2026-09-26', Total_NAV: 319000, Profit_Day: -1000 },
+          ]}
+          daysRange={30}
+          onChangeDaysRange={vi.fn()}
+        />
+      )
+
+      expect(screen.getByRole('button', { name: 'Date: 2026-09-24' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Date: 2026-09-25, Value: 1250.5' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Date: 2026-09-26, Value: -1000' })).toBeInTheDocument()
+      expect(screen.getByText('Total PnL').parentElement).toHaveTextContent('+฿250.5')
+      expect(screen.getByText('50.0%')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('handles older historical rows without breakdown as gaps per data integrity rules', () => {
     render(
       <PortfolioAnalyticsTab
