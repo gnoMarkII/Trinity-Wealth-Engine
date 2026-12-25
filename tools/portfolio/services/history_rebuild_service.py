@@ -7,8 +7,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 
-from tools.portfolio.domain.calculations import active_trade_rows, compute_realized_pnl_total
-from tools.portfolio.domain.history_rebuild import RebuiltHistory, rebuild_history
+from tools.portfolio.domain.calculations import (
+    active_trade_rows,
+    compute_realized_pnl_total,
+    compute_realized_pnl_ytd,
+)
+from tools.portfolio.domain.history_rebuild import RebuiltHistory, cash_by_day, rebuild_history
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.performance_port import PerformanceRepositoryPort
 from tools.portfolio.ports.price_history_port import PriceHistoryPort
@@ -40,7 +44,7 @@ class HistoryRebuildService:
     def rebuild(
         self, portfolio_id: str, through: date, cash_from: Optional[date] = None, apply: bool = False
     ) -> HistoryRebuildResult:
-        """Rebuild the days up to ``through``; snapshots recorded after it are kept.
+        """Rebuild the days up to ``through``; later snapshots are kept, with their realized P/L corrected.
 
         Args:
             cash_from: Date from which the recorded cash is reliable; no cash is counted before it.
@@ -64,11 +68,7 @@ class HistoryRebuildService:
             rates = usd_thb.result()
 
         recorded = self._perf_repo.read_history(portfolio_id=pid)
-        cash = {
-            str(r["Date"]): Decimal(str(r["Cash_Balance"]))
-            for r in recorded
-            if cash_from and str(r["Date"]) >= cash_from.isoformat() and r.get("Cash_Balance") not in (None, "")
-        }
+        cash = cash_by_day(recorded, ledger, cash_from, through) if cash_from else {}
         if apply and not any(str(r["Date"]) > through.isoformat() for r in recorded):
             raise ValueError(f"no snapshot after {through} to continue from; record today's first or rebuild fewer days")
         rebuilt = rebuild_history(ledger, prices, rates, through, cash)
@@ -79,6 +79,7 @@ class HistoryRebuildService:
                 rebuilt.rows,
                 keep_after=through.isoformat(),
                 realized_total=lambda day: compute_realized_pnl_total(ledger, day),
+                realized_ytd=lambda day: compute_realized_pnl_ytd(ledger, day),
             )
         return HistoryRebuildResult(rebuilt, recorded, backup)
 

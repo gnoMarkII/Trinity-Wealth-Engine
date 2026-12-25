@@ -1,6 +1,6 @@
 """Rebuilding the performance history from trades and closing prices."""
 import csv
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal as D
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +10,7 @@ import pytest
 from tools.portfolio.adapters.markdown.paths import _PERFORMANCE_LOG_HEADER, get_performance_filepath
 from tools.portfolio.adapters.markdown.performance_adapter import MarkdownPerformanceAdapter
 from tools.portfolio.domain.calculations import compute_realized_pnl_total
-from tools.portfolio.domain.history_rebuild import PriceHistory, rebuild_history
+from tools.portfolio.domain.history_rebuild import PriceHistory, cash_by_day, rebuild_history
 from tools.portfolio.services.history_rebuild_service import HistoryRebuildService
 
 FX = (("2026-01-01", D("30")), ("2026-01-07", D("32")))
@@ -106,6 +106,56 @@ def test_refuses_what_prices_cannot_explain(trades, prices, message):
 def test_a_split_before_the_first_purchase_is_fine():
     prices = {"AAA": _closes(("2026-01-05", "10"), splits=("2026-01-02",))}
     assert rebuild_history([BUY], prices, FX, date(2026, 1, 6)).rows
+
+
+# ---------------------------------------------------------------- cash of trades imported late
+
+
+def _imported(row, at, net, cash_adjusted="YES"):
+    millis = int(datetime.fromisoformat(at).replace(tzinfo=timezone.utc).timestamp() * 1000)
+    return {**row, "Transaction_ID": f"tx_{millis}_abc123", "Net_Amount": net, "Cash_Adjusted": cash_adjusted}
+
+
+def _snapshot(day, cash, recorded, revision="1", snapshot_id="PERF-1"):
+    return {"Date": day, "Cash_Balance": cash, "Recorded_At_UTC": recorded, "Revision": revision,
+            "Snapshot_ID": snapshot_id}
+
+
+START, END = date(2026, 1, 5), date(2026, 1, 8)
+SNAPSHOTS = [_snapshot(f"2026-01-0{n}", "50.00", f"2026-01-0{n}T01:00:00Z") for n in (5, 6, 7, 8)]
+
+
+def test_a_fund_switch_imported_later_keeps_its_money_while_in_transit():
+    switch = [
+        _imported(_trade("2026-01-06", "SELL", "10", "10"), "2026-01-09T08:00:00", "100"),
+        _imported(_trade("2026-01-08", "BUY", "10", "10", symbol="BBB"), "2026-01-09T08:00:00", "100"),
+    ]
+    assert list(cash_by_day(SNAPSHOTS, switch, START, END).values()) == [D("50"), D("150"), D("150"), D("50")]
+
+
+def test_a_late_dollar_sale_counts_from_its_trade_date_at_its_rate():
+    sale = _imported(_trade("2026-01-07", "SELL", "1", "10", currency="USD", fx="32"), "2026-01-09T08:00:00", "10")
+    assert list(cash_by_day(SNAPSHOTS, [sale], START, END).values()) == [D("50"), D("50"), D("370"), D("370")]
+    with pytest.raises(ValueError, match="exchange rate"):
+        cash_by_day(SNAPSHOTS, [{**sale, "FX_Rate": ""}], START, END)
+
+
+@pytest.mark.parametrize("change", [
+    {"Cash_Adjusted": "NO"}, {"Transaction_ID": "old-1"},
+    {"Transaction_ID": "tx_1000_abc123"},  # imported before every snapshot
+])
+def test_cash_already_recorded_or_never_moved_is_not_added(change):
+    sale = {**_imported(_trade("2026-01-05", "SELL", "1", "1"), "2026-01-09T08:00:00", "100"), **change}
+    assert set(cash_by_day(SNAPSHOTS, [sale], START, END).values()) == {D("50")}
+
+
+def test_cash_comes_from_the_latest_revision_and_from_the_first_reliable_day():
+    rows = [
+        _snapshot("2026-01-05", "1", "2026-01-05T01:00:00Z"),
+        _snapshot("2026-01-06", "3", "2026-01-06T03:00:00Z", revision="2"),
+        _snapshot("2026-01-06", "2", "2026-01-06T01:00:00Z"),
+    ]
+    assert cash_by_day(rows, [], date(2026, 1, 6), date(2026, 1, 7)) == {"2026-01-06": D("3"), "2026-01-07": D("3")}
 
 
 # ---------------------------------------------------------------- service and file
@@ -209,3 +259,32 @@ def test_total_realized_adds_up_all_years_to_the_date():
         _trade("2026-02-01", "SELL", "1", "1", realized="5.00"),
     ]
     assert compute_realized_pnl_total(rows, "2026-01-05") == D("69.50")
+
+
+def test_rebuilding_again_changes_nothing_and_kept_days_get_the_right_gain(tmp_vault):
+    sale = _imported(_trade("2026-01-06", "SELL", "40", "12", realized="80.00"), "2026-01-08T00:00:00", "480")
+    service = _service(units=60, trades=(BUY, sale))
+    for day in ("2026-01-06", "2026-01-07"):
+        _record(day, "1000.00", cash="25.00")
+    _record("2026-01-08", "1500.00", cash="25.00")
+    _record("2026-01-08", "1400.00", cash="505.00", sequence="8")
+    path = get_performance_filepath("default")
+    for stamp, day in (("2026-01-06", 1), ("2026-01-07", 2)):  # recorded on the day itself
+        lines = path.read_text(encoding="utf-8").splitlines()
+        cells = next(csv.reader([lines[day]]))
+        lines[day] = lines[day].replace(cells[_PERFORMANCE_LOG_HEADER.index("Recorded_At_UTC")], f"{stamp}T01:00:00Z")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def rebuild():
+        service.rebuild("default", date(2026, 1, 7), date(2026, 1, 6), apply=True)
+        with path.open(encoding="utf-8", newline="") as handle:
+            return [{k: v for k, v in r.items() if k != "Recorded_At_UTC"} for r in csv.DictReader(handle)]
+
+    first = rebuild()
+    assert [(r["Date"], r["Cash_Balance"], r["Total_NAV_THB"]) for r in first[:2]] == [
+        ("2026-01-06", "0.00", "1000.00"), ("2026-01-07", "505.00", "1225.00"),
+    ]
+    assert [(r["Total_NAV_THB"], r["Realized_PnL_YTD"], r["Realized_PnL_Total"]) for r in first[2:]] == [
+        ("1500.00", "0.00", "80.00"), ("1400.00", "80.00", "80.00"),
+    ]
+    assert rebuild() == first

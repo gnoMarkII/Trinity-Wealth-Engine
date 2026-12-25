@@ -144,7 +144,7 @@ class ArrGoldParserAdapter(ArrGoldParserPort):
             log.warning("No reference number found in ARR Gold email")
             return []
 
-        # 3. Extract Trade Date (YYYY-MM-DD HH:MM:SS)
+        # 3. Extract Trade Date (YYYY-MM-DD HH:MM:SS). The time decides which of two trades on one day counts first.
         trade_date = ""
         date_match = re.search(r"(?<!\d)(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})", flat_text)
         if date_match:
@@ -153,7 +153,7 @@ class ArrGoldParserAdapter(ArrGoldParserPort):
             # Fallback to date only
             date_only = re.search(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)", flat_text)
             if date_only:
-                trade_date = f"{date_only.group(1).strip()} 00:00:00"
+                trade_date = date_only.group(1).strip()
 
         if not trade_date:
             log.warning("No trade date found in ARR Gold email %s", ref_no)
@@ -220,7 +220,7 @@ class ArrGoldParserAdapter(ArrGoldParserPort):
 
         item = TradeImportItem(
             item_id=item_id,
-            trade_date=trade_date[:10],
+            trade_date=trade_date,
             settlement_date=trade_date[:10],
             symbol=GOLD_SYMBOL,
             action=action,  # type: ignore
@@ -278,7 +278,8 @@ class ArrGoldParserAdapter(ArrGoldParserPort):
 
                 # Normalize date (DD/MM/YYYY or ISO) via core datetime_utils
                 parsed_d = parse_thai_or_iso_date(raw_date)
-                iso_date = format_iso_date(parsed_d) if parsed_d else raw_date.split()[0]
+                raw_day, raw_time = raw_date.split()
+                iso_date = format_iso_date(parsed_d) if parsed_d else raw_day
 
                 action = "BUY" if act_raw == "BUY" else "SELL"
                 units, amount = _unpack_units_and_amount(glued, price)
@@ -294,7 +295,7 @@ class ArrGoldParserAdapter(ArrGoldParserPort):
 
                 item = TradeImportItem(
                     item_id=f"ARR_{ref_no}",
-                    trade_date=iso_date,
+                    trade_date=f"{iso_date} {raw_time}",
                     settlement_date=iso_date,
                     symbol=GOLD_SYMBOL,
                     action=action,  # type: ignore

@@ -80,6 +80,74 @@ def _reject_unsupported(symbol: str, trades: list[dict], history: PriceHistory, 
             raise ValueError(f"{symbol} was split on {split}, after it was bought; its closes do not match the units")
 
 
+def _imported_at(row: Mapping[str, Any]) -> Optional[datetime]:
+    """When a trade entered the ledger, from its ``tx_<milliseconds>_<random>`` id."""
+    parts = str(row.get("Transaction_ID") or "").split("_")
+    if len(parts) != 3 or parts[0] != "tx" or not parts[1].isdigit():
+        return None
+    return datetime.fromtimestamp(int(parts[1]) / 1000, timezone.utc)
+
+
+def _cash_effect(row: Mapping[str, Any]) -> Decimal:
+    net, rate = row.get("Net_Amount"), row.get("FX_Rate")
+    if str(row["Currency"]).strip().upper() == "THB":
+        rate = "1"
+    if net in (None, "") or rate in (None, ""):
+        raise ValueError(f"{row['Symbol']} on {str(row['Timestamp'])[:10]} has no net amount or exchange rate")
+    amount = Decimal(str(net)) * Decimal(str(rate))
+    return amount if str(row["Action"]).upper() == "SELL" else -amount
+
+
+def cash_by_day(
+    recorded: Sequence[Mapping[str, Any]], trade_rows: Sequence[dict], cash_from: date, through: date
+) -> dict[str, Decimal]:
+    """Cash at the end of each day from ``cash_from``, from the recorded snapshots.
+
+    A trade imported days later counts from its trade date, so the money of a sale does not
+    disappear between the sale and its import. A snapshot recorded after the import already has it.
+    """
+    known: dict[str, tuple[int, Decimal, Optional[datetime]]] = {}
+    for row in recorded:
+        if row.get("Cash_Balance") in (None, ""):
+            continue
+        day = date.fromisoformat(str(row["Date"])[:10])
+        if str(row.get("Snapshot_ID") or "").startswith(REBUILT_ID_PREFIX):
+            day -= timedelta(days=1)  # a rebuilt row holds the cash of the day before
+        revision = int(row.get("Revision") or 0)
+        if day < cash_from or revision < known.get(day.isoformat(), (0,))[0]:
+            continue
+        stamp = str(row.get("Recorded_At_UTC") or "")
+        recorded_at = datetime.fromisoformat(stamp.replace("Z", "+00:00")) if stamp else None
+        known[day.isoformat()] = (revision, Decimal(str(row["Cash_Balance"])), recorded_at)
+    if not known:
+        return {}
+
+    moves = [
+        (str(row["Timestamp"])[:10], _imported_at(row), row)
+        for row in active_trade_rows(list(trade_rows))
+        if str(row.get("Cash_Adjusted") or "").strip().upper() == "YES"
+    ]
+    result: dict[str, Decimal] = {}
+    first = min(known)
+    day, (_, cash, recorded_at) = date.fromisoformat(first), known[first]
+    since = first
+    while day <= through:
+        label = day.isoformat()
+        if label in known:
+            since, (_, cash, recorded_at) = label, known[label]
+        result[label] = cash + sum(
+            (
+                _cash_effect(row)
+                for traded, imported, row in moves
+                if traded <= label
+                and (traded > since or (imported and recorded_at and imported > recorded_at))
+            ),
+            Decimal("0"),
+        )
+        day += timedelta(days=1)
+    return result
+
+
 def rebuild_history(
     trade_rows: Sequence[dict],
     prices: Mapping[str, PriceHistory],

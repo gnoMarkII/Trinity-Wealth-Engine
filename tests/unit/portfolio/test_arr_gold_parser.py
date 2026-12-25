@@ -112,7 +112,7 @@ def test_parse_2026_buy_gold():
     it = items[0]
     assert it.action == "BUY"
     assert it.confirmation_no == "B26061208401"
-    assert it.trade_date == "2026-06-12"
+    assert (it.trade_date, it.settlement_date) == ("2026-06-12 16:23:30", "2026-06-12")
     assert it.units == Decimal("1.000000")
     assert it.price == Decimal("4221.5300")
     assert it.net_amount == Decimal("4221.53")
@@ -130,7 +130,7 @@ def test_parse_2026_sell_gold():
     it = items[0]
     assert it.action == "SELL"
     assert it.confirmation_no == "S26051805698"
-    assert it.trade_date == "2026-05-18"
+    assert it.trade_date == "2026-05-18 14:51:29"
     assert it.units == Decimal("1.000000")
     assert it.price == Decimal("4540.2700")
     assert it.net_amount == Decimal("4540.27")
@@ -144,7 +144,7 @@ def test_parse_2025_buy_gold():
     it = items[0]
     assert it.action == "BUY"
     assert it.confirmation_no == "B25092602371"
-    assert it.trade_date == "2025-09-26"
+    assert it.trade_date == "2025-09-26 10:47:04"
     assert it.units == Decimal("1.000000")
     assert it.price == Decimal("3745.7500")
     assert it.net_amount == Decimal("3745.75")
@@ -157,7 +157,7 @@ def test_parse_2025_sell_fractional_gold():
     it = items[0]
     assert it.action == "SELL"
     assert it.confirmation_no == "S25092601596"
-    assert it.trade_date == "2025-09-26"
+    assert it.trade_date == "2025-09-26 10:10:10"
     assert it.units == Decimal("0.500000")
     assert it.price == Decimal("3735.5400")
     assert it.net_amount == Decimal("1867.77")
@@ -193,3 +193,31 @@ def test_unpack_units_and_amount():
     assert u == Decimal("1.00")
     assert a == Decimal("4221.53")
 
+
+def _statement(monkeypatch, *lines):
+    from tools.portfolio.adapters.arr_gold import arr_gold_parser_adapter as adapter
+
+    page = type("Page", (), {"extract_text": lambda self: "\n".join(lines)})()
+    monkeypatch.setattr(adapter.pypdf, "PdfReader", lambda _: type("Reader", (), {"pages": [page]})())
+    return ArrGoldParserAdapter().parse_daily_statement_pdf(b"%PDF-")
+
+
+def test_statement_and_email_describe_the_same_trade(monkeypatch):
+    """The fingerprint leaves the time out, so trades imported before it was kept are still recognised."""
+    from tools.portfolio.adapters.arr_gold.arr_gold_parser_adapter import _compute_fingerprint
+
+    sold, bought = _statement(
+        monkeypatch,
+        "26/09/2025 10:10:10 S25092601596 Sell 3,735.54 0.501,867.77",
+        "26/09/2025 10:47:04 B25092602371 Buy -3,745.75 1.00-3,745.75",
+    )
+    [mailed] = ArrGoldParserAdapter().parse_trade_html(SAMPLE_HTML_2025_SELL_FRACTIONAL, "Sell Gold")
+    assert sold == mailed
+    assert (bought.trade_date, bought.settlement_date) == ("2025-09-26 10:47:04", "2025-09-26")
+    assert sold.fingerprint == _compute_fingerprint("S25092601596", "2025-09-26", "SELL", sold.units, sold.price)
+
+
+def test_email_without_a_time_keeps_the_date_alone():
+    html = SAMPLE_HTML_2025_BUY.replace("2025-09-26 10:47:04", "2025-09-26")
+    [it] = ArrGoldParserAdapter().parse_trade_html(html, "Buy Gold")
+    assert it.trade_date == "2025-09-26"

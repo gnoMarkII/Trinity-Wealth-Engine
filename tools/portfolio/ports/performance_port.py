@@ -20,11 +20,17 @@ class PerformanceRepositoryPort(ABC):
         ...
 
     def replace_history(
-        self, portfolio_id: str, rows: Sequence[Dict], keep_after: str, realized_total: Callable[[str], Decimal]
+        self,
+        portfolio_id: str,
+        rows: Sequence[Dict],
+        keep_after: str,
+        realized_total: Callable[[str], Decimal],
+        realized_ytd: Callable[[str], Decimal],
     ) -> str:
         """Replace all snapshots dated up to ``keep_after`` with ``rows``; later ones are kept.
 
-        Kept snapshots without a total realized P/L get it from ``realized_total(date)``.
+        The latest kept snapshot of each day gets its realized P/L from ``realized_total(date)`` and
+        ``realized_ytd(date)``; superseded ones only gain a missing total.
         Returns where the replaced history was backed up.
         """
         raise NotImplementedError

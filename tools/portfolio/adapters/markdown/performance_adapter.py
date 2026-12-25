@@ -181,7 +181,12 @@ class MarkdownPerformanceAdapter(PerformanceRepositoryPort):
             _atomic_write_to(path, _to_csv(existing))
 
     def replace_history(
-        self, portfolio_id: str, rows: Sequence[Dict], keep_after: str, realized_total: Callable[[str], Decimal]
+        self,
+        portfolio_id: str,
+        rows: Sequence[Dict],
+        keep_after: str,
+        realized_total: Callable[[str], Decimal],
+        realized_ytd: Callable[[str], Decimal],
     ) -> str:
         pid = validate_portfolio_id(portfolio_id)
         if not rows:
@@ -190,8 +195,15 @@ class MarkdownPerformanceAdapter(PerformanceRepositoryPort):
             path = get_performance_filepath(pid)
             assert_write_allowed(path)
             kept = [row for row in _read_csv(path) if row["Date"][:10] > keep_after]
+            latest: Dict[str, Dict] = {}
             for row in kept:
                 row["Realized_PnL_Total"] = row["Realized_PnL_Total"] or _money(realized_total(row["Date"][:10]))
+                day = row["Date"][:10]
+                if day not in latest or int(row["Revision"] or 0) >= int(latest[day]["Revision"] or 0):
+                    latest[day] = row
+            for day, row in latest.items():
+                row["Realized_PnL_Total"] = _money(realized_total(day))
+                row["Realized_PnL_YTD"] = _money(realized_ytd(day))
             now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             rebuilt = [
                 {
