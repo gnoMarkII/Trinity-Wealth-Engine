@@ -64,6 +64,42 @@ describe('Terminal V2 Phase 3 Institutional Charts', () => {
     expect(screen.getByText('66.7%')).toBeInTheDocument()
   })
 
+  it('CalendarHeatmap ends on the local day early in the morning', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 11, 25, 6, 30))
+      render(<CalendarHeatmap data={[{ date: '2026-12-25', value: 500 }]} title="Calendar" />)
+      const days = screen.getAllByRole('button', { name: /^Date: / })
+      expect(days).toHaveLength(84)
+      expect(days[83]).toHaveAccessibleName('Date: 2026-12-25, Value: 500')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([21, 24, 27])('CalendarHeatmap puts every day on its weekday row (today = %i Dec)', (day) => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 11, day, 12))
+      render(<CalendarHeatmap data={[]} title="Calendar" />)
+      const days = screen.getAllByRole('button', { name: /^Date: / })
+      expect(days).toHaveLength(84)
+      const rowOf = (el: Element) => Array.from(el.parentElement!.children).indexOf(el)
+      const labelRow: Record<number, number> = {
+        1: rowOf(screen.getByText('M')),
+        3: rowOf(screen.getByText('W')),
+        5: rowOf(screen.getByText('F')),
+      }
+      for (const el of days) {
+        const weekday = new Date(`${el.getAttribute('aria-label')!.slice(6)}T12:00:00`).getDay()
+        expect(rowOf(el)).toBe((weekday + 6) % 7)
+        if (weekday in labelRow) expect(rowOf(el)).toBe(labelRow[weekday])
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('OptionsOiStrikeLadder renders call/put open interest and invariant note', () => {
     const strikes = [
       { strike: 120, callOi: 5000, putOi: 2000 },

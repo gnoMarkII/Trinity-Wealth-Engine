@@ -6,6 +6,12 @@ const THAI_SHORT_FORMATTER = new Intl.DateTimeFormat('th-TH', {
   year: 'numeric',
 })
 
+/** YYYY-MM-DD of the day on the user's clock; toISOString() gives yesterday before 07:00 in Thailand. */
+export function localDateKey(date: Date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 export function formatThaiShortDate(value?: string | Date | null): string {
   if (!value) return 'N/A'
   const date = value instanceof Date ? value : new Date(value)

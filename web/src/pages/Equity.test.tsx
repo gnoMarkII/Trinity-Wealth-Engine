@@ -1,6 +1,6 @@
 import { render, screen, waitFor, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { api } from '../api/client'
 import { mockEquitySummary, mockEquityDetailAAPL } from '../mocks/equity'
@@ -36,6 +36,11 @@ vi.mock('../api/client', () => {
 })
 
 describe('Equity Page & normalizeTicker', () => {
+  // The first import compiles the whole page; keep that out of the first test's 5 seconds
+  beforeAll(async () => {
+    await import('./Equity')
+  }, 60_000)
+
   beforeEach(() => {
     cleanup()
     vi.clearAllMocks()

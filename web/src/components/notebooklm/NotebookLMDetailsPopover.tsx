@@ -113,7 +113,7 @@ export const NotebookLMDetailsPopover: React.FC<NotebookLMDetailsPopoverProps> =
         width: `${coords.width}px`,
         maxHeight: `${coords.maxHeight}px`,
       }}
-      className="z-[90] overflow-y-auto custom-scrollbar rounded-2xl border border-sky-200/90 bg-white/98 p-4 shadow-[0_18px_48px_rgba(15,23,42,0.18)] backdrop-blur-xl animate-dropdown-in"
+      className="z-[90] overflow-y-auto custom-scrollbar rounded-2xl border border-sky-200/90 bg-white/[0.98] p-4 shadow-[0_18px_48px_rgba(15,23,42,0.18)] backdrop-blur-xl animate-dropdown-in"
     >
       {children}
     </div>,

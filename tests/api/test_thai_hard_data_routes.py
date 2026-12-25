@@ -127,3 +127,23 @@ def test_sync_keyless_endpoint_delegates_to_service(tmp_path: Path, monkeypatch)
     finally:
         app.dependency_overrides.pop(require_session, None)
         app.dependency_overrides.pop(get_thai_hard_data_service, None)
+
+
+def test_figure_dated_today_is_accepted_early_in_the_morning(tmp_path: Path, monkeypatch):
+    """At 06:30 in Bangkok the UTC day is still yesterday; today's figure is not in the future."""
+    from datetime import datetime, timezone
+
+    from application.macro import thai_hard_data_service as module
+
+    class EarlyMorning(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 24, 23, 30, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(module, "datetime", EarlyMorning)
+    service = _build_isolated_service(tmp_path)
+    snapshot = service.record_official_release(
+        series_id="TH_CPI_YOY", value=1.2, period="2026-12", observed_at="2026-12-25"
+    )
+    record = next(r for r in snapshot["records"] if r["series_id"] == "TH_CPI_YOY")
+    assert (record["observed_at"], record["published_at"]) == ("2026-12-25", "2026-12-25")

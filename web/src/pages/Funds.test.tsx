@@ -152,8 +152,9 @@ describe('Funds Workspace Page', () => {
       expect(api.getFundConstituents).toHaveBeenCalledWith('KT70/30-NT', 'pvd_1')
     })
 
-    expect(screen.getByRole('heading', { name: 'KT70/30-NT' })).toBeInTheDocument()
-    expect(screen.getByText('Microsoft Corp')).toBeInTheDocument()
+    // The request going out does not mean its answer is on screen yet
+    expect(await screen.findByRole('heading', { name: 'KT70/30-NT' })).toBeInTheDocument()
+    expect(await screen.findByText('Microsoft Corp')).toBeInTheDocument()
   })
 
   it('renders compare mode with Base-100 chart, weekly correlation, and overlap from ?compare= param', async () => {
@@ -174,7 +175,7 @@ describe('Funds Workspace Page', () => {
       })
     })
 
-    expect(screen.getByRole('img', { name: /กราฟเปรียบเทียบ Base-100 ช่วง 3Y/ })).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: /กราฟเปรียบเทียบ Base-100 ช่วง 3Y/ })).toBeInTheDocument()
     expect(screen.getAllByText('0.84')).toHaveLength(2)
     expect(screen.getByText('Microsoft')).toBeInTheDocument()
   })
@@ -301,7 +302,7 @@ describe('Funds Workspace Page', () => {
     const compareInput = screen.getByLabelText('ค้นหากองทุนเพื่อเพิ่มเปรียบเทียบ')
     await waitFor(() => expect(compareInput).toHaveFocus())
 
-    fireEvent.click(screen.getByRole('button', { name: '+ B-GLOBAL' }))
+    fireEvent.click(await screen.findByRole('button', { name: '+ B-GLOBAL' }))
     await waitFor(() => {
       expect(api.compareFunds).toHaveBeenCalledWith({
         symbols: ['SCBS&P500E', 'B-GLOBAL'],

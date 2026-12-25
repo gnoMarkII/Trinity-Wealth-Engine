@@ -768,7 +768,7 @@ export default function ManagerKanbanView({
         {selectedCard && (
           <>
             <div
-              className="absolute inset-0 z-20 bg-slate-900/12 backdrop-blur-[2px] transition-opacity"
+              className="absolute inset-0 z-20 bg-slate-900/[0.12] backdrop-blur-[2px] transition-opacity"
               onClick={handleCloseInspector}
               aria-hidden="true"
             />

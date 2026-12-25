@@ -12,6 +12,7 @@ from application.macro.digest_ports import (
     DigestStoragePort,
     DigestTranscriptPort,
 )
+from core.market_calendar import BANGKOK_TZ
 from core.news_digest.engine import evaluate_freshness
 from core.news_digest.models import PreLLMNewsCandidate
 
@@ -224,8 +225,9 @@ class DigestApplicationService:
             )
 
         now_utc = datetime.now(timezone.utc)
-        date_str = now_utc.strftime("%Y-%m-%d")
-        period = "morning" if now_utc.hour < 12 else "evening"
+        now_local = now_utc.astimezone(BANGKOK_TZ)  # history keeps one digest per day of the user
+        date_str = now_local.strftime("%Y-%m-%d")
+        period = "morning" if now_local.hour < 12 else "evening"
         now_iso = now_utc.isoformat()
 
         # Map candidate details back onto synthesized items
@@ -409,8 +411,9 @@ class DigestApplicationService:
         )
 
         now_time = datetime.now(timezone.utc)
-        date_str = now_time.strftime("%Y-%m-%d")
-        from_date_str = (now_time - timedelta(days=days)).strftime("%Y-%m-%d")
+        now_local = now_time.astimezone(BANGKOK_TZ)
+        date_str = now_local.strftime("%Y-%m-%d")
+        from_date_str = (now_local - timedelta(days=days)).strftime("%Y-%m-%d")
         now_iso = now_time.isoformat()
 
         # Build items payload

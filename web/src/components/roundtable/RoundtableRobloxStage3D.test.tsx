@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as THREE from 'three'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GuruAvatarStage } from './GuruAvatarStage'
 import { getAvatarLook } from './avatarLooks'
 import { SPEAKER_META_MAP, STAGE_SEAT_ORDER, type SpeakerVisualMeta } from './personas'
@@ -54,6 +54,11 @@ function makeTurn(overrides: Partial<RoundtableTurnDTO> = {}): RoundtableTurnDTO
 }
 
 describe('Roundtable Roblox 3D Choreography & View Switcher', () => {
+  // The stage is loaded on demand; on a busy machine that alone can outlast a query's one-second wait
+  beforeAll(async () => {
+    await import('./RoundtableRobloxStage3D')
+  }, 60_000)
+
   beforeEach(() => {
     window.localStorage.clear()
   })

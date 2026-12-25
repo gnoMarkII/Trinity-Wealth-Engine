@@ -1,5 +1,5 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeAll, beforeEach } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import Portfolio from './Portfolio'
 import { api } from '../api/client'
@@ -36,6 +36,16 @@ vi.mock('../api/client', () => ({
 }))
 
 describe('Portfolio Page', () => {
+  // The page loads its tabs on demand; on a busy machine that alone can outlast a query's one-second wait
+  beforeAll(async () => {
+    await Promise.all(Object.values(import.meta.glob([
+      '../components/portfolio/*Tab.tsx',
+      '../components/portfolio/Modals/*Modal.tsx',
+      '../components/portfolio/essence/InvestorPrinciplesTab.tsx',
+      '../components/portfolio/pvd/PvdAllocationStudio.tsx',
+    ])).map((load) => load()))
+  }, 60_000)
+
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(api.listPortfolios).mockResolvedValue([

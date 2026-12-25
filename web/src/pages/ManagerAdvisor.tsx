@@ -919,7 +919,7 @@ export default function ManagerAdvisor() {
           <div
             onClick={() => setBoardCopilotOpen(false)}
             aria-hidden="true"
-            className="absolute inset-0 z-30 bg-slate-900/12 backdrop-blur-[1px] 2xl:hidden"
+            className="absolute inset-0 z-30 bg-slate-900/[0.12] backdrop-blur-[1px] 2xl:hidden"
           />
         )}
 

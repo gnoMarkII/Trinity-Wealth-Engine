@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { getErrorMessage } from '../utils/errorUtils'
+import { localDateKey } from '../lib/dateFormat'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
@@ -496,7 +497,7 @@ function NewsDigest({ activeTab, onSelectTab }: { activeTab: NewsTab; onSelectTa
   // Open Journal Modal
   const handleOpenJournalModal = (item: DailyDigestItemDTO) => {
     setJournalItem(item)
-    const dateStr = new Date().toISOString().slice(0, 10)
+    const dateStr = localDateKey()
     const tickerTag = item.affected_tickers.length > 0 ? ` [${item.affected_tickers.join(', ')}]` : ''
     const prefill = `### ${dateStr} - ${item.thai_headline}${tickerTag}\n\n**เหตุการณ์ (What Happened):**\n${item.what_happened}\n\n**ผลกระทบต่อพอร์ต & วิทยานิพนธ์ (Why It Matters):**\n${item.why_it_matters}\n\n**สัญญาณวิทยานิพนธ์:** ${item.thesis_signal}\n**ที่มา:** ${item.source} (${item.link})`
     setJournalContent(prefill)

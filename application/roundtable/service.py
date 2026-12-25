@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 import json
 import logging
 import re
@@ -28,6 +28,7 @@ from application.roundtable.ports import (
     ThesisUpdaterPort,
     VaultNoteWriterPort,
 )
+from core.market_calendar import BANGKOK_TZ
 from core.roundtable.models import (
     GEMINI_VOICE_CATALOG,
     GURU_PERSONA_CATALOG,
@@ -425,7 +426,7 @@ class RoundtableApplicationService:
                         settlement_status="settled",
                         settled_return_pct=sc.raw_return_pct,
                         settled_alpha_pct=sc.alpha_pct,
-                        settled_at_date=datetime.now(timezone.utc).date().isoformat(),
+                        settled_at_date=datetime.now(BANGKOK_TZ).date().isoformat(),
                         reflection_lesson=lesson,
                     )
                     packet = replace(packet, past_scorecard=replace(sc, reflection_lesson=lesson))

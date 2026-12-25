@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { localDateKey } from '../../lib/dateFormat'
 
 export interface HeatmapDay {
   date: string // YYYY-MM-DD
@@ -56,7 +57,7 @@ export const CalendarHeatmap: React.FC<CalendarHeatmapProps> = ({
     for (let i = totalDays - 1; i >= 0; i--) {
       const d = new Date(now)
       d.setDate(d.getDate() - i)
-      const dateStr = d.toISOString().split('T')[0] ?? ''
+      const dateStr = localDateKey(d)
       const dayOfWeek = d.getDay() // 0 = Sun, 1 = Mon ...
       const monthStr = d.toLocaleDateString('en-US', { month: 'short' })
       days.push({
@@ -93,20 +94,21 @@ export const CalendarHeatmap: React.FC<CalendarHeatmapProps> = ({
     }
   }
 
-  // Group into columns of 7 days
+  // One column per calendar week, Monday first, so each row is one weekday
   const columns = React.useMemo(() => {
     const cols: typeof daysGrid[] = []
     let current: typeof daysGrid = []
     daysGrid.forEach((d) => {
-      current.push(d)
-      if (current.length === 7) {
+      if (d.dayOfWeek === 1 && current.length > 0) {
         cols.push(current)
         current = []
       }
+      current.push(d)
     })
     if (current.length > 0) cols.push(current)
     return cols
   }, [daysGrid])
+  const blankDays = ((daysGrid[0]?.dayOfWeek ?? 1) + 6) % 7 // weekdays before the first day shown
 
   return (
     <div
@@ -157,16 +159,22 @@ export const CalendarHeatmap: React.FC<CalendarHeatmapProps> = ({
           {/* Day of week labels + columns */}
           <div className="flex gap-1.5 items-start">
             {/* Day of week indicator */}
-            <div className="flex flex-col gap-1.5 pt-1 text-[11px] font-medium text-slate-500 w-6 shrink-0">
-              <span className="h-3 leading-3">M</span>
-              <span className="h-3 leading-3">W</span>
-              <span className="h-3 leading-3">F</span>
+            <div className="flex flex-col gap-1.5 text-[11px] font-medium text-slate-500 w-6 shrink-0">
+              {['M', '', 'W', '', 'F', '', ''].map((label, row) => (
+                <span key={row} className="h-3.5 leading-[14px]">
+                  {label}
+                </span>
+              ))}
             </div>
 
             {/* Weeks columns */}
             <div className="flex gap-1.5">
               {columns.map((col, colIdx) => (
                 <div key={colIdx} className="flex flex-col gap-1.5">
+                  {colIdx === 0 &&
+                    Array.from({ length: blankDays }, (_, i) => (
+                      <span key={i} aria-hidden="true" className="h-3.5 w-3.5" />
+                    ))}
                   {col.map((cell) => {
                     const isHovered = hoveredDay?.date === cell.dateStr
                     return (

@@ -9,11 +9,12 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
 from application.macro.ports import ThaiHardDataPort
+from core.market_calendar import BANGKOK_TZ
 
 log = logging.getLogger(__name__)
 
@@ -250,7 +251,7 @@ class ThaiHardDataApplicationService:
         )
         iso_observed = _normalize_observed_at(period, observed_at)
 
-        today_str = as_of_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today_str = as_of_date or datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d")
         obs_dt = datetime.strptime(iso_observed, "%Y-%m-%d")
         today_dt = datetime.strptime(today_str, "%Y-%m-%d")
         if obs_dt > today_dt:
@@ -281,7 +282,7 @@ class ThaiHardDataApplicationService:
         return self._build_snapshot(raw, as_of_date=as_of_date)
 
     def _build_snapshot(self, raw: Dict[str, Any], as_of_date: Optional[str] = None) -> Dict[str, Any]:
-        today_str = as_of_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today_str = as_of_date or datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d")
         today_dt = datetime.strptime(today_str, "%Y-%m-%d")
         records_map = raw.get("records") if isinstance(raw, dict) else {}
         if not isinstance(records_map, dict):
