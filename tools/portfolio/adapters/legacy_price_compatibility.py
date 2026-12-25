@@ -39,6 +39,9 @@ class LegacyPriceCompatibilityAdapter(MarketPricePort):
         return getattr(self._delegate, "equity_provider", None)
 
     def fetch_price(self, symbol: str, currency: Literal["THB", "USD"]) -> Optional[float]:
+        return self.fetch_quote(symbol, currency)[0]
+
+    def fetch_quote(self, symbol: str, currency: Literal["THB", "USD"]) -> Tuple[Optional[float], Optional[str]]:
         trading = self._legacy_trading()
         legacy = getattr(trading, "fetch_latest_price", None)
         if callable(legacy) and getattr(legacy, "__module__", "") != "tools.portfolio.trading":
@@ -46,11 +49,11 @@ class LegacyPriceCompatibilityAdapter(MarketPricePort):
             with ThreadPoolExecutor(max_workers=1) as executor:
                 future = executor.submit(legacy, symbol, currency)
                 try:
-                    return future.result(timeout=timeout)
+                    return future.result(timeout=timeout), None
                 except TimeoutError:
                     future.cancel()
-                    return None
-        return self._delegate.fetch_price(symbol, currency)
+                    return None, None
+        return self._delegate.fetch_quote(symbol, currency)
 
     def fetch_fx_rate(
         self,

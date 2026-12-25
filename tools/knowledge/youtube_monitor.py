@@ -9,11 +9,16 @@ from pathlib import Path
 from langchain_core.tools import tool
 from core.retry import with_retry
 from tools._atomic_io import _atomic_write_to
+from core.logger import get_logger
+
+log = get_logger(__name__)
+
+_TIMEOUT_SECONDS = 10
 
 def _fetch_rss_with_retry(url: str) -> bytes:
     def _fetch():
         req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as response:
             return response.read()
     return with_retry(_fetch)
 
@@ -33,6 +38,84 @@ _YT_NS = {
 }
 
 
+def _clips_from_feed(channel_id: str) -> tuple[str, list[dict]]:
+    """ชื่อช่องและคลิปจากฟีด RSS (มีเวลาเผยแพร่จริง)"""
+    root = ET.fromstring(_fetch_rss_with_retry(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"))
+    clips = []
+    for entry in root.findall('ns0:entry', _YT_NS):
+        try:
+            published = datetime.fromisoformat((entry.findtext('ns0:published', '', _YT_NS)).replace('Z', '+00:00'))
+        except ValueError:
+            continue
+        link = entry.find('ns0:link', _YT_NS)
+        thumbnail = entry.find('media:group/media:thumbnail', _YT_NS)
+        clips.append({
+            "video_id": entry.findtext('yt:videoId', None, _YT_NS),
+            "title": entry.findtext('ns0:title', '', _YT_NS),
+            "link": link.attrib.get('href', '') if link is not None else '',
+            "published": published,
+            "thumbnail": thumbnail.attrib.get('url', '') if thumbnail is not None else '',
+        })
+    return root.findtext('ns0:title', '', _YT_NS), clips
+
+
+def _list_tab(channel_id: str, tab: str, lang: str | None = None) -> dict:
+    """รายการคลิปบนแท็บหนึ่งของหน้าช่อง ({} เมื่อช่องไม่มีแท็บนั้น)"""
+    import yt_dlp
+
+    extractor_args = {"youtubetab": {"approximate_date": [""]}}
+    if lang:
+        extractor_args["youtube"] = {"lang": [lang]}
+    options = {
+        "extract_flat": True, "quiet": True, "no_warnings": True, "skip_download": True,
+        "playlistend": 30, "socket_timeout": _TIMEOUT_SECONDS, "extractor_args": extractor_args,
+    }
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            return ydl.extract_info(f"https://www.youtube.com/channel/{channel_id}/{tab}", download=False) or {}
+    except yt_dlp.utils.DownloadError as e:
+        if f"does not have a {tab} tab" in str(e):
+            return {}
+        raise
+
+
+def _clips_from_page(channel_id: str) -> tuple[str, list[dict]]:
+    """ทางสำรองเมื่อฟีดล่ม: อ่านจากหน้าช่อง (วันที่เป็นค่าประมาณ และไม่มี Shorts)
+
+    หน้าภาษาอังกฤษบอกวันที่แต่ YouTube แปลชื่อคลิปให้ หน้าภาษาไทยมีชื่อจริงแต่ไม่บอกวันที่ จึงใช้คู่กัน
+    """
+    name, clips = "", []
+    for tab in ("videos", "streams"):
+        dated = _list_tab(channel_id, tab)
+        name = name or (dated.get("channel") or "").strip()
+        try:
+            titles = {e["id"]: e.get("title") for e in _list_tab(channel_id, tab, "th").get("entries") or []}
+        except Exception as e:
+            log.warning("YouTube original titles unavailable | %s | %s", channel_id, type(e).__name__)
+            titles = {}
+        for entry in dated.get("entries") or []:
+            if not entry.get("timestamp") or entry.get("live_status") == "is_upcoming":
+                continue
+            clips.append({
+                "video_id": entry["id"],
+                "title": titles.get(entry["id"]) or entry.get("title") or "",
+                "link": f"https://www.youtube.com/watch?v={entry['id']}",
+                "published": datetime.fromtimestamp(entry["timestamp"], timezone.utc),
+                "thumbnail": f"https://i.ytimg.com/vi/{entry['id']}/hqdefault.jpg",
+            })
+    if not clips:
+        raise LookupError("channel page listed no dated clips")
+    return name, clips
+
+
+def _read_channel(handle: str, channel_id: str) -> tuple[str, list[dict]]:
+    try:
+        return _clips_from_feed(channel_id)
+    except Exception as e:
+        log.warning("YouTube feed failed | %s | %s | reading the channel page instead", handle, e)
+        return _clips_from_page(channel_id)
+
+
 def get_youtube_candidates(lookback_days: int = 7) -> list[dict]:
     """ดึงรายการคลิปใหม่จากทุกช่องที่ติดตาม คืนเป็น list of dict ล้วนๆ ไม่มี side effect (ไม่เขียนไฟล์)
 
@@ -45,45 +128,26 @@ def get_youtube_candidates(lookback_days: int = 7) -> list[dict]:
 
     def _fetch_channel(channel_info):
         handle, channel_id = channel_info
-        url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
         ch_candidates = []
         try:
             with check("digest.channels", handle):
-                xml_data = _fetch_rss_with_retry(url)
-                root = ET.fromstring(xml_data)
+                channel_title, clips = _read_channel(handle, channel_id)
+            channel_title = channel_title or handle
 
-            channel_title_element = root.find('ns0:title', _YT_NS)
-            channel_title = channel_title_element.text if channel_title_element is not None else handle
-
-            for entry in root.findall('ns0:entry', _YT_NS):
-                published_str = entry.find('ns0:published', _YT_NS).text
-                if not published_str:
-                    continue
-                try:
-                    published_date = datetime.fromisoformat(published_str.replace('Z', '+00:00'))
-                except ValueError:
-                    continue
+            for clip in clips:
+                published_date = clip["published"]
                 if published_date < cutoff:
                     continue
 
-                video_title = entry.find('ns0:title', _YT_NS).text
-                video_link_element = entry.find('ns0:link', _YT_NS)
-                video_link = video_link_element.attrib.get('href', '') if video_link_element is not None else ''
+                video_title = clip["title"]
+                video_link = clip["link"]
 
                 if "shorts" in video_link.lower() or "#shorts" in video_title.lower():
                     continue
 
                 video_title = video_title.replace("|", "｜")
 
-                thumbnail_url = ""
-                media_group = entry.find('media:group', _YT_NS)
-                if media_group is not None:
-                    media_thumb = media_group.find('media:thumbnail', _YT_NS)
-                    if media_thumb is not None:
-                        thumbnail_url = media_thumb.attrib.get('url', '')
-
-                video_id_element = entry.find('yt:videoId', _YT_NS)
-                video_id = video_id_element.text if video_id_element is not None else None
+                video_id = clip["video_id"]
                 is_fetched = False
                 cached_snippet = None
                 cached_tickers = []
@@ -104,7 +168,7 @@ def get_youtube_candidates(lookback_days: int = 7) -> list[dict]:
                             break
 
                 age_h, tier, label, is_stale = evaluate_freshness(
-                    published_str,
+                    published_date.isoformat(),
                     today,
                     max_age_hours=max(168, lookback_days * 24),
                 )
@@ -120,14 +184,13 @@ def get_youtube_candidates(lookback_days: int = 7) -> list[dict]:
                     "freshness_tier": tier,
                     "freshness_label": label,
                     "is_stale": is_stale,
-                    "thumbnail": thumbnail_url,
+                    "thumbnail": clip["thumbnail"],
                     "is_fetched": is_fetched,
                     "cached_summary_snippet": cached_snippet,
                     "cached_tickers": cached_tickers,
                 })
         except Exception as e:
-            from core.logger import get_logger
-            get_logger(__name__).error(f"Error parsing channel {handle}: {e}")
+            log.error(f"Error parsing channel {handle}: {e}")
         return ch_candidates
 
     import concurrent.futures
@@ -213,9 +276,6 @@ def load_recent_youtube_insights(
     และ File-Boundary Truncation
     """
     from tools.archivist.parser import extract_yaml_frontmatter_value
-    from core.logger import get_logger
-
-    log = get_logger(__name__)
 
     vault_path = Path(os.getenv("OBSIDIAN_VAULT_PATH", "./memories")).resolve()
     summaries_dir = vault_path / "30_Knowledge_Base" / "YouTube_Summaries"

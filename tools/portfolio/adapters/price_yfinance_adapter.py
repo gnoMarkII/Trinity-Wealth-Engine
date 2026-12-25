@@ -7,6 +7,7 @@ import yfinance as yf
 
 from core.data_health import check
 from core.logger import get_logger
+from core.portfolio.price_age import bangkok_day
 from core.retry import with_retry
 from tools.portfolio.domain.constants import (
     CASH_THB_SYMBOL,
@@ -14,7 +15,7 @@ from tools.portfolio.domain.constants import (
     _FLOAT_EPS,
     FUNDAMENTALS_TTL_SECONDS,
 )
-from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx, today_in_bangkok
+from tools.portfolio.adapters.refresh_checks import date_price, note_price, refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.ports.price_port import MarketPricePort
 
@@ -34,21 +35,34 @@ def _yf_symbol(symbol: str, currency: str) -> str:
     return symbol
 
 
-def _fetch_last_price(yf_symbol: str) -> Optional[float]:
+def _last_trade_day(tk: yf.Ticker) -> Optional[str]:
+    """The Bangkok day of the last trade. Yahoo sends it along with the price; no extra request."""
+    try:
+        day = bangkok_day(tk.history_metadata.get("regularMarketTime"))
+    except Exception:
+        return None
+    return day.isoformat() if day else None
+
+
+def _fetch_quote(yf_symbol: str) -> Tuple[Optional[float], Optional[str]]:
     try:
         tk = yf.Ticker(yf_symbol)
         fi = tk.fast_info
         last = getattr(fi, "last_price", None)
         if last is not None and float(last) > 0:
-            return float(last)
+            return float(last), _last_trade_day(tk)
         hist = tk.history(period="1d")
         if not hist.empty:
             val = float(hist["Close"].iloc[-1])
             if val > 0:
-                return val
+                return val, _last_trade_day(tk)
     except Exception as e:
         log.warning("fetch price failed for %s: %s", yf_symbol, e)
-    return None
+    return None, None
+
+
+def _fetch_last_price(yf_symbol: str) -> Optional[float]:
+    return _fetch_quote(yf_symbol)[0]
 
 
 def _fetch_fx_rate() -> Optional[float]:
@@ -65,12 +79,14 @@ class PriceYFinanceAdapter(MarketPricePort):
         self._price_cache: Dict[str, Tuple[float, float]] = {}  # symbol -> (price, timestamp)
 
     def fetch_price(self, symbol: str, currency: Literal["THB", "USD"]) -> Optional[float]:
+        return self.fetch_quote(symbol, currency)[0]
+
+    def fetch_quote(self, symbol: str, currency: Literal["THB", "USD"]) -> Tuple[Optional[float], Optional[str]]:
         if currency not in ("THB", "USD"):
             raise ValueError(f"currency ต้องเป็น 'THB' หรือ 'USD' (got '{currency}')")
         if symbol.strip().upper().startswith("PVD_"):
-            return None
-        yf_sym = _yf_symbol(symbol, currency)
-        return _fetch_last_price(yf_sym)
+            return None, None
+        return _fetch_quote(_yf_symbol(symbol, currency))
 
     def fetch_fx_rate(
         self, date_str: Optional[str] = None, fallback_rate: Optional[float] = None
@@ -163,11 +179,10 @@ class PriceYFinanceAdapter(MarketPricePort):
         fx_rate, fx_label = refresh_fx(state, fetched_fx, fx_source)
         results["USDTHB"] = fx_label
 
-        def _fetch_one(t: Tuple[Holding, str, str]) -> Tuple[Holding, Optional[float], str]:
+        def _fetch_one(t: Tuple[Holding, str, str]) -> Tuple[Holding, Optional[float], str, Optional[str]]:
             holding, symbol, ccy = t
-            yf_sym = _yf_symbol(symbol, ccy)
-            price = self.fetch_price(symbol, ccy)  # type: ignore
-            return holding, price, ccy
+            price, source_day = self.fetch_quote(symbol, ccy)  # type: ignore
+            return holding, price, ccy, source_day
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(targets), 8)) as ex:
             futs = {ex.submit(_fetch_one, t): t for t in targets}
@@ -175,10 +190,10 @@ class PriceYFinanceAdapter(MarketPricePort):
 
             for f in done:
                 try:
-                    holding, price, ccy = f.result()
-                    note_price(holding, price, ccy)
+                    holding, price, ccy, source_day = f.result()
+                    note_price(holding, price, ccy, source_day=source_day)
                     if price is not None and price > 0:
-                        holding.price_as_of = today_in_bangkok()
+                        date_price(holding, price, ccy, source_day)
                         if ccy == "USD":
                             holding.current_price_usd = price
                             if fx_rate:

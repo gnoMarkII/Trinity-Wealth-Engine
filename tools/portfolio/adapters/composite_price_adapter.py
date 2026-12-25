@@ -2,7 +2,7 @@ import concurrent.futures
 from typing import Optional, Tuple, Literal, Dict
 
 from core.logger import get_logger
-from tools.portfolio.adapters.refresh_checks import note_price, refresh_fx, today_in_bangkok
+from tools.portfolio.adapters.refresh_checks import date_price, note_price, refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort, FundNavData
@@ -38,17 +38,20 @@ class CompositeMarketPriceAdapter(MarketPricePort):
 
     def fetch_price(self, symbol: str, currency: Literal["THB", "USD"]) -> Optional[float]:
         """Fetch latest price / NAV for a single symbol."""
+        return self.fetch_quote(symbol, currency)[0]
+
+    def fetch_quote(self, symbol: str, currency: Literal["THB", "USD"]) -> Tuple[Optional[float], Optional[str]]:
         if currency not in ("THB", "USD"):
             raise ValueError(f"currency ต้องเป็น 'THB' หรือ 'USD' (got '{currency}')")
         if symbol.strip().upper().startswith("PVD_"):
-            return None
+            return None, None
 
         if currency == "THB" and self._is_fund(symbol):
             nav_data = self.fund_provider.fetch_nav(symbol)
             if nav_data and nav_data.nav > 0:
-                return nav_data.nav
+                return nav_data.nav, nav_data.nav_date
 
-        return self.equity_provider.fetch_price(symbol, currency)
+        return self.equity_provider.fetch_quote(symbol, currency)
 
     def fetch_fx_rate(
         self, date_str: Optional[str] = None, fallback_rate: Optional[float] = None
@@ -84,7 +87,6 @@ class CompositeMarketPriceAdapter(MarketPricePort):
 
         def _fetch_one(t: Tuple[Holding, str, str, bool]) -> Tuple[Holding, Optional[float], str, bool, Optional[str], Optional[str]]:
             holding, symbol, ccy, is_fund = t
-            extra_info = None
             fund_name: Optional[str] = None
             if is_fund:
                 nav_data = self.fund_provider.fetch_nav(symbol)
@@ -92,12 +94,12 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                 if isinstance(raw_name, str) and raw_name.strip():
                     fund_name = raw_name.strip()
                 if nav_data and nav_data.nav > 0:
-                    extra_info = nav_data.nav_date
-                    return holding, nav_data.nav, "THB", True, extra_info, fund_name
+                    source_day = nav_data.nav_date
+                    return holding, nav_data.nav, "THB", True, source_day, fund_name
                 return holding, None, "THB", True, None, fund_name
             else:
-                price = self.equity_provider.fetch_price(symbol, ccy)
-                return holding, price, ccy, False, None, None
+                price, day = self.equity_provider.fetch_quote(symbol, ccy)
+                return holding, price, ccy, False, day, None
 
         max_workers = min(len(targets), 8)
         timeout_total = _TIMEOUT_PER_ITEM * max(len(targets), 1)
@@ -108,12 +110,12 @@ class CompositeMarketPriceAdapter(MarketPricePort):
 
             for f in done:
                 try:
-                    holding, price, ccy, is_fund, extra_info, fund_name = f.result()
+                    holding, price, ccy, is_fund, source_day, fund_name = f.result()
                     if is_fund and fund_name:
                         holding.company_name = fund_name
-                    note_price(holding, price, ccy, is_fund)
+                    note_price(holding, price, ccy, is_fund, source_day)
                     if price is not None and price > 0:
-                        holding.price_as_of = today_in_bangkok()
+                        date_price(holding, price, ccy, source_day)
                         if ccy == "USD":
                             holding.current_price_usd = price
                             if fx_rate:
@@ -125,8 +127,8 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                         if fx_rate:
                             holding.fx_rate = fx_rate
                         
-                        if is_fund and extra_info:
-                            results[holding.symbol] = f"{price:.4f} THB (NAV {extra_info})"
+                        if is_fund and source_day:
+                            results[holding.symbol] = f"{price:.4f} THB (NAV {source_day})"
                         else:
                             results[holding.symbol] = f"{price:.2f} {ccy}"
                     else:

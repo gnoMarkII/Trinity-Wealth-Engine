@@ -52,7 +52,7 @@ def _state():
 
 def _composite(price, fx):
     equity = MagicMock(spec=MarketPricePort)
-    equity.fetch_price.return_value = price
+    equity.fetch_quote.return_value = (price, None)
     equity.fetch_fx_rate.return_value = fx
     funds = MagicMock(spec=ThaiFundPricePort)
     funds.has_fund.return_value = False
@@ -61,7 +61,7 @@ def _composite(price, fx):
 
 def _yahoo(price, fx):
     adapter = PriceYFinanceAdapter()
-    adapter.fetch_price = lambda *_: price
+    adapter.fetch_quote = lambda *_: (price, None)
     adapter.fetch_fx_rate = lambda *_: fx
     return adapter
 

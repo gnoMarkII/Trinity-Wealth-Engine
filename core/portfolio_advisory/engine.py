@@ -57,6 +57,7 @@ from core.portfolio_advisory.sector_mapping import (
     is_sector_match,
     normalize_to_canonical_sector,
 )
+from core.portfolio.price_age import max_price_age_days
 from core.portfolio.security_identity import bare_symbol, classify_asset_type, same_security, symbol_lookup_variants
 from core.portfolio.currency_exposure import CurrencyGroup, currency_group
 from core.portfolio.sector_taxonomy import is_industry
@@ -892,7 +893,9 @@ def evaluate_portfolio_advisory(
         h_price_date = _extract(h, "price_as_of")
         is_price_stale = False
         if "pvd" not in lower_type and not sym.startswith("PVD_"):
-            is_price_stale, stale_warn = check_stale_portfolio_price(h_price_date, _extract(sidecar, "analysis_date"))
+            price_age_limit = max_price_age_days(asset_type, native_curr)
+            is_price_stale, stale_warn = check_stale_portfolio_price(
+                h_price_date, _extract(sidecar, "analysis_date"), price_age_limit)
             if stale_warn:
                 warnings.append(replace(stale_warn, ticker=sym))
 
@@ -998,8 +1001,8 @@ def evaluate_portfolio_advisory(
         # Too old a price: no order in either direction, but say so if it already broke a stop level
         elif is_price_stale:
             action_code = AdvisoryActionCode.WAIT_PRICE_REFRESH
-            price_age = f"เป็นของวันที่ {h_price_date} เก่าเกิน 3 วัน" if h_price_date else "ไม่ทราบวันที่"
-            rationale = f"ราคาล่าสุดในพอร์ต{price_age} — ระงับคำแนะนำซื้อขายจนกว่าจะรีเฟรชราคา"
+            price_age = f"เป็นของวันที่ {h_price_date} เก่าเกิน {price_age_limit} วัน" if h_price_date else "ไม่ทราบวันที่"
+            rationale = f"ราคาล่าสุดในพอร์ต{price_age} — ระงับคำแนะนำซื้อขายจนกว่าจะได้ราคาใหม่ (ถ้ารีเฟรชแล้ววันที่ยังเดิม แปลว่าแหล่งข้อมูลยังไม่มีราคาใหม่)"
             if breached_falsifiers or (stop_loss and stop_loss > Decimal("0") and current_price_native < stop_loss):
                 rationale += f" (ราคาเดิม {current_price_native} หลุดจุดตัดขาดทุนแล้ว ควรรีเฟรชโดยเร็ว)"
                 breached_falsifiers = []

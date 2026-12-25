@@ -12,7 +12,7 @@ from tools.portfolio.domain.models import PortfolioState, Holding
 def mock_equity_provider():
     provider = MagicMock(spec=MarketPricePort)
     provider.fetch_fx_rate.return_value = (35.0, "live")
-    provider.fetch_price.side_effect = lambda sym, ccy: 150.0 if sym == "AAPL" else 30.0
+    provider.fetch_quote.side_effect = lambda sym, ccy: (150.0 if sym == "AAPL" else 30.0, None)
     provider.fetch_fundamentals.return_value = {"AAPL": "ok"}
     return provider
 
@@ -39,7 +39,7 @@ def test_fetch_price_routes_to_fund_when_thai_fund(mock_equity_provider, mock_fu
     nav = adapter.fetch_price("PRINCIPAL VNEQ-A", "THB")
     assert nav == 12.5
     mock_fund_provider.fetch_nav.assert_called_once_with("PRINCIPAL VNEQ-A")
-    mock_equity_provider.fetch_price.assert_not_called()
+    mock_equity_provider.fetch_quote.assert_not_called()
 
 
 def test_fetch_price_routes_to_equity_when_stock(mock_equity_provider, mock_fund_provider):
@@ -51,13 +51,13 @@ def test_fetch_price_routes_to_equity_when_stock(mock_equity_provider, mock_fund
     # US Stock
     price = adapter.fetch_price("AAPL", "USD")
     assert price == 150.0
-    mock_equity_provider.fetch_price.assert_called_once_with("AAPL", "USD")
+    mock_equity_provider.fetch_quote.assert_called_once_with("AAPL", "USD")
 
     # Thai Stock
-    mock_equity_provider.fetch_price.reset_mock()
+    mock_equity_provider.fetch_quote.reset_mock()
     price_thb = adapter.fetch_price("PTT", "THB")
     assert price_thb == 30.0
-    mock_equity_provider.fetch_price.assert_called_once_with("PTT", "THB")
+    mock_equity_provider.fetch_quote.assert_called_once_with("PTT", "THB")
 
 
 def test_refresh_portfolio_prices_mixed_holdings(mock_equity_provider, mock_fund_provider):

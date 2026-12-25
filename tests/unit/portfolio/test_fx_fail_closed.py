@@ -67,7 +67,7 @@ def test_refresh_fx_fallback_keeps_previous_rate_or_none():
 def test_price_refresh_does_not_persist_fallback_fx():
     equity = MagicMock(spec=MarketPricePort)
     equity.fetch_fx_rate.return_value = (36.5, "fallback")
-    equity.fetch_price.return_value = 100.0
+    equity.fetch_quote.return_value = (100.0, None)
     fund = MagicMock(spec=ThaiFundPricePort)
     fund.has_fund.return_value = False
     adapter = CompositeMarketPriceAdapter(equity_provider=equity, fund_provider=fund)

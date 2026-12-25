@@ -16,6 +16,7 @@ import math
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from core.market_calendar import BANGKOK_TZ
+from core.portfolio.price_age import US_AND_GOLD_DAYS, session_missed_before
 from core.portfolio.security_identity import bare_symbol, same_security, split_listing_suffix
 
 from core.portfolio_advisory.models import (
@@ -166,12 +167,12 @@ def check_future_date_anomaly(date_str: Optional[str], threshold_days: int = 1) 
 def check_stale_portfolio_price(
     price_date: Optional[str],
     sidecar_date: Optional[str],
-    max_days: int = 3,
+    max_days: int = US_AND_GOLD_DAYS,
 ) -> Tuple[bool, Optional[DataAnomalyWarning]]:
     """T2: Checks if the portfolio price is too old to act on, or merely older than the analysis.
 
-    A price is stale when it was obtained more than max_days ago or on an unknown day. An analysis
-    newer than the price is only a warning: stocks are analysed before the day's prices arrive.
+    A price is stale when it is from more than max_days ago or from an unknown day. An analysis is
+    newer than the price when a trading day before the analysis is missing from it; that only warns.
 
     Returns (is_stale, warning).
     """
@@ -218,7 +219,7 @@ def check_stale_portfolio_price(
         except Exception as exc:
             _log.warning("T2 check_stale_portfolio_price failed to parse sidecar_date '%s': %s", sidecar_date, exc)
 
-    if s_date and p_date < s_date:
+    if s_date and session_missed_before(p_date, s_date):
         return False, DataAnomalyWarning(
             guardrail_code="PORTFOLIO_PRICE_OLDER_THAN_SIDECAR",
             ticker="",

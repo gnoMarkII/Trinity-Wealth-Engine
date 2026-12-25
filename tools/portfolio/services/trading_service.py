@@ -541,7 +541,8 @@ class PortfolioTradingService:
                     h.status = "active"
                     h.archived_at = None
 
-                    price_day: Optional[str] = datetime.now(BANGKOK_TZ).date().isoformat()
+                    today = datetime.now(BANGKOK_TZ).date().isoformat()
+                    price_day: Optional[str] = today
                     if item.get("current_price") is not None:
                         cprice = float(item["current_price"])
                         provided_count += 1
@@ -549,7 +550,8 @@ class PortfolioTradingService:
                         fetched = None
                         try:
                             if self.price_provider:
-                                fetched = self.price_provider.fetch_price(sym, ccy)
+                                fetched, source_day = self.price_provider.fetch_quote(sym, ccy)
+                                price_day = min(source_day or today, today)
                         except Exception:
                             fetched = None
 

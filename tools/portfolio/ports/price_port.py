@@ -11,6 +11,10 @@ class MarketPricePort(ABC):
         """Fetch latest price for a single symbol."""
         ...
 
+    def fetch_quote(self, symbol: str, currency: Literal["THB", "USD"]) -> Tuple[Optional[float], Optional[str]]:
+        """The latest price with the Bangkok day (YYYY-MM-DD) it is from, None when the source does not say."""
+        return self.fetch_price(symbol, currency), None
+
     @abstractmethod
     def fetch_fx_rate(
         self, date_str: Optional[str] = None, fallback_rate: Optional[float] = None

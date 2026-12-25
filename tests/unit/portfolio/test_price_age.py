@@ -1,15 +1,17 @@
-"""Every price carries the day it was obtained, and advice does not trade on an old one."""
+"""Every price carries the day it is from, and advice does not trade on an old one."""
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
 import pytest
 
+from core.data_health import set_sink
 from core.market_calendar import BANGKOK_TZ
+from core.portfolio.price_age import max_price_age_days
 from core.portfolio_advisory import guardrails
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.guardrails import check_stale_portfolio_price
-from tools.portfolio.adapters import refresh_checks
+from tools.portfolio.adapters import price_yfinance_adapter, refresh_checks
 from tools.portfolio.adapters.composite_price_adapter import CompositeMarketPriceAdapter
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
 from tools.portfolio.adapters.price_yfinance_adapter import PriceYFinanceAdapter
@@ -41,7 +43,7 @@ def _state(*holdings):
 def equity():
     provider = MagicMock(spec=MarketPricePort)
     provider.fetch_fx_rate.return_value = (35.0, "live")
-    provider.fetch_price.side_effect = lambda symbol, ccy: None if symbol == "DOWN" else 32.0
+    provider.fetch_quote.side_effect = lambda symbol, ccy: (None if symbol == "DOWN" else 32.0, None)
     return provider
 
 
@@ -53,17 +55,17 @@ def _composite(equity):
     return CompositeMarketPriceAdapter(equity_provider=equity, fund_provider=funds)
 
 
-def test_only_a_price_that_arrived_gets_todays_date(equity):
+def test_only_a_price_that_arrived_gets_a_new_date(equity):
     fund = Holding(symbol="FUND-A", asset_type="Fund", units=10, avg_cost_thb=12)
     state = _state(_stock(), _stock("DOWN"), fund)
     _composite(equity).refresh_portfolio_prices(state)
-    assert [h.price_as_of for h in state.holdings] == [TODAY.isoformat(), "2026-01-05", TODAY.isoformat()]
+    assert [h.price_as_of for h in state.holdings] == [TODAY.isoformat(), "2026-01-05", "2026-09-04"]
 
 
 def test_the_stock_only_adapter_dates_its_prices_too(monkeypatch):
     adapter = PriceYFinanceAdapter()
     monkeypatch.setattr(adapter, "fetch_fx_rate", lambda *a, **k: (35.0, "live"))
-    monkeypatch.setattr(adapter, "fetch_price", lambda symbol, ccy: None if symbol == "DOWN" else 32.0)
+    monkeypatch.setattr(adapter, "fetch_quote", lambda symbol, ccy: (None if symbol == "DOWN" else 32.0, None))
     state = _state(_stock(), _stock("DOWN"))
     adapter.refresh_portfolio_prices(state)
     assert [h.price_as_of for h in state.holdings] == [TODAY.isoformat(), "2026-01-05"]
@@ -109,7 +111,8 @@ def test_trades_imports_and_refreshes_keep_the_date_on_disk(repo, equity):
     with repo.unit_of_work("default") as uow:
         state = uow.load_state()
         next(h for h in state.holdings if h.symbol == "CASH_THB").units = 100_000
-        next(h for h in state.holdings if h.symbol == "PTT").price_as_of = "2026-01-05"
+        ptt = next(h for h in state.holdings if h.symbol == "PTT")
+        ptt.price_as_of, ptt.current_price_thb = "2026-01-05", 31
         uow.commit(state, LedgerChange(kind="unchanged"))
     PortfolioStateService(repo, _composite(equity)).get_structured_portfolio_state(refresh_prices=True)
     assert _saved(repo, "PTT").price_as_of == TODAY.isoformat()
@@ -147,7 +150,6 @@ def test_a_buy_entered_late_leaves_the_newer_market_price_alone(repo, equity, cu
     (days_ago(4), None, True, "STALE_PORTFOLIO_PRICE"),
     (None, None, True, "STALE_PORTFOLIO_PRICE"),
     ("not a date", None, True, "STALE_PORTFOLIO_PRICE"),
-    (days_ago(1), days_ago(0), False, "PORTFOLIO_PRICE_OLDER_THAN_SIDECAR"),
     (days_ago(5), days_ago(0), True, "STALE_PORTFOLIO_PRICE"),
 ])
 def test_price_age_rule(price_day, analysed, stale, code):
@@ -188,9 +190,9 @@ def _advise(price_day, *, value=50_000, kind="Stock", symbol="AAA", stance=None,
     ("TRIM_OVERWEIGHT", {"value": 400_000}),
     ("TRIM_OVERWEIGHT", {"value": 800_000, "kind": "Fund"}),
 ])
-@pytest.mark.parametrize("price_day", [days_ago(4), None])
+@pytest.mark.parametrize("price_day", [days_ago(11), None])
 def test_no_order_in_either_direction_on_an_old_price(fresh_action, setup, price_day):
-    assert _advise(days_ago(3), **setup)[1].action_code.value == fresh_action
+    assert _advise(days_ago(0), **setup)[1].action_code.value == fresh_action
     report, advice = _advise(price_day, **setup)
     assert advice.action_code.value == "WAIT_PRICE_REFRESH"
     assert advice.lot_sizing is None and not advice.is_immediate_execution
@@ -198,9 +200,83 @@ def test_no_order_in_either_direction_on_an_old_price(fresh_action, setup, price
 
 
 def test_an_old_price_below_the_stop_level_says_to_hurry():
-    advice = _advise(days_ago(4), stance="HOLD", stop=11.0)[1]
-    assert "หลุดจุดตัดขาดทุน" in advice.action_rationale and days_ago(4) in advice.action_rationale
-    assert "หลุดจุดตัดขาดทุน" not in _advise(days_ago(4), stance="HOLD", stop=9.0)[1].action_rationale
+    advice = _advise(days_ago(8), stance="HOLD", stop=11.0)[1]
+    assert "หลุดจุดตัดขาดทุน" in advice.action_rationale and days_ago(8) in advice.action_rationale
+    assert "หลุดจุดตัดขาดทุน" not in _advise(days_ago(8), stance="HOLD", stop=9.0)[1].action_rationale
+
+
+def _on(monkeypatch, *when):
+    class Then(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(*when, 12, tzinfo=BANGKOK_TZ).astimezone(tz)
+
+    monkeypatch.setattr(refresh_checks, "datetime", Then)
+    monkeypatch.setattr(guardrails, "datetime", Then)
+
+
+def test_a_source_stuck_on_one_price_goes_stale_even_when_refreshed_today(monkeypatch, equity):
+    _on(monkeypatch, 2026, 12, 25)
+    equity.fetch_quote.side_effect = lambda *_: (32.0, "2026-12-10")
+    state = _state(_stock(day="2026-12-24"))
+    notes = []
+    set_sink(notes.append)
+    try:
+        _composite(equity).refresh_portfolio_prices(state)
+    finally:
+        set_sink(None)
+    assert state.holdings[0].price_as_of == "2026-12-10"
+    assert check_stale_portfolio_price(state.holdings[0].price_as_of, None, 7)[0] is True
+    assert [(n.outcome.value, n.reason) for n in notes if n.dataset == "portfolio.prices"] == [
+        ("suspect", "price is from 2026-12-10")]
+
+
+@pytest.mark.parametrize(("price", "day", "kept"), [
+    (31.0, None, "2026-01-05"),  # the same price with no date is not news
+    (31.0000005, None, "2026-01-05"),  # nor is Yahoo's rounding noise
+    (31.5, None, "2026-12-25"),
+    (31.0, "2026-12-24", "2026-12-24"),  # flat, but the source says it traded
+    (31.0, "2027-01-09", "2026-12-25"),
+    (31.5, "junk", "2026-12-25"),
+])
+def test_which_day_a_price_gets(monkeypatch, price, day, kept):
+    _on(monkeypatch, 2026, 12, 25)
+    holding = _stock()
+    refresh_checks.date_price(holding, price, "THB", day)
+    assert holding.price_as_of == kept
+
+
+def test_yahoo_says_when_the_price_last_traded(monkeypatch):
+    close = datetime(2026, 12, 24, 18, 0, 2, tzinfo=timezone.utc).timestamp()  # early close in New York
+    ticker = NS(fast_info=NS(last_price=466.63), history_metadata={"regularMarketTime": close})
+    monkeypatch.setattr(price_yfinance_adapter.yf, "Ticker", lambda _: ticker)
+    assert PriceYFinanceAdapter().fetch_quote("MSFT", "USD") == (466.63, "2026-12-25")
+    del ticker.history_metadata
+    assert PriceYFinanceAdapter().fetch_quote("MSFT", "USD") == (466.63, None)
+
+
+@pytest.mark.parametrize(("kind", "currency", "price_day", "today", "stale"), [
+    ("Stock", "USD", "2026-12-25", (2026, 12, 28), False),  # Christmas weekend, before New York opens
+    ("Gold", "THB", "2026-12-24", (2026, 12, 28), True),
+    ("Stock", "THB", "2026-12-30", (2027, 1, 4), False),  # Thai New Year closure
+    ("Stock", "THB", "2026-12-20", (2026, 12, 28), True),
+    ("Fund", "THB", "2026-12-23", (2027, 1, 2), False),
+    ("RMF", "THB", "2026-12-23", (2027, 1, 3), True),
+])
+def test_each_kind_of_asset_has_its_own_limit(monkeypatch, kind, currency, price_day, today, stale):
+    _on(monkeypatch, *today)
+    assert check_stale_portfolio_price(price_day, None, max_price_age_days(kind, currency))[0] is stale
+
+
+@pytest.mark.parametrize(("price_day", "analysed", "warns"), [
+    ("2026-12-19", "2026-12-20", False),  # Friday's close, analysed on Sunday
+    ("2026-12-19", "2026-12-21", False),
+    ("2026-12-19", "2026-12-22", True),  # Monday's session is missing from the price
+])
+def test_an_analysis_is_newer_only_when_a_session_is_missing(monkeypatch, price_day, analysed, warns):
+    _on(monkeypatch, 2026, 12, 22)
+    stale, warning = check_stale_portfolio_price(price_day, analysed)
+    assert not stale and (warning is not None) is warns
 
 
 def test_a_provident_fund_has_no_market_price_to_age():
