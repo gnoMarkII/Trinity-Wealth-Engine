@@ -1,254 +1,251 @@
-# Investment Manager AI — Trinity Wealth Engine
+# Trinity Wealth Engine
 
-> ⚠️ **โปรเจกต์นี้อยู่ระหว่างการพัฒนา** ฟีเจอร์และสถาปัตยกรรมถูกออกแบบและทดสอบอย่างเข้มงวดตามมาตรฐาน Hexagonal Architecture
+**ภาษาไทย** · [English](README.en.md)
 
-ระบบผู้ช่วยจัดการกองทุนส่วนตัวระดับสถาบันที่ขับเคลื่อนด้วย Multi-Agent System สร้างด้วย [LangGraph](https://github.com/langchain-ai/langgraph), FastAPI และ React 19 + TypeScript + Three.js บนสถาปัตยกรรม **Single-Brain Manager (Hermes) + Autonomous Research Swarm + Guru Roundtable Studio + Deterministic Financial Engine (`Decimal`)** ที่แยกหน้าที่ระหว่างการสนทนาให้คำปรึกษา เวทีถกเถียงสภากูรู การวิจัยเชิงลึก การคำนวณตัวเลขทางการเงิน และการจัดเก็บบันทึกความรู้ออกจากกันอย่างเคร่งครัด
+ระบบช่วยดูแลการลงทุนส่วนตัวที่รันบนเครื่องของคุณเอง รวมพอร์ตทั้งหมดไว้ที่เดียว ติดตามเศรษฐกิจและหุ้นที่สนใจ และมีที่ปรึกษา AI ให้คุยก่อนตัดสินใจ
+
+![Guru Roundtable: นักลงทุน AI หกคนรอบโต๊ะในห้อง 3 มิติ](docs/images/roundtable.jpg)
+
+> [!WARNING]
+> โปรเจกต์นี้ยังอยู่ระหว่างการพัฒนา ใช้สำหรับศึกษาและจดบันทึก **ไม่ใช่คำแนะนำการลงทุน** และไม่ส่งคำสั่งซื้อขายไปที่โบรกเกอร์
+
+**สารบัญ:** [ทำอะไรได้บ้าง](#ทำอะไรได้บ้าง) · [ระบบทำงานอย่างไร](#ระบบทำงานอย่างไร) · [ติดตั้ง](#ติดตั้ง) · [เปิดใช้งาน](#เปิดใช้งาน) · [งานประจำวันและการสำรองข้อมูล](#งานประจำวันและการสำรองข้อมูล) · [สำหรับนักพัฒนา](#สำหรับนักพัฒนา) · [สิทธิ์การใช้งาน](#สิทธิ์การใช้งาน)
+
+ภาพหน้าพอร์ตในเอกสารนี้ใช้ **ข้อมูลสมมติ**
 
 ---
 
-## 🏛️ สถาปัตยกรรมระบบ (System Architecture)
+## ทำอะไรได้บ้าง
 
+| เมนู | ใช้ทำอะไร |
+|---|---|
+| **Trinity AI Advisor** | ถามเรื่องพอร์ตและตลาด หรือสั่งงานวิจัยใหม่ |
+| **Guru Roundtable** | ดูนักลงทุน AI หกคนถกกันแล้วสรุปเป็นแผน |
+| **Daily Digest** | อ่านข่าวที่สำคัญ และดูปฏิทินเหตุการณ์ที่จะมาถึง |
+| **All-Asset Portfolio** | ดูหุ้น กองทุน ทอง กองทุนสำรองเลี้ยงชีพ และเงินสดรวมกัน |
+| **Advisory Desk** | ดูว่าสินทรัพย์ตัวไหนควรทบทวน เพราะอะไร |
+| **Macroeconomic** | ติดตามดอกเบี้ย เงินเฟ้อ ค่าเงิน และกลุ่มอุตสาหกรรมของสหรัฐฯ และไทย |
+| **Stock Screener** | ค้นหาหุ้นสหรัฐฯ ที่น่าศึกษา และเก็บไว้ใน Watchlist |
+| **Equity Analysis** | ศึกษาหุ้นรายตัวแบบละเอียด |
+| **Fund Analysis** | เทียบกองทุนรวม และดูว่ากองทุนถืออะไรอยู่ |
+| **สถานะระบบ** | ดูว่าข้อมูลส่วนไหนสด ล่าช้า หรือขาด |
+
+### เห็นพอร์ตทั้งหมดในหน้าเดียว
+
+![หน้าพอร์ต (ข้อมูลสมมติ): มูลค่ารวม กำไร และสัดส่วนเป้าหมายเทียบกับของจริง](docs/images/portfolio.jpg)
+
+แถวบนบอกมูลค่ารวม กำไรที่ยังไม่ได้ขาย รายรับปีนี้ และความสดของราคา ด้านล่างเป็นวงสัดส่วน วงในคือเป้าหมาย วงนอกคือของที่ถืออยู่จริง
+
+- นำเข้าข้อมูลจาก SCB, Dime!, ARR Gold, กองทุนสำรองเลี้ยงชีพ BBLAM และ WealthX หรือกรอกเอง
+- แก้รายการเก่าได้ แล้วระบบคำนวณตัวเลขหลังจากนั้นใหม่ให้
+- ดูผลงานแต่ละปีเทียบกับ S&P 500 เป็นเงินบาท พร้อมรายการซื้อขายและเงินปันผลของปีนั้น
+- เงินปันผลจะเข้ายอดเงินสดหลังจากคุณยืนยันว่าได้รับเงินแล้วเท่านั้น
+
+![ตารางสินทรัพย์ (ข้อมูลสมมติ): จำนวน ต้นทุนเฉลี่ย ราคา มูลค่า และกำไร](docs/images/holdings.jpg)
+
+### คุยกับที่ปรึกษาที่รู้จักพอร์ตของคุณ
+
+![Trinity AI Advisor: ช่องคุยพร้อมคำถามตัวอย่าง และบอร์ดงานด้านขวา](docs/images/advisor.jpg)
+
+Hermes เป็นที่ปรึกษาหลัก ตอบจากพอร์ตและรายงานที่บันทึกไว้ ส่วนงานวิจัยใหม่จะเข้าบอร์ดงานด้านขวาหลังจากคุณอนุมัติ
+
+### ให้นักลงทุนหกคนช่วยกันถก
+
+ห้องในภาพบนสุดมีผู้ดำเนินการหนึ่งคน กับกูรูห้าคนที่มองต่างกัน คือ เน้นราคาคุ้มค่า เน้นคุณภาพ เน้นการเติบโต เน้นเศรษฐกิจภาพใหญ่ และคนคอยค้าน คุณยกมือถามแทรกได้ ฟังเป็นเสียง AI ได้ แล้วบันทึกข้อสรุปเป็นแผน ถ้าไม่ต้องการภาพ 3 มิติ มีแบบ 2 มิติให้เลือก
+
+### ค้นหาหุ้นที่น่าศึกษา
+
+![Stock Screener: หุ้นสหรัฐฯ เรียงตามคุณภาพ พร้อมคะแนน จุดเด่น และป้ายเตือน](docs/images/screener.jpg)
+
+จัดอันดับหุ้นสหรัฐฯ เทียบกับหุ้นในกลุ่มเดียวกัน เลือกดูตามคุณภาพ ราคาถูก การเติบโต หรือเงินปันผล แต่ละแถวบอกคะแนน จุดเด่น และข้อควรระวัง อีกแท็บแสดงหุ้น 50 ตัวที่คนกำลังพูดถึงมากที่สุด
+
+อันดับนี้บอกลักษณะของบริษัทในวันนี้ ยังไม่มีหลักฐานว่าชนะตลาด
+
+### ศึกษาหุ้นรายตัว
+
+![Equity Analysis ของ Fortinet: คะแนนรวม ราคา มูลค่าประเมิน และโซนซื้อ](docs/images/equity.jpg)
+
+รวมคะแนน ราคา มูลค่าประเมิน และโซนซื้อไว้ด้วยกัน แท็บอื่นมีกราฟ งบการเงิน ข่าว โน้ต และการประชุมผลประกอบการ ตัวเลขทั้งหมดเป็นค่าประมาณจากโมเดล ไม่ใช่คำแนะนำให้ซื้อหรือขาย
+
+### ติดตามเศรษฐกิจ
+
+![Macro Cockpit แท็บสหรัฐอเมริกา](docs/images/macro.jpg)
+
+มีแท็บสรุปโดย AI สหรัฐฯ ไทย และความเชื่อมโยงระหว่างสองประเทศ ตัวเลขสหรัฐฯ มาจาก FRED และแต่ละแหล่งบอกว่าข้อมูลเป็นปัจจุบันหรือไม่
+
+---
+
+## ระบบทำงานอย่างไร
+
+```mermaid
+flowchart LR
+    U["คุณ"] --> W["หน้าเว็บ<br/>React"]
+    W --> A["เซิร์ฟเวอร์บนเครื่องคุณ<br/>FastAPI"]
+    A --> P["บัญชีพอร์ต<br/>Python"]
+    A --> R["ทีมวิจัย AI<br/>LangGraph"]
+    M["ข้อมูลตลาด<br/>FRED, SEC, Yahoo Finance"] --> P
+    M --> R
+    R <--> L["โมเดล AI<br/>ค่าเริ่มต้นคือ Gemini"]
+    P --> S[("ไฟล์ของคุณ<br/>SQLite และ Obsidian")]
+    R --> S
 ```
-คุณ (User)
-    │
-    ▼
-PIIMiddleware ─── ตรวจจับและเซ็นเซอร์ข้อมูลส่วนตัว (Thai ID, บัตรเครดิต, อีเมล, เบอร์โทรศัพท์)
-    │
-    ▼
-┌───────────────────────────────────────────────────────────────────────────────────────────┐
-│                    The Manager (Hermes Proactive Advisor)                                 │
-│  - SSE Streaming Chat Console พร้อม Intent Classifier (Read Mode vs Run Orders)           │
-│  - Minimalist Chat Workspace พร้อม Split-Pane Resizable Side Panel (340–1200px)           │
-│  - Python Scratchpad Sandbox (AST Guard + Memory Hygiene)                                 │
-│  - Trinity MCP Server (21 Tools ครอบคลุม 8 โดเมน + Progressive Tool Registry)             │
-└──────────────┬───────────────────────────────┬───────────────────────────────┬────────────┘
-               │                               │                               │
-  ┌────────────▼─────────────┐   ┌─────────────▼───────────────┐   ┌───────────────▼───────────────┐
-  │ Deterministic Services   │   │ Research Swarm (LangGraph)  │   │ Guru Roundtable (/roundtable) │
-  │ (Python & Decimal Engine)│   │ (Deterministic Dispatcher)  │   │ (6-Seat Committee + 3D Stage) │
-  ├──────────────────────────┤   ├─────────────────────────────┤   ├───────────────────────────────┤
-  │ • PortfolioService       │   │ 1. Macro Quant & Economist  │   │ • 6 Personas / 18 Presets     │
-  │ • PortfolioAdvisory      │   │ 2. Strategic Allocator      │   │ • Roblox 3D Stage (Three.js)  │
-  │ • Active Thesis Watchdog │   │ 3. Equity Intel (3-Stage)   │   │ • Gemini TTS (12 Voices)      │
-  │ • Multi-Broker Sync      │   │ 4. Daily & Weekly Digest    │   │ • Raise-Hand Sandbox Math     │
-  │ • Multi-Tier Ledger      │   │ 5. The Archivist (Vault V2) │   │ • Scorecard & YouTube Kit ZIP │
-  └──────────────────────────┘   └─────────────────────────────┘   └───────────────────────────────┘
+
+ข้อมูลพอร์ตเก็บอยู่ในเครื่องของคุณ เมื่อคุณถาม AI ระบบจะส่งข้อมูลส่วนที่ใช้ตอบไปยังผู้ให้บริการ AI ที่คุณตั้งไว้ โดยปิดข้อมูลส่วนตัวที่ตรวจพบก่อน เช่น เลขบัตร เลขบัญชี อีเมล และเบอร์โทร
+
+### AI เขียนคำอธิบาย ส่วน Python คิดเลข
+
+```mermaid
+flowchart LR
+    D["ราคา รายการซื้อขาย<br/>และงบการเงิน"] --> C["Python Decimal<br/>คำนวณตัวเลข"]
+    C --> N["ตัวเลขที่ตรวจแล้ว"]
+    N --> T["AI อธิบาย<br/>ความหมาย"]
+    T --> Y["คุณตัดสินใจ"]
 ```
 
-### ทีมงาน AI & Core Services (Roster)
-
-| Agent / Service | บทบาท | กลไกและเครื่องมือหลัก |
-|---|---|---|
-| **The Manager (Hermes)** | Single-Brain Advisor — รับคำถาม สนทนาแบบ Real-time ให้คำปรึกษา และสั่งการระบบ | SSE Streaming, Intent Routing, Python Sandbox (AST Whitelist), Trinity MCP Bridge (`21 Tools` 8 Domains) |
-| **Guru Roundtable Studio** | เวทีประชุมคณะกรรมการลงทุน AI 6 ที่นั่ง ถกเถียงโต้แย้งและสรุปเป็นแผนปฏิบัติการ | SSE Multi-Turn Debate, 18 Guru Presets, Gemini TTS (12 Voices), Web Audio Lip-Sync, Three.js Roblox 3D Stage, Look-ahead-safe Settlement Scorecard |
-| **Research Swarm Flow** | Background Multi-Agent Swarm สำหรับการวิเคราะห์และวิจัยเชิงลึก | LangGraph Orchestrator + Deterministic Task Classifier (`classify_research_tasks`) |
-| **Macro Quant & Economist** | คำนวณ Yield Spread/ค่าเงิน/สภาพคล่อง และวิเคราะห์นโยบายการเงินมหภาค | Quantitative Observable Matrix, 38 FRED Series, Sector Rotation Engine, Fed/BoT Tracker |
-| **Strategic Allocator** | กำหนดสัดส่วนสินทรัพย์ 3 ถัง (สภาพคล่อง / หลัก / เติบโต) ตามสภาวะตลาด | Guardrails & Portfolio Optimizer, 3-Bucket Allocation, Risk Parity, Regime Guardrails |
-| **Equity Intel Suite** | วิเคราะห์หุ้นรายตัวเชิงลึก 3 ขั้นตอน: งบการเงิน, Transcript และประเมินมูลค่า | 3-Stage Stock Deep Dive (`equity_quant` → `equity_narrative` → `equity_synthesizer`), 5x5 DCF Sensitivity, Narrative Verifier |
-| **The Archivist** | จัดการฐานความรู้ บันทึกบทเรียน และประวัติพอร์ตลงใน Obsidian Vault (Layout V2) | Obsidian Adapter, Vector Search (RAG / Chroma), Vault V2 Atomic Writer, Audit Trail |
-| **Portfolio & Thesis Services** | ระบบบัญชีพอร์ต การคำนวณผลตอบแทน คำแนะนำปรับพอร์ต และติดตามสมมติฐานหุ้น | Ledger Replay Engine (`Decimal`), Multi-Broker Ingestion (SCB, Dime, ARR Gold, BBLAM PVD, WealthX), Active Thesis & Falsifier Watchdog |
-| **Daily Digest Engine** | ระบบคัดกรอง สรุป และแจ้งเตือนข่าวสาร/คลิปการลงทุนประจำวัน | News Funnel, Freshness Tiering, Boundary Regex Matching, NotebookLM Audio / YouTube Pitch Pipeline |
-
-> **กฎเหล็กสถาปัตยกรรม (Hard Architecture Rules):**
-> 1. **Single-Brain Manager Architecture:** Hermes เป็น Manager ศูนย์กลางเพียงตัวเดียว ส่วน Research Swarm ทำงานเบื้องหลังด้วย Deterministic Python Dispatcher ปราศจาก LLM Router ซ้ำซ้อน
-> 2. **Deterministic Financial Math (No LLM Mental Math):** Legacy `bookkeeper_agent.py` ถูกยกเลิกถาวร ตัวเลขบัญชี การจัดสรรพอร์ต และผลตอบแทนคำนวณผ่าน `PortfolioService`, `PortfolioAdvisoryService` และ `Sandbox` ด้วย Python `Decimal` เท่านั้น
-> 3. **Hexagonal Architecture & AST Enforcement:** แยก `core/`, `application/`, `tools/`, `agents/`, `validators/` และ `api/` อย่างเคร่งครัด พร้อมตรวจสอบอัตโนมัติใน `tests/architecture/test_dependency_rules.py` (`21 Architecture & AST Invariant Tests`)
-> 4. **Atomic File Writes & Transaction Boundary:** การเขียนไฟล์สำคัญต้องผ่าน `_atomic_io.py` และ raw DAO ห้ามเรียก `.commit()` / `.rollback()` โดยตรง (คุม Transaction ผ่าน `UnitOfWork` ทั้งหมด)
+AI คิดเลขผิดได้ ระบบจึงไม่ใช้ AI คำนวณยอดเงิน กำไร หรือสัดส่วนพอร์ต
 
 ---
 
-## ⚡ ฟีเจอร์หลักของระบบ
+## ติดตั้ง
 
-### 1. Hermes Proactive Manager & AI Advisor (`/manager`)
-- **Minimalist Chat-First Workspace:** หน้าจอเริ่มต้นสไตล์ Calm UI พร้อม Starter Prompt Pills ที่คลิกเริ่มต้นได้ทันที
-- **Interactive Resizable Right Panel:** แถบด้านขวา (Kanban Board / Trinity Swarm / Morning Delta) สามารถ **ลากปรับยืด-หดได้อิสระ (340px – 1200px)** สลับคอลัมน์อัตโนมัติ (Compact ↔ Wide) พร้อมจดจำค่าใน `localStorage`
-- **Real-Time Streaming Chat & Approval:** สนทนาแบบ Server-Sent Events (SSE) แยก Intent ระหว่างคำถามจากรายงานที่มีอยู่ (Read Mode) กับการส่งคำขอสร้างงานวิจัยใหม่ลง Kanban (Human-in-the-loop Approval)
-- **Morning PM Review & Thesis Watchdog:** สรุปส่วนต่างรอบ 24 ชม. (`get_morning_delta_briefing`) ตรวจจับ Active Thesis / Falsifiers (`get_active_stock_theses`) และรองรับการสังเคราะห์สมมติฐานหุ้นทั้งพอร์ตอัตโนมัติ (`batch_synthesize_portfolio_theses`)
-- **Python Scratchpad Sandbox & Self-Evolving Memory:** รันสคริปต์คำนวณทางการเงินอย่างปลอดภัยด้วย **AST Guard** (`run_sandbox_calculation`) และสกัดทักษะลง `manager_sandbox/skills/_quarantine/` พร้อมระบบจำแนกความจำระยะยาวใน `manager_sandbox/memory/`
+สิ่งที่ต้องมี:
 
-### 2. Guru Roundtable Studio & Interactive 3D Stage (`/roundtable`)
-- **คณะกรรมการกูรู 6 ที่นั่ง (18 Presets + Custom Personas):** ประกอบด้วย `Hermes Moderator` (ประธานโต๊ะ & พอร์ตจริง), `Value & MoS Guru` (Buffett/Graham), `Quality & Moat Guru` (Munger/Terry Smith), `Growth & Expectations Guru` (Lynch/Fisher), `Macro & Tactical Guru` (Marks/Druckenmiller), และ `Skeptic / Devil's Advocate` (Burry/Chanos) โดยปรับแต่งบุคลิก คำสั่งเฉพาะ ลำดับการพูด และเปิด/ปิดที่นั่งผ่าน `GuruCustomizationModal`
-- **เวที Roblox 3D (`RoundtableRobloxStage3D` / Three.js) & โหมด Podium 2D:**
-  - สลับได้ทั้ง **Full-Bleed 3D HUD** (แผงประวัติ บทสนทนา และ Decision Playbook ลอยบนฉาก 3 มิติเต็มจอ) และ **Classic 3-Column 2D Workspace**
-  - ห้อง 3 มิติพร้อมพื้น Architectural Glass-Tile PBR multi-map, ฐาน holotable กราฟแท่งเทียนสดจาก `getEquityOHLCV`, ระบบแสง **Studio Twilight (`กลางคืน`) / Daylight Solar Corona (`ยามสาย`)** พร้อมลำแสงปริมาตร ฝุ่น `InstancedMesh` และเมฆลอยนอกหน้าต่าง
-  - มุมกล้อง 3 โหมด (`ทั้งห้อง` / `โต๊ะสภา` / `ตามคนพูด`), การเดินหลบสิ่งกีดขวางของตัวละคร (`computeObstacleAwareStep`), ป้ายชื่อ & บับเบิลคำพูดที่ป้องกันการคลุมดำข้อความ (`select-none`), คลิกตัวละครเพื่อ `@แท็กถาม` และโหมดสาธิตขั้นตอน (`Demo Stepper`)
-- **Multi-Voice Gemini TTS & Web Audio Lip-Sync:** รองรับแคตตาล็อก **12 เสียง Gemini TTS** (`gemini-2.5-flash-preview-tts`) สร้างไฟล์เสียง WAV 24kHz พร้อมแคชและระบบ fallback สู่ Web Speech API โดยวิเคราะห์พลังงานเสียงผ่าน `AnalyserNode` (`getVoiceEnergy`) ให้ตัวละครขยับปากและท่าทางตามจังหวะเสียงจริง
-- **Raise Hand & Sandbox Math Interjection:** กดยกมือถามแทรกกลางวงสนทนาได้ทุกเมื่อ (`/interject`) พร้อมตัวเลือกคำนวณตัวเลขสดผ่าน Sandbox `Decimal`
-- **Closed-Loop Guardrails & Exports:** ตรวจความครอบคลุม 5 เสา (`DebatePillarCoverage`), ตรวจ Context Drift (`check_drift`), คำนวณ Scorecard ย้อนหลังแบบ Look-ahead-safe เทียบ Benchmark (`SPY` / `^SET.BK`), สรุปเป็น **Decision Playbook**, บันทึกเข้า **Obsidian Vault**, อัปเดต **Active Thesis**, และดาวน์โหลด **YouTube Production Kit (.zip)** (ไฟล์เสียง WAV ต่อเนื่อง, ซับไตเติล SRT, YouTube Chapters และ Visual Cue Sheet)
+- [Python 3.11 ขึ้นไป](https://www.python.org/downloads/)
+- [uv](https://docs.astral.sh/uv/) สำหรับติดตั้งแพ็กเกจ Python
+- [Node.js](https://nodejs.org/) รุ่น 20 ตั้งแต่ 20.19 หรือรุ่น 22.12 ขึ้นไป
+- [Google Gemini API key](https://aistudio.google.com/app/apikey)
+- [FRED API key](https://fred.stlouisfed.org/docs/api/api_key.html)
 
-### 3. All-Asset Portfolio & Strategy Desk (`/portfolio`, `/advisory`)
-- **3-Bucket Asset Allocation Framework:** จัดพอร์ตตามหลักการ 3 ถัง (สภาพคล่อง / พอร์ตหลักมั่นคง / พอร์ตเติบโต) พร้อมจำลอง Goal Funding Tension และ Look-Through Holdings
-- **Multi-Portfolio Ledger Replay Engine:** ติดตามหลายพอร์ตพร้อมกัน แก้ไข/ลบธุรกรรมย้อนหลังแบบ Atomic และคำนวณ Weighted Average Cost (WAC) และ Realized P/L ใหม่อัตโนมัติ
-- **Multi-Broker Ingestion:** นำเข้าและซิงก์ Statement อัตโนมัติทั้ง **SCB**, **Dime!** (รวม Gmail Trade Confirmation Sync & PDF), **ARR Gold** (ทองคำแท่ง 96.5% / 99.99%), **BBLAM PVD**, และ **WealthX**
-- **Investor Principles & Advisory Desk:** สัมภาษณ์และประมวลผลกฎ 5 เสาหลักส่วนบุคคล (`Investor Essence`) พร้อมคำแนะนำ Action Stance รายตัว (Urgent Reduce, Accumulate, Hold, Winner Run ฯลฯ)
+คำสั่งในหน้านี้ใช้กับ Windows PowerShell
 
-### 4. Market Research & Macro Cockpit (`/macro`)
-- **4 ภูมิภาคยุทธศาสตร์ & Sector Rotation:** บทวิเคราะห์ AI (Regime Scenarios & 5D Evidence), สหรัฐฯ (US), ไทย (TH), ความเชื่อมโยง US–TH และ **Macro Sector Rotation Engine**
-- **Hard Economic Data (38 FRED Series):** ข้อมูลเศรษฐกิจสหรัฐฯ และกลุ่มประเทศหลัก 38 ซีรีส์จาก **FRED API** (เงินเฟ้อ, ตลาดแรงงาน, Real GDP, Yield Spreads, ปริมาณเงิน M2, NFCI)
-- **Market Data & Terminal V2 Feeds:** 19 ดัชนี/สินทรัพย์หลัก (`^IRX`, `^TNX`, `^VIX`, `DXY`, `HYG`/`LQD`, ทอง/น้ำมัน/ทองแดง, ดัชนีสหรัฐฯ, BTC-USD), 11 US Sector ETFs (GICS), 7 Regional Proxy ETFs และข้อมูล SEC EDGAR / Bond Yield
+**1. ดาวน์โหลดโปรเจกต์และแพ็กเกจ**
 
-### 5. Equity Intel Suite — 3-Stage Stock Deep Dive (`/equity`, `/equity/:ticker`)
-- **Stage 1 (Equity Quant):** วิเคราะห์งบการเงิน อัตราส่วนความสามารถทำกำไร (ROIC vs WACC, F-Score, Sloan Accrual) และโมเมนตัมราคา
-- **Stage 2 (Equity Narrative):** สังเคราะห์บทวิเคราะห์ ข่าวสาร Transcript และการติดตามคำสัญญาผู้บริหาร (`Promise Tracker`)
-- **Stage 3 (Equity Synthesizer):** รวมผลเป็นรายงานฉบับสมบูรณ์ พร้อม **Narrative Verifier** ตรวจความขัดแย้งของสมมติฐาน
-- **Valuation Workbench:** ตาราง Sensitivity Matrix 5x5 สำหรับประเมินมูลค่า DCF, Reverse DCF และกราฟแท่งเทียน OHLCV
-
-### 6. Daily & Weekly Investment Digest (`/digest`)
-- **News Funnel & Freshness Tiering:** คัดกรองและจัดอันดับข่าวตาม Macro/Asset Impact พร้อมคัดข่าวซ้ำและความสดใหม่
-- **YouTube, Podcast & NotebookLM Pipeline:** ถอดเสียง/สรุปคลิปสัมมนา คัดเลือกประเด็นสร้าง YouTube Pitch และส่งสร้างเสียง Podcast ผ่าน NotebookLM
-- **Portfolio-Linked Matching:** จับคู่ข่าวกับหุ้นในพอร์ตและ Watchlist โดยระงับคำสับสน (`Ambiguity Suppression`)
-
-### 7. Design System & Frontend Tech Stack
-- **Frontend Stack:** React 19 + TypeScript (Strict) + Vite 8 + Tailwind CSS + Motion + **Three.js** (WebGL 3D Stage) + **KlineCharts** (Interactive OHLCV Charts)
-- **Unified Font Stack:** **Plus Jakarta Sans** (ตัวเลข/ละตินสไตล์ Fintech) คู่กับ **Noto Sans Thai** พร้อมมาตรฐานแท็บหลัก `text-sm font-semibold`
-- **End-to-End API Type Safety:** สร้าง TypeScript Schema อัตโนมัติจาก FastAPI OpenAPI (`web/openapi.json` → `web/src/api/types.generated.ts`) และมี script ตรวจ drift (`check:types`)
-
----
-
-## 💻 การติดตั้งและเริ่มต้นใช้งาน (Getting Started)
-
-### สิ่งที่ต้องมีในเครื่อง (Prerequisites)
-- **Python 3.11+**
-- **[uv](https://docs.astral.sh/uv/)** (Python Package Manager)
-- **Node.js 18+** และ **npm**
-- **Google Gemini API Key** ([Google AI Studio](https://aistudio.google.com/app/apikey))
-- **FRED API Key** ([Federal Reserve Economic Data](https://fred.stlouisfed.org/docs/api/api_key.html))
-
-### ขั้นตอนการติดตั้ง
-
-**1. Clone Repository & ติดตั้ง Dependencies**
-```bash
+```powershell
 git clone https://github.com/gnoMarkII/Trinity-Wealth-Engine.git
-cd invest-agents
-
-# ติดตั้ง Backend Dependencies ด้วย uv
+cd Trinity-Wealth-Engine
 uv sync
-
-# ติดตั้ง Frontend Dependencies
 npm --prefix web install
 ```
 
-**2. ตั้งค่า Environment Variables**
-คัดลอกไฟล์ `.env.example` เป็น `.env`:
-```bash
-cp .env.example .env
+**2. สร้างไฟล์ตั้งค่า**
+
+```powershell
+Copy-Item .env.example .env
 ```
 
-| Key | ความจำเป็น | รายละเอียด |
-|---|:---:|---|
-| `GOOGLE_API_KEY` | ✅ | คีย์สำหรับโมเดล Gemini (LLM หลัก และ Gemini TTS สำหรับ Roundtable) |
-| `FRED_API_KEY` | ✅ | คีย์ดึงข้อมูลเศรษฐกิจมหภาคจากฐานข้อมูล FRED |
-| `WEBUI_PASSWORD` | ✅ | รหัสผ่านเดียวสำหรับล็อกอินเข้าสู่ Web UI |
-| `SESSION_SECRET_KEY` | ✅ | สตริงสุ่มยาวอย่างน้อย 32 ตัวอักษรสำหรับลงนาม Session Cookie |
-| `UNVERIFIED_DRAFT_SIGNING_KEY` | ✅ | สตริงสุ่มยาวอย่างน้อย 32 ตัวอักษรสำหรับ Draft HMAC Signature (ห้ามซ้ำกับ Session Secret) |
-| `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` | ⬜ | *(ทางเลือก)* สำหรับโมเดล Claude หรือ Cross-Provider Fallback |
-| `ROUNDTABLE_MODEL` / `ROUNDTABLE_TTS_MODEL` | ⬜ | *(ทางเลือก)* Override โมเดล Roundtable & TTS (ค่าเริ่มต้นอ่านจาก `core/model_registry.py`) |
-| `SEC_EDGAR_USER_AGENT` | ⬜ | *(ทางเลือก)* Header ตามนโยบาย Fair Access ของ SEC EDGAR |
-| `OBSIDIAN_VAULT_PATH` | ⬜ | *(ทางเลือก)* พาธเก็บ Obsidian Vault (ค่าเริ่มต้น: `./memories`) |
-| `DISCORD_WEBHOOK_URL` / `GMAIL_IMAP_*` | ⬜ | *(ทางเลือก)* แจ้งเตือน Discord Webhook และซิงก์ Trade Confirmation จาก Dime/SCB/WealthX |
+**3. เปิดไฟล์ `.env` แล้วกรอกห้าค่านี้**
+
+| ชื่อ | ใส่อะไร |
+|---|---|
+| `GOOGLE_API_KEY` | คีย์ของ Gemini |
+| `FRED_API_KEY` | คีย์ของ FRED |
+| `WEBUI_PASSWORD` | รหัสผ่านที่จะใช้เข้าเว็บ |
+| `SESSION_SECRET_KEY` | ข้อความสุ่ม อย่างน้อย 32 ตัวอักษร |
+| `UNVERIFIED_DRAFT_SIGNING_KEY` | ข้อความสุ่มอีกชุดที่ไม่ซ้ำกัน อย่างน้อย 32 ตัวอักษร |
+
+รันคำสั่งนี้หนึ่งครั้งต่อข้อความสุ่มหนึ่งชุด:
+
+```powershell
+.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+> [!IMPORTANT]
+> `.env.example` เปิด LangSmith ไว้ ซึ่งส่งบันทึกการทำงานของ AI ไปยังบริการภายนอก ถ้าไม่ได้ใช้ ให้ตั้ง `LANGCHAIN_TRACING_V2=false`
+
+<details>
+<summary>ค่าอื่นที่ไม่บังคับ</summary>
+
+| ชื่อ | ใช้ทำอะไร |
+|---|---|
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` | ใช้ Claude หรือโมเดลสำรอง |
+| `SEC_EDGAR_USER_AGENT` | ข้อมูลติดต่อที่ SEC ขอเมื่อดาวน์โหลดงบสหรัฐฯ |
+| `OBSIDIAN_VAULT_PATH` | ที่เก็บโน้ต (ค่าเริ่มต้น `./memories`) |
+| `GMAIL_IMAP_USER`, `GMAIL_IMAP_PASSWORD` | อ่านใบยืนยันการซื้อขายจาก Gmail |
+| `DIME_PDF_PASSWORD`, `WEALTHX_PDF_PASSWORD` | เปิดเอกสารที่ตั้งรหัสไว้ |
+| `DISCORD_WEBHOOK_URL` | ส่งข่าวสำคัญเข้า Discord |
+
+</details>
 
 ---
 
-## 🚀 คำสั่งรันระบบ (Exact CLI Commands)
+## เปิดใช้งาน
 
-### โหมดพัฒนา (Development Mode)
+**ใช้งานทั่วไป** สร้างหน้าเว็บหนึ่งครั้ง แล้วเปิดเซิร์ฟเวอร์:
 
-**Terminal 1 — Backend (FastAPI + Uvicorn):**
+```powershell
+npm --prefix web run build
+.venv\Scripts\python -m uvicorn api.main:app --port 8000
+```
+
+เปิด <http://localhost:8000> แล้วเข้าด้วย `WEBUI_PASSWORD` ที่ตั้งไว้ เมื่ออัปเดตโค้ดให้สร้างหน้าเว็บใหม่ทุกครั้ง
+
+**แก้โค้ด** ให้เปิดสองหน้าต่าง:
+
 ```powershell
 .venv\Scripts\python -m uvicorn api.main:app --port 8000 --reload
 ```
 
-**Terminal 2 — Frontend (Vite + React 19):**
 ```powershell
 npm --prefix web run dev
 ```
-เปิดเบราว์เซอร์ที่ `http://localhost:5173` แล้วล็อกอินด้วย `WEBUI_PASSWORD`
 
-### โหมดใช้งานจริง (Production Build)
+เปิด <http://localhost:5173>
+
+---
+
+## งานประจำวันและการสำรองข้อมูล
+
+บน Windows ตั้งงานรายวันสองงานได้ คือสำรองข้อมูลและอัปเดตดัชนีค้นหา เริ่มจากตั้งรหัสสำรองข้อมูล แล้วลงทะเบียนงานพร้อมระบุโฟลเดอร์ที่ซิงก์ขึ้นคลาวด์:
+
 ```powershell
-# 1. Build Frontend Static Assets
-npm --prefix web run build
-
-# 2. รัน FastAPI เสิร์ฟทั้ง API และ Frontend (web/dist)
-.venv\Scripts\python -m uvicorn api.main:app --port 8000
+powershell -ExecutionPolicy Bypass -File scripts\set_backup_passphrase.ps1
 ```
-เปิดใช้งานได้โดยตรงที่ `http://localhost:8000`
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register_maintenance_tasks.ps1 -CloudDir "D:\CloudFolder\backup"
+```
+
+โฟลเดอร์บนคลาวด์จะได้เฉพาะไฟล์ที่เข้ารหัสแล้ว ให้เก็บรหัสไว้ที่อื่นอีกชุดด้วย เพราะถ้าไม่มีรหัสจะเปิดไฟล์สำรองเหล่านั้นไม่ได้
 
 ---
 
-## 🧪 การตรวจสอบคุณภาพโค้ด (Quality Gates)
+## สำหรับนักพัฒนา
 
-ตามข้อตกลงใน `AGENTS.md` โค้ดทุกส่วนต้องผ่าน Quality Gates เหล่านี้ก่อนปิดงาน:
+โค้ดใช้ Hexagonal Architecture กฎทางธุรกิจอยู่ตรงกลางและไม่ผูกกับเว็บ ฐานข้อมูล หรือผู้ให้บริการ AI โดยมีเทสต์คอยตรวจ อ่านต่อได้ที่ [docs/architecture.md](docs/architecture.md) และกฎการทำงานที่ [CLAUDE.md](CLAUDE.md)
 
-| งานที่ต้องตรวจสอบ | คำสั่ง | รายละเอียด |
-|---|---|---|
-| **Architecture & AST Rules** | `.venv\Scripts\pytest tests/architecture/test_dependency_rules.py -v` | ตรวจสอบ **21 Architecture & AST Invariant Tests** |
-| **Backend Unit & API Suites** | `.venv\Scripts\pytest tests/ -v` | ครอบคลุม **2,822 Backend Tests** ใน `tests/` (Unit, API, Contracts, Architecture) |
-| **Frontend Lint** | `npm --prefix web run lint` | ตรวจสอบโค้ดและกฎ Hooks ด้วย `oxlint` |
-| **Frontend Typecheck** | `npm --prefix web run typecheck` | ตรวจสอบ TypeScript Types (`tsc -b`) |
-| **Frontend Unit Tests** | `npm --prefix web test -- --run` | ชุดทดสอบ Vitest สำหรับ Pages, Hooks และ 3D/UI Components ใน `web/src/` |
-| **API Schema & Type Drift Check** | `npm --prefix web run check:types` | ตรวจว่า `web/src/api/types.generated.ts` ตรงกับ FastAPI OpenAPI Schema |
-| **Sync Golden Manifests & Types** | `.venv\Scripts\python scripts/generate_golden_manifests.py` และ `npm --prefix web run gen:types` | *(รันเฉพาะเมื่อได้รับอนุมัติให้ปรับ Contract Baseline หรือเปลี่ยน API Schema)* |
+| โฟลเดอร์ | เก็บอะไร |
+|---|---|
+| `core/` | กฎทางธุรกิจและการคำนวณ |
+| `application/` | ขั้นตอนการทำงาน และ interface ที่ต้องใช้ |
+| `tools/` | ส่วนเชื่อมต่อไฟล์ ข้อมูลตลาด โบรกเกอร์ และเครื่องมือ AI |
+| `agents/` | AI สำหรับงานวิจัย |
+| `api/` | เซิร์ฟเวอร์ ฐานข้อมูล และงานเบื้องหลัง |
+| `web/` | หน้าเว็บ React และ TypeScript |
+| `schemas/`, `validators/` | รูปแบบข้อมูล และตัวตรวจผลลัพธ์ |
+| `prompts/` | คำสั่งที่ให้ AI |
+| `scripts/` | คำสั่งดูแลระบบ |
+| `tests/` | เทสต์ฝั่ง backend |
+
+**ก่อน commit** เปิดตัวตรวจที่กันข้อมูลส่วนตัวและคีย์หลุด ทำครั้งเดียวต่อเครื่อง:
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+**การตรวจที่ควรรัน:**
+
+| ตรวจอะไร | คำสั่ง |
+|---|---|
+| กฎสถาปัตยกรรม | `.venv\Scripts\pytest tests/architecture/ -v` |
+| เทสต์ backend ทั้งหมด | `.venv\Scripts\pytest tests/ -v` |
+| เทสต์หน้าเว็บ | `npm --prefix web test -- --run` |
+| รูปแบบโค้ดหน้าเว็บ | `npm --prefix web run lint` |
+| TypeScript | `npm --prefix web run typecheck` |
+| ชนิดข้อมูล API ตรงกับเซิร์ฟเวอร์ | `npm --prefix web run check:types` |
+| ข้อมูลส่วนตัว | `.venv\Scripts\python scripts/check_private_data.py --all` |
 
 ---
 
-## 📁 โครงสร้างโปรเจกต์ (Repository Layout)
+## สิทธิ์การใช้งาน
 
-```
-invest-agents/
-├── api/                          # FastAPI Web Layer (REST, SSE, Dependencies, Routers, Workers)
-│   ├── main.py                   # API App Entrypoint & Lifespan Event Handlers
-│   ├── dependencies.py           # Composition Root & Service Dependency Injection
-│   ├── jobs.py                   # Background Job Execution Queue
-│   ├── db/                       # SQLite Connection, UnitOfWork (`uow.py`), DAOs & Repositories
-│   └── routers/                  # Manager, Roundtable, Macro/Terminal V2, Equity, Portfolio, Thesis, Sync Routers
-├── application/                  # Application Services & Hexagonal Ports
-│   ├── manager/                  # Hermes Chat, Gemini SSE Stream Engine & Morning PM Review
-│   ├── roundtable/               # Roundtable Orchestration, Context Assembler & Ports
-│   ├── portfolio/                # Portfolio Accounting & Advisory Services
-│   ├── macro/ & equity/          # Macro Cockpit & Equity Deep-Dive Workflows
-│   └── thesis/ & earnings_call/  # Active Thesis Watchdog & Promise Check Services
-├── agents/                       # LangGraph ReAct Agents & Research Swarm
-│   ├── research_swarm_flow.py    # Deterministic Task Dispatcher & Background Swarm
-│   ├── macro_quant_agent.py      # Macro Quant Specialist Agent
-│   ├── macro_economist_agent.py  # Macro Economist Specialist Agent
-│   ├── strategic_allocator.py    # Strategic Allocator with Institutional Guardrails
-│   ├── equity_*.py               # Equity Intel Suite (Quant, Narrative, Synthesizer)
-│   └── archivist_agent.py        # Knowledge Archivist Agent
-├── core/                         # Domain Core, Primitives & Pure Financial/Domain Models
-│   ├── roundtable/               # Personas, Voices, Settlement Scorecard (`Decimal`) & YouTube Export
-│   ├── sandbox/                  # AST Guard & Memory Hygiene for Scratchpad
-│   ├── equity_analytics/ & thesis/
-│   ├── news_digest/ & portfolio_advisory/
-│   ├── model_registry.py         # Centralized LLM & TTS Model Slots (`REGISTRY`)
-│   ├── prompt_harness.py         # Skill & Prompt Markdown Loaders (`prompts/skills/`)
-│   └── security.py               # PII Detection, Ticker Validation & Redaction
-├── tools/                        # Concrete Adapters & Tools (Hexagonal Outer Layer)
-│   ├── hermes_bridge/            # Trinity MCP Server (`21 Tools`, 8 Domains) & Sandbox Adapter
-│   ├── roundtable/               # Debate Engine, Gemini TTS WAV Adapter & Adapters
-│   ├── macro/                    # FRED API (38 Series), Yahoo Finance, Sector Rotation & News Funnel
-│   ├── market/                   # Terminal V2 Feeds, Equity Quant Calculators & Ticker Resolver
-│   ├── portfolio/                # Multi-Broker Parsers (SCB, Dime, ARR Gold, BBLAM PVD, WealthX)
-│   └── archivist/                # Obsidian Vault V2 Atomic Writer & Vector Search
-├── schemas/                      # Pydantic Contracts & DTOs (Macro, Equity, Portfolio, Roundtable ฯลฯ)
-├── validators/                   # Output Verifiers, Narrative Verifier & Roundtable Guardrails
-├── prompts/                      # Agent & Guru Roundtable Skill Prompts (`prompts/skills/`)
-├── manager_sandbox/              # Hermes Isolated Sandbox (Scratch, Skills/_quarantine, Memory)
-├── web/                          # React 19 + TypeScript + Vite 8 + Tailwind + Three.js Frontend
-│   └── src/
-│       ├── api/                  # API Client & Auto-generated OpenAPI Types (`types.generated.ts`)
-│       ├── pages/                # ManagerAdvisor, RoundtableStudio, DailyDigest, Portfolio, Advisory, Macro, Equity
-│       ├── components/           # Reusable UI, Manager (Chat/Kanban/Swarm), Roundtable (3D Stage/Room/Avatars/TTS)
-│       └── lib/                  # Utilities, Formatting & Helpers
-├── scripts/                      # Maintenance, Audit, Manifest Sync & OpenAPI Export Scripts
-├── memories/                     # Obsidian PKM Vault (Layout V2)
-└── tests/                        # Automated Suites (Architecture AST, Unit, API, Contracts)
-```
-
----
-
-## 📄 ข้อตกลงสิทธิ์การใช้งาน (License)
-
-This project is licensed under the GNU AGPLv3 License - see the [LICENSE](LICENSE) file for details.
-
-Copyright (c) 2026 Money ReRoute. All rights reserved.
+[GNU AGPLv3](LICENSE) Copyright (c) 2026 Money ReRoute
