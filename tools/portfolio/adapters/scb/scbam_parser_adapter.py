@@ -20,8 +20,8 @@ class SCBAMRawOrder:
     tx_date: str          # YYYY-MM-DD
     tx_time: str          # HH:MM:SS
     effective_date: str   # YYYY-MM-DD (NAV allocation date)
-    transaction_no: str   # e.g. ADV-2025-12-26-15.58.25.068380
-    account_no: str       # e.g. 000027893865
+    transaction_no: str   # e.g. ADV-2025-12-26-10.00.00.000001
+    account_no: str       # e.g. 000012345678
     fund_code: str        # e.g. SCBS&P500E, SCBGVALUE(E)
     amount: Decimal       # e.g. 35000.00
     action: str = "BUY"
@@ -75,8 +75,8 @@ def parse_scbam_fundclick_html(html_content: str) -> Optional[SCBAMRawOrder]:
     effective_date = format_iso_date(eff_d)
 
     # 3. Transaction Number
-    # Thai: เลขที่รายการ: ADV-2025-12-26-15.58.25.068380
-    # English: Transaction Number: ADV-2025-12-26-15.58.25.068380
+    # Thai: เลขที่รายการ: ADV-2025-12-26-10.00.00.000001
+    # English: Transaction Number: ADV-2025-12-26-10.00.00.000001
     transaction_no = extract_labeled_value(
         text,
         ["Transaction Number", "เลขที่รายการ"],
@@ -87,8 +87,8 @@ def parse_scbam_fundclick_html(html_content: str) -> Optional[SCBAMRawOrder]:
         return None
 
     # 4. Account Number
-    # Thai: เลขที่บัญชีกองทุน: 000027893865
-    # English: Unit Holder Number: 000027893865
+    # Thai: เลขที่บัญชีกองทุน: 000012345678
+    # English: Unit Holder Number: 000012345678
     account_no = extract_labeled_value(
         text,
         ["Unit Holder Number", "เลขที่บัญชีกองทุน"],

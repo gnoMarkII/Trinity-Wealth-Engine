@@ -140,8 +140,8 @@ def test_extract_date_by_labels():
 
 
 def test_extract_labeled_value():
-    sample = "Tax Invoice No.: INV-2026-001 \n เลขที่อ้างอิง: B25092602371"
+    sample = "Tax Invoice No.: INV-2026-001 \n เลขที่อ้างอิง: B25092600003"
     assert extract_labeled_value(sample, ["Tax Invoice No.", "เลขที่ใบกำกับภาษี"]) == "INV-2026-001"
-    assert extract_labeled_value(sample, ["Ref No", "เลขที่อ้างอิง"]) == "B25092602371"
+    assert extract_labeled_value(sample, ["Ref No", "เลขที่อ้างอิง"]) == "B25092600003"
     assert extract_labeled_value(sample, ["Missing"]) is None
 

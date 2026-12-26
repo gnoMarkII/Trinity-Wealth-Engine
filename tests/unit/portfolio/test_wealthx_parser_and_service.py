@@ -31,15 +31,15 @@ from tools.portfolio.services.wealthx_sync_service import WealthXSyncService
 SAMPLE_WEALTHX_TEXT = """
 บริษัทหลักทรัพย์ เวลธ์ เอกซ์ จำกัด (สำนักงานใหญ่)
 ใบยืนยันการซื้อขายหน่วยลงทุน (Confirmation Note)
-เลขที่สัญญา (Account No.) : 000100418-2
-ชื่อลูกค้า (Customer Name) : นาย กวินภพ อ่อนนิ่ม
+เลขที่สัญญา (Account No.) : 000123456-7
+ชื่อลูกค้า (Customer Name) : นาย สมชาย ใจดี
 วันที่ส่งคำสั่ง / Trade Date : 12/06/2026
 วันที่ครบกำหนดชำระ / Due Date : 15/06/2026
-เลขที่ใบยืนยัน (Settlement No.) : DN 202606150569
+เลขที่ใบยืนยัน (Settlement No.) : DN 202606150001
 บลจ. / AMC : บริษัทหลักทรัพย์จัดการกองทุน ทาลิส จำกัด
 ชื่อกองทุน / Fund Name : กองทุนเปิด ทาลิส หุ้น ยูเอส ออล โกรท (TLWORLD-X)
 ประเภทรายการ / Transaction Type : ซื้อหน่วยลงทุน (BUY SUB)
-เลขอ้างอิง / Reference No. : 2392606120006840
+เลขอ้างอิง / Reference No. : 2392606120000001
 จำนวนเงิน / Amount (Baht) : 10,000.00
 ค่าธรรมเนียมการซื้อ / Front-end Fee (Baht) : 9.32
 ภาษีมูลค่าเพิ่ม / VAT (Baht) : 0.65
@@ -52,15 +52,15 @@ SAMPLE_WEALTHX_TEXT = """
 SAMPLE_WEALTHX_TEXT_2 = """
 บริษัทหลักทรัพย์ เวลธ์ เอกซ์ จำกัด (สำนักงานใหญ่)
 ใบยืนยันการซื้อขายหน่วยลงทุน (Confirmation Note)
-เลขที่สัญญา (Account No.) : 000100418-2
-ชื่อลูกค้า (Customer Name) : นาย กวินภพ อ่อนนิ่ม
+เลขที่สัญญา (Account No.) : 000123456-7
+ชื่อลูกค้า (Customer Name) : นาย สมชาย ใจดี
 วันที่ส่งคำสั่ง / Trade Date : 20/07/2026
 วันที่ครบกำหนดชำระ / Due Date : 22/07/2026
-เลขที่ใบยืนยัน (Settlement No.) : DN 202607220112
+เลขที่ใบยืนยัน (Settlement No.) : DN 202607220002
 บลจ. / AMC : บริษัทหลักทรัพย์จัดการกองทุน ทาลิส จำกัด
 ชื่อกองทุน / Fund Name : กองทุนเปิด ทาลิส แนสแด็ก 100 อินคัม โพรเทคชั่น ห้ามขายผู้ลงทุนรายย่อย (TLNDQINCOME-UH-X)
 ประเภทรายการ / Transaction Type : ซื้อหน่วยลงทุน (BUY SUB)
-เลขอ้างอิง / Reference No. : 2392607200009999
+เลขอ้างอิง / Reference No. : 2392607200000002
 จำนวนเงิน / Amount (Baht) : 50,000.00
 ค่าธรรมเนียมการซื้อ / Front-end Fee (Baht) : 0.00
 ภาษีมูลค่าเพิ่ม / VAT (Baht) : 0.00
@@ -73,18 +73,18 @@ SAMPLE_WEALTHX_TEXT_2 = """
 
 SAMPLE_WEALTHX_MULTI_ROW_TEXT = """
 ใบยืนยันการซื้อขายหน่วยลงทุน (Confirmation Note)
-เลขที่สัญญา (Account No.) : 000100418-2
+เลขที่สัญญา (Account No.) : 000123456-7
 วันที่ส่งคำสั่ง / Trade Date : 25/03/2026
 วันที่ครบกำหนดชำระ / Due Date : 27/03/2026
-เลขที่ใบยืนยัน (Settlement No.) : DN 202603270119
+เลขที่ใบยืนยัน (Settlement No.) : DN 202603270003
    ชื่อกองทุน                 บลจ.             ประเภทคำาสั่ง          เลขที่อ้างอิง         จำานวนหน่วย             ราคา/หน่วย            ค่าธรรมเนียมรวม            จำานวนเงิน (บาท)
    Fund Code                 AMC                  Type of               รายการ             No. of Units             Unit Price         ภาษีมูลค่าเพิ่ม (บาท)        Amount (Baht)
    TLWORLD-                TALISAM                  BUY                   SUB                 504.0322                  9.9200                          4.99                5,000.00
    X                                                                 239260325
-                                                                       0022908
+                                                                       0000003
    TLNDQINC                TALISAM                  BUY                   SUB               1,000.7105                  9.9929                         78.56              10,000.00
    OME-UH-X                                                          239260325
-                                                                       0022909
+                                                                       0000004
                                                                                           รวมมูลค่าซื้อ (บาท) / Total Buy (Baht)                                          15,000.00
 """
 
@@ -93,8 +93,8 @@ def test_parse_wealthx_text_to_dicts_tlworld():
     items = _parse_wealthx_text_to_dicts(SAMPLE_WEALTHX_TEXT)
     assert len(items) == 1
     row = items[0]
-    assert row["confirmation_no"] == "DN 202606150569"
-    assert row["order_id"] == "2392606120006840"
+    assert row["confirmation_no"] == "DN 202606150001"
+    assert row["order_id"] == "2392606120000001"
     assert row["trade_date"] == "2026-06-12"
     assert row["settlement_date"] == "2026-06-15"
     assert row["symbol"] == "TLWORLD-X"
@@ -113,8 +113,8 @@ def test_parse_wealthx_text_to_dicts_complex_symbol():
     assert len(items) == 1
     row = items[0]
     assert row["symbol"] == "TLNDQINCOME-UH-X"
-    assert row["confirmation_no"] == "DN 202607220112"
-    assert row["order_id"] == "2392607200009999"
+    assert row["confirmation_no"] == "DN 202607220002"
+    assert row["order_id"] == "2392607200000002"
     assert row["trade_date"] == "2026-07-20"
     assert row["net_amount"] == "50000.00"
     assert row["source"] == "WEALTHX"
@@ -130,8 +130,8 @@ def test_parse_wealthx_text_to_dicts_multi_row():
     assert r1["units"] == "504.0322"
     assert r1["price"] == "9.9200"
     assert r1["net_amount"] == "5000.00"
-    assert r1["order_id"] == "2392603250022908"
-    assert r1["confirmation_no"] == "DN 202603270119"
+    assert r1["order_id"] == "2392603250000003"
+    assert r1["confirmation_no"] == "DN 202603270003"
 
     # Row 2: TLNDQINCOME-UH-X
     r2 = items[1]
@@ -139,8 +139,8 @@ def test_parse_wealthx_text_to_dicts_multi_row():
     assert r2["units"] == "1000.7105"
     assert r2["price"] == "9.9929"
     assert r2["net_amount"] == "10000.00"
-    assert r2["order_id"] == "2392603250022909"
-    assert r2["confirmation_no"] == "DN 202603270119"
+    assert r2["order_id"] == "2392603250000004"
+    assert r2["confirmation_no"] == "DN 202603270003"
 
 
 SAMPLE_WEALTHX_CREDIT_NOTE_ISO = """
@@ -148,14 +148,14 @@ SAMPLE_WEALTHX_CREDIT_NOTE_ISO = """
 Confirmation / Receipt / Tax Invoice
 บริษัทหลักทรัพย์ เวลท์เอกซ์ จำกัด    WealthX Securities Co., Ltd.
 เลขที่เอกสาร / Settlement No.                             เลขที่ใบกำกับภาษี /
-CN 202610050163                              WEALTHX20261005001590
+CN 202610050004                              WEALTHX20261005000001
 วันที่ได้ NAV / NAV Date                  วันที่ครบกำหนดชำระ / Settlement Date
 2026-10-02                                         2026-10-05
 คำสั่ง: ขาย / สับเปลี่ยนออก / โอนออก (ข้อมูล ณ วันที่ 2026-10-02)
    ชื่อกองทุน                         บลจ.             ประเภทคำสั่ง           เลขที่อ้างอิงรายการ           จำนวนหน่วย            ราคาต่อหน่วย             ภาษีมูลค่าเพิ่ม (บาท)                   (บาท)
    Fund Code                          AMC                  Type                Reference No.                No. of Unit             Unit Price            Fee (VAT Included)           Amount (Baht)
    TLWORLD-X                       TALISAM                 SELL                      SWO                    3,904.0733                11.6203                           136.65               45,366.50
-                                                                             239261001024459
+                                                                             239261001000000
                                                                                        7
                                                                                                   รวมมูลค่าขาย (บาท) / Total Amount (Baht)                     45,366.50
 """
@@ -165,14 +165,14 @@ SAMPLE_WEALTHX_DEBIT_NOTE_ISO = """
 Confirmation / Receipt / Tax Invoice
 บริษัทหลักทรัพย์ เวลท์เอกซ์ จำกัด    WealthX Securities Co., Ltd.
 เลขที่เอกสาร / Settlement No.                             เลขที่ใบกำกับภาษี /
-DN 202610071865                              WEALTHX20261007002134
+DN 202610070005                              WEALTHX20261007000002
 วันที่ได้ NAV / NAV Date                  วันที่ครบกำหนดชำระ / Settlement Date
 2026-10-05                                         2026-10-05
 คำสั่ง: ซื้อ / สับเปลี่ยนเข้า / โอนเข้า (ข้อมูล ณ วันที่ 2026-10-05)
    ชื่อกองทุน                         บลจ.             ประเภทคำสั่ง            เลขที่อ้างอิงรายการ           จำนวนหน่วย           ราคาต่อหน่วย              ภาษีมูลค่าเพิ่ม (บาท)                   (บาท)
    Fund Code                          AMC                  Type                Reference No.                No. of Unit             Unit Price            Fee (VAT Included)            Amount (Baht)
    TLWORLDXUS-X                    TALISAM                  BUY                       SWI                    4,466.6135                10.1568                           268.00              45,366.50
-                                                                             239261001024459
+                                                                             239261001000000
                                                                                        7
                                                                                                   รวมมูลค่าซื้อ (บาท) / Total Amount (Baht)                   45,366.50
 """
@@ -182,8 +182,8 @@ def test_parse_wealthx_credit_note_iso_dates():
     items = _parse_wealthx_text_to_dicts(SAMPLE_WEALTHX_CREDIT_NOTE_ISO)
     assert len(items) == 1
     r = items[0]
-    assert r["confirmation_no"] == "CN 202610050163"
-    assert r["order_id"] == "2392610010244597"
+    assert r["confirmation_no"] == "CN 202610050004"
+    assert r["order_id"] == "2392610010000007"
     assert r["trade_date"] == "2026-10-02"
     assert r["settlement_date"] == "2026-10-05"
     assert r["symbol"] == "TLWORLD-X"
@@ -197,8 +197,8 @@ def test_parse_wealthx_debit_note_iso_dates():
     items = _parse_wealthx_text_to_dicts(SAMPLE_WEALTHX_DEBIT_NOTE_ISO)
     assert len(items) == 1
     r = items[0]
-    assert r["confirmation_no"] == "DN 202610071865"
-    assert r["order_id"] == "2392610010244597"
+    assert r["confirmation_no"] == "DN 202610070005"
+    assert r["order_id"] == "2392610010000007"
     assert r["trade_date"] == "2026-10-05"
     assert r["settlement_date"] == "2026-10-05"
     assert r["symbol"] == "TLWORLDXUS-X"

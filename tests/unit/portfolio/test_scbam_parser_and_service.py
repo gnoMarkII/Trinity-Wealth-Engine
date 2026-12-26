@@ -35,8 +35,8 @@ SAMPLE_SCBAM_HTML_SP500 = """
   <table>
     <tr><td>วันที่ทำรายการ:</td><td>26/12/2025 เวลา 15:58:25 น.</td></tr>
     <tr><td>วันที่คำสั่งมีผล:</td><td>29/12/2025</td></tr>
-    <tr><td>เลขที่รายการ:</td><td>ADV-2025-12-26-15.58.25.068380</td></tr>
-    <tr><td>เลขที่บัญชีกองทุน:</td><td>000027893865</td></tr>
+    <tr><td>เลขที่รายการ:</td><td>ADV-2025-12-26-10.00.00.000001</td></tr>
+    <tr><td>เลขที่บัญชีกองทุน:</td><td>000012345678</td></tr>
     <tr><td>กองทุน:</td><td>SCBS&P500E (กองทุนเปิดไทยพาณิชย์หุ้นยูเอส (ชนิดช่องทางอิเล็กทรอนิกส์))</td></tr>
     <tr><td>จำนวนเงิน:</td><td>35,000.00 บาท</td></tr>
   </table>
@@ -54,8 +54,8 @@ SAMPLE_SCBAM_HTML_FUTURE_ADV = """
   <table>
     <tr><td>วันที่ทำรายการ:</td><td>26/12/2025 เวลา 15:58:25 น.</td></tr>
     <tr><td>วันที่คำสั่งมีผล:</td><td>31/12/2099</td></tr>
-    <tr><td>เลขที่รายการ:</td><td>ADV-2025-12-26-15.58.25.068380</td></tr>
-    <tr><td>เลขที่บัญชีกองทุน:</td><td>000027893865</td></tr>
+    <tr><td>เลขที่รายการ:</td><td>ADV-2025-12-26-10.00.00.000001</td></tr>
+    <tr><td>เลขที่บัญชีกองทุน:</td><td>000012345678</td></tr>
     <tr><td>กองทุน:</td><td>SCBS&P500E (กองทุนเปิดไทยพาณิชย์หุ้นยูเอส (ชนิดช่องทางอิเล็กทรอนิกส์))</td></tr>
     <tr><td>จำนวนเงิน:</td><td>35,000.00 บาท</td></tr>
   </table>
@@ -72,7 +72,7 @@ SAMPLE_SCBAM_HTML_GVALUE = """
   <p>วันที่ทำรายการ: 15/01/2026 เวลา 10:30:12 น.</p>
   <p>วันที่คำสั่งมีผล: 16/01/2026</p>
   <p>เลขที่รายการ: ADV-2026-01-15-10.30.12.112233</p>
-  <p>เลขที่บัญชีกองทุน: 000027893865</p>
+  <p>เลขที่บัญชีกองทุน: 000012345678</p>
   <p>กองทุน: SCBGVALUE(E) (กองทุนเปิดไทยพาณิชย์ โกลบอล แวลู (ชนิดช่องทางอิเล็กทรอนิกส์))</p>
   <p>จำนวนเงิน: 5,000.00 บาท</p>
 </div>
@@ -91,8 +91,8 @@ SAMPLE_SCBAM_HTML_SP500_STD = """
   <table>
     <tr><td>วันที่ทำรายการ:</td><td>29/12/2025 เวลา 08:11:44 น.</td></tr>
     <tr><td>วันที่คำสั่งมีผล:</td><td>29/12/2025</td></tr>
-    <tr><td>เลขที่รายการ:</td><td>2025-12-29-08.11.44.680007</td></tr>
-    <tr><td>เลขที่บัญชีกองทุน:</td><td>000027893865</td></tr>
+    <tr><td>เลขที่รายการ:</td><td>2025-12-29-10.00.00.000002</td></tr>
+    <tr><td>เลขที่บัญชีกองทุน:</td><td>000012345678</td></tr>
     <tr><td>กองทุน:</td><td>SCBS&P500E (กองทุนเปิดไทยพาณิชย์หุ้นยูเอส (ชนิดช่องทางอิเล็กทรอนิกส์))</td></tr>
     <tr><td>จำนวนเงิน:</td><td>35,000.00 บาท</td></tr>
   </table>
@@ -109,7 +109,7 @@ SAMPLE_SCBAM_HTML_GVALUE_STD = """
   <p>วันที่ทำรายการ: 15/01/2026 เวลา 10:30:12 น.</p>
   <p>วันที่คำสั่งมีผล: 16/01/2026</p>
   <p>เลขที่รายการ: 2026-01-15-10.30.12.112233</p>
-  <p>เลขที่บัญชีกองทุน: 000027893865</p>
+  <p>เลขที่บัญชีกองทุน: 000012345678</p>
   <p>กองทุน: SCBGVALUE(E) (กองทุนเปิดไทยพาณิชย์ โกลบอล แวลู (ชนิดช่องทางอิเล็กทรอนิกส์))</p>
   <p>จำนวนเงิน: 5,000.00 บาท</p>
 </div>
@@ -192,8 +192,8 @@ def test_parse_scbam_fundclick_html_sp500():
     assert order.tx_date == "2025-12-26"
     assert order.tx_time == "15:58:25"
     assert order.effective_date == "2025-12-29"
-    assert order.transaction_no == "ADV-2025-12-26-15.58.25.068380"
-    assert order.account_no == "000027893865"
+    assert order.transaction_no == "ADV-2025-12-26-10.00.00.000001"
+    assert order.account_no == "000012345678"
     assert order.fund_code == "SCBS&P500E"
     assert order.amount == Decimal("35000.00")
     assert order.action == "BUY"
@@ -205,7 +205,7 @@ def test_parse_scbam_fundclick_html_gvalue():
     assert order.tx_date == "2026-01-15"
     assert order.effective_date == "2026-01-16"
     assert order.transaction_no == "ADV-2026-01-15-10.30.12.112233"
-    assert order.account_no == "000027893865"
+    assert order.account_no == "000012345678"
     assert order.fund_code == "SCBGVALUE(E)"
     assert order.amount == Decimal("5000.00")
 
@@ -257,7 +257,7 @@ def test_scbam_sync_service_stream_and_commit():
     assert complete_data["item_count"] == 2
     items = complete_data["items"]
     assert items[0]["symbol"] == "SCBS&P500E"
-    assert items[0]["order_id"] == "SCB-2025-12-29-08.11.44.680007"
+    assert items[0]["order_id"] == "SCB-2025-12-29-10.00.00.000002"
     assert items[0]["gross_amount"] == "35000.00"
     assert items[0]["price"] == "40.3609"
     assert items[0]["asset_type"] == "Fund"
@@ -334,7 +334,7 @@ def test_scbam_single_email_scan():
     assert items[0].price == Decimal("40.3609")
     assert items[0].gross_amount == Decimal("35000.00")
     assert items[0].units == Decimal("867.175905")
-    assert items[0].order_id == "SCB-2025-12-29-08.11.44.680007"
+    assert items[0].order_id == "SCB-2025-12-29-10.00.00.000002"
 
 
 def test_scbam_quarantine_advance_orders():
@@ -411,7 +411,7 @@ def test_scbam_past_advance_orders_also_quarantined():
     assert complete_data is not None
     assert complete_data["item_count"] == 0
     assert len(complete_data["warnings"]) == 1
-    assert "ADV-2025-12-26-15.58.25.068380" in complete_data["warnings"][0]["reason"]
+    assert "ADV-2025-12-26-10.00.00.000001" in complete_data["warnings"][0]["reason"]
     assert "Quarantine" in complete_data["warnings"][0]["reason"]
 
     # Single scan also rejects past advance order

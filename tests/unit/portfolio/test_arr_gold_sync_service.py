@@ -30,7 +30,7 @@ def test_scan_emails(mock_deps):
     mock_meta = TradeDocumentMetadata(
         message_id="123",
         attachment_id="123_att0",
-        subject="Buy Gold (B26061208401)",
+        subject="Buy Gold (B26061200001)",
         sender="noreply@arrgoldtrading.com",
         received_at="2026-06-12",
         filename="arr_gold_123.html",
@@ -40,7 +40,7 @@ def test_scan_emails(mock_deps):
 
     res = service.scan_emails(limit=10)
     assert len(res) == 1
-    assert res[0].subject == "Buy Gold (B26061208401)"
+    assert res[0].subject == "Buy Gold (B26061200001)"
     email_source.search_arr_gold_emails.assert_called_once_with(query="", limit=10, since_date=None)
 
 
@@ -49,7 +49,7 @@ def test_scan_and_stage_email(mock_deps):
 
     email_source.fetch_email_html_body.return_value = "<html>dummy</html>"
     item = TradeImportItem(
-        item_id="ARR_B26061208401",
+        item_id="ARR_B26061200001",
         trade_date="2026-06-12",
         symbol="GOLD-99.99",
         action="BUY",
@@ -59,8 +59,8 @@ def test_scan_and_stage_email(mock_deps):
         fees=TradeFeeBreakdown(fee_currency="USD"),
         net_amount=Decimal("4221.53"),
         currency="USD",
-        confirmation_no="B26061208401",
-        order_id="B26061208401",
+        confirmation_no="B26061200001",
+        order_id="B26061200001",
         source="ARR_GOLD",
         fingerprint="fp123",
         cash_adjusted=False,
@@ -72,12 +72,12 @@ def test_scan_and_stage_email(mock_deps):
     scan_id, previews, warnings = service.scan_and_stage_email(
         message_id="123",
         attachment_id="123_body",
-        subject="Buy Gold (B26061208401)",
+        subject="Buy Gold (B26061200001)",
     )
 
     assert scan_id == "scan_test_123"
     assert len(previews) == 1
-    assert previews[0]["confirmation_no"] == "B26061208401"
+    assert previews[0]["confirmation_no"] == "B26061200001"
     assert previews[0]["symbol"] == "GOLD-99.99"
     staging.stage_items.assert_called_once()
 
@@ -86,7 +86,7 @@ def test_commit_staged(mock_deps):
     service, _, _, staging, batch_import_service = mock_deps
 
     item = TradeImportItem(
-        item_id="ARR_B26061208401",
+        item_id="ARR_B26061200001",
         trade_date="2026-06-12",
         symbol="GOLD-99.99",
         action="BUY",
@@ -96,8 +96,8 @@ def test_commit_staged(mock_deps):
         fees=TradeFeeBreakdown(fee_currency="USD"),
         net_amount=Decimal("4221.53"),
         currency="USD",
-        confirmation_no="B26061208401",
-        order_id="B26061208401",
+        confirmation_no="B26061200001",
+        order_id="B26061200001",
         source="ARR_GOLD",
         fingerprint="fp123",
         cash_adjusted=False,
@@ -117,7 +117,7 @@ def test_commit_staged(mock_deps):
 def test_commit_staged_with_provenance(mock_deps, monkeypatch):
     service, _, _, staging, batch_import_service = mock_deps
     item = TradeImportItem(
-        item_id="ARR_B26061208401",
+        item_id="ARR_B26061200001",
         trade_date="2026-06-12",
         symbol="GOLD-99.99",
         action="BUY",
@@ -127,8 +127,8 @@ def test_commit_staged_with_provenance(mock_deps, monkeypatch):
         fees=TradeFeeBreakdown(fee_currency="USD"),
         net_amount=Decimal("4221.53"),
         currency="USD",
-        confirmation_no="B26061208401",
-        order_id="B26061208401",
+        confirmation_no="B26061200001",
+        order_id="B26061200001",
         source="ARR_GOLD",
         fingerprint="fp123",
         cash_adjusted=False,
@@ -142,8 +142,8 @@ def test_commit_staged_with_provenance(mock_deps, monkeypatch):
                 "status": "staged",
                 "has_error": False,
                 "subject": "Buy Gold",
-                "confirmation_no": "B26061208401",
-                "order_ids": ["B26061208401"],
+                "confirmation_no": "B26061200001",
+                "order_ids": ["B26061200001"],
             }
         },
     }
@@ -169,7 +169,7 @@ def test_stream_batch_sync_stages_for_review(mock_deps, monkeypatch):
     mock_meta = TradeDocumentMetadata(
         message_id="msg_stream_1",
         attachment_id="att1",
-        subject="Buy Gold (B26061208401)",
+        subject="Buy Gold (B26061200001)",
         sender="noreply@arrgoldtrading.com",
         received_at="2026-06-12",
         filename="test.html",
@@ -179,7 +179,7 @@ def test_stream_batch_sync_stages_for_review(mock_deps, monkeypatch):
     email_source.fetch_email_html_body.return_value = "<html>test</html>"
 
     trade_item = TradeImportItem(
-        item_id="ARR_B26061208401",
+        item_id="ARR_B26061200001",
         trade_date="2026-06-12",
         symbol="GOLD-99.99",
         action="BUY",
@@ -189,8 +189,8 @@ def test_stream_batch_sync_stages_for_review(mock_deps, monkeypatch):
         fees=TradeFeeBreakdown(fee_currency="USD"),
         net_amount=Decimal("4221.53"),
         currency="USD",
-        confirmation_no="B26061208401",
-        order_id="B26061208401",
+        confirmation_no="B26061200001",
+        order_id="B26061200001",
         source="ARR_GOLD",
         fingerprint="fp123",
         cash_adjusted=False,
@@ -210,7 +210,7 @@ def test_stream_batch_sync_stages_for_review(mock_deps, monkeypatch):
     assert payload["item_count"] == 1
     assert payload["imported"] == 0
     assert len(payload["items"]) == 1
-    assert payload["items"][0]["confirmation_no"] == "B26061208401"
+    assert payload["items"][0]["confirmation_no"] == "B26061200001"
     assert payload["items"][0]["asset_type"] == "Gold"
 
     # Batch import must NOT be executed during stream - requires user confirmation

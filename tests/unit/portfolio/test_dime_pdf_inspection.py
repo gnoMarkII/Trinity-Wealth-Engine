@@ -241,16 +241,16 @@ def test_parse_mutual_fund_with_spaces_in_name():
     # Simulated layout text from Dime Mutual Fund confirmation note
     sample_text = """
 Confirmation Note / Receipt / Tax Invoice
-Tax Invoice No. : DIMEMF20251015000440
+Tax Invoice No. : DIMEMF20251015000001
 Effective Date : 15/10/2025
 
 Order ID     Transaction Type     Fund Name              Units          NAV/Unit     Total Amount     Fee Include Vat
-2202510150007450   SUB            PRINCIPAL VNEQ-A       670.4839       14.9146      10,000.00        147.78
+2202510150000001   SUB            PRINCIPAL VNEQ-A       670.4839       14.9146      10,000.00        147.78
 """
     items = _parse_dime_text_to_dicts(sample_text)
     assert len(items) == 1
     assert items[0]["symbol"] == "PRINCIPAL VNEQ-A"
-    assert items[0]["order_id"] == "2202510150007450"
+    assert items[0]["order_id"] == "2202510150000001"
     assert items[0]["action"] == "BUY"
     assert items[0]["units"] == "670.4839"
     assert items[0]["price"] == "14.9146"

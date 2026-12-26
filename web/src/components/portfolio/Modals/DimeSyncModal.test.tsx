@@ -352,8 +352,8 @@ describe('DimeSyncModal', () => {
             },
             net_amount: '10000.00',
             currency: 'THB',
-            confirmation_no: 'DN 202606150569',
-            order_id: '2392606120006840',
+            confirmation_no: 'DN 202606150001',
+            order_id: '2392606120000001',
             source: 'WEALTHX',
             fingerprint: 'fp_wx_01',
             line_index: 0,
@@ -377,7 +377,7 @@ describe('DimeSyncModal', () => {
     await waitFor(() => {
       expect(screen.getByText('พบ 1 รายการจาก WealthX')).toBeInTheDocument()
       expect(screen.getByText('TLWORLD-X')).toBeInTheDocument()
-      expect(screen.getByText('2392606120006840')).toBeInTheDocument()
+      expect(screen.getByText('2392606120000001')).toBeInTheDocument()
       expect(screen.getAllByText('10,000.00 THB')).toHaveLength(2)
     })
   })
@@ -406,9 +406,9 @@ describe('DimeSyncModal', () => {
             net_amount: '8000.00',
             currency: 'THB',
             confirmation_no: 'SCB-FC-9801452654-20251229',
-            order_id: 'SCB-ADV-2025-12-26-15.58.25.068380',
+            order_id: 'SCB-ADV-2025-12-26-10.00.00.000001',
             source: 'SCB',
-            fingerprint: 'scb_ADV-2025-12-26-15.58.25.068380',
+            fingerprint: 'scb_ADV-2025-12-26-10.00.00.000001',
             line_index: 0,
             cash_adjusted: true,
             asset_type: 'Mutual Fund',
@@ -430,7 +430,7 @@ describe('DimeSyncModal', () => {
     await waitFor(() => {
       expect(screen.getByText('พบ 1 รายการจาก SCB')).toBeInTheDocument()
       expect(screen.getByText('SCBS&P500E')).toBeInTheDocument()
-      expect(screen.getByText('SCB-ADV-2025-12-26-15.58.25.068380')).toBeInTheDocument()
+      expect(screen.getByText('SCB-ADV-2025-12-26-10.00.00.000001')).toBeInTheDocument()
       expect(screen.getAllByText('8,000.00 THB')).toHaveLength(2)
     })
   })

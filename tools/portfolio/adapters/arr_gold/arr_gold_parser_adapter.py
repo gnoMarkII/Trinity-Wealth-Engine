@@ -132,12 +132,12 @@ class ArrGoldParserAdapter(ArrGoldParserPort):
 
         # 2. Extract Confirmation No / Reference No
         ref_no = ""
-        # Match from subject e.g. Buy Gold (B26061208401)
+        # Match from subject e.g. Buy Gold (B26061200001)
         subj_ref_match = re.search(r"\(([BS]\d+)\)", email_subject)
         if subj_ref_match:
             ref_no = subj_ref_match.group(1).strip()
         else:
-            # Match from text e.g. เลขที่อ้างอิง: B25092602371 or เลขที่อ้างอิง B26061208401
+            # Match from text e.g. เลขที่อ้างอิง: B25092600003 or เลขที่อ้างอิง B26061200001
             ref_no = extract_labeled_value(flat_text, ["เลขที่อ้างอิง"]) or ""
 
         if not ref_no:
@@ -258,8 +258,8 @@ class ArrGoldParserAdapter(ArrGoldParserPort):
                 continue
 
             # Look for lines e.g.:
-            # 12/06/2026 16:23:30 B26061208401 Buy -4,221.53 1.00-4,221.53
-            # or 26/09/2025 10:47:04 B25092602371 Buy ...
+            # 12/06/2026 16:23:30 B26061200001 Buy -4,221.53 1.00-4,221.53
+            # or 26/09/2025 10:47:04 B25092600003 Buy ...
             lines = text.splitlines()
             for line in lines:
                 m = re.search(
