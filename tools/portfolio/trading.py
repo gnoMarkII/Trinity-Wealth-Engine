@@ -133,6 +133,7 @@ def structured_edit_holding(
     market: Optional[str] = None,
     reset_market: bool = False,
     resume_dividend_sync: bool = False,
+    reset_bucket: bool = False,
 ) -> PortfolioState:
     return get_default_service().structured_edit_holding(
         symbol=symbol,
@@ -148,6 +149,7 @@ def structured_edit_holding(
         market=market,
         reset_market=reset_market,
         resume_dividend_sync=resume_dividend_sync,
+        reset_bucket=reset_bucket,
     )
 
 def structured_remove_holding(symbol: str, portfolio_id: str = "default") -> PortfolioState:

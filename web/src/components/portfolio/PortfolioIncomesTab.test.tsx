@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import PortfolioIncomesTab from './PortfolioIncomesTab'
 import { api } from '../../api/client'
@@ -9,10 +9,15 @@ vi.mock('../../api/client', () => ({
     syncDividends: vi.fn(),
     getActualPortfolioState: vi.fn(),
     deleteIncome: vi.fn(),
+    confirmDividend: vi.fn(),
+    getFundPerformance: vi.fn(),
+    getTransactions: vi.fn(),
   },
 }))
 
 describe('PortfolioIncomesTab', () => {
+  const soldRound = { symbol: 'PG', ex_date: '2026-07-24', pay_date: '2026-08-14', dps: 1.06, currency: 'USD', units_held: 2.13,
+    status: 'received' as const, gross_native: 2.4, net_native: 2.04, gross_thb: 78.6, tax_rate: 0.15, net_thb: 66.82, fx_rate: 32.7 }
   const mockState: ActualPortfolioStateDTO = {
     last_updated: '2026-08-15T10:00:00',
     fx_rates: { USDTHB: 36.5 },
@@ -54,7 +59,7 @@ describe('PortfolioIncomesTab', () => {
           {
             symbol: 'AAPL',
             ex_date: '2026-08-01',
-            pay_date: '2026-08-20',
+            pay_date: '2099-08-20',
             dps: 0.24,
             currency: 'USD',
             units_held: 10.0,
@@ -172,8 +177,9 @@ describe('PortfolioIncomesTab', () => {
 
     // Check KPIs
     expect(screen.getByText('เงินปันผลสะสมทั้งหมด (Total Accumulated)')).toBeInTheDocument()
-    expect(screen.getAllByText('฿15,450.00').length).toBeGreaterThan(0)
-    expect(screen.getByText('฿12,000.00')).toBeInTheDocument()
+    // Once in this tab; the income of this year is on the card above the tabs.
+    expect(screen.getByText('฿15,450.00')).toBeInTheDocument()
+    expect(screen.queryByText('฿12,000.00')).not.toBeInTheDocument()
 
     // Check Holdings (Cash excluded from table)
     expect(screen.getByText('AAPL')).toBeInTheDocument()
@@ -199,7 +205,7 @@ describe('PortfolioIncomesTab', () => {
     )
 
     // Initially in Received tab
-    expect(screen.getByText('เงินปันผลที่ได้รับ (Net Received)')).toBeInTheDocument()
+    expect(screen.getByText('ได้รับสุทธิ')).toBeInTheDocument()
 
     // Switch to Upcoming tab
     const upcomingTabBtn = screen.getByRole('button', { name: /รอรับเงิน \(Upcoming\)/ })
@@ -207,8 +213,8 @@ describe('PortfolioIncomesTab', () => {
 
     // Check Upcoming UI elements
     expect(screen.getByText('เงินปันผลที่รอรับทั้งหมด (Total Upcoming)')).toBeInTheDocument()
-    expect(screen.getByText('วันจ่ายเงินจริง (Pay Date)')).toBeInTheDocument()
-    expect(screen.getByText('2026-08-20')).toBeInTheDocument()
+    expect(screen.getByText('วันจ่ายเงิน')).toBeInTheDocument()
+    expect(screen.getByText('2099-08-20')).toBeInTheDocument()
   })
 
   it('handles dividend sync click and updates state', async () => {
@@ -226,7 +232,7 @@ describe('PortfolioIncomesTab', () => {
           {
             symbol: 'AAPL',
             ex_date: '2026-08-01',
-            pay_date: '2026-08-20',
+            pay_date: '2099-08-20',
             dps: 0.24,
             currency: 'USD',
             units_held: 10.0,
@@ -331,7 +337,7 @@ describe('PortfolioIncomesTab', () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
 
     render(<PortfolioIncomesTab state={withRecords} selectedPortfolioId="default" onSuccess={onSuccess} />)
-    expect(screen.getByText('รายได้ที่บันทึกเอง (2 รายการ)')).toBeInTheDocument()
+    expect(screen.getByText('รายได้ที่บันทึกแล้ว (2 รายการ)')).toBeInTheDocument()
 
     const del = screen.getByLabelText('ลบรายได้ 2026-09-20 PTT')
     fireEvent.click(del) // cancelled
@@ -341,6 +347,29 @@ describe('PortfolioIncomesTab', () => {
     await waitFor(() => expect(api.deleteIncome).toHaveBeenCalledWith('inc_a', 'default'))
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(fresh))
     confirmSpy.mockRestore()
+  })
+
+  it('lists dividends of shares since sold and opens their rounds', () => {
+    render(
+      <PortfolioIncomesTab
+        state={{ ...mockState, closed_dividend_rounds: [soldRound, { ...soldRound, ex_date: '2026-04-24', net_thb: 64.15 }] }}
+        selectedPortfolioId="default"
+        onSuccess={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('heading', { name: /หุ้นที่ขายไปแล้ว ฿130\.97/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /PG ฿130\.97 · 2 รอบ/ }))
+    expect(within(screen.getByRole('dialog')).getByText('2026-07-24')).toBeInTheDocument()
+  })
+
+  it('says which symbols could not be looked up during a sync', async () => {
+    vi.mocked(api.syncDividends).mockResolvedValue({
+      synced_symbols: 1, total_rounds: 1, total_dividend_thb: 10, skipped_manual: [], fetch_failed: ['PG'], details: {},
+    })
+    vi.mocked(api.getActualPortfolioState).mockResolvedValue(mockState)
+    render(<PortfolioIncomesTab state={mockState} selectedPortfolioId="default" onSuccess={vi.fn()} />)
+    fireEvent.click(screen.getAllByRole('button', { name: /ซิงค์/ })[0]!)
+    expect(await screen.findByText(/ดึงข้อมูล PG ไม่ได้ จึงคงยอดปันผลเดิมไว้/)).toBeInTheDocument()
   })
 
   it('shows the error when a delete is refused', async () => {
@@ -356,5 +385,87 @@ describe('PortfolioIncomesTab', () => {
     fireEvent.click(screen.getByLabelText('ลบรายได้ 2026-11-01 Rental'))
     expect(await screen.findByRole('alert')).toHaveTextContent('เงินสด THB ไม่พอ')
     confirmSpy.mockRestore()
+  })
+
+  it('does not call assets without a dividend feed "not synced"', async () => {
+    vi.mocked(api.getFundPerformance).mockImplementation(async (symbol) =>
+      ({ dividend_policy: symbol === 'FUND-A' ? 'NON_PAYING' : null }) as any)
+    const base = mockState.holdings[0]!
+    const other = (symbol: string, asset_type: string) => ({ ...base, symbol, asset_type, dividend_source: null, dividend_rounds: [], accumulated_dividend_thb: null })
+    const holdings = [base, other('NEW', 'Stock'), other('FUND-A', 'Fund'), other('FUND-B', 'Fund'), other('GOLD-99.99', 'Gold')]
+    render(<PortfolioIncomesTab state={{ ...mockState, holdings }} selectedPortfolioId="default" onSuccess={vi.fn()} />)
+
+    const label = (symbol: string) => within(screen.getByText(symbol).closest('tr')!)
+    // What never pays is folded under the table until asked for; what needs an action is not
+    const fold = await screen.findByRole('button', { name: /สินทรัพย์ที่ไม่จ่ายปันผล \(2\)/ })
+    expect(screen.queryByText('FUND-A')).not.toBeInTheDocument()
+    fireEvent.click(fold)
+    expect(label('FUND-A').getByText('ไม่จ่ายปันผล')).toBeInTheDocument()
+    expect(label('FUND-B').getByText('บันทึกเอง')).toBeInTheDocument()
+    expect(label('GOLD-99.99').getByText('ไม่จ่ายปันผล')).toBeInTheDocument()
+    expect(label('NEW').getByText('ยังไม่ซิงค์')).toBeInTheDocument()
+    expect(screen.getByText('/ 2 หุ้น')).toBeInTheDocument()
+    expect(screen.getByText('1 ยังไม่ซิงค์')).toBeInTheDocument()
+
+    fireEvent.click(fold)
+    fireEvent.change(screen.getByPlaceholderText('🔍 ค้นหาสัญลักษณ์หุ้น...'), { target: { value: 'gold' } })
+    expect(screen.getByText('GOLD-99.99')).toBeInTheDocument() // a search looks inside the fold
+  })
+
+  it('lists the best payers first', () => {
+    const holdings = [
+      { ...mockState.holdings[0]!, symbol: 'LOW', accumulated_dividend_thb: 5 },
+      { ...mockState.holdings[0]!, symbol: 'HIGH', accumulated_dividend_thb: 900 },
+    ]
+    render(<PortfolioIncomesTab state={{ ...mockState, holdings }} selectedPortfolioId="default" onSuccess={vi.fn()} />)
+    const low = screen.getByText('LOW')
+    expect(screen.getByText('HIGH').compareDocumentPosition(low) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  describe('a dividend past its pay date', () => {
+    const due = { ...mockState, closed_dividend_rounds: [{ ...soldRound, status: 'upcoming' as const }] }
+
+    it('asks whether the money arrived and records the amount that did', async () => {
+      const fresh = { ...mockState }
+      vi.mocked(api.confirmDividend).mockRejectedValueOnce(new Error('ยังไม่ถึงวันจ่าย')).mockResolvedValue(fresh)
+      const onSuccess = vi.fn()
+      render(<PortfolioIncomesTab state={due} selectedPortfolioId="p1" onSuccess={onSuccess} />)
+      const strip = within(screen.getByRole('region', { name: 'ปันผลที่ถึงวันจ่ายแล้ว' }))
+      expect(strip.queryByText('AAPL')).not.toBeInTheDocument() // not due yet
+      const arrived = strip.getByRole('button', { name: 'เงินเข้าแล้ว PG' })
+
+      fireEvent.click(arrived)
+      expect(api.confirmDividend).toHaveBeenCalledWith({ symbol: 'PG', ex_date: '2026-07-24', amount: null, already_in_cash: false }, 'p1')
+      expect(await strip.findByRole('alert')).toHaveTextContent('ยังไม่ถึงวันจ่าย')
+      expect(onSuccess).not.toHaveBeenCalled()
+
+      const amount = strip.getByLabelText('ยอดที่ได้รับจาก PG')
+      expect(amount).toHaveValue(2.04)
+      fireEvent.change(amount, { target: { value: '' } })
+      expect(arrived).toBeDisabled()
+      fireEvent.change(amount, { target: { value: '2.01' } })
+      fireEvent.click(strip.getByRole('button', { name: 'ยอดเงินสดรวม PG ไว้แล้ว' }))
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(fresh))
+      expect(api.confirmDividend).toHaveBeenLastCalledWith({ symbol: 'PG', ex_date: '2026-07-24', amount: 2.01, already_in_cash: true }, 'p1')
+    })
+
+    it('is not the next payout, and there is no strip when nothing is due', () => {
+      const { rerender } = render(<PortfolioIncomesTab state={due} selectedPortfolioId="p1" onSuccess={vi.fn()} />)
+      fireEvent.click(screen.getByRole('button', { name: /รอรับเงิน \(Upcoming\)/ }))
+      expect(screen.getByText('รอยืนยัน')).toBeInTheDocument()
+      expect(screen.getByText('2099-08-20 (AAPL)')).toBeInTheDocument()
+      rerender(<PortfolioIncomesTab state={mockState} selectedPortfolioId="p1" onSuccess={vi.fn()} />)
+      expect(screen.queryByRole('region', { name: 'ปันผลที่ถึงวันจ่ายแล้ว' })).not.toBeInTheDocument()
+    })
+
+    it('can be undone but not edited once confirmed', () => {
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      const rec = { income_id: 'i1', income_type: 'Dividend' as const, amount_thb: 66.82, date: '2026-08-14', source_symbol: 'PG', cash_currency: 'USD' as const, cash_amount: 0 }
+      render(<PortfolioIncomesTab state={{ ...mockState, income_records: [rec] }} selectedPortfolioId="p1" onSuccess={vi.fn()} />)
+      expect(screen.queryByLabelText('แก้ไขรายได้ 2026-08-14 PG')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByLabelText('ลบรายได้ 2026-08-14 PG'))
+      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('เงินสดไม่เปลี่ยน'))
+      confirmSpy.mockRestore()
+    })
   })
 })

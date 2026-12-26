@@ -2,16 +2,19 @@ import { useState } from 'react'
 import FormModal, { FormField, FormInput, FormSelect } from './FormModal'
 import { CashFlowIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
+import AvailableCash from './AvailableCash'
+import RecentCashFlows from './RecentCashFlows'
 import { todayLocalDateString } from '../../../utils/formatters'
-import type { ActualPortfolioStateDTO } from '../../../api/types'
+import type { ActualHoldingDTO, ActualPortfolioStateDTO } from '../../../api/types'
 
 interface Props {
   selectedPortfolioId: string
+  holdings: ActualHoldingDTO[]
   onClose: () => void
   onSuccess: (state: ActualPortfolioStateDTO) => void
 }
 
-export default function CashFlowModal({ selectedPortfolioId, onClose, onSuccess }: Props) {
+export default function CashFlowModal({ selectedPortfolioId, holdings, onClose, onSuccess }: Props) {
   const [action, setAction] = useState<'deposit' | 'withdraw'>('deposit')
   const [amount, setAmount] = useState<string>('')
   const [currency, setCurrency] = useState<'THB' | 'USD'>('THB')
@@ -21,6 +24,10 @@ export default function CashFlowModal({ selectedPortfolioId, onClose, onSuccess 
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const cashOf = (symbol: string) => holdings.find((h) => h.symbol === symbol)?.units ?? 0
+  const available = cashOf(`CASH_${currency}`)
+  const overdrawn = action === 'withdraw' && parseFloat(amount) > available
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -60,10 +67,13 @@ export default function CashFlowModal({ selectedPortfolioId, onClose, onSuccess 
       onSubmit={handleSubmit}
       error={error}
       loading={loading}
+      submitDisabled={overdrawn}
       submitText={action === 'deposit' ? '✅ ยืนยันการฝากเงิน (Deposit)' : '🚨 ยืนยันการถอนเงิน (Withdraw)'}
       submitClassName={action === 'deposit' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'}
       panelClassName="max-w-md rounded-2xl border border-sky-100 bg-white p-6 shadow-2xl"
     >
+      <AvailableCash usd={cashOf('CASH_USD')} thb={cashOf('CASH_THB')} />
+
       <FormField label="ประเภทการทำรายการ">
         <div className="flex rounded-xl bg-slate-100 p-1 font-bold">
           <button
@@ -88,7 +98,11 @@ export default function CashFlowModal({ selectedPortfolioId, onClose, onSuccess 
       </FormField>
 
       <div className="grid grid-cols-2 gap-3">
-        <FormField label="จำนวนเงิน (Amount)" required>
+        <FormField
+          label="จำนวนเงิน (Amount)"
+          hint={overdrawn && <span role="alert" className="font-semibold text-rose-700">มากกว่าเงินสด {currency} ที่มี</span>}
+          required
+        >
           <FormInput
             type="number"
             step="any"
@@ -134,6 +148,7 @@ export default function CashFlowModal({ selectedPortfolioId, onClose, onSuccess 
         <FormField label="วันที่ทำรายการ">
           <FormInput
             type="date"
+            max={todayLocalDateString()}
             value={date}
             onChange={(e) => setDate(e.target.value)}
             className="font-medium"
@@ -149,6 +164,8 @@ export default function CashFlowModal({ selectedPortfolioId, onClose, onSuccess 
           />
         </FormField>
       </div>
+
+      <RecentCashFlows portfolioId={selectedPortfolioId} onUndone={onSuccess} />
     </FormModal>
   )
 }

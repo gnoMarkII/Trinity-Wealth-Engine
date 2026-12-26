@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { api, invalidateApiCache } from '../api/client'
+import { api } from '../api/client'
 import type {
   PortfolioMetaDTO,
   ActualPortfolioStateDTO,
@@ -17,7 +17,6 @@ import { Toast } from '../components/common/Toast'
 import {
   AlertTriangleIcon,
   BoltStrategyIcon,
-  CalendarIcon,
   ChartTrendIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -31,6 +30,8 @@ import PortfolioSummaryCards from '../components/portfolio/PortfolioSummaryCards
 import PortfolioOverviewTab from '../components/portfolio/PortfolioOverviewTab'
 import type { TransactionView } from '../lib/pvdStatementHistory'
 import { getPvdValuationContext } from '../lib/pvdPresentation'
+import { dividendPayers } from '../lib/dividendPayers'
+import { hasNoIncome, isDue, waitingDividends } from '../lib/dividendRounds'
 import { TopLoadingRibbon } from '../components/ui/FlowSkeleton'
 
 const PortfolioHoldingsTab = lazy(() => import('../components/portfolio/PortfolioHoldingsTab'))
@@ -41,8 +42,7 @@ const IncomeModal = lazy(() => import('../components/portfolio/Modals/IncomeModa
 const ResetConfirmModal = lazy(() => import('../components/portfolio/Modals/ResetConfirmModal'))
 const PortfolioTransactionsTab = lazy(() => import('../components/portfolio/PortfolioTransactionsTab'))
 const PortfolioIncomesTab = lazy(() => import('../components/portfolio/PortfolioIncomesTab'))
-const PortfolioYearlyTab = lazy(() => import('../components/portfolio/PortfolioYearlyTab'))
-const PortfolioAnalyticsTab = lazy(() => import('../components/portfolio/PortfolioAnalyticsTab'))
+const PortfolioPerformanceTab = lazy(() => import('../components/portfolio/PortfolioPerformanceTab'))
 const InvestorPrinciplesTab = lazy(() => import('../components/portfolio/essence/InvestorPrinciplesTab'))
 const PvdAllocationStudio = lazy(() => import('../components/portfolio/pvd/PvdAllocationStudio'))
 import {
@@ -102,20 +102,11 @@ const TABS = [
     ),
   },
   {
-    key: 'yearly',
-    label: (
-      <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
-        <CalendarIcon className="w-4 h-4 text-flow-blue shrink-0" />
-        <span>ผลงานรายปี</span>
-      </span>
-    ),
-  },
-  {
-    key: 'analytics',
+    key: 'performance',
     label: (
       <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap">
         <ChartTrendIcon className="w-4 h-4 text-section-accent shrink-0" />
-        <span>Analytics</span>
+        <span>ผลงาน</span>
       </span>
     ),
   },
@@ -129,6 +120,11 @@ const TABS = [
     ),
   },
 ]
+
+/** Old links to a tab that has another name now, or has become part of another one. */
+const MOVED_TABS: Record<string, string> = { essence: 'principles', yearly: 'performance', analytics: 'performance' }
+/** The small chart in the summary shows the last month. */
+const SUMMARY_DAYS = 30
 
 /** Watchlist and calendar live on other pages now; old links go there with their portfolio. */
 export default function Portfolio() {
@@ -144,7 +140,8 @@ export default function Portfolio() {
 function PortfolioHub() {
   const [searchParams, setSearchParams] = useSearchParams()
   const rawTab = searchParams.get('tab') || 'overview'
-  const activeTab = rawTab === 'essence' ? 'principles' : rawTab
+  const wantedTab = MOVED_TABS[rawTab] ?? rawTab
+  const activeTab = TABS.some((t) => t.key === wantedTab) ? wantedTab : 'overview'
   const selectedBucket = searchParams.get('bucket') || null
   const selectedSymbol = searchParams.get('symbol') || null
   const selectedPortfolioId = searchParams.get('portfolio_id') || 'default'
@@ -210,9 +207,27 @@ function PortfolioHub() {
   const currentPortfolioMeta = portfolios.find((p) => p.id === selectedPortfolioId)
   const currentPortfolioName = currentPortfolioMeta?.name || portfolioState?.name || (selectedPortfolioId === 'default' ? 'พอร์ตลงทุนหลัก' : selectedPortfolioId)
   const pvdContext = getPvdValuationContext(portfolioState?.holdings ?? [], portfolioState?.pvd_statements ?? [])
+  const waitingRounds = useMemo(() => waitingDividends(portfolioState), [portfolioState])
+  const dueDividends = waitingRounds.filter(isDue).length
+  const noIncome = hasNoIncome(portfolioState)
   const visibleTabs = useMemo(
-    () => (pvdContext.hasPvd ? TABS : TABS.filter((tab) => tab.key !== 'pvd')),
-    [pvdContext.hasPvd],
+    () => TABS
+      .filter((tab) => (tab.key !== 'pvd' || pvdContext.hasPvd) && (tab.key !== 'incomes' || !noIncome))
+      .map((tab) => (tab.key !== 'incomes' || dueDividends === 0 ? tab : {
+        ...tab,
+        label: (
+          <span className="flex items-center gap-1.5">
+            {tab.label}
+            <span
+              className="grid h-5 min-w-5 place-items-center rounded-full bg-amber-400 px-1 text-xs font-bold text-amber-950"
+              title="ปันผลถึงวันจ่ายแล้ว รอยืนยันว่าเงินเข้า"
+            >
+              {dueDividends}<span className="sr-only"> รายการรอยืนยันเงินเข้า</span>
+            </span>
+          </span>
+        ),
+      })),
+    [pvdContext.hasPvd, noIncome, dueDividends],
   )
   const [allocationsResponse, setAllocationsResponse] = useState<BucketAllocationResponseDTO | null>(null)
   const [watchlistState, setWatchlistState] = useState<ActualWatchlistStateDTO | null>(null)
@@ -222,11 +237,12 @@ function PortfolioHub() {
   const [journalRows, setJournalRows] = useState<JournalEntryDTO[]>([])
 
   // Filters state
-  const [daysRange, setDaysRange] = useState<number | undefined>(30)
+  // Bumped after a save: the answer to a save leaves out entries older than a year
+  const [journalVersion, setJournalVersion] = useState(0)
   const [journalKeyword, setJournalKeyword] = useState<string>('')
 
   // Top-Level Executive Dashboard state
-  const [executiveExpanded, setExecutiveExpanded] = useState<boolean>(true)
+  const [goalsExpanded, setGoalsExpanded] = useState(false)
 
   // Modals state
   const [tradeModalOpen, setTradeModalOpen] = useState(false)
@@ -290,7 +306,7 @@ function PortfolioHub() {
           api.getActualBucketAllocations(selectedPortfolioId),
           Promise.resolve(api.getActualWatchlist(selectedPortfolioId)),
           Promise.resolve(api.getActualGoals()),
-          api.getActualPerformance(daysRange, selectedPortfolioId),
+          api.getActualPerformance(SUMMARY_DAYS, selectedPortfolioId),
         ])
         if (fetchIdRef.current !== myFetchId) return
         if (portRes.status === 'fulfilled') setPortfolios(portRes.value)
@@ -298,6 +314,18 @@ function PortfolioHub() {
         if (watchlistRes.status === 'fulfilled') setWatchlistState(watchlistRes.value)
         if (goalsRes.status === 'fulfilled') setGoalsResponse(goalsRes.value)
         if (perfRes.status === 'fulfilled') setPerformanceRows(perfRes.value)
+        setRefreshingPrices(false)
+
+        // New dividend rounds follow the prices, which are on the page already. A failed lookup
+        // leaves the earlier rounds as they were; the Dividends tab has its own button that says why.
+        try {
+          await api.syncDividends(selectedPortfolioId)
+          if (fetchIdRef.current !== myFetchId) return
+          const withDividends = await api.getActualPortfolioState(false, false, selectedPortfolioId)
+          if (fetchIdRef.current === myFetchId) setPortfolioState(withDividends)
+        } catch (err) {
+          console.warn('Failed to sync dividends:', err)
+        }
         return
       }
 
@@ -355,38 +383,31 @@ function PortfolioHub() {
         setRefreshingPrices(false)
       }
     }
-  }, [daysRange, selectedPortfolioId])
+  }, [selectedPortfolioId])
 
   // Initial load & when portfolio_id changes
   useEffect(() => {
     void fetchAllData(false)
   }, [fetchAllData])
 
-  // The profit of each day comes out of the same calculation as the yearly results
-  const [yearlyRebuilds, setYearlyRebuilds] = useState(0)
-  const handleYearlyRebuilt = useCallback(() => {
-    invalidateApiCache('/api/portfolio/actual/performance')
-    setYearlyRebuilds((count) => count + 1)
-  }, [])
-
-  // Load performance when daysRange or portfolio_id changes, or its profits were worked out anew
+  // Load performance when portfolio_id changes
   useEffect(() => {
     let isMounted = true
     api
-      .getActualPerformance(daysRange, selectedPortfolioId)
+      .getActualPerformance(SUMMARY_DAYS, selectedPortfolioId)
       .then((rows) => { if (isMounted) setPerformanceRows(rows) })
       .catch(() => { if (isMounted) setPerformanceRows([]) })
     return () => {
       isMounted = false
     }
-  }, [daysRange, selectedPortfolioId, yearlyRebuilds])
+  }, [selectedPortfolioId])
 
   // Load journal when keyword or portfolio_id changes
   useEffect(() => {
     let isMounted = true
     const timer = setTimeout(() => {
       api
-        .getActualJournal(365, journalKeyword || undefined, 100, selectedPortfolioId)
+        .getActualJournal(36500, journalKeyword || undefined, 5000, selectedPortfolioId)
         .then((rows) => { if (isMounted) setJournalRows(rows) })
         .catch(() => { if (isMounted) setJournalRows([]) })
     }, 300)
@@ -394,19 +415,16 @@ function PortfolioHub() {
       isMounted = false
       clearTimeout(timer)
     }
-  }, [journalKeyword, selectedPortfolioId])
+  }, [journalKeyword, selectedPortfolioId, journalVersion])
 
-  // Auto-redirect legacy or unavailable PVD tab to overview
+  // A link to a tab this portfolio does not have opens the first one
   useEffect(() => {
-    if (
-      activeTab === 'goals' ||
-      (!loading && isPortfolioStateSynced && !pvdContext.hasPvd && activeTab === 'pvd')
-    ) {
+    if (!loading && isPortfolioStateSynced && !visibleTabs.some((tab) => tab.key === activeTab)) {
       const nextParams = new URLSearchParams(searchParams)
       nextParams.set('tab', 'overview')
       setSearchParams(nextParams, { replace: true })
     }
-  }, [activeTab, isPortfolioStateSynced, loading, pvdContext.hasPvd, searchParams, setSearchParams])
+  }, [activeTab, isPortfolioStateSynced, loading, visibleTabs, searchParams, setSearchParams])
 
   const handleTabChange = (key: string) => {
     const nextParams = new URLSearchParams(searchParams)
@@ -546,23 +564,14 @@ function PortfolioHub() {
       )}
 
       {/* Page Header with Multi-Portfolio Selector — Hero Banner Card */}
-      <div className="flow-panel rounded-2xl border border-emerald-100/80 p-5 md:p-6 shadow-sm bg-gradient-to-r from-white/95 via-emerald-50/35 to-teal-50/25 backdrop-blur-md flex flex-col justify-between gap-3 xl:flex-row xl:items-center">
+      <div className="flow-panel rounded-2xl border border-emerald-100/80 p-4 md:p-5 shadow-sm bg-gradient-to-r from-white/95 via-emerald-50/35 to-teal-50/25 backdrop-blur-md flex flex-col justify-between gap-3 xl:flex-row xl:items-center">
         {/* Left: Branding & Title */}
         <div className="space-y-1.5 max-w-xl">
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-slate-900">
               Actual Portfolio Hub
             </h1>
-            {activeTab === 'principles' && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100/80 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900 whitespace-nowrap">
-                <CompassIcon className="w-3 h-3 text-emerald-700" />
-                <span>Principles & Purpose Buckets</span>
-              </span>
-            )}
           </div>
-          <p className="text-xs md:text-sm text-slate-500 font-medium leading-relaxed">
-            ศูนย์กลางติดตามพอร์ตการลงทุนจริง (Actual Portfolio) พร้อมกลยุทธ์สัดส่วน การจัดกลุ่ม Bucket และระบบบันทึก Trading Journal
-          </p>
         </div>
 
         {/* Right: Portfolio Selector & Streamlined Action Toolbar */}
@@ -670,13 +679,6 @@ function PortfolioHub() {
 
           {/* Action Toolbar — 1 Primary Solid CTA + Calibrated Secondary Pills */}
           <div className="flex flex-wrap items-center justify-start xl:justify-end gap-2 w-full">
-            <a
-              href={`/advisory?portfolio_id=${encodeURIComponent(selectedPortfolioId)}`}
-              className="rounded-xl border border-emerald-200/90 bg-white/90 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-800 shadow-sm hover:bg-emerald-50/80 hover:border-emerald-300 active:scale-98 transition-all flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
-            >
-              <BoltStrategyIcon className="w-4 h-4 text-section-accent shrink-0" />
-              <span>Advisory Desk</span>
-            </a>
             <button
               type="button"
               onClick={() => setTradeModalOpen(true)}
@@ -693,14 +695,14 @@ function PortfolioHub() {
               <CashFlowIcon className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>ฝาก/ถอน (Cash)</span>
             </button>
-            <button
+            {!noIncome && <button
               type="button"
               onClick={() => setIncomeModalOpen(true)}
               className="rounded-xl border border-slate-200/90 bg-white/90 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-emerald-50/60 hover:border-emerald-200 active:scale-98 transition-all flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
             >
               <IncomeIcon className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>ปันผล/รายรับ (Income)</span>
-            </button>
+            </button>}
           </div>
         </div>
       </div>
@@ -866,63 +868,43 @@ function PortfolioHub() {
         onRefreshPrices={() => void fetchAllData(true)}
         onViewPvdStatements={() => handleTransactionViewChange('pvd')}
         performanceRows={performanceRows}
+        showIncome={!noIncome}
       />
 
-      {/* Top-Level Executive Goals Section */}
-      <div
-        className={`rounded-2xl border border-emerald-100/80 bg-gradient-to-b from-emerald-50/35 via-white to-panel shadow-sm transition-all ${
-          executiveExpanded ? 'p-5' : 'px-4 py-3'
-        }`}
-      >
-        <div
-          className={`flex flex-col justify-between gap-3 sm:flex-row sm:items-center ${
-            executiveExpanded ? 'border-b border-emerald-100 pb-4' : ''
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-section-accent">
-              <GoalIcon className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900 flex items-center gap-2 flex-wrap">
-                <span>Portfolio Goals & Targets</span>
-                <span className="rounded-full bg-emerald-100/80 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
-                  {goalsResponse?.goals.length ?? 0} Goals
-                </span>
-                {!executiveExpanded && goalsResponse?.goals[0] && (
-                  <span className="text-xs font-medium text-slate-500 truncate">
-                    · {goalsResponse.goals[0]?.name} ({goalsResponse.goals[0]?.progress_pct?.toFixed(0) ?? 0}%)
+      {/* Goals: one line until opened */}
+      <div className="rounded-2xl border border-emerald-100/80 bg-panel px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-3">
+          <GoalIcon className="h-5 w-5 shrink-0 text-section-accent" />
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1.5">
+            <h2 className="text-sm font-extrabold text-slate-900">เป้าหมาย</h2>
+            {!goalsExpanded && goalsResponse?.goals.map((goal) => {
+              const pct = Math.max(0, Math.min(100, goal.progress_pct ?? 0))
+              return (
+                <span key={`${goal.portfolio_id ?? ''}:${goal.name}`} className="flex min-w-0 items-center gap-2 text-xs text-slate-600">
+                  <span className="truncate">{goal.name}</span>
+                  <span className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                    <span className="block h-full rounded-full bg-section-accent" style={{ width: `${pct}%` }} />
                   </span>
-                )}
-              </h2>
-              {executiveExpanded && (
-                <p className="text-xs text-slate-500 mt-0.5">
-                  ติดตามความคืบหน้าเป้าหมายทางการเงินและสัดส่วนสินทรัพย์ตามกลยุทธ์
-                </p>
-              )}
-            </div>
+                  <span className="shrink-0 font-bold tabular-nums text-slate-900">{pct.toFixed(0)}%</span>
+                </span>
+              )
+            })}
+            {!goalsExpanded && goalsResponse?.goals.length === 0 && <span className="text-xs text-slate-500">ยังไม่ได้ตั้ง</span>}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setExecutiveExpanded(!executiveExpanded)}
-              aria-expanded={executiveExpanded}
-              className="rounded-xl border border-emerald-200/80 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-emerald-50 hover:text-slate-900 transition-colors flex items-center gap-1.5 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
-              title={executiveExpanded ? 'ย่อส่วน Goals' : 'ขยายส่วน Goals'}
-            >
-              <GoalIcon className="w-3.5 h-3.5 text-section-accent" />
-              <span>Goals ({goalsResponse?.goals.length ?? 0})</span>
-              {executiveExpanded ? (
-                <ChevronUpIcon className="w-3.5 h-3.5 text-slate-500" />
-              ) : (
-                <ChevronDownIcon className="w-3.5 h-3.5 text-slate-500" />
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setGoalsExpanded((open) => !open)}
+            aria-expanded={goalsExpanded}
+            aria-label={goalsExpanded ? 'ย่อเป้าหมาย' : 'ดูรายละเอียดเป้าหมาย'}
+            className="flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-emerald-50 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45"
+          >
+            <span className="hidden sm:inline">{goalsExpanded ? 'ย่อ' : 'รายละเอียด'}</span>
+            {goalsExpanded ? <ChevronUpIcon className="w-3.5 h-3.5" /> : <ChevronDownIcon className="w-3.5 h-3.5" />}
+          </button>
         </div>
 
-        {executiveExpanded && (
-          <div className="mt-5 animate-fade-in">
+        {goalsExpanded && (
+          <div className="mt-4 animate-fade-in">
             <Suspense
               fallback={
                 <div className="rounded-xl border border-edge bg-white/70 p-6 text-center text-xs text-slate-500 animate-pulse">
@@ -959,20 +941,14 @@ function PortfolioHub() {
             <PortfolioOverviewTab
               portfolioId={selectedPortfolioId}
               loading={loading}
+              bucketsReady={isPortfolioStateSynced}
+              dividends={isPortfolioStateSynced ? waitingRounds : []}
               targets={portfolioState?.allocation_targets ?? []}
               summaries={allocationsResponse?.summaries ?? []}
               warning={allocationsResponse?.warning ?? null}
               holdings={portfolioState?.holdings ?? []}
               allocationPolicy={portfolioState?.allocation_policy}
               allocationPlanOrigin={portfolioState?.allocation_plan_origin}
-              performanceRows={performanceRows}
-              daysRange={daysRange}
-              onChangeDaysRange={setDaysRange}
-              onSnapshotTriggered={() => {
-                api.getActualPerformance(daysRange, selectedPortfolioId).then((rows) => {
-                  setPerformanceRows(rows)
-                }).catch(() => {})
-              }}
               onSelectBucket={handleSelectBucket}
               onSuccess={handlePortfolioStateSuccess}
               onOpenTradeModal={() => setTradeModalOpen(true)}
@@ -997,6 +973,8 @@ function PortfolioHub() {
               <InvestorPrinciplesTab
                 portfolioId={selectedPortfolioId}
                 portfolioName={currentPortfolioName}
+                portfolioValueThb={isPortfolioStateSynced ? portfolioState?.summary.total_value_thb : null}
+                currentBuckets={isPortfolioStateSynced ? portfolioState?.allocation_targets : undefined}
                 onPortfolioChangeNeeded={() => void fetchAllData(false)}
                 onNavigateToOverview={() => {
                   const nextParams = new URLSearchParams(searchParams)
@@ -1042,7 +1020,7 @@ function PortfolioHub() {
                 journalRows={journalRows}
                 journalKeyword={journalKeyword}
                 onChangeJournalKeyword={setJournalKeyword}
-                onSuccessJournal={(entries) => setJournalRows(entries)}
+                onSuccessJournal={() => setJournalVersion((v) => v + 1)}
                 onOpenTradeModal={() => setTradeModalOpen(true)}
                 onViewTransactions={handleViewTransactionsForSymbol}
                 watchlistedSymbols={watchlistedSymbols}
@@ -1082,25 +1060,13 @@ function PortfolioHub() {
             </div>
           )}
 
-          {mountedTabs['yearly'] && (
-            <div className={activeTab === 'yearly' ? 'block' : 'hidden'}>
-              <PortfolioYearlyTab
+          {mountedTabs['performance'] && (
+            <div className={activeTab === 'performance' ? 'block' : 'hidden'}>
+              <PortfolioPerformanceTab
                 key={selectedPortfolioId}
                 portfolioId={selectedPortfolioId}
-                active={activeTab === 'yearly'}
+                active={activeTab === 'performance'}
                 portfolio={portfolioState}
-                onRebuilt={handleYearlyRebuilt}
-              />
-            </div>
-          )}
-
-          {mountedTabs['analytics'] && (
-            <div className={activeTab === 'analytics' ? 'block' : 'hidden'}>
-              <PortfolioAnalyticsTab
-                performanceRows={performanceRows}
-                daysRange={daysRange}
-                onChangeDaysRange={setDaysRange}
-                holdings={portfolioState?.holdings ?? []}
               />
             </div>
           )}
@@ -1132,6 +1098,7 @@ function PortfolioHub() {
         {cashFlowModalOpen && (
           <CashFlowModal
             selectedPortfolioId={selectedPortfolioId}
+            holdings={portfolioState?.holdings ?? []}
             onClose={() => setCashFlowModalOpen(false)}
             onSuccess={handlePortfolioStateSuccess}
           />
@@ -1139,7 +1106,7 @@ function PortfolioHub() {
 
         {incomeModalOpen && (
           <IncomeModal
-            holdingsSymbols={(portfolioState?.holdings ?? []).map((h) => h.symbol)}
+            holdingsSymbols={dividendPayers(portfolioState?.holdings ?? [])}
             selectedPortfolioId={selectedPortfolioId}
             onClose={() => setIncomeModalOpen(false)}
             onSuccess={handlePortfolioStateSuccess}

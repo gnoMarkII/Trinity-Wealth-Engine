@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import asdict
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterator, List, Optional, Union
 
 from tools.portfolio.domain.ledger_change import LedgerChange
-from tools.portfolio.domain.models import PortfolioMeta, PortfolioState
+from tools.portfolio.domain.models import PortfolioMeta, PortfolioState, _now_iso
 from tools.portfolio.domain.mutation import PortfolioMutation
+from tools.portfolio.domain.trade_rows import with_lowercase_copies, without_lowercase_copies
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort, PortfolioUnitOfWork
 from tools.portfolio.transaction_store import PortfolioTransactionStore
@@ -70,12 +71,7 @@ class TransactionalPortfolioUnitOfWork(PortfolioUnitOfWork):
         return state
 
     def read_trade_log_locked(self) -> List[Dict]:
-        rows: List[Dict] = []
-        for r in self.ledger_rows:
-            item_dict = {k.lower(): v for k, v in r.items()}
-            item_dict.update({k: v for k, v in r.items()})
-            rows.append(item_dict)
-        return rows
+        return [with_lowercase_copies(r) for r in self.ledger_rows]
 
     def commit(
         self,
@@ -89,6 +85,9 @@ class TransactionalPortfolioUnitOfWork(PortfolioUnitOfWork):
             rows = [dict(row) for row in (change.rows or [])]
         elif change is not None and change.kind == "append" and change.row:
             rows.append(dict(change.row))
+        rows = [without_lowercase_copies(row) for row in rows]
+        # Stamped here because the store is saved before the Markdown projection.
+        state.last_updated = _now_iso()
         related_events: list[dict[str, Any]] = []
         if _is_portfolio_mutation(ledger_change):
             related_events.extend(ledger_change.durable_events)
@@ -147,12 +146,7 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
             if self.store.has_events(portfolio_id)
             else underlying_uow.read_trade_log_locked()
         )
-        rows: list[dict[str, Any]] = []
-        for r in raw_rows:
-            item_dict = {k.lower(): v for k, v in r.items()}
-            item_dict.update({k: v for k, v in r.items()})
-            rows.append(item_dict)
-        return rows
+        return [without_lowercase_copies(r) for r in raw_rows]
 
     def get_cash_flow_event(self, portfolio_id: str, idempotency_key: str) -> Optional[dict[str, Any]]:
         return self.store.get_cash_flow_event(validate_portfolio_id(portfolio_id), idempotency_key)
@@ -170,18 +164,24 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
             through_sequence=through_sequence,
         )
 
+    def cash_flow_events_since_reset(self, portfolio_id: str) -> list[dict[str, Any]]:
+        """Deposits and withdrawals behind the current balance: a full reset starts over."""
+        pid = validate_portfolio_id(portfolio_id)
+        return self.store.list_cash_flow_events(
+            pid, after_sequence=self.store.latest_event_sequence(pid, "portfolio_reset")
+        )
+
     def performance_provenance(self, portfolio_id: str) -> dict[str, Any]:
-        checkpoint = self.store.checkpoint(validate_portfolio_id(portfolio_id))
+        checkpoint = self.store.state_checkpoint(validate_portfolio_id(portfolio_id))
         return {
             "source_state_sequence": checkpoint.sequence,
             "source_state_sha256": checkpoint.state_hash,
-            "event_log_sha256": checkpoint.event_log_hash,
         }
 
-    def cash_flow_coverage_between(
+    def state_snapshots_between(
         self, portfolio_id: str, *, after_sequence: int, through_sequence: int
-    ) -> bool:
-        return self.store.cash_flow_coverage_between(
+    ) -> Iterator[dict[str, Any]]:
+        return self.store.state_snapshots_between(
             validate_portfolio_id(portfolio_id),
             after_sequence=after_sequence,
             through_sequence=through_sequence,
@@ -204,11 +204,10 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
         raw_rows = self.store.replay_ledger(pid) if self.store.has_events(pid) else self.underlying_repo.read_trade_log(pid)
         rows: List[Dict] = []
         for r in raw_rows:
-            item_dict = {k.lower(): v for k, v in r.items()}
-            item_dict.update({k: v for k, v in r.items()})
+            item_dict = with_lowercase_copies(r)
             if symbol:
                 wanted = symbol.strip().upper()
-                if str(item_dict.get("symbol") or item_dict.get("Symbol") or "").upper() != wanted:
+                if str(item_dict.get("symbol") or "").upper() != wanted:
                     continue
             rows.append(item_dict)
         return rows
@@ -223,6 +222,10 @@ class TransactionalPortfolioRepository(PortfolioRepositoryPort):
             projected.pvd_import_epoch = state.pvd_import_epoch
             uow.commit(projected, LedgerChange(kind="unchanged"))
         state = projected
+        # Cash-flow events are never deleted, so mark where the new history begins.
+        self.store.append_event(
+            pid, "portfolio_reset", {"portfolio_id": pid}, expected_sequence=self.store.latest_sequence(pid)
+        )
         self.store.append_state(pid, state.model_dump(mode="json"), ledger_rows=[], expected_sequence=self.store.latest_sequence(pid))
         return state
 

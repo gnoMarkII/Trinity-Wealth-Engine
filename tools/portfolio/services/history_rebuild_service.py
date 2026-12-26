@@ -68,7 +68,7 @@ class HistoryRebuildService:
         if not trades:
             raise ValueError(f"portfolio '{pid}' has no trades to rebuild from")
         require_ledger_matches_holdings(self._repo, pid, trades)
-        prices = fetch_ledger_prices(self._prices, trades, through)
+        prices = fetch_ledger_prices(self._prices, trades)
 
         recorded = self._perf_repo.read_history(portfolio_id=pid)
         cash = cash_by_day(recorded, ledger, cash_from, through) if cash_from else {}

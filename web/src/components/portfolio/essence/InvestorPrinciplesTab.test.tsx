@@ -13,6 +13,11 @@ vi.mock('../../../api/client', () => ({
     getFinancialContext: vi.fn(),
     getCurrentConfirmedAxis: vi.fn(),
     startEssenceSession: vi.fn(),
+    confirmEssence: vi.fn(),
+    getLatestAxisDraft: vi.fn(),
+    getLatestBucketPlan: vi.fn(),
+    previewBucketPlan: vi.fn(),
+    getActualGoals: vi.fn(),
   },
 }))
 
@@ -53,6 +58,27 @@ describe('InvestorPrinciplesTab', () => {
     // Welcome card content
     expect(screen.getByText('ค้นหาแก่นแท้ในการลงทุนของคุณ')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /เริ่มค้นหาแก่นแท้/i })).toBeInTheDocument()
+  })
+
+  it('shows a confirmed essence and an applied plan as done, and moves on without confirming again', async () => {
+    vi.mocked(api.getCurrentEssenceSession).mockResolvedValue({ session_id: 's-1', is_complete: true, answers_count: 10 } as any)
+    vi.mocked(api.getEssenceSummary).mockResolvedValue({
+      summary_id: 'sum-1', session_id: 's-1', statement: 'แก่นแท้', claims: [], unresolved_topics: [], coverage_report: [], revision: 1,
+    })
+    vi.mocked(api.getCurrentConfirmedEssence).mockResolvedValue({
+      confirmation_id: 'c-1', session_id: 's-1', scope: 'workspace', statement: 'แก่นแท้',
+      accepted_claims: [], unresolved_topics: [], confirmed_at_iso: '2026-10-11T03:28:45Z',
+    } as any)
+    vi.mocked(api.getLatestBucketPlan).mockResolvedValue({
+      draft_id: 'd-1', portfolio_id: 'default', status: 'applied', revision: 4, purpose_buckets: [], mapping_weights: [], remapping: [],
+    } as any)
+    render(<InvestorPrinciplesTab portfolioId="default" />)
+
+    expect(await screen.findByText('✓ นำไปใช้แล้ว')).toBeInTheDocument()
+    expect(screen.queryByText(/ร่างรอการทบทวน/)).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /สร้างแกนหลักต่อ/ }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /สร้างแกนหลักต่อ/ })).not.toBeInTheDocument())
+    expect(api.confirmEssence).not.toHaveBeenCalled()
   })
 
   it('switches to Milestone 2 when Axis tab is clicked', async () => {
@@ -118,9 +144,9 @@ describe('InvestorPrinciplesTab', () => {
     render(<InvestorPrinciplesTab portfolioId="port_b9daad" portfolioName="กองทุนสำรองเลี้ยงชีพ" />)
 
     await waitFor(() => {
-      const elements = screen.getAllByText(/เฉพาะพอร์ต กองทุนสำรองเลี้ยงชีพ/i)
+      const elements = screen.getAllByText(/เฉพาะกองทุนสำรองเลี้ยงชีพ/)
       expect(elements.length).toBeGreaterThanOrEqual(2)
     })
-    expect(screen.queryByText(/เฉพาะพอร์ต port_b9daad/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/port_b9daad/)).not.toBeInTheDocument()
   })
 })

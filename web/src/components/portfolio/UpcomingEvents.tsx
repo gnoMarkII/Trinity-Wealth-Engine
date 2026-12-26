@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
+import type { DividendRoundDTO } from '../../api/types'
 import { formatThaiShortDate } from '../../lib/dateFormat'
+import { daysUntil } from '../../lib/dividendRounds'
 import { daysLabel, economyItems, itemKey, itemTitle, stockItems, upcoming, type CalendarItem } from '../digest/calendarItems'
 
 const STOCKS_SHOWN = 3
@@ -25,8 +27,17 @@ function Row({ item }: { item: CalendarItem }) {
   )
 }
 
+/** One line per pay date, in date order. */
+function payDays(rounds: DividendRoundDTO[]) {
+  const byDate = new Map<string, string[]>()
+  for (const r of rounds) {
+    if (r.pay_date && daysUntil(r.pay_date) >= 0) byDate.set(r.pay_date, [...(byDate.get(r.pay_date) ?? []), r.symbol])
+  }
+  return [...byDate].sort(([a], [b]) => a.localeCompare(b))
+}
+
 /** The next dates to know about; it loads after the page and stays away when there is nothing to show. */
-export default function UpcomingEvents({ portfolioId }: { portfolioId: string }) {
+export default function UpcomingEvents({ portfolioId, dividends = [] }: { portfolioId: string; dividends?: DividendRoundDTO[] }) {
   const [stocks, setStocks] = useState<CalendarItem[] | 'failed' | null>(null)
   const [economy, setEconomy] = useState<CalendarItem[] | 'failed' | null>(null)
   const [unread, setUnread] = useState<string[]>([])
@@ -50,7 +61,8 @@ export default function UpcomingEvents({ portfolioId }: { portfolioId: string })
     }
   }, [portfolioId])
 
-  const hasItems = [stocks, economy].some((half) => Array.isArray(half) && half.length > 0)
+  const pays = payDays(dividends)
+  const hasItems = pays.length > 0 || [stocks, economy].some((half) => Array.isArray(half) && half.length > 0)
   if (!hasItems && unread.length === 0) return null
 
   return (
@@ -66,11 +78,21 @@ export default function UpcomingEvents({ portfolioId }: { portfolioId: string })
       </div>
       <div className="mt-2 grid gap-x-8 gap-y-3 md:grid-cols-2">
         {[
-          { title: 'หุ้นของฉัน', items: stocks, missing: unread },
-          { title: 'เศรษฐกิจ', items: economy, missing: [] },
-        ].map(({ title, items, missing }) => (
+          { title: 'หุ้นของฉัน', items: stocks, missing: unread, pays },
+          { title: 'เศรษฐกิจ', items: economy, missing: [], pays: [] },
+        ].map(({ title, items, missing, pays: paying }) => (
           <div key={title}>
             <h4 className="text-xs font-semibold text-slate-600">{title}</h4>
+            {paying.length > 0 && (
+              <ul className="divide-y divide-edge border-b border-edge">
+                {paying.map(([date, symbols]) => (
+                  <li key={date} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
+                    <span className="font-semibold text-emerald-800">{symbols.join(', ')} จ่ายปันผล</span>
+                    <span className="shrink-0 text-xs text-slate-600">{formatThaiShortDate(date)} · {daysLabel(daysUntil(date))}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {Array.isArray(items) && items.length > 0 ? (
               <ul className="divide-y divide-edge">{items.map((item) => <Row key={itemKey(item)} item={item} />)}</ul>
             ) : (

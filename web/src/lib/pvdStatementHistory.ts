@@ -60,6 +60,13 @@ export function partitionTransactions(rows: readonly TransactionItemDTO[]) {
   return { assets, pvd }
 }
 
+/** Trades that still count: voided trades and the rows that voided them are left out. */
+export function activeTrades(rows: readonly TransactionItemDTO[]): TransactionItemDTO[] {
+  const isVoid = (tx: TransactionItemDTO) => /^(VOID_|REVERSAL$)/i.test(tx.action.trim())
+  const voided = new Set(rows.filter(isVoid).map((tx) => tx.related_transaction_id).filter(Boolean))
+  return rows.filter((tx) => !isVoid(tx) && !voided.has(tx.transaction_id))
+}
+
 export function parseMoneyCents(value: string): bigint {
   if (typeof value !== 'string' || !/^-?\d+(?:\.\d{1,2})?$/.test(value.trim())) {
     throw new Error('Money must be a decimal string with at most two fractional digits')

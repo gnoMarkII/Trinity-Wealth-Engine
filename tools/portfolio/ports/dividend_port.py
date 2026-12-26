@@ -22,6 +22,7 @@ class DividendHistoryPort(ABC):
 
         Returns:
             Dict keyed by the given symbols -> list of dividend records, each containing
-            {'date': 'YYYY-MM-DD', 'amount': float, 'currency': 'THB' | 'USD'}
+            {'date': 'YYYY-MM-DD', 'amount': float, 'currency': 'THB' | 'USD'}.
+            A symbol whose lookup failed is left out.
         """
         ...

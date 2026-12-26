@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ActualHoldingDTO, ActualSummaryDTO, PerformanceSnapshotDTO } from '../../api/types'
 import { partitionPriceRefreshInfo, type PvdValuationContext } from '../../lib/pvdPresentation'
+import { thaiDayMonth } from '../../lib/dateFormat'
 import { PortfolioSummaryCardsSkeleton } from '../ui/FlowSkeleton'
 
 interface Props {
@@ -14,9 +15,11 @@ interface Props {
   pvdContext?: PvdValuationContext
   holdings?: ActualHoldingDTO[]
   performanceRows?: PerformanceSnapshotDTO[]
+  /** False when nothing in the portfolio can pay income */
+  showIncome?: boolean
 }
 import { formatTHB } from '../../utils/formatters'
-import { isPriceRefreshSuccess } from './portfolioSummaryHelpers'
+import { isPriceRefreshSuccess, priceDateLabel } from './portfolioSummaryHelpers'
 
 function getPvdDateLabel(context: PvdValuationContext): string {
   const { dates, hasUnknownDate, latestRecordedStatementDate } = context
@@ -46,6 +49,7 @@ export default function PortfolioSummaryCards({
   pvdContext,
   holdings = [],
   performanceRows = [],
+  showIncome = true,
 }: Props) {
   const [showDetails, setShowDetails] = useState(false)
   if (loading) {
@@ -72,20 +76,18 @@ export default function PortfolioSummaryCards({
   const missingPriceSymbols = summary.missing_price_symbols ?? []
   const hasUnavailablePvdStatus = pvdRefreshEntries.some(([, status]) => /unavailable|no_data|fail|error/i.test(status))
 
-  // เตรียม Sparkline สำหรับ Total NAV
+  // เส้นมูลค่าที่บันทึกล่าสุด 15 ครั้ง รวมเงินที่ฝากหรือถอน จึงไม่บอกว่าเป็นกำไรหรือขาดทุน
   const sortedSpark = [...performanceRows]
     .sort((a, b) => a.Date.localeCompare(b.Date))
-    .slice(-15) // เอา 15 จุดล่าสุดมาทำ Sparkline
+    .slice(-15)
+  const navs = sortedSpark.map((r) => r.Total_NAV)
+  const minNav = Math.min(...navs)
+  const maxNav = Math.max(...navs)
+  const showSpark = navs.length >= 2 && maxNav > minNav
 
   let sparkPath = ''
   let sparkArea = ''
-  let isSparkPositive = true
-
-  if (sortedSpark.length >= 2) {
-    const navs = sortedSpark.map((r) => r.Total_NAV)
-    const minNav = Math.min(...navs)
-    const maxNav = Math.max(...navs)
-    const range = maxNav - minNav || 1
+  if (showSpark) {
     const width = 110
     const height = 26
     const padTop = 3
@@ -93,61 +95,59 @@ export default function PortfolioSummaryCards({
 
     const points = navs.map((val, idx) => {
       const x = (idx / (navs.length - 1)) * width
-      const y = height - padBottom - ((val - minNav) / range) * (height - padTop - padBottom)
+      const y = height - padBottom - ((val - minNav) / (maxNav - minNav)) * (height - padTop - padBottom)
       return { x, y }
     })
 
     sparkPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
     sparkArea = `${sparkPath} L ${points[points.length - 1]!.x.toFixed(1)} ${height} L 0 ${height} Z`
-    isSparkPositive = navs[navs.length - 1]! >= navs[0]!
   }
+  const priceDates = priceDateLabel(holdings)
 
   return (
-    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+    <div className={`grid grid-cols-2 gap-3 sm:gap-3.5 ${showIncome ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
       {/* Card 1: Total NAV */}
-      <div className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md relative overflow-hidden">
+      <div className="col-span-2 flex sm:col-span-1 flex-col rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md relative overflow-hidden">
         <div className="flex items-center justify-between text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
           <span className="truncate">Total Portfolio NAV</span>
           <span className="rounded-full bg-flow-cyan/10 px-2 py-0.5 text-xs font-bold text-flow-blue shrink-0">THB</span>
         </div>
-        <div className="mt-2 flex items-baseline justify-between gap-2 overflow-hidden">
+        <div className="mt-2">
           <div
             className="text-xl sm:text-2xl 2xl:text-3xl font-extrabold font-mono tabular-nums tracking-tight text-slate-900 truncate"
             title={formatTHB(nav)}
           >
             {formatTHB(nav)}
           </div>
-          {/* Sparkline SVG */}
-          {sortedSpark.length >= 2 && (
-            <div className="h-7 w-20 sm:w-24 shrink-0">
-              <svg viewBox="0 0 110 26" className="h-full w-full overflow-visible">
-                <defs>
-                  <linearGradient id="navSparkGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={isSparkPositive ? '#059669' : '#e11d48'} stopOpacity={0.25} />
-                    <stop offset="100%" stopColor={isSparkPositive ? '#059669' : '#e11d48'} stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <path d={sparkArea} fill="url(#navSparkGrad)" />
-                <path
-                  d={sparkPath}
-                  stroke={isSparkPositive ? '#059669' : '#e11d48'}
-                  strokeWidth={2}
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-          )}
         </div>
         <div className="mt-2 flex items-center justify-between text-xs text-slate-500 font-medium">
           <span className="truncate">{hasPvd ? 'มูลค่าล่าสุดที่บันทึก (รวมเงินสด)' : 'มูลค่าสุทธิปัจจุบัน (รวมเงินสด)'}</span>
-          {sortedSpark.length >= 2 && (
-            <span className={`font-sans tabular-nums text-xs font-bold shrink-0 ${isSparkPositive ? 'text-emerald-600' : 'text-rose-600'}`}>
-              {isSparkPositive ? '▲' : '▼'} 15D
+          {showSpark && (
+            <span className="shrink-0" title="มูลค่าที่บันทึกไว้ รวมเงินที่ฝากหรือถอนในช่วงนี้">
+              ตั้งแต่ {thaiDayMonth(sortedSpark[0]!.Date)}
             </span>
           )}
         </div>
+        {showSpark && (
+          <svg viewBox="0 0 110 26" preserveAspectRatio="none" className="mt-2 h-7 w-full" aria-hidden="true">
+            <defs>
+              <linearGradient id="navSparkGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#0284c7" stopOpacity={0.25} />
+                <stop offset="100%" stopColor="#0284c7" stopOpacity={0.0} />
+              </linearGradient>
+            </defs>
+            <path d={sparkArea} fill="url(#navSparkGrad)" />
+            <path
+              d={sparkPath}
+              stroke="#0284c7"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
         {pvdDateLabel && <div className="mt-1 text-[11px] leading-snug text-teal-800">{pvdDateLabel}</div>}
         {missingPriceSymbols.length > 0 && (
           <div role="alert" className="mt-1 text-[11px] font-semibold leading-snug text-amber-700">
@@ -157,9 +157,9 @@ export default function PortfolioSummaryCards({
       </div>
 
       {/* Card 2: Total Unrealized Profit */}
-      <div className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md overflow-hidden">
-        <div className="flex items-center justify-between text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
-          <span className="truncate">{hasUnknownPvdValuation ? 'ผลต่างมูลค่ารวม' : pvdOnly ? 'ผลประโยชน์สะสมตาม Statement' : hasPvd ? 'ผลประโยชน์สะสมรวม' : 'Unrealized Profit/Loss'}</span>
+      <div className={`flex flex-col rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md overflow-hidden ${showIncome ? '' : 'col-span-2 sm:col-span-1'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
+          <span className="leading-tight">{hasUnknownPvdValuation ? 'ผลต่างมูลค่ารวม' : pvdOnly ? 'ผลประโยชน์สะสมตาม Statement' : hasPvd ? 'ผลประโยชน์สะสมรวม' : 'Unrealized Profit/Loss'}</span>
           <span
             className={`rounded-full px-2 py-0.5 text-xs font-extrabold font-sans tabular-nums shrink-0 ${
               pnlPct === null || hasUnknownPvdValuation
@@ -180,7 +180,7 @@ export default function PortfolioSummaryCards({
         >
           {isPositive ? '+' : ''}{formatTHB(unrealizedPnL)}
         </div>
-        <div className="mt-2 flex items-center text-xs text-slate-500 font-medium truncate">
+        <div className="mt-2 flex items-center text-xs text-slate-500 font-medium">
           <span>
             {hasUnknownPvdValuation
               ? 'ข้อมูล PVD ไม่ครบ จึงยังยืนยันผลประโยชน์ตาม Statement ไม่ได้'
@@ -194,31 +194,26 @@ export default function PortfolioSummaryCards({
       </div>
 
       {/* Card 3: Passive Income YTD */}
-      <div className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md overflow-hidden">
+      {showIncome && <div className="flex flex-col rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md overflow-hidden">
         <div className="flex items-center justify-between text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
-          <span className="truncate">Passive Income YTD</span>
+          <span className="leading-tight">Passive Income YTD</span>
           <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-xs font-bold text-amber-700 shrink-0">
-            เงินปันผลสะสม
+            ปีนี้
           </span>
         </div>
         <div
           className="mt-2 text-xl sm:text-2xl 2xl:text-3xl font-extrabold font-mono tabular-nums tracking-tight text-slate-900 truncate"
-          title={formatTHB(summary.total_accumulated_dividend || summary.passive_income_ytd || 0)}
+          title={formatTHB(summary.passive_income_ytd)}
         >
-          {formatTHB(summary.total_accumulated_dividend || summary.passive_income_ytd || 0)}
+          {formatTHB(summary.passive_income_ytd)}
         </div>
         <div className="mt-2 flex items-center justify-between text-xs text-slate-500 font-medium">
-          <span className="truncate">เงินปันผลสะสมทั้งหมด</span>
-          {summary.passive_income_ytd > 0 && summary.total_accumulated_dividend !== summary.passive_income_ytd && (
-            <span className="text-[11px] text-slate-500 font-mono shrink-0">
-              (YTD: {formatTHB(summary.passive_income_ytd)})
-            </span>
-          )}
+          <span>ปันผลสะสมทั้งหมด {formatTHB(summary.total_accumulated_dividend ?? 0)}</span>
         </div>
-      </div>
+      </div>}
 
       {/* Card 4: Last Updated & Refresh */}
-      <div className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md overflow-hidden">
+      <div className={`col-span-2 flex flex-col rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-4 sm:p-5 shadow-sm transition-all hover:shadow-md overflow-hidden ${showIncome ? 'sm:col-span-1' : 'xl:col-span-1'}`}>
         <div className="flex items-center justify-between text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
           <span className="truncate">{hasPvd ? 'Portfolio Data Status' : 'Market Prices Status'}</span>
           {refreshingPrices && (!hasPvd || hasMarketHoldings) && (
@@ -228,13 +223,14 @@ export default function PortfolioSummaryCards({
           )}
         </div>
         <div className="mt-2 flex flex-col justify-center overflow-hidden">
-          <span
-            className="text-xs sm:text-sm font-bold font-mono tabular-nums text-slate-800 truncate"
-            title={lastUpdated ? new Date(lastUpdated).toLocaleString('th-TH') : 'ไม่ทราบ'}
-          >
-            {lastUpdated ? new Date(lastUpdated).toLocaleString('th-TH') : 'ไม่ทราบ'}
+          {priceDates && (
+            <span className="text-sm font-bold text-slate-800" title="ตลาดสหรัฐปิดหลังเที่ยงคืนเวลาไทย จึงเป็นวันถัดจากวันซื้อขาย">
+              {priceDates}
+            </span>
+          )}
+          <span className="mt-0.5 text-[11px] sm:text-xs text-slate-500 font-medium">
+            บันทึกพอร์ตล่าสุด {lastUpdated ? new Date(lastUpdated).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : 'ไม่ทราบ'}
           </span>
-          <span className="mt-0.5 text-[11px] sm:text-xs text-slate-500 font-medium">บันทึกพอร์ตล่าสุด · ไม่ใช่เวลาที่ผู้ให้บริการส่งราคา</span>
           {hasPvd && pvdDateLabel && <span className="mt-1 text-[11px] leading-snug text-teal-800">{pvdDateLabel}</span>}
         </div>
         <div className="mt-2 pt-1">
@@ -303,7 +299,7 @@ export default function PortfolioSummaryCards({
                 {isAllRefreshOk ? (
                   <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
                     <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                    อัปเดตราคาสำเร็จ ({totalRefreshCount} รายการ) & บันทึก Snapshot แล้ว
+                    อัปเดตครบ {totalRefreshCount} รายการ
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 font-medium text-amber-700">

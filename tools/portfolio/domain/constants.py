@@ -21,7 +21,11 @@ ALLOCATION_SUM_TOLERANCE_PCT = 0.01
 # Holding.dividend_withholding_rate (e.g. a fund that pays gross, or a treaty rate).
 DEFAULT_DIVIDEND_WITHHOLDING_RATES = {"THB": "0.10", "USD": "0.15"}
 
-FUNDAMENTALS_TTL_SECONDS = 86400  # 24 hours
+# Dividends paid from this day on wait for the user to confirm the money arrived. Earlier ones
+# were never tracked against cash, so they count as already in it.
+DIVIDENDS_CONFIRMED_FROM = "2026-12-27"
+
+FUNDAMENTALS_TTL_SECONDS = 20 * 3600  # under a day, so the daily refresh never skips a morning
 MARKET_CAP_MEGA_USD = 200_000_000_000
 MARKET_CAP_LARGE_USD = 10_000_000_000
 MARKET_CAP_MID_USD = 2_000_000_000

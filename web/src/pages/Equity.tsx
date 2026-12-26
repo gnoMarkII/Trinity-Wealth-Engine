@@ -21,6 +21,7 @@ import {
 } from '../components/ui/AppIcons'
 
 import { normalizeTicker } from './equityTickerUtils'
+import { holdingMarket } from '../lib/holdingCurrency'
 import { loadWatchlistStocks } from '../lib/watchlistStocks'
 
 // For explicit mock mode
@@ -218,15 +219,12 @@ export default function Equity() {
       if (pResult.status === 'fulfilled' && pResult.value?.holdings) {
         const stocks: StockOption[] = pResult.value.holdings
           .filter((h) => h.asset_type === 'Stock' || h.asset_type?.toLowerCase() === 'stock')
-          .map((h) => {
-            const isUSD = (h.avg_cost_usd !== null && h.avg_cost_usd !== undefined) || (h.current_price_usd !== null && h.current_price_usd !== undefined)
-            return {
-              symbol: h.symbol,
-              market: (isUSD ? 'US' : 'TH') as 'US' | 'TH',
-              label: h.company_name || h.symbol,
-              source: 'portfolio' as const,
-            }
-          })
+          .map((h) => ({
+            symbol: h.symbol,
+            market: holdingMarket(h),
+            label: h.company_name || h.symbol,
+            source: 'portfolio' as const,
+          }))
         setPortfolioStocks(stocks)
       }
 

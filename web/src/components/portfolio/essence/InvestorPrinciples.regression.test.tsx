@@ -128,6 +128,7 @@ describe('Deliverable D1 (WP00 + WP01): State Isolation & Failure Propagation', 
     render(
       <BucketApplyReview
         draft={planA}
+        portfolioName="พอร์ต A"
         preview={null}
         applyReceipt={null}
         onApply={onApply}
@@ -153,6 +154,7 @@ describe('Deliverable D1 (WP00 + WP01): State Isolation & Failure Propagation', 
     render(
       <BucketApplyReview
         draft={planA}
+        portfolioName="พอร์ต A"
         preview={{ ...previewValid, issues: ['invalid matrix target mismatch'] }}
         applyReceipt={null}
         onApply={onApply}
@@ -170,6 +172,46 @@ describe('Deliverable D1 (WP00 + WP01): State Isolation & Failure Propagation', 
 
     fireEvent.click(applyBtn)
     expect(onApply).not.toHaveBeenCalled()
+  })
+
+  it('names the portfolio and buckets instead of showing their ids', () => {
+    const props = { draft: planA, portfolioName: 'พอร์ตหลัก', applyReceipt: null, onApply: vi.fn(), onBack: vi.fn(), onGoToOverview: vi.fn(), loading: false }
+    const { container, rerender } = render(
+      <BucketApplyReview
+        {...props}
+        currentBuckets={[{ bucket_id: 'b_old_1791', name: 'ถังเก่า' }]}
+        preview={{
+          ...previewValid,
+          validated_targets: [{ bucket_id: 'growth', name: 'เติบโต', target_percent: 100, color: '#336699' }],
+          affected_holdings: [
+            { symbol: 'AAA', old_bucket_id: 'b_old_1791', new_bucket_id: 'growth' },
+            { symbol: 'BBB', old_bucket_id: 'b_gone_1', new_bucket_id: null },
+          ],
+        }}
+      />,
+    )
+    expect(screen.getByText('พอร์ตหลัก')).toBeInTheDocument()
+    expect(screen.getByText('AAA').parentElement).toHaveTextContent('AAAถังเก่า→เติบโต')
+    expect(screen.getByText('BBB').parentElement).toHaveTextContent('BBBBucket เดิมที่ถูกลบแล้ว→ยังไม่จัดกลุ่ม')
+    expect(container).not.toHaveTextContent(/b_old|b_gone|growth/)
+
+    rerender(<BucketApplyReview {...props} preview={null} applyReceipt={{ command_id: 'cmd-77', applied_sequence: 725 } as any} />)
+    expect(screen.getByText(/“พอร์ตหลัก”/)).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/cmd-77|725/)
+  })
+
+  it('counts bucket amounts from what the portfolio is worth now, not from the day of the draft', async () => {
+    vi.mocked(api.getCurrentConfirmedAxis).mockResolvedValue(axisA)
+    vi.mocked(api.getLatestBucketPlan).mockResolvedValue(planA)
+    const { rerender } = render(<InvestorPrinciplesTab portfolioId="A" portfolioValueThb={1234567.89} />)
+    fireEvent.click(await screen.findByText('ออกแบบ Buckets'))
+    expect(await screen.findByText('1,234,567.89 บาท')).toBeInTheDocument()
+    expect(screen.getByText('≈ 1,234,568 บ.')).toBeInTheDocument()
+
+    // Not loaded yet for this portfolio: no amount rather than the old one
+    rerender(<InvestorPrinciplesTab portfolioId="A" portfolioValueThb={null} />)
+    expect(screen.queryByText(/มูลค่าพอร์ต:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/1,000,000/)).not.toBeInTheDocument()
   })
 
   it('WP01-06: displays confirmed Axis in read-only mode, NOT unconfirmed draft with "ใช้งานจริง"', () => {

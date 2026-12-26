@@ -248,6 +248,7 @@ export default function EditTransactionModal({
           <div className={isUSD ? 'col-span-6 sm:col-span-7' : 'col-span-7 sm:col-span-8'}>
             <FormInput
               type="date"
+              max={getLocalDateString(new Date())}
               value={date}
               disabled={isDime}
               onChange={(e) => {

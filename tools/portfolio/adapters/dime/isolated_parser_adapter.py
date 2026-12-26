@@ -34,6 +34,7 @@ from tools.portfolio.ports.trade_ingestion_port import TradeDocumentParserPort
 
 MAX_PDF_BYTES = 10 * 1024 * 1024  # 10 MB limit
 PARSER_TIMEOUT_SECONDS = float(os.getenv("DIME_PARSER_TIMEOUT_SECONDS", "10.0"))
+_DOCUMENT_NO = r"((?=[A-Za-z\-_/.]*\d)[A-Za-z0-9\-_/.]+)"  # has at least one digit
 
 
 def _worker_parse_pdf(pdf_bytes: bytes, password: Optional[str], queue: Any) -> None:
@@ -86,17 +87,15 @@ def _parse_dime_text_to_dicts(text: str) -> List[Dict[str, Any]]:
     3. Generic fallback for synthetic and legacy trade documents
     """
     # 1. Tax Invoice / Confirmation No.
-    conf_no = extract_labeled_value(
-        text,
-        [
-            "Tax Invoice No.",
-            "เลขที่ใบกำกับภาษี",
-            "Confirmation No.",
-            "Doc No.",
-            "No.",
-            "เลขที่ใบยืนยัน",
-            "เลขที่",
-        ],
+    # One label at a time, best first: the page opens with "ทะเบียนเลขที่ / Registration No.", so a bare
+    # "เลขที่" or "No." reads the company registration (or just the "/") as the document number.
+    conf_no = next(
+        (
+            value
+            for label in ("Tax Invoice No.", "เลขที่ใบกำกับภาษี", "Confirmation No.", "เลขที่ใบยืนยัน", "Doc No.")
+            if (value := extract_labeled_value(text, label, value_pattern=_DOCUMENT_NO))
+        ),
+        None,
     )
     if not conf_no:
         raise ValueError("ไม่พบเลขที่เอกสารยืนยัน (Confirmation No. / Tax Invoice No.) ในเอกสาร PDF")

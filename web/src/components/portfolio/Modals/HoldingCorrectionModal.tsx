@@ -4,6 +4,7 @@ import Modal from '../../ui/Modal'
 import { EditIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
 import type { AllocationTargetDTO, ActualHoldingDTO, ActualPortfolioStateDTO } from '../../../api/types'
+import { holdingCurrency } from '../../../lib/holdingCurrency'
 import { isPvdHolding, isValidIsoDate } from '../../../lib/pvdPresentation'
 
 interface Props {
@@ -15,13 +16,14 @@ interface Props {
 }
 
 export default function HoldingCorrectionModal({ portfolioId, holding, targets, onClose, onSuccess }: Props) {
-  const [units, setUnits] = useState<string>(holding.units.toString())
-  const [avgCost, setAvgCost] = useState<string>((holding.avg_cost_thb ?? holding.avg_cost_usd ?? 0).toString())
-  const [accumulatedDividendThb, setAccumulatedDividendThb] = useState<string>(
-    holding.accumulated_dividend_thb !== null && holding.accumulated_dividend_thb !== undefined
-      ? holding.accumulated_dividend_thb.toString()
-      : ''
-  )
+  const initialUnits = holding.units.toString()
+  const [units, setUnits] = useState<string>(initialUnits)
+  // The cost is kept in the currency the holding was paid for in; dollars win when both are known.
+  const currency = holdingCurrency(holding)
+  const initialAvgCost = (holding.avg_cost_usd ?? holding.avg_cost_thb ?? 0).toString()
+  const [avgCost, setAvgCost] = useState<string>(initialAvgCost)
+  const initialDividend = holding.accumulated_dividend_thb?.toString() ?? ''
+  const [accumulatedDividendThb, setAccumulatedDividendThb] = useState<string>(initialDividend)
   const [assetType, setAssetType] = useState<string>(holding.asset_type || 'Stock')
   const [bucketId, setBucketId] = useState<string>(holding.bucket_id || '')
   const [reason, setReason] = useState<string>('ปรับปรุงข้อมูลพอร์ต (Correction)')
@@ -52,13 +54,17 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
     setError(null)
     try {
       const state = await api.editHolding(holding.symbol, {
-        units: units !== '' ? parseFloat(units) : null,
-        avg_cost: avgCost !== '' ? parseFloat(avgCost) : null,
+        // Only what was changed is sent: a new bucket must not rewrite the cost.
+        units: units !== '' && units !== initialUnits ? parseFloat(units) : null,
+        avg_cost: avgCost !== '' && avgCost !== initialAvgCost ? parseFloat(avgCost) : null,
         accumulated_dividend_thb:
-          !resumeDividendSync && accumulatedDividendThb !== '' ? parseFloat(accumulatedDividendThb) : null,
+          !resumeDividendSync && accumulatedDividendThb !== '' && accumulatedDividendThb !== initialDividend
+            ? parseFloat(accumulatedDividendThb)
+            : null,
         resume_dividend_sync: resumeDividendSync,
         asset_type: assetType || null,
         bucket_id: bucketId || null,
+        reset_bucket: bucketId === '' && Boolean(holding.bucket_id),
         dividend_withholding_rate:
           withholdingPct !== '' && withholdingPct !== initialWithholdingPct ? parseFloat(withholdingPct) / 100 : null,
         // Clearing a previously set rate returns to the currency default (THB 10% / USD 15%).
@@ -135,7 +141,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
         </FormField>
 
         <FormField
-          label={`ต้นทุนเฉลี่ย (Avg Cost ${holding.asset_type === 'US_STOCK' ? 'USD' : 'THB'})`}
+          label={`ต้นทุนเฉลี่ยต่อหน่วย (${currency})`}
           required
         >
           <FormInput
@@ -144,6 +150,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
             min="0"
             value={avgCost}
             onChange={(e) => setAvgCost(e.target.value)}
+            aria-label={`ต้นทุนเฉลี่ยต่อหน่วย (${currency})`}
             className="font-bold"
             required
           />
@@ -159,6 +166,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
             <option value="Stock">หุ้น (Stock)</option>
             <option value="Fund">กองทุนรวม (Fund)</option>
             <option value="ETF">ETF</option>
+            <option value="Gold">ทอง (Gold)</option>
             <option value="REIT">อสังหาฯ / REIT</option>
             <option value="Crypto">คริปโต (Crypto)</option>
             <option value="Bond">ตราสารหนี้ (Bond)</option>
@@ -173,7 +181,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
             <option value="">-- ไม่ระบุกลุ่ม --</option>
             {targets.map((t) => (
               <option key={t.bucket_id} value={t.bucket_id}>
-                {t.name} ({t.bucket_id})
+                {t.name}
               </option>
             ))}
           </FormSelect>

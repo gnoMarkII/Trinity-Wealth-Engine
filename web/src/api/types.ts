@@ -629,6 +629,8 @@ export interface ActualHoldingDTO {
   dividend_rounds?: DividendRoundDTO[]
   dividend_source?: 'synced' | 'manual' | null
   fundamentals_updated_at: number | null
+  /** Day (Bangkok) the current price is from; null when nobody has dated it. */
+  price_as_of?: string | null
   pvd_valuation?: PvdHoldingValuationDTO | null
 }
 
@@ -701,6 +703,8 @@ export interface ActualPortfolioStateDTO {
   holdings: ActualHoldingDTO[]
   /** Passive income the user recorded; each can be deleted (reversed) by income_id. */
   income_records?: IncomeRecordDTO[]
+  /** Dividends of shares since sold in full; part of the dividend totals in summary. */
+  closed_dividend_rounds?: DividendRoundDTO[]
   pvd_statements?: PvdStatementMetadataDTO[]
   pvd_import_epoch?: string | null
   price_refresh_info: Record<string, string> | null
@@ -833,10 +837,6 @@ export interface PerformanceSnapshotDTO {
   Accrued_Dividend_Receivable_THB?: number | null
   Economic_NAV_THB?: number | null
   Realized_PnL_Total?: number | null
-  /** Profit since the first trade, and since the day before; every row of one answer has the same source. */
-  Profit_Unrealized?: number | null
-  Profit_Realized?: number | null
-  Profit_Day?: number | null
   Asset_Class_Values_THB?: Record<string, number> | null
   coverage_warning?: string | null
 }
@@ -912,6 +912,8 @@ export interface CashFlowPayload {
   notes?: string
 }
 
+export type CashFlowItemDTO = components['schemas']['CashFlowItemDTO']
+
 export interface IncomePayload {
   income_type: 'Dividend' | 'Interest' | 'Rental' | 'Other'
   amount_thb: number
@@ -927,6 +929,8 @@ export interface EditHoldingPayload {
   asset_type?: string | null
   reason?: string
   bucket_id?: string | null
+  /** Takes the holding out of its bucket; a null bucket_id leaves it as it is. */
+  reset_bucket?: boolean
   /** 0..1; overrides the default dividend withholding tax (THB 10% / USD 15%). */
   dividend_withholding_rate?: number | null
   /** Clears the override back to the currency default. */
@@ -2056,6 +2060,17 @@ export interface IncomeRecordDTO {
   source_symbol?: string | null
   notes?: string
   recorded_at?: string | null
+  /** A confirmed dividend: what it added to which cash (0 = the balance had it already) */
+  cash_currency?: 'THB' | 'USD' | null
+  cash_amount?: number | null
+}
+
+export interface ConfirmDividendPayload {
+  symbol: string
+  ex_date: string
+  /** In the currency it was paid in; null = the expected net */
+  amount?: number | null
+  already_in_cash?: boolean
 }
 
 export interface DividendRoundDTO {
@@ -2085,6 +2100,8 @@ export interface SyncDividendsResponseDTO {
   total_dividend_thb: number
   total_upcoming_thb?: number
   skipped_manual: string[]
+  /** Symbols the provider gave nothing for; their earlier rounds were kept. */
+  fetch_failed?: string[]
   details: Record<string, DividendRoundDTO[]>
 }
 
@@ -3257,7 +3274,9 @@ export interface ConfirmationResponseDTO {
 }
 
 export interface ConfirmedEssenceDTO {
-  artifact_id: string
+  confirmation_id: string
+  /** The interview this confirmation came from. */
+  session_id: string
   scope: string
   statement: string
   accepted_claims: Array<{
@@ -4819,6 +4838,9 @@ export type YearlyReportDTO = components['schemas']['YearlyReportDTO']
 export type YearlyProblemDTO = components['schemas']['YearlyProblemDTO']
 export type LateNavDTO = components['schemas']['LateNavDTO']
 export type YearResultDTO = components['schemas']['YearResultDTO']
+export type BuyResultDTO = components['schemas']['BuyResultDTO']
+export type PeriodResultDTO = components['schemas']['PeriodResultDTO']
+export type PeriodPointDTO = components['schemas']['PeriodPointDTO']
 export type AssetProfitDTO = components['schemas']['AssetProfitDTO']
 
 export type FundReturnMetricsDTO = components['schemas']['FundReturnMetricsDTO']

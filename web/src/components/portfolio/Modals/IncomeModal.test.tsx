@@ -1,13 +1,40 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../../api/client'
 import IncomeModal from './IncomeModal'
 
 vi.mock('../../../api/client', () => ({
-  api: { recordIncome: vi.fn(), editIncome: vi.fn() },
+  api: { recordIncome: vi.fn(), editIncome: vi.fn(), getTransactions: vi.fn() },
 }))
 
+const trade = (transaction_id: string, symbol: string, action: string, related_transaction_id: string | null = null) =>
+  ({ transaction_id, symbol, action, related_transaction_id })
+
+beforeEach(() => {
+  vi.mocked(api.getTransactions).mockResolvedValue({ transactions: [] } as any)
+})
+
 describe('IncomeModal', () => {
+  it('offers stocks since sold, but not a trade that was voided', async () => {
+    vi.mocked(api.recordIncome).mockReset().mockResolvedValue({} as any)
+    vi.mocked(api.getTransactions).mockResolvedValue({
+      transactions: [
+        trade('1', 'PTT', 'BUY'), trade('2', 'PG', 'BUY'), trade('3', 'PG', 'SELL'),
+        trade('4', 'KO', 'BUY'), trade('5', 'KO', 'VOID_BUY', '4'),
+      ],
+    } as any)
+    render(<IncomeModal holdingsSymbols={['PTT']} selectedPortfolioId="default" onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+    const sold = await screen.findByRole('group', { name: 'ขายไปแล้ว' })
+    expect(within(sold).getAllByRole('option').map((o) => o.textContent)).toEqual(['PG'])
+    fireEvent.change(screen.getByLabelText('หุ้นที่จ่ายปันผล'), { target: { value: 'PG' } })
+    fireEvent.change(document.querySelector('input[type="number"]')!, { target: { value: '50' } })
+    fireEvent.submit(document.querySelector('form')!)
+    await waitFor(() => {
+      expect(api.recordIncome).toHaveBeenCalledWith(expect.objectContaining({ source_symbol: 'PG' }), 'default')
+    })
+  })
+
   it('requires the paying stock for a dividend and sends it', async () => {
     vi.mocked(api.recordIncome).mockReset().mockResolvedValue({} as any)
     render(

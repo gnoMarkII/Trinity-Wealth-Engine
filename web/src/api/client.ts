@@ -52,9 +52,11 @@ import type {
   HoldingsBucketRecommendationResponseDTO,
   BatchRemoveHoldingsPayload,
   TradePayload,
+  CashFlowItemDTO,
   CashFlowPayload,
   IncomePayload,
   EditHoldingPayload,
+  ConfirmDividendPayload,
   EditIncomePayload,
   UpsertWatchlistItemPayload,
   UpsertGoalPayload,
@@ -714,8 +716,22 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  listCashFlows: (portfolioId: string) =>
+    request<CashFlowItemDTO[]>(`/api/portfolio/actual/cashflows?portfolio_id=${encodeURIComponent(portfolioId)}`),
+
+  undoCashFlow: (eventId: string, portfolioId: string) =>
+    request<ActualPortfolioStateDTO>(`/api/portfolio/actual/cashflows/${encodeURIComponent(eventId)}/undo?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'POST',
+    }),
+
   recordIncome: (payload: IncomePayload, portfolioId: string) =>
     request<ActualPortfolioStateDTO>(`/api/portfolio/actual/income?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  confirmDividend: (payload: ConfirmDividendPayload, portfolioId: string) =>
+    request<ActualPortfolioStateDTO>(`/api/portfolio/actual/dividends/confirm?portfolio_id=${encodeURIComponent(portfolioId)}`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

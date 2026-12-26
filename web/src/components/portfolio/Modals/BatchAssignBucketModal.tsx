@@ -75,7 +75,7 @@ export default function BatchAssignBucketModal({ portfolioId, symbols, targets, 
             <option value="">-- ไม่ระบุกลุ่ม (Unassigned) --</option>
             {targets.map((t) => (
               <option key={t.bucket_id} value={t.bucket_id}>
-                {t.name} ({t.bucket_id}) - เป้าหมาย {t.target_percent}%
+                {t.name} - เป้าหมาย {t.target_percent}%
               </option>
             ))}
           </select>

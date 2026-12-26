@@ -285,6 +285,7 @@ def test_anti_drift_summary(clean_portfolio, monkeypatch):
 
 def test_received_vs_upcoming_partitioning(clean_portfolio, monkeypatch):
     """Rounds with a future pay_date are upcoming and excluded from accumulated_dividend_thb."""
+    monkeypatch.setattr("tools.portfolio.domain.calculations.DIVIDENDS_CONFIRMED_FROM", "9999-12-31")
     pt = clean_portfolio
     _add_holding(pt, Holding(symbol="PG", asset_type="Stock", units=2.0, avg_cost_usd=140.0))
     _ledger_buy("tx-pg-buy", "2025-01-01T10:00:00Z", "PG", 2.0, 140.0, "USD", 35.0)
@@ -565,3 +566,222 @@ def test_edit_recorded_dividend_moves_cash_by_difference_and_rebuilds(clean_port
         svc.edit_income(inc_id, amount_thb=1790.0)
     with _pytest.raises(IncomeRecordNotFoundError):
         svc.edit_income("inc_missing", amount_thb=1.0)
+
+
+# --- Dividends of shares since sold, and this year's total -------------------------------
+
+def _sell_all(pt, symbol, units, price, currency="USD"):
+    import tools.portfolio as tp
+
+    return tp.get_default_service().structured_execute_trade(
+        symbol=symbol, asset_type="Stock", action="sell", units=units, price=price, currency=currency,
+        exchange_rate=35.0 if currency == "USD" else None, portfolio_id="default",
+    )
+
+
+def _aapl_with_two_rounds(pt, monkeypatch):
+    this_year = date.today().year
+    _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=10.0, avg_cost_usd=150.0))
+    _ledger_buy("tx-a", "2023-01-01T10:00:00Z", "AAPL", 10.0, 150.0, "USD", 35.0)
+    provider = _wire(monkeypatch, {"AAPL": [
+        {"ex_date": f"{this_year - 1}-05-10", "pay_date": f"{this_year - 1}-05-20", "dps": 0.24, "currency": "USD"},
+        {"ex_date": f"{this_year - 1}-12-20", "pay_date": f"{this_year}-01-01", "dps": 0.24, "currency": "USD"},
+    ]}, fx_rate=35.0)
+    pt.sync_dividends_from_history("default")
+    return provider
+
+
+def test_dividends_stay_in_the_totals_after_the_shares_are_sold(clean_portfolio, monkeypatch):
+    pt = clean_portfolio
+    _aapl_with_two_rounds(pt, monkeypatch)
+    _, state = pt._load_or_init("default")
+    # 10 * 0.24 * 0.85 * 35 = 71.40 each; only the one paid this year is this year's income
+    assert (state.summary.total_accumulated_dividend, state.summary.passive_income_ytd) == (Decimal("142.80"), Decimal("71.40"))
+
+    _sell_all(pt, "AAPL", 10.0, 200.0)
+    _, state = pt._load_or_init("default")
+    assert pt._find_holding(state, "AAPL") is None
+    assert (state.summary.total_accumulated_dividend, state.summary.passive_income_ytd) == (Decimal("142.80"), Decimal("71.40"))
+
+    # Syncing again rebuilds them from the ledger instead of dropping or doubling them
+    for _ in range(2):
+        res = pt.sync_dividends_from_history("default")
+        assert res["total_dividend_thb"] == 142.80 and res["fetch_failed"] == []
+    _, state = pt._load_or_init("default")
+    assert [r.symbol for r in state.closed_dividend_rounds] == ["AAPL", "AAPL"]
+    assert state.summary.total_accumulated_dividend == Decimal("142.80")
+
+
+def test_sync_finds_dividends_of_shares_sold_before_any_sync(clean_portfolio, monkeypatch):
+    pt = clean_portfolio
+    _add_holding(pt, Holding(symbol="BBY", asset_type="Stock", units=10.0, avg_cost_usd=70.0))
+    _ledger_buy("tx-b", "2023-01-01T10:00:00Z", "BBY", 10.0, 70.0, "USD", 35.0)
+    _ledger_buy("tx-g", "2023-01-01T10:00:00Z", "GOLD-99.99", 1.0, 1900.0, "USD", 35.0)
+    _ledger_buy("tx-f", "2023-01-01T10:00:00Z", "KT-FUND-A", 10.0, 10.0, "THB", None)
+    _sell_all(pt, "BBY", 10.0, 80.0)
+    after_sale = (date.today() + timedelta(days=30)).isoformat()
+    provider = _wire(monkeypatch, {"BBY": [
+        {"ex_date": "2023-05-10", "pay_date": "2023-05-20", "dps": 1.0, "currency": "USD"},
+        {"ex_date": after_sale, "pay_date": after_sale, "dps": 1.0, "currency": "USD"},
+    ]}, fx_rate=35.0)
+
+    res = pt.sync_dividends_from_history("default")
+
+    assert provider.queried == ["BBY"] and provider.markets == {"BBY": "US"}  # not the gold or the fund
+    assert res["total_dividend_thb"] == 297.50  # 10 * 1.0 * 0.85 * 35, and nothing after the sale
+    _, state = pt._load_or_init("default")
+    assert state.summary.total_accumulated_dividend == Decimal("297.50")
+
+
+@pytest.mark.parametrize("answer", [{}, {"AAPL": []}], ids=["left out", "empty"])
+@pytest.mark.parametrize("sold", [False, True])
+def test_a_failed_lookup_keeps_the_earlier_rounds(clean_portfolio, monkeypatch, answer, sold):
+    pt = clean_portfolio
+    provider = _aapl_with_two_rounds(pt, monkeypatch)
+    if sold:
+        _sell_all(pt, "AAPL", 10.0, 200.0)
+    monkeypatch.setattr(provider, "fetch_dividend_history", lambda symbols, markets=None: answer)
+
+    res = pt.sync_dividends_from_history("default")
+
+    assert res["fetch_failed"] == ["AAPL"]
+    _, state = pt._load_or_init("default")
+    assert state.summary.total_accumulated_dividend == Decimal("142.80")
+
+
+def test_shares_bought_back_take_their_earlier_rounds_with_them(clean_portfolio, monkeypatch):
+    pt = clean_portfolio
+    _aapl_with_two_rounds(pt, monkeypatch)
+    _sell_all(pt, "AAPL", 10.0, 200.0)
+    _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=5.0, avg_cost_usd=180.0))
+
+    pt.sync_dividends_from_history("default")
+
+    _, state = pt._load_or_init("default")
+    assert state.closed_dividend_rounds == []
+    assert len(pt._find_holding(state, "AAPL").dividend_rounds) == 2
+    assert state.summary.total_accumulated_dividend == Decimal("142.80")
+
+
+def test_recorded_dividend_of_sold_shares_counts_once_and_can_be_corrected(clean_portfolio, monkeypatch):
+    import tools.portfolio as tp
+
+    pt = clean_portfolio
+    svc = tp.get_default_service()
+    first_day = f"{date.today().year}-01-01"
+    _add_holding(pt, Holding(symbol="PTT", asset_type="Stock", units=100.0, avg_cost_thb=35.0))
+    _ledger_buy("tx-ptt", "2023-01-01T10:00:00Z", "PTT", 100.0, 35.0, "THB", None)
+    _wire(monkeypatch, {})
+    income_id = svc.structured_record_income(
+        income_type="Dividend", amount_thb=200.0, source_symbol="PTT", date=first_day
+    ).income_records[-1].income_id
+    _sell_all(pt, "PTT", 100.0, 40.0, "THB")
+
+    state = svc.edit_income(income_id, amount_thb=180.0)
+    assert (state.summary.total_accumulated_dividend, state.summary.passive_income_ytd) == (Decimal("180.00"), Decimal("180.00"))
+    state = svc.delete_income(income_id)
+    assert state.closed_dividend_rounds == []
+    assert (state.summary.total_accumulated_dividend, state.summary.passive_income_ytd) == (Decimal("0.00"), Decimal("0.00"))
+
+
+def test_removing_a_holding_and_its_trades_removes_its_dividends(clean_portfolio, monkeypatch):
+    import tools.portfolio as tp
+
+    pt = clean_portfolio
+    _aapl_with_two_rounds(pt, monkeypatch)
+    _sell_all(pt, "AAPL", 10.0, 200.0)
+    state = tp.get_default_service().structured_remove_holding("AAPL")
+    assert state.closed_dividend_rounds == []
+    assert state.summary.total_accumulated_dividend == Decimal("0.00")
+
+
+def test_adapter_leaves_out_a_symbol_it_could_not_look_up(monkeypatch):
+    from tools.portfolio.adapters import dividend_yfinance_adapter as mod
+
+    def broken(symbol):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(mod.yf, "Ticker", broken)
+    assert mod.DividendYFinanceAdapter().fetch_dividend_history(["AAPL"], markets={"AAPL": "US"}) == {}
+
+
+@pytest.mark.parametrize("sold", [False, True])
+def test_a_confirmed_dividend_survives_a_sync_and_waits_again_once_undone(clean_portfolio, monkeypatch, sold):
+    import tools.portfolio as tp
+
+    monkeypatch.setattr("tools.portfolio.domain.calculations.DIVIDENDS_CONFIRMED_FROM", "2000-01-01")
+    pt = clean_portfolio
+    svc = tp.get_default_service()._cash_flow_service
+    _aapl_with_two_rounds(pt, monkeypatch)
+    if sold:
+        _sell_all(pt, "AAPL", 10.0, 200.0)
+
+    def look():
+        _, state = pt._load_or_init("default")
+        held = pt._find_holding(state, "AAPL")
+        rounds = held.dividend_rounds if held else state.closed_dividend_rounds
+        return (
+            sorted((r.ex_date, r.status, r.income_id) for r in rounds),
+            pt._find_holding(state, "CASH_USD").units,
+            state.summary.total_accumulated_dividend,
+        )
+
+    waiting = look()
+    first, second = (r[0] for r in waiting[0])
+    assert [r[1] for r in waiting[0]] == ["upcoming", "upcoming"] and waiting[2] == 0
+
+    income_id = svc.confirm_dividend("AAPL", first).income_records[-1].income_id
+    confirmed = look()
+    # 10 * 0.24 * 0.85 = 2.04 USD, once
+    assert confirmed == ([(first, "received", income_id), (second, "upcoming", None)], waiting[1] + Decimal("2.04"), Decimal("71.40"))
+    pt.sync_dividends_from_history("default")
+    assert look() == confirmed
+
+    svc.delete_income(income_id)
+    assert look() == waiting
+    pt.sync_dividends_from_history("default")
+    assert look() == waiting
+
+
+def test_income_typed_in_by_hand_settles_a_dividend_that_was_waiting(clean_portfolio, monkeypatch):
+    import tools.portfolio as tp
+
+    monkeypatch.setattr("tools.portfolio.domain.calculations.DIVIDENDS_CONFIRMED_FROM", "2000-01-01")
+    pt = clean_portfolio
+    _aapl_with_two_rounds(pt, monkeypatch)
+    tp.get_default_service().structured_record_income(
+        income_type="Dividend", amount_thb=70.0, source_symbol="AAPL", date=f"{date.today().year - 1}-05-21"
+    )
+    _, state = pt._load_or_init("default")
+    assert sorted(r.status for r in pt._find_holding(state, "AAPL").dividend_rounds) == ["received", "upcoming"]
+
+
+def test_a_trade_made_while_dividends_are_looked_up_is_kept(clean_portfolio, monkeypatch):
+    """The lookup holds no lock, and its result is applied to the portfolio as it is afterwards."""
+    pt = clean_portfolio
+    provider = _aapl_with_two_rounds(pt, monkeypatch)
+    look_up = provider.fetch_dividend_history
+
+    def trade_meanwhile(symbols, markets=None):
+        _add_holding(pt, Holding(symbol="NEW", asset_type="Stock", units=1.0, avg_cost_usd=10.0))
+        _sell_all(pt, "AAPL", 10.0, 200.0)
+        return look_up(symbols, markets)
+
+    monkeypatch.setattr(provider, "fetch_dividend_history", trade_meanwhile)
+    res = pt.sync_dividends_from_history("default")
+
+    _, state = pt._load_or_init("default")
+    assert pt._find_holding(state, "NEW") is not None and pt._find_holding(state, "AAPL") is None
+    assert [r.symbol for r in state.closed_dividend_rounds] == ["AAPL", "AAPL"]
+    assert state.summary.total_accumulated_dividend == Decimal("142.80")
+    assert res["fetch_failed"] == ["NEW"]  # bought after the question was asked: next time
+
+
+def test_a_dated_rate_once_found_is_not_replaced_by_todays(clean_portfolio, monkeypatch):
+    pt = clean_portfolio
+    provider = _aapl_with_two_rounds(pt, monkeypatch)
+    _wire(monkeypatch, provider.data, fx_rate=None)  # the exchange rate source is down
+
+    res = pt.sync_dividends_from_history("default")
+
+    assert res["total_dividend_thb"] == 142.80 and res["fx_estimated_rounds"] == []

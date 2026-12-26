@@ -3,6 +3,7 @@ import Modal from '../ui/Modal'
 import TextInput from '../ui/TextInput'
 import Button from '../ui/Button'
 import { api, ApiError } from '../../api/client'
+import { holdingMarket } from '../../lib/holdingCurrency'
 import { loadWatchlistStocks } from '../../lib/watchlistStocks'
 
 export interface StockOption {
@@ -69,15 +70,12 @@ export const RunEquityAnalysisModal: React.FC<RunEquityAnalysisModalProps> = ({
       if (pResult.status === 'fulfilled' && pResult.value?.holdings) {
         const stocks = pResult.value.holdings
           .filter((h) => h.asset_type === 'Stock' || h.asset_type?.toLowerCase() === 'stock')
-          .map((h) => {
-            const isUSD = (h.avg_cost_usd !== null && h.avg_cost_usd !== undefined) || (h.current_price_usd !== null && h.current_price_usd !== undefined)
-            return {
-              symbol: h.symbol,
-              market: (isUSD ? 'US' : 'TH') as 'US' | 'TH',
-              label: h.company_name || h.symbol,
-              source: 'portfolio' as const,
-            }
-          })
+          .map((h) => ({
+            symbol: h.symbol,
+            market: holdingMarket(h),
+            label: h.company_name || h.symbol,
+            source: 'portfolio' as const,
+          }))
         setPortfolioOptions(stocks)
       }
 

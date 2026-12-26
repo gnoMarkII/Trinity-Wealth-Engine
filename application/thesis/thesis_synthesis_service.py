@@ -36,6 +36,13 @@ log = logging.getLogger(__name__)
 
 # Only these report revenue, margins and earnings; everything else is watched by price.
 _COMPANY_ASSET_CLASSES = ("EQUITY", "REIT")
+_DEFAULT_STOP_RATIO = Decimal("0.85")
+_LOWEST_STOP_RATIO = Decimal("0.70")
+
+
+def _usable_stop(stop: Optional[Decimal], price: Decimal) -> bool:
+    """Whether a price floor could warn in time: under today's price, but not so far under that it never fires."""
+    return stop is not None and price * _LOWEST_STOP_RATIO <= stop < price
 
 
 class ThesisSynthesisApplicationService:
@@ -142,12 +149,12 @@ class ThesisSynthesisApplicationService:
                     stop_loss = Decimal(match_stop.group(1).replace(",", ""))
                 except Exception:
                     stop_loss = None
-            if stop_loss is None or stop_loss <= Decimal("0"):
-                dcf_bear = Decimal(str((quant.get("dcf_result") or {}).get("scenarios", {}).get("bear", {}).get("target_price", 0)))
-                if dcf_bear > Decimal("0"):
-                    stop_loss = dcf_bear
-                elif current_price > Decimal("0"):
-                    stop_loss = (current_price * Decimal("0.85")).quantize(Decimal("0.01"))
+            if not _usable_stop(stop_loss, current_price):
+                bear_case = ((quant.get("dcf_result") or {}).get("scenarios") or {}).get("bear") or {}
+                stop_loss = Decimal(str(bear_case.get("target_price") or 0))
+            if not _usable_stop(stop_loss, current_price):
+                # Without a price no floor can be checked, so none is set
+                stop_loss = (current_price * _DEFAULT_STOP_RATIO).quantize(Decimal("0.01"))
 
         # 4. Determine Growth Floor threshold
         growth_floor: Optional[Decimal] = None

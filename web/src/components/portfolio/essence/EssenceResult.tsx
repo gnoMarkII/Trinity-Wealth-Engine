@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import AutoResizeTextarea from '../../ui/AutoResizeTextarea'
 import type { SummaryResponseDTO, ConfirmedEssenceDTO } from '../../../api/types'
+import { isEssenceConfirmed } from '../../../lib/essenceConfirmed'
 
 interface EssenceResultProps {
   summary: SummaryResponseDTO | null
@@ -72,10 +73,10 @@ export default function EssenceResult({
   }
 
   // Determine whether we're showing confirmed view or review draft
-  const isConfirmed = !!confirmedEssence && (!summary || confirmedEssence.artifact_id)
+  const isConfirmed = isEssenceConfirmed(confirmedEssence, summary)
 
   const claims = summary?.claims ?? []
-  const statement = confirmedEssence?.statement || summary?.statement || ''
+  const statement = (isConfirmed ? confirmedEssence?.statement : summary?.statement) || ''
   const unresolvedTopics = summary?.unresolved_topics ?? []
 
   const handleStartEdit = (claimId: string, currentText: string) => {
@@ -148,9 +149,11 @@ export default function EssenceResult({
             <h2 className="text-base sm:text-lg font-bold text-slate-900">
               ข้อสรุปแก่นแท้การลงทุน (Bulleted List)
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              ตรวจความตรงของแต่ละข้อ หากตรงกด “ตรงกับฉัน” หากต้องการปรับกด “ตรงบางส่วน” เพื่อแก้ไข
-            </p>
+            {!isConfirmed && (
+              <p className="text-xs text-slate-500 mt-0.5">
+                ตรวจความตรงของแต่ละข้อ หากตรงกด “ตรงกับฉัน” หากต้องการปรับกด “ตรงบางส่วน” เพื่อแก้ไข
+              </p>
+            )}
           </div>
           <span className="text-xs font-semibold text-slate-500">
             {claims.length} ข้อสรุป

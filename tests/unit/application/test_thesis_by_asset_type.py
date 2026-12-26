@@ -96,6 +96,34 @@ def test_stock_keeps_its_company_rules(service):
         assert result["catalysts"][0]["event_name"] == "V Periodic Financial Disclosure"
 
 
+@pytest.mark.parametrize("bear, summary, stop", [
+    (42.37, "", "85.00"),    # so low that it would never warn
+    (69.99, "", "85.00"),
+    (70, "", "70"),
+    (92.5, "", "92.5"),
+    (100, "", "85.00"),      # already broken on the day it is set
+    (346.76, "", "85.00"),
+    (None, "", "85.00"),
+    (90, "ตัดขาดทุนที่ 80.00", "80.00"),
+    (90, "ตัดขาดทุนที่ 42.37", "90"),
+    (42.37, "ตัดขาดทุนที่ 120.00", "85.00"),
+])
+def test_price_floor_must_be_near_enough_to_warn(service, bear, summary, stop):
+    sidecar = {"base_case_summary": summary, "quant_signals": {
+        "raw_analysis_price": 100, "dcf_result": {"scenarios": {"bear": {"target_price": bear}}}}}
+    result = _synth(service, sidecar=sidecar).synthesize_thesis_for_ticker("V", dry_run=True)
+    assert result["falsifiers"][0]["threshold_value"] == stop
+
+
+def test_price_floor_the_user_gives_is_kept_and_none_is_guessed_without_a_price(service):
+    sidecar = {"quant_signals": {"raw_analysis_price": 100, "dcf_result": {"scenarios": {"bear": {"target_price": 90}}}}}
+    synth = _synth(service, holdings=(), sidecar=sidecar)
+    assert synth.synthesize_thesis_for_ticker("V", dry_run=True, custom_stop_loss=40)["stop_loss"] == 40
+    sidecar["quant_signals"]["raw_analysis_price"] = 0
+    result = synth.synthesize_thesis_for_ticker("V", dry_run=True)
+    assert "current_price" not in [f["metric_name"] for f in result["falsifiers"]]
+
+
 def _pending(exceptions, ticker="GOLD-99.99"):
     return [(e.claim_id, e.metric_name) for e in exceptions.list_pending_exceptions(ticker)]
 

@@ -9,16 +9,19 @@ from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.events import SystemJournalEvent
 from tools.portfolio.domain.mutation import PortfolioMutation
+from tools.portfolio.domain.trade_rows import units_text, with_lowercase_copies
 from tools.portfolio.domain.calculations import (
+    active_trade_rows,
     replay_symbol_ledger,
     apply_cash_delta,
     assert_ledger_backs_holding,
+    close_holding,
     compute_realized_pnl_ytd,
     recalc_all,
     validate_reconciliation_invariant,
 )
 from tools.portfolio.domain.models import MONEY_QUANTUM, quantize_decimal, to_decimal
-from tools.portfolio.domain.validator import validate_portfolio_id
+from tools.portfolio.domain.validator import validate_not_future, validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.journal_port import TradeJournalPort
 from ._mutation_commit import commit_mutation
@@ -70,7 +73,7 @@ class PortfolioLedgerService:
 
     @staticmethod
     def compute_transactions_summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Compute deterministic Decimal buy/sell/realized P&L summary from trade rows."""
+        """Buy/sell/realized P&L totals of the trades in effect (voided trades and their reversals out)."""
         q2 = Decimal("0.01")
         zero = Decimal("0")
 
@@ -89,10 +92,10 @@ class PortfolioLedgerService:
         total_sell_thb = zero
         total_realized_pnl_thb = zero
 
-        for r in rows:
-            action = str(r.get("action") or r.get("Action") or "").strip().upper()
-            cost_d = _dec(r.get("cost_thb") if "cost_thb" in r else r.get("Cost_THB"))
-            raw_pnl = r.get("realized_pnl_thb") if "realized_pnl_thb" in r else r.get("Realized_PnL_THB")
+        for r in active_trade_rows([with_lowercase_copies(row) for row in rows]):
+            action = str(r.get("action") or "").strip().upper()
+            cost_d = _dec(r.get("cost_thb"))
+            raw_pnl = r.get("realized_pnl_thb")
             has_pnl = raw_pnl is not None and raw_pnl != ""
             pnl_d = _dec(raw_pnl) if has_pnl else zero
 
@@ -125,11 +128,8 @@ class PortfolioLedgerService:
             for r in rows:
                 if r.get("Transaction_ID") == tx_id or r.get("transaction_id") == tx_id:
                     r["Notes"] = clean_notes
-                    r["notes"] = clean_notes
                     found = True
-                    item_dict = {k.lower(): v for k, v in r.items()}
-                    item_dict.update({k: v for k, v in r.items()})
-                    updated_row = item_dict
+                    updated_row = with_lowercase_copies(r)
                     break
             if not found:
                 raise ValueError(f"ไม่พบ transaction id '{tx_id}'")
@@ -188,6 +188,20 @@ class PortfolioLedgerService:
                     "หากต้องการแก้ไขให้ทำการ Void รายการนี้แล้วนำเข้าฉบับใหม่ (อนุญาตเฉพาะแก้ไข Notes เท่านั้น)"
                 )
 
+            # The form sends every field. Only what differs is an edit: rebuilding Net from an unchanged
+            # units x price would move cash by the broker's rounding.
+            if timestamp is not None:
+                timestamp = timestamp.replace("T", " ")  # as rows are stored; "T" sorts after a space
+                if timestamp == str(target_row.get("Timestamp") or target_row.get("timestamp") or "").replace("T", " "):
+                    timestamp = None
+            if units is not None and to_decimal(units) == _row_decimal(target_row, "Units"):
+                units = None
+            if price is not None and to_decimal(price) == _row_decimal(target_row, "Price"):
+                price = None
+            if fx_rate is not None and to_decimal(fx_rate) == _row_decimal(target_row, "FX_Rate"):
+                fx_rate = None
+            validate_not_future(timestamp, _now_iso())
+
             sym = target_row.get("Symbol") or target_row.get("symbol")
             ccy = target_row.get("Currency") or target_row.get("currency") or "THB"
             # A notes-only edit has no economic effect: never rebuild the holding for it.
@@ -216,7 +230,7 @@ class PortfolioLedgerService:
                 target_row["Timestamp"] = timestamp
                 changed_fields.append("timestamp")
             if units is not None:
-                target_row["Units"] = f"{units:g}"
+                target_row["Units"] = units_text(units)
                 changed_fields.append("units")
             if price is not None:
                 # Keep full precision (fractional US shares / fund NAV carry 4+ decimals).
@@ -292,7 +306,7 @@ class PortfolioLedgerService:
                 if h.dividend_source == "synced":
                     h.dividend_source = None
             elif economic_change and h:
-                state.holdings = [item for item in state.holdings if item.symbol != sym]
+                close_holding(state, sym)
 
             state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(new_rows, _now_iso())
             recalc_all(state)
@@ -512,7 +526,9 @@ class PortfolioLedgerService:
                     h.dividend_source = None
             else:
                 if h:
-                    state.holdings = [item for item in state.holdings if item.symbol != sym]
+                    # Voiding the only trades means the units, and their dividends, never existed.
+                    still_traded = any((r.get("Symbol") or r.get("symbol")) == sym for r in active_trade_rows(final_rows))
+                    close_holding(state, sym, keep_dividends=still_traded)
 
             state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(final_rows, _now_iso())
             recalc_all(state)

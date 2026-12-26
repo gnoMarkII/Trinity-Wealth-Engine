@@ -215,6 +215,7 @@ def get_yearly_report_service() -> YearlyReportService:
     deps = build_default_portfolio_dependencies()
     return YearlyReportService(
         repo=deps.repo,
+        snapshots=deps.perf_repo,
         prices=PriceHistoryAdapter(deps.thai_fund_adapter),
         store=YearlyReportStoreAdapter(Path(__file__).resolve().parents[1] / "data" / "portfolio_yearly"),
     )

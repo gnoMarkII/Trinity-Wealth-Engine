@@ -51,10 +51,10 @@ class PortfolioPlanningAdapter(PortfolioPlanningPort):
         if hasattr(self._repo, "unit_of_work"):
             with self._repo.unit_of_work(portfolio_id) as uow:
                 state = uow.load_state()
-                chk = self._repo.store.checkpoint(portfolio_id)
+                chk = self._repo.store.state_checkpoint(portfolio_id)
         else:
             state = self._repo.load_state(portfolio_id)
-            chk = self._repo.store.checkpoint(portfolio_id)
+            chk = self._repo.store.state_checkpoint(portfolio_id)
 
         nav_val = Decimal(str(state.summary.total_value_thb))
         cash_val = Decimal("0.00")
@@ -121,7 +121,7 @@ class PortfolioPlanningAdapter(PortfolioPlanningPort):
 
     def preview(self, command: PreviewAllocationCommand) -> AllocationPreview:
         state = self._repo.load_state(command.portfolio_id)
-        chk = self._repo.store.checkpoint(command.portfolio_id)
+        chk = self._repo.store.state_checkpoint(command.portfolio_id)
 
         # Build remapping lookup
         remapping_map = {}
@@ -266,7 +266,7 @@ class PortfolioPlanningAdapter(PortfolioPlanningPort):
             }
 
             uow.commit(state, LedgerChange(kind="unchanged"), command_receipt=cmd_receipt)
-            applied_chk = self._repo.store.checkpoint(pid)
+            applied_chk = self._repo.store.state_checkpoint(pid)
             receipt_data["applied_state_hash"] = applied_chk.state_hash
 
             return AllocationApplyReceipt(**receipt_data)
@@ -294,7 +294,7 @@ class PortfolioPlanningAdapter(PortfolioPlanningPort):
         if not cached:
             raise ResourceNotFoundError("AllocationApplyReceipt", command_id)
 
-        chk = self._repo.store.checkpoint(portfolio_id)
+        chk = self._repo.store.state_checkpoint(portfolio_id)
         st = self._repo.load_state(portfolio_id)
         with self._repo.unit_of_work(portfolio_id) as uow:
             uow.underlying.commit(st, LedgerChange(kind="unchanged"))

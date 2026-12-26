@@ -10,6 +10,7 @@ from typing import Mapping, Optional, Sequence
 
 from tools.portfolio.domain.errors import LedgerNotPricedError
 from tools.portfolio.domain.history_rebuild import PriceHistory, symbol_of
+from tools.portfolio.domain.yearly_report import closes_needed_until
 from tools.portfolio.ports.price_history_port import PriceHistoryPort
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 
@@ -18,8 +19,6 @@ log = logging.getLogger(__name__)
 _PRICE_WORKERS = 6
 # Prices are needed from before the first trade, across the longest market holiday.
 _LEAD = timedelta(days=14)
-# This long after the last sale of an asset every close it needs is out, late fund NAVs included.
-_CLOSES_FINAL_AFTER = timedelta(days=14)
 _NO_UNITS = Decimal("0.0001")
 
 
@@ -53,7 +52,6 @@ def require_ledger_matches_holdings(repo: PortfolioRepositoryPort, portfolio_id:
 def fetch_ledger_prices(
     source: PriceHistoryPort,
     trades: Sequence[dict],
-    through: date,
     index: Optional[str] = None,
     kept: Optional[Mapping[str, PriceHistory]] = None,
 ) -> LedgerPrices:
@@ -61,9 +59,8 @@ def fetch_ledger_prices(
 
     Args:
         trades: The ledger without reversed trades.
-        through: Last day the closes are for.
-        kept: Closes read on an earlier day. They stand in for an asset that has been sold, whose ticker
-            may be gone by now.
+        kept: Closes read on an earlier day. They are used for an asset sold so long ago that no newer
+            close counts, and for any other asset that has been sold once its ticker is gone.
 
     Raises:
         LedgerNotPricedError: naming every asset that has no closes.
@@ -78,7 +75,11 @@ def fetch_ledger_prices(
         for symbol, units in _units_left(trades).items()
         if kept and symbol in kept and abs(units) <= _NO_UNITS and kept[symbol].closes[0][0] <= min(days[symbol])
     }
-    assets = {s: closes for s, closes in sold.items() if date.fromisoformat(max(days[s])) < through - _CLOSES_FINAL_AFTER}
+    assets = {
+        symbol: history
+        for symbol, history in sold.items()
+        if history.closes[-1][0] >= closes_needed_until(date.fromisoformat(max(days[symbol]))).isoformat()
+    }
 
     def start(traded: Sequence[str]) -> str:
         return (date.fromisoformat(min(traded)) - _LEAD).isoformat()

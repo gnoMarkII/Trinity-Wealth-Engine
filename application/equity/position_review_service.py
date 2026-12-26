@@ -23,7 +23,7 @@ from core.equity_analytics.portfolio_triggers import PortfolioTriggerResolver
 from core.equity_analytics.thesis_reconstruction import ThenVsNowReconstructionEngine
 from core.equity_analytics.trailing_pe import ReportedEpsHistory
 from core.portfolio.open_position import OpenPurchase, open_purchases
-from core.portfolio.security_identity import resolve_market, same_security, with_thai_suffix
+from core.portfolio.security_identity import classify_asset_type, resolve_market, same_security, with_thai_suffix
 
 log = logging.getLogger(__name__)
 
@@ -221,6 +221,7 @@ class PositionReviewApplicationService:
         }
 
         purchases: List[OpenPurchase] = []
+        is_company = True  # until the portfolio says it is gold, a fund or cash
         if portfolio_id and self._portfolio_reader:
             try:
                 p_state = None
@@ -237,6 +238,11 @@ class PositionReviewApplicationService:
                 if p_state and getattr(p_state, "holdings", None):
                     for h in p_state.holdings:
                         if same_security(getattr(h, "symbol", ""), clean_ticker):
+                            is_company = classify_asset_type(
+                                getattr(h, "symbol", ""),
+                                asset_type_raw=getattr(h, "asset_type", None),
+                                name=getattr(h, "company_name", None),
+                            ) in ("EQUITY", "REIT")
                             units_d = _parse_dec(getattr(h, "units", None)) or _ZERO
                             cost = getattr(h, "avg_cost_usd", None) or getattr(h, "avg_cost_thb", None) or getattr(h, "avg_cost", None)
                             cost_d = _parse_dec(cost)
@@ -337,18 +343,20 @@ class PositionReviewApplicationService:
                             "metric_name": getattr(f, "metric_name", "Metric"),
                             "condition": getattr(f, "operator", "<"),
                             "threshold_value": float(getattr(f, "threshold_value", 0.0)),
+                            "unit": getattr(f, "unit", None),
                             "narrative_explanation": getattr(f, "narrative_explanation", ""),
                         })
             except Exception as f_err:
                 log.debug("Could not resolve dynamic falsifiers for %s: %s", clean_ticker, f_err)
 
-        if not resolved_falsifiers:
+        if not resolved_falsifiers and is_company:
             resolved_falsifiers = [
                 {
                     "falsifier_id": "MARGIN_FLOOR",
                     "metric_name": "Operating Margin Floor",
                     "condition": "<",
                     "threshold_value": 15.0,
+                    "unit": "PERCENT",
                     "narrative_explanation": "Break below 15% signals structural cost pressure.",
                 },
                 {
@@ -356,6 +364,7 @@ class PositionReviewApplicationService:
                     "metric_name": "ROIC vs WACC Spread",
                     "condition": "<",
                     "threshold_value": 0.0,
+                    "unit": "PERCENT",
                     "narrative_explanation": "Value destruction if ROIC falls below cost of capital.",
                 },
             ]

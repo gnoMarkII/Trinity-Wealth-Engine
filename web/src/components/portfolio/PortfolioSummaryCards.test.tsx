@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import PortfolioSummaryCards from './PortfolioSummaryCards'
 import { isPriceRefreshSuccess } from './portfolioSummaryHelpers'
@@ -22,6 +22,43 @@ describe('PortfolioSummaryCards', () => {
     expect(screen.getByText(/Total Portfolio NAV/i)).toBeInTheDocument()
     expect(screen.getByText(/Unrealized Profit\/Loss/i)).toBeInTheDocument()
     expect(screen.getByText(/Passive Income YTD/i)).toBeInTheDocument()
+  })
+
+  describe('value line and price dates', () => {
+    const summary = { total_value_thb: 1000, total_cost_basis_thb: 900, total_unrealized_profit: 100, passive_income_ytd: 0 }
+    const rows = (...navs: number[]) => navs.map((nav, i) => ({ Date: `2026-12-0${i + 1}`, Total_NAV: nav })) as any
+    const holding = (symbol: string, asset_type: string, price_as_of: string | null) =>
+      ({ symbol, asset_type, market_value_thb: 100, price_as_of }) as any
+
+    it('does not call a higher value a gain, as deposits are part of it', () => {
+      const { container } = render(<PortfolioSummaryCards summary={summary} lastUpdated={null} performanceRows={rows(1000, 5000)} />)
+      expect(screen.getByText('ตั้งแต่ 1 ธ.ค.')).toBeInTheDocument()
+      expect(container).not.toHaveTextContent(/[▲▼]/)
+    })
+
+    it('draws no line while the value stays the same', () => {
+      render(<PortfolioSummaryCards summary={summary} lastUpdated={null} performanceRows={rows(1000, 1000, 1000)} />)
+      expect(screen.queryByText(/^ตั้งแต่/)).not.toBeInTheDocument()
+    })
+
+    it('shows the oldest price day of each group, not the time of saving', () => {
+      render(
+        <PortfolioSummaryCards
+          summary={summary}
+          lastUpdated="2026-12-26T10:00:00Z"
+          holdings={[
+            holding('V', 'Stock', '2026-12-25'), holding('PG', 'Stock', '2026-12-24'), holding('GOLD-99.99', 'Gold', '2026-12-25'),
+            holding('SCBGOLDE', 'Fund', '2026-12-23'), holding('CASH_THB', 'Cash', '2026-12-01'), holding('KTB', 'Stock', null),
+          ]}
+        />,
+      )
+      expect(screen.getByText('ราคา (เวลาไทย) หุ้น/ทอง 24 ธ.ค. · กองทุน 23 ธ.ค.')).toBeInTheDocument()
+    })
+
+    it('says nothing about price days when none is known', () => {
+      render(<PortfolioSummaryCards summary={summary} lastUpdated={null} holdings={[holding('V', 'Stock', null)]} />)
+      expect(screen.queryByText(/^ราคา/)).not.toBeInTheDocument()
+    })
   })
 
   it('warns that NAV excludes holdings without a current price', () => {
@@ -80,7 +117,7 @@ describe('PortfolioSummaryCards', () => {
     const priceRefreshInfo = { PG: 'ok', AAPL: 'ok', TSLA: 'ok' }
     render(<PortfolioSummaryCards summary={summary} lastUpdated={null} priceRefreshInfo={priceRefreshInfo} />)
 
-    expect(screen.getByText(/อัปเดตราคาสำเร็จ \(3 รายการ\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/อัปเดตครบ 3 รายการ/)).toBeInTheDocument()
 
     // Details should be hidden by default
     expect(screen.queryByText(/PG:/i)).not.toBeInTheDocument()
@@ -92,6 +129,20 @@ describe('PortfolioSummaryCards', () => {
     expect(screen.getByText(/PG:/i)).toBeInTheDocument()
     expect(screen.getByText(/AAPL:/i)).toBeInTheDocument()
     expect(screen.getByText(/TSLA:/i)).toBeInTheDocument()
+  })
+
+  it('shows the income of this year, with the all-time dividends as a side note', () => {
+    const summary = {
+      total_value_thb: 1000,
+      total_cost_basis_thb: 900,
+      total_unrealized_profit: 100,
+      passive_income_ytd: 0,
+      total_accumulated_dividend: 1226.96,
+    }
+    render(<PortfolioSummaryCards summary={summary} lastUpdated={null} />)
+    const card = screen.getByText('Passive Income YTD').parentElement!.parentElement!
+    expect(within(card).getByTitle(/^฿0\.00$/)).toBeInTheDocument()
+    expect(within(card).getByText(/ปันผลสะสมทั้งหมด ฿1,226\.96/)).toBeInTheDocument()
   })
 
   it('correctly handles real-world yfinance price and fx formats as success', () => {
@@ -110,7 +161,7 @@ describe('PortfolioSummaryCards', () => {
     render(<PortfolioSummaryCards summary={summary} lastUpdated="2026-09-04T08:14:56" priceRefreshInfo={realYfInfo} />)
 
     // Should display full success badge, not 0/4 failure
-    expect(screen.getByText(/อัปเดตราคาสำเร็จ \(4 รายการ\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/อัปเดตครบ 4 รายการ/)).toBeInTheDocument()
     expect(screen.queryByText(/สำเร็จ 0\/4 รายการ/i)).not.toBeInTheDocument()
 
     // Failed list should not be shown

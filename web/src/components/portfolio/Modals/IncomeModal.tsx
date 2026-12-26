@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import FormModal, { FormField, FormInput, FormSelect } from './FormModal'
 import { IncomeIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
 import { todayLocalDateString } from '../../../utils/formatters'
+import { activeTrades } from '../../../lib/pvdStatementHistory'
 import type { ActualPortfolioStateDTO, IncomeRecordDTO } from '../../../api/types'
 
 interface Props {
@@ -26,6 +27,21 @@ export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onCl
   const symbolOptions = isEdit && sourceSymbol && !holdingsSymbols.includes(sourceSymbol)
     ? [sourceSymbol, ...holdingsSymbols]
     : holdingsSymbols
+
+  // A dividend is often paid after the shares were sold
+  const [tradedSymbols, setTradedSymbols] = useState<string[]>([])
+  useEffect(() => {
+    if (isEdit) return
+    let alive = true
+    api.getTransactions(selectedPortfolioId)
+      .then((res) => {
+        const trades = activeTrades(res.transactions).filter((t) => t.action === 'BUY' || t.action === 'SELL')
+        if (alive) setTradedSymbols([...new Set(trades.map((t) => t.symbol))].sort())
+      })
+      .catch(() => {}) // the stocks still held can be picked without it
+    return () => { alive = false }
+  }, [isEdit, selectedPortfolioId])
+  const soldSymbols = tradedSymbols.filter((s) => !holdingsSymbols.includes(s))
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -133,6 +149,13 @@ export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onCl
                 {s}
               </option>
             ))}
+            {soldSymbols.length > 0 && (
+              <optgroup label="ขายไปแล้ว">
+                {soldSymbols.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </optgroup>
+            )}
           </FormSelect>
         </FormField>
       )}
@@ -141,6 +164,7 @@ export default function IncomeModal({ holdingsSymbols, selectedPortfolioId, onCl
         <FormField label="วันที่รับเงิน">
           <FormInput
             type="date"
+            max={todayLocalDateString()}
             value={date}
             onChange={(e) => setDate(e.target.value)}
             className="font-medium"

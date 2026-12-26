@@ -294,6 +294,7 @@ class PortfolioService:
         market: Optional[str] = None,
         reset_market: bool = False,
         resume_dividend_sync: bool = False,
+        reset_bucket: bool = False,
     ) -> PortfolioState:
         return self._trading_service.structured_edit_holding(
             symbol=symbol,
@@ -309,6 +310,7 @@ class PortfolioService:
             market=market,
             reset_market=reset_market,
             resume_dividend_sync=resume_dividend_sync,
+            reset_bucket=reset_bucket,
         )
 
     def _edit_holding_internal(

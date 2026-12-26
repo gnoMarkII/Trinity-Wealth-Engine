@@ -67,7 +67,8 @@ describe('PortfolioOverviewTab', () => {
     expect(onSelectMock).toHaveBeenCalledWith('CORE')
   })
 
-  it('renders applied policy banner and provenance badges when policy is provided', () => {
+  it('says since when the plan is in use and offers a review once targets were changed', () => {
+    const onReview = vi.fn()
     const policy = {
       draft_id: 'draft-99',
       allocation_basis: 'nav_percent',
@@ -101,13 +102,15 @@ describe('PortfolioOverviewTab', () => {
         allocationPolicy={policy}
         allocationPlanOrigin={origin}
         onSelectBucket={vi.fn()}
+        onNavigateToPrinciples={onReview}
       />
     )
 
-    expect(screen.getByText(/นโยบายกลยุทธ์ที่ใช้งานอยู่/i)).toBeInTheDocument()
-    expect(screen.getByText(/มีการแก้ไข Targets เพิ่มเติม/i)).toBeInTheDocument()
-    expect(screen.getByText(/Essence: ess-snap-12345/i)).toBeInTheDocument()
-    expect(screen.getByText(/Axis: axis-snap-1234/i)).toBeInTheDocument()
+    expect(screen.getByText(/ใช้แผนจากหลักการลงทุน/).parentElement).toHaveTextContent('ตั้งแต่ 10 ต.ค. 2569')
+    fireEvent.click(screen.getByRole('button', { name: /ทบทวนแผนใหม่/ }))
+    expect(onReview).toHaveBeenCalledTimes(1)
+    // Internal ids stay out of the page.
+    expect(document.body).not.toHaveTextContent(/ess-snap|axis-snap|draft-99|CORE/)
   })
 
 
@@ -127,7 +130,7 @@ describe('PortfolioOverviewTab', () => {
     expect(screen.getByText(/Strategy Buckets Breakdown/i)).toBeInTheDocument()
   })
 
-  it('renders rebalance review alert when variance exceeds threshold', () => {
+  it('warns in one line when buckets are off target and leaves the figures to the table', () => {
     const highVarSummaries = [
       {
         bucket_id: 'CORE',
@@ -159,9 +162,9 @@ describe('PortfolioOverviewTab', () => {
       />
     )
 
-    expect(screen.getByText(/แจ้งเตือนการปรับสมดุลพอร์ต/i)).toBeInTheDocument()
-    expect(screen.getByText(/Overweight/i)).toBeInTheDocument()
-    expect(screen.getByText(/Underweight/i)).toBeInTheDocument()
+    expect(screen.getByText(/2 Buckets ห่างจากเป้าหมายเกิน ±5%/)).toBeInTheDocument()
+    expect(screen.getAllByText('+10.0%')).toHaveLength(1)
+    expect(screen.queryByText(/Total Variance/i)).not.toBeInTheDocument()
   })
 
   it('renders AI bucket auto-assign button with badge when unassigned holdings exist', () => {
@@ -230,5 +233,40 @@ describe('PortfolioOverviewTab', () => {
     expect(container.querySelectorAll('.animate-pulse').length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByText(/ยังไม่มีข้อมูลสัดส่วนพอร์ต/i)).not.toBeInTheDocument()
   })
-})
 
+  it('keeps the target beside the actual share where the table is folded for a phone', () => {
+    render(
+      <PortfolioOverviewTab
+        portfolioId="default"
+        targets={targets}
+        summaries={summaries.map((s, i) => (i ? s : { ...s, actual_percent: 72.5, variance: 12.5 }))}
+        warning={null}
+        onSelectBucket={vi.fn()}
+      />
+    )
+    expect(screen.getByText('72.5%', { exact: false, selector: 'td' })).toHaveTextContent('72.5% จากเป้า 60.0%')
+  })
+
+  it('keeps the bucket settings shut until the portfolio on the page is the chosen one', () => {
+    const tab = (bucketsReady: boolean) => (
+      <PortfolioOverviewTab
+        portfolioId="default"
+        targets={targets}
+        summaries={summaries}
+        warning={null}
+        bucketsReady={bucketsReady}
+        onSelectBucket={vi.fn()}
+        onSuccess={vi.fn()}
+      />
+    )
+    const { rerender } = render(tab(false))
+    expect(screen.getByRole('button', { name: /ตั้งค่าเป้าหมาย/ })).toBeDisabled()
+
+    rerender(tab(true))
+    fireEvent.click(screen.getByRole('button', { name: /ตั้งค่าเป้าหมาย/ }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    rerender(tab(false))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})

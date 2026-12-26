@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { api } from '../../api/client'
+import type { DividendRoundDTO } from '../../api/types'
 import { economicCalendar, economicEvent, stockCalendar, stockEvent } from '../digest/calendarFixtures'
 import UpcomingEvents from './UpcomingEvents'
 
@@ -25,6 +26,24 @@ describe('UpcomingEvents', () => {
     expect(screen.getByRole('link', { name: 'A ประกาศงบ' })).toHaveAttribute('href', '/equity/A')
     expect(screen.getByRole('link', { name: 'ดูปฏิทินทั้งหมด' })).toHaveAttribute('href', '/digest?tab=calendar&portfolio=growth')
     expect(api.getPortfolioCalendar).toHaveBeenCalledWith('growth')
+  })
+
+  it('says when dividends will be paid, one line per day, without those already due', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 26, 23, 30) })
+    try {
+      vi.mocked(api.getPortfolioCalendar).mockResolvedValue(stockCalendar([]))
+      vi.mocked(api.getEconomicCalendar).mockResolvedValue(economicCalendar([]))
+      const round = (symbol: string, pay_date: string) => ({ symbol, pay_date }) as DividendRoundDTO
+      render(<MemoryRouter><UpcomingEvents portfolioId="growth" dividends={[
+        round('LATE', '2027-01-05'), round('AAA', '2026-12-28'), round('DUE', '2026-12-25'), round('BBB', '2026-12-28'),
+      ]} /></MemoryRouter>)
+      const lines = (await screen.findAllByRole('listitem')).map((r) => r.textContent)
+      expect(lines).toHaveLength(2)
+      expect(lines[0]).toMatch(/^AAA, BBB จ่ายปันผล.*อีก 2 วัน$/)
+      expect(lines[1]).toMatch(/^LATE จ่ายปันผล.*อีก 10 วัน$/)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says which half failed and which stocks could not be read', async () => {

@@ -1,3 +1,5 @@
+import plugin from 'tailwindcss/plugin'
+
 /** @type {import('tailwindcss').Config} */
 export default {
   darkMode: 'class',
@@ -55,5 +57,14 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // How wide the box around a table is, not the screen: the sidebar takes a share of that.
+    // Use inside an element with [container-type:inline-size].
+    plugin(({ addVariant }) => {
+      addVariant('mid', '@container (min-width: 560px)')
+      addVariant('wide', '@container (min-width: 910px)')
+      addVariant('snug', '@container (min-width: 910px) and (max-width: 1000px)')
+      addVariant('roomy', '@container (min-width: 1115px)')
+    }),
+  ],
 }

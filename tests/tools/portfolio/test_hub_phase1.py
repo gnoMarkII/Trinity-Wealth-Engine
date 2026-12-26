@@ -204,3 +204,50 @@ def test_structured_read_accessors(isolated_portfolio):
     assert len(goals) == 1
     assert goals[0]["name"] == "Retirement"
 
+
+
+def test_price_ratios_follow_the_price_between_company_updates(isolated_portfolio):
+    pt = isolated_portfolio
+    _, state = pt._load_or_init()
+    state.fx_rates["USDTHB"] = 35.0
+    common = {"asset_type": "Stock", "units": 1}
+    us = pt.Holding(symbol="AAA", avg_cost_usd=80.0, current_price_usd=125.0, eps=5.0, pe_ratio=20.0, dividend_per_share=2.0, dividend_yield=2.0, **common)
+    th = pt.Holding(symbol="BBB.BK", avg_cost_thb=8.0, current_price_thb=12.5, eps=0.5, pe_ratio=20.0, dividend_per_share=0.5, dividend_yield=5.0, **common)
+    loss = pt.Holding(symbol="CCC", avg_cost_usd=80.0, current_price_usd=100.0, eps=-1.0, pe_ratio=30.0, **common)
+    # Profit per share in another currency than the price: Yahoo's own ratio is kept
+    foreign = pt.Holding(symbol="DDD", avg_cost_usd=80.0, current_price_usd=100.0, eps=150.0, pe_ratio=21.0, **common)
+    unpriced = pt.Holding(symbol="EEE", avg_cost_usd=80.0, eps=5.0, pe_ratio=20.0, dividend_per_share=2.0, dividend_yield=2.0, **common)
+    state.holdings.extend([us, th, loss, foreign, unpriced])
+
+    pt._recalc_all(state)
+    assert (us.pe_ratio, us.dividend_yield) == (25.0, 1.6)
+    assert (th.pe_ratio, th.dividend_yield) == (25.0, 4.0)
+    assert (loss.pe_ratio, loss.dividend_yield) == (None, None)
+    assert foreign.pe_ratio == 21.0
+    assert (unpriced.pe_ratio, unpriced.dividend_yield) == (20.0, 2.0)
+
+
+def test_company_figures_that_are_gone_are_removed_but_an_empty_answer_keeps_them(isolated_portfolio):
+    from tools.portfolio.services.portfolio_state_service import _merge_refreshed_market_fields
+
+    pt = isolated_portfolio
+    _, state = pt._load_or_init()
+    h = pt.Holding(
+        symbol="AAA", asset_type="Stock", units=1, avg_cost_usd=80.0, current_price_usd=100.0, company_name="Alpha",
+        eps=5.0, pe_ratio=20.0, dividend_per_share=2.0, dividend_yield=2.0, fundamentals_updated_at=1.0,
+    )
+    state.holdings.append(h)
+    saved = state.model_copy(deep=True)
+
+    with patch("yfinance.Ticker") as ticker:
+        ticker.return_value = MagicMock(info={"maxAge": 86400, "quoteType": "EQUITY", "symbol": "AAA", "trailingPegRatio": None})
+        assert pt._fetch_fundamentals(state)["AAA"].startswith("error")
+        assert (h.eps, h.dividend_yield, h.fundamentals_updated_at) == (5.0, 2.0, 1.0)
+
+        ticker.return_value = MagicMock(info={"trailingEps": -1.2, "marketCap": 5_000_000_000})
+        assert pt._fetch_fundamentals(state)["AAA"] == "ok"
+    assert (h.eps, h.pe_ratio, h.dividend_per_share, h.dividend_yield, h.company_name) == (-1.2, None, None, None, "Alpha")
+
+    _merge_refreshed_market_fields(saved, state, merge_prices=False, merge_fundamentals=True)
+    kept = next(x for x in saved.holdings if x.symbol == "AAA")
+    assert (kept.eps, kept.pe_ratio, kept.dividend_yield, kept.company_name) == (-1.2, None, None, "Alpha")

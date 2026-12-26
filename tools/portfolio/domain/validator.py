@@ -1,4 +1,5 @@
 import re
+from datetime import date as date_type
 from typing import Literal, Optional
 from .constants import _CASH_SYMBOLS, CASH_THB_SYMBOL, CASH_USD_SYMBOL, _DEC_EPS, _FLOAT_EPS
 from .models import PortfolioState, Holding, to_decimal
@@ -15,6 +16,20 @@ def validate_portfolio_id(portfolio_id: Optional[str] = "default") -> str:
     if not _PORTFOLIO_ID_RE.match(pid):
         raise ValueError(f"portfolio_id ไม่ถูกต้อง — อนุญาตเฉพาะ a-z, 0-9, _, - เท่านั้น (ได้ {portfolio_id!r})")
     return pid
+
+
+def validate_not_future(day: Optional[str], today: str) -> None:
+    """Refuse a date after today. Only the day counts: trades are stored at noon, which is still
+    ahead in the morning."""
+    text = str(day or "").strip()[:10]
+    if not text:
+        return
+    try:
+        parsed = date_type.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"วันที่ไม่ถูกต้อง ({day}) — ต้องเป็น ปปปป-ดด-วว") from None
+    if parsed > date_type.fromisoformat(today[:10]):
+        raise ValueError(f"วันที่ {text} ยังมาไม่ถึง — บันทึกได้ถึงวันนี้ ({today[:10]}) เท่านั้น")
 
 
 def validate_trade_request(

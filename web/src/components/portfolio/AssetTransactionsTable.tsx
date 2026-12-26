@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo } from 'react'
 import type { TransactionItemDTO, TransactionSummaryDTO, ActualPortfolioStateDTO, ActualHoldingDTO } from '../../api/types'
 import { api } from '../../api/client'
 import { formatTHB } from '../../utils/formatters'
+import { actionName, cancelledTradeIds, readableNote } from '../../lib/cancelledTrades'
 import { TradeIcon, EditIcon, PlusIcon, DeleteIcon } from './icons/PortfolioIcons'
 import EditTransactionModal from './Modals/EditTransactionModal'
 import DimeSyncModal from './Modals/DimeSyncModal'
@@ -84,6 +85,8 @@ export default function AssetTransactionsTable({
     }
   }, [active])
 
+  const cancelledIds = useMemo(() => cancelledTradeIds(transactions), [transactions])
+
   // Filtered & Sorted items
   const filteredItems = useMemo(() => {
     let list = [...transactions]
@@ -159,6 +162,7 @@ export default function AssetTransactionsTable({
     }
 
     return {
+      oneSymbol: new Set(filteredItems.map((item) => item.symbol)).size === 1,
       totalShares,
       totalRealizedPnL,
       totalBuyTHB,
@@ -178,7 +182,7 @@ export default function AssetTransactionsTable({
 
   const startEditNote = (tx: TransactionItemDTO) => {
     setEditingTxId(tx.transaction_id)
-    setEditingNote(tx.notes || '')
+    setEditingNote(readableNote(tx.notes))
   }
 
   const cancelEditNote = () => {
@@ -219,7 +223,7 @@ export default function AssetTransactionsTable({
       setDeletingTx(null)
       void onRefresh()
     } catch (err: any) {
-      setDeletingError(err?.message || 'Void รายการ Transaction ไม่สำเร็จ')
+      setDeletingError(err?.message || 'ยกเลิกรายการไม่สำเร็จ')
     } finally {
       setDeletingLoading(false)
     }
@@ -229,7 +233,8 @@ export default function AssetTransactionsTable({
     if (currency === 'USD') {
       return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     }
-    return `฿${price.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    // Fund prices are quoted to four decimals
+    return `฿${price.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
   }
 
   const formatSumm = (item: TransactionItemDTO) => {
@@ -243,7 +248,9 @@ export default function AssetTransactionsTable({
       return `${sign}${formatTHB(summTHB)}`
     }
 
-    const nativeAmount = item.units * item.price
+    // What was really paid or received, fees and the broker's rounding included
+    const net = parseFloat(item.net_amount ?? '')
+    const nativeAmount = Number.isFinite(net) ? net : item.units * item.price
     if (item.currency === 'USD') {
       return `${sign}$${nativeAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     }
@@ -438,98 +445,77 @@ export default function AssetTransactionsTable({
 
       {/* Main Table */}
       <div className="overflow-hidden rounded-2xl border border-sky-100 bg-panel shadow-sm backdrop-blur-sm">
-        <div className="overflow-x-auto custom-scrollbar">
-          <table className="w-full text-left text-sm border-collapse min-w-[1050px]">
-            <thead>
+        <div className="overflow-x-auto custom-scrollbar [container-type:inline-size]">
+          {/* On a phone each trade is laid out as a card */}
+          <table className="block wide:table w-full text-left text-sm border-collapse">
+            <thead className="hidden wide:table-header-group">
               <tr className="border-b border-sky-100 bg-sky-50/80 text-slate-700 font-bold uppercase tracking-wider text-xs select-none whitespace-nowrap">
-                <th className="py-3.5 px-4 w-12 text-center whitespace-nowrap">#</th>
-                <th className="py-3.5 px-4 w-28 whitespace-nowrap">Operation</th>
-                <th
-                  className="py-3.5 px-4 cursor-pointer hover:text-flow-blue transition-colors whitespace-nowrap"
-                  onClick={() => handleSort('symbol')}
-                >
+                <th className="py-3.5 px-3 cursor-pointer hover:text-flow-blue" onClick={() => handleSort('symbol')}>
                   Holding {renderSortIndicator('symbol')}
                 </th>
-                <th
-                  className="py-3.5 px-4 cursor-pointer hover:text-flow-blue transition-colors whitespace-nowrap"
-                  onClick={() => handleSort('timestamp')}
-                >
+                <th className="py-3.5 px-3 cursor-pointer hover:text-flow-blue" onClick={() => handleSort('timestamp')}>
                   Date {renderSortIndicator('timestamp')}
                 </th>
-                <th
-                  className="py-3.5 px-4 text-right cursor-pointer hover:text-flow-blue transition-colors whitespace-nowrap"
-                  onClick={() => handleSort('units')}
-                >
-                  Shares {renderSortIndicator('units')}
+                <th className="py-3.5 px-3 text-right">
+                  {([['units', 'Units'], ['price', 'Price']] as [SortField, string][]).map(([field, label], i) => (
+                    <button
+                      key={field}
+                      type="button"
+                      onClick={() => handleSort(field)}
+                      className={`font-bold uppercase tracking-wider hover:text-flow-blue ${i ? 'ml-2' : ''}`}
+                    >
+                      {label} {renderSortIndicator(field)}
+                    </button>
+                  ))}
                 </th>
-                <th
-                  className="py-3.5 px-4 text-right cursor-pointer hover:text-flow-blue transition-colors whitespace-nowrap"
-                  onClick={() => handleSort('price')}
-                >
-                  Price {renderSortIndicator('price')}
+                <th className="py-3.5 px-3 text-right cursor-pointer hover:text-flow-blue" onClick={() => handleSort('cost_thb')}>
+                  Amount {renderSortIndicator('cost_thb')}
                 </th>
-                <th className="py-3.5 px-4 text-right whitespace-nowrap">Fee / Tax</th>
-                <th
-                  className="py-3.5 px-4 text-right cursor-pointer hover:text-flow-blue transition-colors whitespace-nowrap"
-                  onClick={() => handleSort('cost_thb')}
-                >
-                  Summ {renderSortIndicator('cost_thb')}
+                <th className="py-3.5 px-3 text-right cursor-pointer hover:text-flow-blue" onClick={() => handleSort('realized_pnl_thb')}>
+                  Realized {renderSortIndicator('realized_pnl_thb')}
                 </th>
-                <th
-                  className="py-3.5 px-4 text-right cursor-pointer hover:text-flow-blue transition-colors whitespace-nowrap"
-                  onClick={() => handleSort('realized_pnl_thb')}
-                >
-                  Realized PnL {renderSortIndicator('realized_pnl_thb')}
-                </th>
-                <th className="py-3.5 px-4 min-w-[220px] whitespace-nowrap">Note</th>
-                <th className="py-3.5 px-4 w-16 text-center whitespace-nowrap">Action</th>
+                <th className="py-3.5 px-3">Note</th>
+                <th className="py-3.5 px-3"><span className="sr-only">Action</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-sky-50">
+            <tbody className="block wide:table-row-group divide-y divide-sky-100 wide:divide-sky-50">
               {paginatedItems.map((tx, idx) => {
                 const isVoid = tx.action.startsWith('VOID_')
                 const isBuy = tx.action.includes('BUY')
                 const isDime = (tx.source || '').toUpperCase() === 'DIME'
-                const isVoidedOrReversal = isVoid || Boolean(tx.related_transaction_id && tx.related_transaction_id.trim().length > 0)
+                const isCancelled = cancelledIds.has(tx.transaction_id)
+                const note = readableNote(tx.notes)
+                const isVoidedOrReversal = isVoid || isCancelled || Boolean(tx.related_transaction_id && tx.related_transaction_id.trim().length > 0)
                 const isEditing = editingTxId === tx.transaction_id
-                const rowNum = (currentPage - 1) * pageSize + idx + 1
+                const [tradeDay, tradeTime] = tx.timestamp.replace('T', ' ').split(' ')
+                const fee = [tx.commission, tx.vat, tx.other_fees].reduce((sum, part) => sum + parseFloat(part || '0'), 0)
 
                 return (
                   <tr
                     key={`${tx.transaction_id || tx.timestamp}-${idx}`}
-                    className={`hover:bg-sky-50/40 transition-colors group ${isVoid ? 'opacity-60 bg-slate-50/40' : ''}`}
+                    className={`grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 p-4 wide:table-row hover:bg-sky-50/40 transition-colors group ${isVoid || isCancelled ? 'opacity-60 bg-slate-50/40' : ''}`}
                   >
-                    <td className="py-3.5 px-4 text-center text-slate-500 font-mono text-xs">
-                      {rowNum}
-                    </td>
-
-                    {/* Operation */}
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold ${
-                          isVoid
-                            ? 'bg-slate-100 text-slate-600 border border-slate-300 line-through'
-                            : isBuy
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
-                        }`}
-                      >
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            isVoid ? 'bg-slate-400' : isBuy ? 'bg-emerald-500' : 'bg-rose-500'
-                          }`}
-                        ></span>
-                        {tx.action}
-                      </span>
-                    </td>
-
-                    {/* Holding Symbol */}
-                    <td className="py-3.5 px-4">
+                    {/* What was traded */}
+                    <td className="col-start-1 row-start-1 min-w-0 wide:py-3.5 wide:px-3 align-top">
                       <div className="flex flex-col">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`font-extrabold font-mono text-base tracking-tight ${isVoid ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${
+                              isVoid || isCancelled
+                                ? 'bg-slate-100 text-slate-600 border-slate-300'
+                                : isBuy
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            {actionName(tx.action)}
+                          </span>
+                          <span className={`font-extrabold font-mono text-base tracking-tight ${isVoid || isCancelled ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
                             {tx.symbol}
                           </span>
+                          {isCancelled && (
+                            <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-bold text-slate-700">ยกเลิกแล้ว</span>
+                          )}
                           {isDime && (
   <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-700">
                               Dime
@@ -537,42 +523,41 @@ export default function AssetTransactionsTable({
                           )}
                         </div>
                         <span className="text-xs text-slate-500 font-medium">
-                          {tx.currency} {tx.fx_rate ? `@ ${tx.fx_rate.toFixed(2)}` : ''}
+                          {tx.currency === 'USD' && tx.fx_rate ? `USD @ ${tx.fx_rate.toFixed(2)}` : tx.currency}
                         </span>
                       </div>
                     </td>
 
-                    {/* Date */}
-                    <td className="py-3.5 px-4 text-slate-600 font-mono tabular-nums text-xs sm:text-sm whitespace-nowrap">
-                      {tx.timestamp.replace('T', ' ')}
+                    {/* Date; noon stands for "no time given" */}
+                    <td className="col-start-1 row-start-3 wide:py-3.5 wide:px-3 align-top text-slate-600 font-mono tabular-nums text-xs sm:text-sm whitespace-nowrap">
+                      {tradeDay}
+                      {tradeTime && tradeTime !== '12:00:00' && (
+                        <span className="ml-1.5 wide:ml-0 wide:block text-xs text-slate-400">{tradeTime}</span>
+                      )}
                     </td>
 
-                    {/* Shares */}
-                    <td className={`py-3.5 px-4 text-right font-mono tabular-nums font-bold text-sm sm:text-base ${isVoid ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
-                      {tx.units.toLocaleString(undefined, { maximumFractionDigits: 6 })}
-                    </td>
-
-                    {/* Price */}
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-800 text-sm sm:text-base">
-                      {formatPrice(tx.price, tx.currency)}
-                    </td>
-
-                    {/* Fee / Tax */}
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-500 text-xs">
-                      {tx.commission
-                        ? `${tx.fee_currency === 'USD' || tx.currency === 'USD' ? '$' : '฿'}${parseFloat(tx.commission).toFixed(2)}`
-                        : (tx.currency === 'USD' ? '$0.00' : '฿0.00')}
+                    {/* Units and price */}
+                    <td className="col-start-1 row-start-2 wide:py-3.5 wide:px-3 align-top wide:text-right font-mono tabular-nums whitespace-nowrap">
+                      <span className={`font-bold text-sm ${isVoid ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
+                        {tx.units.toLocaleString(undefined, { maximumFractionDigits: 6 })}
+                      </span>
+                      <span className="ml-1.5 wide:ml-0 wide:block text-xs text-slate-500">@ {formatPrice(tx.price, tx.currency)}</span>
                     </td>
 
                     {/* Summ */}
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums font-extrabold text-sm sm:text-base">
+                    <td className="col-start-2 row-start-1 wide:py-3.5 wide:px-3 align-top text-right font-mono tabular-nums font-extrabold text-sm sm:text-base whitespace-nowrap">
                       <span className={isVoid ? 'text-slate-500 line-through' : isBuy ? 'text-slate-900' : 'text-emerald-700'}>
                         {formatSumm(tx)}
                       </span>
+                      {fee > 0 && (
+                        <span className="block text-xs font-medium text-slate-500">
+                          ค่าธรรมเนียม {tx.fee_currency === 'USD' || tx.currency === 'USD' ? '$' : '฿'}{fee.toFixed(2)}
+                        </span>
+                      )}
                     </td>
 
                     {/* Realized PnL */}
-                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-sm sm:text-base font-semibold">
+                    <td className="col-start-2 row-start-2 wide:py-3.5 wide:px-3 align-top text-right font-mono tabular-nums text-sm font-semibold whitespace-nowrap">
                       {tx.realized_pnl_thb !== null && tx.realized_pnl_thb !== undefined ? (
                         <span
                           className={
@@ -596,12 +581,12 @@ export default function AssetTransactionsTable({
                           )}
                         </span>
                       ) : (
-                        <span className="text-slate-300">-</span>
+                        <span className="hidden wide:inline text-slate-300">-</span>
                       )}
                     </td>
 
                     {/* Notes (Inline Editable) */}
-                    <td className="py-3.5 px-4">
+                    <td className="col-span-2 row-start-4 wide:py-2 wide:px-3 align-top wide:min-w-[130px]">
                       {isEditing ? (
                         <div className="flex items-center gap-1.5 animate-fade-in">
                           <input
@@ -640,12 +625,12 @@ export default function AssetTransactionsTable({
                         <button
                           type="button"
                           onClick={() => startEditNote(tx)}
-                          className="w-full text-left cursor-pointer group/note rounded-lg px-2.5 py-1.5 hover:bg-sky-50 transition-colors"
-                          title="คลิกเพื่อแก้ไข Note ด่วน"
+                          className="w-full text-left cursor-pointer group/note rounded-lg wide:px-2 py-1.5 hover:bg-sky-50 transition-colors"
+                          title={note || 'คลิกเพื่อแก้ไข Note ด่วน'}
                         >
-                          {tx.notes ? (
-                            <span className="text-xs sm:text-sm text-slate-800 font-medium leading-snug break-words">
-                              {tx.notes}
+                          {note ? (
+                            <span className="line-clamp-2 text-xs text-slate-700 font-medium leading-snug [overflow-wrap:anywhere]">
+                              {note}
                             </span>
                           ) : (
                             <span className="text-xs text-slate-500 italic group-hover/note:text-slate-600">
@@ -657,12 +642,12 @@ export default function AssetTransactionsTable({
                     </td>
 
                     {/* Action Buttons */}
-                    <td className="py-3.5 px-4 text-center">
+                    <td className="col-start-2 row-start-3 wide:py-2 wide:px-3 align-top text-right">
                       {!isEditing && (
-                        <div className="flex items-center justify-center gap-1.5">
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            onClick={() => setEditingTx(tx)}
+                            onClick={() => setEditingTx({ ...tx, notes: note })}
                             className="text-slate-500 hover:text-flow-blue transition-colors p-2 rounded-lg hover:bg-sky-100 shadow-sm cursor-pointer"
                             title={isDime ? 'แก้ไข Note (ตัวเลขเศรษฐศาสตร์ถูกล็อค)' : 'แก้ไขข้อมูล Transaction (วัน, จำนวนหุ้น, ราคา, Note)'}
                           >
@@ -683,8 +668,8 @@ export default function AssetTransactionsTable({
                             }`}
                             title={
                               isVoidedOrReversal
-                                ? 'รายการนี้ถูก Void เรียบร้อยแล้ว (ไม่สามารถ Void ซ้ำได้)'
-                                : 'Void รายการ (ยกเลิกและสร้าง Reversal)'
+                                ? 'รายการนี้ยกเลิกไปแล้ว'
+                                : 'ยกเลิกรายการนี้'
                             }
                           >
                             <DeleteIcon className="w-4 h-4" />
@@ -698,8 +683,8 @@ export default function AssetTransactionsTable({
 
               {/* Empty State */}
               {paginatedItems.length === 0 && !loading && (
-                <tr>
-                  <td colSpan={11} className="py-16 text-center">
+                <tr className="block wide:table-row">
+                  <td colSpan={7} className="block wide:table-cell py-16 text-center">
                     <div className="mx-auto max-w-sm flex flex-col items-center justify-center space-y-3">
                       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-50 border border-sky-100 text-flow-blue">
                         <TradeIcon className="h-6 w-6" />
@@ -734,17 +719,16 @@ export default function AssetTransactionsTable({
 
             {/* Table Footer: Total Summary */}
             {filteredItems.length > 0 && (
-              <tfoot>
-                <tr className="border-t-2 border-sky-200 bg-sky-50/70 font-bold text-slate-900">
-                  <td className="py-3 px-4 text-center text-slate-500">∑</td>
-                  <td className="py-3 px-4" colSpan={3}>
+              <tfoot className="block wide:table-footer-group">
+                <tr className="flex flex-wrap items-center justify-between wide:table-row border-t-2 border-sky-200 bg-sky-50/70 font-bold text-slate-900">
+                  <td className="py-3 px-4 wide:px-3" colSpan={2}>
                     Total ({filteredItems.length} รายการ)
                   </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums">
-                    {filteredTotals.totalShares.toLocaleString(undefined, { maximumFractionDigits: 6 })}
+                  {/* Units add up only within one asset */}
+                  <td className="py-3 px-3 text-right font-mono tabular-nums">
+                    {filteredTotals.oneSymbol && filteredTotals.totalShares.toLocaleString(undefined, { maximumFractionDigits: 6 })}
                   </td>
-                  <td className="py-3 px-4 text-right" colSpan={2} aria-hidden="true">&nbsp;</td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
                     {actionFilter === 'BUY'
                       ? `-${formatTHB(filteredTotals.totalBuyTHB)}`
                       : actionFilter === 'SELL'
@@ -755,7 +739,7 @@ export default function AssetTransactionsTable({
                       ? `+${formatTHB(filteredTotals.totalSellTHB)}`
                       : `${filteredTotals.totalNetTHB >= 0 ? '+' : '-'}${formatTHB(Math.abs(filteredTotals.totalNetTHB))}`}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums">
+                  <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                     {filteredTotals.totalRealizedPnL !== 0 ? (
                       <span
                         className={
@@ -769,7 +753,7 @@ export default function AssetTransactionsTable({
                       <span className="text-slate-500">-</span>
                     )}
                   </td>
-                  <td className="py-3 px-4" colSpan={2} aria-hidden="true">&nbsp;</td>
+                  <td className="hidden wide:table-cell" colSpan={2} aria-hidden="true">&nbsp;</td>
                 </tr>
               </tfoot>
             )}
@@ -850,7 +834,7 @@ export default function AssetTransactionsTable({
   <div className="flex items-center justify-between border-b border-slate-100 pb-3">
   <h3 id="void-tx-title"className="flex items-center gap-2 text-base font-bold text-slate-900">
               <DeleteIcon className="w-5 h-5 text-rose-500" />
-              <span>ยืนยันการ Void รายการ (Non-destructive Reversal)</span>
+              <span>ยกเลิกรายการนี้?</span>
             </h3>
             <button
               type="button"
@@ -888,11 +872,11 @@ export default function AssetTransactionsTable({
             </div>
 
   <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-amber-900 text-[11px] leading-relaxed">
-              ⚠️ <strong>ข้อควรระวัง:</strong> การ Void รายการนี้จะทำให้ระบบทำการ Replay ต้นทุนถัวเฉลี่ยและกำไร/ขาดทุนสะสมของ {deletingTx.symbol} ใหม่ทั้งหมด
+              ⚠️ <strong>ข้อควรระวัง:</strong> ต้นทุนเฉลี่ยและกำไร/ขาดทุนของ {deletingTx.symbol} จะถูกคิดใหม่โดยไม่นับรายการนี้
             </div>
 
   <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3 text-sky-950 text-[11px] leading-relaxed">
-              ℹ️ <strong>Audit Trail Policy (Strict Mirror):</strong> การยกเลิกรายการจะเป็นแบบ Non-destructive โดยสร้างแถว Reversal คู่กันในสมุดบัญชีเสมอ {deletingTx.cash_adjusted === 'NO' ? 'โดยไม่กระทบยอดเงินสดตามรายการต้นฉบับ' : 'และจะทำการย้อนคืนเงินสดอัตโนมัติตามยอดสุทธิ (Net Amount)'}
+              ℹ️ รายการเดิมจะยังอยู่และขึ้นว่ายกเลิกแล้ว {deletingTx.cash_adjusted === 'NO' ? 'ยอดเงินสดไม่เปลี่ยน' : 'เงินสดจะปรับกลับตามยอดของรายการนี้'}
             </div>
 
   <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
@@ -910,7 +894,7 @@ export default function AssetTransactionsTable({
                 disabled={deletingLoading}
                 className="rounded-xl bg-rose-600 px-5 py-2 font-bold text-white shadow-md hover:bg-rose-700 transition-colors disabled:opacity-50 cursor-pointer"
               >
-                {deletingLoading ? 'กำลัง Void และ Replay...' : 'ยืนยันการ Void (Reversal)'}
+                {deletingLoading ? 'กำลังยกเลิกรายการ...' : 'ยืนยันยกเลิกรายการ'}
               </button>
             </div>
           </div>

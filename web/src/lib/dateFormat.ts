@@ -12,6 +12,11 @@ export function localDateKey(date: Date = new Date()): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+/** Day and month only (e.g. "25 ธ.ค."), for a date close to today. */
+export function thaiDayMonth(value: string): string {
+  return new Date(value).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })
+}
+
 export function formatThaiShortDate(value?: string | Date | null): string {
   if (!value) return 'N/A'
   const date = value instanceof Date ? value : new Date(value)

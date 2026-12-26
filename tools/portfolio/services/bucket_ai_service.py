@@ -204,7 +204,7 @@ def recommend_holding_buckets(
     for h in state.holdings:
         sym_key = h.symbol.strip().upper()
         current_b = h.bucket_id
-        is_unassigned = not current_b or current_b.lower() == "unassigned"
+        is_unassigned = current_b not in valid_bucket_ids
 
         if is_unassigned:
             total_unassigned += 1

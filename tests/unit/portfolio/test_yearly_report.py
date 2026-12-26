@@ -1,4 +1,5 @@
-"""What each calendar year earned: every figure below can be worked out by hand."""
+"""What each period earned: every figure below can be worked out by hand."""
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
 
@@ -6,7 +7,7 @@ import pytest
 
 from tools.portfolio.domain.errors import LedgerNotPricedError
 from tools.portfolio.domain.history_rebuild import PriceHistory
-from tools.portfolio.domain.yearly_report import AssetProfit, build_yearly_report
+from tools.portfolio.domain.yearly_report import AssetProfit, YearlyReport, build_yearly_report, closes_needed_until
 
 FX = (("2025-01-01", D("30")),)
 
@@ -31,8 +32,8 @@ def _flat_index(*days):
     return _series(*((day, "100") for day in days))
 
 
-def _report(trades, prices, index, valued_on, fx=FX):
-    return build_yearly_report(trades, prices, fx, index, date.fromisoformat(valued_on))
+def _report(trades, prices, index, valued_on, fx=FX, cash=None):
+    return build_yearly_report(trades, prices, fx, index, date.fromisoformat(valued_on), cash)
 
 
 # A week in June 2025: 1,000 at work gains 10%, 1,100 more is added and all of it gains 10%,
@@ -83,6 +84,23 @@ def test_a_first_year_has_no_opening_basket_and_starts_with_the_first_trade(week
     assert week.held_pct is None
     assert [p.held_pct for p in week.points] == [None] * 5
     assert [(m.month, m.portfolio_pct, m.index_pct) for m in week.months] == [("2025-06", D("142.00"), D("21.00"))]
+
+
+def test_each_day_has_its_profit_and_its_value(week):
+    # The sale of the 5th turns 160 of the profit into cash, which is not on record here
+    assert [(p.profit, p.value) for p in week.points] == [
+        (D("0"), D("1000")), (D("100"), D("1100")), (D("320"), D("2420")), (D("320"), D("1210")), (D("1530"), D("2420")),
+    ]
+
+
+def test_known_cash_adds_to_the_value_of_a_day_and_to_nothing_else(week):
+    cash = {"2025-06-04": D("0"), "2025-06-05": D("1210")}
+    report = _report(WEEK, {"AAA": WEEK_CLOSES}, WEEK_INDEX, "2025-06-07", cash=cash)
+    (year,) = report.years
+    assert [p.value for p in year.points] == [D("1000"), D("1100"), D("2420"), D("2420"), D("3630")]
+    assert replace(year, points=()) == replace(week, points=())
+    assert [replace(p, value=D("0")) for p in year.points] == [replace(p, value=D("0")) for p in week.points]
+    assert report.cash_from == "2025-06-05"
 
 
 def test_a_dollar_index_moves_with_the_baht():
@@ -214,15 +232,59 @@ def test_names_trades_whose_date_is_a_best_guess():
     assert year.estimated_trades == ("AAA",)
 
 
-# ---------------------------------------------------------------- every day
+# ---------------------------------------------------------------- the last 30 days and the whole time
 
 
-def test_daily_profit_carries_the_date_of_the_morning_after():
-    daily = _report(WEEK, {"AAA": WEEK_CLOSES}, WEEK_INDEX, "2025-06-07").daily
-    assert [(d.date, d.unrealized, d.realized) for d in daily] == [
-        ("2025-06-03", D("0"), D("0")), ("2025-06-04", D("100"), D("0")), ("2025-06-05", D("320"), D("0")),
-        ("2025-06-06", D("160"), D("160")), ("2025-06-07", D("1370"), D("160")),
+def test_the_last_30_days_start_from_the_closes_before_them():
+    trades = [_trade("2025-04-01", "BUY", "100", "10"), _trade("2025-05-08", "SELL", "50", "21", realized="550.00")]
+    closes = _closes(("2025-04-01", "10"), ("2025-05-07", "20"), ("2025-05-08", "21"), ("2025-06-06", "30"))
+    index = _series(("2025-04-01", "100"), ("2025-05-07", "200"), ("2025-06-06", "220"))
+    recent = _report(trades, {"AAA": closes}, index, "2025-06-07").recent
+
+    assert (recent.measured_from, recent.last_day, recent.points[0].day) == ("2025-05-07", "2025-06-06", "2025-05-08")
+    # 100 units at 20 to begin with; 50 are left at 30, and the sale of the others brought in 1,050
+    assert (recent.start_value, recent.net_bought, recent.profit, recent.end_value) == (D("2000"), D("-1050"), D("550"), D("1500"))
+    assert (recent.realized, recent.unrealized_change) == (D("550"), D("0"))
+    assert (recent.portfolio_pct, recent.held_pct, recent.index_pct) == (D("50.00"), D("50.00"), D("10.00"))
+    # 1/3 unit at 6,000, less 1,050 taken out at 6,000, is 0.1583 unit at 6,600
+    assert recent.index_profit == D("95.00")
+    assert (recent.points[0].profit, recent.points[-1].profit) == (D("100"), D("550"))
+
+
+@pytest.mark.parametrize("first_trade, given", [("2025-05-07", True), ("2025-05-08", False)])
+def test_a_portfolio_younger_than_30_days_has_no_last_30_days(first_trade, given):
+    closes = _closes((first_trade, "10"), ("2025-06-06", "11"))
+    report = _report([_trade(first_trade, "BUY", "100", "10")], {"AAA": closes}, _flat_index(first_trade), "2025-06-07")
+    assert (report.recent is not None, len(report.years)) == (given, 1)
+
+
+def test_the_whole_time_adds_up_the_years():
+    report = _report(TURN, {"AAA": TURN_CLOSES}, TURN_INDEX, "2026-01-03")
+    whole = report.since_start
+    assert (whole.measured_from, whole.last_day, whole.start_value, whole.held_pct) == ("2025-12-30", "2026-01-02", D("0"), None)
+    assert whole.profit == sum(y.profit for y in report.years) == whole.points[-1].profit == D("800")
+    # 1 + 200/2,200 in the old year, then 1.25 in the new one
+    assert (whole.portfolio_pct, len(whole.months)) == (D("36.36"), 2)
+    assert [p.day for p in whole.points] == ["2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02"]
+
+
+def test_the_only_year_is_not_repeated_as_the_whole_time():
+    assert _report(WEEK, {"AAA": WEEK_CLOSES}, WEEK_INDEX, "2025-06-07").since_start is None
+
+
+def test_rounding_that_every_year_allows_does_not_fail_the_whole_time():
+    # Each sale booked 0.90 more than it made: within the gap of a year, beyond it over both
+    trades = [
+        _trade("2025-12-30", "BUY", "100", "10"), _trade("2025-12-31", "SELL", "50", "12", realized="100.90"),
+        _trade("2026-01-02", "SELL", "25", "12", realized="50.90"),
     ]
+    closes = _closes(("2025-12-30", "10"), ("2025-12-31", "12"), ("2026-01-02", "12"))
+    report = _report(trades, {"AAA": closes}, TURN_INDEX, "2026-01-03")
+    assert [y.profit for y in report.years] == [D("0.90"), D("200.90")]
+    assert (report.since_start.profit, report.since_start.assets) == (D("201.80"), (AssetProfit("AAA", D("200.00")),))
+
+
+# ---------------------------------------------------------------- the edges
 
 
 @pytest.mark.parametrize("trades, valued_on", [
@@ -230,8 +292,7 @@ def test_daily_profit_carries_the_date_of_the_morning_after():
     (WEEK[:1], "2025-06-02"),  # bought today, no close yet
 ])
 def test_nothing_to_report_before_the_first_close(trades, valued_on):
-    report = _report(trades, {"AAA": WEEK_CLOSES}, WEEK_INDEX, valued_on)
-    assert (report.years, report.daily, report.late_navs) == ((), (), ())
+    assert _report(trades, {"AAA": WEEK_CLOSES}, WEEK_INDEX, valued_on) == YearlyReport()
 
 
 def test_names_the_funds_still_held_that_count_at_an_older_nav():
@@ -249,3 +310,29 @@ def test_names_the_funds_still_held_that_count_at_an_older_nav():
     trades.append(_trade("2025-06-05", "SELL", "1", "10", symbol="SOLD", realized="0.00"))
     report = _report(trades, prices, WEEK_INDEX, "2025-06-07")
     assert [(late.symbol, late.day) for late in report.late_navs] == [("LATE", "2025-06-04"), ("LATER", "2025-06-03")]
+
+
+@pytest.mark.parametrize("sold, needed", [
+    ("2026-03-02", "2026-12-31"),  # the holdings of the start of the year, left alone to its end
+    ("2026-12-01", "2026-12-31"),
+    ("2026-12-23", "2027-01-22"),  # and those of 30 days before any day
+])
+def test_an_asset_that_was_sold_is_priced_on(sold, needed):
+    assert closes_needed_until(date.fromisoformat(sold)) == date.fromisoformat(needed)
+
+
+def test_the_index_return_splits_into_the_index_and_the_dollar():
+    fx = _series(("2025-06-02", "30"), ("2025-06-03", "33"))
+    (year,) = _report(
+        [_trade("2025-06-02", "BUY", "100", "10")], {"AAA": _closes(("2025-06-02", "10"))},
+        _series(("2025-06-02", "100"), ("2025-06-03", "120")), "2025-06-04", fx,
+    ).years
+    assert (year.index_pct, year.index_usd_pct, year.usd_thb_pct) == (D("32.00"), D("20.00"), D("10.00"))
+
+
+def test_the_trades_of_a_period_make_its_net_purchases(week):
+    trading = week.trading
+    assert (trading.buys, trading.sells, trading.bought - trading.sold) == (2, 1, week.net_bought)
+    # The first 100 went for 1,210; the others are worth 2,420
+    assert [(b.day, b.profit) for b in trading.best_buys] == [("2025-06-04", D("1320.00")), ("2025-06-02", D("210.00"))]
+    assert sum(b.profit for b in trading.best_buys) == week.profit

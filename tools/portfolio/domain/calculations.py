@@ -15,8 +15,10 @@ from .constants import (
     MARKET_CAP_LARGE_USD,
     MARKET_CAP_MID_USD,
     DEFAULT_DIVIDEND_WITHHOLDING_RATES,
+    DIVIDENDS_CONFIRMED_FROM,
 )
 from .models import (
+    DividendRound,
     FxToConfirm,
     Holding,
     PortfolioState,
@@ -27,6 +29,7 @@ from .models import (
     PRICE_QUANTUM,
     MONEY_QUANTUM,
     quantize_decimal,
+    _now_iso,
 )
 
 log = get_logger(__name__)
@@ -388,11 +391,50 @@ def resum_holding_dividends(h: Holding) -> None:
     h.upcoming_dividend_native = upc_nat.quantize(q4, rounding=ROUND_HALF_UP)
 
 
-def resum_portfolio_dividends(state: PortfolioState) -> None:
-    """Anti-drift: summary.total_accumulated_dividend is the sum of holdings' received dividends."""
-    state.summary.total_accumulated_dividend = sum(
-        (_d(h.accumulated_dividend_thb or 0) for h in state.holdings), _ZERO
-    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def dividend_paid_on(rnd: DividendRound) -> str:
+    """Day (YYYY-MM-DD) a dividend is paid; its ex-date when no pay date is known."""
+    return str(rnd.pay_date or rnd.ex_date or "")[:10]
+
+
+def dividend_counts_as_received(paid_on: str, day: str) -> bool:
+    """Whether a synced dividend is taken as money received by ``day`` without the user confirming it."""
+    return paid_on <= day and paid_on < DIVIDENDS_CONFIRMED_FROM
+
+
+def _all_dividend_rounds(state: PortfolioState) -> List[DividendRound]:
+    held = [rnd for h in state.holdings for rnd in h.dividend_rounds or []]
+    return held + list(state.closed_dividend_rounds or [])
+
+
+def recalc_dividends(state: PortfolioState, as_of_date: str) -> None:
+    """Anti-drift: rebuild the portfolio's dividend totals from its dividend rounds.
+
+    A round stays "upcoming" past its pay date until the user confirms the money arrived;
+    only those from before that was tracked are marked received by date.
+    """
+    day = str(as_of_date or "").strip()[:10]
+    for h in state.holdings:
+        due = [r for r in h.dividend_rounds or [] if r.status == "upcoming" and dividend_counts_as_received(dividend_paid_on(r), day)]
+        for rnd in due:
+            rnd.status = "received"
+        # A manual total is the user's own figure; leave it alone.
+        if due and h.dividend_source != "manual":
+            resum_holding_dividends(h)
+    for rnd in state.closed_dividend_rounds:
+        if dividend_counts_as_received(dividend_paid_on(rnd), day):
+            rnd.status = "received"
+    held = sum((_d(h.accumulated_dividend_thb or 0) for h in state.holdings), _ZERO)
+    sold = sum((_d(r.net_thb) for r in state.closed_dividend_rounds if r.status == "received"), _ZERO)
+    state.summary.total_accumulated_dividend = _q_money_d(held + sold)
+    state.summary.passive_income_ytd = compute_passive_income_ytd(state, day)
+
+
+def close_holding(state: PortfolioState, symbol: str, keep_dividends: bool = True) -> None:
+    """Take a holding with no units left out of the portfolio, keeping the dividends it paid."""
+    for h in state.holdings:
+        if h.symbol == symbol and keep_dividends:
+            state.closed_dividend_rounds = [*state.closed_dividend_rounds, *(h.dividend_rounds or [])]
+    state.holdings = [h for h in state.holdings if h.symbol != symbol]
 
 
 def resolve_dividend_withholding_rate(holding_override: Any, payout_currency: str) -> Decimal:
@@ -548,6 +590,26 @@ def recalc_summary(state: PortfolioState, current_fx: float) -> None:
     state.summary.total_unrealized_profit = _q_money_d(total_unrealized)
 
 
+def _at_todays_price(fresh: Decimal, fetched: Optional[float]) -> float:
+    """``fresh``, unless it is so far from Yahoo's own ratio that the two inputs are in different currencies."""
+    if fetched and not (Decimal("0.5") < fresh / _d(fetched) < Decimal("2")):
+        return fetched
+    return _q_pct(fresh)
+
+
+def _recalc_price_ratios(h: Holding) -> None:
+    """P/E and dividend yield at the price of today; company figures are fetched less often than prices."""
+    price = _d(h.current_price_usd if h.avg_cost_usd is not None else h.current_price_thb)
+    if h.eps is not None and _d(h.eps) <= _ZERO:
+        h.pe_ratio = None
+    if price <= _ZERO:
+        return
+    if h.eps is not None and _d(h.eps) > _ZERO:
+        h.pe_ratio = _at_todays_price(price / _d(h.eps), h.pe_ratio)
+    if h.dividend_per_share is not None:
+        h.dividend_yield = _at_todays_price(_d(h.dividend_per_share) / price * _HUNDRED, h.dividend_yield)
+
+
 def recalc_fundamentals_derived(state: PortfolioState) -> None:
     """คำนวณ derived fundamentals/metrics ให้ทุก holding ด้วย Decimal."""
     fx_d = _d(state.fx_rates.get("USDTHB", 0.0) or 0.0)
@@ -576,6 +638,8 @@ def recalc_fundamentals_derived(state: PortfolioState) -> None:
             h.accumulated_dividend_thb = None
             h.upcoming_dividend_thb = None
             continue
+
+        _recalc_price_ratios(h)
 
         # Market cap tier
         mcap = getattr(h, "market_cap_value", None)
@@ -670,6 +734,7 @@ def recalc_all(state: PortfolioState) -> None:
         recalc_holding(h, current_fx)
     recalc_summary(state, current_fx)
     recalc_fundamentals_derived(state)
+    recalc_dividends(state, _now_iso())
 
 
 def compute_allocation_breakdown(
@@ -708,10 +773,12 @@ def compute_target_allocation_variance(
 
     bucket_values: Dict[str, Decimal] = {}
     unassigned_thb = _ZERO
+    # A bucket that is not in the plan (cash falls back to "cash") has no row of its own.
+    planned = {t.bucket_id for t in state.allocation_targets}
 
     for h in state.holdings:
         mv_d = _d(h.market_value_thb)
-        if h.bucket_id:
+        if h.bucket_id in planned:
             bucket_values[h.bucket_id] = bucket_values.get(h.bucket_id, _ZERO) + mv_d
         else:
             unassigned_thb += mv_d
@@ -1011,20 +1078,20 @@ def active_trade_rows(rows: list[dict]) -> list[dict]:
     voided_ids: set[str] = set()
     for r in rows:
         act = str(r.get("Action") or r.get("action") or "").strip().upper()
-        rel_id = str(r.get("Related_Transaction_ID") or "").strip()
+        rel_id = str(r.get("Related_Transaction_ID") or r.get("related_transaction_id") or "").strip()
         if (act.startswith("VOID_") or act == "REVERSAL") and rel_id:
             voided_ids.add(rel_id)
     active: list[dict] = []
     for r in rows:
         act = str(r.get("Action") or r.get("action") or "").strip().upper()
-        tx_id = str(r.get("Transaction_ID") or "").strip()
+        tx_id = str(r.get("Transaction_ID") or r.get("transaction_id") or "").strip()
         if act.startswith("VOID_") or act == "REVERSAL" or (tx_id and tx_id in voided_ids):
             continue
         active.append(r)
     return active
 
 
-def _year_of(iso_date: str, field: str) -> int:
+def iso_year(iso_date: str, field: str) -> int:
     from datetime import date as _date
 
     try:
@@ -1033,50 +1100,25 @@ def _year_of(iso_date: str, field: str) -> int:
         raise ValueError(f"{field} must be an ISO date (YYYY-MM-DD...), got {iso_date!r}") from None
 
 
-def passive_income_ytd_as_of(summary: Summary, as_of_date: str) -> Decimal:
-    """Passive income of ``as_of_date``'s calendar year; 0 once the stored year has ended.
+def compute_passive_income_ytd(state: PortfolioState, as_of_date: str) -> Decimal:
+    """Re-sum the passive income (THB) paid in the calendar year of ``as_of_date``.
 
-    Legacy states without ``passive_income_year`` keep their stored total.
+    Counts the income the user recorded plus every dividend already paid, including those of
+    shares since sold. A dividend the user recorded is also a round, so it is counted once,
+    from its income record.
     """
-    year = summary.passive_income_year
-    if year is not None and year != _year_of(as_of_date, "as_of_date"):
-        return Decimal("0.00")
-    return _d(summary.passive_income_ytd)
-
-
-def add_passive_income(summary: Summary, amount_thb: Any, income_date: str, as_of_date: str) -> bool:
-    """Add income dated ``income_date`` to the YTD total; returns False if outside this year.
-
-    Income dated in another calendar year (back-filled or future-dated) still moves cash
-    but never enters this year's total. A new year starts the total from zero.
-    """
-    current_year = _year_of(as_of_date, "as_of_date")
-    income_year = _year_of(income_date, "income_date")
-    # Roll a total left over from an earlier year before deciding anything else.
-    base = passive_income_ytd_as_of(summary, as_of_date)
-    summary.passive_income_ytd = base.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    summary.passive_income_year = current_year
-    if income_year != current_year:
-        return False
-    summary.passive_income_ytd = (base + _d(amount_thb)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    return True
-
-
-def remove_passive_income(summary: Summary, amount_thb: Any, income_date: str, as_of_date: str) -> bool:
-    """Reverse add_passive_income for a deleted entry; returns False if it was outside this year.
-
-    Only income dated in the current calendar year was ever in the total, so only that is
-    taken back out. The total never goes below zero.
-    """
-    current_year = _year_of(as_of_date, "as_of_date")
-    income_year = _year_of(income_date, "income_date")
-    base = passive_income_ytd_as_of(summary, as_of_date)
-    summary.passive_income_ytd = base.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    summary.passive_income_year = current_year
-    if income_year != current_year:
-        return False
-    summary.passive_income_ytd = max(_ZERO, base - _d(amount_thb)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    return True
+    day = str(as_of_date or "").strip()[:10]
+    year = day[:4]
+    records = state.income_records or []
+    total = sum((_d(r.amount_thb) for r in records if r.date[:4] == year), _ZERO)
+    record_ids = {r.income_id for r in records}
+    for rnd in _all_dividend_rounds(state):
+        paid = dividend_paid_on(rnd)
+        if rnd.status == "upcoming" or rnd.income_id in record_ids or not paid or paid > day:
+            continue
+        if paid[:4] == year:
+            total += _d(rnd.net_thb)
+    return _q_money_d(total)
 
 
 def compute_realized_pnl_ytd(rows: list[dict], as_of_date: str) -> Decimal:

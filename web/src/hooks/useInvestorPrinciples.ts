@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { getErrorMessage } from '../utils/errorUtils'
 import { api } from '../api/client'
+import { isEssenceConfirmed } from '../lib/essenceConfirmed'
 import type {
   SessionResponseDTO,
   SummaryResponseDTO,
@@ -443,6 +444,10 @@ export function useInvestorPrinciples({
 
   const confirmEssenceBatch = useCallback(
     async (proceedToAxis: boolean = false) => {
+      if (isEssenceConfirmed(confirmedEssence, summary)) {
+        if (proceedToAxis) setActiveMilestone('axis')
+        return
+      }
       if (!session || !summary) return
       setActionLoading(true)
       setActionStatusText('กำลังยืนยันและบันทึกแก่นแท้การลงทุน...')
@@ -473,7 +478,7 @@ export function useInvestorPrinciples({
         setActionStatusText(null)
       }
     },
-    [session, summary],
+    [confirmedEssence, session, summary],
   )
 
   // ---------------------------------------------------------------------------
@@ -716,6 +721,7 @@ export function useInvestorPrinciples({
           expected_revision: bucketPlan.revision,
         })
         setBucketPlan(updated)
+        setApplyReceipt(null)
         // Refresh preview with new values
         try {
           const prev = await api.previewBucketPlan(bucketPlan.draft_id)
@@ -783,6 +789,12 @@ export function useInvestorPrinciples({
           payload_hash: preview?.payload_hash,
         })
         setApplyReceipt(receipt)
+        // Applying gives the plan a new status and revision; the next edit needs both.
+        try {
+          setBucketPlan((await api.getLatestBucketPlan(portfolioId)) || bucketPlan)
+        } catch {
+          // the receipt already says it was applied
+        }
         onPortfolioChangeNeeded?.()
         return receipt
       } catch (err: unknown) {

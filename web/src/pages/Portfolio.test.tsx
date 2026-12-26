@@ -1,8 +1,8 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi, beforeAll, beforeEach } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import Portfolio from './Portfolio'
-import { api, invalidateApiCache } from '../api/client'
+import { api } from '../api/client'
 
 function CurrentQuery() {
   const [searchParams] = useSearchParams()
@@ -34,8 +34,8 @@ vi.mock('../api/client', () => ({
     getActualJournal: vi.fn(),
     listPortfolios: vi.fn(),
     removeHolding: vi.fn(),
+    syncDividends: vi.fn(),
   },
-  invalidateApiCache: vi.fn(),
 }))
 
 describe('Portfolio Page', () => {
@@ -187,8 +187,8 @@ describe('Portfolio Page', () => {
     fireEvent.click(holdingsTabBtn)
 
     // The tab's code is loaded on the first click, which can take over a second on a busy machine.
-    expect(await screen.findByText('AAPL', undefined, { timeout: 4000 })).toBeInTheDocument()
-    expect(screen.getByText('Apple Inc.')).toBeInTheDocument()
+    const company = await screen.findByText('Apple Inc.', undefined, { timeout: 4000 })
+    expect(company.closest('tr')).toHaveTextContent('AAPL')
   })
 
   it('infers the PVD transaction view from a holdings symbol in the URL', async () => {
@@ -367,7 +367,7 @@ describe('Portfolio Page', () => {
     await waitFor(() => expect(screen.getByRole('tab', { name: 'PVD' })).toHaveAttribute('aria-selected', 'true'))
   })
 
-  it('renders Goals executive section and Overview Performance Card', async () => {
+  it('shows every goal in one line until its details are opened', async () => {
     vi.mocked(api.getActualGoals).mockResolvedValue({
       n_goals: 1,
       goals: [
@@ -385,16 +385,6 @@ describe('Portfolio Page', () => {
       generated_at: '2026-07-16T10:00:00Z',
     })
 
-    vi.mocked(api.getActualPerformance).mockResolvedValue([
-      {
-        Date: '2026-07-16',
-        Total_NAV: 1000000,
-        Total_Cost: 900000,
-        Unrealized_PnL: 100000,
-        Cash_Balance: 50000,
-      },
-    ])
-
     render(
       <MemoryRouter>
         <Portfolio />
@@ -402,15 +392,22 @@ describe('Portfolio Page', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Portfolio Goals & Targets/i)).toBeInTheDocument()
       expect(screen.getByText('Retirement Fund')).toBeInTheDocument()
+      expect(screen.getByText('20%')).toBeInTheDocument()
     })
+    expect(screen.queryByRole('button', { name: /เพิ่มเป้าหมาย/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'ดูรายละเอียดเป้าหมาย' }))
+    expect(await screen.findByRole('button', { name: /เพิ่มเป้าหมาย/ })).toBeInTheDocument()
+  })
 
-    // Overview Tab renders the streamlined Performance & NAV Growth card
-    await waitFor(() => {
-      expect(screen.getByText(/ผลการดำเนินงานและการเติบโต/i)).toBeInTheDocument()
-      expect(screen.getByText('2026-07-16')).toBeInTheDocument()
-    })
+  it('opens the first tab when the link names a tab that does not exist', async () => {
+    render(
+      <MemoryRouter initialEntries={['/portfolio?tab=buckets']}>
+        <Portfolio />
+      </MemoryRouter>
+    )
+    expect(await screen.findByRole('button', { name: 'Strategy Buckets' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByText('Strategy Buckets Breakdown')).toBeInTheDocument()
   })
 
   it('renders reset portfolio button on principles tab and opens reset modal when clicked', async () => {
@@ -432,7 +429,7 @@ describe('Portfolio Page', () => {
     })
   })
 
-  it('asks for the yearly results of the chosen portfolio once their tab is open', async () => {
+  it('asks for the results of the chosen portfolio once their tab is open', async () => {
     vi.mocked(api.getYearlyReport).mockResolvedValue({
       refreshing: false,
       problem: { reason: 'no_trades', symbols: [] },
@@ -447,64 +444,21 @@ describe('Portfolio Page', () => {
     await waitFor(() => expect(api.getActualPortfolioState).toHaveBeenCalled())
     expect(api.getYearlyReport).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'ผลงานรายปี' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ผลงาน' }))
 
-    expect(await screen.findByText(/ยังไม่มีรายการซื้อขาย จึงยังไม่มีผลงานรายปี/)).toBeInTheDocument()
+    expect(await screen.findByText(/ยังไม่มีรายการซื้อขาย จึงยังไม่มี/)).toBeInTheDocument()
     expect(api.getYearlyReport).toHaveBeenCalledWith('growth')
   })
 
-  it('reads the profit of each day again once the yearly results were worked out anew', async () => {
-    const report = { refreshing: false, late_navs: [], years: [] }
-    vi.mocked(api.getYearlyReport).mockResolvedValue({ ...report, built_at: '2026-02-04T06:05:09+07:00' })
-    vi.mocked(api.refreshYearlyReport).mockResolvedValue({ ...report, built_at: '2026-02-04T16:21:42+07:00' })
+  it.each(['yearly', 'analytics'])('opens the results from an old link to the %s tab', async (tab) => {
+    vi.mocked(api.getYearlyReport).mockResolvedValue({ refreshing: false, late_navs: [], years: [] })
     render(
-      <MemoryRouter initialEntries={['/portfolio?tab=yearly&portfolio_id=growth']}>
+      <MemoryRouter initialEntries={[`/portfolio?tab=${tab}&portfolio_id=growth`]}>
         <Portfolio />
       </MemoryRouter>
     )
-    const button = await screen.findByRole('button', { name: 'อัปเดต' })
-    const asked = vi.mocked(api.getActualPerformance).mock.calls.length
-    vi.mocked(invalidateApiCache).mockClear()
-
-    fireEvent.click(button)
-
-    await waitFor(() => expect(api.getActualPerformance).toHaveBeenCalledTimes(asked + 1))
-    expect(vi.mocked(api.getActualPerformance).mock.lastCall?.[1]).toBe('growth')
-    expect(invalidateApiCache).toHaveBeenCalledExactlyOnceWith('/api/portfolio/actual/performance')
-  })
-
-  it('switches to Analytics tab and renders PortfolioAnalyticsTab with charts and table', async () => {
-    vi.mocked(api.getActualPerformance).mockResolvedValue([
-      {
-        Date: '2026-07-15',
-        Total_NAV: 980000,
-        Total_Cost: 900000,
-        Unrealized_PnL: 80000,
-        Cash_Balance: 45000,
-      },
-      {
-        Date: '2026-07-16',
-        Total_NAV: 1000000,
-        Total_Cost: 900000,
-        Unrealized_PnL: 100000,
-        Cash_Balance: 50000,
-      },
-    ])
-
-    render(
-      <MemoryRouter>
-        <Portfolio />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => expect(api.getActualPortfolioState).toHaveBeenCalled())
-    const analyticsTabBtn = screen.getByRole('button', { name: /Analytics/i })
-    fireEvent.click(analyticsTabBtn)
-
-    expect(await screen.findByText(/Performance History \(2 จุดข้อมูล\)/i)).toBeInTheDocument()
-    expect(screen.getByText('Asset-Type Allocation (Current Holdings)')).toBeInTheDocument()
-    expect(screen.getByText('กำไรขาดทุนรายวัน')).toBeInTheDocument()
-    expect(screen.getByText('ตารางบันทึกประวัติ Snapshot (Table Data)')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'ผลงาน' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'ผลงาน' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('waits for market price refresh to finish before refetching goals so goal NAV never zeroes or goes stale', async () => {
@@ -576,6 +530,7 @@ describe('Portfolio Page', () => {
       </MemoryRouter>
     )
 
+    fireEvent.click(await screen.findByRole('button', { name: 'ดูรายละเอียดเป้าหมาย' }))
     await waitFor(() => expect(screen.getAllByText('฿600,000.00').length).toBeGreaterThanOrEqual(2))
     expect(api.getActualGoals).toHaveBeenCalledTimes(1)
 
@@ -586,10 +541,40 @@ describe('Portfolio Page', () => {
     // Goals MUST NOT fire while refresh_prices=true is still running
     expect(api.getActualGoals).toHaveBeenCalledTimes(1)
 
+    vi.mocked(api.getActualPortfolioState).mockResolvedValue(refreshedState as any)
     resolveRefresh(refreshedState)
 
     await waitFor(() => expect(api.getActualGoals).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.getAllByText('฿628,245.67').length).toBeGreaterThanOrEqual(2))
+  })
+
+  it.each(['works', 'fails', 'is overtaken'])('brings in dividends after the prices are on the page, when the lookup %s', async (outcome) => {
+    const first = await api.getActualPortfolioState(false, false, 'default')
+    const withNav = (nav: number) => ({ ...first, summary: { ...first.summary, total_value_thb: nav } })
+    let finish = () => {}
+    vi.mocked(api.syncDividends).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => (outcome === 'fails' ? reject(new Error('no answer')) : resolve({} as never))
+    }))
+    vi.mocked(api.getActualPortfolioState).mockImplementation(async (refresh) => withNav(refresh ? 222222 : 111111))
+    render(<MemoryRouter><Portfolio /></MemoryRouter>)
+    await screen.findAllByTitle('฿111,111.00')
+
+    const button = screen.getByRole('button', { name: /อัปเดตราคาตลาด & Snapshot วันนี้/ })
+    fireEvent.click(button)
+    await screen.findAllByTitle('฿222,222.00')
+    await waitFor(() => expect(api.syncDividends).toHaveBeenCalledWith('default'))
+    await waitFor(() => expect(button).toBeEnabled()) // not held up by the lookup
+
+    vi.mocked(api.getActualPortfolioState).mockImplementation(async (refresh) => withNav(refresh ? 444444 : 333333))
+    if (outcome === 'is overtaken') {
+      vi.mocked(api.syncDividends).mockImplementationOnce(() => new Promise(() => {}))
+      fireEvent.click(button)
+      await screen.findAllByTitle('฿444,444.00')
+    }
+    await act(async () => { finish() })
+    const shown = { works: '฿333,333.00', fails: '฿222,222.00', 'is overtaken': '฿444,444.00' }[outcome]!
+    expect((await screen.findAllByTitle(shown)).length).toBeGreaterThan(0)
+    expect(screen.queryByText('no answer')).not.toBeInTheDocument()
   })
 
   it('shows จัดสรร PVD tab only for portfolios with PVD holdings/statements and redirects non-PVD tab=pvd', async () => {
@@ -642,12 +627,32 @@ describe('Portfolio Page', () => {
     })
 
     render(
-      <MemoryRouter initialEntries={['/?portfolio_id=port_pvd']}>
+      <MemoryRouter initialEntries={['/?portfolio_id=port_pvd&tab=incomes']}>
         <Portfolio />
+        <CurrentQuery />
       </MemoryRouter>
     )
 
     expect(await screen.findByRole('button', { name: /จัดสรร PVD/i })).toBeInTheDocument()
+    // Provident funds pay no dividend: no tab, card or button for one, and a link to the tab goes to the first
+    await waitFor(() => expect(screen.getByTestId('current-query')).toHaveTextContent('tab=overview'))
+    expect(screen.queryByRole('button', { name: /Dividends/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ปันผล\/รายรับ/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Passive Income YTD')).not.toBeInTheDocument()
+  })
+
+  it('counts dividends waiting to be confirmed on the Dividends tab, whichever tab is open', async () => {
+    const base = await api.getActualPortfolioState(false, false, 'default')
+    const round = (symbol: string, pay_date: string) => ({
+      symbol, ex_date: '2026-01-05', pay_date, dps: 1, currency: 'USD', units_held: 1, status: 'upcoming' as const,
+      gross_native: 1, net_native: 0.85, gross_thb: 35, tax_rate: 0.15, net_thb: 29.75, fx_rate: 35,
+    })
+    vi.mocked(api.getActualPortfolioState).mockResolvedValue({
+      ...base, closed_dividend_rounds: [round('AAA', '2026-01-20'), round('BBB', '2026-01-21'), round('CCC', '2099-01-20')],
+    })
+    render(<MemoryRouter initialEntries={['/?tab=overview']}><Portfolio /></MemoryRouter>)
+    expect(await screen.findByRole('button', { name: /Dividends\s*2\s*รายการรอยืนยันเงินเข้า/ })).toBeInTheDocument()
+    expect(screen.getByText('Passive Income YTD')).toBeInTheDocument()
   })
 })
 

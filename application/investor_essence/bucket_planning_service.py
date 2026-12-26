@@ -447,6 +447,11 @@ class BucketPlanningService:
             remapping = reconcile_bucket_remapping(remapping, purpose_buckets)
 
             constraints = updates.get("constraints", draft.constraints)
+            # Once changed, it is no longer the plan the portfolio is using.
+            edited_after_apply = draft.status == BucketPlanStatus.APPLIED and (
+                (purpose_buckets, mapping_weights, constraints, remapping)
+                != (draft.purpose_buckets, draft.mapping_weights, draft.constraints, draft.remapping)
+            )
 
             updated_draft = BucketPlanDraft(
                 draft_id=draft.draft_id,
@@ -460,7 +465,7 @@ class BucketPlanningService:
                 mapping_weights=mapping_weights,
                 constraints=constraints,
                 remapping=remapping,
-                status=draft.status,
+                status=BucketPlanStatus.DRAFT if edited_after_apply else draft.status,
                 revision=draft.revision + 1,
                 created_at_iso=draft.created_at_iso,
             )

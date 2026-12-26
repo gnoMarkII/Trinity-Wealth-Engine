@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useInvestorPrinciples } from '../../../hooks/useInvestorPrinciples'
+import { isEssenceConfirmed } from '../../../lib/essenceConfirmed'
 import EssenceInterview from './EssenceInterview'
 import EssenceResult from './EssenceResult'
 import FinancialContextForm from './FinancialContextForm'
@@ -10,6 +11,9 @@ import BucketApplyReview from './BucketApplyReview'
 interface InvestorPrinciplesTabProps {
   portfolioId: string
   portfolioName?: string
+  /** Current value and buckets of this portfolio; leave out until they are loaded for it. */
+  portfolioValueThb?: number | null
+  currentBuckets?: { bucket_id: string; name: string }[]
   onPortfolioChangeNeeded?: () => void
   onNavigateToOverview?: () => void
 }
@@ -17,6 +21,8 @@ interface InvestorPrinciplesTabProps {
 export default function InvestorPrinciplesTab({
   portfolioId,
   portfolioName,
+  portfolioValueThb,
+  currentBuckets,
   onPortfolioChangeNeeded,
   onNavigateToOverview,
 }: InvestorPrinciplesTabProps) {
@@ -101,7 +107,7 @@ export default function InvestorPrinciplesTab({
 
   const essenceBadge = isInterviewInProgress
     ? { label: `ตอบแล้ว ${session.answers_count}/10`, style: 'bg-sky-100 text-sky-800' }
-    : confirmedEssence
+    : isEssenceConfirmed(confirmedEssence, summary)
     ? { label: '✓ ยืนยันแล้ว', style: 'bg-emerald-100 text-emerald-800' }
     : session
     ? { label: `ตอบแล้ว ${session.answers_count}/10`, style: 'bg-sky-100 text-sky-800' }
@@ -117,11 +123,17 @@ export default function InvestorPrinciplesTab({
 
   const bucketsBadge = isInterviewInProgress
     ? { label: 'รอเริ่ม', style: 'bg-slate-100 text-slate-500' }
-    : applyReceipt
+    : applyReceipt || bucketPlan?.status === 'applied'
     ? { label: '✓ นำไปใช้แล้ว', style: 'bg-emerald-100 text-emerald-800' }
     : bucketPlan
     ? { label: 'ร่าง Buckets', style: 'bg-sky-100 text-blue-800' }
     : { label: 'ทางเลือก', style: 'bg-slate-100 text-slate-500' }
+
+  const milestones = [
+    { key: 'essence', title: 'ค้นหาแก่นแท้ (Essence)', note: 'สำรวจเป้าหมายและค่านิยม · ใช้ร่วมกันทุกพอร์ต', badge: essenceBadge },
+    { key: 'axis', title: 'สร้างแกนหลัก (Axis)', note: `นโยบาย 8 หัวข้อ · เฉพาะ${displayName}`, badge: axisBadge },
+    { key: 'buckets', title: 'ออกแบบ Buckets', note: `จัดกลุ่มพอร์ตตามบทบาทเงิน · เฉพาะ${displayName}`, badge: bucketsBadge },
+  ] as const
 
   return (
     <div className="space-y-6">
@@ -142,95 +154,35 @@ export default function InvestorPrinciplesTab({
       {/* Milestone Stepper Bar */}
       <div ref={stepperRef} className="rounded-2xl border border-sky-100 bg-white p-2.5 shadow-sm">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          {/* Milestone 1 */}
-          <button
-            type="button"
-            onClick={() => handleSelectMilestone('essence')}
-            className={`p-3 rounded-xl text-left transition-all flex items-center justify-between gap-2 ${
-              activeMilestone === 'essence'
-                ? 'bg-sky-50/80 border border-sky-300 ring-2 ring-sky-400/20'
-                : 'hover:bg-slate-50 border border-transparent'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
+          {milestones.map((m, idx) => (
+            <button
+              key={m.key}
+              type="button"
+              onClick={() => handleSelectMilestone(m.key)}
+              className={`p-3 rounded-xl text-left transition-all flex items-start gap-2.5 ${
+                activeMilestone === m.key
+                  ? 'bg-sky-50/80 border border-sky-300 ring-2 ring-sky-400/20'
+                  : 'hover:bg-slate-50 border border-transparent'
+              }`}
+            >
               <span
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${
-                  activeMilestone === 'essence' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-600'
+                  activeMilestone === m.key ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-600'
                 }`}
               >
-                1
+                {idx + 1}
               </span>
-              <div className="truncate">
-                <span className="block text-xs font-bold text-slate-900 truncate">
-                  ค้นหาแก่นแท้ (Essence)
-                </span>
-                <span className="text-[11px] text-slate-500 truncate block">สำรวจเป้าหมายและค่านิยม · ใช้ร่วมกันทุกพอร์ต</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="text-xs font-bold text-slate-900">{m.title}</span>
+                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${m.badge.style}`}>
+                    {m.badge.label}
+                  </span>
+                </div>
+                <span className="mt-0.5 block text-[11px] text-slate-500">{m.note}</span>
               </div>
-            </div>
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${essenceBadge.style}`}>
-              {essenceBadge.label}
-            </span>
-          </button>
-
-          {/* Milestone 2 */}
-          <button
-            type="button"
-            onClick={() => handleSelectMilestone('axis')}
-            className={`p-3 rounded-xl text-left transition-all flex items-center justify-between gap-2 ${
-              activeMilestone === 'axis'
-                ? 'bg-sky-50/80 border border-sky-300 ring-2 ring-sky-400/20'
-                : 'hover:bg-slate-50 border border-transparent'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${
-                  activeMilestone === 'axis' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                2
-              </span>
-              <div className="truncate">
-                <span className="block text-xs font-bold text-slate-900 truncate">
-                  สร้างแกนหลัก (Axis)
-                </span>
-                <span className="text-[11px] text-slate-500 truncate block">นโยบาย 8 หัวข้อ · เฉพาะพอร์ต {displayName}</span>
-              </div>
-            </div>
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${axisBadge.style}`}>
-              {axisBadge.label}
-            </span>
-          </button>
-
-          {/* Milestone 3 */}
-          <button
-            type="button"
-            onClick={() => handleSelectMilestone('buckets')}
-            className={`p-3 rounded-xl text-left transition-all flex items-center justify-between gap-2 ${
-              activeMilestone === 'buckets'
-                ? 'bg-sky-50/80 border border-sky-300 ring-2 ring-sky-400/20'
-                : 'hover:bg-slate-50 border border-transparent'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${
-                  activeMilestone === 'buckets' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                3
-              </span>
-              <div className="truncate">
-                <span className="block text-xs font-bold text-slate-900 truncate">
-                  ออกแบบ Buckets
-                </span>
-                <span className="text-[11px] text-slate-500 truncate block">จัดกลุ่มพอร์ตตามบทบาทเงิน · เฉพาะพอร์ต {displayName}</span>
-              </div>
-            </div>
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${bucketsBadge.style}`}>
-              {bucketsBadge.label}
-            </span>
-          </button>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -429,6 +381,7 @@ export default function InvestorPrinciplesTab({
                 draft={bucketPlan}
                 portfolioId={portfolioId}
                 portfolioName={displayName}
+                portfolioValueThb={portfolioValueThb}
                 onUpdateDraft={updateBucketPlan}
                 onProceedToReview={() => setBucketSubStep('review')}
                 onRegenerateBuckets={generateBucketPlan}
@@ -438,6 +391,8 @@ export default function InvestorPrinciplesTab({
             ) : (
               <BucketApplyReview
                 draft={bucketPlan}
+                portfolioName={displayName}
+                currentBuckets={currentBuckets}
                 preview={preview}
                 applyReceipt={applyReceipt}
                 onApply={() => applyBucketPlan()}

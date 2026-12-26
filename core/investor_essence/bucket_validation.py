@@ -46,7 +46,7 @@ def validate_bucket_plan_completeness(
         if not b.bucket_id or not b.bucket_id.strip():
             errors.append(f"Bucket #{idx}: ต้องมี bucket_id ที่ไม่ว่างเปล่า")
         elif b.bucket_id in seen_ids:
-            errors.append(f"Bucket #{idx}: รหัส '{b.bucket_id}' ซ้ำกับ Bucket อื่น")
+            errors.append(f"Bucket #{idx}: ซ้ำกับ Bucket อื่นในแผน")
         else:
             seen_ids.add(b.bucket_id)
 
@@ -90,7 +90,7 @@ def validate_bucket_plan_completeness(
     for r in draft.remapping:
         if r.target_bucket_id is not None and r.target_bucket_id not in seen_ids:
             errors.append(
-                f"การย้ายหมวดของ '{r.old_bucket_id}': ปลายทาง '{r.target_bucket_id}' ไม่มีอยู่ในเป้าหมาย Buckets"
+                "มีสินทรัพย์ที่จะย้ายไป Bucket ที่ไม่มีอยู่ในแผนนี้แล้ว กรุณาบันทึกแบบร่างใหม่"
             )
 
     # 5. Matrix weights validation (AC12)
@@ -108,15 +108,16 @@ def validate_bucket_plan_completeness(
         col_sums: Dict[str, Decimal] = {b_id: Decimal("0.00") for b_id in seen_ids}
         for c in draft.mapping_weights:
             if c.bucket_id not in col_sums:
-                errors.append(f"เมทริกซ์อ้างถึง Bucket ID '{c.bucket_id}' ที่ไม่มีอยู่จริง")
+                errors.append("แผนแบ่งเงินอ้างถึง Bucket ที่ไม่มีอยู่ในแผนนี้แล้ว กรุณาบันทึกแบบร่างใหม่")
             else:
                 col_sums[c.bucket_id] += c.portfolio_weight_percent
 
+        bucket_names = {b.bucket_id: b.name for b in draft.purpose_buckets}
         for b_id, expected_pct in bucket_targets.items():
             actual_col_pct = col_sums.get(b_id, Decimal("0.00"))
             if abs(actual_col_pct - expected_pct) > PERCENT_TOLERANCE:
                 errors.append(
-                    f"เมทริกซ์คอลัมน์ Bucket '{b_id}': ผลรวมน้ำหนัก ({actual_col_pct}%) ไม่ตรงกับเป้าหมาย Bucket ({expected_pct}%)"
+                    f"Bucket '{bucket_names[b_id]}': เงินที่แบ่งเข้ามารวม {actual_col_pct}% ไม่ตรงกับเป้าหมาย {expected_pct}%"
                 )
 
         # Check row sums match axis targets if provided
@@ -126,11 +127,11 @@ def validate_bucket_plan_completeness(
                 if c.axis_allocation_id in row_sums:
                     row_sums[c.axis_allocation_id] += c.portfolio_weight_percent
 
-            for cat, expected_row_pct in axis_allocation_targets.items():
+            for row_no, (cat, expected_row_pct) in enumerate(axis_allocation_targets.items(), 1):
                 actual_row_pct = row_sums.get(cat, Decimal("0.00"))
                 if abs(actual_row_pct - expected_row_pct) > PERCENT_TOLERANCE:
                     errors.append(
-                        f"เมทริกซ์แถวหมวด '{cat}': ผลรวมน้ำหนัก ({actual_row_pct}%) ไม่ตรงกับเป้าหมายแกนหลัก ({expected_row_pct}%)"
+                        f"หมวดที่ {row_no} ในแกนหลัก: เงินที่แบ่งออกไปรวม {actual_row_pct}% ไม่ตรงกับเป้าหมาย {expected_row_pct}%"
                     )
 
     return errors

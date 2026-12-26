@@ -61,7 +61,7 @@ class TestExecuteTrade:
             symbol="PTT", asset_type="Stock", action="buy",
             units=1000, price=30.0, currency="THB",
         )
-        with pytest.raises(ValueError, match="Insufficient units to sell"):
+        with pytest.raises(ValueError, match="มีไม่พอขาย"):
             pt._execute_trade_locked(
                 symbol="PTT", asset_type="Stock", action="sell",
                 units=2000, price=35.0, currency="THB",
@@ -186,7 +186,7 @@ class TestManageCashFlow:
     def test_withdraw_insufficient_raises(self, isolated_portfolio):
         pt = isolated_portfolio
         pt._manage_cash_flow_locked(10_000.0, "deposit", "THB")
-        with pytest.raises(ValueError, match="Insufficient cash"):
+        with pytest.raises(ValueError, match="เงินสด THB ไม่พอ"):
             pt._manage_cash_flow_locked(20_000.0, "withdraw", "THB")
 
     def test_invalid_action_raises(self, isolated_portfolio):

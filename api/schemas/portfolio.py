@@ -4,6 +4,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import date
 from decimal import Decimal
 
+from tools.portfolio.domain.trade_rows import with_lowercase_copies
+
+
 class DividendRoundDTO(BaseModel):
     symbol: str
     ex_date: str
@@ -96,6 +99,7 @@ class ActualHoldingDTO(BaseModel):
     dividend_withholding_rate: Optional[float] = None
     market: Optional[Literal["TH", "US"]] = None
     fundamentals_updated_at: Optional[float] = None
+    price_as_of: Optional[str] = None  # day (Bangkok) the current price is from
     pvd_valuation: Optional[PvdHoldingValuationDTO] = None
 
 
@@ -124,6 +128,15 @@ class EditIncomeRequestDTO(BaseModel):
     notes: Optional[str] = None
 
 
+class ConfirmDividendRequestDTO(BaseModel):
+    """A dividend past its pay date has arrived; ``amount`` is in the currency it was paid in."""
+
+    symbol: str
+    ex_date: str
+    amount: Optional[float] = Field(default=None, gt=0)
+    already_in_cash: bool = False
+
+
 class IncomeRecordDTO(BaseModel):
     income_id: str
     income_type: Literal["Dividend", "Interest", "Rental", "Other"]
@@ -132,6 +145,8 @@ class IncomeRecordDTO(BaseModel):
     source_symbol: Optional[str] = None
     notes: str = ""
     recorded_at: Optional[str] = None
+    cash_currency: Optional[Literal["THB", "USD"]] = None
+    cash_amount: Optional[float] = None
 
 
 class ActualPortfolioStateDTO(BaseModel):
@@ -142,6 +157,8 @@ class ActualPortfolioStateDTO(BaseModel):
     allocation_targets: list[AllocationTargetDTO] = []
     holdings: list[ActualHoldingDTO] = []
     income_records: list[IncomeRecordDTO] = []
+    # Dividends of shares since sold in full; part of the dividend totals in summary.
+    closed_dividend_rounds: list[DividendRoundDTO] = []
     price_refresh_info: Optional[dict[str, str]] = None
     allocation_policy: Optional[dict[str, Any]] = None
     allocation_plan_origin: Optional[dict[str, Any]] = None
@@ -240,10 +257,6 @@ class PerformanceSnapshotDTO(BaseModel):
     Accrued_Dividend_Receivable_THB: Optional[float] = None
     Economic_NAV_THB: Optional[float] = None
     Realized_PnL_Total: Optional[float] = None
-    # Profit since the first trade and since the day before; all rows of one answer have the same source
-    Profit_Unrealized: Optional[float] = None
-    Profit_Realized: Optional[float] = None
-    Profit_Day: Optional[float] = None
     Asset_Class_Values_THB: Optional[dict[str, float]] = None
     coverage_warning: Optional[str] = None
 
@@ -256,13 +269,15 @@ class PerformanceSnapshotDTO(BaseModel):
         return self
 
 
-class YearPointDTO(BaseModel):
-    """Returns in percent since the start of the year."""
+class PeriodPointDTO(BaseModel):
+    """Returns in percent and profit in THB since the start of the period, and the value of the day."""
 
     day: str
     portfolio_pct: float
     index_pct: float
     held_pct: Optional[float] = None
+    profit: float
+    value: float  # with the cash known that day
 
 
 class MonthReturnDTO(BaseModel):
@@ -276,10 +291,60 @@ class AssetProfitDTO(BaseModel):
     profit: float
 
 
-class YearResultDTO(BaseModel):
-    """One year in THB, without cash and dividends."""
+class BuyResultDTO(BaseModel):
+    """One purchase in THB: what its units were sold for, or are worth on the latest day."""
 
-    year: int
+    symbol: str
+    day: str
+    paid: float
+    profit: float
+    pct: float
+    held: bool
+
+
+class TradedAssetDTO(BaseModel):
+    """An asset held or traded in the period."""
+
+    symbol: str
+    buys: int
+    sells: int
+    bought: float
+    sold: float
+    days_held: int  # since its first purchase up to the end of the period
+    held: bool
+
+
+class TradingSummaryDTO(BaseModel):
+    buys: int
+    sells: int
+    bought: float
+    sold: float
+    sold_after_days: Optional[int] = None  # average, by the money paid; not given without a sale
+    sold_after_min: Optional[int] = None
+    sold_after_max: Optional[int] = None
+    best_buys: list[BuyResultDTO]
+    worst_buys: list[BuyResultDTO]
+    assets: list[TradedAssetDTO]
+
+
+class SymbolAmountDTO(BaseModel):
+    symbol: str
+    amount: float
+
+
+class MoneyMovesDTO(BaseModel):
+    """Dividends by pay date and money paid in or taken out, in THB; not part of any return."""
+
+    dividends: float
+    dividends_waiting: float
+    dividends_by_symbol: list[SymbolAmountDTO]
+    deposited: Optional[float] = None  # not given when none was ever recorded
+    withdrawn: Optional[float] = None
+
+
+class PeriodResultDTO(BaseModel):
+    """One period in THB, without cash and dividends."""
+
     measured_from: str
     last_day: str
     start_value: float
@@ -289,13 +354,21 @@ class YearResultDTO(BaseModel):
     realized: float
     unrealized_change: float
     portfolio_pct: float
-    index_pct: float
-    held_pct: Optional[float] = None  # the assets of the start of the year left alone
+    index_pct: float  # in THB: the two below together
+    index_usd_pct: float
+    usd_thb_pct: float
+    held_pct: Optional[float] = None  # the assets of the start left alone
     index_profit: Optional[float] = None  # the same money put into the index on the same days
     assets: list[AssetProfitDTO]
     estimated_trades: list[str]
-    points: list[YearPointDTO]
+    points: list[PeriodPointDTO]
     months: list[MonthReturnDTO]
+    trading: TradingSummaryDTO
+    money: MoneyMovesDTO
+
+
+class YearResultDTO(PeriodResultDTO):
+    year: int
 
 
 class YearlyProblemDTO(BaseModel):
@@ -314,8 +387,11 @@ class YearlyReportDTO(BaseModel):
     refreshing: bool
     problem: Optional[YearlyProblemDTO] = None  # why there are no years, or why they are not up to date
     built_at: Optional[str] = None  # Bangkok time the prices were read
-    late_navs: list[LateNavDTO] = []  # in the latest year
-    years: list[YearResultDTO]
+    late_navs: list[LateNavDTO] = []  # in every period that ends on the latest day
+    cash_from: Optional[str] = None  # first day with cash on record; the values before it are without
+    recent: Optional[PeriodResultDTO] = None  # the last 30 days
+    years: list[YearResultDTO]  # latest first
+    since_start: Optional[PeriodResultDTO] = None  # from the first trade; not given when it is the only year
 
 
 class JournalEntryDTO(BaseModel):
@@ -415,9 +491,7 @@ class TransactionItemDTO(BaseModel):
     @classmethod
     def _normalize_keys(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            normalized = {k.lower(): v for k, v in data.items()}
-            normalized.update(data)
-            return normalized
+            return with_lowercase_copies(data)
         return data
 
     @field_validator("action", mode="before")
@@ -498,6 +572,8 @@ class SyncDividendsResponseDTO(BaseModel):
     fx_estimated_rounds: list[str] = Field(default_factory=list)
     # "SYMBOL ex-date" of synced rounds replaced by a payout the user recorded.
     replaced_by_recorded: list[str] = Field(default_factory=list)
+    # Symbols the provider gave nothing for; their earlier rounds were kept.
+    fetch_failed: list[str] = Field(default_factory=list)
     details: dict[str, list[DividendRoundDTO]]
 
 
@@ -509,6 +585,20 @@ class CashFlowRequestDTO(BaseModel):
     date: Optional[str] = None
     notes: str = ""
     idempotency_key: Optional[str] = None
+
+
+class CashFlowItemDTO(BaseModel):
+    """One recorded deposit or withdrawal; amount is always positive."""
+
+    event_id: str
+    action: Literal["deposit", "withdraw"]
+    amount: float
+    currency: Literal["THB", "USD"]
+    date: str
+    notes: str = ""
+    # Set when this entry cancels an earlier one.
+    reverses_event_id: Optional[str] = None
+    can_undo: bool = False
 
 
 class IncomeRequestDTO(BaseModel):
@@ -526,6 +616,8 @@ class EditHoldingRequestDTO(BaseModel):
     asset_type: Optional[str] = None
     reason: str = ""
     bucket_id: Optional[str] = None
+    # True takes the holding out of its bucket; a null bucket_id means "leave as it is".
+    reset_bucket: bool = False
     dividend_withholding_rate: Optional[float] = Field(default=None, ge=0, le=1)
     # True clears a per-holding override back to the currency default (THB 10% / USD 15%).
     reset_dividend_withholding_rate: bool = False

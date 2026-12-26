@@ -22,7 +22,7 @@ from tools.portfolio.adapters.markdown.identity import portfolio_note_identity
 from tools.portfolio.adapters.markdown.paths import get_vault_path
 from tools.tool_errors import LOCK_TIMEOUT, validation_error
 from .core import _load_or_init, _recalc_all, _get_portfolio_lock
-from tools.portfolio.domain.calculations import passive_income_ytd_as_of
+from tools.portfolio.domain.calculations import compute_passive_income_ytd
 from .models import _now_iso, GoalItem, GoalsState, PortfolioState
 from tools.portfolio.domain.models import MONEY_QUANTUM, quantize_decimal, to_decimal
 from .constants import (
@@ -327,7 +327,7 @@ def _compute_structured_goals(
         ))
         total_cash_thb = cash_thb + cash_usd * current_fx
         nav = to_decimal(p_state.summary.total_value_thb)
-        passive_ytd = to_decimal(passive_income_ytd_as_of(p_state.summary, _now_iso()))
+        passive_ytd = to_decimal(compute_passive_income_ytd(p_state, _now_iso()))
 
         if g.goal_type == "nav_target":
             current_d = nav

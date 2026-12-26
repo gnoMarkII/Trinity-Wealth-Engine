@@ -14,6 +14,7 @@ from tools.portfolio.domain.calculations import (
     replay_symbol_ledger,
     apply_cash_delta,
     assert_ledger_backs_holding,
+    close_holding,
     compute_realized_pnl_ytd,
     extract_active_ledger_identities,
     recalc_all,
@@ -324,7 +325,7 @@ class BatchTradeImportService:
                         h.avg_cost_thb = final_avg
                 else:
                     if h:
-                        state.holdings = [item for item in state.holdings if item.symbol != sym]
+                        close_holding(state, sym)
 
             state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(all_ledger_rows, _now_iso())
             recalc_all(state)

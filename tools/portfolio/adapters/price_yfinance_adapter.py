@@ -71,6 +71,13 @@ def _fetch_fx_rate() -> Optional[float]:
     return rate
 
 
+# An answer from Yahoo without any of these is only a label, not news about the company
+_COMPANY_FIGURES = (
+    "regularMarketPrice", "currentPrice", "marketCap", "trailingPE", "peRatio", "trailingEps", "epsTrailingTwelveMonths",
+    "payoutRatio", "dividendRate", "trailingAnnualDividendRate", "dividendYield", "trailingAnnualDividendYield",
+)
+
+
 class PriceYFinanceAdapter(MarketPricePort):
     """yfinance market price, FX rate, and fundamentals adapter with in-memory TTL caching."""
 
@@ -241,6 +248,10 @@ class PriceYFinanceAdapter(MarketPricePort):
                 with check("portfolio.fundamentals", h.symbol) as answer:
                     info = answer.got(tk.info or {})
 
+                if all(info.get(name) is None for name in _COMPANY_FIGURES):
+                    results[h.symbol] = "error: no company figures (kept previous)"
+                    return
+
                 pe = info.get("trailingPE") or info.get("peRatio")
                 eps = info.get("trailingEps") or info.get("epsTrailingTwelveMonths")
                 payout = info.get("payoutRatio")
@@ -252,16 +263,14 @@ class PriceYFinanceAdapter(MarketPricePort):
 
                 if long_name and isinstance(long_name, str):
                     h.company_name = long_name
-                if pe is not None:
-                    h.pe_ratio = float(pe)
-                if eps is not None:
-                    h.eps = float(eps)
+                # What Yahoo no longer gives is gone (a loss has no P/E), so nothing old is kept
+                h.pe_ratio = float(pe) if pe is not None else None
+                h.eps = float(eps) if eps is not None else None
+                h.payout_ratio = None
                 if payout is not None and payout > 0:
                     h.payout_ratio = float(payout * 100) if payout <= 1.0 else float(payout)
-                if mcap is not None and mcap > 0:
-                    h.market_cap_value = float(mcap)
-                if div_rate is not None and div_rate >= 0:
-                    h.dividend_per_share = float(div_rate)
+                h.market_cap_value = float(mcap) if mcap is not None and mcap > 0 else None
+                h.dividend_per_share = float(div_rate) if div_rate is not None and div_rate >= 0 else None
 
                 div_yield_val = None
                 if div_yield_raw is not None and div_yield_raw >= 0:
@@ -270,8 +279,7 @@ class PriceYFinanceAdapter(MarketPricePort):
                 elif trailing_yield_raw is not None and trailing_yield_raw >= 0:
                     div_yield_val = float(trailing_yield_raw * 100)
 
-                if div_yield_val is not None:
-                    h.dividend_yield = round(div_yield_val, 2)
+                h.dividend_yield = round(div_yield_val, 2) if div_yield_val is not None else None
 
                 h.fundamentals_updated_at = now
                 results[h.symbol] = "ok"

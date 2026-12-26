@@ -1397,6 +1397,101 @@
         }
       }
     },
+    "/api/portfolio/actual/cashflows": {
+      "get": {
+        "summary": "List Cash Flows Endpoint",
+        "description": "Recorded deposits and withdrawals, newest first.",
+        "operationId": "list_cash_flows_endpoint_api_portfolio_actual_cashflows_get",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CashFlowItemDTO"
+                  },
+                  "title": "Response List Cash Flows Endpoint Api Portfolio Actual Cashflows Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/actual/cashflows/{event_id}/undo": {
+      "post": {
+        "summary": "Undo Cash Flow Endpoint",
+        "description": "Cancel a mistaken deposit or withdrawal by recording its opposite.",
+        "operationId": "undo_cash_flow_endpoint_api_portfolio_actual_cashflows__event_id__undo_post",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActualPortfolioStateDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/actual/income": {
       "post": {
         "summary": "Record Income Endpoint",
@@ -1419,6 +1514,57 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/IncomeRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActualPortfolioStateDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/portfolio/actual/dividends/confirm": {
+      "post": {
+        "summary": "Confirm Dividend Endpoint",
+        "description": "Record that a dividend arrived: it leaves the waiting list and is added to cash.",
+        "operationId": "confirm_dividend_endpoint_api_portfolio_actual_dividends_confirm_post",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmDividendRequestDTO"
               }
             }
           }
@@ -2557,7 +2703,7 @@
     "/api/portfolio/actual/yearly": {
       "get": {
         "summary": "Get Yearly Report",
-        "description": "What each calendar year earned. Ask again after a few seconds while ``refreshing``.",
+        "description": "What the last 30 days, each calendar year and the whole time earned.\n\nAsk again after a few seconds while ``refreshing``.",
         "operationId": "get_yearly_report_api_portfolio_actual_yearly_get",
         "parameters": [
           {
@@ -2598,7 +2744,7 @@
     "/api/portfolio/actual/yearly/refresh": {
       "post": {
         "summary": "Refresh Yearly Report",
-        "description": "Read the prices again and work the years out anew, in the background. Follow it with the GET above.",
+        "description": "Read the prices again and work every period out anew, in the background. Follow it with the GET above.",
         "operationId": "refresh_yearly_report_api_portfolio_actual_yearly_refresh_post",
         "parameters": [
           {
@@ -13404,6 +13550,17 @@
             ],
             "title": "Fundamentals Updated At"
           },
+          "price_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price As Of"
+          },
           "pvd_valuation": {
             "anyOf": [
               {
@@ -13481,6 +13638,14 @@
             },
             "type": "array",
             "title": "Income Records",
+            "default": []
+          },
+          "closed_dividend_rounds": {
+            "items": {
+              "$ref": "#/components/schemas/DividendRoundDTO"
+            },
+            "type": "array",
+            "title": "Closed Dividend Rounds",
             "default": []
           },
           "price_refresh_info": {
@@ -15657,6 +15822,45 @@
         ],
         "title": "BucketSimulationDTO"
       },
+      "BuyResultDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "paid": {
+            "type": "number",
+            "title": "Paid"
+          },
+          "profit": {
+            "type": "number",
+            "title": "Profit"
+          },
+          "pct": {
+            "type": "number",
+            "title": "Pct"
+          },
+          "held": {
+            "type": "boolean",
+            "title": "Held"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "day",
+          "paid",
+          "profit",
+          "pct",
+          "held"
+        ],
+        "title": "BuyResultDTO",
+        "description": "One purchase in THB: what its units were sold for, or are worth on the latest day."
+      },
       "CalendarEventDTO": {
         "properties": {
           "ticker": {
@@ -15741,6 +15945,69 @@
           "bucket"
         ],
         "title": "CalendarEventDTO"
+      },
+      "CashFlowItemDTO": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "title": "Event Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "deposit",
+              "withdraw"
+            ],
+            "title": "Action"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "THB",
+              "USD"
+            ],
+            "title": "Currency"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          },
+          "reverses_event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverses Event Id"
+          },
+          "can_undo": {
+            "type": "boolean",
+            "title": "Can Undo",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "action",
+          "amount",
+          "currency",
+          "date"
+        ],
+        "title": "CashFlowItemDTO",
+        "description": "One recorded deposit or withdrawal; amount is always positive."
       },
       "CashFlowRequestDTO": {
         "properties": {
@@ -16182,6 +16449,42 @@
         },
         "type": "object",
         "title": "ConfirmAxisRequest"
+      },
+      "ConfirmDividendRequestDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "ex_date": {
+            "type": "string",
+            "title": "Ex Date"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "already_in_cash": {
+            "type": "boolean",
+            "title": "Already In Cash",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "ex_date"
+        ],
+        "title": "ConfirmDividendRequestDTO",
+        "description": "A dividend past its pay date has arrived; ``amount`` is in the currency it was paid in."
       },
       "ConfirmEssenceRequest": {
         "properties": {
@@ -19950,6 +20253,11 @@
               }
             ],
             "title": "Bucket Id"
+          },
+          "reset_bucket": {
+            "type": "boolean",
+            "title": "Reset Bucket",
+            "default": false
           },
           "dividend_withholding_rate": {
             "anyOf": [
@@ -25402,6 +25710,32 @@
               }
             ],
             "title": "Recorded At"
+          },
+          "cash_currency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "THB",
+                  "USD"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Currency"
+          },
+          "cash_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Amount"
           }
         },
         "type": "object",
@@ -28382,6 +28716,55 @@
         ],
         "title": "MetalsCotResponse"
       },
+      "MoneyMovesDTO": {
+        "properties": {
+          "dividends": {
+            "type": "number",
+            "title": "Dividends"
+          },
+          "dividends_waiting": {
+            "type": "number",
+            "title": "Dividends Waiting"
+          },
+          "dividends_by_symbol": {
+            "items": {
+              "$ref": "#/components/schemas/SymbolAmountDTO"
+            },
+            "type": "array",
+            "title": "Dividends By Symbol"
+          },
+          "deposited": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deposited"
+          },
+          "withdrawn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withdrawn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dividends",
+          "dividends_waiting",
+          "dividends_by_symbol"
+        ],
+        "title": "MoneyMovesDTO",
+        "description": "Dividends by pay date and money paid in or taken out, in THB; not part of any return."
+      },
       "MonthReturnDTO": {
         "properties": {
           "month": {
@@ -30201,39 +30584,6 @@
             ],
             "title": "Realized Pnl Total"
           },
-          "Profit_Unrealized": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Profit Unrealized"
-          },
-          "Profit_Realized": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Profit Realized"
-          },
-          "Profit_Day": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Profit Day"
-          },
           "Asset_Class_Values_THB": {
             "anyOf": [
               {
@@ -30269,6 +30619,182 @@
           "Cash_Balance"
         ],
         "title": "PerformanceSnapshotDTO"
+      },
+      "PeriodPointDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "portfolio_pct": {
+            "type": "number",
+            "title": "Portfolio Pct"
+          },
+          "index_pct": {
+            "type": "number",
+            "title": "Index Pct"
+          },
+          "held_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Pct"
+          },
+          "profit": {
+            "type": "number",
+            "title": "Profit"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "portfolio_pct",
+          "index_pct",
+          "profit",
+          "value"
+        ],
+        "title": "PeriodPointDTO",
+        "description": "Returns in percent and profit in THB since the start of the period, and the value of the day."
+      },
+      "PeriodResultDTO": {
+        "properties": {
+          "measured_from": {
+            "type": "string",
+            "title": "Measured From"
+          },
+          "last_day": {
+            "type": "string",
+            "title": "Last Day"
+          },
+          "start_value": {
+            "type": "number",
+            "title": "Start Value"
+          },
+          "net_bought": {
+            "type": "number",
+            "title": "Net Bought"
+          },
+          "profit": {
+            "type": "number",
+            "title": "Profit"
+          },
+          "end_value": {
+            "type": "number",
+            "title": "End Value"
+          },
+          "realized": {
+            "type": "number",
+            "title": "Realized"
+          },
+          "unrealized_change": {
+            "type": "number",
+            "title": "Unrealized Change"
+          },
+          "portfolio_pct": {
+            "type": "number",
+            "title": "Portfolio Pct"
+          },
+          "index_pct": {
+            "type": "number",
+            "title": "Index Pct"
+          },
+          "index_usd_pct": {
+            "type": "number",
+            "title": "Index Usd Pct"
+          },
+          "usd_thb_pct": {
+            "type": "number",
+            "title": "Usd Thb Pct"
+          },
+          "held_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Pct"
+          },
+          "index_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Profit"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AssetProfitDTO"
+            },
+            "type": "array",
+            "title": "Assets"
+          },
+          "estimated_trades": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Estimated Trades"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PeriodPointDTO"
+            },
+            "type": "array",
+            "title": "Points"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/MonthReturnDTO"
+            },
+            "type": "array",
+            "title": "Months"
+          },
+          "trading": {
+            "$ref": "#/components/schemas/TradingSummaryDTO"
+          },
+          "money": {
+            "$ref": "#/components/schemas/MoneyMovesDTO"
+          }
+        },
+        "type": "object",
+        "required": [
+          "measured_from",
+          "last_day",
+          "start_value",
+          "net_bought",
+          "profit",
+          "end_value",
+          "realized",
+          "unrealized_change",
+          "portfolio_pct",
+          "index_pct",
+          "index_usd_pct",
+          "usd_thb_pct",
+          "assets",
+          "estimated_trades",
+          "points",
+          "months",
+          "trading",
+          "money"
+        ],
+        "title": "PeriodResultDTO",
+        "description": "One period in THB, without cash and dividends."
       },
       "PersonalAxisCheckItem": {
         "properties": {
@@ -38400,6 +38926,24 @@
         ],
         "title": "SummaryResponse"
       },
+      "SymbolAmountDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "amount"
+        ],
+        "title": "SymbolAmountDTO"
+      },
       "SyncDividendsResponseDTO": {
         "properties": {
           "synced_symbols": {
@@ -38456,6 +39000,13 @@
             },
             "type": "array",
             "title": "Replaced By Recorded"
+          },
+          "fetch_failed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fetch Failed"
           },
           "details": {
             "additionalProperties": {
@@ -39910,6 +40461,50 @@
         ],
         "title": "TradeRequestDTO"
       },
+      "TradedAssetDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "buys": {
+            "type": "integer",
+            "title": "Buys"
+          },
+          "sells": {
+            "type": "integer",
+            "title": "Sells"
+          },
+          "bought": {
+            "type": "number",
+            "title": "Bought"
+          },
+          "sold": {
+            "type": "number",
+            "title": "Sold"
+          },
+          "days_held": {
+            "type": "integer",
+            "title": "Days Held"
+          },
+          "held": {
+            "type": "boolean",
+            "title": "Held"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "buys",
+          "sells",
+          "bought",
+          "sold",
+          "days_held",
+          "held"
+        ],
+        "title": "TradedAssetDTO",
+        "description": "An asset held or traded in the period."
+      },
       "TraderClassPositionSchema": {
         "properties": {
           "class_name": {
@@ -39952,6 +40547,91 @@
           "net_contracts"
         ],
         "title": "TraderClassPositionSchema"
+      },
+      "TradingSummaryDTO": {
+        "properties": {
+          "buys": {
+            "type": "integer",
+            "title": "Buys"
+          },
+          "sells": {
+            "type": "integer",
+            "title": "Sells"
+          },
+          "bought": {
+            "type": "number",
+            "title": "Bought"
+          },
+          "sold": {
+            "type": "number",
+            "title": "Sold"
+          },
+          "sold_after_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sold After Days"
+          },
+          "sold_after_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sold After Min"
+          },
+          "sold_after_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sold After Max"
+          },
+          "best_buys": {
+            "items": {
+              "$ref": "#/components/schemas/BuyResultDTO"
+            },
+            "type": "array",
+            "title": "Best Buys"
+          },
+          "worst_buys": {
+            "items": {
+              "$ref": "#/components/schemas/BuyResultDTO"
+            },
+            "type": "array",
+            "title": "Worst Buys"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/TradedAssetDTO"
+            },
+            "type": "array",
+            "title": "Assets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "buys",
+          "sells",
+          "bought",
+          "sold",
+          "best_buys",
+          "worst_buys",
+          "assets"
+        ],
+        "title": "TradingSummaryDTO"
       },
       "TransactionItemDTO": {
         "properties": {
@@ -42976,47 +43656,8 @@
         ],
         "title": "WeeklyPortfolioMatrixRowDTO"
       },
-      "YearPointDTO": {
-        "properties": {
-          "day": {
-            "type": "string",
-            "title": "Day"
-          },
-          "portfolio_pct": {
-            "type": "number",
-            "title": "Portfolio Pct"
-          },
-          "index_pct": {
-            "type": "number",
-            "title": "Index Pct"
-          },
-          "held_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Held Pct"
-          }
-        },
-        "type": "object",
-        "required": [
-          "day",
-          "portfolio_pct",
-          "index_pct"
-        ],
-        "title": "YearPointDTO",
-        "description": "Returns in percent since the start of the year."
-      },
       "YearResultDTO": {
         "properties": {
-          "year": {
-            "type": "integer",
-            "title": "Year"
-          },
           "measured_from": {
             "type": "string",
             "title": "Measured From"
@@ -43057,6 +43698,14 @@
             "type": "number",
             "title": "Index Pct"
           },
+          "index_usd_pct": {
+            "type": "number",
+            "title": "Index Usd Pct"
+          },
+          "usd_thb_pct": {
+            "type": "number",
+            "title": "Usd Thb Pct"
+          },
           "held_pct": {
             "anyOf": [
               {
@@ -43095,7 +43744,7 @@
           },
           "points": {
             "items": {
-              "$ref": "#/components/schemas/YearPointDTO"
+              "$ref": "#/components/schemas/PeriodPointDTO"
             },
             "type": "array",
             "title": "Points"
@@ -43106,11 +43755,20 @@
             },
             "type": "array",
             "title": "Months"
+          },
+          "trading": {
+            "$ref": "#/components/schemas/TradingSummaryDTO"
+          },
+          "money": {
+            "$ref": "#/components/schemas/MoneyMovesDTO"
+          },
+          "year": {
+            "type": "integer",
+            "title": "Year"
           }
         },
         "type": "object",
         "required": [
-          "year",
           "measured_from",
           "last_day",
           "start_value",
@@ -43121,13 +43779,17 @@
           "unrealized_change",
           "portfolio_pct",
           "index_pct",
+          "index_usd_pct",
+          "usd_thb_pct",
           "assets",
           "estimated_trades",
           "points",
-          "months"
+          "months",
+          "trading",
+          "money",
+          "year"
         ],
-        "title": "YearResultDTO",
-        "description": "One year in THB, without cash and dividends."
+        "title": "YearResultDTO"
       },
       "YearlyProblemDTO": {
         "properties": {
@@ -43194,12 +43856,43 @@
             "title": "Late Navs",
             "default": []
           },
+          "cash_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash From"
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeriodResultDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "years": {
             "items": {
               "$ref": "#/components/schemas/YearResultDTO"
             },
             "type": "array",
             "title": "Years"
+          },
+          "since_start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeriodResultDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

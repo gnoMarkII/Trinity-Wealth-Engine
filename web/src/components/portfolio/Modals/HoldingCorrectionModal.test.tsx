@@ -125,4 +125,36 @@ describe('HoldingCorrectionModal', () => {
     render(<HoldingCorrectionModal portfolioId="default" holding={holding} targets={[]} onClose={vi.fn()} onSuccess={vi.fn()} />)
     expect(screen.queryByLabelText(/กลับไปใช้ยอดจาก sync/)).not.toBeInTheDocument()
   })
+
+  it.each([
+    ['AAPL', { asset_type: 'Stock', avg_cost_usd: 150.25 }, 'USD', '150.25'],
+    ['GOLD-99.99', { asset_type: 'Gold', avg_cost_usd: 4000, avg_cost_thb: 130000 }, 'USD', '4000'],
+    ['K-FUND', { asset_type: 'Fund', avg_cost_thb: 12.5 }, 'THB', '12.5'],
+  ])('asks for the cost of %s in the currency it is kept in', (symbol, over, currency, value) => {
+    const holding = { symbol, units: 10, market_value_thb: 1, ...over } as ActualHoldingDTO
+    render(<HoldingCorrectionModal portfolioId="default" holding={holding} targets={[]} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText(`ต้นทุนเฉลี่ยต่อหน่วย (${currency})`)).toHaveValue(Number(value))
+  })
+
+  it('takes a holding out of its bucket without sending its units or cost', async () => {
+    vi.mocked(api.editHolding).mockReset().mockResolvedValue({} as any)
+    const holding = {
+      symbol: 'AAPL', asset_type: 'Stock', units: 10, avg_cost_usd: 150, market_value_thb: 1, bucket_id: 'core',
+      accumulated_dividend_thb: 25,
+    } as ActualHoldingDTO
+    const targets = [{ bucket_id: 'core', name: 'Core', target_percent: 100 }] as any
+    render(<HoldingCorrectionModal portfolioId="default" holding={holding} targets={targets} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    const bucket = screen.getByRole('option', { name: 'Core' }).closest('select')!
+    fireEvent.change(bucket, { target: { value: '' } })
+    fireEvent.submit(bucket.closest('form')!)
+    await waitFor(() => {
+      expect(api.editHolding).toHaveBeenCalledWith(
+        'AAPL',
+        expect.objectContaining({
+          bucket_id: null, reset_bucket: true, units: null, avg_cost: null, accumulated_dividend_thb: null,
+        }),
+        'default',
+      )
+    })
+  })
 })

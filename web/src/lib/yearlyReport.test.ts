@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import type { YearlyProblemDTO, YearResultDTO } from '../api/types'
-import { lateNavTexts, moneyParts, periodOf, problemText, signedBaht, signedPct, verdictOf } from './yearlyReport'
+import type { PeriodResultDTO, YearlyProblemDTO, YearlyReportDTO, YearResultDTO } from '../api/types'
+import {
+  dayChanges,
+  lateNavTexts,
+  periodsOf,
+  problemText,
+  signedBaht,
+  signedPct,
+  verdictOf,
+  weekdayOf,
+  weekOf,
+} from './yearlyReport'
 
-const year = (changes: Partial<YearResultDTO> = {}): YearResultDTO => ({
-  year: 2026,
+const result = (changes: Partial<PeriodResultDTO> = {}): PeriodResultDTO => ({
   measured_from: '2025-12-31',
   last_day: '2026-12-24',
   start_value: 300_000,
@@ -14,6 +23,10 @@ const year = (changes: Partial<YearResultDTO> = {}): YearResultDTO => ({
   unrealized_change: -30_000,
   portfolio_pct: 14.8,
   index_pct: 17.5,
+  index_usd_pct: 8.6,
+  usd_thb_pct: 8.2,
+  trading: { buys: 0, sells: 0, bought: 0, sold: 0, best_buys: [], worst_buys: [], assets: [] },
+  money: { dividends: 0, dividends_waiting: 0, dividends_by_symbol: [] },
   held_pct: 6.2,
   index_profit: 86_000,
   assets: [],
@@ -22,9 +35,42 @@ const year = (changes: Partial<YearResultDTO> = {}): YearResultDTO => ({
   months: [],
   ...changes,
 })
-
+const year = (changes: Partial<YearResultDTO> = {}): YearResultDTO => ({ ...result(), year: 2026, ...changes })
 const firstYear = (changes: Partial<YearResultDTO> = {}) =>
   year({ year: 2025, measured_from: '2025-01-06', last_day: '2025-12-31', held_pct: null, ...changes })
+
+const report = (changes: Partial<YearlyReportDTO> = {}): YearlyReportDTO => ({
+  refreshing: false,
+  late_navs: [],
+  years: [year(), firstYear()],
+  recent: result({ measured_from: '2026-11-24' }),
+  since_start: result({ measured_from: '2025-01-06', held_pct: null }),
+  ...changes,
+})
+const only = (years: YearResultDTO[]) => periodsOf(report({ years, recent: null, since_start: null }))[0]!
+
+describe('periodsOf', () => {
+  it('lists the last 30 days, the years from the latest, and the whole time', () => {
+    const periods = periodsOf(report())
+    expect(periods.map(({ key, name, covers }) => [key, name, covers])).toEqual([
+      ['recent', '30 วันล่าสุด', 'ถึง 24 ธ.ค.'],
+      ['2026', 'ปี 2026', 'ถึง 24 ธ.ค.'],
+      ['2025', 'ปี 2025', 'เริ่ม 6 ม.ค.'],
+      ['start', 'ตั้งแต่เริ่ม', '6 ม.ค. 2025'],
+    ])
+    expect(periods.map((period) => period.running)).toEqual([false, true, false, false])
+  })
+
+  it('leaves out what the report does not have', () => {
+    expect(periodsOf(report({ years: [year()], recent: null, since_start: null })).map(({ key }) => key)).toEqual(['2026'])
+    expect(periodsOf(report({ years: [], recent: null, since_start: null }))).toEqual([])
+  })
+
+  it('says which part of a year is covered', () => {
+    expect(only([firstYear({ last_day: '2025-03-01' })]).covers).toBe('เริ่ม 6 ม.ค. ถึง 1 มี.ค.')
+    expect(only([year({ last_day: '2026-12-31' })]).covers).toBe('')
+  })
+})
 
 describe('verdictOf', () => {
   it.each([
@@ -37,51 +83,53 @@ describe('verdictOf', () => {
     [10, 9.6, 12, 'ปี 2026 ทำได้พอๆ กับ S&P 500 แต่แพ้การถือพอร์ตต้นปีไว้เฉยๆ'],
     [-20, -5, -8, 'ปี 2026 ยังแพ้ทั้ง S&P 500 และการถือพอร์ตต้นปีไว้เฉยๆ'],
   ])('portfolio %f, index %f, held %f', (portfolio_pct, index_pct, held_pct, sentence) => {
-    expect(verdictOf(year({ portfolio_pct, index_pct, held_pct }))).toBe(sentence)
+    expect(verdictOf(only([year({ portfolio_pct, index_pct, held_pct })]))).toBe(sentence)
   })
 
-  it('drops "still" once the year is over', () => {
-    expect(verdictOf(year({ last_day: '2026-12-31' }))).toBe('ปี 2026 แพ้ S&P 500 แต่ดีกว่าถือพอร์ตต้นปีไว้เฉยๆ')
+  it('drops "still" once the year is over, and for the other periods', () => {
+    expect(verdictOf(only([year({ last_day: '2026-12-31' })]))).toBe('ปี 2026 แพ้ S&P 500 แต่ดีกว่าถือพอร์ตต้นปีไว้เฉยๆ')
+    const [recent, , , start] = periodsOf(report())
+    expect(verdictOf(recent!)).toBe('30 วันล่าสุด แพ้ S&P 500 แต่ดีกว่าถือพอร์ตเดิมไว้เฉยๆ')
+    expect(verdictOf(start!)).toBe('ตั้งแต่เริ่ม แพ้ S&P 500')
   })
 
   it('names the asset behind more than half of the first year', () => {
     const won = { portfolio_pct: 36, index_pct: 4.6, profit: 1_000 }
-    const from = (symbol: string, profit: number) => firstYear({ ...won, assets: [{ symbol, profit }] })
+    const from = (symbol: string, profit: number) => only([firstYear({ ...won, assets: [{ symbol, profit }] })])
     expect(verdictOf(from('GOLD-99.99', 800))).toBe('ปี 2025 ชนะ S&P 500 กำไรส่วนใหญ่มาจากทองคำ')
     expect(verdictOf(from('MSFT', 501))).toBe('ปี 2025 ชนะ S&P 500 กำไรส่วนใหญ่มาจาก MSFT')
     expect(verdictOf(from('MSFT', 500))).toBe('ปี 2025 ชนะ S&P 500')
-    expect(verdictOf(firstYear({ ...won, profit: -100, assets: [{ symbol: 'MSFT', profit: 800 }] }))).toBe('ปี 2025 ชนะ S&P 500')
+    const lost = only([firstYear({ ...won, profit: -100, assets: [{ symbol: 'MSFT', profit: 800 }] })])
+    expect(verdictOf(lost)).toBe('ปี 2025 ชนะ S&P 500')
   })
 })
 
-describe('periodOf', () => {
-  it('says which part of the year is covered', () => {
-    expect(periodOf(year())).toBe('ถึง 24 ธ.ค.')
-    expect(periodOf(firstYear())).toBe('เริ่ม 6 ม.ค.')
-    expect(periodOf(firstYear({ last_day: '2025-03-01' }))).toBe('เริ่ม 6 ม.ค. ถึง 1 มี.ค.')
-    expect(periodOf(year({ last_day: '2026-12-31' }))).toBe('')
+describe('dayChanges', () => {
+  const point = (day: string, profit: number, portfolio_pct: number) => ({ day, profit, portfolio_pct, index_pct: 0, value: 0 })
+
+  it('takes the first point whole and the others against the day before', () => {
+    const days = dayChanges([point('2026-12-21', 100, 2), point('2026-12-22', 60, -1), point('2026-12-23', 60, -1)])
+    expect(days.map(({ day, profit }) => [day, profit])).toEqual([['2026-12-21', 100], ['2026-12-22', -40], ['2026-12-23', 0]])
+    expect(days.map(({ pct }) => Number(pct.toFixed(4)))).toEqual([2, -2.9412, 0])
+  })
+
+  it('counts a last day on a weekend with the Friday before, so that nothing gets lost', () => {
+    const days = dayChanges([point('2026-12-25', 50, 1), point('2026-12-27', 80, 1.5)])
+    expect(days.map(({ day, profit }) => [day, profit])).toEqual([['2026-12-25', 80]])
+    expect(days[0]!.pct).toBeCloseTo(1.5)
+  })
+
+  it('keeps a weekend day that has no day before it', () => {
+    expect(dayChanges([point('2026-12-27', 80, 1.5)])).toHaveLength(1)
+    expect(dayChanges([])).toEqual([])
   })
 })
 
-describe('moneyParts', () => {
-  const amounts = (result: YearResultDTO) => moneyParts(result).map((part) => [part.label, part.amount])
-
-  it('adds up to the value shown, in whole baht', () => {
-    const result = year({ start_value: 304_644.52, net_bought: 174_343.2, profit: 62_497.62, end_value: 541_485.34 })
-    expect(moneyParts(result).reduce((sum, part) => sum + part.amount, 0)).toBe(541_485)
-  })
-
-  it('names losses and net sales, and leaves out what is zero', () => {
-    expect(amounts(firstYear({ start_value: 0, net_bought: 500, profit: -100, end_value: 400 }))).toEqual([
-      ['ซื้อเพิ่มสุทธิ', 500],
-      ['ขาดทุน', -100],
-    ])
-    expect(amounts(year({ start_value: 1000, net_bought: -300, profit: 50, end_value: 750 }))).toEqual([
-      ['ต้นปี', 1000],
-      ['ขายออกสุทธิ', -300],
-      ['กำไร', 50],
-    ])
-  })
+it('counts weekdays and weeks from Monday', () => {
+  expect(['2026-12-21', '2026-12-25', '2026-12-27', '2026-12-28'].map(weekdayOf)).toEqual([0, 4, 6, 0])
+  expect(weekOf('2026-12-27')).toBe(weekOf('2026-12-21'))
+  expect(weekOf('2026-12-28')).toBe(weekOf('2026-12-27') + 1)
+  expect(weekOf('2027-01-01')).toBe(weekOf('2026-12-28'))
 })
 
 it('signs what is left after rounding', () => {

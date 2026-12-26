@@ -26,19 +26,20 @@ from tools.portfolio.domain.models import (
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.events import SystemJournalEvent
 from tools.portfolio.domain.mutation import PortfolioMutation
+from tools.portfolio.domain.trade_rows import units_text
 from tools.portfolio.domain.calculations import (
     calc_weighted_avg_cost,
     calc_realized_pnl,
     apply_cash_delta,
+    close_holding,
     compute_realized_pnl_ytd,
     is_listed_security,
     recalc_all,
     resum_holding_dividends,
-    resum_portfolio_dividends,
     seed_fx_if_missing,
     replay_symbol_ledger,
 )
-from tools.portfolio.domain.validator import validate_portfolio_id
+from tools.portfolio.domain.validator import validate_not_future, validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.journal_port import TradeJournalPort
@@ -168,6 +169,7 @@ class PortfolioTradingService:
             raise ValueError("action ต้องเป็น 'buy' หรือ 'sell'")
         if currency not in ("THB", "USD"):
             raise ValueError("currency ต้องเป็น 'THB' หรือ 'USD'")
+        validate_not_future(date, _now_iso())
 
         pid = validate_portfolio_id(portfolio_id)
         with self.repo.unit_of_work(pid) as uow:
@@ -211,7 +213,7 @@ class PortfolioTradingService:
                 "Timestamp": ts_str,
                 "Symbol": clean_sym,
                 "Action": action.upper(),
-                "Units": f"{units:g}",
+                "Units": units_text(units),
                 "Price": price_str,
                 "Currency": currency,
                 "FX_Rate": f"{trade_fx:.4f}" if currency == "USD" else "",
@@ -295,7 +297,7 @@ class PortfolioTradingService:
 
                 curr_prefix = "$" if currency == "USD" else "฿"
                 avg_text = f" (Avg cost updated to {curr_prefix}{new_avg:,.2f})" if old_units > _FLOAT_EPS else ""
-                res_str = f"[BUY] {clean_sym} {units:g} units @ {curr_prefix}{price:,.2f}{avg_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+                res_str = f"[BUY] {clean_sym} {units_text(units)} units @ {curr_prefix}{price:,.2f}{avg_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
 
             elif action == "sell":
                 if holding is None or holding.status == "archived" or holding.units <= _FLOAT_EPS:
@@ -308,7 +310,7 @@ class PortfolioTradingService:
                     raise ValueError(f"สินทรัพย์ {clean_sym} มี cost เป็น USD ไม่สามารถขายด้วย THB ได้")
 
                 if to_decimal(units) > holding.units + _DEC_EPS:
-                    raise ValueError(f"Insufficient units to sell for {clean_sym} (requested: {units:g}, available: {holding.units:g})")
+                    raise ValueError(f"{clean_sym} มีไม่พอขาย (ต้องการขาย {units_text(units)} หน่วย มีอยู่ {units_text(holding.units)} หน่วย)")
 
                 cash.units = apply_cash_delta(cash.units, quantize_decimal(cost_native, MONEY_QUANTUM))
                 avg_cost = (holding.avg_cost_usd if currency == "USD" else holding.avg_cost_thb) or 0.0
@@ -322,10 +324,10 @@ class PortfolioTradingService:
 
                 holding.units = max(Decimal("0"), holding.units - to_decimal(units))
                 if holding.units <= _FLOAT_EPS:
-                    state.holdings = [h for h in state.holdings if h.symbol != clean_sym]
+                    close_holding(state, clean_sym)
 
                 sign = "+" if realized_pnl >= 0 else ""
-                res_str = f"[SELL] {clean_sym} {units:g} units @ {price:,.2f} {currency} | Realized P/L: {sign}{realized_pnl:,.2f} {currency} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+                res_str = f"[SELL] {clean_sym} {units_text(units)} units @ {price:,.2f} {currency} | Realized P/L: {sign}{realized_pnl:,.2f} {currency} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
 
             existing_rows = uow.read_trade_log_locked()
             # A trade dated before any existing row of the same symbol changes the
@@ -377,7 +379,7 @@ class PortfolioTradingService:
                         else:
                             holding.avg_cost_thb = final_avg
                 elif holding is not None:
-                    state.holdings = [h for h in state.holdings if h.symbol != clean_sym]
+                    close_holding(state, clean_sym)
                 replay_tag = " (backdated, replayed)" if is_out_of_order else ""
                 if action == "buy":
                     curr_prefix = "$" if currency == "USD" else "฿"
@@ -385,7 +387,7 @@ class PortfolioTradingService:
                         f" (Avg cost updated to {curr_prefix}{final_avg:,.2f})" if final_units > units + _FLOAT_EPS else ""
                     )
                     res_str = (
-                        f"[BUY] {clean_sym} {units:g} units @ {curr_prefix}{price:,.2f}{replay_tag}{avg_text} | "
+                        f"[BUY] {clean_sym} {units_text(units)} units @ {curr_prefix}{price:,.2f}{replay_tag}{avg_text} | "
                         f"CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
                     )
                 if action == "sell":
@@ -394,7 +396,7 @@ class PortfolioTradingService:
                     fx_text = f" (FX {float(fx_part):+,.2f})" if fx_part else ""
                     sign = "+" if replayed_pnl >= 0 else ""
                     res_str = (
-                        f"[SELL] {clean_sym} {units:g} units @ {price:,.2f} {currency}{replay_tag} | "
+                        f"[SELL] {clean_sym} {units_text(units)} units @ {price:,.2f} {currency}{replay_tag} | "
                         f"Realized P/L: {sign}{replayed_pnl:,.2f} THB{fx_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
                     )
                 ledger_change = LedgerChange(kind="replace_all", rows=all_rows, tx_id=tx_id)
@@ -403,7 +405,7 @@ class PortfolioTradingService:
                 ledger_change = LedgerChange(kind="append", row=ledger_row, tx_id=tx_id)
             state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(all_rows, _now_iso())
 
-            content = f"**[TRADE NOTE - {clean_sym}]** {action.upper()} {units:g} @ {price:,.4f} {currency}"
+            content = f"**[TRADE NOTE - {clean_sym}]** {action.upper()} {units_text(units)} @ {price:,.4f} {currency}"
             if notes and notes.strip():
                 content += f" — {notes.strip()}"
             recalc_all(state)
@@ -630,6 +632,7 @@ class PortfolioTradingService:
         market: Optional[str] = None,
         reset_market: bool = False,
         resume_dividend_sync: bool = False,
+        reset_bucket: bool = False,
     ) -> PortfolioState:
         _, state = self._edit_holding_internal(
             symbol=symbol,
@@ -645,6 +648,7 @@ class PortfolioTradingService:
             market=market,
             reset_market=reset_market,
             resume_dividend_sync=resume_dividend_sync,
+            reset_bucket=reset_bucket,
         )
         return state
 
@@ -663,6 +667,7 @@ class PortfolioTradingService:
         market: Optional[str] = None,
         reset_market: bool = False,
         resume_dividend_sync: bool = False,
+        reset_bucket: bool = False,
     ) -> Tuple[str, PortfolioState]:
         clean_sym = symbol.strip().upper()
         if clean_sym.startswith("PVD_"):
@@ -673,7 +678,7 @@ class PortfolioTradingService:
             units is None and avg_cost is None and accumulated_dividend_thb is None
             and asset_type is None and bucket_id is None and dividend_withholding_rate is None
             and not reset_dividend_withholding_rate and market is None and not reset_market
-            and not resume_dividend_sync
+            and not resume_dividend_sync and not reset_bucket
         ):
             raise ValueError("ต้องระบุอย่างน้อย 1 field ที่ต้องการแก้ไข")
         clean_market = market.strip().upper() if market is not None else None
@@ -681,6 +686,8 @@ class PortfolioTradingService:
             raise ValueError("market ต้องเป็น 'TH' หรือ 'US'")
         if reset_market and clean_market is not None:
             raise ValueError("ระบุ market พร้อม reset_market ไม่ได้")
+        if reset_bucket and bucket_id is not None:
+            raise ValueError("ระบุ bucket_id พร้อม reset_bucket ไม่ได้")
         if resume_dividend_sync and accumulated_dividend_thb is not None:
             raise ValueError("ระบุ accumulated_dividend_thb พร้อม resume_dividend_sync ไม่ได้")
         if reset_dividend_withholding_rate and dividend_withholding_rate is not None:
@@ -703,7 +710,7 @@ class PortfolioTradingService:
 
             changes = []
             if units is not None and abs(to_decimal(units) - to_decimal(h.units)) > _DEC_EPS:
-                changes.append(f"units: {float(h.units):g} → {units:g}")
+                changes.append(f"units: {units_text(h.units)} → {units_text(units)}")
                 h.units = units
 
             if avg_cost is not None:
@@ -740,6 +747,9 @@ class PortfolioTradingService:
             if bucket_id is not None and bucket_id != h.bucket_id:
                 changes.append(f"bucket_id: {h.bucket_id} → {bucket_id}")
                 h.bucket_id = bucket_id
+            if reset_bucket and h.bucket_id is not None:
+                changes.append(f"bucket_id: {h.bucket_id} → none")
+                h.bucket_id = None
 
             if dividend_withholding_rate is not None and dividend_withholding_rate != h.dividend_withholding_rate:
                 old_rate = "default" if h.dividend_withholding_rate is None else f"{h.dividend_withholding_rate:.2%}"
@@ -770,7 +780,6 @@ class PortfolioTradingService:
 
             reason_text = reason.strip() or "(no reason given)"
             journal_message = f"**[EDIT {clean_sym}]** {' | '.join(changes)}\n\nReason: {reason_text}"
-            resum_portfolio_dividends(state)
             recalc_all(state)
             commit_mutation(
                 uow,
@@ -805,6 +814,7 @@ class PortfolioTradingService:
         sym_set = {s.strip().upper() for s in symbols if s}
         if not sym_set:
             return rows, [], False
+        state.closed_dividend_rounds = [r for r in state.closed_dividend_rounds if r.symbol not in sym_set]
 
         # 1. Identify already voided target IDs
         voided_target_ids = {

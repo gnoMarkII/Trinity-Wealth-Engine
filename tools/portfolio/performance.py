@@ -79,9 +79,9 @@ def record_performance_snapshot(refresh_prices: bool = True, portfolio_id: str =
                 # the state service (_now_iso): the UTC date lags 7h on 1 January in Bangkok.
                 # One value for Date, accrual and YTD keeps the upserted row self-consistent.
                 as_of = cutoff.astimezone().date().isoformat()
-                from tools.portfolio.domain.calculations import passive_income_ytd_as_of
+                from tools.portfolio.domain.calculations import compute_passive_income_ytd
 
-                passive_ytd = decimal_value(passive_income_ytd_as_of(state.summary, as_of))
+                passive_ytd = decimal_value(compute_passive_income_ytd(state, as_of))
                 from tools.portfolio.adapters.markdown.paths import get_trades_log_filepath
                 from tools.portfolio.adapters.markdown.repository_adapter import _read_and_migrate_trade_log_locked
                 from tools.portfolio.services.performance_service import build_accrued_dividend_context

@@ -42,7 +42,7 @@ export default function SegmentedControl({
             aria-pressed={isActive}
             className={`relative rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-sm font-semibold transition-colors duration-150 flex items-center gap-1.5 shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
               isActive
-                ? 'text-white font-bold'
+                ? 'text-white font-bold [&_svg]:text-white'
                 : 'text-slate-600 hover:bg-sky-50/75 hover:text-slate-900'
             }`}
           >

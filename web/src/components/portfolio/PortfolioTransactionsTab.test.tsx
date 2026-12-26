@@ -198,6 +198,31 @@ describe('PortfolioTransactionsTab', () => {
     expect(screen.getByText('+฿1,600.00')).toBeInTheDocument()
   })
 
+  it('names a cancelled trade in plain words and marks the trade it cancels', async () => {
+    const base = mockTransactions[0]!
+    vi.mocked(api.getTransactions).mockResolvedValue({
+      transactions: [
+        { ...base, transaction_id: 'tx_9', action: 'VOID_BUY', related_transaction_id: 'tx_1', notes: '[VOID] Reversal of tx_1 | Paper 77' },
+        { ...base, notes: 'Paper 77' },
+        { ...base, transaction_id: 'tx_8', action: 'VOID_SELL', related_transaction_id: 'gone', notes: '[VOID] Reversal of gone' },
+        mockTransactions[1]!,
+      ],
+      portfolio_id: 'default',
+      summary: mockSummary,
+    } as any)
+    const { container } = render(<PortfolioTransactionsTab portfolioId="default" activeView="assets" onViewChange={vi.fn()} />)
+
+    expect(await screen.findByText('ยกเลิกรายการซื้อ')).toBeInTheDocument()
+    expect(screen.getByText('ยกเลิกรายการขาย')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/VOID|Reversal|tx_/)
+    const rows = screen.getAllByRole('row').slice(1)
+    const marked = rows.filter((row) => row.textContent?.includes('ยกเลิกแล้ว'))
+    expect(marked).toHaveLength(1)
+    expect(marked[0]).toHaveTextContent('Paper 77')
+    const locked = rows.map((row) => Array.from(row.querySelectorAll('button')).some((b) => b.disabled))
+    expect(locked.filter(Boolean)).toHaveLength(3) // both cancelling rows and the cancelled one
+  })
+
   it('filters transactions by action type', async () => {
     render(<PortfolioTransactionsTab portfolioId="default" activeView="assets" onViewChange={vi.fn()} />)
 
@@ -315,20 +340,38 @@ describe('PortfolioTransactionsTab', () => {
     })
 
     // Click void icon for PTT transaction (1st row in descending order)
-    const voidButtons = screen.getAllByTitle('Void รายการ (ยกเลิกและสร้าง Reversal)')
+    const voidButtons = screen.getAllByTitle('ยกเลิกรายการนี้')
     fireEvent.click(voidButtons[0]!)
 
     // Void confirmation modal should open
-    expect(screen.getByText('ยืนยันการ Void รายการ (Non-destructive Reversal)')).toBeInTheDocument()
+    expect(screen.getByText('ยกเลิกรายการนี้?')).toBeInTheDocument()
     expect(screen.getByText('PTT (SELL)')).toBeInTheDocument()
 
     // Confirm void
-    const confirmBtn = screen.getByRole('button', { name: 'ยืนยันการ Void (Reversal)' })
+    const confirmBtn = screen.getByRole('button', { name: 'ยืนยันยกเลิกรายการ' })
     fireEvent.click(confirmBtn)
 
     await waitFor(() => {
       expect(api.voidTransaction).toHaveBeenCalledWith('tx_3', 'default')
       expect(onSuccess).toHaveBeenCalledWith(mockState)
     })
+  })
+
+  it('shows the money that changed hands, and units x price only when it is unknown', async () => {
+    const row = (over: object) => ({ ...mockTransactions[0], symbol: 'GOOGL', units: 0.5, price: 299.52, ...over })
+    vi.mocked(api.getTransactions).mockResolvedValue({
+      transactions: [
+        row({ transaction_id: 'a', net_amount: '150.00', commission: '0.22', vat: '0.02', other_fees: '0.00' }),
+        row({ transaction_id: 'b', action: 'SELL', net_amount: '149.30', commission: '0.46' }),
+        row({ transaction_id: 'c', price: 200, net_amount: '' }),
+      ],
+      portfolio_id: 'default',
+      total_count: 3,
+    } as any)
+    render(<PortfolioTransactionsTab portfolioId="default" activeView="assets" onViewChange={vi.fn()} />)
+    expect(await screen.findByText('-$150.00')).toBeInTheDocument()
+    expect(screen.getByText('ค่าธรรมเนียม $0.24')).toBeInTheDocument()
+    expect(screen.getByText('+$149.30')).toBeInTheDocument()
+    expect(screen.getByText('-$100.00')).toBeInTheDocument()
   })
 })

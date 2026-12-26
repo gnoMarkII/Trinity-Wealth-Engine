@@ -86,6 +86,15 @@ describe('PortfolioHoldingsTab', () => {
     expect(screen.getByTitle('ไม่มีราคาปัจจุบัน จึงยังไม่ถูกนับใน NAV')).toHaveTextContent('ไม่มีราคา')
   })
 
+  it('shows a baht fund in baht although the API also sends its USD price', () => {
+    const fund = { ...holdings[0]!, symbol: 'SCBGVALUE(E)', asset_type: 'Fund', avg_cost_usd: null, avg_cost_thb: 18.3,
+      current_price_usd: 0.556, current_price_thb: 18.31, market_cap_value: null, eps: null }
+    render(<PortfolioHoldingsTab portfolioId="default" holdings={[fund]} selectedBucket={null} onClearBucketFilter={vi.fn()} />)
+    expect(screen.getByText('฿18.31')).toBeInTheDocument()
+    expect(screen.getByText('THB')).toBeInTheDocument()
+    expect(screen.queryByText('$0.56')).not.toBeInTheDocument()
+  })
+
   it('renders all holdings with 2-line stacked grid details', () => {
     render(<PortfolioHoldingsTab portfolioId="default" holdings={holdings} selectedBucket={null} onClearBucketFilter={vi.fn()} />)
     expect(screen.getByText('AAPL')).toBeInTheDocument()
@@ -142,7 +151,7 @@ describe('PortfolioHoldingsTab', () => {
     expect(journalBtns.length).toBe(2)
     if (journalBtns[1]) fireEvent.click(journalBtns[1])
 
-    expect(screen.getByText(/Trading Journal & Activity Log สำหรับ \[AAPL\]/i)).toBeInTheDocument()
+    expect(screen.getByText(/บันทึกของ AAPL/i)).toBeInTheDocument()
     expect(screen.getByText(/ซื้อเพิ่มที่แนวรับ 180 USD/i)).toBeInTheDocument()
   })
 
@@ -186,7 +195,7 @@ describe('PortfolioHoldingsTab', () => {
 
     expect(screen.getByText(/พบสินทรัพย์ที่ยังไม่ได้จัดหมวดหมู่ \(Unassigned\)/i)).toBeInTheDocument()
     expect(screen.getByText(/1 รายการ/i)).toBeInTheDocument()
-    expect(screen.getByText(/จัดหมวดหมู่สินทรัพย์ทั่วไป \(1\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/จัดเข้า Bucket \(1\)/i)).toBeInTheDocument()
 
     // Test filter toggle
     const toggleBtn = screen.getByRole('button', { name: /กรองเฉพาะ Unassigned/i })
@@ -262,7 +271,7 @@ describe('PortfolioHoldingsTab', () => {
 
     expect(screen.getByText('Statement มียอดเงินต้นรวม จึงยังแสดงต้นทุนและผลตอบแทนจริงรายกองไม่ได้')).toBeInTheDocument()
     expect(screen.getByTitle('ไม่มีต้นทุนซื้อจริงรายกองจาก Statement')).toHaveTextContent('—')
-    expect(screen.getByText('NAV ตาม Statement · 2026-06-30')).toBeInTheDocument()
+    expect(screen.getByText('2026-06-30')).toBeInTheDocument()
     expect(screen.getByText('ดูผลประโยชน์รวมตาม Statement')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Select SINSA_FI' })).not.toBeDisabled()
     expect(screen.getByRole('button', { name: 'Statement' })).toHaveAttribute('title', 'ดูประวัติ Statement ของ SINSA_FI')
@@ -287,7 +296,7 @@ describe('PortfolioHoldingsTab', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /จัดหมวดหมู่สินทรัพย์ทั่วไป \(2\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /จัดเข้า Bucket \(2\)/i }))
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText(/AAPL/)).toBeInTheDocument()
     expect(within(dialog).getByText(/SINSA_FI/)).toBeInTheDocument()
@@ -398,7 +407,7 @@ describe('PortfolioHoldingsTab', () => {
     expect(screen.queryByText(/Glass-Box Look-Through: ไส้ในกองทุน \[SCBS&P500E\]/i)).not.toBeInTheDocument()
   })
 
-  it('opens look-through drawer via quick-access pill bar above table and closes via Escape key', async () => {
+  it('opens the look-through drawer from the one button in the fund row and closes via Escape key', async () => {
     const fundHolding = {
       ...holdings[0]!,
       symbol: 'SCBS&P500E',
@@ -433,12 +442,7 @@ describe('PortfolioHoldingsTab', () => {
       />
     )
 
-    // Quick-Access pill bar button
-    const pillBtn = screen.getByRole('button', { name: /เปิดลิ้นชักส่องไส้ใน SCBS&P500E/i })
-    expect(pillBtn).toBeInTheDocument()
-
-    // Click pill to open drawer
-    fireEvent.click(pillBtn)
+    fireEvent.click(screen.getByRole('button', { name: /ส่องไส้ใน/ }))
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -584,7 +588,7 @@ describe('PortfolioHoldingsTab', () => {
       />
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /เปิดลิ้นชักส่องไส้ใน PVD_SINSA_NEW/i }))
+    fireEvent.click(screen.getByRole('button', { name: /ส่องไส้ใน/ }))
 
     await waitFor(() => {
       expect(api.getPvdMenu).toHaveBeenCalledWith('port_pvd')
@@ -617,6 +621,100 @@ describe('PortfolioHoldingsTab', () => {
     expect(savedPayload?.funds?.[0]?.proxy_symbol).toBe('B-ASEAN')
     expect(savedPayload?.funds?.[0]?.asset_class).toBe('EQUITY_ASIA_EM')
   })
+
+  it('offers the company review for stocks only, and no trade or edit button on cash', () => {
+    const kinds = [['V', 'Stock'], ['TLWORLDHD', 'Fund'], ['GOLD-99.99', 'Gold'], ['CASH_THB', 'Cash']] as const
+    const rows = kinds.map(([symbol, asset_type]) => ({ ...holdings[0]!, symbol, asset_type }))
+    render(<PortfolioHoldingsTab portfolioId="default" holdings={rows} selectedBucket={null} onClearBucketFilter={vi.fn()} onViewTransactions={vi.fn()} />)
+
+    expect(screen.getAllByTitle(/^ดู Position Review/).map((b) => b.title)).toEqual(['ดู Position Review ของ V'])
+    expect(screen.getAllByTitle('แก้ไข / ปรับปรุงข้อมูล')).toHaveLength(3)
+    expect(screen.getAllByTitle(/^ดูประวัติ Transactions/)).toHaveLength(3)
+    expect(screen.queryByTitle('ดูประวัติ Transactions ของ CASH_THB')).not.toBeInTheDocument()
+  })
+
+  it('says that deleting erases the trades, and never offers to delete cash', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const cash = { ...holdings[0]!, symbol: 'CASH_USD', asset_type: 'Cash' }
+    render(<PortfolioHoldingsTab portfolioId="default" holdings={[...holdings, cash]} selectedBucket={null} onClearBucketFilter={vi.fn()} onSuccess={vi.fn()} />)
+
+    const deleteButtons = screen.getAllByTitle('ลบ Holding ออกจากพอร์ต')
+    expect(deleteButtons).toHaveLength(2)
+    fireEvent.click(deleteButtons[0]!)
+    expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringMatching(/ลบ MSFT[^]*ประวัติซื้อขายและปันผลทั้งหมด[^]*เงินสดจะถูกปรับกลับ[^]*ย้อนกลับไม่ได้/))
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all holdings' }))
+    fireEvent.click(screen.getByText(/ลบที่เลือก/))
+    expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringContaining('ลบ MSFT, AAPL ออกจากพอร์ต?'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'ยกเลิก' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select CASH_USD' }))
+    confirmSpy.mockClear()
+    fireEvent.click(screen.getByText(/ลบที่เลือก/))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toHaveTextContent('ลบเงินสดไม่ได้')
+    confirmSpy.mockRestore()
+  })
+
+  it('shows 0% for a company that pays no dividend and no company figures for a fund', () => {
+    const nflx = { ...holdings[0]!, symbol: 'NFLX', dividend_yield: 0, yield_on_cost: 0, dividend_per_share: 0 }
+    const fund = { ...holdings[0]!, symbol: 'FUND', asset_type: 'Fund', pe_ratio: null, eps: null, dividend_yield: null,
+      yield_on_cost: null, market_cap_value: null }
+    render(<PortfolioHoldingsTab portfolioId="default" holdings={[nflx, fund]} selectedBucket={null} onClearBucketFilter={vi.fn()} />)
+    expect(screen.getAllByText('0.00%')).toHaveLength(2)
+    expect(within(screen.getByText('FUND').closest('tr')!).queryByText('N/A')).not.toBeInTheDocument()
+  })
+
+  it('folds positions with nothing left and keeps them out of "select all" while hidden', () => {
+    const emptied = { ...holdings[1]!, symbol: 'GONE', units: 0, market_value_thb: 0 }
+    render(<PortfolioHoldingsTab holdings={[...holdings, emptied]} targets={[]} portfolioId="default" selectedBucket={null} onClearBucketFilter={vi.fn()} />)
+    expect(screen.getByText(`Portfolio Holdings (${holdings.length})`)).toBeInTheDocument()
+    expect(screen.queryByText('GONE')).not.toBeInTheDocument()
+
+    const fold = screen.getByRole('button', { name: /รายการที่ไม่มียอดคงเหลือ \(1\)/ })
+    const all = screen.getByLabelText('Select all holdings')
+    fireEvent.click(all)
+    fireEvent.click(fold)
+    expect(screen.getByLabelText('Select GONE')).not.toBeChecked()
+    expect(screen.getByLabelText('Select AAPL')).toBeChecked()
+
+    fireEvent.click(screen.getByLabelText('Select GONE'))
+    fireEvent.click(fold)
+    fireEvent.click(fold)
+    expect(screen.getByLabelText('Select GONE')).not.toBeChecked()
+  })
+
+  it('has no company column when no holding has company figures', () => {
+    const fund = { ...holdings[0]!, asset_type: 'Fund', pe_ratio: null, eps: null, dividend_yield: null, yield_on_cost: null, market_cap_value: null }
+    const { rerender } = render(<PortfolioHoldingsTab holdings={[fund]} targets={[]} portfolioId="default" selectedBucket={null} onClearBucketFilter={vi.fn()} />)
+    expect(screen.queryByText('ข้อมูลบริษัท')).not.toBeInTheDocument()
+    rerender(<PortfolioHoldingsTab holdings={[fund, holdings[1]!]} targets={[]} portfolioId="default" selectedBucket={null} onClearBucketFilter={vi.fn()} />)
+    expect(screen.getByText('ข้อมูลบริษัท')).toBeInTheDocument()
+  })
+
+  it('names the bucket being filtered instead of its internal code', () => {
+    const targets = [{ bucket_id: 'CORE', name: 'แกนหลัก', target_percent: 50 }]
+    render(<PortfolioHoldingsTab portfolioId="default" holdings={holdings} selectedBucket="CORE" targets={targets as any} onClearBucketFilter={vi.fn()} />)
+    expect(screen.queryByText('CORE')).not.toBeInTheDocument()
+    expect(screen.getAllByText('แกนหลัก').length).toBeGreaterThan(0)
+  })
+
+  it('counts and lists a holding whose bucket is no longer in the plan as unassigned', () => {
+    const cash = { ...holdings[0]!, symbol: 'CASH_THB', asset_type: 'Cash', bucket_id: 'cash' }
+    render(
+      <PortfolioHoldingsTab
+        portfolioId="default"
+        holdings={[holdings[0]!, cash]}
+        targets={[{ bucket_id: holdings[0]!.bucket_id!, name: 'แกน', target_percent: 100, color: null }]}
+        selectedBucket="unassigned"
+        onClearBucketFilter={vi.fn()}
+        onSuccess={vi.fn()}
+      />
+    )
+    expect(screen.getByText('CASH_THB')).toBeInTheDocument()
+    expect(screen.queryByText(holdings[0]!.symbol)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTitle('คลิกเพื่อกำหนด Bucket ให้กับสินทรัพย์นี้'))
+    expect(screen.getByLabelText('เลือก Bucket เป้าหมาย')).toBeInTheDocument()
+  })
 })
-
-

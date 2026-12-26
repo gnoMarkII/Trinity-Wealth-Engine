@@ -203,4 +203,17 @@ describe('EditTransactionModal', () => {
       expect(onClose).toHaveBeenCalled()
     })
   })
+
+  it('sends the stored figures back untouched when only the note changes', async () => {
+    vi.mocked(api.editTransaction).mockResolvedValue({} as any)
+    const fund = { ...mockTHBTransaction, timestamp: '2026-12-01 12:00:00', units: 4098.446771, price: 18.2996 }
+    render(<EditTransactionModal transaction={fund} selectedPortfolioId="default" onClose={vi.fn()} onSuccess={vi.fn()} />)
+    fireEvent.change(screen.getByDisplayValue('PTT shares'), { target: { value: 'new note' } })
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกการแก้ไข' }))
+    await waitFor(() => {
+      expect(api.editTransaction).toHaveBeenCalledWith('tx_thb_1', {
+        timestamp: '2026-12-01T12:00:00', units: 4098.446771, price: 18.2996, fx_rate: null, notes: 'new note', adjust_cash: true,
+      }, 'default')
+    })
+  })
 })

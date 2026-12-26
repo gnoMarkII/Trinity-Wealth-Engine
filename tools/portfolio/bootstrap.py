@@ -232,6 +232,7 @@ def build_portfolio_application(
     )
     goal_service = PortfolioGoalService(
         goals_repo=resolved_deps.goals_repo,
+        repo=resolved_deps.repo,
     )
     performance_service = PortfolioPerformanceService(
         repo=resolved_deps.repo,

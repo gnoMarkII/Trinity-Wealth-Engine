@@ -184,11 +184,10 @@ def get_actual_performance(
     days: int = 30,
     portfolio_id: str = "default",
     service: PortfolioService = Depends(get_portfolio_service),
-    yearly: YearlyReportService = Depends(get_yearly_report_service),
 ) -> list[PerformanceSnapshotDTO]:
     with handle_portfolio_exceptions("Performance lock timeout"):
         rows = service.get_structured_performance_history(days=days, portfolio_id=portfolio_id)
-        return [PerformanceSnapshotDTO.model_validate(r) for r in yearly.add_daily_profit(portfolio_id, rows)]
+        return [PerformanceSnapshotDTO.model_validate(r) for r in rows]
 
 
 @router.get("/api/portfolio/actual/yearly", response_model=YearlyReportDTO)
@@ -196,7 +195,10 @@ def get_yearly_report(
     portfolio_id: str = "default",
     service: YearlyReportService = Depends(get_yearly_report_service),
 ) -> YearlyReportDTO:
-    """What each calendar year earned. Ask again after a few seconds while ``refreshing``."""
+    """What the last 30 days, each calendar year and the whole time earned.
+
+    Ask again after a few seconds while ``refreshing``.
+    """
     with handle_portfolio_exceptions("Yearly report lock timeout"):
         return YearlyReportDTO.model_validate(service.get_report(portfolio_id))
 
@@ -206,7 +208,7 @@ def refresh_yearly_report(
     portfolio_id: str = "default",
     service: YearlyReportService = Depends(get_yearly_report_service),
 ) -> YearlyReportDTO:
-    """Read the prices again and work the years out anew, in the background. Follow it with the GET above."""
+    """Read the prices again and work every period out anew, in the background. Follow it with the GET above."""
     with handle_portfolio_exceptions("Yearly report lock timeout"):
         return YearlyReportDTO.model_validate(service.refresh(portfolio_id))
 
@@ -216,12 +218,11 @@ def trigger_performance_snapshot(
     refresh_prices: bool = False,
     portfolio_id: str = "default",
     service: PortfolioService = Depends(get_portfolio_service),
-    yearly: YearlyReportService = Depends(get_yearly_report_service),
 ) -> list[PerformanceSnapshotDTO]:
     with handle_portfolio_exceptions("Performance lock timeout"):
         service.record_performance_snapshot(refresh_prices=refresh_prices, portfolio_id=portfolio_id)
         rows = service.get_structured_performance_history(days=365, portfolio_id=portfolio_id)
-        return [PerformanceSnapshotDTO.model_validate(r) for r in yearly.add_daily_profit(portfolio_id, rows)]
+        return [PerformanceSnapshotDTO.model_validate(r) for r in rows]
 
 
 @router.post("/api/portfolio/actual/performance/snapshot-all")

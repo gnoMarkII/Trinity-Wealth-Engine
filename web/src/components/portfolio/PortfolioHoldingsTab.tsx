@@ -11,14 +11,21 @@ import type {
 } from '../../api/types'
 import { formatTHB } from '../../utils/formatters'
 import { api } from '../../api/client'
+import JournalEntryList from './JournalEntryList'
 import BatchAssignBucketModal from './Modals/BatchAssignBucketModal'
 import HoldingCorrectionModal from './Modals/HoldingCorrectionModal'
 import JournalModal from './Modals/JournalModal'
 import FundLookThroughDrawer, { type AvailableFundItem } from './FundLookThroughDrawer'
+import { hasFacts } from '../../lib/hasFacts'
+import HoldingFacts from './HoldingFacts'
 import WatchlistModal, { type WatchlistDraft } from './Modals/WatchlistModal'
 import { PositionReviewModal } from '../equity/PositionReviewModal'
 import Modal from '../ui/Modal'
 import { TradeIcon, EditIcon, DeleteIcon, FolderIcon, JournalIcon } from './icons/PortfolioIcons'
+import { holdingCurrency, holdingMarket } from '../../lib/holdingCurrency'
+import { mentionsSymbol } from '../../lib/symbolMention'
+import { isOwnNote } from '../../lib/journalEntries'
+import { isUnassigned } from '../../lib/bucketMembership'
 import { isPvdHolding, isValidIsoDate } from '../../lib/pvdPresentation'
 import { PortfolioHoldingsSkeleton } from '../ui/FlowSkeleton'
 
@@ -34,7 +41,7 @@ interface Props {
   journalRows?: JournalEntryDTO[]
   journalKeyword?: string
   onChangeJournalKeyword?: (kw: string) => void
-  onSuccessJournal?: (entries: JournalEntryDTO[]) => void
+  onSuccessJournal?: () => void
   onOpenTradeModal?: () => void
   onViewTransactions?: (symbol: string) => void
   watchlistedSymbols?: string[]
@@ -43,7 +50,34 @@ interface Props {
   onPvdMenuUpdated?: () => void
 }
 
+const NO_TARGETS: AllocationTargetDTO[] = []
+
 type SortField = 'symbol' | 'asset_type' | 'bucket_id' | 'units' | 'market_value_thb' | 'unrealized_pnl_percent' | 'pe_ratio' | 'yield_on_cost'
+
+const NOT_A_COMPANY = new Set(['CASH', 'FUND', 'ETF', 'GOLD', 'BOND', 'CRYPTO'])
+
+/** The position review reads company accounts and earnings, which these assets do not have. */
+const isCompany = (h: ActualHoldingDTO) => !NOT_A_COMPANY.has(h.asset_type.toUpperCase())
+
+/** Removing a holding erases its past, which the word "ลบ" alone does not tell. */
+function removalWarning(symbols: string[]): string {
+  return [
+    `ลบ ${symbols.join(', ')} ออกจากพอร์ต?`,
+    'ประวัติซื้อขายและปันผลทั้งหมดของรายการนี้จะหายไป และเงินสดจะถูกปรับกลับ เฉพาะรายการที่เคยหักหรือเพิ่มเงินสดในพอร์ต (ย้อนกลับไม่ได้)',
+    'ถ้าขายไปแล้วจริง ให้กดยกเลิก แล้วบันทึกเป็นรายการขายแทน',
+  ].join('\n\n')
+}
+
+const SORT_LABELS: [SortField, string][] = [
+  ['market_value_thb', 'มูลค่า'],
+  ['unrealized_pnl_percent', 'กำไร/ขาดทุน'],
+  ['symbol', 'ชื่อ'],
+  ['asset_type', 'ประเภท'],
+  ['bucket_id', 'Bucket'],
+  ['units', 'จำนวนหน่วย'],
+  ['pe_ratio', 'P/E'],
+  ['yield_on_cost', 'Yield on Cost'],
+]
 
 export default function PortfolioHoldingsTab({
   portfolioId,
@@ -51,7 +85,7 @@ export default function PortfolioHoldingsTab({
   selectedBucket,
   onClearBucketFilter,
   loading = false,
-  targets = [],
+  targets = NO_TARGETS,
   allocationPolicy,
   onSuccess,
   journalRows = [],
@@ -282,9 +316,13 @@ export default function PortfolioHoldingsTab({
 
   const handleBatchDelete = async () => {
     if (!onSuccess) return
-    const symbols = getValidatedSelectedSymbolsForDelete()
+    const symbols = getValidatedSelectedSymbolsForDelete()?.filter((symbol) => !symbol.startsWith('CASH_'))
     if (!symbols) return
-    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการลบสินทรัพย์ที่เลือก ${symbols.length} รายการนี้ออกจากพอร์ต?`)) return
+    if (symbols.length === 0) {
+      setSelectionNotice('ลบเงินสดไม่ได้ ใช้ปุ่ม ฝาก/ถอน แทน')
+      return
+    }
+    if (!window.confirm(removalWarning(symbols))) return
     setBatchDeleteLoading(true)
     try {
       const state = await api.batchRemoveHoldings({ symbols }, portfolioId)
@@ -304,7 +342,7 @@ export default function PortfolioHoldingsTab({
       setSelectionNotice('ยอด PVD อัปเดตจาก Statement จึงลบรายกองไม่ได้')
       return
     }
-    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการลบ ${symbol} ออกจากพอร์ต?`)) return
+    if (!window.confirm(removalWarning([symbol]))) return
     try {
       const state = await api.removeHolding(symbol, portfolioId)
       onSuccess(state)
@@ -315,8 +353,8 @@ export default function PortfolioHoldingsTab({
 
   // Unassigned holdings calculation (WP13 Task 9)
   const unassignedHoldings = useMemo(
-    () => holdings.filter((h) => !h.bucket_id || h.bucket_id.trim() === ''),
-    [holdings]
+    () => holdings.filter((h) => isUnassigned(h, targets)),
+    [holdings, targets]
   )
   const assignableUnassignedHoldings = useMemo(
     () => unassignedHoldings,
@@ -331,13 +369,15 @@ export default function PortfolioHoldingsTab({
   const filteredHoldings = useMemo(() => {
     let list = holdings
     if (selectedBucket) {
-      list = list.filter((h) => h.bucket_id === selectedBucket)
+      list = list.filter((h) =>
+        selectedBucket === 'unassigned' ? isUnassigned(h, targets) : h.bucket_id === selectedBucket
+      )
     }
     if (filterOnlyUnassigned) {
-      list = list.filter((h) => !h.bucket_id || h.bucket_id.trim() === '')
+      list = list.filter((h) => isUnassigned(h, targets))
     }
     return list
-  }, [holdings, selectedBucket, filterOnlyUnassigned])
+  }, [holdings, targets, selectedBucket, filterOnlyUnassigned])
 
   useEffect(() => {
     const visibleSymbols = new Set(filteredHoldings.map((holding) => holding.symbol))
@@ -364,10 +404,19 @@ export default function PortfolioHoldingsTab({
     })
   }, [filteredHoldings, sortField, sortAsc])
 
+  // Positions with nothing left in them are folded under the table, and cannot be ticked while hidden
+  const [showEmptied, setShowEmptied] = useState(false)
+  const emptied = useMemo(() => sortedHoldings.filter((h) => !(h.units > 0)), [sortedHoldings])
   const selectableHoldings = useMemo(
-    () => sortedHoldings,
-    [sortedHoldings],
+    () => [...sortedHoldings.filter((h) => h.units > 0), ...(showEmptied ? emptied : [])],
+    [sortedHoldings, emptied, showEmptied],
   )
+  const toggleEmptied = () => {
+    if (showEmptied) setSelectedSymbols((prev) => new Set([...prev].filter((s) => !emptied.some((h) => h.symbol === s))))
+    setShowEmptied(!showEmptied)
+  }
+  const showFacts = selectableHoldings.some(hasFacts)
+  const columns = showFacts ? 8 : 7
   const selectedVisibleCount = selectableHoldings.filter((holding) => selectedSymbols.has(holding.symbol)).length
   const allVisibleSelectableSelected = selectableHoldings.length > 0 && selectedVisibleCount === selectableHoldings.length
 
@@ -433,7 +482,7 @@ export default function PortfolioHoldingsTab({
               </div>
               <p className="text-xs text-amber-800/90 mt-0.5">
                 มีสินทรัพย์มูลค่ารวม <strong className="font-bold text-amber-950">{formatTHB(unassignedTotalValue)}</strong> ที่ยังไม่ได้กำหนด Strategy Bucket
-                {unassignedHoldings.some(isPvdHolding) && <span className="block mt-1">รายการ PVD เป็นแบบอ่านอย่างเดียวและอัปเดตผ่าน Statement</span>}
+                {unassignedHoldings.some(isPvdHolding) && <span className="block mt-1">ยอด PVD อัปเดตจาก Statement แต่เลือก Bucket ให้ได้</span>}
               </p>
             </div>
           </div>
@@ -459,11 +508,10 @@ export default function PortfolioHoldingsTab({
                 setBatchAssignModalOpen(true)
               }}
               disabled={assignableUnassignedHoldings.length === 0}
-              title={assignableUnassignedHoldings.length === 0 ? 'ไม่มีสินทรัพย์ทั่วไปที่จัดหมวดหมู่ได้' : undefined}
               className="rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-amber-700 active:scale-98 transition-all flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <FolderIcon className="h-3.5 w-3.5" />
-              <span>จัดหมวดหมู่สินทรัพย์ทั่วไป ({assignableUnassignedHoldings.length})</span>
+              <span>จัดเข้า Bucket ({assignableUnassignedHoldings.length})</span>
             </button>
           </div>
         </div>
@@ -481,7 +529,7 @@ export default function PortfolioHoldingsTab({
           <div className="flex items-center gap-2">
             <span className="font-bold">🔍 กำลังกรองเฉพาะ Strategy Bucket:</span>
             <span className="rounded-lg bg-flow-blue px-2.5 py-0.5 font-mono tabular-nums text-xs font-semibold text-white">
-              {selectedBucket}
+              {targets.find((t) => t.bucket_id === selectedBucket)?.name ?? (selectedBucket === 'unassigned' ? 'ยังไม่จัดกลุ่ม' : 'Bucket ที่เลือก')}
             </span>
             <span className="text-xs text-sky-700">({filteredHoldings.length} รายการ)</span>
           </div>
@@ -536,75 +584,17 @@ export default function PortfolioHoldingsTab({
         </div>
       )}
 
-      {/* Quick-Access Fund Look-Through Pill Bar */}
-      {fundHoldings.length > 0 && (
-        <div className="rounded-2xl border border-sky-200/90 bg-gradient-to-r from-sky-50/80 via-blue-50/40 to-white p-4 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-100 text-blue-700 text-sm shadow-sm">
-                🔍
-              </span>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h4 className="font-extrabold text-slate-900 text-xs sm:text-sm">
-                    Fund Constituents Look-Through
-                  </h4>
-                  <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-blue-800">
-                    {fundHoldings.length} กองทุน
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  ส่องทะลุไส้ในกองทุน (Top Holdings & Sectors) ผ่าน Side Drawer ขอบขวาจอ
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {fundHoldings.map((fh) => {
-                const isSelected = drawerFundSymbol === fh.symbol
-                const cached = fundConstituentsCache[fh.symbol]
-                return (
-                  <button
-                    key={fh.symbol}
-                    type="button"
-                    onClick={() => openLookThroughDrawer(fh.symbol)}
-                    aria-label={`เปิดลิ้นชักส่องไส้ใน ${fh.symbol}`}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all shadow-sm ${
-                      isSelected
-                        ? 'bg-blue-600 text-white shadow-sm scale-102 ring-2 ring-sky-300'
-                        : 'bg-white hover:bg-sky-50 text-blue-900 border border-sky-200 hover:border-sky-300'
-                    }`}
-                    title={`เปิดลิ้นชักส่องไส้ใน ${fh.symbol}`}
-                  >
-                    <span>{fh.symbol}</span>
-                    {cached?.master_fund_ticker && (
-                      <span className="font-mono text-[11px] px-1 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold">
-                        {cached.master_fund_ticker}
-                      </span>
-                    )}
-                    <span className="text-[11px] text-sky-400">→</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Table Container with Overflow & 2-line Stacked Grid */}
       <div className="rounded-2xl border border-sky-100 bg-panel shadow-sm overflow-hidden">
-        <div className="border-b border-sky-100 bg-sky-50/40 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="border-b border-sky-100 bg-sky-50/40 px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-slate-900">Portfolio Holdings ({filteredHoldings.length})</h3>
-            <p className="text-xs text-slate-500">
-              ตารางแสดง 12-Column ครบถ้วน พร้อมรายละเอียด 2-line Stacked Grid (ข้อมูลหลักและข้อมูลพื้นฐานบริษัท)
-            </p>
+            <h3 className="text-base font-bold text-slate-900">Portfolio Holdings ({filteredHoldings.length - emptied.length})</h3>
             {holdings.some(isPvdHolding) && (
               <p className="mt-1 text-xs font-medium text-teal-800">
                 Statement มียอดเงินต้นรวม จึงยังแสดงต้นทุนและผลตอบแทนจริงรายกองไม่ได้
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {onSuccessJournal && (
               <button
                 type="button"
@@ -612,20 +602,33 @@ export default function PortfolioHoldingsTab({
                 className="rounded-xl bg-flow-blue px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-600 transition-colors flex items-center gap-1.5"
               >
                 <JournalIcon className="h-4 w-4" />
-                <span>Trading Journal ทั่วไป ({journalRows.length})</span>
+                <span>Trading Journal ({journalRows.filter((e) => isOwnNote(e.content)).length})</span>
               </button>
             )}
-            <div className="text-xs text-slate-500 hidden md:block">
-              คลิกหัวตารางเพื่อเรียงลำดับ | เลือก Checkbox เพื่อจัดการ
-            </div>
+            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+              เรียงตาม
+              <select
+                value={sortField}
+                onChange={(e) => {
+                  setSortField(e.target.value as SortField)
+                  setSortAsc(false)
+                }}
+                className="rounded-lg border border-sky-200 bg-white px-2 py-1.5 text-xs text-slate-800 focus:border-flow-blue focus:outline-none"
+              >
+                {SORT_LABELS.map(([field, label]) => (
+                  <option key={field} value={field}>{label}</option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
 
-        <div className="overflow-x-auto custom-scrollbar">
-          <table className="w-full text-left text-sm min-w-[1180px]">
-            <thead>
+        <div className="overflow-x-auto custom-scrollbar [container-type:inline-size]">
+          {/* On a phone each row is laid out as a card; the header is replaced by the sort menu above */}
+          <table className="block wide:table w-full text-left text-sm">
+            <thead className="hidden wide:table-header-group">
               <tr className="border-b border-sky-100 bg-slate-50/90 font-bold uppercase tracking-wider text-xs text-slate-700 whitespace-nowrap">
-                <th className="w-10 px-4 py-3.5 text-center">
+                <th className="w-10 pl-4 pr-1 py-3.5 text-center">
                   <input
                     type="checkbox"
                     aria-label="Select all holdings"
@@ -637,37 +640,36 @@ export default function PortfolioHoldingsTab({
                     className="h-4 w-4 rounded border-sky-300 text-flow-blue focus:ring-flow-cyan"
                   />
                 </th>
-                <th className="px-4 py-3.5 cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('symbol')}>
-                  Symbol / Company {renderSortIndicator('symbol')}
+                <th className="px-3 py-3.5">
+                  <span className="flex items-center gap-3">
+                    {([['symbol', 'Symbol'], ['asset_type', 'Type'], ['bucket_id', 'Bucket']] as [SortField, string][]).map(([field, label]) => (
+                      <button
+                        key={field}
+                        type="button"
+                        onClick={() => handleSort(field)}
+                        className="font-bold uppercase tracking-wider hover:text-flow-blue"
+                      >
+                        {label} {renderSortIndicator(field)}
+                      </button>
+                    ))}
+                  </span>
                 </th>
-                <th className="px-4 py-3.5 cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('asset_type')}>
-                  Type {renderSortIndicator('asset_type')}
+                <th className="px-3 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue" onClick={() => handleSort('units')}>
+                  Units / Avg {renderSortIndicator('units')}
                 </th>
-                <th className="px-4 py-3.5 cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('bucket_id')}>
-                  Strategy Bucket {renderSortIndicator('bucket_id')}
+                <th className="px-3 py-3.5 text-right">Price</th>
+                <th className="px-3 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue" onClick={() => handleSort('market_value_thb')}>
+                  Value (THB) {renderSortIndicator('market_value_thb')}
                 </th>
-                <th className="px-4 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('units')}>
-                  Shares / Avg Cost {renderSortIndicator('units')}
+                <th className="px-3 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue" onClick={() => handleSort('unrealized_pnl_percent')}>
+                  P/L {renderSortIndicator('unrealized_pnl_percent')}
                 </th>
-                <th className="px-4 py-3.5 text-right whitespace-nowrap">Current Price</th>
-                <th className="px-4 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('market_value_thb')}>
-                  Market Value (THB) {renderSortIndicator('market_value_thb')}
-                </th>
-                <th className="px-4 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('unrealized_pnl_percent')}>
-                  Unrealized PnL {renderSortIndicator('unrealized_pnl_percent')}
-                </th>
-                <th className="px-4 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('pe_ratio')}>
-                  P/E & EPS {renderSortIndicator('pe_ratio')}
-                </th>
-                <th className="px-4 py-3.5 text-right cursor-pointer select-none hover:text-flow-blue whitespace-nowrap" onClick={() => handleSort('yield_on_cost')}>
-                  Yield on Cost & Div {renderSortIndicator('yield_on_cost')}
-                </th>
-                <th className="px-4 py-3.5 text-center whitespace-nowrap">Tier & Updated</th>
-                <th className="px-3 py-3.5 text-center whitespace-nowrap">Actions</th>
+                {showFacts && <th className="hidden roomy:table-cell px-3 py-3.5">ข้อมูลบริษัท</th>}
+                <th className="px-3 py-3.5"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-sky-50">
-              {sortedHoldings.map((h) => {
+            <tbody className="block wide:table-row-group divide-y divide-sky-100 wide:divide-sky-50">
+              {selectableHoldings.map((h) => {
                 const isPvd = isPvdHolding(h)
                 const isSelected = selectedSymbols.has(h.symbol)
                 const isPos = (h.unrealized_pnl_percent ?? 0) >= 0
@@ -678,18 +680,21 @@ export default function PortfolioHoldingsTab({
                 const statementDate = isValidIsoDate(h.pvd_valuation?.as_of_date)
                   ? h.pvd_valuation.as_of_date
                   : 'ไม่ทราบวันที่ Statement'
-                const symbolEntries = (journalRows || []).filter((e) => e.content.includes(h.symbol))
+                const isUsd = holdingCurrency(h) === 'USD'
+                const symbolEntries = (journalRows || []).filter((e) => mentionsSymbol(e.content, h.symbol))
+                const ownEntryCount = symbolEntries.filter((e) => isOwnNote(e.content)).length
                 const bucketTarget = targets.find((t) => t.bucket_id === h.bucket_id)
                 const bucketDisplayName = bucketTarget ? bucketTarget.name : null
 
                 return (
                   <Fragment key={h.symbol}>
                     <tr
-                      className={`transition-colors ${isSelected ? 'bg-flow-cyan/10' : 'hover:bg-sky-50/50'
-                        }`}
+                      className={`grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-2 p-4 wide:table-row transition-colors ${
+                        isSelected ? 'bg-flow-cyan/10' : 'hover:bg-sky-50/50'
+                      }`}
                     >
                       {/* Checkbox */}
-                      <td className="px-4 py-4 text-center align-top">
+                      <td className="col-start-1 row-start-1 pt-0.5 wide:py-4 wide:pl-4 wide:pr-1 text-center align-top">
                         <input
                           type="checkbox"
                           aria-label={`Select ${h.symbol}`}
@@ -700,8 +705,17 @@ export default function PortfolioHoldingsTab({
                       </td>
 
                       {/* Col 1: Symbol (Line 1) + Company Name (Line 2) + Glass-Box Look-Through Badge */}
-                      <td className="px-4 py-4 align-top">
-                        <div className="font-extrabold text-slate-900 text-base tracking-tight font-mono">{h.symbol}</div>
+                      <td className="col-start-2 row-start-1 row-span-2 min-w-0 wide:max-w-[250px] wide:px-3 wide:py-4 align-top">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-extrabold text-slate-900 text-base tracking-tight font-mono">{h.symbol}</span>
+                          <span className={`rounded border px-1.5 py-px text-[11px] font-bold ${
+                            h.asset_type === 'Gold'
+                              ? 'bg-amber-100/80 border-amber-300 text-amber-900'
+                              : 'bg-sky-50 border-sky-100 text-sky-800'
+                          }`}>
+                            {h.asset_type}
+                          </span>
+                        </div>
                         <div
                           className="mt-0.5 text-xs text-slate-500 line-clamp-1 font-medium"
                           title={h.company_name || undefined}
@@ -711,7 +725,58 @@ export default function PortfolioHoldingsTab({
                               ? 'ARR Paotang Gold 99.99%'
                               : isPvd
                                 ? `BBLAM PVD (${h.pvd_valuation?.sub_fund_code || h.symbol})`
-                                : 'N/A'
+                                : h.asset_type === 'Cash' ? 'เงินสด' : 'N/A'
+                          )}
+                        </div>
+                        <div className="mt-1.5">
+                          {!isUnassigned(h, targets) ? (
+                            <div className="flex flex-col items-start gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSymbols(new Set([h.symbol]))
+                                  setBatchAssignModalOpen(true)
+                                }}
+                                className="-my-1.5 min-h-10 font-semibold text-slate-600 text-xs hover:text-flow-blue transition-colors text-left flex items-center gap-1 group wide:my-0 wide:min-h-0"
+                                title="คลิกเพื่อเปลี่ยน Bucket ให้กับสินทรัพย์นี้"
+                              >
+                                <span>{bucketDisplayName || 'Bucket ที่ไม่อยู่ในแผน'}</span>
+                                <span className="text-[11px] text-slate-500 group-hover:text-flow-blue">✎</span>
+                              </button>
+                              {(() => {
+                                const pb = allocationPolicy?.purpose_buckets?.find(
+                                  (p) => p.bucket_id === h.bucket_id
+                                )
+                                if (
+                                  pb?.eligible_assets &&
+                                  pb.eligible_assets.length > 0 &&
+                                  !pb.eligible_assets.includes(h.asset_type) &&
+                                  !pb.eligible_assets.includes('All')
+                                ) {
+                                  return (
+                                    <span
+                                      className="text-[11px] text-amber-800 bg-amber-100/80 rounded px-1.5 py-0.5 font-medium whitespace-nowrap"
+                                      title={`ประเภทสินทรัพย์ ${h.asset_type} ไม่อยู่ในรายชื่อสินทรัพย์ที่แนะนำสำหรับ Bucket นี้`}
+                                    >
+                                      ⚠️ นอกเกณฑ์แนะนำ
+                                    </span>
+                                  )
+                                }
+                                return null
+                              })()}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSymbols(new Set([h.symbol]))
+                                setBatchAssignModalOpen(true)
+                              }}
+                              className="inline-flex items-center gap-1 rounded bg-amber-100/90 hover:bg-amber-200 text-amber-900 px-2 min-h-10 wide:min-h-0 wide:py-0.5 text-[11px] font-bold shadow-sm transition-colors whitespace-nowrap"
+                              title="คลิกเพื่อกำหนด Bucket ให้กับสินทรัพย์นี้"
+                            >
+                              <span>⚠️ ยังไม่ระบุหมวด</span>
+                            </button>
                           )}
                         </div>
                         {(h.asset_type === 'Fund' || isPvd || h.symbol.startsWith('PVD_')) && (
@@ -724,7 +789,7 @@ export default function PortfolioHoldingsTab({
                                   ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
                                   : 'bg-sky-50 text-blue-700 border-sky-200 hover:bg-sky-100 hover:border-sky-300'
                               }`}
-                              title="คลิกเพื่อส่องดูไส้ในกองทุน (Top Holdings & Sectors) ผ่าน Side Drawer"
+                              title="คลิกเพื่อส่องดูไส้ในกองทุน (หุ้นหลักและกลุ่มธุรกิจ)"
                             >
                               <span>🔍 ส่องไส้ในกองทุน</span>
                               <span className="text-[11px]">→</span>
@@ -738,78 +803,8 @@ export default function PortfolioHoldingsTab({
                         )}
                       </td>
 
-                      {/* Col 2: Asset Type */}
-                      <td className="px-4 py-4 align-top whitespace-nowrap">
-                        <span className={`inline-block rounded-md px-2.5 py-1 text-xs font-bold ${
-                          h.asset_type === 'Gold'
-                            ? 'bg-amber-100/80 border border-amber-300 text-amber-900'
-                            : h.asset_type === 'Fund'
-                            ? 'bg-sky-50 border border-sky-100 text-blue-800'
-                            : 'bg-sky-50 border border-sky-100 text-sky-800'
-                        }`}>
-                          {h.asset_type === 'Gold' ? '🥇 Gold' : h.asset_type}
-                        </span>
-                      </td>
-
-                      {/* Col 3: Strategy Bucket */}
-                      <td className="px-4 py-4 align-top whitespace-nowrap">
-                        {h.bucket_id ? (
-                          <div className="flex flex-col items-start gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedSymbols(new Set([h.symbol]))
-                                setBatchAssignModalOpen(true)
-                              }}
-                              className="font-semibold text-slate-900 text-xs sm:text-sm hover:text-flow-blue transition-colors text-left flex items-center gap-1 group"
-                              title="คลิกเพื่อเปลี่ยน Bucket ให้กับสินทรัพย์นี้"
-                            >
-                              <span>{bucketDisplayName || h.bucket_id}</span>
-                              <span className="text-[11px] text-slate-500 group-hover:text-flow-blue">✎</span>
-                            </button>
-                            {(() => {
-                              const pb = allocationPolicy?.purpose_buckets?.find(
-                                (p) => p.bucket_id === h.bucket_id
-                              )
-                              if (
-                                pb?.eligible_assets &&
-                                pb.eligible_assets.length > 0 &&
-                                !pb.eligible_assets.includes(h.asset_type) &&
-                                !pb.eligible_assets.includes('All')
-                              ) {
-                                return (
-                                  <span
-                                    className="text-[11px] text-amber-800 bg-amber-100/80 rounded px-1.5 py-0.5 font-medium whitespace-nowrap"
-                                    title={`ประเภทสินทรัพย์ ${h.asset_type} ไม่อยู่ในรายชื่อสินทรัพย์ที่แนะนำสำหรับ Bucket นี้`}
-                                  >
-                                    ⚠️ นอกเกณฑ์แนะนำ
-                                  </span>
-                                )
-                              }
-                              return null
-                            })()}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isPvd) {
-                                setSelectedSymbols(new Set([h.symbol]))
-                                setBatchAssignModalOpen(true)
-                              } else {
-                                setEditingHolding(h)
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 rounded bg-amber-100/90 hover:bg-amber-200 text-amber-900 px-2 py-0.5 text-[11px] font-bold shadow-sm transition-colors whitespace-nowrap"
-                            title="คลิกเพื่อกำหนด Bucket ให้กับสินทรัพย์นี้"
-                          >
-                            <span>⚠️ ยังไม่ระบุหมวด</span>
-                          </button>
-                        )}
-                      </td>
-
                       {/* Col 3: Shares/Units (Line 1) + Avg Cost (Line 2) */}
-                      <td className="px-4 py-4 text-right align-top tabular-nums">
+                      <td className="col-start-2 row-start-3 wide:text-right wide:px-3 wide:py-4 align-top tabular-nums">
                         <div className="font-extrabold text-slate-900 text-base font-mono">
                           {h.units.toLocaleString('en-US', { maximumFractionDigits: 4 })}
                           {h.asset_type === 'Gold' && (
@@ -826,21 +821,21 @@ export default function PortfolioHoldingsTab({
                       </td>
 
                       {/* Col 4: Current Price (Line 1) + Currency tag (Line 2) */}
-                      <td className="px-4 py-4 text-right align-top tabular-nums">
+                      <td className="col-start-3 row-start-3 text-right wide:max-w-[130px] wide:px-3 wide:py-4 align-top tabular-nums">
                         <div className="font-extrabold text-slate-900 text-base font-mono">
                           {isPvd
                             ? displayStatementNav
-                            : formatPrice(h.current_price_usd, h.current_price_thb)}
+                            : formatPrice(isUsd ? h.current_price_usd : null, h.current_price_thb)}
                         </div>
                         <div className="mt-0.5 text-xs text-slate-500 font-semibold">
                           {isPvd
-                            ? `NAV ตาม Statement · ${statementDate}`
-                            : h.current_price_usd !== null && h.current_price_usd !== undefined ? 'USD' : 'THB'}
+                            ? <>NAV ตาม Statement <span className="whitespace-nowrap">{statementDate}</span></>
+                            : isUsd ? 'USD' : 'THB'}
                         </div>
                       </td>
 
                       {/* Col 5: Market Value THB (Line 1) + Market Cap (Line 2) */}
-                      <td className="px-4 py-4 text-right align-top tabular-nums">
+                      <td className="col-start-3 row-start-1 text-right wide:px-3 wide:py-4 align-top tabular-nums">
                         <div className="font-extrabold text-slate-950 text-base font-mono">
                           {h.valuation_status === 'MISSING_PRICE' ? (
                             <span className="text-amber-700" title="ไม่มีราคาปัจจุบัน จึงยังไม่ถูกนับใน NAV">ไม่มีราคา</span>
@@ -848,26 +843,11 @@ export default function PortfolioHoldingsTab({
                             formatTHB(h.market_value_thb)
                           )}
                         </div>
-                        <div className="mt-0.5 text-xs text-slate-500 font-medium">
-                          {isPvd ? (
-                            <span>มูลค่าตาม Statement</span>
-                          ) : (
-                          <>
-                          Cap:{' '}
-                          <span className="text-slate-600 font-mono">
-                            {h.market_cap_value
-                              ? (h.current_price_usd !== null && h.current_price_usd !== undefined
-                                ? formatPrice(h.market_cap_value / 1e9, null) + 'B'
-                                : formatPrice(null, h.market_cap_value / 1e9) + 'B')
-                              : 'N/A'}
-                          </span>
-                          </>
-                          )}
-                        </div>
+                        {isPvd && <div className="mt-0.5 text-xs text-slate-500 font-medium">มูลค่าตาม Statement</div>}
                       </td>
 
                       {/* Col 6: Unrealized PnL % (Line 1) + Unrealized PnL Value (Line 2) */}
-                      <td className="px-4 py-4 text-right align-top tabular-nums">
+                      <td className="col-start-3 row-start-2 text-right wide:max-w-[130px] wide:px-3 wide:py-4 align-top tabular-nums">
                         {isPvd ? (
                           <span className="text-slate-500 text-sm" title="ดูผลประโยชน์รวมตาม Statement">
                             <span className="block font-bold" aria-label="ไม่มีผลตอบแทนจริงรายกอง">—</span>
@@ -879,7 +859,7 @@ export default function PortfolioHoldingsTab({
                               {isPos ? '+' : ''}
                               {h.unrealized_pnl_percent.toFixed(2)}%
                             </div>
-                            <div className={`mt-0.5 text-xs font-bold font-mono ${isPos ? 'text-emerald-700' : 'text-rose-700'}`}>
+                            <div className={`mt-0.5 whitespace-nowrap text-xs font-bold font-mono ${isPos ? 'text-emerald-700' : 'text-rose-700'}`}>
                               {isPos ? '+' : ''}
                               {formatTHB(h.unrealized_pnl_value ?? 0)}
                             </div>
@@ -889,47 +869,16 @@ export default function PortfolioHoldingsTab({
                         )}
                       </td>
 
-                      {/* Col 7: P/E Ratio (Line 1) + EPS & Payout Ratio (Line 2) */}
-                      <td className="px-4 py-4 text-right align-top tabular-nums">
-                        <div className="font-bold text-slate-800 text-sm font-mono">
-                          <span className="text-slate-500 font-normal text-xs">PE: </span>
-                          {h.pe_ratio ? `${h.pe_ratio.toFixed(1)}x` : 'N/A'}
-                        </div>
-                        <div className="mt-0.5 text-xs text-slate-500 font-medium">
-                          <span className="text-slate-500">EPS: </span>
-                          <span className="font-mono text-slate-700">{h.eps ? `$${h.eps.toFixed(2)}` : 'N/A'}</span>{' '}
-                          {h.payout_ratio ? <span className="text-slate-500 font-mono">({h.payout_ratio.toFixed(0)}% PO)</span> : ''}
-                        </div>
-                      </td>
-
-                      {/* Col 8: Yield on Cost (Line 1) + Div Yield & DPS (Line 2) */}
-                      <td className="px-4 py-4 text-right align-top tabular-nums">
-                        <div className="font-extrabold text-amber-700 text-sm font-mono">
-                          <span className="text-amber-800/60 font-medium text-xs">YoC: </span>
-                          {h.yield_on_cost ? `${h.yield_on_cost.toFixed(2)}%` : 'N/A'}
-                        </div>
-                        <div className="mt-0.5 text-xs text-slate-600 font-medium">
-                          <span className="text-slate-500">Div: </span>
-                          <span className="font-mono text-slate-700">{h.dividend_yield ? `${h.dividend_yield.toFixed(2)}%` : 'N/A'}</span>{' '}
-                          {h.dividend_per_share ? <span className="text-slate-500 font-mono">(${h.dividend_per_share.toFixed(2)})</span> : ''}
-                        </div>
-                      </td>
-
-                      {/* Col 9: Market Cap Tier (Line 1) + Fundamentals Updated At (Line 2) */}
-                      <td className="px-4 py-4 text-center align-top">
-                        <span className="inline-block rounded-full border border-sky-200 bg-white px-2.5 py-0.5 text-xs font-bold text-slate-700 shadow-sm">
-                          {h.market_cap_tier || 'N/A'}
-                        </span>
-                        <div className="mt-1 text-xs text-slate-500 font-medium">
-                          {h.fundamentals_updated_at
-                            ? new Date(h.fundamentals_updated_at * 1000).toLocaleDateString('th-TH', { month: 'short', day: 'numeric' })
-                            : 'Not cached'}
-                        </div>
-                      </td>
+                      {/* Company figures: in the card on a phone, in their own column on a wide screen, else in the opened row */}
+                      {showFacts && (
+                        <td className={`col-start-2 col-span-2 row-start-4 wide:hidden roomy:table-cell wide:max-w-[215px] wide:px-3 wide:py-4 align-top ${hasFacts(h) ? '' : 'hidden'}`}>
+                          {hasFacts(h) ? <HoldingFacts holding={h} /> : <span className="text-slate-400">—</span>}
+                        </td>
+                      )}
 
                       {/* Col 10: Actions */}
-                      <td className="px-3 py-3.5 text-center align-middle whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="col-start-1 col-span-3 wide:pl-2 wide:pr-4 wide:py-4 align-top">
+                        <div className={`flex flex-wrap items-center wide:justify-end gap-1.5 wide:ml-auto [@container(min-width:1280px)]:w-[260px] ${showFacts ? 'wide:w-[150px]' : 'wide:w-[170px]'}`}>
                           {/* Journal Button */}
                           <button
                             type="button"
@@ -942,11 +891,11 @@ export default function PortfolioHoldingsTab({
                             title="ดู/เขียน Trading Journal สำหรับหุ้นนี้"
                           >
                             <JournalIcon className="h-4 w-4" />
-                            <span>{symbolEntries.length}</span>
+                            <span>{ownEntryCount}</span>
                           </button>
 
                           {/* Transactions Button */}
-                          {onViewTransactions && (
+                          {onViewTransactions && h.asset_type !== 'Cash' && (
                             <button
                               type="button"
                               onClick={() => onViewTransactions(h.symbol)}
@@ -959,7 +908,7 @@ export default function PortfolioHoldingsTab({
                           )}
 
                           {/* Position Review Modal Trigger Button */}
-                          {!isPvd && (
+                          {!isPvd && isCompany(h) && (
                             <button
                               type="button"
                               onClick={() => setReviewHolding(h)}
@@ -971,7 +920,7 @@ export default function PortfolioHoldingsTab({
                           )}
 
                           {/* Edit Button */}
-                          {!isPvd && (
+                          {!isPvd && h.asset_type !== 'Cash' && (
                             <button
                               type="button"
                               onClick={() => setEditingHolding(h)}
@@ -983,11 +932,11 @@ export default function PortfolioHoldingsTab({
                           )}
 
                           {/* Delete Button */}
-                          {onSuccess && !isPvd && (
+                          {onSuccess && !isPvd && h.asset_type !== 'Cash' && (
                             <button
                               type="button"
                               onClick={() => handleRemoveSingle(h.symbol)}
-                              className="h-7 w-7 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white transition-all flex items-center justify-center shadow-sm"
+                              className="h-8 w-8 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white transition-all flex items-center justify-center shadow-sm"
                               title="ลบ Holding ออกจากพอร์ต"
                             >
                               <DeleteIcon className="h-3.5 w-3.5" />
@@ -998,8 +947,13 @@ export default function PortfolioHoldingsTab({
                     </tr>
 
                     {expandedSymbol === h.symbol && (
-                      <tr className="bg-sky-50/70 border-b border-sky-200 animate-fade-in">
-                        <td colSpan={12} className="px-6 py-5" aria-label="Journal Details">
+                      <tr className="block wide:table-row bg-sky-50/70 border-b border-sky-200 animate-fade-in">
+                        <td colSpan={columns} className="block wide:table-cell px-4 wide:px-6 py-5" aria-label="Journal Details">
+                          {hasFacts(h) && (
+                            <div className="mb-3 hidden wide:block roomy:hidden">
+                              <HoldingFacts holding={h} />
+                            </div>
+                          )}
                           <div className="rounded-xl border border-sky-200 bg-white p-4 shadow-sm space-y-4 text-left">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-sky-100 pb-3 gap-2">
                               <div className="flex items-center gap-2">
@@ -1007,7 +961,7 @@ export default function PortfolioHoldingsTab({
                                   <JournalIcon className="h-4 w-4" />
                                 </span>
                                 <h4 className="font-bold text-slate-900 text-sm">
-                                  Trading Journal & Activity Log สำหรับ [{h.symbol}] ({symbolEntries.length} บันทึก)
+                                  บันทึกของ {h.symbol} ({ownEntryCount})
                                 </h4>
                               </div>
                               {onSuccessJournal && (
@@ -1019,29 +973,16 @@ export default function PortfolioHoldingsTab({
                                   }}
                                   className="rounded-lg bg-flow-blue px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-600 transition-colors shrink-0"
                                 >
-                                  + เขียนบันทึกสำหรับ [{h.symbol}]
+                                  + เขียนบันทึก
                                 </button>
                               )}
                             </div>
 
-                            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                              {symbolEntries.map((entry, idx) => (
-                                <div
-                                  key={`${entry.timestamp}-${idx}`}
-                                  className="rounded-xl border border-sky-100 bg-sky-50/40 p-3.5 font-sans text-xs text-slate-800"
-                                >
-                                  <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums mb-1.5">
-                                    <span>🕒 {entry.timestamp}</span>
-                                    <span className="rounded bg-white px-1.5 py-0.5 border border-sky-200 text-sky-700">Wikilink Obsidian</span>
-                                  </div>
-                                  <div className="whitespace-pre-wrap leading-relaxed">{entry.content}</div>
-                                </div>
-                              ))}
-                              {symbolEntries.length === 0 && (
-                                <div className="py-8 text-center text-xs text-slate-500 italic">
-                                  ยังไม่มีบันทึก Trading Journal ที่กล่าวถึงหุ้น [{h.symbol}] ในขณะนี้
-                                </div>
-                              )}
+                            <div className="max-h-60 overflow-y-auto pr-1">
+                              <JournalEntryList
+                                entries={symbolEntries}
+                                emptyText={`ยังไม่มีบันทึกที่กล่าวถึง ${h.symbol}`}
+                              />
                             </div>
                           </div>
                         </td>
@@ -1052,9 +993,23 @@ export default function PortfolioHoldingsTab({
                   </Fragment>
                 )
               })}
+              {emptied.length > 0 && (
+                <tr className="block wide:table-row">
+                  <td colSpan={columns} className="block wide:table-cell">
+                    <button
+                      type="button"
+                      aria-expanded={showEmptied}
+                      onClick={toggleEmptied}
+                      className="min-h-11 w-full px-4 text-left text-xs font-semibold text-slate-600 hover:bg-sky-50"
+                    >
+                      {showEmptied ? '▾ ซ่อน' : '▸ ดู'}รายการที่ไม่มียอดคงเหลือ ({emptied.length})
+                    </button>
+                  </td>
+                </tr>
+              )}
               {sortedHoldings.length === 0 && (
-                <tr>
-                  <td colSpan={11} className="py-16 text-center">
+                <tr className="block wide:table-row">
+                  <td colSpan={columns} className="block wide:table-cell py-16 text-center">
                     {holdings.length === 0 ? (
                       <div className="mx-auto max-w-md flex flex-col items-center justify-center space-y-4 animate-fade-in">
                         <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-50 border border-sky-100 text-flow-blue shadow-sm">
@@ -1083,7 +1038,7 @@ export default function PortfolioHoldingsTab({
                         <div className="space-y-1">
                           <h4 className="text-sm font-bold text-slate-800">ไม่พบรายการ Holding ตามเงื่อนไขตัวกรอง</h4>
                           <p className="text-xs text-slate-500">
-                            {selectedBucket ? `กำลังกรองเฉพาะ Strategy Bucket [${selectedBucket}]` : 'ไม่มีหุ้นหรือสินทรัพย์ที่ตรงกับการค้นหาปัจจุบัน'}
+                            {selectedBucket ? 'ไม่มีสินทรัพย์ใน Bucket ที่เลือก' : 'ไม่มีหุ้นหรือสินทรัพย์ที่ตรงกับการค้นหาปัจจุบัน'}
                           </p>
                         </div>
                         {selectedBucket && (
@@ -1138,9 +1093,9 @@ export default function PortfolioHoldingsTab({
         >
           <div className="flex items-center justify-between border-b border-sky-100 pb-3">
             <h3 id="all-journal-entries-title" className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <span>📓 Trading Journal ทั่วไป (All Entries)</span>
+              <span>📓 Trading Journal</span>
               <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs text-flow-blue">
-                {journalRows.length} บันทึก
+                {journalRows.filter((e) => isOwnNote(e.content)).length} บันทึก
               </span>
             </h3>
             <button
@@ -1156,7 +1111,7 @@ export default function PortfolioHoldingsTab({
             <div className="relative flex-1">
               <input
                 type="text"
-                placeholder="ค้นหาข้อความในบันทึกทั้งหมด (เช่น AAPL, DEPOSIT, MISTAKE...)"
+                placeholder="ค้นหาในบันทึก เช่น AAPL"
                 value={journalKeyword || ''}
                 onChange={(e) => onChangeJournalKeyword?.(e.target.value)}
                 className="w-full rounded-xl border border-sky-200 bg-white px-3.5 py-1.5 text-xs text-slate-800 focus:border-flow-blue focus:outline-none"
@@ -1183,26 +1138,11 @@ export default function PortfolioHoldingsTab({
             </button>
           </div>
 
-          <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-            {journalRows.map((entry, idx) => (
-              <div
-                key={`${entry.timestamp}-${idx}`}
-                className="rounded-xl border border-sky-100 bg-panel p-4 shadow-sm hover:shadow-sm transition-shadow text-left"
-              >
-                <div className="flex items-center justify-between text-xs text-slate-500 font-mono tabular-nums mb-2">
-                  <span>🕒 {entry.timestamp}</span>
-                  <span className="rounded-md bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 font-semibold">Obsidian Journal</span>
-                </div>
-                <div className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap font-sans">
-                  {entry.content}
-                </div>
-              </div>
-            ))}
-            {journalRows.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-sky-200 p-12 text-center text-slate-500 text-xs">
-                ไม่พบบันทึก Trading Journal ที่ตรงกับคำค้นหา
-              </div>
-            )}
+          <div className="max-h-96 overflow-y-auto pr-1">
+            <JournalEntryList
+              entries={journalRows}
+              emptyText={journalKeyword ? 'ไม่พบบันทึกที่ตรงกับคำค้นหา' : 'ยังไม่มีบันทึก'}
+            />
           </div>
 
           <div className="flex justify-end pt-2 border-t border-sky-100">
@@ -1225,9 +1165,7 @@ export default function PortfolioHoldingsTab({
             setJournalModalOpen(false)
             setJournalModalSymbol(undefined)
           }}
-          onSuccess={(entries) => {
-            onSuccessJournal(entries)
-          }}
+          onSuccess={onSuccessJournal}
         />
       )}
 
@@ -1274,13 +1212,7 @@ export default function PortfolioHoldingsTab({
           isOpen={true}
           onClose={() => setReviewHolding(null)}
           ticker={reviewHolding.symbol}
-          market={
-            reviewHolding.avg_cost_usd != null ||
-            reviewHolding.current_price_usd != null ||
-            reviewHolding.asset_type.toUpperCase().startsWith('US')
-              ? 'US'
-              : 'TH'
-          }
+          market={holdingMarket(reviewHolding)}
           portfolioId={portfolioId}
         />
       )}

@@ -224,9 +224,38 @@ def test_existing_note_edit_void_and_cash_flow_preserve_committed_pvd(pvd_runtim
     assert any(row["Action"] == "VOID_SELL" for row in repo.read_trade_log("pvd_test"))
 
 
+@pytest.mark.parametrize("way", ["one bucket for all", "one bucket each"])
+def test_provident_funds_move_bucket_together_and_keep_it_after_the_next_statement(pvd_runtime, way):
+    from tools.portfolio.services.portfolio_state_service import PortfolioStateService
+    from tools.portfolio.services.pvd_sync_service import PvdSyncService
+
+    _tmp_path, repo, _store, staging, archive = pvd_runtime
+    _seed_mixed_portfolio(repo)
+    statements = Parser([_statement("2026-09-30"), _statement("2026-10-31")])
+    service = PvdSyncService(repo=repo, parser=statements, archive=archive, staging=staging)
+
+    def import_statement(key):
+        scan = service.analyze_upload(f"%PDF-{key}".encode(), portfolio_id="pvd_test", session_id="sid")
+        service.commit(scan.scan_id, portfolio_id="pvd_test", session_id="sid", idempotency_key=key, vesting_percent=Decimal("100"))
+        return repo.load_state("pvd_test")
+
+    before = import_statement("first")
+    symbols = ["PTT"] + [h.symbol for h in before.holdings if h.asset_type == "PVD"]
+    figures = {h.symbol: h.model_dump(exclude={"bucket_id"}, mode="json") for h in before.holdings}
+    buckets = PortfolioStateService(repo)
+    if way == "one bucket for all":
+        moved = buckets.structured_batch_assign_holding_buckets(symbols, "cash", portfolio_id="pvd_test")
+    else:
+        moved = buckets.structured_batch_reassign_holding_buckets({s: "cash" for s in symbols}, portfolio_id="pvd_test")
+
+    assert {h.bucket_id for h in moved.holdings if h.symbol in symbols} == {"cash"}
+    assert {h.symbol: h.model_dump(exclude={"bucket_id"}, mode="json") for h in moved.holdings} == figures
+    after = import_statement("second")
+    assert {h.bucket_id for h in after.holdings if h.symbol in symbols} == {"cash"}
+
+
 def test_pvd_guards_leave_mixed_portfolio_unchanged(pvd_runtime):
     from tools.portfolio.services.ledger_service import PortfolioLedgerService
-    from tools.portfolio.services.portfolio_state_service import PortfolioStateService
     from tools.portfolio.services.pvd_sync_service import PvdSyncService
 
     _tmp_path, repo, store, staging, archive = pvd_runtime
@@ -239,14 +268,12 @@ def test_pvd_guards_leave_mixed_portfolio_unchanged(pvd_runtime):
     before_sequence = store.checkpoint("pvd_test").sequence
     pvd_id = next(row["Transaction_ID"] for row in before_rows if row["Action"] == "PVD_SNAPSHOT")
     ledger = PortfolioLedgerService(repo)
-    state_service = PortfolioStateService(repo)
 
     operations = (
         lambda: trading.structured_execute_trade("PVD_SINSA_FI", "PVD", "sell", 1, 10, portfolio_id="pvd_test"),
         lambda: ledger.edit_transaction(pvd_id, price=11, portfolio_id="pvd_test"),
         lambda: ledger.void_transaction(pvd_id, portfolio_id="pvd_test"),
         lambda: trading.structured_batch_remove_holdings(["PTT", "PVD_SINSA_FI"], portfolio_id="pvd_test"),
-        lambda: state_service.structured_batch_assign_holding_buckets(["PTT", "PVD_SINSA_FI"], "cash", portfolio_id="pvd_test"),
     )
     for operation in operations:
         with pytest.raises(ValueError, match="PVD"):

@@ -162,6 +162,32 @@ def test_delete_income_endpoint(authed_client, isolated_mutation_portfolio):
     assert next(h for h in data["holdings"] if h["symbol"] == "CASH_THB")["units"] == cash_before - 1_500.0
 
 
+def test_confirm_dividend_endpoint(authed_client, isolated_mutation_portfolio, monkeypatch):
+    from tools.portfolio.core import _load_or_init, _save
+
+    monkeypatch.setattr("tools.portfolio.domain.calculations.DIVIDENDS_CONFIRMED_FROM", "2000-01-01")
+    post, state = _load_or_init()
+    dividend = {"symbol": "PTT", "dps": 1.0, "currency": "THB", "units_held": 100, "status": "upcoming", "tax_rate": 0.1,
+                "gross_native": 100.0, "net_native": 90.0, "gross_thb": 100.0, "net_thb": 90.0, "fx_rate": 1.0}
+    ptt = next(h for h in state.holdings if h.symbol == "PTT")
+    ptt.dividend_rounds = [type(state).model_validate({
+        "last_updated": "2026-01-01", "closed_dividend_rounds": [{**dividend, "ex_date": ex, "pay_date": pay}],
+    }).closed_dividend_rounds[0] for ex, pay in (("2026-01-05", "2026-01-20"), ("2026-01-06", "2099-01-20"))]
+    _save(post, state)
+    url = "/api/portfolio/actual/dividends/confirm"
+
+    done = authed_client.post(url, json={"symbol": "PTT", "ex_date": "2026-01-05", "amount": 89.5})
+    assert done.status_code == 200
+    assert next(h for h in done.json()["holdings"] if h["symbol"] == "CASH_THB")["units"] == 100_089.5
+    [record] = done.json()["income_records"]
+    assert (record["cash_currency"], record["cash_amount"], record["date"]) == ("THB", 89.5, "2026-01-20")
+
+    again = authed_client.post(url, json={"symbol": "PTT", "ex_date": "2026-01-05"})
+    early = authed_client.post(url, json={"symbol": "PTT", "ex_date": "2026-01-06"})
+    zero = authed_client.post(url, json={"symbol": "PTT", "ex_date": "2026-01-06", "amount": 0})
+    assert [r.status_code for r in (again, early, zero)] == [422, 422, 422]
+
+
 def test_delete_income_endpoint_maps_errors(authed_client):
     """Unknown id -> 404, cash no longer covering the reversal -> 422."""
     # Use the error classes api.error_mapping holds (other fixtures reload tools.portfolio.*).

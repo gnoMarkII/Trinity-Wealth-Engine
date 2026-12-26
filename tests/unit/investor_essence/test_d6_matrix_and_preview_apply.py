@@ -109,10 +109,11 @@ def test_validate_bucket_plan_ac12_matrix_column_mismatch_rejected():
     issues = validate_bucket_plan_completeness(draft)
 
     assert len(issues) > 0
-    growth_err = next((e for e in issues if "b_growth" in e and "70.00%" in e and "90.00%" in e), None)
+    growth_err = next((e for e in issues if "เติบโตระยะยาว" in e and "70.00%" in e and "90.00%" in e), None)
     assert growth_err is not None, f"Expected column mismatch error for b_growth, got: {issues}"
-    safety_err = next((e for e in issues if "b_safety" in e and "30.00%" in e and "10.00%" in e), None)
+    safety_err = next((e for e in issues if "สำรองฉุกเฉิน" in e and "30.00%" in e and "10.00%" in e), None)
     assert safety_err is not None, f"Expected column mismatch error for b_safety, got: {issues}"
+    assert not any("b_growth" in e or "b_safety" in e for e in issues)  # shown to the user: names only
 
 
 def test_validate_bucket_plan_matrix_total_not_100_rejected():
@@ -174,8 +175,8 @@ def test_validate_bucket_plan_matrix_row_mismatch_rejected():
     }
     issues = validate_bucket_plan_completeness(draft, axis_allocation_targets=axis_targets)
 
-    assert any("เมทริกซ์แถวหมวด 'axis_stocks'" in e for e in issues)
-    assert any("เมทริกซ์แถวหมวด 'axis_bonds'" in e for e in issues)
+    assert any("หมวดที่ 1 ในแกนหลัก" in e for e in issues)
+    assert any("หมวดที่ 2 ในแกนหลัก" in e for e in issues)
 
 
 def test_validate_bucket_plan_ac13_inflow_routing_exceeding_100_rejected():
@@ -199,7 +200,7 @@ def test_validate_bucket_plan_ac14_duplicate_bucket_ids_rejected():
     draft = _build_test_draft(purpose_buckets=buckets)
 
     issues = validate_bucket_plan_completeness(draft)
-    assert any("รหัส 'b_dup' ซ้ำกับ Bucket อื่น" in e for e in issues)
+    assert any("Bucket #2: ซ้ำกับ Bucket อื่น" in e for e in issues)
 
 
 def test_validate_bucket_plan_ac14_dangling_remapping_rejected():
@@ -217,7 +218,7 @@ def test_validate_bucket_plan_ac14_dangling_remapping_rejected():
     draft = _build_test_draft(purpose_buckets=buckets, remapping=remapping)
 
     issues = validate_bucket_plan_completeness(draft)
-    assert any("ปลายทาง 'non_existent_bucket_id' ไม่มีอยู่ในเป้าหมาย Buckets" in e for e in issues)
+    assert any("Bucket ที่ไม่มีอยู่ในแผนนี้แล้ว" in e for e in issues)
 
 
 def test_validate_bucket_plan_ac14_remapping_to_none_unassigned_allowed():
@@ -482,3 +483,28 @@ def test_apply_bucket_plan_success_and_idempotency_ac19_ac20():
             expected_checkpoint_sequence=1,
         )
     assert exc_info.value.key == "idemp-key-123"
+
+
+def test_changing_an_applied_plan_makes_it_a_draft_but_saving_it_unchanged_does_not():
+    uow_factory = FakeInvestorRuntimeUowFactory()
+    service = BucketPlanningService(
+        uow_factory=uow_factory,
+        bucket_generator=FakeBucketGenerator(),
+        portfolio_port=FakePortfolioPlanningAdapter(checkpoint_sequence=1),
+        clock=FakeClock("2026-10-10T12:00:00Z"),
+        id_gen=FakeIdGenerator(),
+    )
+    draft = _build_test_draft(
+        purpose_buckets=[_make_bucket("b_growth", "เติบโต", "เกษียณ", Decimal("100"))],
+        status=BucketPlanStatus.APPLIED,
+    )
+    with uow_factory.open() as uow:
+        uow.planning.save_bucket_draft(draft)
+        uow.commit()
+
+    first = service.update_bucket_plan_draft(draft.draft_id, {})
+    same = service.update_bucket_plan_draft(draft.draft_id, {"purpose_buckets": first.purpose_buckets})
+    assert (first.status, same.status) == ("applied", "applied")
+
+    renamed = [{**same.purpose_buckets[0], "name": "ชื่อใหม่"}]
+    assert service.update_bucket_plan_draft(draft.draft_id, {"purpose_buckets": renamed}).status == "draft"

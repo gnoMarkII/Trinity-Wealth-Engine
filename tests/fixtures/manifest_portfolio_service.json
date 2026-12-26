@@ -1680,6 +1680,12 @@
           "kind": "POSITIONAL_OR_KEYWORD",
           "default": false,
           "annotation": "bool"
+        },
+        {
+          "name": "reset_bucket",
+          "kind": "POSITIONAL_OR_KEYWORD",
+          "default": false,
+          "annotation": "bool"
         }
       ],
       "return_annotation": "PortfolioState"

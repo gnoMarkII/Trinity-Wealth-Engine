@@ -120,7 +120,6 @@ describe('PortfolioGoalsTab', () => {
       />
     )
 
-    expect(screen.getByText(/Portfolio Goals \(3 เป้าหมาย\)/i)).toBeInTheDocument()
     expect(screen.getByText('Emergency Fund')).toBeInTheDocument()
     expect(screen.getByText('Retirement Growth')).toBeInTheDocument()
     expect(screen.getByText('Dream Vacation Villa')).toBeInTheDocument()
@@ -180,5 +179,23 @@ describe('PortfolioGoalsTab', () => {
     expect(screen.getByText(/ทุนสนับสนุนเป้าหมาย: 50.0%/i)).toBeInTheDocument()
     expect(screen.getByText(/สัดส่วนในพอร์ต: 60.0%/i)).toBeInTheDocument()
     expect(screen.getByText(/ทุนสนับสนุนเป้าหมาย: 60.0%/i)).toBeInTheDocument()
+  })
+
+  it('names the bucket of a goal as it is now, and says when it is gone', () => {
+    const growth = mockGoals.filter((g) => g.bucket_id === 'GROWTH')
+    const policy = { purpose_buckets: [{ bucket_id: 'GROWTH', name: 'ชื่อเก่า' }] } as any
+    const summary = (bucket_id: string, name: string) =>
+      ({ bucket_id, name, target_percent: 100, actual_value_thb: 1, actual_percent: 100, variance: 0, color: null }) as any
+    const tab = (summaries: any[]) => (
+      <PortfolioGoalsTab goals={growth} generatedAt={null} allocationPolicy={policy} bucketSummaries={summaries} />
+    )
+    const { rerender } = render(tab([summary('GROWTH', 'ชื่อใหม่')]))
+    expect(screen.getByText('ชื่อใหม่')).toBeInTheDocument()
+
+    rerender(tab([summary('OTHER', 'อื่น')]))
+    expect(screen.getByText('Bucket ที่ถูกลบแล้ว')).toBeInTheDocument()
+
+    rerender(tab([])) // not loaded yet, so nothing can be said to be gone
+    expect(screen.getByText('ชื่อเก่า')).toBeInTheDocument()
   })
 })

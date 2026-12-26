@@ -23,7 +23,10 @@ def _trade(day, action, units, price, symbol="AAA", realized=""):
 
 
 BUY = _trade("2026-12-21", "BUY", "100", "10")
-NOTHING = {"refreshing": False, "problem": None, "built_at": None, "late_navs": [], "years": []}
+NOTHING = {
+    "refreshing": False, "problem": None, "built_at": None, "late_navs": [], "cash_from": None,
+    "recent": None, "years": [], "since_start": None,
+}
 CLOSES = (("2026-12-21", "10"), ("2026-12-22", "11"), ("2026-12-23", "12"), ("2026-12-24", "15"), ("2026-12-25", "99"))
 
 
@@ -36,6 +39,9 @@ class Desk:
         self.units = units
         self.broken = set()
         self.closes = {}  # of an asset with other prices than CLOSES
+        self.snapshots = []
+        self.dividends = []
+        self.cash_flows = []
         self.asked = []
         self.waiting = []
         self.folder = folder
@@ -43,7 +49,7 @@ class Desk:
 
     def restart(self):
         self.service = YearlyReportService(
-            self, self, YearlyReportStoreAdapter(self.folder), clock=lambda: self.now, start=self.waiting.append
+            self, self, self, YearlyReportStoreAdapter(self.folder), clock=lambda: self.now, start=self.waiting.append
         )
         return self.service
 
@@ -65,8 +71,16 @@ class Desk:
         if self.units is not None:
             held["AAA"] = D(self.units)
         return SimpleNamespace(holdings=[
-            SimpleNamespace(symbol=s, units=n, asset_type="Stock", status="active") for s, n in held.items() if n
-        ])
+            SimpleNamespace(symbol=s, units=n, asset_type="Stock", status="active", dividend_rounds=self.dividends)
+            for s, n in held.items() if n
+        ], closed_dividend_rounds=[], fx_rates={"USDTHB": 30.0})
+
+    def cash_flow_events_since_reset(self, portfolio_id):
+        return self.cash_flows
+
+    # the recorded snapshots
+    def read_history(self, portfolio_id):
+        return self.snapshots
 
     # the price source
     def fetch_closes(self, symbol, currency, start):
@@ -78,7 +92,7 @@ class Desk:
     def fetch_usd_thb(self, start):
         if "USD/THB" in self.broken:
             raise ConnectionError("refused")
-        return (("2026-12-01", D("30")),)
+        return (("2025-12-01", D("30")),)
 
 
 @pytest.fixture
@@ -103,6 +117,15 @@ def test_first_view_starts_a_build_and_the_next_one_shows_it(desk):
     (year,) = done["years"]
     # The close of the 25th is not final at 09:00 in Bangkok
     assert (year["year"], year["last_day"], year["profit"]) == (2026, "2026-12-24", "500.00")
+
+
+def test_the_value_of_a_day_includes_the_cash_of_its_snapshot(desk):
+    row = {"Date": "2026-12-23", "Revision": 1, "Cash_Balance": "250.00", "Recorded_At_UTC": "2026-12-22T23:00:00Z"}
+    desk.snapshots = [row]
+    report = _built(desk)
+    (year,) = report["years"]
+    assert [p["value"] for p in year["points"]] == ["1000.00", "1100.00", "1450.00", "1750.00"]
+    assert (year["profit"], year["end_value"], report["cash_from"]) == ("500.00", "1500.00", "2026-12-23")
 
 
 def test_a_saved_report_is_read_back_without_asking_for_prices(desk):
@@ -305,14 +328,34 @@ def test_an_asset_sold_since_may_lose_its_ticker(tmp_path):
     assert {"symbol": "GONE", "profit": "10.00"} in after["years"][0]["assets"]
 
 
-def test_closes_of_an_asset_sold_long_ago_are_not_asked_for_again(tmp_path):
-    desk = Desk(tmp_path, SOLD)
+def _priced(*pairs):
+    return PriceHistory("Stock", tuple((day, D(price)) for day, price in pairs))
+
+
+def test_the_holdings_left_alone_follow_the_price_of_what_was_sold_since(tmp_path):
+    trades = [
+        _trade("2025-12-30", "BUY", "10", "10", symbol="GONE"),
+        _trade("2026-01-05", "SELL", "10", "10", symbol="GONE", realized="0.00"), BUY,
+    ]
+    desk = Desk(tmp_path, trades)
+    flat = (("2025-12-30", "10"), ("2026-12-24", "10"))
+    desk.closes = {"GONE": _priced(*flat), "SPY": _priced(*flat)}
+    assert _built(desk)["years"][0]["held_pct"] == "0.00"
+
+    desk.closes["GONE"] = _priced(*flat, ("2026-12-25", "20"))
+    desk.now += timedelta(days=1)
+    assert _built(desk)["years"][0]["held_pct"] == "100.00"
+
+
+@pytest.mark.parametrize("last_close, asked", [("2027-01-21", True), ("2027-01-22", False)])
+def test_closes_of_a_sold_asset_are_asked_for_until_none_counts_any_more(tmp_path, last_close, asked):
+    desk = Desk(tmp_path, SOLD)  # sold on 23 December, so part of the last 30 days until 22 January
+    desk.closes["GONE"] = _priced(("2026-12-22", "11"), ("2026-12-23", "12"), (last_close, "13"))
     _built(desk)
-    for days, asked in ((13, True), (1, False)):  # sold on the 23rd; by 8 January that is over two weeks ago
-        desk.asked.clear()
-        desk.now += timedelta(days=days)
-        _built(desk)
-        assert ("GONE" in desk.asked) is asked
+    desk.asked.clear()
+    desk.now += timedelta(days=60)
+    _built(desk)
+    assert ("GONE" in desk.asked) is asked
 
 
 def test_an_asset_still_held_needs_its_own_prices(desk):
@@ -342,55 +385,34 @@ def test_the_morning_run_leaves_a_build_in_progress_alone(desk):
     assert desk.service.get_report()["years"]
 
 
-# ---------------------------------------------------------------- profit of each day
+def _dividend(pay_date, amount, status="received", symbol="AAA"):
+    return SimpleNamespace(symbol=symbol, ex_date="2024-01-01", pay_date=pay_date, net_thb=amount, status=status)
 
 
-def _snapshot(day, unrealized, realized="0.00"):
-    return {"Date": day, "Unrealized_PnL": unrealized, "Realized_PnL_Total": realized}
+def _cash(event_id, action, amount, day, in_thb=None, reverses=None):
+    return {
+        "event_id": event_id, "action": action, "amount_native_decimal": amount, "occurred_at_utc": f"{day}T01:00:00Z",
+        "payload": {"occurred_on": day, "amount_thb_decimal": in_thb, "reverses_event_id": reverses},
+    }
 
 
-def _profits(rows):
-    return [(r["Date"], r["Profit_Unrealized"], r["Profit_Realized"], r["Profit_Day"]) for r in rows]
+def test_dividends_and_deposits_of_a_year_are_read_fresh(desk):
+    first = _built(desk)["years"][0]["money"]
+    assert (first["dividends"], first["dividends_waiting"], first["deposited"]) == (D("0"), D("0"), None)
 
-
-def test_daily_profit_comes_from_the_report_for_every_day_or_none(desk):
-    _built(desk)
-    rows = [_snapshot("2026-12-24", "777"), _snapshot("2026-12-25", "888"), _snapshot("2026-12-25", "889"), _snapshot("2026-12-26", "999")]
-    assert _profits(desk.service.add_daily_profit("default", rows)) == [
-        # The first day asked for still has a day before it in the report
-        ("2026-12-24", D("200"), D("0"), D("100")),
-        ("2026-12-25", D("500"), D("0"), D("300")),
-        ("2026-12-25", D("500"), D("0"), D("300")),
-        ("2026-12-26", None, None, None),
+    desk.dividends = [
+        _dividend("2025-12-31", 7), _dividend("2026-01-01", 10.1), _dividend("2026-06-01", 0.2),
+        _dividend("2026-12-28", 5, "upcoming"), _dividend("2027-01-02", 9, "upcoming"),
     ]
-
-
-def test_without_a_report_the_recorded_snapshots_are_used(desk):
-    rows = [
-        _snapshot("2026-12-22", "100", None), _snapshot("2026-12-23", "140", None),
-        _snapshot("2026-12-24", "150", "60"), _snapshot("2026-12-25", "1", "1"), _snapshot("2026-12-25", "90", "180"),
+    desk.cash_flows = [
+        _cash("a", "deposit", "1000", "2026-02-01", "1000"), _cash("b", "withdraw", "-300", "2026-03-01", "-300"),
+        _cash("usd", "deposit", "10", "2026-04-01"),  # no rate was known when it was recorded
+        _cash("before", "deposit", "50", "2025-04-01", "50"),
+        _cash("oops", "deposit", "9999", "2026-05-01", "9999"),
+        _cash("undo", "withdraw", "-9999", "2026-05-02", "-9999", reverses="oops"),
     ]
-    assert _profits(desk.service.add_daily_profit("default", rows)) == [
-        ("2026-12-22", D("100"), None, None),  # nothing to compare with
-        ("2026-12-23", D("140"), None, D("40")),
-        ("2026-12-24", D("150"), D("60"), None),  # sold profit is known on one side only
-        ("2026-12-25", D("90"), D("180"), D("60")),
-        ("2026-12-25", D("90"), D("180"), D("60")),
-    ]
-    assert len(desk.waiting) == 1  # and the report is on its way
-
-
-@pytest.mark.parametrize("days, from_report", [(7, True), (8, False)])
-def test_a_report_that_stopped_a_week_ago_gives_way_to_the_snapshots(desk, days, from_report):
-    _built(desk)
-    late = (MORNING + timedelta(days=days)).date().isoformat()
-    rows = desk.service.add_daily_profit("default", [_snapshot("2026-12-25", "888"), _snapshot(late, "900")])
-    assert (rows[0]["Profit_Unrealized"] == D("500")) is from_report
-    assert (rows[1]["Profit_Day"] == D("12")) is not from_report
-
-
-def test_snapshots_of_a_statement_portfolio_and_no_snapshots_at_all(tmp_path):
-    desk = Desk(tmp_path, [{**BUY, "Action": "PVD_SNAPSHOT"}])
-    rows = desk.service.add_daily_profit("default", [_snapshot("2026-12-24", "10"), _snapshot("2026-12-25", "15")])
-    assert [r["Profit_Day"] for r in rows] == [None, D("5")]
-    assert desk.service.add_daily_profit("default", []) == []
+    money = desk.service.get_report()["years"][0]["money"]
+    assert desk.waiting == []  # the report itself was not built again
+    assert (money["dividends"], money["dividends_waiting"]) == (D("10.30"), D("5.00"))
+    assert money["dividends_by_symbol"] == ({"symbol": "AAA", "amount": D("10.30")},)
+    assert (money["deposited"], money["withdrawn"]) == (D("1300.00"), D("300.00"))

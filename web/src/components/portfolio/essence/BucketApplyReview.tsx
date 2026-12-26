@@ -7,6 +7,9 @@ import type {
 
 interface BucketApplyReviewProps {
   draft: BucketPlanDraftDTO
+  portfolioName: string
+  /** Buckets the portfolio uses now, to name the one each holding leaves. */
+  currentBuckets?: { bucket_id: string; name: string }[]
   preview: AllocationPreviewDTO | null
   applyReceipt: AllocationApplyReceiptDTO | null
   onApply: () => Promise<any>
@@ -18,6 +21,8 @@ interface BucketApplyReviewProps {
 
 export default function BucketApplyReview({
   draft,
+  portfolioName,
+  currentBuckets = [],
   preview,
   applyReceipt,
   onApply,
@@ -40,25 +45,8 @@ export default function BucketApplyReview({
               นำ Purpose Buckets ไปใช้กับพอร์ตสำเร็จ!
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-lg mx-auto">
-              ระบบได้ปรับเปลี่ยน Allocation Targets และจับคู่จัดหมวดหมู่สินทรัพย์ (Holdings) ในพอร์ตการลงทุนเรียบร้อยแล้ว
+              บันทึกสัดส่วนเป้าหมายและย้ายสินทรัพย์ของพอร์ต “{portfolioName}” เข้า Bucket ชุดใหม่แล้ว
             </p>
-          </div>
-
-          <div className="rounded-xl bg-white p-4 border border-emerald-200/80 max-w-md mx-auto text-left text-xs space-y-2 text-slate-700">
-            <div className="flex justify-between border-b border-emerald-50 pb-1.5">
-              <span className="font-semibold text-slate-500">สถานะการบันทึก:</span>
-              <span className="font-bold text-emerald-700">Committed (Transaction สมบูรณ์)</span>
-            </div>
-            <div className="flex justify-between border-b border-emerald-50 pb-1.5">
-              <span className="font-semibold text-slate-500">ลำดับ Checkpoint (Sequence):</span>
-              <span className="font-mono font-bold text-slate-800">#{applyReceipt.applied_sequence}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="font-semibold text-slate-500">Command ID:</span>
-              <span className="font-mono text-[11px] text-slate-500 truncate max-w-[200px]">
-                {applyReceipt.command_id}
-              </span>
-            </div>
           </div>
 
           <div className="pt-4 flex items-center justify-center gap-3">
@@ -78,6 +66,8 @@ export default function BucketApplyReview({
   const validatedTargets = preview?.validated_targets ?? []
   const affectedHoldings = preview?.affected_holdings ?? []
   const issues = preview?.issues ?? []
+  const bucketName = (id: string | null | undefined, buckets: { bucket_id: string; name: string }[]) =>
+    id ? buckets.find((b) => b.bucket_id === id)?.name ?? 'Bucket เดิมที่ถูกลบแล้ว' : 'ยังไม่จัดกลุ่ม'
   const hasIssues = issues.length > 0
   const isStalePreview = Boolean(preview?.draft_revision && preview.draft_revision !== draft.revision)
   const canApply = Boolean(preview) && !hasIssues && !isStalePreview && confirmedSafe && !loading
@@ -93,10 +83,10 @@ export default function BucketApplyReview({
             </span>
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                ตรวจสอบก่อนใช้กับพอร์ต (Preview & Safety Check)
+                ตรวจสอบก่อนใช้กับพอร์ต
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                พอร์ต: <span className="font-semibold text-slate-700">{draft.portfolio_id}</span> | ทบทวนการเปลี่ยนแปลงสัดส่วนเป้าหมายและผลกระทบต่อรายการสินทรัพย์เดิมก่อนยืนยัน
+                พอร์ต: <span className="font-semibold text-slate-700">{portfolioName}</span> | ทบทวนการเปลี่ยนแปลงสัดส่วนเป้าหมายและผลกระทบต่อรายการสินทรัพย์เดิมก่อนยืนยัน
               </p>
             </div>
           </div>
@@ -110,10 +100,16 @@ export default function BucketApplyReview({
           </button>
         </div>
 
+        {draft.status === 'applied' && (
+          <p className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900">
+            <span className="font-bold">✓ แผนนี้นำไปใช้กับพอร์ตแล้ว</span> กดยืนยันอีกครั้งเฉพาะเมื่อต้องการให้เป้าหมายกลับมาเป็นตามแผนนี้
+          </p>
+        )}
+
         {/* Missing Preview Alert */}
         {!preview && (
           <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900 space-y-1">
-            <span className="font-bold">❌ ยังไม่มีผลการจำลอง (Preview):</span>
+            <span className="font-bold">❌ ยังไม่มีผลการจำลอง:</span>
             <p>กรุณากลับไปที่ขั้นตอนก่อนหน้าเพื่อประมวลผลการจำลองสัดส่วนก่อนนำไปใช้กับพอร์ต</p>
           </div>
         )}
@@ -121,8 +117,8 @@ export default function BucketApplyReview({
         {/* Stale Preview Alert (WP11) */}
         {isStalePreview && (
           <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900 space-y-1">
-            <span className="font-bold">⚠️ ตัวอย่างไม่ตรงกับแบบร่างล่าสุด (Stale Preview):</span>
-            <p>แบบร่างได้รับการแก้ไข (ฉบับ #{draft.revision}) หลังจากประมวลผลตัวอย่าง (ฉบับ #{preview?.draft_revision}) กรุณากลับไปประมวลผลตัวอย่างใหม่ก่อนยืนยัน</p>
+            <span className="font-bold">⚠️ ตัวอย่างไม่ตรงกับแบบร่างล่าสุด:</span>
+            <p>แบบร่างถูกแก้หลังจากทำตัวอย่างนี้ กรุณากลับไปแล้วกดตรวจสอบใหม่ก่อนยืนยัน</p>
           </div>
         )}
 
@@ -141,7 +137,7 @@ export default function BucketApplyReview({
         {/* Targets comparison */}
         <div className="mt-6 space-y-3">
           <h3 className="text-sm font-bold text-slate-900">
-            🎯 สัดส่วนเป้าหมายชุดใหม่ (Validated Purpose Targets)
+            🎯 สัดส่วนเป้าหมายชุดใหม่
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             {validatedTargets.map((t) => {
@@ -157,9 +153,9 @@ export default function BucketApplyReview({
                       style={{ backgroundColor: t.color || '#3b82f6' }}
                     />
                     <div className="min-w-0">
-                      <span className="text-xs font-bold text-slate-800 truncate block">{t.name}</span>
+                      <span className="text-xs font-bold text-slate-800 block">{t.name}</span>
                       {pb?.linked_goal_name && (
-                        <span className="text-[11px] text-blue-700 font-semibold block truncate">
+                        <span className="text-[11px] text-blue-700 font-semibold block">
                           🎯 {pb.linked_goal_name}
                         </span>
                       )}
@@ -191,9 +187,9 @@ export default function BucketApplyReview({
                 >
                   <span className="font-bold text-slate-800">{h.symbol}</span>
                   <div className="flex items-center gap-2 text-slate-600">
-                    <span className="text-slate-500">{h.old_bucket_id || 'ไม่มีหมวด'}</span>
+                    <span className="text-slate-500">{bucketName(h.old_bucket_id, currentBuckets)}</span>
                     <span>→</span>
-                    <span className="font-bold text-emerald-700">{h.new_bucket_id}</span>
+                    <span className="font-bold text-emerald-700">{bucketName(h.new_bucket_id, validatedTargets)}</span>
                   </div>
                 </div>
               ))}
@@ -210,9 +206,9 @@ export default function BucketApplyReview({
           <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 text-xs text-sky-900 space-y-1">
             <span className="font-bold">🛡️ มาตรการความปลอดภัยของระบบ:</span>
             <p>
-              • การใช้ Buckets จะบันทึก Targets และจัดหมวดสินทรัพย์ในธุรกรรมเดียว (Atomic Transaction)
+              • สัดส่วนเป้าหมายและการย้ายสินทรัพย์จะถูกบันทึกพร้อมกัน ถ้าไม่สำเร็จจะไม่เปลี่ยนอะไรเลย
             </p>
-            <p>• จะไม่มีการส่งคำสั่งซื้อขาย ไม่มีผลต่อต้นทุน และมูลค่า NAV ของพอร์ตไม่เปลี่ยนแปลง</p>
+            <p>• ไม่มีการซื้อขาย ต้นทุนและมูลค่าพอร์ตไม่เปลี่ยน</p>
           </div>
 
           <label className="flex items-center gap-2.5 cursor-pointer pt-2">

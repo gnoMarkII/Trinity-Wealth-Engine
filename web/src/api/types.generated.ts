@@ -504,6 +504,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/actual/cashflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Cash Flows Endpoint
+         * @description Recorded deposits and withdrawals, newest first.
+         */
+        get: operations["list_cash_flows_endpoint_api_portfolio_actual_cashflows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/actual/cashflows/{event_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Cash Flow Endpoint
+         * @description Cancel a mistaken deposit or withdrawal by recording its opposite.
+         */
+        post: operations["undo_cash_flow_endpoint_api_portfolio_actual_cashflows__event_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/actual/income": {
         parameters: {
             query?: never;
@@ -515,6 +555,26 @@ export interface paths {
         put?: never;
         /** Record Income Endpoint */
         post: operations["record_income_endpoint_api_portfolio_actual_income_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portfolio/actual/dividends/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Dividend Endpoint
+         * @description Record that a dividend arrived: it leaves the waiting list and is added to cash.
+         */
+        post: operations["confirm_dividend_endpoint_api_portfolio_actual_dividends_confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -816,7 +876,9 @@ export interface paths {
         };
         /**
          * Get Yearly Report
-         * @description What each calendar year earned. Ask again after a few seconds while ``refreshing``.
+         * @description What the last 30 days, each calendar year and the whole time earned.
+         *
+         *     Ask again after a few seconds while ``refreshing``.
          */
         get: operations["get_yearly_report_api_portfolio_actual_yearly_get"];
         put?: never;
@@ -838,7 +900,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh Yearly Report
-         * @description Read the prices again and work the years out anew, in the background. Follow it with the GET above.
+         * @description Read the prices again and work every period out anew, in the background. Follow it with the GET above.
          */
         post: operations["refresh_yearly_report_api_portfolio_actual_yearly_refresh_post"];
         delete?: never;
@@ -5117,6 +5179,8 @@ export interface components {
             market?: ("TH" | "US") | null;
             /** Fundamentals Updated At */
             fundamentals_updated_at?: number | null;
+            /** Price As Of */
+            price_as_of?: string | null;
             pvd_valuation?: components["schemas"]["PvdHoldingValuationDTO"] | null;
         };
         /** ActualPortfolioStateDTO */
@@ -5148,6 +5212,11 @@ export interface components {
              * @default []
              */
             income_records: components["schemas"]["IncomeRecordDTO"][];
+            /**
+             * Closed Dividend Rounds
+             * @default []
+             */
+            closed_dividend_rounds: components["schemas"]["DividendRoundDTO"][];
             /** Price Refresh Info */
             price_refresh_info?: {
                 [key: string]: string;
@@ -6050,6 +6119,24 @@ export interface components {
             /** Buckets */
             buckets: components["schemas"]["SimulatedBucketDTO"][];
         };
+        /**
+         * BuyResultDTO
+         * @description One purchase in THB: what its units were sold for, or are worth on the latest day.
+         */
+        BuyResultDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Day */
+            day: string;
+            /** Paid */
+            paid: number;
+            /** Profit */
+            profit: number;
+            /** Pct */
+            pct: number;
+            /** Held */
+            held: boolean;
+        };
         /** CalendarEventDTO */
         CalendarEventDTO: {
             /** Ticker */
@@ -6076,6 +6163,40 @@ export interface components {
             eps_low?: number | null;
             /** Eps High */
             eps_high?: number | null;
+        };
+        /**
+         * CashFlowItemDTO
+         * @description One recorded deposit or withdrawal; amount is always positive.
+         */
+        CashFlowItemDTO: {
+            /** Event Id */
+            event_id: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "deposit" | "withdraw";
+            /** Amount */
+            amount: number;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "THB" | "USD";
+            /** Date */
+            date: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /** Reverses Event Id */
+            reverses_event_id?: string | null;
+            /**
+             * Can Undo
+             * @default false
+             */
+            can_undo: boolean;
         };
         /** CashFlowRequestDTO */
         CashFlowRequestDTO: {
@@ -6269,6 +6390,23 @@ export interface components {
             idempotency_key?: string | null;
             /** Expected Draft Revision */
             expected_draft_revision?: number | null;
+        };
+        /**
+         * ConfirmDividendRequestDTO
+         * @description A dividend past its pay date has arrived; ``amount`` is in the currency it was paid in.
+         */
+        ConfirmDividendRequestDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Ex Date */
+            ex_date: string;
+            /** Amount */
+            amount?: number | null;
+            /**
+             * Already In Cash
+             * @default false
+             */
+            already_in_cash: boolean;
         };
         /** ConfirmEssenceRequest */
         ConfirmEssenceRequest: {
@@ -7886,6 +8024,11 @@ export interface components {
             reason: string;
             /** Bucket Id */
             bucket_id?: string | null;
+            /**
+             * Reset Bucket
+             * @default false
+             */
+            reset_bucket: boolean;
             /** Dividend Withholding Rate */
             dividend_withholding_rate?: number | null;
             /**
@@ -10133,6 +10276,10 @@ export interface components {
             notes: string;
             /** Recorded At */
             recorded_at?: string | null;
+            /** Cash Currency */
+            cash_currency?: ("THB" | "USD") | null;
+            /** Cash Amount */
+            cash_amount?: number | null;
         };
         /** IncomeRequestDTO */
         IncomeRequestDTO: {
@@ -11457,6 +11604,22 @@ export interface components {
              */
             is_stale: boolean;
         };
+        /**
+         * MoneyMovesDTO
+         * @description Dividends by pay date and money paid in or taken out, in THB; not part of any return.
+         */
+        MoneyMovesDTO: {
+            /** Dividends */
+            dividends: number;
+            /** Dividends Waiting */
+            dividends_waiting: number;
+            /** Dividends By Symbol */
+            dividends_by_symbol: components["schemas"]["SymbolAmountDTO"][];
+            /** Deposited */
+            deposited?: number | null;
+            /** Withdrawn */
+            withdrawn?: number | null;
+        };
         /** MonthReturnDTO */
         MonthReturnDTO: {
             /** Month */
@@ -12175,18 +12338,74 @@ export interface components {
             Economic_NAV_THB?: number | null;
             /** Realized Pnl Total */
             Realized_PnL_Total?: number | null;
-            /** Profit Unrealized */
-            Profit_Unrealized?: number | null;
-            /** Profit Realized */
-            Profit_Realized?: number | null;
-            /** Profit Day */
-            Profit_Day?: number | null;
             /** Asset Class Values Thb */
             Asset_Class_Values_THB?: {
                 [key: string]: number;
             } | null;
             /** Coverage Warning */
             coverage_warning?: string | null;
+        };
+        /**
+         * PeriodPointDTO
+         * @description Returns in percent and profit in THB since the start of the period, and the value of the day.
+         */
+        PeriodPointDTO: {
+            /** Day */
+            day: string;
+            /** Portfolio Pct */
+            portfolio_pct: number;
+            /** Index Pct */
+            index_pct: number;
+            /** Held Pct */
+            held_pct?: number | null;
+            /** Profit */
+            profit: number;
+            /** Value */
+            value: number;
+        };
+        /**
+         * PeriodResultDTO
+         * @description One period in THB, without cash and dividends.
+         */
+        PeriodResultDTO: {
+            /** Measured From */
+            measured_from: string;
+            /** Last Day */
+            last_day: string;
+            /** Start Value */
+            start_value: number;
+            /** Net Bought */
+            net_bought: number;
+            /** Profit */
+            profit: number;
+            /** End Value */
+            end_value: number;
+            /** Realized */
+            realized: number;
+            /** Unrealized Change */
+            unrealized_change: number;
+            /** Portfolio Pct */
+            portfolio_pct: number;
+            /** Index Pct */
+            index_pct: number;
+            /** Index Usd Pct */
+            index_usd_pct: number;
+            /** Usd Thb Pct */
+            usd_thb_pct: number;
+            /** Held Pct */
+            held_pct?: number | null;
+            /** Index Profit */
+            index_profit?: number | null;
+            /** Assets */
+            assets: components["schemas"]["AssetProfitDTO"][];
+            /** Estimated Trades */
+            estimated_trades: string[];
+            /** Points */
+            points: components["schemas"]["PeriodPointDTO"][];
+            /** Months */
+            months: components["schemas"]["MonthReturnDTO"][];
+            trading: components["schemas"]["TradingSummaryDTO"];
+            money: components["schemas"]["MoneyMovesDTO"];
         };
         /** PersonalAxisCheckItem */
         PersonalAxisCheckItem: {
@@ -15525,6 +15744,13 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** SymbolAmountDTO */
+        SymbolAmountDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Amount */
+            amount: number;
+        };
         /** SyncDividendsResponseDTO */
         SyncDividendsResponseDTO: {
             /** Synced Symbols */
@@ -15556,6 +15782,8 @@ export interface components {
             fx_estimated_rounds?: string[];
             /** Replaced By Recorded */
             replaced_by_recorded?: string[];
+            /** Fetch Failed */
+            fetch_failed?: string[];
             /** Details */
             details: {
                 [key: string]: components["schemas"]["DividendRoundDTO"][];
@@ -16108,6 +16336,26 @@ export interface components {
             /** Bucket Id */
             bucket_id?: string | null;
         };
+        /**
+         * TradedAssetDTO
+         * @description An asset held or traded in the period.
+         */
+        TradedAssetDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Buys */
+            buys: number;
+            /** Sells */
+            sells: number;
+            /** Bought */
+            bought: number;
+            /** Sold */
+            sold: number;
+            /** Days Held */
+            days_held: number;
+            /** Held */
+            held: boolean;
+        };
         /** TraderClassPositionSchema */
         TraderClassPositionSchema: {
             /** Class Name */
@@ -16133,6 +16381,29 @@ export interface components {
              * @default 0
              */
             change_short: number;
+        };
+        /** TradingSummaryDTO */
+        TradingSummaryDTO: {
+            /** Buys */
+            buys: number;
+            /** Sells */
+            sells: number;
+            /** Bought */
+            bought: number;
+            /** Sold */
+            sold: number;
+            /** Sold After Days */
+            sold_after_days?: number | null;
+            /** Sold After Min */
+            sold_after_min?: number | null;
+            /** Sold After Max */
+            sold_after_max?: number | null;
+            /** Best Buys */
+            best_buys: components["schemas"]["BuyResultDTO"][];
+            /** Worst Buys */
+            worst_buys: components["schemas"]["BuyResultDTO"][];
+            /** Assets */
+            assets: components["schemas"]["TradedAssetDTO"][];
         };
         /** TransactionItemDTO */
         TransactionItemDTO: {
@@ -17184,27 +17455,8 @@ export interface components {
             /** Weekly Summary */
             weekly_summary: string;
         };
-        /**
-         * YearPointDTO
-         * @description Returns in percent since the start of the year.
-         */
-        YearPointDTO: {
-            /** Day */
-            day: string;
-            /** Portfolio Pct */
-            portfolio_pct: number;
-            /** Index Pct */
-            index_pct: number;
-            /** Held Pct */
-            held_pct?: number | null;
-        };
-        /**
-         * YearResultDTO
-         * @description One year in THB, without cash and dividends.
-         */
+        /** YearResultDTO */
         YearResultDTO: {
-            /** Year */
-            year: number;
             /** Measured From */
             measured_from: string;
             /** Last Day */
@@ -17225,6 +17477,10 @@ export interface components {
             portfolio_pct: number;
             /** Index Pct */
             index_pct: number;
+            /** Index Usd Pct */
+            index_usd_pct: number;
+            /** Usd Thb Pct */
+            usd_thb_pct: number;
             /** Held Pct */
             held_pct?: number | null;
             /** Index Profit */
@@ -17234,9 +17490,13 @@ export interface components {
             /** Estimated Trades */
             estimated_trades: string[];
             /** Points */
-            points: components["schemas"]["YearPointDTO"][];
+            points: components["schemas"]["PeriodPointDTO"][];
             /** Months */
             months: components["schemas"]["MonthReturnDTO"][];
+            trading: components["schemas"]["TradingSummaryDTO"];
+            money: components["schemas"]["MoneyMovesDTO"];
+            /** Year */
+            year: number;
         };
         /** YearlyProblemDTO */
         YearlyProblemDTO: {
@@ -17263,8 +17523,12 @@ export interface components {
              * @default []
              */
             late_navs: components["schemas"]["LateNavDTO"][];
+            /** Cash From */
+            cash_from?: string | null;
+            recent?: components["schemas"]["PeriodResultDTO"] | null;
             /** Years */
             years: components["schemas"]["YearResultDTO"][];
+            since_start?: components["schemas"]["PeriodResultDTO"] | null;
         };
     };
     responses: never;
@@ -18248,6 +18512,70 @@ export interface operations {
             };
         };
     };
+    list_cash_flows_endpoint_api_portfolio_actual_cashflows_get: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashFlowItemDTO"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_cash_flow_endpoint_api_portfolio_actual_cashflows__event_id__undo_post: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActualPortfolioStateDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     record_income_endpoint_api_portfolio_actual_income_post: {
         parameters: {
             query?: {
@@ -18260,6 +18588,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["IncomeRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActualPortfolioStateDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_dividend_endpoint_api_portfolio_actual_dividends_confirm_post: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmDividendRequestDTO"];
             };
         };
         responses: {

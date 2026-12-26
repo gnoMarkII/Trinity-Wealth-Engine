@@ -636,6 +636,13 @@ def test_daily_pnl_requires_as_of_snapshots_and_explicit_external_flow():
     assert market_gain_after_deposit["daily_pnl_value"] == 10.0
     assert market_gain_after_deposit["daily_pnl_pct"] == 10.0
 
+    # Only the money since the day before has to be known, not how that day itself came about
+    after_an_unknown_day = build([
+        {"Date": "2026-11-05", "Total_NAV": "100", "Total_NAV_THB": "100", "Net_External_Flow_THB": None, "Flow_Coverage_Status": "MISSING_FLOW_HISTORY"},
+        {"Date": "2026-11-06", "Total_NAV": "152", "Total_NAV_THB": "152", "Net_External_Flow_THB": "50", "Flow_Coverage_Status": "COMPLETE"},
+    ])
+    assert after_an_unknown_day["daily_pnl_value"] == 2.0
+
     withdrawal = build([
         {"Date": "2026-11-05", "Total_NAV": "100", "Total_NAV_THB": "100", "Net_External_Flow_THB": "0", "Flow_Coverage_Status": "COMPLETE"},
         {"Date": "2026-11-06", "Total_NAV": "70", "Total_NAV_THB": "70", "Net_External_Flow_THB": "-30", "Flow_Coverage_Status": "COMPLETE"},

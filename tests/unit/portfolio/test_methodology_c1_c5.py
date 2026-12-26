@@ -382,61 +382,76 @@ def test_c4_withholding_override_can_be_reset_to_default(repo):
 
 # --- Passive income YTD year boundary -------------------------------------------------
 
-def test_passive_income_ytd_rolls_over_on_new_year():
-    from tools.portfolio.domain.calculations import add_passive_income, passive_income_ytd_as_of
-    from tools.portfolio.domain.models import Summary
+def _income_state(**kw):
+    from tools.portfolio.domain.models import PortfolioState
 
-    s = Summary()
-    assert add_passive_income(s, 1000, "2026-03-01", "2026-12-31T23:00:00")
-    assert s.passive_income_ytd == Decimal("1000.00") and s.passive_income_year == 2026
-    # Read in the new year: last year's total no longer counts
-    assert passive_income_ytd_as_of(s, "2027-01-01") == Decimal("0.00")
-    assert passive_income_ytd_as_of(s, "2026-12-31") == Decimal("1000.00")
-    # First income of the new year starts from zero, not 1000
-    assert add_passive_income(s, 250, "2027-01-02", "2027-01-02T09:00:00")
-    assert s.passive_income_ytd == Decimal("250.00") and s.passive_income_year == 2027
+    return PortfolioState(last_updated="2026-12-25T00:00:00", **kw)
 
 
-def test_back_dated_income_does_not_enter_this_year():
-    from tools.portfolio.domain.calculations import add_passive_income
-    from tools.portfolio.domain.models import Summary
-
-    s = Summary(passive_income_ytd=500.0, passive_income_year=2026)
-    assert not add_passive_income(s, 300, "2025-12-20", "2026-01-05")
-    assert s.passive_income_ytd == Decimal("500.00")
-    # A stale total is rolled even when the new income is back-dated
-    stale = Summary(passive_income_ytd=900.0, passive_income_year=2025)
-    assert not add_passive_income(stale, 100, "2025-12-31", "2026-01-02")
-    assert stale.passive_income_ytd == Decimal("0.00") and stale.passive_income_year == 2026
+def _round(ex, pay, thb, status="received", **kw):
+    return {"symbol": "KO", "ex_date": ex, "pay_date": pay, "dps": 1, "currency": "USD", "units_held": 1,
+            "net_thb": thb, "status": status, **kw}
 
 
-def test_legacy_summary_without_year_keeps_total():
-    from tools.portfolio.domain.calculations import add_passive_income, passive_income_ytd_as_of
-    from tools.portfolio.domain.models import Summary
+def test_passive_income_ytd_counts_what_was_paid_in_the_year():
+    from tools.portfolio.domain.calculations import compute_passive_income_ytd
 
-    legacy = Summary(passive_income_ytd=400.0)
-    assert passive_income_ytd_as_of(legacy, "2026-06-01") == Decimal("400.00")
-    assert add_passive_income(legacy, 100, "2026-06-01", "2026-06-01")
-    assert legacy.passive_income_ytd == Decimal("500.00") and legacy.passive_income_year == 2026
+    state = _income_state(
+        holdings=[{"symbol": "KO", "asset_type": "Stock", "units": 1, "dividend_rounds": [
+            _round("2025-12-15", "2026-01-05", 10), _round("2025-09-15", "2025-10-05", 500),
+            _round("2026-12-20", "2026-12-28", 7, "upcoming"),
+        ]}],
+        closed_dividend_rounds=[_round("2026-02-01", "2026-02-20", 20), _round("2026-03-01", None, 1)],
+        income_records=[{"income_id": "i1", "income_type": "Interest", "amount_thb": 100, "date": "2026-06-01"},
+                        {"income_id": "i2", "income_type": "Interest", "amount_thb": 900, "date": "2025-12-31"}],
+    )
+    assert compute_passive_income_ytd(state, "2026-12-25") == Decimal("131.00")
+    assert compute_passive_income_ytd(state, "2026-12-28") == Decimal("131.00")  # not until the user confirms it
+    assert compute_passive_income_ytd(state, "2025-12-31") == Decimal("1400.00")
+    assert compute_passive_income_ytd(state, "2027-01-01") == Decimal("0.00")
+
+
+def test_recorded_dividend_is_not_counted_twice():
+    from tools.portfolio.domain.calculations import compute_passive_income_ytd
+
+    recorded = _round("2026-05-01", "2026-05-01", 50, origin="recorded", income_id="i1")
+    record = {"income_id": "i1", "income_type": "Dividend", "amount_thb": 50, "date": "2026-05-01", "source_symbol": "KO"}
+    state = _income_state(closed_dividend_rounds=[recorded], income_records=[record])
+    assert compute_passive_income_ytd(state, "2026-12-25") == Decimal("50.00")
+
+
+def test_a_dividend_becomes_received_on_its_pay_date_without_a_sync():
+    from tools.portfolio.domain.calculations import recalc_dividends
+
+    state = _income_state(holdings=[
+        {"symbol": "KO", "asset_type": "Stock", "units": 1, "upcoming_dividend_thb": 37.7,
+         "dividend_rounds": [_round("2026-10-02", "2026-10-23", 37.7, "upcoming")]},
+        {"symbol": "PEP", "asset_type": "Stock", "units": 1, "accumulated_dividend_thb": 99, "dividend_source": "manual"},
+    ])
+    recalc_dividends(state, "2026-10-22")
+    assert (state.summary.passive_income_ytd, state.summary.total_accumulated_dividend) == (Decimal("0.00"), Decimal("99.00"))
+    for _ in range(2):
+        recalc_dividends(state, "2026-10-23")
+    assert state.holdings[0].dividend_rounds[0].status == "received"
+    assert state.holdings[0].upcoming_dividend_thb == Decimal("0.00")
+    assert (state.summary.passive_income_ytd, state.summary.total_accumulated_dividend) == (Decimal("37.70"), Decimal("136.70"))
 
 
 def test_invalid_income_date_rejected():
-    from tools.portfolio.domain.calculations import add_passive_income
-    from tools.portfolio.domain.models import Summary
+    from tools.portfolio.domain.calculations import iso_year
 
     with pytest.raises(ValueError, match="income_date"):
-        add_passive_income(Summary(), 1, "17/12/2026", "2026-12-17")
+        iso_year("17/12/2026", "income_date")
 
 
 def test_state_read_drops_last_years_passive_income(repo):
-    """The read hook shows 0 for a total stamped with an earlier year (no mutation needed)."""
+    """The read hook rebuilds the total, so a leftover from another year is gone (no mutation needed)."""
     from tools.portfolio.domain.ledger_change import LedgerChange
     from tools.portfolio.services.portfolio_state_service import PortfolioStateService
 
     with repo.unit_of_work("default") as uow:
         state = uow.load_state()
         state.summary.passive_income_ytd = 1234.0
-        state.summary.passive_income_year = 2000
         uow.commit(state, LedgerChange(kind="unchanged"))
 
     read = PortfolioStateService(repo=repo).get_structured_portfolio_state(portfolio_id="default")
@@ -516,21 +531,3 @@ def test_legacy_rounds_without_origin_are_synced():
     assert not is_recorded_dividend(h.dividend_rounds[0])
     resum_holding_dividends(h)
     assert h.accumulated_dividend_thb == Decimal("29.75") and h.accumulated_dividend_native == Decimal("0.8500")
-
-
-def test_remove_passive_income_mirrors_add():
-    from tools.portfolio.domain.calculations import add_passive_income, remove_passive_income
-    from tools.portfolio.domain.models import Summary
-
-    s = Summary()
-    add_passive_income(s, Decimal("500"), "2026-03-01", "2026-06-01")
-    assert remove_passive_income(s, Decimal("200"), "2026-03-01", "2026-06-01") is True
-    assert s.passive_income_ytd == Decimal("300.00")
-    assert remove_passive_income(s, Decimal("999"), "2025-12-01", "2026-06-01") is False  # last year's
-    assert s.passive_income_ytd == Decimal("300.00")
-    remove_passive_income(s, Decimal("999"), "2026-03-01", "2026-06-01")
-    assert s.passive_income_ytd == Decimal("0.00")  # never below zero
-    # A stale year rolls to zero before removing
-    s2 = Summary(passive_income_ytd=400, passive_income_year=2025)
-    remove_passive_income(s2, Decimal("100"), "2026-01-05", "2026-01-10")
-    assert s2.passive_income_ytd == Decimal("0.00") and s2.passive_income_year == 2026

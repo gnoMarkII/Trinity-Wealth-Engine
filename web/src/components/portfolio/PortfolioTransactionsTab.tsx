@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { ActualHoldingDTO, ActualPortfolioStateDTO, TransactionItemDTO, TransactionSummaryDTO } from '../../api/types'
 import { api } from '../../api/client'
-import { buildPvdStatementHistory, partitionTransactions, type TransactionView } from '../../lib/pvdStatementHistory'
+import { activeTrades, buildPvdStatementHistory, partitionTransactions, type TransactionView } from '../../lib/pvdStatementHistory'
 import AssetTransactionsTable from './AssetTransactionsTable'
 import PvdStatementsTable from './PvdStatementsTable'
 
@@ -78,13 +78,18 @@ export default function PortfolioTransactionsTab({
   }, [onSuccess, scope])
 
   const { assets, pvd } = useMemo(() => partitionTransactions(transactions), [transactions])
-  const assetSummary = useMemo<TransactionSummaryDTO>(() => ({
-    total_buy_count: assets.filter((tx) => tx.action.toUpperCase() === 'BUY').length,
-    total_sell_count: assets.filter((tx) => tx.action.toUpperCase() === 'SELL').length,
-    total_buy_thb: assets.filter((tx) => tx.action.toUpperCase() === 'BUY').reduce((sum, tx) => sum + tx.cost_thb, 0),
-    total_sell_thb: assets.filter((tx) => tx.action.toUpperCase() === 'SELL').reduce((sum, tx) => sum + tx.cost_thb + (tx.realized_pnl_thb ?? 0), 0),
-    total_realized_pnl_thb: assets.reduce((sum, tx) => sum + (tx.realized_pnl_thb ?? 0), 0),
-  }), [assets])
+  const assetSummary = useMemo<TransactionSummaryDTO>(() => {
+    const active = activeTrades(assets)
+    const buys = active.filter((tx) => tx.action.toUpperCase() === 'BUY')
+    const sells = active.filter((tx) => tx.action.toUpperCase() === 'SELL')
+    return {
+      total_buy_count: buys.length,
+      total_sell_count: sells.length,
+      total_buy_thb: buys.reduce((sum, tx) => sum + tx.cost_thb, 0),
+      total_sell_thb: sells.reduce((sum, tx) => sum + tx.cost_thb + (tx.realized_pnl_thb ?? 0), 0),
+      total_realized_pnl_thb: active.reduce((sum, tx) => sum + (tx.realized_pnl_thb ?? 0), 0),
+    }
+  }, [assets])
   const pvdHistory = useMemo(() => buildPvdStatementHistory(portfolioId, pvd), [portfolioId, pvd])
 
   const selectView = (view: TransactionView) => onViewChange(view)

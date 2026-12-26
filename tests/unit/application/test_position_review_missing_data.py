@@ -8,6 +8,7 @@ import pytest
 
 from application.equity.position_review_service import PositionReviewApplicationService
 from core.equity_analytics.trailing_pe import ReportedEpsHistory
+from core.thesis.models import FalsifierRule
 from tools.market.adapters import position_review_adapter as adapter_module
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 
@@ -182,3 +183,24 @@ def test_fundamentals_are_requested_with_the_exchange_suffix(ticker, market, ask
     provider = SimpleNamespace(get_stock_profile=lambda symbol: requested.append(symbol) or {})
     PositionReviewApplicationService(ohlcv_service=_Ohlcv(), fundamentals_provider=provider).run_position_review(ticker, market=market)
     assert requested == [asked]
+
+
+def _conditions(asset_type, thesis=None):
+    holding = SimpleNamespace(symbol="ACME", asset_type=asset_type, units=1, market_value_thb=10)
+    state = SimpleNamespace(holdings=[holding], summary=SimpleNamespace(total_value_thb=100))
+    report = PositionReviewApplicationService(
+        ohlcv_service=_Ohlcv(), portfolio_reader=lambda **_: state, thesis_provider=lambda _ticker: thesis
+    ).run_position_review("ACME")
+    return [t.condition_text for t in report.triggers if t.category == "fundamental_floor"]
+
+
+def test_company_floors_are_not_used_for_a_fund_gold_or_cash():
+    assert _conditions("Stock") == ["Operating Margin Floor < 15.0%", "ROIC vs WACC Spread < 0.0%"]
+    assert [_conditions(kind) for kind in ("Fund", "Gold", "Cash")] == [[], [], []]
+
+
+def test_floor_is_shown_with_its_unit():
+    rules = [FalsifierRule("F1", "current_price", "<", Decimal("115708.27"), unit="THB"),
+             FalsifierRule("F2", "revenue_growth_yoy", "<", Decimal("10.6"), unit="PERCENT")]
+    assert _conditions("Gold", SimpleNamespace(falsifiers=rules)) == [
+        "current_price < 115708.27 THB", "revenue_growth_yoy < 10.6%"]

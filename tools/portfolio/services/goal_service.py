@@ -6,13 +6,25 @@ from core.investor_essence.funding import simulate_goal_plan
 from core.investor_essence.models import GoalPlanSimulation
 from tools.portfolio.domain.models import GoalsState, GoalItem, _now_iso
 from tools.portfolio.ports.goals_port import GoalsRepositoryPort
+from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 
 
 class PortfolioGoalService:
     """Handles all Goal set/remove/read operations."""
 
-    def __init__(self, goals_repo: GoalsRepositoryPort) -> None:
+    def __init__(self, goals_repo: GoalsRepositoryPort, repo: Optional[PortfolioRepositoryPort] = None) -> None:
         self.goals_repo = goals_repo
+        self.repo = repo
+
+    def _check_goal_bucket(self, bucket_id: Optional[str], portfolio_id: str) -> None:
+        if not bucket_id:
+            raise ValueError("เป้าหมายแบบ Bucket ต้องเลือก Bucket ที่จะติดตาม")
+        if self.repo is None:
+            return
+        targets = self.repo.load_state(portfolio_id).allocation_targets
+        if all(t.bucket_id != bucket_id for t in targets):
+            known = ", ".join(f"{t.bucket_id} ({t.name})" for t in targets)
+            raise ValueError(f"ไม่พบ Bucket '{bucket_id}' ในพอร์ตนี้ ที่มีคือ: {known}")
 
     def set_goal(
         self,
@@ -78,6 +90,8 @@ class PortfolioGoalService:
     ) -> List[Dict]:
         if target_amount_thb <= 0:
             raise ValueError("target_amount_thb ต้องมากกว่า 0")
+        if goal_type == "bucket_target":
+            self._check_goal_bucket(bucket_id, portfolio_id)
 
         if years_from_now is not None:
             if years_from_now <= 0:

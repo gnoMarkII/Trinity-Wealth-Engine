@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import pytest
 
 
@@ -33,16 +31,10 @@ def client(api_env, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    from api.dependencies import get_yearly_report_service
     from api.main import app
 
-    # The real one reads prices from the network and saves its report under data/
-    app.dependency_overrides[get_yearly_report_service] = lambda: SimpleNamespace(
-        add_daily_profit=lambda portfolio_id, rows: rows
-    )
     with TestClient(app) as c:
         yield c
-    app.dependency_overrides.pop(get_yearly_report_service, None)
 
 
 @pytest.fixture

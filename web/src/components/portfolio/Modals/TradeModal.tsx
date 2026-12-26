@@ -2,7 +2,9 @@ import { useState } from 'react'
 import FormModal, { FormField, FormInput, FormSelect } from './FormModal'
 import { TradeIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
+import AvailableCash from './AvailableCash'
 import { todayLocalDateString } from '../../../utils/formatters'
+import { holdingCurrency } from '../../../lib/holdingCurrency'
 import type { AllocationTargetDTO, ActualPortfolioStateDTO, ActualHoldingDTO } from '../../../api/types'
 
 interface Props {
@@ -13,17 +15,50 @@ interface Props {
   onSuccess: (state: ActualPortfolioStateDTO) => void
 }
 
+type Currency = 'THB' | 'USD'
+
+const ASSET_TYPES: [string, string][] = [
+  ['Stock', 'หุ้น (Stock)'],
+  ['Fund', 'กองทุนรวม (Fund)'],
+  ['ETF', 'ETF'],
+  ['Gold', 'ทอง (Gold)'],
+  ['REIT', 'อสังหาฯ / REIT'],
+  ['Crypto', 'คริปโต (Crypto)'],
+  ['Bond', 'ตราสารหนี้ (Bond)'],
+]
+const GOLD_SYMBOL = 'GOLD-99.99'
+const INSUFFICIENT_CASH = /(?:Insufficient cash|เงินสดไม่พอ)/i
+
+/** The currency this kind of asset is usually bought in: what the portfolio already holds of it decides. */
+function usualCurrency(assetType: string, holdings: ActualHoldingDTO[]): Currency {
+  if (assetType === 'Gold') return 'USD'
+  if (assetType === 'Fund') return 'THB'
+  const same = holdings.filter((h) => h.asset_type === assetType)
+  return same.filter((h) => holdingCurrency(h) === 'USD').length * 2 > same.length ? 'USD' : 'THB'
+}
+
+const toCents = (amount: number) => Math.round(amount * 100 + 1e-6) / 100
+
 export default function TradeModal({ targets, holdings, selectedPortfolioId, onClose, onSuccess }: Props) {
   const [symbol, setSymbol] = useState('')
-  const [assetType, setAssetType] = useState('Stock')
+  const [chosenType, setChosenType] = useState('Stock')
   const [action, setAction] = useState<'buy' | 'sell'>('buy')
   const [units, setUnits] = useState<string>('')
   const [price, setPrice] = useState<string>('')
-  const [currency, setCurrency] = useState<'THB' | 'USD'>('THB')
+  const [chosenCurrency, setChosenCurrency] = useState<Currency | null>(null)
   const [exchangeRate, setExchangeRate] = useState<string>('')
   const [date, setDate] = useState<string>(() => todayLocalDateString())
   const [notes, setNotes] = useState<string>('')
-  const [bucketId, setBucketId] = useState<string>('')
+  const [chosenBucket, setChosenBucket] = useState<string>('')
+
+  // An asset already held keeps its own type, currency and bucket
+  const held = holdings?.find((h) => h.asset_type !== 'Cash' && h.symbol.toUpperCase() === symbol.trim().toUpperCase())
+  const assetType = held?.asset_type ?? chosenType
+  const currency: Currency = held ? holdingCurrency(held) : chosenCurrency ?? usualCurrency(chosenType, holdings ?? [])
+  const bucketId = held ? held.bucket_id ?? '' : chosenBucket
+  const typeOptions = ASSET_TYPES.some(([value]) => value === assetType)
+    ? ASSET_TYPES
+    : [...ASSET_TYPES, [assetType, assetType] as [string, string]]
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -49,46 +84,70 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
     }
   }
 
-  const cashUsd = holdings?.find((h) => h.symbol === 'CASH_USD')?.units ?? 0
-  const cashThb = holdings?.find((h) => h.symbol === 'CASH_THB')?.units ?? 0
+  // Cash as the server last told it: newer than the page's copy after a top-up or a refused trade
+  const [cashNow, setCashNow] = useState<Partial<Record<Currency, number>>>({})
+  const cashUsd = cashNow.USD ?? holdings?.find((h) => h.symbol === 'CASH_USD')?.units ?? 0
+  const cashThb = cashNow.THB ?? holdings?.find((h) => h.symbol === 'CASH_THB')?.units ?? 0
+  const tradeFx = currency === 'USD' && exchangeRate ? parseFloat(exchangeRate) : null
   const availableCash = currency === 'USD' ? cashUsd : cashThb
-  const totalRequired = (parseFloat(units) || 0) * (parseFloat(price) || 0)
-  const missingAmount = Math.max(0, totalRequired - availableCash)
+  const totalRequired = toCents((parseFloat(units) || 0) * (parseFloat(price) || 0))
+  const missingAmount = Math.max(0, toCents(totalRequired - availableCash))
 
-  const handleQuickTopupAndBuy = async () => {
-    if (!symbol.trim() || !units || !price) return
-    const topupAmount = missingAmount > 0 ? missingAmount : totalRequired
-    setLoading(true)
-    setError(null)
-    try {
-      // 1. Top-up cash
-      await api.manageCashFlow({
-        action: 'deposit',
-        amount: topupAmount,
-        currency,
-        exchange_rate: exchangeRate ? parseFloat(exchangeRate) : null,
-        date: date || null,
-        notes: `Auto top-up for ${symbol.trim().toUpperCase()} buy trade`,
-      }, selectedPortfolioId)
-
-      // 2. Auto retry buy trade
-      const state = await api.executeTrade({
+  const trade = (side: 'buy' | 'sell') =>
+    api.executeTrade(
+      {
         symbol: symbol.trim().toUpperCase(),
         asset_type: assetType,
-        action: 'buy',
+        action: side,
         units: parseFloat(units),
         price: parseFloat(price),
         currency,
-        exchange_rate: exchangeRate ? parseFloat(exchangeRate) : null,
+        exchange_rate: tradeFx,
         date: date || null,
         notes: notes.trim(),
         bucket_id: bucketId || null,
-      }, selectedPortfolioId)
+      },
+      selectedPortfolioId
+    )
 
+  // A small difference is rounding, which the server allows too
+  const heldUnits = held?.units ?? 0
+  const overselling = action === 'sell' && !!symbol.trim() && (!held || parseFloat(units) > heldUnits + 1e-6)
+
+  const noteCashFrom = (message: string) => {
+    if (!INSUFFICIENT_CASH.test(message)) return
+    const available = /available: ([\d,.]*\d)/.exec(message)?.[1]
+    if (available) setCashNow((prev) => ({ ...prev, [currency]: Number(available.replace(/,/g, '')) }))
+  }
+
+  const handleQuickTopupAndBuy = async () => {
+    if (!symbol.trim() || !units || !price) return
+    setLoading(true)
+    setError(null)
+    let deposited = false
+    try {
+      // The deposit is its own transaction: if the buy then fails, a retry must not deposit it again
+      if (missingAmount > 0) {
+        const funded = await api.manageCashFlow({
+          action: 'deposit',
+          amount: missingAmount,
+          currency,
+          exchange_rate: tradeFx,
+          date: date || null,
+          notes: `Auto top-up for ${symbol.trim().toUpperCase()} buy trade`,
+        }, selectedPortfolioId)
+        deposited = true
+        const balance = funded.holdings?.find((h) => h.symbol === `CASH_${currency}`)?.units
+        setCashNow((prev) => ({ ...prev, [currency]: balance ?? availableCash + missingAmount }))
+        onSuccess(funded)
+      }
+      const state = await trade('buy')
       onSuccess(state)
       onClose()
     } catch (err: any) {
-      setError(err?.message || 'เติมเงินสดและสั่งซื้อไม่สำเร็จ')
+      const message = err?.message || 'เติมเงินสดและสั่งซื้อไม่สำเร็จ'
+      noteCashFrom(message)
+      setError(deposited ? `ฝากเงินเข้าพอร์ตแล้ว แต่ยังซื้อไม่สำเร็จ: ${message}` : message)
     } finally {
       setLoading(false)
     }
@@ -103,24 +162,11 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
     setLoading(true)
     setError(null)
     try {
-      const state = await api.executeTrade(
-        {
-          symbol: symbol.trim().toUpperCase(),
-          asset_type: assetType,
-          action,
-          units: parseFloat(units),
-          price: parseFloat(price),
-          currency,
-          exchange_rate: exchangeRate ? parseFloat(exchangeRate) : null,
-          date: date || null,
-          notes: notes.trim(),
-          bucket_id: bucketId || null,
-        },
-        selectedPortfolioId
-      )
+      const state = await trade(action)
       onSuccess(state)
       onClose()
     } catch (err: any) {
+      noteCashFrom(err?.message || '')
       setError(err?.message || 'บันทึกการเทรดไม่สำเร็จ')
     } finally {
       setLoading(false)
@@ -129,7 +175,7 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
 
   const renderErrorNode = () => {
     if (!error) return null
-    const isInsufficientCash = /(?:Insufficient cash|เงินสดไม่พอ)/i.test(error) && action === 'buy'
+    const isInsufficientCash = INSUFFICIENT_CASH.test(error) && action === 'buy'
 
     return (
       <div className="space-y-2">
@@ -143,7 +189,7 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
           >
             <span>💵</span>
             <span>
-              เติมเงินสดเพิ่ม {missingAmount > 0 ? missingAmount.toFixed(2) : totalRequired.toFixed(2)} {currency} & ยืนยันการซื้อทันที
+              {missingAmount > 0 && `เติมเงินสดเพิ่ม ${missingAmount.toFixed(2)} ${currency} & `}ยืนยันการซื้อทันที
             </span>
           </button>
         )}
@@ -160,23 +206,11 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
       onSubmit={handleSubmit}
       error={renderErrorNode()}
       loading={loading}
+      submitDisabled={overselling}
       submitText={action === 'buy' ? '✅ ยืนยันการซื้อ (BUY)' : '🚨 ยืนยันการขาย (SELL)'}
       submitClassName={action === 'buy' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'}
     >
-      <div className="flex items-center justify-between rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs">
-        <span className="font-semibold text-slate-600 flex items-center gap-1.5">
-          <span>💵</span> เงินสดคงเหลือในพอร์ต:
-        </span>
-        <div className="flex items-center gap-2 font-mono font-bold">
-          <span className={cashUsd > 0 ? 'text-emerald-700' : 'text-slate-500'}>
-            ${cashUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
-          </span>
-          <span className="text-slate-300">|</span>
-          <span className={cashThb > 0 ? 'text-emerald-700' : 'text-slate-500'}>
-            ฿{cashThb.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} THB
-          </span>
-        </div>
-      </div>
+      <AvailableCash usd={cashUsd} thb={cashThb} />
       <div className="grid grid-cols-2 gap-3">
         <FormField label="ประเภทรายการ">
           <div className="flex rounded-xl bg-slate-100 p-1 font-bold">
@@ -217,30 +251,46 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
         <FormField label="ประเภทสินทรัพย์ (Asset Type)">
           <FormSelect
             value={assetType}
-            onChange={(e) => setAssetType(e.target.value)}
+            disabled={!!held}
+            aria-label="ประเภทสินทรัพย์"
+            onChange={(e) => {
+              setChosenType(e.target.value)
+              // The one gold symbol prices are looked up under
+              if (e.target.value === 'Gold' && !symbol.trim()) setSymbol(GOLD_SYMBOL)
+              else if (e.target.value !== 'Gold' && symbol === GOLD_SYMBOL) setSymbol('')
+            }}
           >
-            <option value="Stock">หุ้น (Stock)</option>
-            <option value="ETF">กองทุนรวม / ETF</option>
-            <option value="REIT">อสังหาฯ / REIT</option>
-            <option value="Crypto">คริปโต (Crypto)</option>
-            <option value="Bond">ตราสารหนี้ (Bond)</option>
+            {typeOptions.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
           </FormSelect>
         </FormField>
 
         <FormField label="กลุ่มกลยุทธ์ (Bucket Assign)">
           <FormSelect
             value={bucketId}
-            onChange={(e) => setBucketId(e.target.value)}
+            disabled={!!held}
+            aria-label="กลุ่มกลยุทธ์"
+            onChange={(e) => setChosenBucket(e.target.value)}
           >
             <option value="">-- ไม่ระบุกลุ่ม --</option>
             {targets.map((t) => (
               <option key={t.bucket_id} value={t.bucket_id}>
-                {t.name} ({t.bucket_id})
+                {t.name}
               </option>
             ))}
           </FormSelect>
         </FormField>
       </div>
+
+      {(held || assetType === 'Gold') && (
+        <p className="-mt-2 text-[11px] text-slate-500">
+          {[
+            held && 'มีในพอร์ตแล้ว จึงใช้ประเภท Bucket และสกุลเงินเดิม',
+            assetType === 'Gold' && 'ทอง 1 หน่วย = 1 ออนซ์ทรอย ราคาเป็น USD',
+          ].filter(Boolean).join(' · ')}
+        </p>
+      )}
 
       <div className="grid grid-cols-3 gap-3">
         <FormField label="จำนวนหน่วย (Units)" required>
@@ -272,7 +322,9 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
         <FormField label="สกุลเงิน (Currency)">
           <FormSelect
             value={currency}
-            onChange={(e) => setCurrency(e.target.value as 'THB' | 'USD')}
+            disabled={!!held}
+            aria-label="สกุลเงิน"
+            onChange={(e) => setChosenCurrency(e.target.value as Currency)}
             className="font-bold"
           >
             <option value="THB">THB (฿)</option>
@@ -280,6 +332,17 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
           </FormSelect>
         </FormField>
       </div>
+
+      {action === 'sell' && symbol.trim() && (
+        <p
+          role={overselling ? 'alert' : undefined}
+          className={`-mt-1 text-xs font-semibold ${overselling ? 'text-rose-700' : 'text-slate-600'}`}
+        >
+          {held
+            ? `มีอยู่ ${heldUnits.toLocaleString('en-US', { maximumFractionDigits: 8 })} หน่วย${overselling ? ' กรอกขายเกินที่มี' : ''}`
+            : `ไม่มี ${symbol.trim().toUpperCase()} ในพอร์ตนี้`}
+        </p>
+      )}
 
       {currency === 'USD' && (
         <FormField
@@ -323,6 +386,7 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
         <FormField label="วันที่ทำรายการ">
           <FormInput
             type="date"
+            max={todayLocalDateString()}
             value={date}
             onChange={(e) => {
               const newDate = e.target.value

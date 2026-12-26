@@ -60,11 +60,18 @@ export default function ResetConfirmModal({ selectedPortfolioId, onClose, onSucc
           </p>
           <ul className="list-disc pl-4 space-y-1 text-slate-600">
             <li>ลบรายการ Holding ในพอร์ตทั้งหมดให้เหลือเพียง CASH_THB (0 บาท) และ CASH_USD ($0)</li>
+            <li>
+              <strong className="text-rose-800">ลบประวัติซื้อขาย เงินปันผล และรายการฝาก/ถอนทั้งหมด</strong>{' '}
+              ผลงานรายปีและกำไรที่ขายแล้วจึงหายไปด้วย
+            </li>
             <li>รีเซ็ตสัดส่วนเป้าหมาย (Allocation Targets) กลับเป็น {defaultBucketsCount} กลยุทธ์มาตรฐาน ({defaultRatioStr})</li>
             <li>ลบไฟล์ Obsidian Sidecars ของสินทรัพย์ที่เคยมีออกจากสารบบเพื่อความสะอาด</li>
           </ul>
           <p className="font-semibold text-slate-800 pt-1">
             * ประวัติ Trading Journal, Watchlist/Goals และ Performance History จะไม่ถูกลบไปด้วย
+          </p>
+          <p className="text-slate-600">
+            ระบบเก็บไฟล์สำรองไว้ในโฟลเดอร์ .backups ของพอร์ตนี้ก่อนล้าง แต่ในเว็บไม่มีปุ่มกู้คืน
           </p>
         </div>
 

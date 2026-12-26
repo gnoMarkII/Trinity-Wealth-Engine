@@ -28,6 +28,8 @@ interface EssenceBucketBuilderProps {
   draft: BucketPlanDraftDTO
   portfolioId: string
   portfolioName?: string
+  /** What the portfolio is worth now; the draft only remembers the day it was made. */
+  portfolioValueThb?: number | null
   onUpdateDraft: (updates: UpdateBucketPlanRequestDTO) => Promise<any>
   onProceedToReview: () => void
   onRegenerateBuckets?: () => Promise<any>
@@ -39,6 +41,7 @@ export default function EssenceBucketBuilder({
   draft,
   portfolioId,
   portfolioName,
+  portfolioValueThb,
   onUpdateDraft,
   onProceedToReview,
   onRegenerateBuckets,
@@ -62,7 +65,7 @@ export default function EssenceBucketBuilder({
 
   const is100Percent = isAllocationSum100(totalPercent)
 
-  const navThb = parseFloat(String(draft.portfolio_checkpoint?.nav_thb ?? '0'))
+  const navThb = portfolioValueThb ?? 0
 
   const handleUpdateBucket = (
     index: number,

@@ -2922,6 +2922,87 @@
         ]
       }
     },
+    "/api/portfolio/actual/cashflows": {
+      "get": {
+        "operationId": "list_cash_flows_endpoint_api_portfolio_actual_cashflows_get",
+        "tags": [],
+        "summary": "List Cash Flows Endpoint",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/actual/cashflows/{event_id}/undo": {
+      "post": {
+        "operationId": "undo_cash_flow_endpoint_api_portfolio_actual_cashflows__event_id__undo_post",
+        "tags": [],
+        "summary": "Undo Cash Flow Endpoint",
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/portfolio/actual/dividends/confirm": {
+      "post": {
+        "operationId": "confirm_dividend_endpoint_api_portfolio_actual_dividends_confirm_post",
+        "tags": [],
+        "summary": "Confirm Dividend Endpoint",
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/portfolio/actual/fx-rate": {
       "get": {
         "operationId": "get_fx_rate_endpoint_api_portfolio_actual_fx_rate_get",

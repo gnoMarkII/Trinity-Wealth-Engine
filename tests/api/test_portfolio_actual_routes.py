@@ -52,6 +52,15 @@ def test_actual_portfolio_state_route_no_network_calls(authed_client, isolated_a
         assert mock_ticker.call_count == 0
 
 
+def test_state_says_which_day_each_price_is_from(authed_client, isolated_api_portfolio):
+    from tools.portfolio import core
+
+    post, state = core._load_or_init()
+    state.holdings[0].price_as_of = "2026-12-24"
+    core._save(post, state)
+    assert authed_client.get("/api/portfolio/actual/state").json()["holdings"][0]["price_as_of"] == "2026-12-24"
+
+
 def test_actual_portfolio_state_route_lock_timeout(authed_client, isolated_api_portfolio):
     fake_service = MagicMock()
     fake_service.get_structured_portfolio_state.side_effect = Timeout("test lock")

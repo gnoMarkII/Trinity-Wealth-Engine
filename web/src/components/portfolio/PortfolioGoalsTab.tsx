@@ -38,7 +38,7 @@ export default function PortfolioGoalsTab({
     }
   }
 
-  const getGoalTypeBadge = (type: string, bucketId?: string | null) => {
+  const getGoalTypeBadge = (type: string) => {
     switch (type) {
       case 'nav_target':
         return <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">เป้าหมาย NAV รวม</span>
@@ -47,7 +47,7 @@ export default function PortfolioGoalsTab({
       case 'passive_income_ytd':
         return <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">เป้าหมายเงินปันผล/ปี</span>
       case 'bucket_target':
-        return <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">Bucket: {bucketId || 'N/A'}</span>
+        return <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">เป้าหมายเฉพาะ Bucket</span>
       default:
         return <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-700">{type}</span>
     }
@@ -111,14 +111,8 @@ export default function PortfolioGoalsTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h3 className="text-base font-bold text-slate-900">Portfolio Goals ({goals.length} เป้าหมาย)</h3>
-          <p className="text-xs text-slate-500">
-            ติดตามความคืบหน้าของเป้าหมายการลงทุน (Financial Goals) เทียบกับสถานะจริงในแต่ละพอร์ต
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <div className="flex justify-end">
+        <div className="flex flex-wrap items-center gap-3">
           {generatedAt && (
             <span className="text-xs text-slate-500">
               อัปเดต: {new Date(generatedAt).toLocaleString('th-TH')}
@@ -133,7 +127,7 @@ export default function PortfolioGoalsTab({
               }}
               className="rounded-xl bg-flow-blue px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-sky-600 transition-colors"
             >
-              + Add Goal
+              + เพิ่มเป้าหมาย
             </button>
           )}
         </div>
@@ -155,7 +149,7 @@ export default function PortfolioGoalsTab({
                 {/* Header Top Bar: Badges & Actions */}
                 <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-sky-100/70">
                   <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                    {getGoalTypeBadge(goal.goal_type, goal.bucket_id)}
+                    {getGoalTypeBadge(goal.goal_type)}
                     {getPriorityTierBadge(goal.priority_tier)}
                     {getFlexibilityBadge(goal.flexibility)}
                     <span className="inline-flex items-center gap-1 rounded-full bg-slate-100/80 px-2 py-0.5 text-[11px] font-medium text-slate-600 truncate max-w-[180px]">
@@ -282,20 +276,23 @@ export default function PortfolioGoalsTab({
                 {goal.bucket_id && (
                   <div className="mt-3.5 rounded-xl border border-sky-100 bg-sky-50/50 p-3 text-xs">
                     {(() => {
-                      const linkedBucket = allocationPolicy?.purpose_buckets?.find(
-                        (pb) => pb.bucket_id === goal.bucket_id
-                      )
-
-                      const bucketSummary = bucketSummaries?.find(
-                        (bs) => bs.bucket_id === goal.bucket_id
-                      )
+                      // The buckets given here are those of the portfolio on the page
+                      const isHere = (goal.portfolio_id || 'default') === selectedPortfolioId
+                      const bucketSummary = isHere ? bucketSummaries.find((bs) => bs.bucket_id === goal.bucket_id) : undefined
+                      const isGone = isHere && bucketSummaries.length > 0 && !bucketSummary
+                      const linkedBucket =
+                        isHere && !isGone
+                          ? allocationPolicy?.purpose_buckets?.find((pb) => pb.bucket_id === goal.bucket_id)
+                          : undefined
                       return (
                         <>
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="text-sm">🎯</span>
                               <span className="font-bold text-blue-950 truncate">
-                                {linkedBucket?.name || goal.bucket_id}
+                                {isGone
+                                  ? 'Bucket ที่ถูกลบแล้ว'
+                                  : bucketSummary?.name || linkedBucket?.name || (isHere ? 'Bucket ที่เลือก' : 'Bucket ของพอร์ตอื่น')}
                               </span>
                               {linkedBucket?.role && (
                                 <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] text-blue-800">

@@ -1,7 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { RadialGauge } from './RadialGauge'
-import { CalendarHeatmap } from './CalendarHeatmap'
 import { OptionsOiStrikeLadder } from './OptionsOiStrikeLadder'
 import { PolicyRateComparisonBar } from './PolicyRateComparisonBar'
 import { TreemapChart } from './TreemapChart'
@@ -39,65 +38,6 @@ describe('Terminal V2 Phase 3 Institutional Charts', () => {
     expect(screen.getByText('-0.25')).toBeInTheDocument()
     expect(screen.getByText('Credit')).toBeInTheDocument()
     expect(screen.getByText('Equity valuation')).toBeInTheDocument()
-  })
-
-  it('CalendarHeatmap renders daily PnL and summary statistics', () => {
-    const data = [
-      { date: '2026-09-01', value: 1200, count: 2 },
-      { date: '2026-09-02', value: -450, count: 1 },
-      { date: '2026-09-03', value: 2500, count: 3 },
-    ]
-
-    render(
-      <CalendarHeatmap
-        data={data}
-        title="Trading Performance Calendar"
-        subtitle="Daily realized PnL heatmap"
-        unit="$"
-      />
-    )
-
-    expect(screen.getByText('Trading Performance Calendar')).toBeInTheDocument()
-    expect(screen.getByText('Total PnL')).toBeInTheDocument()
-    expect(screen.getByText('Win Rate')).toBeInTheDocument()
-    // Win rate = 2 / 3 = 66.7%
-    expect(screen.getByText('66.7%')).toBeInTheDocument()
-  })
-
-  it('CalendarHeatmap ends on the local day early in the morning', () => {
-    vi.useFakeTimers()
-    try {
-      vi.setSystemTime(new Date(2026, 11, 25, 6, 30))
-      render(<CalendarHeatmap data={[{ date: '2026-12-25', value: 500 }]} title="Calendar" />)
-      const days = screen.getAllByRole('button', { name: /^Date: / })
-      expect(days).toHaveLength(84)
-      expect(days[83]).toHaveAccessibleName('Date: 2026-12-25, Value: 500')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it.each([21, 24, 27])('CalendarHeatmap puts every day on its weekday row (today = %i Dec)', (day) => {
-    vi.useFakeTimers()
-    try {
-      vi.setSystemTime(new Date(2026, 11, day, 12))
-      render(<CalendarHeatmap data={[]} title="Calendar" />)
-      const days = screen.getAllByRole('button', { name: /^Date: / })
-      expect(days).toHaveLength(84)
-      const rowOf = (el: Element) => Array.from(el.parentElement!.children).indexOf(el)
-      const labelRow: Record<number, number> = {
-        1: rowOf(screen.getByText('M')),
-        3: rowOf(screen.getByText('W')),
-        5: rowOf(screen.getByText('F')),
-      }
-      for (const el of days) {
-        const weekday = new Date(`${el.getAttribute('aria-label')!.slice(6)}T12:00:00`).getDay()
-        expect(rowOf(el)).toBe((weekday + 6) % 7)
-        if (weekday in labelRow) expect(rowOf(el)).toBe(labelRow[weekday])
-      }
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('OptionsOiStrikeLadder renders call/put open interest and invariant note', () => {
@@ -241,31 +181,34 @@ describe('Terminal V2 Phase 3 Institutional Charts', () => {
   // Terminal V2 Phase 4 Chart Primitives Tests
   // ==========================================================================
 
-  it('TreemapChart renders items, total value, and empty state', () => {
-    const items = [
-      { id: '1', label: 'Cash THB', value: 250000, group: 'Cash' },
-      { id: '2', label: 'US Equities', value: 500000, group: 'Equity', return_pct: 0.12 },
-      { id: '3', label: 'Thai Equities', value: 250000, group: 'Equity', return_pct: -0.04 },
-    ]
+  it('TreemapChart fills its room with a tile for each item, as large as its share', () => {
+    const values = [400, 250, 150, 90, 60, 30, 20]
+    render(<TreemapChart items={values.toReversed().map((value) => ({ id: `A${value}`, value, group: 'Stock', gain: null }))} />)
 
-    const { rerender } = render(
-      <TreemapChart
-        items={items}
-        title="Asset Allocation Treemap"
-        subtitle="Current portfolio holdings by asset type"
-        unit="THB"
-      />
-    )
+    const tiles = within(screen.getByRole('list', { name: 'สัดส่วนของแต่ละตัว' })).getAllByRole('listitem')
+    const boxes = tiles.map(({ style }) => {
+      const [left, top, width, height] = [style.left, style.top, style.width, style.height].map(parseFloat) as [number, number, number, number]
+      return { left, top, right: left + width, bottom: top + height, area: width * height }
+    })
+    expect(tiles.map((tile) => tile.textContent)).toEqual(values.map((value) => expect.stringContaining(`A${value}`)))
+    const room = { width: Math.max(...boxes.map((box) => box.right)), height: Math.max(...boxes.map((box) => box.bottom)) }
+    boxes.forEach((box, i) => {
+      expect(box.area / (room.width * room.height)).toBeCloseTo(values[i]! / 1000)
+      for (const other of boxes.slice(i + 1)) {
+        const [across, down] = [Math.min(box.right, other.right) - Math.max(box.left, other.left), Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top)]
+        expect(Math.min(across, down)).toBeLessThan(1e-6)
+      }
+    })
+  })
 
-    expect(screen.getByText('Asset Allocation Treemap')).toBeInTheDocument()
-    expect(screen.getByText('Current portfolio holdings by asset type')).toBeInTheDocument()
-    expect(screen.getByText(/1,000,000.00 THB/i)).toBeInTheDocument()
-    expect(screen.getByText('US Equities')).toBeInTheDocument()
-    expect(screen.getByText('50.0%')).toBeInTheDocument()
-
-    // Empty state
-    rerender(<TreemapChart items={[]} title="Asset Allocation Treemap" />)
-    expect(screen.getByText(/No holdings or asset-class breakdown available/i)).toBeInTheDocument()
+  it('TreemapChart lists the names that do not fit in their tile', () => {
+    const items = [['BIG', 900], ['A-VERY-LONG-FUND-NAME', 90], ['TINY', 5]].map(([id, value]) => ({
+      id: id as string, value: value as number, group: 'Fund', gain: 1,
+    }))
+    render(<TreemapChart items={items} />)
+    const below = within(screen.getByRole('list', { name: 'ตัวที่ช่องเล็กเกินจะเขียนชื่อ' })).getAllByRole('listitem')
+    expect(below.map((row) => row.textContent)).toEqual(['A-VERY-LONG-FUND-NAME9.0%', 'TINY0.5%'])
+    expect(within(screen.getByRole('list', { name: 'สัดส่วนของแต่ละตัว' })).getAllByRole('listitem')).toHaveLength(3)
   })
 
   it('StackedAreaChart renders area layers, mode toggle, and empty state', () => {

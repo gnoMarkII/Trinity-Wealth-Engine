@@ -1,20 +1,26 @@
 import { useState, useMemo } from 'react'
-import type { AllocationTargetDTO, BucketAllocationSummaryDTO, ActualPortfolioStateDTO, ActualHoldingDTO, PerformanceSnapshotDTO } from '../../api/types'
+import type { AllocationTargetDTO, BucketAllocationSummaryDTO, ActualPortfolioStateDTO, ActualHoldingDTO, DividendRoundDTO } from '../../api/types'
 import { formatTHB } from '../../utils/formatters'
+import { formatThaiShortDate } from '../../lib/dateFormat'
 import BucketTargetModal from './Modals/BucketTargetModal'
+import { isUnassigned } from '../../lib/bucketMembership'
 import AiBucketAssignModal from './Modals/AiBucketAssignModal'
 import { TradeIcon } from './icons/PortfolioIcons'
 import BucketShareSimulator from './BucketShareSimulator'
-import PortfolioPerformanceCard from './PortfolioPerformanceCard'
+import AssetMixCard from './AssetMixCard'
 import UpcomingEvents from './UpcomingEvents'
 import { PortfolioOverviewSkeleton } from '../ui/FlowSkeleton'
 
 interface Props {
   portfolioId: string
+  /** Dividends not confirmed yet, for the dates to know about */
+  dividends?: DividendRoundDTO[]
   targets: AllocationTargetDTO[]
   summaries: BucketAllocationSummaryDTO[]
   warning: string | null
   loading?: boolean
+  /** False until the figures on the page are those of `portfolioId`; saving buckets before that would empty them. */
+  bucketsReady?: boolean
   holdings?: ActualHoldingDTO[]
   allocationPolicy?: ActualPortfolioStateDTO['allocation_policy']
   allocationPlanOrigin?: ActualPortfolioStateDTO['allocation_plan_origin']
@@ -22,10 +28,6 @@ interface Props {
   onSuccess?: (state: ActualPortfolioStateDTO) => void
   onOpenTradeModal?: () => void
   onNavigateToPrinciples?: () => void
-  performanceRows?: PerformanceSnapshotDTO[]
-  daysRange?: number | undefined
-  onChangeDaysRange?: (days: number | undefined) => void
-  onSnapshotTriggered?: () => void
 }
 
 const DEFAULT_COLORS = [
@@ -46,10 +48,12 @@ function getBucketColor(index: number, explicitColor?: string | null): string {
 
 export default function PortfolioOverviewTab({
   portfolioId,
+  dividends,
   targets,
   summaries,
   warning,
   loading = false,
+  bucketsReady = true,
   holdings,
   allocationPolicy,
   allocationPlanOrigin,
@@ -57,10 +61,6 @@ export default function PortfolioOverviewTab({
   onSuccess,
   onOpenTradeModal,
   onNavigateToPrinciples,
-  performanceRows,
-  daysRange,
-  onChangeDaysRange,
-  onSnapshotTriggered,
 }: Props) {
   const [hoveredBucket, setHoveredBucket] = useState<string | null>(null)
   const [targetModalOpen, setTargetModalOpen] = useState(false)
@@ -68,10 +68,8 @@ export default function PortfolioOverviewTab({
 
   const unassignedCount = useMemo(() => {
     if (!holdings) return 0
-    return holdings.filter(
-      (h) => !h.bucket_id || h.bucket_id.toLowerCase() === 'unassigned'
-    ).length
-  }, [holdings])
+    return holdings.filter((h) => isUnassigned(h, targets)).length
+  }, [holdings, targets])
 
 
   // Geometry calculations for Donut Chart
@@ -127,18 +125,7 @@ export default function PortfolioOverviewTab({
 
   const namedBuckets = summaries.filter((s) => s.bucket_id !== 'unassigned')
 
-  // Total Absolute Variance
-  const totalVariance = summaries.reduce((acc, s) => acc + Math.abs(s.variance), 0)
-
-  // Rebalance Check (Threshold ±5.0%)
-  const rebalanceCandidates = useMemo(() => {
-    return summaries
-      .filter((s) => Math.abs(s.variance) >= 5.0)
-      .map((s) => ({
-        ...s,
-        direction: s.variance > 0 ? ('over' as const) : ('under' as const),
-      }))
-  }, [summaries])
+  const offTargetCount = summaries.filter((s) => Math.abs(s.variance) >= 5.0).length
 
   if (loading && summaries.length === 0) {
     return <PortfolioOverviewSkeleton />
@@ -160,75 +147,25 @@ export default function PortfolioOverviewTab({
 
       {/* Applied Policy & Lineage Banner (WP13 Task 8) */}
       {allocationPolicy || allocationPlanOrigin ? (
-        <div className="rounded-2xl border border-sky-200 bg-gradient-to-r from-sky-50/90 via-white to-blue-50/60 p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700 font-bold text-xl shadow-sm">
-              📜
-            </span>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-base font-extrabold text-slate-900">
-                  นโยบายกลยุทธ์ที่ใช้งานอยู่ (Active Allocation Policy)
-                </h3>
-                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                  ✓ ยืนยันและนำมาใช้แล้ว (Applied)
-                </span>
-                {allocationPlanOrigin?.is_modified_since_apply && (
-                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 flex items-center gap-1">
-                    <span>⚠️</span>
-                    <span>มีการแก้ไข Targets เพิ่มเติม</span>
-                  </span>
-                )}
-              </div>
-
-              <p className="text-xs text-slate-600 mt-1">
-                พอร์ตนี้ควบคุมด้วยแผนการจัดสรร Purpose Buckets
-                {allocationPolicy?.applied_at_iso
-                  ? ` (มีผลเมื่อ ${new Date(allocationPolicy.applied_at_iso).toLocaleString('th-TH')})`
-                  : ''}
-              </p>
-
-              {/* Provenance source badges */}
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500">
-                {allocationPlanOrigin?.essence_ref && (
-                  <span className="rounded bg-sky-100/70 px-2 py-0.5 text-sky-800">
-                    Essence: {allocationPlanOrigin.essence_ref.slice(0, 14)}...
-                  </span>
-                )}
-                {allocationPlanOrigin?.axis_ref && (
-                  <span className="rounded bg-emerald-100/70 px-2 py-0.5 text-emerald-800">
-                    Axis: {allocationPlanOrigin.axis_ref.slice(0, 14)}...
-                  </span>
-                )}
-                {allocationPlanOrigin?.applied_draft_id && (
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-700">
-                    Draft: {allocationPlanOrigin.applied_draft_id}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {allocationPlanOrigin?.is_modified_since_apply && onNavigateToPrinciples && (
-              <button
-                type="button"
-                onClick={onNavigateToPrinciples}
-                className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 shadow-sm hover:bg-amber-100 transition-colors"
-              >
-                ทบทวนแผนใหม่ →
-              </button>
-            )}
-            {onNavigateToPrinciples && (
-              <button
-                type="button"
-                onClick={onNavigateToPrinciples}
-                className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-sky-700 transition-colors"
-              >
-                ดูหลักการลงทุน (Principles) →
-              </button>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 text-xs text-slate-600">
+          <span>
+            <span className="font-bold text-emerald-700">✓ ใช้แผนจากหลักการลงทุน</span>
+            {allocationPolicy?.applied_at_iso ? ` ตั้งแต่ ${formatThaiShortDate(allocationPolicy.applied_at_iso)}` : ''}
+          </span>
+          {allocationPlanOrigin?.is_modified_since_apply && (
+            <>
+              <span className="font-semibold text-amber-800">⚠️ มีการแก้เป้าหมายหลังจากนั้น</span>
+              {onNavigateToPrinciples && (
+                <button
+                  type="button"
+                  onClick={onNavigateToPrinciples}
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 font-bold text-amber-900 hover:bg-amber-100 transition-colors"
+                >
+                  ทบทวนแผนใหม่ →
+                </button>
+              )}
+            </>
+          )}
         </div>
       ) : (
         /* Guidance Card if no policy applied yet */
@@ -263,56 +200,14 @@ export default function PortfolioOverviewTab({
       )}
 
       {/* Rebalance Review Indicator (WP13 Task 8) */}
-      {rebalanceCandidates.length > 0 ? (
-        <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50/80 via-white to-orange-50/60 p-4 sm:p-5 shadow-sm">
-          <div className="flex items-start gap-3">
-            <span className="text-2xl shrink-0 mt-0.5">⚖️</span>
-            <div className="space-y-1 flex-1">
-              <div className="flex items-center gap-2">
-                <h4 className="text-sm sm:text-base font-extrabold text-amber-950">
-                  แจ้งเตือนการปรับสมดุลพอร์ต (Rebalance Review Alert)
-                </h4>
-                <span className="rounded-full bg-amber-200/90 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-                  {rebalanceCandidates.length} Buckets เบี่ยงเบนเกิน ±5%
-                </span>
-              </div>
-              <p className="text-xs text-amber-900/90 leading-relaxed">
-                สัดส่วนมูลค่าจริงในปัจจุบันเบี่ยงเบนจากเป้าหมายกลยุทธ์เกินเกณฑ์แนะนำ (±5.0%)
-                คุณสามารถจัดสรรเงินลงทุนใหม่ (DCA) ตามตารางด้านล่างเพื่อลดช่องว่าง หรือปรับสัดส่วนผ่านการเทรด
-              </p>
-              <div className="pt-2 flex flex-wrap gap-2">
-                {rebalanceCandidates.map((c) => (
-                  <span
-                    key={c.bucket_id}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold font-sans tabular-nums ${c.direction === 'over'
-                        ? 'border-amber-300 bg-amber-100/80 text-amber-900'
-                        : 'border-rose-300 bg-rose-100/80 text-rose-900'
-                      }`}
-                  >
-                    <span>{c.name}:</span>
-                    <span>
-                      {c.variance > 0 ? '+' : ''}
-                      {c.variance.toFixed(1)}%
-                    </span>
-                    <span className="text-[11px] font-normal opacity-75">
-                      ({c.direction === 'over' ? 'Overweight' : 'Underweight'})
-                    </span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+      {offTargetCount > 0 ? (
+        <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs font-semibold text-amber-900">
+          ⚖️ {offTargetCount} Buckets ห่างจากเป้าหมายเกิน ±5% ดูส่วนต่างในตาราง
+        </p>
       ) : summaries.length > 0 ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 shadow-sm flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900">
-            <span>✅</span>
-            <span>พอร์ตอยู่ในเกณฑ์สมดุลตามเป้าหมาย (ทุก Bucket อยู่ในกรอบเบี่ยงเบน ±5.0%)</span>
-          </div>
-          <span className="text-xs font-mono font-bold text-emerald-800 tabular-nums">
-            Total Variance: {totalVariance.toFixed(1)}%
-          </span>
-        </div>
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs font-semibold text-emerald-900">
+          ✅ ทุก Bucket อยู่ในกรอบเป้าหมาย ±5%
+        </p>
       ) : null}
 
       {/* Grid: Donut Chart + Table */}
@@ -405,19 +300,12 @@ export default function PortfolioOverviewTab({
                       <div className="text-xs font-semibold text-slate-500">
                         Target: {activeTarget ? `${activeTarget.target_percent.toFixed(1)}%` : 'N/A'}
                       </div>
-                      <div className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-sans tabular-nums font-bold ${activeSummary.variance > 0 ? 'bg-amber-50 text-amber-700 border border-amber-200' : activeSummary.variance < 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
-                        <span>Diff: {activeSummary.variance > 0 ? '+' : ''}{activeSummary.variance.toFixed(1)}%</span>
-                      </div>
                     </div>
                   ) : (
                     <div className="space-y-1 animate-fade-in flex flex-col items-center justify-center">
-                      <span className="text-xs font-extrabold text-slate-500 uppercase tracking-wider">Total Variance</span>
-                      <div className={`text-2xl sm:text-3xl font-black font-sans tabular-nums tracking-tight leading-none my-1 ${totalVariance <= 10 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                        {totalVariance.toFixed(1)}%
-                      </div>
-                      <div className="text-xs font-semibold text-slate-500 max-w-[140px] leading-tight text-center">
-                        {summaries.length} Buckets <br /> (ชี้เพื่อดูรายละเอียด)
-                      </div>
+                      <span className="text-2xl font-black tabular-nums text-slate-900">{summaries.length}</span>
+                      <span className="text-xs font-semibold text-slate-500">Buckets</span>
+                      <span className="text-[11px] text-slate-500">ชี้เพื่อดูสัดส่วน</span>
                     </div>
                   )}
                 </div>
@@ -463,7 +351,8 @@ export default function PortfolioOverviewTab({
                   <button
                     type="button"
                     onClick={() => setTargetModalOpen(true)}
-                    className="rounded-xl bg-flow-blue px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-600 transition-colors whitespace-nowrap"
+                    disabled={!bucketsReady}
+                    className="rounded-xl bg-flow-blue px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-600 transition-colors whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     ⚙️ ตั้งค่าเป้าหมาย
                   </button>
@@ -472,9 +361,10 @@ export default function PortfolioOverviewTab({
             </div>
           </div>
 
-          <div className="flex-1 overflow-x-auto p-2 custom-scrollbar">
-            <table className="w-full text-left text-sm min-w-[560px]">
-              <thead>
+          <div className="flex-1 p-2 [container-type:inline-size]">
+            {/* In a narrow box each bucket is laid out as a two-line card */}
+            <table className="block mid:table w-full text-left text-sm">
+              <thead className="hidden mid:table-header-group">
                 <tr className="border-b border-sky-100 bg-sky-50/60 text-xs font-bold uppercase tracking-wider text-slate-700">
                   <th className="px-3.5 py-3 whitespace-nowrap">Bucket Name</th>
                   <th className="px-3.5 py-3 text-right whitespace-nowrap">Target %</th>
@@ -483,7 +373,7 @@ export default function PortfolioOverviewTab({
                   <th className="px-3.5 py-3 text-right whitespace-nowrap">Variance</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-sky-50">
+              <tbody className="block mid:table-row-group divide-y divide-sky-50">
                 {summaries.map((s, idx) => {
                   const color = getBucketColor(idx, s.color)
                   const isHovered = hoveredBucket === s.bucket_id
@@ -510,29 +400,29 @@ export default function PortfolioOverviewTab({
                       }}
                       onMouseEnter={() => setHoveredBucket(s.bucket_id)}
                       onMouseLeave={() => setHoveredBucket(null)}
-                      className={`cursor-pointer transition-all focus-visible:outline-none focus-visible:bg-sky-100/70 ${isHovered ? 'bg-flow-cyan/15 scale-[1.005]' : 'hover:bg-sky-50/60'
+                      className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-2 py-3 mid:table-row cursor-pointer transition-all focus-visible:outline-none focus-visible:bg-sky-100/70 ${isHovered ? 'bg-flow-cyan/15 scale-[1.005]' : 'hover:bg-sky-50/60'
                         }`}
                     >
-                      <td className="px-3.5 py-3.5 font-medium text-slate-900 flex items-center gap-2.5" aria-label="Bucket Details">
+                      <td className="min-w-0 mid:px-3.5 mid:py-3.5 font-medium text-slate-900 flex items-center gap-2.5" aria-label="Bucket Details">
                         <span
                           className="h-3 w-3 shrink-0 rounded-full shadow-sm"
                           style={{ backgroundColor: color }}
                         />
                         <div className="min-w-0">
-                          <div className="font-extrabold text-slate-900 text-sm sm:text-base group-hover:text-flow-blue truncate max-w-[180px] sm:max-w-none">{s.name}</div>
-                          <div className="text-[11px] font-mono tabular-nums text-slate-500 font-semibold truncate">{s.bucket_id}</div>
+                          <div className="font-extrabold text-slate-900 text-sm sm:text-base group-hover:text-flow-blue mid:truncate">{s.bucket_id === 'unassigned' ? 'ยังไม่จัดกลุ่ม' : s.name}</div>
                         </div>
                       </td>
-                      <td className="px-3.5 py-3.5 text-right font-sans tabular-nums font-bold text-slate-800 text-xs sm:text-sm whitespace-nowrap">
+                      <td className="hidden mid:table-cell px-3.5 py-3.5 text-right font-sans tabular-nums font-bold text-slate-800 text-xs sm:text-sm whitespace-nowrap">
                         {s.target_percent.toFixed(1)}%
                       </td>
-                      <td className="px-3.5 py-3.5 text-right font-mono tabular-nums font-bold text-slate-900 text-xs sm:text-sm whitespace-nowrap">
+                      <td className="mid:px-3.5 mid:py-3.5 text-right font-mono tabular-nums font-bold text-slate-900 text-sm whitespace-nowrap">
                         {formatTHB(s.actual_value_thb)}
                       </td>
-                      <td className="px-3.5 py-3.5 text-right font-mono tabular-nums font-bold text-slate-900 text-xs sm:text-sm whitespace-nowrap">
+                      <td className="pl-[22px] mid:px-3.5 mid:py-3.5 mid:text-right font-mono tabular-nums font-bold text-slate-900 text-xs sm:text-sm whitespace-nowrap">
                         {s.actual_percent.toFixed(1)}%
+                        <span className="mid:hidden font-sans font-medium text-slate-500"> จากเป้า {s.target_percent.toFixed(1)}%</span>
                       </td>
-                        <td className="px-3.5 py-3.5 text-right align-middle whitespace-nowrap" aria-label={`Variance ${s.variance > 0 ? '+' : ''}${s.variance.toFixed(1)}%`}>
+                        <td className="mid:px-3.5 mid:py-3.5 text-right align-middle whitespace-nowrap" aria-label={`Variance ${s.variance > 0 ? '+' : ''}${s.variance.toFixed(1)}%`}>
                           <div className="flex flex-col items-end gap-1">
                             <span
                               className={`inline-block rounded-lg border px-2 py-0.5 text-xs font-mono tabular-nums font-bold ${varColorClass}`}
@@ -560,8 +450,8 @@ export default function PortfolioOverviewTab({
                   )
                 })}
                 {summaries.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="py-16 text-center">
+                  <tr className="block mid:table-row">
+                    <td colSpan={5} className="block mid:table-cell py-16 text-center">
                       <div className="mx-auto max-w-md flex flex-col items-center justify-center space-y-4 animate-fade-in">
                         <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 border border-emerald-100 text-section-accent shadow-sm">
                           <TradeIcon className="h-8 w-8" />
@@ -604,21 +494,18 @@ export default function PortfolioOverviewTab({
         />
       )}
 
-      <UpcomingEvents key={portfolioId} portfolioId={portfolioId} />
+      <UpcomingEvents key={portfolioId} portfolioId={portfolioId} dividends={dividends} />
 
-      {/* Portfolio Performance & NAV Growth Card (Streamlined Overview Integration) */}
-      <PortfolioPerformanceCard
-        performanceRows={performanceRows ?? []}
-        daysRange={daysRange}
-        onChangeDaysRange={onChangeDaysRange ?? (() => { })}
-        portfolioId={portfolioId}
-        onSnapshotTriggered={onSnapshotTriggered}
-      />
+      {holdings?.some((h) => (h.market_value_thb ?? 0) > 0) && (
+        <AssetMixCard portfolioId={portfolioId} holdings={holdings} />
+      )}
 
-      {targetModalOpen && onSuccess && (
+      {targetModalOpen && bucketsReady && onSuccess && (
         <BucketTargetModal
+          key={portfolioId}
           portfolioId={portfolioId}
           initialTargets={targets}
+          holdings={holdings}
           onClose={() => setTargetModalOpen(false)}
           onSuccess={onSuccess}
         />

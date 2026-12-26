@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 # The US market closes at 03:00 or 04:00 in Bangkok; from 06:00 its closing prices are out.
 _SNAPSHOT_FROM = time(6, 0)
 _MAX_PRICE_ATTEMPTS = 3
+_MAX_DIVIDEND_ATTEMPTS = 3
 _FAILED_STATUS = re.compile(r"fail|error|timeout|unavailable", re.IGNORECASE)
 
 
@@ -46,6 +47,7 @@ class PortfolioDailySnapshotWorker:
         self._service = service
         self._clock = clock
         self._price_attempts: dict[tuple[str, str], int] = {}
+        self._dividend_attempts: dict[tuple[str, str], int] = {}
         self._interval = check_interval_seconds
         self._running = False
         self._task: Optional[asyncio.Task] = None
@@ -94,6 +96,38 @@ class PortfolioDailySnapshotWorker:
 
         return results
 
+    def sync_dividends_once_a_day(self) -> None:
+        """Bring in new dividend rounds each morning; cash waits for the user to confirm them.
+
+        A portfolio with a failed lookup is tried again at the next check, up to
+        ``_MAX_DIVIDEND_ATTEMPTS`` times a day. What was saved before stays either way.
+        """
+        now = self._clock().astimezone(BANGKOK_TZ)
+        if now.time() < _SNAPSHOT_FROM:
+            return
+        today_str = now.date().isoformat()
+        self._dividend_attempts = {key: n for key, n in self._dividend_attempts.items() if key[1] == today_str}
+        try:
+            portfolio_ids = [p.id for p in self._service.list_portfolios()]
+        except Exception as exc:
+            log.warning("[DIVIDEND SYNC] | failed to list portfolios: %s | will retry", exc)
+            return
+        for pid in portfolio_ids:
+            key = (pid, today_str)
+            attempt = self._dividend_attempts.get(key, 0) + 1
+            if attempt > _MAX_DIVIDEND_ATTEMPTS:
+                continue
+            try:
+                problem = ", ".join(self._service.sync_dividends_from_history(portfolio_id=pid)["fetch_failed"])
+            except Exception as exc:
+                problem = str(exc) or type(exc).__name__
+            self._dividend_attempts[key] = attempt if problem else _MAX_DIVIDEND_ATTEMPTS
+            if problem:
+                log.warning(
+                    "[DIVIDEND SYNC] | %s | attempt %d/%d | failed: %s | earlier rounds kept",
+                    pid, attempt, _MAX_DIVIDEND_ATTEMPTS, problem,
+                )
+
     def refresh_statements_once_a_day(self) -> None:
         """Company statements behind thesis rules; pages only ever read the saved copy."""
         today_str = self._clock().astimezone(BANGKOK_TZ).date().isoformat()
@@ -119,7 +153,9 @@ class PortfolioDailySnapshotWorker:
         attempt = self._price_attempts.get(key, 0) + 1
         self._price_attempts[key] = attempt
         try:
-            state = self._service.get_structured_portfolio_state(refresh_prices=True, portfolio_id=portfolio_id)
+            state = self._service.get_structured_portfolio_state(
+                refresh_prices=True, fetch_fundamentals=True, portfolio_id=portfolio_id
+            )
             failed = _failed_prices(state.price_refresh_info)
             problem = ", ".join(failed)
         except Exception as exc:
@@ -161,6 +197,7 @@ class PortfolioDailySnapshotWorker:
                 loop = asyncio.get_running_loop()
                 # Run synchronous filesystem/portfolio work in threadpool executor
                 await loop.run_in_executor(None, self.snapshot_all_portfolios, True, False)
+                await loop.run_in_executor(None, self.sync_dividends_once_a_day)
                 if self._rebuild_yearly_reports is not None:
                     await loop.run_in_executor(None, self._rebuild_yearly_reports)
                 await loop.run_in_executor(None, self.refresh_statements_once_a_day)

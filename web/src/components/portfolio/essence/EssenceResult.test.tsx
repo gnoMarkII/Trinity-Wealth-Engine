@@ -131,7 +131,8 @@ describe('EssenceResult', () => {
 
   it('displays confirmed badge when confirmedEssence is present', () => {
     const confirmedMock: ConfirmedEssenceDTO = {
-      artifact_id: 'art-123',
+      confirmation_id: 'conf-123',
+      session_id: 'sess-1',
       scope: 'workspace',
       statement: 'ฉันลงทุนเพื่อสร้างอิสรภาพ',
       accepted_claims: [],
@@ -153,5 +154,35 @@ describe('EssenceResult', () => {
     )
 
     expect(screen.getByText('ยืนยันแล้ว')).toBeInTheDocument()
+    expect(screen.getByText(/ฉันลงทุนเพื่อสร้างอิสรภาพ"?$/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /บันทึกไว้ก่อน/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ปรับแก้/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps a newer interview under review although an older one is confirmed', () => {
+    render(
+      <EssenceResult
+        summary={mockSummary}
+        confirmedEssence={{
+          confirmation_id: 'conf-old',
+          session_id: 'sess-old',
+          scope: 'workspace',
+          statement: 'ข้อสรุปเก่า',
+          accepted_claims: [],
+          unresolved_topics: [],
+          confirmed_at_iso: '2026-10-08T12:00:00Z',
+        }}
+        onRateClaim={vi.fn()}
+        onEditClaim={vi.fn()}
+        onExcludeClaim={vi.fn()}
+        onConfirmBatch={vi.fn()}
+        onRestart={vi.fn()}
+        loading={false}
+      />
+    )
+
+    expect(screen.queryByText('ยืนยันแล้ว')).not.toBeInTheDocument()
+    expect(screen.queryByText(/ข้อสรุปเก่า/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /บันทึกไว้ก่อน/ })).toBeInTheDocument()
   })
 })

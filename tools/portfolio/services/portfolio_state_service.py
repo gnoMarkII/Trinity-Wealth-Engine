@@ -17,9 +17,9 @@ from tools.portfolio.domain.calculations import (
     compute_realized_pnl_ytd,
     compute_target_allocation_variance,
     simulate_bucket_shares,
-    passive_income_ytd_as_of,
     compute_allocation_breakdown,
     recalc_all,
+    recalc_dividends,
 )
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
@@ -28,7 +28,6 @@ from tools.portfolio.ports.price_port import MarketPricePort
 
 _PRICE_FIELDS = ("current_price_thb", "current_price_usd", "fx_rate", "price_as_of")
 _FUNDAMENTAL_FIELDS = (
-    "company_name",
     "pe_ratio",
     "eps",
     "payout_ratio",
@@ -69,10 +68,25 @@ def _merge_refreshed_market_fields(
                 if val is not None:
                     setattr(h, field_name, val)
         if merge_fundamentals:
-            for field_name in _FUNDAMENTAL_FIELDS:
-                val = getattr(src, field_name, None)
-                if val is not None:
-                    setattr(h, field_name, val)
+            if src.company_name is not None:
+                h.company_name = src.company_name
+            # A newer answer replaces the old one as a whole: a figure it lacks is gone
+            if (src.fundamentals_updated_at or 0) > (h.fundamentals_updated_at or 0):
+                for field_name in _FUNDAMENTAL_FIELDS:
+                    setattr(h, field_name, getattr(src, field_name, None))
+
+
+def _check_bucket_names(targets: List[AllocationTarget]) -> None:
+    seen: set[str] = set()
+    for t in targets:
+        bucket_id = t.bucket_id.strip()
+        if not t.name.strip():
+            raise ValueError("ทุก Bucket ต้องมีชื่อ")
+        if not bucket_id or bucket_id.lower() == "unassigned":
+            raise ValueError(f"Bucket '{t.name.strip()}' มีรหัสที่ใช้ไม่ได้")
+        if bucket_id in seen:
+            raise ValueError(f"รหัส Bucket ซ้ำกัน: '{bucket_id}'")
+        seen.add(bucket_id)
 
 
 class PortfolioStateService:
@@ -111,14 +125,14 @@ class PortfolioStateService:
 
         Stored YTD figures are only rewritten on mutations, so without this they would keep
         showing last year's totals after 1 January until the first mutation of the new year:
-        realized P/L is re-summed from the ledger, passive income drops to 0 once its year ended.
+        realized P/L is re-summed from the ledger, dividends and passive income from their rounds.
         Read-only: the next mutation persists the same values.
         """
         now = _now_iso()
         state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(
             self.repo.read_trade_log(portfolio_id), now
         )
-        state.summary.passive_income_ytd = passive_income_ytd_as_of(state.summary, now)
+        recalc_dividends(state, now)
         return state
 
     def get_structured_portfolio_state(
@@ -222,8 +236,6 @@ class PortfolioStateService:
                 if bucket_id not in valid_bucket_ids:
                     raise ValueError(f"ไม่พบ bucket_id '{bucket_id}' ใน allocation targets")
             sym_set = {s.strip().upper() for s in symbols}
-            if any(h.asset_type == "PVD" and h.symbol.upper() in sym_set for h in state.holdings):
-                raise ValueError("PVD holdings ไม่สามารถเปลี่ยน bucket จากรายการทั่วไปได้")
             found = 0
             for h in state.holdings:
                 if h.symbol in sym_set:
@@ -245,8 +257,6 @@ class PortfolioStateService:
             for sym, b_id in clean_assignments.items():
                 if b_id is not None and b_id not in valid_bucket_ids:
                     raise ValueError(f"ไม่พบ bucket_id '{b_id}' ใน allocation targets")
-            if any(h.asset_type == "PVD" and h.symbol.upper() in clean_assignments for h in state.holdings):
-                raise ValueError("PVD holdings ไม่สามารถเปลี่ยน bucket จากรายการทั่วไปได้")
             found = 0
             for h in state.holdings:
                 if h.symbol in clean_assignments:
@@ -289,7 +299,12 @@ class PortfolioStateService:
             total_pct = sum((to_decimal(t.target_percent) for t in targets), Decimal("0"))
             if abs(total_pct - Decimal("100")) > to_decimal(ALLOCATION_SUM_TOLERANCE_PCT):
                 raise ValueError(f"ผลรวม target_percent ({total_pct:.2f}%) ต้องเท่ากับ 100%")
+            _check_bucket_names(targets)
             state.allocation_targets = list(targets)
+            kept = {t.bucket_id for t in targets}
+            for h in state.holdings:
+                if h.bucket_id not in kept:
+                    h.bucket_id = None
             if state.allocation_plan_origin:
                 origin = dict(state.allocation_plan_origin)
                 origin["is_modified_since_apply"] = True

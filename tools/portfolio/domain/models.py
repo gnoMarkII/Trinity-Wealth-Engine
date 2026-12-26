@@ -221,8 +221,6 @@ class Summary(BaseModel):
     # Symbols excluded from NAV / cost because they have no current price (see Holding.valuation_status).
     missing_price_symbols: List[str] = Field(default_factory=list)
     passive_income_ytd: Money = 0.0
-    # Calendar year passive_income_ytd belongs to; None = legacy state (treated as current year).
-    passive_income_year: Optional[int] = None
     total_accumulated_dividend: Money = 0.0
 
 
@@ -238,6 +236,10 @@ class IncomeRecord(BaseModel):
     source_symbol: Optional[str] = None
     notes: str = ""
     recorded_at: Optional[str] = None
+    # A confirmed dividend: what it added to which cash (0 = it was in the balance already).
+    # None = income typed in by the user, which adds amount_thb to THB cash.
+    cash_currency: Optional[Literal["THB", "USD"]] = None
+    cash_amount: Optional[Money] = None
 
 
 class FxToConfirm(BaseModel):
@@ -264,6 +266,8 @@ class PortfolioState(BaseModel):
     holdings: List[Holding] = Field(default_factory=list)
     # User-recorded passive income, newest last; cash and YTD totals already include them.
     income_records: List[IncomeRecord] = Field(default_factory=list)
+    # Dividends of shares since sold in full: their holding is gone but the money was received.
+    closed_dividend_rounds: List[DividendRound] = Field(default_factory=list)
     allocation_policy: Optional[Dict[str, Any]] = None
     allocation_plan_origin: Optional[Dict[str, Any]] = None
     price_refresh_info: Optional[Dict[str, str]] = None

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TransactionItemDTO } from '../api/types'
-import { buildPvdStatementHistory, formatMoneyCents, isPvdTransaction, parseMoneyCents, partitionTransactions } from './pvdStatementHistory'
+import { activeTrades, buildPvdStatementHistory, formatMoneyCents, isPvdTransaction, parseMoneyCents, partitionTransactions } from './pvdStatementHistory'
 
 const sha = (letter: string) => letter.repeat(64)
 
@@ -190,5 +190,14 @@ describe('PVD statement history', () => {
     const unresolvedHistory = buildPvdStatementHistory('portfolio-a', [old, unresolved])
     expect(unresolvedHistory.unresolvedIssues[0]!.code).toBe('invalid_metadata')
     expect(unresolvedHistory.summaryUnavailableReason).toBeTruthy()
+  })
+})
+
+describe('activeTrades', () => {
+  it('leaves out a voided trade together with the row that voided it', () => {
+    const tx = (transaction_id: string, action: string, related_transaction_id: string | null = null) =>
+      ({ transaction_id, action, related_transaction_id }) as unknown as TransactionItemDTO
+    const rows = [tx('b1', 'BUY'), tx('b2', 'BUY'), tx('v1', 'VOID_BUY', 'b2'), tx('s1', 'SELL', 'b1'), tx('s2', 'SELL'), tx('v2', 'REVERSAL', 's2')]
+    expect(activeTrades(rows).map((trade) => trade.transaction_id)).toEqual(['b1', 's1'])
   })
 })

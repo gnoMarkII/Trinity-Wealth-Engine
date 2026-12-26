@@ -102,6 +102,37 @@ def test_checkpoint_still_hashes_the_whole_stream(store: PortfolioTransactionSto
     assert checkpoint.state_hash == digest(_full_fold(store, None)[0])
 
 
+def test_states_between_start_from_the_one_in_force_and_skip_older_ones(store: PortfolioTransactionStore) -> None:
+    for event in [SNAPSHOT, SNAPSHOT_2, JOURNAL, SNAPSHOT_NO_LEDGER, SNAPSHOT, JOURNAL]:
+        store.append_event(PID, *event)
+
+    def sequences(after: int, through: int) -> list[int]:
+        return [e["sequence"] for e in store.state_snapshots_between(PID, after_sequence=after, through_sequence=through)]
+
+    assert sequences(3, 6) == [2, 4, 5]  # 2 was still the state at 3
+    assert sequences(4, 4) == [4]
+    assert sequences(0, 2) == [1, 2]
+    assert next(store.state_snapshots_between(PID, after_sequence=3, through_sequence=3))["payload"] == SNAPSHOT_2[1]
+
+
+def test_state_checkpoint_agrees_with_the_full_one_without_reading_old_events(
+    store: PortfolioTransactionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = store.state_checkpoint(PID)
+    assert (empty.sequence, empty.state_hash) == (0, store.checkpoint(PID).state_hash)
+
+    for event_type, payload in [SNAPSHOT, PATCH, SNAPSHOT_2, JOURNAL]:
+        store.append_event(PID, event_type, payload)
+    full = store.checkpoint(PID)
+
+    decoded: list[int] = []
+    decode = store._decode_events
+    monkeypatch.setattr(store, "_decode_events", lambda rows: decoded.extend(r["sequence"] for r in rows) or decode(rows))
+    quick = store.state_checkpoint(PID)
+    assert (quick.sequence, quick.state_hash) == (full.sequence, full.state_hash)
+    assert decoded == [3, 4]
+
+
 class _UnderlyingUow:
     def __enter__(self) -> "_UnderlyingUow":
         return self

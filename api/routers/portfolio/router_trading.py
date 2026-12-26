@@ -10,7 +10,9 @@ from tools.portfolio.service import PortfolioService
 from api.schemas import (
     ActualPortfolioStateDTO,
     TradeRequestDTO,
+    CashFlowItemDTO,
     CashFlowRequestDTO,
+    ConfirmDividendRequestDTO,
     EditIncomeRequestDTO,
     IncomeRequestDTO,
     EditHoldingRequestDTO,
@@ -65,6 +67,29 @@ def manage_cash_flow_endpoint(
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
 
 
+@router.get("/api/portfolio/actual/cashflows", response_model=list[CashFlowItemDTO])
+def list_cash_flows_endpoint(
+    portfolio_id: str = "default",
+    application: PortfolioApplication = Depends(get_portfolio_application),
+) -> list[CashFlowItemDTO]:
+    """Recorded deposits and withdrawals, newest first."""
+    with handle_portfolio_exceptions():
+        rows = application.cash_flow_service.list_cash_flows(portfolio_id=portfolio_id)
+        return [CashFlowItemDTO.model_validate(r) for r in rows]
+
+
+@router.post("/api/portfolio/actual/cashflows/{event_id}/undo", response_model=ActualPortfolioStateDTO)
+def undo_cash_flow_endpoint(
+    event_id: str,
+    portfolio_id: str = "default",
+    application: PortfolioApplication = Depends(get_portfolio_application),
+) -> ActualPortfolioStateDTO:
+    """Cancel a mistaken deposit or withdrawal by recording its opposite."""
+    with handle_portfolio_exceptions():
+        state = application.cash_flow_service.undo_cash_flow(event_id=event_id, portfolio_id=portfolio_id)
+        return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
+
+
 @router.post("/api/portfolio/actual/income", response_model=ActualPortfolioStateDTO)
 def record_income_endpoint(
     payload: IncomeRequestDTO,
@@ -78,6 +103,24 @@ def record_income_endpoint(
             source_symbol=payload.source_symbol,
             date=payload.date,
             notes=payload.notes,
+            portfolio_id=portfolio_id,
+        )
+        return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
+
+
+@router.post("/api/portfolio/actual/dividends/confirm", response_model=ActualPortfolioStateDTO)
+def confirm_dividend_endpoint(
+    payload: ConfirmDividendRequestDTO,
+    portfolio_id: str = "default",
+    application: PortfolioApplication = Depends(get_portfolio_application),
+) -> ActualPortfolioStateDTO:
+    """Record that a dividend arrived: it leaves the waiting list and is added to cash."""
+    with handle_portfolio_exceptions():
+        state = application.cash_flow_service.confirm_dividend(
+            symbol=payload.symbol,
+            ex_date=payload.ex_date,
+            amount=payload.amount,
+            already_in_cash=payload.already_in_cash,
             portfolio_id=portfolio_id,
         )
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
@@ -136,6 +179,7 @@ def edit_holding_endpoint(
             market=payload.market,
             reset_market=payload.reset_market,
             resume_dividend_sync=payload.resume_dividend_sync,
+            reset_bucket=payload.reset_bucket,
         )
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
 

@@ -257,3 +257,34 @@ Order ID     Transaction Type     Fund Name              Units          NAV/Unit
     assert items[0]["gross_amount"] == "10000.00"
     assert items[0]["net_amount"] == "10000.00"
 
+
+@pytest.mark.parametrize("registration", ["Registration No.0100000000000", "Registration No. 0100000000000"])
+def test_document_number_is_the_tax_invoice_not_the_company_registration(registration):
+    from tools.portfolio.adapters.dime.isolated_parser_adapter import _parse_dime_text_to_dicts
+
+    # Layout of the real note: registration line first, then two "เลขที่" columns before the invoice number
+    text = f"""
+   ทะเบียนเลขที่ / {registration}
+   เลขที่สาขา 00000
+   ประเภทบัญชี   Limited Margin Account   เลขที่   99999
+   Account Type                           No.
+   ถนนตัวอย่าง        เลขที่บัญชี          เลขที่ใบกำกับภาษี
+   กรุงเทพมหานคร 10000  Account No. 1234567890   Tax Invoice No. DIMEOS20240105000123
+Effective Date : 05/01/2024
+123456   09/01/2024   BUY   ABC   2.0000000   50.0000   USD   100.00   0.20   0.00   100.20
+"""
+    items = _parse_dime_text_to_dicts(text)
+    assert [(i["confirmation_no"], i["order_id"]) for i in items] == [("DIMEOS20240105000123", "123456")]
+
+
+def test_document_without_an_invoice_number_is_refused():
+    from tools.portfolio.adapters.dime.isolated_parser_adapter import _parse_dime_text_to_dicts
+
+    text = """
+   ทะเบียนเลขที่ / Registration No. 0100000000000
+Effective Date : 05/01/2024
+123456   09/01/2024   BUY   ABC   2.0000000   50.0000   USD   100.00   0.20   0.00   100.20
+"""
+    with pytest.raises(ValueError, match="เลขที่เอกสารยืนยัน"):
+        _parse_dime_text_to_dicts(text)
+

@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Iterator, Mapping, Optional
 
 from tools.archivist.runtime_layout import runtime_root_for
 from tools.archivist.vault_paths import VaultPaths
@@ -35,6 +35,12 @@ class PortfolioCheckpoint:
     event_log_hash: str
     state_hash: str
     created_at: str
+
+
+@dataclass(frozen=True)
+class PortfolioStateCheckpoint:
+    sequence: int
+    state_hash: str
 
 
 class PortfolioTransactionStore:
@@ -278,34 +284,28 @@ class PortfolioTransactionStore:
             related_events=related_events,
         )
 
-    def cash_flow_coverage_between(
-        self,
-        portfolio_id: str,
-        *,
-        after_sequence: int,
-        through_sequence: int,
-    ) -> bool:
-        """True only when every state snapshot in the interval has a durable event explanation."""
-        events = self.events(portfolio_id, through_sequence=through_sequence)
-        explained = {
-            int(event["payload"]["source_state_sequence"])
-            for event in events
-            if event["event_type"] != "state_snapshot"
-            and isinstance(event.get("payload"), dict)
-            and str(event["payload"].get("source_state_sequence", "")).isdigit()
-        }
-        for event in events:
-            sequence = int(event["sequence"])
-            if sequence <= int(after_sequence) or sequence > int(through_sequence):
-                continue
-            if event["event_type"] != "state_snapshot":
-                continue
-            # The final snapshot is the performance capture itself; it has no preceding user cash flow.
-            if sequence == int(through_sequence):
-                continue
-            if sequence not in explained:
-                return False
-        return True
+    def state_snapshots_between(
+        self, portfolio_id: str, *, after_sequence: int, through_sequence: int
+    ) -> Iterator[dict[str, Any]]:
+        """The state as it was at ``after_sequence``, then every state recorded up to ``through_sequence``."""
+        pid, after, through = str(portfolio_id), int(after_sequence), int(through_sequence)
+        with self._connect() as conn:
+            sequences = [
+                int(row["sequence"])
+                for row in conn.execute(
+                    "SELECT sequence FROM portfolio_events WHERE portfolio_id=? AND event_type='state_snapshot'"
+                    " AND sequence <= ? AND sequence >= COALESCE((SELECT MAX(sequence) FROM portfolio_events"
+                    " WHERE portfolio_id=? AND event_type='state_snapshot' AND sequence <= ?), 0) ORDER BY sequence",
+                    (pid, through, pid, after),
+                )
+            ]
+        # A snapshot holds the whole portfolio, so only one is in memory at a time.
+        for sequence in sequences:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM portfolio_events WHERE portfolio_id=? AND sequence=?", (pid, sequence)
+                ).fetchall()
+            yield from self._decode_events(rows)
 
     def get_cash_flow_event(self, portfolio_id: str, idempotency_key: str) -> Optional[dict[str, Any]]:
         with self._connect() as conn:
@@ -524,7 +524,17 @@ class PortfolioTransactionStore:
                 rows.append(dict(payload["row"]))
         return rows
 
+    def state_checkpoint(self, portfolio_id: str) -> PortfolioStateCheckpoint:
+        """Sequence and hash of the current state; unlike ``checkpoint`` its cost does not grow with history."""
+        sequence = self.latest_sequence(portfolio_id)
+        state = self.replay(portfolio_id, through_sequence=sequence)
+        return PortfolioStateCheckpoint(
+            sequence=sequence,
+            state_hash=hashlib.sha256(_canonical(state).encode("utf-8")).hexdigest(),
+        )
+
     def checkpoint(self, portfolio_id: str) -> PortfolioCheckpoint:
+        """Full audit checkpoint: hashes every event ever stored, so keep it out of page loads."""
         events = self.events(portfolio_id)
         state = self.replay(portfolio_id)
         event_log_hash = hashlib.sha256(_canonical(events).encode("utf-8")).hexdigest()

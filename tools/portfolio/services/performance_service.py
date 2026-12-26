@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 from uuid import uuid4
 
 from core.market_calendar import BANGKOK_TZ
@@ -24,12 +24,13 @@ from core.portfolio.dividend_accrual import (
 from tools.portfolio.domain.calculations import (
     compute_realized_pnl_total,
     compute_realized_pnl_ytd,
+    compute_passive_income_ytd,
     compute_total_cost,
-    passive_income_ytd_as_of,
     recalc_all,
     resolve_listing_market,
     valuation_fx,
 )
+from tools.portfolio.domain.recorded_change import money_from_outside_thb
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.dividend_port import DividendHistoryPort
 from tools.portfolio.ports.performance_port import PerformanceRepositoryPort
@@ -92,7 +93,18 @@ def build_accrued_dividend_context(
                 active_equity_symbols.append(sym)
                 equity_markets[sym] = market
 
-        for rnd in getattr(holding, "dividend_rounds", ()) or ():
+    held = {
+        str(getattr(h, "symbol", "") or "").strip().upper(): list(getattr(h, "dividend_rounds", ()) or ())
+        for h in getattr(state, "holdings", ()) or ()
+        if str(getattr(h, "asset_type", "") or "").strip() not in ("Cash", "PVD")
+    }
+    # Shares sold after their ex-date are still owed the dividend
+    for rnd in getattr(state, "closed_dividend_rounds", ()) or ():
+        held.setdefault(str(rnd.symbol).strip().upper(), []).append(rnd)
+    for sym, rounds in held.items():
+        if not sym or sym.startswith("PVD_"):
+            continue
+        for rnd in rounds:
             rnd_status = str(getattr(rnd, "status", "") or "").strip().lower()
             rnd_ex = getattr(rnd, "ex_date", None)
             rnd_pay = getattr(rnd, "pay_date", None)
@@ -123,6 +135,7 @@ def build_accrued_dividend_context(
                                 if _decimal(getattr(rnd, "tax_rate", 0) or 0) <= Decimal("1")
                                 else _decimal(getattr(rnd, "tax_rate", 0) or 0)
                             ),
+                            settlement_confirmed=False,  # owed until the user confirms the money arrived
                         )
                     )
                 units_held = getattr(rnd, "units_held", 0) or 0
@@ -185,6 +198,25 @@ def build_accrued_dividend_context(
         "entitlement_verified": summary.entitlement_verified,
         "warnings": summary.warnings,
     }
+
+
+def _trades_paid_outside_thb(states: Iterable[Mapping[str, Any]], flows: Sequence[Mapping[str, Any]]) -> Optional[Decimal]:
+    """Money trades moved past the portfolio's cash over these states; None when a step is not explained."""
+    total = Decimal("0")
+    before: Optional[Mapping[str, Any]] = None
+    for state in states:
+        if before is not None:
+            money = money_from_outside_thb(
+                before["payload"],
+                state["payload"],
+                recorded_on=datetime.fromisoformat(state["occurred_at"].replace("Z", "+00:00")).astimezone(BANGKOK_TZ).date(),
+                cash_flows=[f for f in flows if int(f["source_state_sequence"]) == state["sequence"]],
+            )
+            if money is None:
+                return None
+            total += money
+        before = state
+    return total if before is not None else None
 
 
 class PortfolioPerformanceService:
@@ -302,32 +334,29 @@ class PortfolioPerformanceService:
             net_external_flow: Optional[Decimal] = None
             flow_event_ids: list[str] = []
             flow_reader = getattr(self.repo, "list_cash_flow_events", None)
-            coverage_reader = getattr(self.repo, "cash_flow_coverage_between", None)
+            states_reader = getattr(self.repo, "state_snapshots_between", None)
             if (
                 previous is not None
                 and current_sequence is not None
                 and previous.get("Source_State_Sequence") not in (None, "")
                 and callable(flow_reader)
-                and callable(coverage_reader)
+                and callable(states_reader)
             ):
-                previous_sequence = int(previous["Source_State_Sequence"])
-                current_sequence = int(current_sequence)
-                events = flow_reader(
-                    pid, after_sequence=previous_sequence, through_sequence=current_sequence
-                )
+                window = {
+                    "after_sequence": int(previous["Source_State_Sequence"]),
+                    "through_sequence": int(current_sequence),
+                }
+                events = flow_reader(pid, **window)
                 all_flows_known = all(
                     event.get("flow_coverage_status") == "COMPLETE"
                     and event.get("amount_thb_decimal") is not None
                     and event.get("flow_kind") == "EXTERNAL_CONTRIBUTION"
                     for event in events
                 )
-                history_covered = coverage_reader(
-                    pid, after_sequence=previous_sequence, through_sequence=current_sequence
-                )
-                if all_flows_known and history_covered:
+                traded = _trades_paid_outside_thb(states_reader(pid, **window), events) if all_flows_known else None
+                if traded is not None:
                     net_external_flow = sum(
-                        (_decimal(event["amount_thb_decimal"]) for event in events),
-                        Decimal("0"),
+                        (_decimal(event["amount_thb_decimal"]) for event in events), traded
                     ).quantize(Decimal("0.01"))
                     flow_coverage = "COMPLETE"
                     flow_event_ids = [str(event["event_id"]) for event in events]
@@ -342,7 +371,7 @@ class PortfolioPerformanceService:
                     _decimal(compute_realized_pnl_ytd(resolved_trades, snapshot_date)).quantize(Decimal("0.01"))
                 ),
                 "Passive_Income_YTD": str(
-                    _decimal(passive_income_ytd_as_of(state.summary, snapshot_date)).quantize(Decimal("0.01"))
+                    _decimal(compute_passive_income_ytd(state, snapshot_date)).quantize(Decimal("0.01"))
                 ),
                 "Realized_PnL_Total": str(compute_realized_pnl_total(resolved_trades, snapshot_date)),
                 "Asset_Class_Values_THB": asset_class_values,

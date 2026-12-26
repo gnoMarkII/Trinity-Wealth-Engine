@@ -1,10 +1,14 @@
-import { useState, useMemo } from 'react'
-import type { ActualPortfolioStateDTO, DividendRoundDTO, IncomeRecordDTO, SyncDividendsResponseDTO } from '../../api/types'
+import { useState, useMemo, useEffect } from 'react'
+import type { ActualHoldingDTO, ActualPortfolioStateDTO, DividendRoundDTO, IncomeRecordDTO, SyncDividendsResponseDTO } from '../../api/types'
 import { api } from '../../api/client'
+import { dividendPayers, hasDividendFeed } from '../../lib/dividendPayers'
+import { daysUntil, isDue } from '../../lib/dividendRounds'
+import { holdingCurrency } from '../../lib/holdingCurrency'
 import { formatTHB } from '../../utils/formatters'
 import { CalendarIcon, CloseIcon } from '../ui/AppIcons'
 import { InPlaceDialog } from '../ui/Modal'
 import { IncomeIcon } from './icons/PortfolioIcons'
+import DividendsToConfirm from './DividendsToConfirm'
 import IncomeModal from './Modals/IncomeModal'
 
 interface Props {
@@ -14,15 +18,14 @@ interface Props {
   onOpenIncomeModal?: () => void
 }
 
+function receivedTotal(rounds: DividendRoundDTO[], field: 'net_thb' | 'net_native'): number {
+  return rounds.filter((r) => r.status === 'received').reduce((sum, r) => sum + (r[field] || 0), 0)
+}
+
 function getDaysUntil(dateStr: string | null | undefined): { text: string; isPast: boolean; isToday: boolean } {
   if (!dateStr) return { text: '—', isPast: false, isToday: false }
   try {
-    const target = new Date(dateStr.slice(0, 10))
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    target.setHours(0, 0, 0, 0)
-    const diffTime = target.getTime() - today.getTime()
-    const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24))
+    const diffDays = daysUntil(dateStr)
     if (diffDays === 0) return { text: 'วันนี้ 🔔', isPast: false, isToday: true }
     if (diffDays > 0) return { text: `อีก ${diffDays} วัน`, isPast: false, isToday: false }
     return { text: `ผ่านมาแล้ว ${Math.abs(diffDays)} วัน`, isPast: true, isToday: false }
@@ -53,7 +56,32 @@ export default function PortfolioIncomesTab({
     [state?.holdings]
   )
 
+  // Funds have no dividend feed; whether one pays at all comes from its own fact sheet
+  const [nonPayingFunds, setNonPayingFunds] = useState<Set<string>>(new Set())
+  const fundSymbols = stockHoldings.filter((h) => h.asset_type === 'Fund').map((h) => h.symbol).join('|')
+  useEffect(() => {
+    let alive = true
+    for (const symbol of fundSymbols ? fundSymbols.split('|') : []) {
+      api.getFundPerformance(symbol)
+        .then((fund) => {
+          if (alive && fund.dividend_policy === 'NON_PAYING') setNonPayingFunds((prev) => new Set(prev).add(symbol))
+        })
+        .catch(() => {}) // stays "record it yourself"
+    }
+    return () => { alive = false }
+  }, [fundSymbols])
+
   const totalAccDividend = state?.summary.total_accumulated_dividend ?? 0
+
+  // Dividends of shares since sold: no holding to list them under, but part of the totals.
+  const soldDividends = useMemo(() => {
+    const bySymbol = new Map<string, DividendRoundDTO[]>()
+    for (const r of state?.closed_dividend_rounds || []) bySymbol.set(r.symbol, [...(bySymbol.get(r.symbol) || []), r])
+    return [...bySymbol]
+      .map(([symbol, rounds]) => ({ symbol, rounds, thb: receivedTotal(rounds, 'net_thb') }))
+      .sort((a, b) => b.thb - a.thb)
+  }, [state?.closed_dividend_rounds])
+  const soldTotalThb = soldDividends.reduce((sum, s) => sum + s.thb, 0)
 
   const incomeRecords = useMemo(
     () => [...(state?.income_records || [])].sort((a, b) => b.date.localeCompare(a.date)),
@@ -63,8 +91,12 @@ export default function PortfolioIncomesTab({
   const [incomeError, setIncomeError] = useState<string | null>(null)
   const [editingIncome, setEditingIncome] = useState<IncomeRecordDTO | null>(null)
 
-  const handleDeleteIncome = async (incomeId: string, label: string) => {
-    if (!window.confirm(`ลบรายการรายได้ ${label} หรือไม่?\nระบบจะหักเงินสดคืนและปรับยอดรายได้/ปันผลสะสมให้`)) return
+  const handleDeleteIncome = async (rec: IncomeRecordDTO) => {
+    const effect = rec.cash_amount == null
+      ? 'ระบบจะหักเงินสดคืนและปรับยอดรายได้/ปันผลสะสมให้'
+      : `ปันผลรอบนี้จะกลับไปรอยืนยัน ${rec.cash_amount > 0 ? 'และหักเงินสดที่เพิ่มไว้คืน' : 'เงินสดไม่เปลี่ยน'}`
+    if (!window.confirm(`ลบรายการรายได้ ${rec.date} ${formatTHB(rec.amount_thb)} หรือไม่?\n${effect}`)) return
+    const incomeId = rec.income_id
     setDeletingIncomeId(incomeId)
     setIncomeError(null)
     try {
@@ -103,6 +135,7 @@ export default function PortfolioIncomesTab({
         }
       }
     }
+    list.push(...(state?.closed_dividend_rounds || []).filter((r) => r.status === 'upcoming'))
     // Sort chronological: upcoming earliest date first
     list.sort((a, b) => {
       const dateA = a.pay_date || a.ex_date
@@ -110,7 +143,10 @@ export default function PortfolioIncomesTab({
       return dateA.localeCompare(dateB)
     })
     return list
-  }, [stockHoldings, syncResult])
+  }, [stockHoldings, syncResult, state?.closed_dividend_rounds])
+
+  const dueRounds = allUpcomingRounds.filter(isDue)
+  const nextRound = allUpcomingRounds.find((r) => !isDue(r))
 
   const totalUpcomingThb = useMemo(() => {
     return allUpcomingRounds.reduce((acc, r) => acc + (r.net_thb || 0), 0)
@@ -137,10 +173,23 @@ export default function PortfolioIncomesTab({
         if (sourceFilter === 'ALL') return true
         if (sourceFilter === 'synced') return h.dividend_source === 'synced'
         if (sourceFilter === 'manual') return h.dividend_source === 'manual'
-        if (sourceFilter === 'none') return !h.dividend_source
+        if (sourceFilter === 'none') return hasDividendFeed(h) && !h.dividend_source
         return true
       })
+      .sort((a, b) => (b.accumulated_dividend_thb ?? 0) - (a.accumulated_dividend_thb ?? 0))
   }, [stockHoldings, searchQuery, sourceFilter])
+
+  // Assets known to pay nothing are folded away; a search still finds them
+  const paysNothing = (h: ActualHoldingDTO) =>
+    !h.accumulated_dividend_thb && !h.dividend_rounds?.length && (
+      h.asset_type === 'Gold' || nonPayingFunds.has(h.symbol) || (h.dividend_source === 'synced' && !h.dividend_per_share)
+    )
+  const [showNonPayers, setShowNonPayers] = useState(false)
+  const nonPayers = searchQuery.trim() ? [] : filteredHoldings.filter(paysNothing)
+  const listedHoldings = [
+    ...filteredHoldings.filter((h) => !nonPayers.includes(h)),
+    ...(showNonPayers ? nonPayers : []),
+  ]
 
   // Filtered upcoming rounds for Upcoming tab
   const filteredUpcomingRounds = useMemo(() => {
@@ -154,16 +203,19 @@ export default function PortfolioIncomesTab({
   }, [allUpcomingRounds, searchQuery])
 
   // Count stats
+  const feedCount = stockHoldings.filter(hasDividendFeed).length
   const syncedCount = stockHoldings.filter((h) => h.dividend_source === 'synced').length
   const manualCount = stockHoldings.filter((h) => h.dividend_source === 'manual').length
-  const unsyncedCount = stockHoldings.filter((h) => !h.dividend_source).length
+  const unsyncedCount = stockHoldings.filter((h) => hasDividendFeed(h) && !h.dividend_source).length
 
   // Calculate total USD received dividend across holdings
   const totalUsdReceived = useMemo(() => {
-    return stockHoldings
-      .filter((h) => h.avg_cost_usd !== null || h.current_price_usd !== null)
+    const held = stockHoldings
+      .filter((h) => holdingCurrency(h) === 'USD')
       .reduce((acc, h) => acc + (h.accumulated_dividend_native || 0), 0)
-  }, [stockHoldings])
+    const sold = (state?.closed_dividend_rounds || []).filter((r) => r.currency === 'USD')
+    return held + receivedTotal(sold, 'net_native')
+  }, [stockHoldings, state?.closed_dividend_rounds])
 
   return (
     <div className="space-y-6">
@@ -183,7 +235,7 @@ export default function PortfolioIncomesTab({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {onOpenIncomeModal && (
             <button
               type="button"
@@ -252,15 +304,23 @@ export default function PortfolioIncomesTab({
               </span>
             </div>
           )}
+          {(syncResult.fetch_failed?.length ?? 0) > 0 && (
+            <div className="flex items-center gap-2 text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+              <span>⚠️</span>
+              <span>ดึงข้อมูล {syncResult.fetch_failed?.join(', ')} ไม่ได้ จึงคงยอดปันผลเดิมไว้</span>
+            </div>
+          )}
         </div>
       )}
 
+      <DividendsToConfirm rounds={dueRounds} portfolioId={selectedPortfolioId} onSuccess={onSuccess} />
+
       {/* SUB-TABS SWITCHER */}
-      <div className="flex items-center gap-3 border-b border-sky-100 pb-2">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3 border-b border-sky-100 pb-2">
         <button
           type="button"
           onClick={() => setActiveSubTab('received')}
-          className={`flex items-center gap-2.5 rounded-xl px-5 py-3 text-sm sm:text-base font-bold transition-all cursor-pointer shadow-sm ${
+          className={`flex items-center gap-2.5 rounded-xl px-3.5 sm:px-5 py-3 text-sm sm:text-base font-bold whitespace-nowrap transition-all cursor-pointer shadow-sm ${
             activeSubTab === 'received'
               ? 'bg-flow-blue text-white shadow-md'
               : 'border border-sky-200 bg-white text-slate-600 hover:bg-sky-50'
@@ -268,19 +328,12 @@ export default function PortfolioIncomesTab({
         >
           <span>💰</span>
           <span>ได้รับแล้ว (Received)</span>
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-xs font-mono font-bold ${
-              activeSubTab === 'received' ? 'bg-white/20 text-white' : 'bg-sky-100 text-sky-800'
-            }`}
-          >
-            {formatTHB(totalAccDividend)}
-          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('upcoming')}
-          className={`flex items-center gap-2.5 rounded-xl px-5 py-3 text-sm sm:text-base font-bold transition-all cursor-pointer shadow-sm ${
+          className={`flex items-center gap-2.5 rounded-xl px-3.5 sm:px-5 py-3 text-sm sm:text-base font-bold whitespace-nowrap transition-all cursor-pointer shadow-sm ${
             activeSubTab === 'upcoming'
               ? 'bg-flow-blue text-white shadow-md'
               : 'border border-sky-200 bg-white text-slate-600 hover:bg-sky-50'
@@ -302,14 +355,13 @@ export default function PortfolioIncomesTab({
       {activeSubTab === 'received' && (
         <div className="space-y-6 animate-fade-in">
           {/* KPI Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {/* Card 1: Total Received */}
             <div className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-5 sm:p-6 shadow-sm transition-all hover:shadow-md relative overflow-hidden">
               <div className="flex items-center justify-between text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
                 <span>เงินปันผลสะสมทั้งหมด (Total Accumulated)</span>
-                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-700">NET RECEIVED</span>
               </div>
-              <div className="mt-2.5 text-2xl sm:text-3xl lg:text-4xl font-extrabold font-mono text-emerald-600 flex items-baseline gap-2">
+              <div className="mt-2.5 text-2xl sm:text-3xl lg:text-4xl font-extrabold font-mono text-emerald-600 flex flex-wrap items-baseline gap-x-2">
                 <span>{formatTHB(totalAccDividend)}</span>
                 {totalUsdReceived > 0 && (
                   <span className="text-sm font-bold text-slate-500 font-sans">
@@ -326,13 +378,12 @@ export default function PortfolioIncomesTab({
             <div className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-5 sm:p-6 shadow-sm transition-all hover:shadow-md relative overflow-hidden">
               <div className="flex items-center justify-between text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
                 <span>สถานะการเชื่อมต่อ (Sync Status)</span>
-                <span className="rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-xs font-bold text-flow-blue">HOLDINGS</span>
               </div>
               <div className="mt-2.5 flex items-baseline gap-2">
                 <span className="text-2xl sm:text-3xl lg:text-4xl font-extrabold font-mono text-slate-900">{syncedCount}</span>
-                <span className="text-sm font-semibold text-slate-500">/ {stockHoldings.length} สินทรัพย์</span>
+                <span className="text-sm font-semibold text-slate-500">/ {feedCount} หุ้น</span>
               </div>
-              <div className="mt-1.5 flex items-center gap-2 text-xs font-medium">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-medium">
                 <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">🤖 {syncedCount} Synced</span>
                 <span className="text-slate-500">•</span>
                 <span className="text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">✏️ {manualCount} Manual</span>
@@ -345,19 +396,6 @@ export default function PortfolioIncomesTab({
               </div>
             </div>
 
-            {/* Card 3: Passive Income YTD */}
-            <div className="flex flex-col justify-between rounded-2xl border border-sky-100 bg-gradient-to-br from-panel via-panel to-sky-50/40 p-5 sm:p-6 shadow-sm transition-all hover:shadow-md relative overflow-hidden">
-              <div className="flex items-center justify-between text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500">
-                <span>Passive Income YTD</span>
-                <span className="rounded-full bg-cyan-50 border border-cyan-200 px-2.5 py-0.5 text-xs font-bold text-cyan-700">YTD</span>
-              </div>
-              <div className="mt-2.5 text-2xl sm:text-3xl lg:text-4xl font-extrabold font-mono text-flow-blue">
-                {formatTHB(state?.summary.passive_income_ytd ?? 0)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-500">
-                รายรับเงินปันผลและดอกเบี้ยตั้งแต่ต้นปี
-              </div>
-            </div>
           </div>
 
           {/* Table Filter Bar */}
@@ -383,7 +421,7 @@ export default function PortfolioIncomesTab({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(['ALL', 'synced', 'manual', 'none'] as const).map((filterKey) => {
                 const labels: Record<string, string> = {
                   ALL: 'ทั้งหมด',
@@ -412,37 +450,38 @@ export default function PortfolioIncomesTab({
 
           {/* Holdings Received Dividend Table */}
           <div className="rounded-2xl border border-sky-100 bg-panel shadow-sm overflow-hidden">
-            <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left text-sm min-w-[950px]">
-                <thead className="border-b border-sky-100 bg-sky-50/80 text-xs font-bold uppercase tracking-wider text-slate-700 whitespace-nowrap">
+            <div className="overflow-x-auto custom-scrollbar [container-type:inline-size]">
+              {/* On a phone each asset is laid out as a card */}
+              <table className="block wide:table w-full text-left text-sm">
+                <thead className="hidden wide:table-header-group border-b border-sky-100 bg-sky-50/80 text-xs font-bold uppercase tracking-wider text-slate-700 whitespace-nowrap">
                   <tr>
                     <th className="px-4 py-3.5 whitespace-nowrap">สัญลักษณ์</th>
                     <th className="px-3 py-3.5 whitespace-nowrap">ประเภท</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">จำนวนหน่วย (Units)</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">ปันผลต่อหุ้น (DPS)</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Dividend Yield</th>
-                    <th className="px-3 py-3.5 text-right font-bold text-emerald-700 whitespace-nowrap">เงินปันผลที่ได้รับ (Net Received)</th>
-                    <th className="px-3 py-3.5 text-center whitespace-nowrap">สถานะที่มา (Source)</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">จำนวนหน่วย</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">ปันผลต่อหุ้น</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">Yield</th>
+                    <th className="px-3 py-3.5 text-right font-bold text-emerald-700 whitespace-nowrap">ได้รับสุทธิ</th>
+                    <th className="px-3 py-3.5 text-center whitespace-nowrap">ที่มา</th>
                     <th className="px-4 py-3.5 text-center whitespace-nowrap">รายละเอียด</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-sky-100/60 font-sans">
+                <tbody className="block wide:table-row-group divide-y divide-sky-100/60 font-sans">
                   {filteredHoldings.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-500 font-medium">
+                    <tr className="block wide:table-row">
+                      <td colSpan={8} className="block wide:table-cell py-12 text-center text-slate-500 font-medium">
                         ไม่พบข้อมูลสินทรัพย์ตามเงื่อนไขที่ค้นหา
                       </td>
                     </tr>
                   ) : (
-                    filteredHoldings.map((h, idx) => {
+                    listedHoldings.map((h, idx) => {
                       const symbolRounds = h.dividend_rounds?.length ? h.dividend_rounds : syncResult?.details?.[h.symbol] || []
                       const hasRounds = symbolRounds.length > 0
-                      const isUSD = h.avg_cost_usd !== null || h.current_price_usd !== null
+                      const isUSD = holdingCurrency(h) === 'USD'
 
                       return (
-                        <tr key={`${h.symbol}-${idx}`} className="hover:bg-sky-50/50 transition-colors">
-                          <td className="px-4 py-3.5 font-sans">
-                            <div className="font-extrabold text-slate-900 flex items-center gap-2 text-base font-mono">
+                        <tr key={`${h.symbol}-${idx}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3.5 wide:table-row hover:bg-sky-50/50 transition-colors">
+                          <td className="col-start-1 row-start-1 min-w-0 wide:px-4 wide:py-3.5 font-sans">
+                            <div className="font-extrabold text-slate-900 flex snug:flex-col snug:items-start items-center gap-x-2 text-base font-mono">
                               <span>{h.symbol}</span>
                               {h.company_name && (
                                 <span className="text-xs text-slate-500 font-sans font-medium truncate max-w-[160px]">
@@ -452,17 +491,19 @@ export default function PortfolioIncomesTab({
                             </div>
                           </td>
 
-                          <td className="px-3 py-3.5 font-sans">
+                          <td className="hidden wide:table-cell px-3 py-3.5 font-sans">
                             <span className="rounded-md bg-sky-50 border border-sky-100 px-2 py-0.5 text-xs font-bold text-sky-800">
                               {h.asset_type}
                             </span>
                           </td>
 
-                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-900 text-sm sm:text-base">
+                          <td className="col-start-1 row-start-2 wide:px-3 wide:py-3.5 wide:text-right font-mono font-semibold text-slate-900 text-sm sm:text-base">
                             {h.units.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            <span className="wide:hidden font-sans text-xs text-slate-500"> หน่วย</span>
                           </td>
 
-                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-800 text-sm sm:text-base">
+                          <td className={`${h.dividend_per_share == null ? 'hidden wide:table-cell' : ''} col-start-1 row-start-3 wide:px-3 wide:py-3.5 wide:text-right font-mono font-semibold text-slate-800 text-sm sm:text-base`}>
+                            <span className="wide:hidden font-sans text-xs text-slate-500">ต่อหุ้น </span>
                             {h.dividend_per_share !== null && h.dividend_per_share !== undefined
                               ? isUSD
                                 ? `$${h.dividend_per_share.toFixed(2)}`
@@ -470,13 +511,14 @@ export default function PortfolioIncomesTab({
                               : '-'}
                           </td>
 
-                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-800 text-sm sm:text-base">
+                          <td className={`${h.dividend_yield == null ? 'hidden wide:table-cell' : ''} col-start-1 row-start-4 wide:px-3 wide:py-3.5 wide:text-right font-mono font-semibold text-slate-800 text-sm sm:text-base`}>
+                            <span className="wide:hidden font-sans text-xs text-slate-500">Yield </span>
                             {h.dividend_yield !== null && h.dividend_yield !== undefined
                               ? `${h.dividend_yield.toFixed(2)}%`
                               : '-'}
                           </td>
 
-                          <td className="px-3 py-3.5 text-right font-mono">
+                          <td className="col-start-2 row-start-1 wide:px-3 wide:py-3.5 text-right font-mono">
                             {isUSD ? (
                               <div className="flex flex-col items-end">
                                 <span className="font-extrabold text-emerald-600 text-sm sm:text-base">
@@ -493,7 +535,7 @@ export default function PortfolioIncomesTab({
                             )}
                           </td>
 
-                          <td className="px-3 py-3.5 text-center font-sans">
+                          <td className="col-start-2 row-start-2 justify-self-end wide:px-3 wide:py-3.5 text-center font-sans">
                             {h.dividend_source === 'synced' ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-bold text-emerald-700">
                                 <span>🤖</span> Synced
@@ -506,13 +548,20 @@ export default function PortfolioIncomesTab({
                                 <span>✏️</span> Manual
                               </span>
                             ) : (
-                              <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-500">
-                                — Not Synced
+                              <span
+                                title={hasDividendFeed(h) ? undefined : 'ไม่มีแหล่งข้อมูลปันผลให้ซิงค์ ถ้าได้รับเงินให้กด "บันทึกปันผลเอง"'}
+                                className="inline-flex items-center whitespace-nowrap rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-500"
+                              >
+                                {hasDividendFeed(h)
+                                  ? 'ยังไม่ซิงค์'
+                                  : h.asset_type === 'Gold' || nonPayingFunds.has(h.symbol)
+                                  ? 'ไม่จ่ายปันผล'
+                                  : 'บันทึกเอง'}
                               </span>
                             )}
                           </td>
 
-                          <td className="px-4 py-3.5 text-center font-sans">
+                          <td className={`${hasRounds ? '' : 'hidden wide:table-cell'} col-start-2 row-start-3 row-span-2 wide:px-4 wide:py-3.5 text-center font-sans`}>
                             {hasRounds ? (
                               <button
                                 type="button"
@@ -534,9 +583,45 @@ export default function PortfolioIncomesTab({
                       )
                     })
                   )}
+                  {nonPayers.length > 0 && (
+                    <tr className="block wide:table-row">
+                      <td colSpan={8} className="block wide:table-cell">
+                        <button
+                          type="button"
+                          aria-expanded={showNonPayers}
+                          onClick={() => setShowNonPayers(!showNonPayers)}
+                          className="min-h-11 w-full px-4 text-left text-xs font-semibold text-slate-600 hover:bg-sky-50"
+                        >
+                          {showNonPayers ? '▾ ซ่อน' : '▸ ดู'}สินทรัพย์ที่ไม่จ่ายปันผล ({nonPayers.length})
+                        </button>
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dividends of shares since sold */}
+      {activeSubTab === 'received' && soldDividends.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <h3 className="text-sm font-bold text-slate-900">
+            หุ้นที่ขายไปแล้ว <span className="font-mono text-emerald-600">{formatTHB(soldTotalThb)}</span>
+          </h3>
+          <p className="text-xs text-slate-500">ปันผลที่ได้รับตอนยังถืออยู่ รวมอยู่ในยอดสะสมด้านบนแล้ว</p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {soldDividends.map((s) => (
+              <button
+                key={s.symbol}
+                type="button"
+                onClick={() => setSelectedSymbolRounds({ symbol: s.symbol, rounds: s.rounds })}
+                className="rounded-lg border border-sky-200 px-2.5 py-1 text-xs text-slate-700 hover:bg-sky-50 cursor-pointer"
+              >
+                <span className="font-mono font-bold text-slate-900">{s.symbol}</span> {formatTHB(s.thb)} · {s.rounds.length} รอบ
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -545,7 +630,7 @@ export default function PortfolioIncomesTab({
       {activeSubTab === 'received' && incomeRecords.length > 0 && (
         <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-100">
-            <h3 className="text-sm font-bold text-slate-900">รายได้ที่บันทึกเอง ({incomeRecords.length} รายการ)</h3>
+            <h3 className="text-sm font-bold text-slate-900">รายได้ที่บันทึกแล้ว ({incomeRecords.length} รายการ)</h3>
             <p className="text-xs text-slate-500">แก้ไขหรือลบรายการที่บันทึกผิดได้ — ระบบปรับเงินสดตามส่วนต่างและคำนวณยอดใหม่</p>
           </div>
           {incomeError && (
@@ -574,7 +659,7 @@ export default function PortfolioIncomesTab({
                     <td className="px-3 py-2.5 text-right font-mono font-bold text-emerald-600">{formatTHB(rec.amount_thb)}</td>
                     <td className="px-3 py-2.5 text-xs text-slate-500">{rec.notes || ''}</td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                      <button
+                      {rec.cash_amount == null && <button
                         type="button"
                         onClick={() => setEditingIncome(rec)}
                         disabled={deletingIncomeId !== null}
@@ -582,10 +667,10 @@ export default function PortfolioIncomesTab({
                         className="mr-1.5 rounded-lg border border-sky-200 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-50 cursor-pointer"
                       >
                         แก้ไข
-                      </button>
+                      </button>}
                       <button
                         type="button"
-                        onClick={() => handleDeleteIncome(rec.income_id, `${rec.date} ${formatTHB(rec.amount_thb)}`)}
+                        onClick={() => handleDeleteIncome(rec)}
                         disabled={deletingIncomeId !== null}
                         aria-label={`ลบรายได้ ${rec.date} ${rec.source_symbol || rec.income_type}`}
                         className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
@@ -603,7 +688,7 @@ export default function PortfolioIncomesTab({
 
       {editingIncome && (
         <IncomeModal
-          holdingsSymbols={stockHoldings.map((h) => h.symbol)}
+          holdingsSymbols={dividendPayers(stockHoldings)}
           selectedPortfolioId={selectedPortfolioId}
           editRecord={editingIncome}
           onClose={() => setEditingIncome(null)}
@@ -631,7 +716,7 @@ export default function PortfolioIncomesTab({
                 )}
               </div>
               <div className="mt-1.5 text-xs text-slate-500 font-medium">
-                เงินจะถูกบันทึกเป็น "ได้รับแล้ว" อัตโนมัติเมื่อถึงวันจ่ายเงิน (Payment Date)
+                เมื่อถึงวันจ่าย กด "เงินเข้าแล้ว" เพื่อเพิ่มเงินสดในพอร์ต
               </div>
             </div>
 
@@ -656,14 +741,10 @@ export default function PortfolioIncomesTab({
                 <span className="rounded-full bg-cyan-50 border border-cyan-200 px-2.5 py-0.5 text-xs font-bold text-cyan-700">NEXT</span>
               </div>
               <div className="mt-2.5 text-xl sm:text-2xl font-extrabold text-flow-blue">
-                {allUpcomingRounds.length > 0 && allUpcomingRounds[0]
-                  ? `${allUpcomingRounds[0].pay_date || allUpcomingRounds[0].ex_date} (${allUpcomingRounds[0].symbol})`
-                  : 'ไม่มีรายการรอจ่าย'}
+                {nextRound ? `${nextRound.pay_date || nextRound.ex_date} (${nextRound.symbol})` : 'ไม่มีรายการรอจ่าย'}
               </div>
               <div className="mt-1.5 text-xs text-slate-600 font-mono font-medium">
-                {allUpcomingRounds.length > 0 && allUpcomingRounds[0]
-                  ? getDaysUntil(allUpcomingRounds[0].pay_date || allUpcomingRounds[0].ex_date).text
-                  : 'ทุกรอบถูกจ่ายครบแล้ว'}
+                {nextRound ? getDaysUntil(nextRound.pay_date || nextRound.ex_date).text : 'ไม่มีรอบที่ประกาศไว้'}
               </div>
             </div>
           </div>
@@ -690,24 +771,24 @@ export default function PortfolioIncomesTab({
 
           {/* Upcoming Schedule Table */}
           <div className="rounded-2xl border border-amber-100 bg-panel shadow-sm overflow-hidden">
-            <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left text-sm min-w-[950px]">
-                <thead className="border-b border-amber-100 bg-amber-50/80 text-xs font-bold uppercase tracking-wider text-slate-700 whitespace-nowrap">
+            <div className="overflow-x-auto custom-scrollbar [container-type:inline-size]">
+              <table className="block wide:table w-full text-left text-sm">
+                <thead className="hidden wide:table-header-group border-b border-amber-100 bg-amber-50/80 text-xs font-bold uppercase tracking-wider text-slate-700 whitespace-nowrap">
                   <tr>
                     <th className="px-4 py-3.5 whitespace-nowrap">สัญลักษณ์</th>
-                    <th className="px-3 py-3.5 whitespace-nowrap">วัน XD (Ex-Date)</th>
-                    <th className="px-3 py-3.5 whitespace-nowrap">วันจ่ายเงินจริง (Pay Date)</th>
+                    <th className="px-3 py-3.5 whitespace-nowrap">วัน XD</th>
+                    <th className="px-3 py-3.5 whitespace-nowrap">วันจ่ายเงิน</th>
                     <th className="px-3 py-3.5 text-center whitespace-nowrap">นับถอยหลัง</th>
                     <th className="px-3 py-3.5 text-right whitespace-nowrap">จำนวนหน่วย</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">DPS (ปันผล/หุ้น)</th>
-                    <th className="px-3 py-3.5 text-right whitespace-nowrap">WHT</th>
-                    <th className="px-4 py-3.5 text-right font-bold text-amber-700 whitespace-nowrap">สุทธิคาดการณ์ (Est. Net)</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">ปันผลต่อหุ้น</th>
+                    <th className="px-3 py-3.5 text-right whitespace-nowrap">ภาษี</th>
+                    <th className="px-4 py-3.5 text-right font-bold text-amber-700 whitespace-nowrap">สุทธิคาดการณ์</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-amber-100/60 font-sans">
+                <tbody className="block wide:table-row-group divide-y divide-amber-100/60 font-sans">
                   {filteredUpcomingRounds.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-500 font-medium">
+                    <tr className="block wide:table-row">
+                      <td colSpan={8} className="block wide:table-cell py-12 text-center text-slate-500 font-medium">
                         🎉 ไม่มีรายการเงินปันผลที่รอจ่ายในขณะนี้
                       </td>
                     </tr>
@@ -717,9 +798,9 @@ export default function PortfolioIncomesTab({
                       const countdown = getDaysUntil(r.pay_date || r.ex_date)
 
                       return (
-                        <tr key={`upcoming-${r.symbol}-${r.ex_date}-${idx}`} className="hover:bg-amber-50/40 transition-colors">
-                          <td className="px-4 py-3.5 font-sans">
-                            <div className="font-extrabold text-slate-900 flex items-center gap-2 text-base font-mono">
+                        <tr key={`upcoming-${r.symbol}-${r.ex_date}-${idx}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3.5 wide:table-row hover:bg-amber-50/40 transition-colors">
+                          <td className="col-start-1 row-start-1 min-w-0 wide:px-4 wide:py-3.5 font-sans">
+                            <div className="font-extrabold text-slate-900 flex snug:flex-col snug:items-start items-center gap-x-2 text-base font-mono">
                               <span>{r.symbol}</span>
                               {r.company_name && (
                                 <span className="text-xs text-slate-500 font-sans font-medium truncate max-w-[160px]">
@@ -729,13 +810,13 @@ export default function PortfolioIncomesTab({
                             </div>
                           </td>
 
-                          <td className="px-3 py-3.5 font-mono font-semibold text-slate-700 text-sm sm:text-base">{r.ex_date}</td>
+                          <td className="col-start-1 row-start-2 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-semibold text-slate-700 text-sm sm:text-base"><span className="wide:hidden font-sans text-xs font-medium text-slate-500">XD </span>{r.ex_date}</td>
 
-                          <td className="px-3 py-3.5 font-mono font-bold text-slate-900 text-sm sm:text-base">
-                            {r.pay_date || '—'}
+                          <td className="col-start-1 row-start-3 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-bold text-slate-900 text-sm sm:text-base">
+                            <span className="wide:hidden font-sans text-xs font-medium text-slate-500">จ่าย </span>{r.pay_date || '—'}
                           </td>
 
-                          <td className="px-3 py-3.5 text-center">
+                          <td className="col-start-2 row-start-2 justify-self-end whitespace-nowrap wide:px-3 wide:py-3.5 text-center">
                             <span
                               className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
                                 countdown.isToday
@@ -745,23 +826,23 @@ export default function PortfolioIncomesTab({
                                   : 'bg-amber-100 text-amber-800 border border-amber-200'
                               }`}
                             >
-                              {countdown.text}
+                              {isDue(r) ? 'รอยืนยัน' : countdown.text}
                             </span>
                           </td>
 
-                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-800 text-sm sm:text-base">
-                            {r.units_held.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                          <td className="col-start-1 row-start-4 wide:px-3 wide:py-3.5 wide:text-right font-mono font-semibold text-slate-800 text-sm sm:text-base">
+                            {r.units_held.toLocaleString('en-US', { minimumFractionDigits: 2 })}<span className="wide:hidden font-sans text-xs font-medium text-slate-500"> หน่วย</span>
                           </td>
 
-                          <td className="px-3 py-3.5 text-right font-mono font-semibold text-slate-800 text-sm sm:text-base">
-                            {isUSD ? `$${r.dps.toFixed(4)}` : `฿${r.dps.toFixed(4)}`}
+                          <td className="col-start-2 row-start-3 wide:px-3 wide:py-3.5 text-right font-mono font-semibold text-slate-800 text-sm sm:text-base">
+                            <span className="wide:hidden font-sans text-xs font-medium text-slate-500">ต่อหุ้น </span>{isUSD ? `$${r.dps.toFixed(4)}` : `฿${r.dps.toFixed(4)}`}
                           </td>
 
-                          <td className="px-3 py-3.5 text-right font-mono font-bold text-rose-600 text-sm sm:text-base">
-                            {(r.tax_rate * 100).toFixed(0)}%
+                          <td className="col-start-2 row-start-4 wide:px-3 wide:py-3.5 text-right font-mono font-bold text-rose-600 text-sm sm:text-base">
+                            <span className="wide:hidden font-sans text-xs font-medium text-slate-500">ภาษี </span>{(r.tax_rate * 100).toFixed(0)}%
                           </td>
 
-                          <td className="px-4 py-3.5 text-right font-mono">
+                          <td className="col-start-2 row-start-1 wide:px-4 wide:py-3.5 text-right font-mono">
                             {isUSD ? (
                               <div className="flex flex-col items-end">
                                 <span className="font-extrabold text-amber-600 text-sm sm:text-base">
@@ -842,7 +923,7 @@ export default function PortfolioIncomesTab({
                         <td className="px-3 py-3 font-sans">
                           {isUpcoming ? (
                             <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-700">
-                              ⏳ รอจ่าย
+                              {isDue(r) ? '⏳ รอยืนยัน' : '⏳ รอจ่าย'}
                             </span>
                           ) : (
                             <span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-700">

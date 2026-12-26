@@ -60,7 +60,7 @@ class DividendYFinanceAdapter(DividendHistoryPort):
                 div_list.sort(key=lambda x: x["date"])
                 results[clean_sym] = div_list
             except Exception as e:
+                # Left out of the results: "no answer" must not read as "never paid a dividend".
                 log.warning("Failed to fetch dividend history for %s: %s", clean_sym, e)
-                results[clean_sym] = []
 
         return results

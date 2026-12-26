@@ -29,7 +29,7 @@ def _worker_for(refresh_info, history=(), portfolio_ids=("default",), at=MORNING
     service.get_structured_performance_history.return_value = list(history)
     service.record_performance_snapshot.return_value = "recorded"
 
-    def refresh(refresh_prices, portfolio_id):
+    def refresh(refresh_prices, fetch_fundamentals, portfolio_id):
         info = refresh_info[portfolio_id]
         if isinstance(info, Exception):
             raise info
@@ -95,7 +95,9 @@ def test_snapshot_all_force_records_even_if_already_snapshotted():
 
     assert results["default"] == "Forced snapshot recorded"
     # Prices are fetched before the snapshot, not while it holds the portfolio lock.
-    mock_service.get_structured_portfolio_state.assert_called_once_with(refresh_prices=True, portfolio_id="default")
+    mock_service.get_structured_portfolio_state.assert_called_once_with(
+        refresh_prices=True, fetch_fundamentals=True, portfolio_id="default"
+    )
     mock_service.record_performance_snapshot.assert_called_once_with(
         refresh_prices=False,
         portfolio_id="default",
@@ -173,11 +175,12 @@ async def test_the_running_worker_fetches_prices_then_rebuilds_the_yearly_report
         worker._running = False
 
     worker.snapshot_all_portfolios = record
+    worker.sync_dividends_once_a_day = lambda: calls.append("dividends")
     worker._interval = 0
     worker._running = True
     with patch("api.workers.portfolio_snapshot_worker.asyncio.sleep", new=AsyncMock()):
         await worker._loop()
-    assert calls == [(True, False), "yearly"]
+    assert calls == [(True, False), "dividends", "yearly"]
 
 
 def test_saved_history_gets_one_row_a_day_under_the_bangkok_date(isolated_portfolio, tmp_vault, monkeypatch):
@@ -270,3 +273,39 @@ def test_statements_are_refreshed_once_a_day():
     now[0] = MORNING + timedelta(days=1)
     worker.refresh_statements_once_a_day()
     assert refresh.call_count == 2
+
+
+def test_dividends_are_synced_once_a_morning_even_when_the_day_already_has_a_snapshot():
+    worker, service, clock = _worker_for(
+        {"default": PRICES_OK}, history=[{"Date": "2026-12-24", "NAV": 1.0}], at=MORNING.replace(hour=5, minute=59)
+    )
+    service.sync_dividends_from_history.return_value = {"fetch_failed": []}
+    worker.sync_dividends_once_a_day()
+    service.sync_dividends_from_history.assert_not_called()
+
+    clock.now = MORNING
+    worker.sync_dividends_once_a_day()
+    worker.sync_dividends_once_a_day()
+    service.sync_dividends_from_history.assert_called_once_with(portfolio_id="default")
+    clock.now += timedelta(days=1)
+    worker.sync_dividends_once_a_day()
+    assert service.sync_dividends_from_history.call_count == 2
+
+
+@pytest.mark.parametrize("problem", [{"fetch_failed": ["AAPL"]}, TimeoutError()])
+def test_a_failed_dividend_sync_is_retried_without_holding_back_other_portfolios(problem, caplog):
+    worker, service, _ = _worker_for({}, portfolio_ids=("default", "other"))
+
+    def sync(portfolio_id):
+        if portfolio_id == "other":
+            return {"fetch_failed": []}
+        if isinstance(problem, Exception):
+            raise problem
+        return problem
+
+    service.sync_dividends_from_history.side_effect = sync
+    for _ in range(5):
+        worker.sync_dividends_once_a_day()
+    asked = [c.kwargs["portfolio_id"] for c in service.sync_dividends_from_history.call_args_list]
+    assert (asked.count("default"), asked.count("other")) == (3, 1)
+    assert "attempt 3/3" in caplog.text

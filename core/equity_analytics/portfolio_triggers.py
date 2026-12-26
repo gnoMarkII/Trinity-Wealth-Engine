@@ -51,12 +51,13 @@ class PortfolioTriggerResolver:
                 m_name = f.get("metric_name", "Fundamental Metric")
                 thresh = f.get("threshold_value")
                 cond = f.get("condition", "breaches threshold")
+                unit = {"PERCENT": "%", "USD": " USD", "THB": " THB"}.get(f.get("unit") or "", "")
                 expl = f.get("narrative_explanation", "Fundamental thesis invalidation point.")
                 triggers.append(
                     PortfolioAwareTrigger(
                         trigger_id=f"FUND_{f_id}",
                         title=f"{m_name} Baseline Floor",
-                        condition_text=f"{m_name} {cond} {thresh if thresh is not None else ''}".strip(),
+                        condition_text=f"{m_name} {cond} {f'{thresh}{unit}' if thresh is not None else ''}".strip(),
                         category="fundamental_floor",
                         case_impact="BREAKS_BUY_CASE",
                         impact_description=f"Invalidates the core accumulation thesis: {expl}",

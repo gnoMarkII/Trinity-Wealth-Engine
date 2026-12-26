@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import FormModal, { FormField, FormInput, FormSelect } from './FormModal'
 import { GoalIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
-import type { ActualGoalItemDTO, ActualGoalsResponseDTO, PortfolioMetaDTO } from '../../../api/types'
+import type { ActualGoalItemDTO, ActualGoalsResponseDTO, AllocationTargetDTO, PortfolioMetaDTO } from '../../../api/types'
 
 interface Props {
   initialGoal?: ActualGoalItemDTO | null
@@ -41,6 +41,25 @@ export default function GoalModal({ initialGoal, existingNames = [], portfolios 
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The buckets of the portfolio chosen in this form, which may not be the one on the page
+  const [buckets, setBuckets] = useState<AllocationTargetDTO[] | 'loading' | 'failed'>('loading')
+  const needsBucket = goalType === 'bucket_target'
+
+  useEffect(() => {
+    if (!needsBucket) return
+    let live = true
+    setBuckets('loading')
+    api
+      .getActualPortfolioState(false, false, portfolioId)
+      .then((state) => { if (live) setBuckets(state.allocation_targets ?? []) })
+      .catch(() => { if (live) setBuckets('failed') })
+    return () => {
+      live = false
+    }
+  }, [needsBucket, portfolioId])
+
+  const bucketChoices = Array.isArray(buckets) ? buckets : []
+  const bucketIsListed = bucketChoices.some((b) => b.bucket_id === bucketId)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -58,6 +77,14 @@ export default function GoalModal({ initialGoal, existingNames = [], portfolios 
       setError('ชื่อเป้าหมายนี้มีอยู่แล้ว — กรุณาตั้งชื่ออื่นเพื่อไม่ให้ซ้ำกับเป้าหมายเดิม')
       return
     }
+    if (needsBucket && !bucketIsListed) {
+      setError(
+        buckets === 'failed'
+          ? 'โหลดรายการ Bucket ไม่สำเร็จ จึงยังบันทึกไม่ได้ กรุณาปิดแล้วเปิดหน้าต่างนี้ใหม่'
+          : buckets === 'loading' ? 'กำลังโหลดรายการ Bucket กรุณารอสักครู่' : 'กรุณาเลือก Bucket ที่ต้องการติดตาม'
+      )
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -69,7 +96,7 @@ export default function GoalModal({ initialGoal, existingNames = [], portfolios 
         years_from_now: yearsFromNow ? parseInt(yearsFromNow, 10) : null,
         notes: notes.trim() || null,
         portfolio_id: portfolioId,
-        bucket_id: goalType === 'bucket_target' ? bucketId || null : null,
+        bucket_id: needsBucket ? bucketId : null,
         new_name: isNameChanged ? trimmedName : undefined,
         priority_tier: priorityTier,
         flexibility: flexibility,
@@ -101,7 +128,10 @@ export default function GoalModal({ initialGoal, existingNames = [], portfolios 
       <FormField label="เชื่อมโยงกับพอร์ตการลงทุน (Portfolio)">
         <FormSelect
           value={portfolioId}
-          onChange={(e) => setPortfolioId(e.target.value)}
+          onChange={(e) => {
+            setPortfolioId(e.target.value)
+            setBucketId('')
+          }}
         >
           {portfolios.length > 0 ? (
             portfolios.map((p) => (
@@ -153,14 +183,28 @@ export default function GoalModal({ initialGoal, existingNames = [], portfolios 
         </FormField>
       </div>
 
-      {goalType === 'bucket_target' && (
-        <FormField label="รหัส Bucket ที่ต้องการติดตาม (Bucket ID)">
-          <FormInput
-            type="text"
-            value={bucketId}
+      {needsBucket && (
+        <FormField label="Bucket ที่ต้องการติดตาม" required>
+          <FormSelect
+            aria-label="Bucket ที่ต้องการติดตาม"
+            value={bucketIsListed ? bucketId : ''}
             onChange={(e) => setBucketId(e.target.value)}
-            placeholder="e.g. core_wealth, growth, liquidity"
-          />
+            disabled={!Array.isArray(buckets)}
+            required
+          >
+            <option value="">
+              {buckets === 'loading' ? 'กำลังโหลด...' : buckets === 'failed' ? 'โหลดรายการ Bucket ไม่สำเร็จ' : 'เลือก Bucket'}
+            </option>
+            {bucketChoices.map((b) => (
+              <option key={b.bucket_id} value={b.bucket_id}>{b.name}</option>
+            ))}
+          </FormSelect>
+          {Array.isArray(buckets) && bucketId && !bucketIsListed && (
+            <p className="mt-1 text-xs font-medium text-amber-800">Bucket เดิมของเป้าหมายนี้ถูกลบแล้ว กรุณาเลือกใหม่</p>
+          )}
+          {Array.isArray(buckets) && buckets.length === 0 && (
+            <p className="mt-1 text-xs font-medium text-amber-800">พอร์ตนี้ยังไม่มี Bucket ให้เลือก</p>
+          )}
         </FormField>
       )}
 
