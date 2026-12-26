@@ -129,7 +129,7 @@ describe('AssetMixCard', () => {
     )
     expect(screen.getByText('ระบบเริ่มบันทึกเงินสดเมื่อ พ.ย. 2026')).toBeInTheDocument()
     const warnings = screen.getByText('บางวันยอดรวมของแต่ละประเภทไม่ตรงกับมูลค่าพอร์ต').parentElement!
-    expect(within(warnings).getAllByRole('listitem').map(textOf)).toEqual(['2026-11-14: ต่างกัน 1', '2026-11-15: ต่างกัน 2', '2026-11-16: ต่างกัน 3'])
+    expect(within(warnings).getAllByRole('listitem').map(textOf)).toEqual(['14 พ.ย. 2026: ต่างกัน 1', '15 พ.ย. 2026: ต่างกัน 2', '16 พ.ย. 2026: ต่างกัน 3'])
   })
 
   it('says nothing about cash that was there from the first day', async () => {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ActualHoldingDTO, ActualSummaryDTO, PerformanceSnapshotDTO } from '../../api/types'
 import { partitionPriceRefreshInfo, type PvdValuationContext } from '../../lib/pvdPresentation'
-import { thaiDayMonth } from '../../lib/dateFormat'
+import { thaiDayMonth, westernDay, westernDayTime } from '../../lib/dateFormat'
 import { PortfolioSummaryCardsSkeleton } from '../ui/FlowSkeleton'
 
 interface Props {
@@ -21,8 +21,12 @@ interface Props {
 import { formatTHB } from '../../utils/formatters'
 import { isPriceRefreshSuccess, priceDateLabel } from './portfolioSummaryHelpers'
 
+const withReadableDays = (status: string) => status.replace(/\d{4}-\d{2}-\d{2}/g, westernDay)
+
 function getPvdDateLabel(context: PvdValuationContext): string {
-  const { dates, hasUnknownDate, latestRecordedStatementDate } = context
+  const { hasUnknownDate } = context
+  const dates = context.dates.map(westernDay)
+  const latestRecordedStatementDate = context.latestRecordedStatementDate && westernDay(context.latestRecordedStatementDate)
   if (dates.length > 1) {
     const range = `${dates[0]}–${dates[dates.length - 1]}`
     return hasUnknownDate ? `ข้อมูลวันที่ PVD บางรายการไม่ครบ · วันที่ที่ทราบ ${range}` : `PVD มีหลายวัน Statement · ${range}`
@@ -229,7 +233,7 @@ export default function PortfolioSummaryCards({
             </span>
           )}
           <span className="mt-0.5 text-[11px] sm:text-xs text-slate-500 font-medium">
-            บันทึกพอร์ตล่าสุด {lastUpdated ? new Date(lastUpdated).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' }) : 'ไม่ทราบ'}
+            บันทึกพอร์ตล่าสุด {lastUpdated ? westernDayTime(lastUpdated) : 'ไม่ทราบ'}
           </span>
           {hasPvd && pvdDateLabel && <span className="mt-1 text-[11px] leading-snug text-teal-800">{pvdDateLabel}</span>}
         </div>
@@ -321,7 +325,7 @@ export default function PortfolioSummaryCards({
                   {failedRefreshEntries.map(([sym, status]) => (
                     <div key={sym} className="flex justify-between items-center">
                       <span className="font-bold">{sym}:</span>
-                      <span>{status}</span>
+                      <span>{withReadableDays(status)}</span>
                     </div>
                   ))}
                 </div>
@@ -335,7 +339,7 @@ export default function PortfolioSummaryCards({
                       <div key={sym} className="flex justify-between items-center">
                         <span className="font-bold text-slate-700">{sym}:</span>
                         <span className={isOk ? 'text-emerald-600 font-medium' : 'text-amber-600 font-semibold'}>
-                          {status}
+                          {withReadableDays(status)}
                         </span>
                       </div>
                     )

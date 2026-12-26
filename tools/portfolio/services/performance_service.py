@@ -30,6 +30,7 @@ from tools.portfolio.domain.calculations import (
     resolve_listing_market,
     valuation_fx,
 )
+from tools.portfolio.domain.constants import HISTORY_ONLY_FLOW
 from tools.portfolio.domain.recorded_change import money_from_outside_thb
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.dividend_port import DividendHistoryPort
@@ -346,7 +347,8 @@ class PortfolioPerformanceService:
                     "after_sequence": int(previous["Source_State_Sequence"]),
                     "through_sequence": int(current_sequence),
                 }
-                events = flow_reader(pid, **window)
+                # An old deposit put on record today brought no money in today
+                events = [e for e in flow_reader(pid, **window) if e.get("flow_kind") != HISTORY_ONLY_FLOW]
                 all_flows_known = all(
                     event.get("flow_coverage_status") == "COMPLETE"
                     and event.get("amount_thb_decimal") is not None

@@ -133,6 +133,13 @@ def test_manage_cash_flow_endpoint(authed_client, isolated_mutation_portfolio):
     assert replay_cash["units"] == 150_000.0
 
 
+def test_an_old_deposit_leaves_cash_alone(authed_client, isolated_mutation_portfolio):
+    payload = {"amount": 50_000.0, "action": "deposit", "date": "2025-03-01", "history_only": True}
+    r = authed_client.post("/api/portfolio/actual/cashflow", json=payload)
+    assert r.status_code == 200
+    assert next(h for h in r.json()["holdings"] if h["symbol"] == "CASH_THB")["units"] == 100_000.0
+
+
 def test_record_income_endpoint(authed_client, isolated_mutation_portfolio):
     r = authed_client.post("/api/portfolio/actual/income", json={"income_type": "Dividend", "amount_thb": 2_500.0, "source_symbol": "PTT"})
     assert r.status_code == 200

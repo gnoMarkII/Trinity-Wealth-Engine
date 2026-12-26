@@ -585,6 +585,8 @@ class CashFlowRequestDTO(BaseModel):
     date: Optional[str] = None
     notes: str = ""
     idempotency_key: Optional[str] = None
+    # Already in today's figures: kept on record without changing cash
+    history_only: bool = False
 
 
 class CashFlowItemDTO(BaseModel):
@@ -596,6 +598,7 @@ class CashFlowItemDTO(BaseModel):
     currency: Literal["THB", "USD"]
     date: str
     notes: str = ""
+    history_only: bool = False
     # Set when this entry cancels an earlier one.
     reverses_event_id: Optional[str] = None
     can_undo: bool = False

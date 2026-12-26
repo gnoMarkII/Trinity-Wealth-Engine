@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatThaiShortDate, localDateKey } from './dateFormat'
+import { formatThaiShortDate, localDateKey, westernDay, westernDayTime } from './dateFormat'
 
 describe('formatThaiShortDate', () => {
   it('formats valid ISO dates into consistent Thai short format', () => {
@@ -13,6 +13,22 @@ describe('formatThaiShortDate', () => {
     expect(formatThaiShortDate(null)).toBe('N/A')
     expect(formatThaiShortDate('')).toBe('N/A')
     expect(formatThaiShortDate('not-a-date')).toBe('not-a-date')
+  })
+})
+
+describe('westernDay', () => {
+  it('writes days and moments with the same year as the trade confirmations', () => {
+    expect(westernDay('2026-12-18')).toBe('18 ธ.ค. 2026')
+    expect(westernDay('2026-12-18T23:30:00')).toBe('18 ธ.ค. 2026')
+    expect(westernDay(new Date(2026, 11, 26, 0, 30).toISOString())).toBe('26 ธ.ค. 2026')
+    expect(westernDayTime('2026-12-18 09:05:00')).toBe('18 ธ.ค. 2026 09:05')
+    expect(westernDayTime('2026-12-18')).toBe('18 ธ.ค. 2026')
+  })
+
+  it('leaves alone what is not a day', () => {
+    expect(westernDay('—')).toBe('—')
+    expect(westernDay('2026-06')).toBe('2026-06')
+    expect(westernDayTime('ไม่ทราบ')).toBe('ไม่ทราบ')
   })
 })
 

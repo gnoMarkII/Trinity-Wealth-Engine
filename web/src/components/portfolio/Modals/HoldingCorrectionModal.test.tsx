@@ -26,7 +26,7 @@ describe('HoldingCorrectionModal', () => {
     )
 
     expect(screen.getByText('ข้อมูล PVD แบบอ่านอย่างเดียว')).toBeInTheDocument()
-    expect(screen.getByText('2026-06-30')).toBeInTheDocument()
+    expect(screen.getByText('30 มิ.ย. 2026')).toBeInTheDocument()
     expect(screen.queryByLabelText(/จำนวนหน่วย/)).not.toBeInTheDocument()
     expect(api.editHolding).not.toHaveBeenCalled()
   })

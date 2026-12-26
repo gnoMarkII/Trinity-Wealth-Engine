@@ -211,6 +211,19 @@ describe('PvdAllocationStudio', () => {
     expect(screen.getAllByText('ผลตอบแทนไม่รวมปันผล')).toHaveLength(1)
   })
 
+  it('keeps the fund cards behind a button on a phone', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    try {
+      render(<PvdAllocationStudio portfolioId="port_pvd" />)
+      const toggle = await screen.findByRole('button', { name: /ดูและปรับกองทุนทั้ง/ })
+      expect(screen.queryByRole('button', { name: 'ไม่รวม' })).not.toBeInTheDocument()
+      fireEvent.click(toggle)
+      expect(screen.getAllByRole('button', { name: 'ไม่รวม' }).length).toBeGreaterThan(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('loads bank menu and quant recommendations, and allows excluding a fund', async () => {
     render(<PvdAllocationStudio portfolioId="port_pvd" />)
 

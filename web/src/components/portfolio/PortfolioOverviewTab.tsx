@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import type { AllocationTargetDTO, BucketAllocationSummaryDTO, ActualPortfolioStateDTO, ActualHoldingDTO, DividendRoundDTO } from '../../api/types'
 import { formatTHB } from '../../utils/formatters'
-import { formatThaiShortDate } from '../../lib/dateFormat'
+import { westernDay } from '../../lib/dateFormat'
 import BucketTargetModal from './Modals/BucketTargetModal'
 import { isUnassigned } from '../../lib/bucketMembership'
 import AiBucketAssignModal from './Modals/AiBucketAssignModal'
@@ -150,7 +150,7 @@ export default function PortfolioOverviewTab({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 text-xs text-slate-600">
           <span>
             <span className="font-bold text-emerald-700">✓ ใช้แผนจากหลักการลงทุน</span>
-            {allocationPolicy?.applied_at_iso ? ` ตั้งแต่ ${formatThaiShortDate(allocationPolicy.applied_at_iso)}` : ''}
+            {allocationPolicy?.applied_at_iso ? ` ตั้งแต่ ${westernDay(allocationPolicy.applied_at_iso)}` : ''}
           </span>
           {allocationPlanOrigin?.is_modified_since_apply && (
             <>
@@ -215,8 +215,8 @@ export default function PortfolioOverviewTab({
         {/* Concentric Double-Ring Donut Chart Panel */}
         <div className="rounded-2xl border border-sky-100 bg-panel p-5 sm:p-6 shadow-sm 2xl:col-span-5 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-slate-900 truncate">Allocation Rings (Target vs Actual)</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900">Allocation Rings (Target vs Actual)</h3>
               <span className="rounded-full bg-sky-50 px-2.5 py-1 text-[11px] sm:text-xs font-medium text-sky-700 whitespace-nowrap shrink-0">
                 วงใน: Target | วงนอก: Actual
               </span>

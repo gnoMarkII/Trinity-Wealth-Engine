@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { JournalEntryDTO } from '../../api/types'
+import { westernDayTime } from '../../lib/dateFormat'
 import { isOwnNote, readableJournal } from '../../lib/journalEntries'
 
 function Entries({ entries }: { entries: JournalEntryDTO[] }) {
@@ -7,7 +8,7 @@ function Entries({ entries }: { entries: JournalEntryDTO[] }) {
     <ul className="divide-y divide-slate-100">
       {entries.map((entry, idx) => (
         <li key={`${entry.timestamp}-${idx}`} className="py-3 text-left">
-          <div className="font-mono text-[11px] tabular-nums text-slate-500">{entry.timestamp}</div>
+          <div className="font-mono text-[11px] tabular-nums text-slate-500">{westernDayTime(entry.timestamp)}</div>
           <div className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-slate-800 [overflow-wrap:anywhere]">
             {readableJournal(entry.content)}
           </div>

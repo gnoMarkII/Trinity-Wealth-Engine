@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { GoalAdjustmentLeversDTO, GoalSimulationDTO } from '../../api/types'
+import { localDateKey } from '../../lib/dateFormat'
+import { monthName } from '../../lib/yearlyReport'
 import { useDebouncedRequest } from '../../hooks/useDebouncedRequest'
 import { monthsFromDays } from '../../lib/goalMonths'
 import { formatTHB } from '../../utils/formatters'
@@ -40,7 +42,8 @@ function formatMonths(months: number): string {
 
 function monthFromNow(months: number): string {
   const today = new Date()
-  return new Date(today.getFullYear(), today.getMonth() + months, 1).toLocaleDateString('th-TH', { month: 'short', year: 'numeric' })
+  const then = localDateKey(new Date(today.getFullYear(), today.getMonth() + months, 1))
+  return `${monthName(then)} ${then.slice(0, 4)}`
 }
 
 interface SliderProps {

@@ -63,6 +63,7 @@ def manage_cash_flow_endpoint(
             notes=payload.notes,
             portfolio_id=portfolio_id,
             idempotency_key=payload.idempotency_key,
+            history_only=payload.history_only,
         )
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
 

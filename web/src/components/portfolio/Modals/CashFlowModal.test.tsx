@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../../api/client'
-import type { ActualHoldingDTO, CashFlowItemDTO } from '../../../api/types'
+import type { ActualHoldingDTO, ActualPortfolioStateDTO, CashFlowItemDTO } from '../../../api/types'
 import { todayLocalDateString } from '../../../utils/formatters'
 import CashFlowModal from './CashFlowModal'
 
@@ -15,7 +15,7 @@ const holdings = [
 ] as ActualHoldingDTO[]
 
 const entry = (over: Partial<CashFlowItemDTO>): CashFlowItemDTO => ({
-  event_id: 'e1', action: 'deposit', amount: 500, currency: 'THB', date: '2026-12-01', notes: '', can_undo: true, ...over,
+  event_id: 'e1', action: 'deposit', amount: 500, currency: 'THB', date: '2026-12-01', notes: '', history_only: false, can_undo: true, ...over,
 })
 
 const show = () => {
@@ -52,6 +52,48 @@ describe('CashFlowModal', () => {
     show()
     await screen.findByText(/ยังไม่มีรายการ/)
     expect(document.querySelector('input[type="date"]')).toHaveAttribute('max', todayLocalDateString())
+  })
+
+  it('keeps an old withdrawal on record without asking for the cash, then waits for the next one', async () => {
+    vi.mocked(api.manageCashFlow).mockResolvedValue({} as ActualPortfolioStateDTO)
+    const { onSuccess, onClose } = show()
+    await screen.findByText(/ยังไม่มีรายการ/)
+    const amount = document.querySelector<HTMLInputElement>('input[type="number"]')!
+    fireEvent.click(screen.getByRole('button', { name: /ถอนเงินออก/ }))
+    fireEvent.change(amount, { target: { value: '9000' } })
+    fireEvent.change(document.querySelector('input[type="date"]')!, { target: { value: '2025-03-01' } })
+    expect(screen.getByText(/ระบบจะหักเงินสดที่มีอยู่ตอนนี้ด้วย/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /ยืนยันการถอนเงิน/ })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /รายการเก่า/ }))
+    expect(screen.queryByText(/ระบบจะหักเงินสด/)).not.toBeInTheDocument()
+    vi.mocked(api.listCashFlows).mockResolvedValue([entry({ action: 'withdraw', date: '2025-03-01', history_only: true })])
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกรายการถอนเก่า' }))
+
+    expect(await screen.findByText('1 มี.ค. 2025 · รายการเก่า')).toBeInTheDocument()
+    expect(api.manageCashFlow).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'withdraw', amount: 9000, date: '2025-03-01', history_only: true }), 'default',
+    )
+    expect(onSuccess).toHaveBeenCalledOnce()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(amount).toHaveValue(null)
+  })
+
+  it('does not carry the rate of one old deposit over to the next', async () => {
+    vi.mocked(api.manageCashFlow).mockResolvedValue({} as ActualPortfolioStateDTO)
+    show()
+    await screen.findByText(/ยังไม่มีรายการ/)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'USD' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /รายการเก่า/ }))
+    const [amount, rate] = [screen.getByPlaceholderText('0.00'), screen.getByPlaceholderText('e.g. 34.50')]
+    fireEvent.change(amount, { target: { value: '10' } })
+    fireEvent.change(rate, { target: { value: '34' } })
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกรายการฝากเก่า' }))
+    await waitFor(() => expect(rate).toHaveValue(null))
+    fireEvent.change(amount, { target: { value: '20' } })
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกรายการฝากเก่า' }))
+    await waitFor(() => expect(api.manageCashFlow).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(api.manageCashFlow).mock.calls.map(([sent]) => sent.exchange_rate)).toEqual([34, null])
   })
 
   it('undoes a mistaken entry after a second press, keeps the form open and reloads the list', async () => {

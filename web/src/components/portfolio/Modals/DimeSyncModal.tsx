@@ -13,6 +13,7 @@ import type {
   DimeEmailMetadataDTO,
   DimeScanResponseDTO,
 } from '../../../api/types'
+import { westernDayTime } from '../../../lib/dateFormat'
 import { getErrorMessage } from '../../../utils/errorUtils'
 
 interface Props {
@@ -360,7 +361,7 @@ export default function DimeSyncModal({ portfolioId, onClose, onSuccess }: Props
                             <div className="min-w-0 flex-1">
                               <p className="truncate font-semibold text-slate-900" title={em.subject}>{em.subject}</p>
                               <p className="truncate text-slate-500">
-                                {em.received_at}
+                                {westernDayTime(em.received_at)}
                                 {em.filename && ` · ${em.filename}`}
                               </p>
                             </div>

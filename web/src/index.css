@@ -617,6 +617,22 @@ body {
   will-change: transform, opacity;
 }
 
+/* On a phone everything pressable in a .touch-page is big enough for a finger */
+@media (max-width: 767px) {
+  .touch-page :where(button, select, input:not([type='checkbox'], [type='radio'], [type='range'])) {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .touch-page :where(input[type='checkbox'], input[type='radio']) {
+    width: 24px;
+    height: 24px;
+  }
+  /* Padding of an inline link takes touches without moving the lines around it */
+  .touch-page :where(a) {
+    padding-block: 10px;
+  }
+}
+
 /* เคารพผู้ใช้ที่ปิด motion ในระบบ — ตัด animation/transition ทั้งหมดให้จบทันที
    (สถานะยังมองเห็นครบ เพราะทุก animation จบที่สถานะ "to" ที่อ่านได้ปกติ) */
 @media (prefers-reduced-motion: reduce) {

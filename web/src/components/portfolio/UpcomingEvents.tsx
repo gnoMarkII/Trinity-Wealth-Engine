@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
 import type { DividendRoundDTO } from '../../api/types'
-import { formatThaiShortDate } from '../../lib/dateFormat'
+import { westernDay } from '../../lib/dateFormat'
 import { daysUntil } from '../../lib/dividendRounds'
 import { daysLabel, economyItems, itemKey, itemTitle, stockItems, upcoming, type CalendarItem } from '../digest/calendarItems'
 
@@ -20,7 +20,7 @@ function Row({ item }: { item: CalendarItem }) {
         <span className="font-semibold text-slate-900">{itemTitle(item)}</span>
       )}
       <span className="shrink-0 text-xs text-slate-600">
-        {formatThaiShortDate(item.date)}
+        {westernDay(item.date)}
         {item.kind === 'economy' && item.event.event_time ? ` ${item.event.event_time} น.` : ''} · {daysLabel(item.daysUntil)}
       </span>
     </li>
@@ -88,7 +88,7 @@ export default function UpcomingEvents({ portfolioId, dividends = [] }: { portfo
                 {paying.map(([date, symbols]) => (
                   <li key={date} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
                     <span className="font-semibold text-emerald-800">{symbols.join(', ')} จ่ายปันผล</span>
-                    <span className="shrink-0 text-xs text-slate-600">{formatThaiShortDate(date)} · {daysLabel(daysUntil(date))}</span>
+                    <span className="shrink-0 text-xs text-slate-600">{westernDay(date)} · {daysLabel(daysUntil(date))}</span>
                   </li>
                 ))}
               </ul>

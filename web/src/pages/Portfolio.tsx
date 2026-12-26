@@ -145,14 +145,6 @@ function PortfolioHub() {
   const selectedBucket = searchParams.get('bucket') || null
   const selectedSymbol = searchParams.get('symbol') || null
   const selectedPortfolioId = searchParams.get('portfolio_id') || 'default'
-  const explicitTransactionView = searchParams.get('tx_view')
-  const inferredTransactionView: TransactionView = selectedSymbol?.trim().toUpperCase().startsWith('PVD_') ? 'pvd' : 'assets'
-  const selectedTransactionView: TransactionView = explicitTransactionView === 'assets' || explicitTransactionView === 'pvd'
-    ? explicitTransactionView
-    : inferredTransactionView
-  const transactionFilterSymbol = selectedSymbol && ((selectedTransactionView === 'pvd') === selectedSymbol.trim().toUpperCase().startsWith('PVD_'))
-    ? selectedSymbol
-    : null
   const selectedPortfolioIdRef = useRef(selectedPortfolioId)
   selectedPortfolioIdRef.current = selectedPortfolioId
 
@@ -207,6 +199,17 @@ function PortfolioHub() {
   const currentPortfolioMeta = portfolios.find((p) => p.id === selectedPortfolioId)
   const currentPortfolioName = currentPortfolioMeta?.name || portfolioState?.name || (selectedPortfolioId === 'default' ? 'พอร์ตลงทุนหลัก' : selectedPortfolioId)
   const pvdContext = getPvdValuationContext(portfolioState?.holdings ?? [], portfolioState?.pvd_statements ?? [])
+  const explicitTransactionView = searchParams.get('tx_view')
+  // A portfolio of provident funds only has its history under PVD; the asset table there is empty
+  const inferredTransactionView: TransactionView = (selectedSymbol
+    ? selectedSymbol.trim().toUpperCase().startsWith('PVD_')
+    : isPortfolioStateSynced && pvdContext.hasPvd && !pvdContext.hasMarketHoldings) ? 'pvd' : 'assets'
+  const selectedTransactionView: TransactionView = explicitTransactionView === 'assets' || explicitTransactionView === 'pvd'
+    ? explicitTransactionView
+    : inferredTransactionView
+  const transactionFilterSymbol = selectedSymbol && ((selectedTransactionView === 'pvd') === selectedSymbol.trim().toUpperCase().startsWith('PVD_'))
+    ? selectedSymbol
+    : null
   const waitingRounds = useMemo(() => waitingDividends(portfolioState), [portfolioState])
   const dueDividends = waitingRounds.filter(isDue).length
   const noIncome = hasNoIncome(portfolioState)
@@ -430,8 +433,7 @@ function PortfolioHub() {
     const nextParams = new URLSearchParams(searchParams)
     nextParams.set('tab', key)
     nextParams.delete('symbol')
-    if (key === 'transactions') nextParams.set('tx_view', 'assets')
-    else nextParams.delete('tx_view')
+    nextParams.delete('tx_view')
     setSearchParams(nextParams)
   }
 
@@ -547,7 +549,7 @@ function PortfolioHub() {
   }
 
   return (
-    <div className="animate-page-in space-y-6 pb-14">
+    <div className="touch-page animate-page-in space-y-6 pb-14">
       {pageToast && (
         <Toast
           message={pageToast.message}
@@ -590,6 +592,7 @@ function PortfolioHub() {
               onChange={(e) => {
                 const nextParams = new URLSearchParams(searchParams)
                 nextParams.set('portfolio_id', e.target.value)
+                nextParams.delete('tx_view')
                 setSearchParams(nextParams)
               }}
               className="flex-1 min-w-0 rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-2.5 py-1 text-xs sm:text-sm font-bold text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-section-accent/45 cursor-pointer hover:bg-white transition-colors"

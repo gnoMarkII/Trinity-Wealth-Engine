@@ -271,7 +271,7 @@ describe('PortfolioHoldingsTab', () => {
 
     expect(screen.getByText('Statement มียอดเงินต้นรวม จึงยังแสดงต้นทุนและผลตอบแทนจริงรายกองไม่ได้')).toBeInTheDocument()
     expect(screen.getByTitle('ไม่มีต้นทุนซื้อจริงรายกองจาก Statement')).toHaveTextContent('—')
-    expect(screen.getByText('2026-06-30')).toBeInTheDocument()
+    expect(screen.getByText('30 มิ.ย. 2026')).toBeInTheDocument()
     expect(screen.getByText('ดูผลประโยชน์รวมตาม Statement')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Select SINSA_FI' })).not.toBeDisabled()
     expect(screen.getByRole('button', { name: 'Statement' })).toHaveAttribute('title', 'ดูประวัติ Statement ของ SINSA_FI')

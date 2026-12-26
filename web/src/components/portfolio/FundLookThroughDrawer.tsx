@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { api, ApiError } from '../../api/client'
 import type { FundConstituentsDTO, FundPerformanceDTO, PvdFundSearchItemDTO } from '../../api/types'
+import { westernDay } from '../../lib/dateFormat'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import FundNavChart from '../funds/FundNavChart'
 import type { FundTimeframe } from '../funds/fundConstants'
@@ -195,7 +196,7 @@ export default function FundLookThroughDrawer({
               </div>
               <p className="text-xs text-slate-500 font-medium">
                 {constituentsData?.symbol === selectedFundSymbol && constituentsData?.as_of_date
-                  ? `ข้อมูลส่องทะลุ ณ วันที่: ${constituentsData.as_of_date}`
+                  ? `ข้อมูลส่องทะลุ ณ วันที่: ${westernDay(constituentsData.as_of_date)}`
                   : 'เจาะลึกสินทรัพย์ที่กองทุนถือครอง (Underlying Holdings & Sectors)'}
               </p>
             </div>

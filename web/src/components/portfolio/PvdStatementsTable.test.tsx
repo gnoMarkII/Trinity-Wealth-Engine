@@ -80,7 +80,7 @@ describe('PvdStatementsTable', () => {
     )
 
     expect(screen.getByText('1–10 จาก 11 งวด')).toBeInTheDocument()
-    expect(screen.getByText('Statement · 1 พ.ย. 2568')).toBeInTheDocument()
+    expect(screen.getByText('Statement · 1 พ.ย. 2025')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'ถัดไป' }))
     expect(screen.getByText('11–11 จาก 11 งวด')).toBeInTheDocument()
 

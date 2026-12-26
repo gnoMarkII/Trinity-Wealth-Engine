@@ -7,6 +7,7 @@ import type {
   AllocationRowDTO,
   ActualGoalItemDTO,
 } from '../../../api/types'
+import { westernDay } from '../../../lib/dateFormat'
 import { isAllocationSum100 } from '../../../lib/allocationTolerance'
 
 interface InvestmentAxisEditorProps {
@@ -533,7 +534,7 @@ export default function InvestmentAxisEditor({
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span>กรอบเวลา:</span>
                     <span className="font-semibold text-slate-700">
-                      {g.deadline ? `${g.deadline} ${g.deadline_days_left ? `(เหลือ ${Math.round(g.deadline_days_left / 365)} ปี)` : ''}` : 'ไม่ระบุวัน'}
+                      {g.deadline ? `${westernDay(g.deadline)} ${g.deadline_days_left ? `(เหลือ ${Math.round(g.deadline_days_left / 365)} ปี)` : ''}` : 'ไม่ระบุวัน'}
                     </span>
                   </div>
 

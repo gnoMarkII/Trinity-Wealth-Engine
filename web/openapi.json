@@ -15981,6 +15981,11 @@
             "title": "Notes",
             "default": ""
           },
+          "history_only": {
+            "type": "boolean",
+            "title": "History Only",
+            "default": false
+          },
           "reverses_event_id": {
             "anyOf": [
               {
@@ -16069,6 +16074,11 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "history_only": {
+            "type": "boolean",
+            "title": "History Only",
+            "default": false
           }
         },
         "type": "object",

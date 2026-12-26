@@ -511,7 +511,7 @@ describe('DimeSyncModal', () => {
     })
 
     // Uncheck MSFT (item_2)
-    const msftCheckbox = screen.getByLabelText('เลือก MSFT 2026-08-02')
+    const msftCheckbox = screen.getByLabelText('เลือก MSFT 2 ส.ค. 2026')
     fireEvent.click(msftCheckbox)
 
     // Now button should show 1 item

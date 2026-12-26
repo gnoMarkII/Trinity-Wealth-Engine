@@ -1,15 +1,18 @@
 """Nothing is recorded ahead of today, a holding can leave its bucket, and a deposit can be undone."""
 from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.models import AllocationTarget, Holding
+from tools.portfolio.domain.trading_summary import money_moves
 from tools.portfolio.domain.validator import validate_not_future
 from tools.portfolio.services.cash_flow_service import PortfolioCashFlowService
 from tools.portfolio.services.ledger_service import PortfolioLedgerService
+from tools.portfolio.services.performance_service import PortfolioPerformanceService
 from tools.portfolio.services.trading_service import PortfolioTradingService
 from tools.portfolio.transaction_store import PortfolioTransactionStore
 from tools.portfolio.transactional_repository import TransactionalPortfolioRepository
@@ -19,11 +22,11 @@ LATER = (date.today() + timedelta(days=2)).isoformat()  # still ahead if the run
 
 
 class _Fx:
-    def __init__(self, rate=32.0):
-        self.rate = rate
+    def __init__(self, rate=32.0, source="historical"):
+        self.rate, self.source = rate, source
 
     def fetch_fx_rate(self, date_str=None, fallback_rate=None):
-        return self.rate, "historical"
+        return self.rate, self.source
 
 
 @pytest.fixture
@@ -159,6 +162,72 @@ def test_a_reset_starts_a_new_history(repo):
         service.undo_cash_flow(old)
     service.structured_manage_cash_flow(700, "deposit")
     assert [r["amount"] for r in service.list_cash_flows()] == [700]
+
+
+def _figures(repo):
+    """Everything about the portfolio except when it was last saved."""
+    return repo.load_state("default").model_dump(exclude={"last_updated"})
+
+
+def test_an_old_deposit_is_kept_on_record_and_changes_no_figure(repo):
+    service, before = _cash_service(repo, rate=36.0), _figures(repo)
+    service.structured_manage_cash_flow(5_000, "deposit", date="2025-03-01", history_only=True)
+    service.structured_manage_cash_flow(100, "deposit", currency="USD", date="2025-04-01", history_only=True)
+    # More than the cash there is: it left long ago
+    service.structured_manage_cash_flow(900_000, "withdraw", date="2025-05-01", history_only=True)
+    assert _figures(repo) == before
+
+    flows = repo.cash_flow_events_since_reset("default")
+    money = money_moves([], flows, "2025-01-01", "2025-12-31")
+    assert (money.deposited, money.withdrawn) == (8_600, 900_000)
+    assert money_moves([], flows, "2026-01-01", "2026-12-31").deposited == 0
+    assert [row["history_only"] for row in service.list_cash_flows()] == [True, True, True]
+
+
+def test_undoing_an_old_entry_changes_no_figure_either(repo):
+    service, before = _cash_service(repo), _figures(repo)
+    service.structured_manage_cash_flow(900_000, "deposit", date="2025-03-01", history_only=True)
+    event_id = service.list_cash_flows()[0]["event_id"]
+    service.undo_cash_flow(event_id)
+    service.undo_cash_flow(event_id)  # a double click
+    assert _figures(repo) == before
+    assert len(service.list_cash_flows()) == 2
+    assert money_moves([], repo.cash_flow_events_since_reset("default"), "", "9").deposited is None
+
+
+def test_an_old_entry_needs_its_day_and_the_rate_of_that_day(repo):
+    with pytest.raises(ValueError, match="ต้องระบุวันที่"):
+        _cash_service(repo).structured_manage_cash_flow(10, "deposit", history_only=True)
+    service = PortfolioCashFlowService(repo=repo, price_provider=_Fx(36.0, "live"))
+    with pytest.raises(ValueError, match="กรอกเรทของวันนั้น"):
+        service.structured_manage_cash_flow(10, "deposit", currency="USD", date="2025-03-01", history_only=True)
+    assert repo.list_cash_flow_events("default") == []
+    service.structured_manage_cash_flow(
+        10, "deposit", currency="USD", exchange_rate=34, date="2025-03-01", history_only=True
+    )
+    service.undo_cash_flow(service.list_cash_flows()[0]["event_id"])
+    assert [Decimal(e["amount_thb_decimal"]) for e in repo.list_cash_flow_events("default")] == [340, -340]
+
+
+def test_the_same_request_cannot_become_an_old_entry_later(repo):
+    service = _cash_service(repo)
+    service.structured_manage_cash_flow(10, "deposit", date="2025-03-01", idempotency_key="k")
+    with pytest.raises(ValueError, match="different cash-flow request"):
+        service.structured_manage_cash_flow(10, "deposit", date="2025-03-01", idempotency_key="k", history_only=True)
+
+
+def test_an_old_deposit_is_not_money_that_came_in_today(repo):
+    saved = []
+    history = MagicMock()
+    history.read_history.side_effect = lambda **_: list(saved)
+    history.upsert_snapshot.side_effect = lambda _pid, row: saved.append(row)
+    performance = PortfolioPerformanceService(repo, history, MagicMock())
+    performance.record_performance_snapshot(refresh_prices=False)
+
+    _cash_service(repo).structured_manage_cash_flow(700, "deposit")
+    _cash_service(repo).structured_manage_cash_flow(5_000, "deposit", date="2025-03-01", history_only=True)
+    performance.record_performance_snapshot(refresh_prices=False)
+    assert (saved[-1]["Flow_Coverage_Status"], saved[-1]["Net_External_Flow_THB"]) == ("COMPLETE", "700.00")
 
 
 def test_a_store_without_events_lists_nothing(tmp_path, monkeypatch):

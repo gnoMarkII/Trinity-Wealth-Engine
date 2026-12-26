@@ -106,7 +106,7 @@ describe('PortfolioOverviewTab', () => {
       />
     )
 
-    expect(screen.getByText(/ใช้แผนจากหลักการลงทุน/).parentElement).toHaveTextContent('ตั้งแต่ 10 ต.ค. 2569')
+    expect(screen.getByText(/ใช้แผนจากหลักการลงทุน/).parentElement).toHaveTextContent('ตั้งแต่ 10 ต.ค. 2026')
     fireEvent.click(screen.getByRole('button', { name: /ทบทวนแผนใหม่/ }))
     expect(onReview).toHaveBeenCalledTimes(1)
     // Internal ids stay out of the page.

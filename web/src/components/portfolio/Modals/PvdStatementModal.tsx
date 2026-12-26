@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Modal from '../../ui/Modal'
 import { api } from '../../../api/client'
 import type { ActualPortfolioStateDTO, PvdAnalyzeResponseDTO } from '../../../api/types'
+import { westernDay } from '../../../lib/dateFormat'
 import { formatTHB } from '../../../utils/formatters'
 
 interface Props {
@@ -184,7 +185,7 @@ export default function PvdStatementModal({ portfolioId, onClose, onSuccess }: P
             <div className="flex justify-between text-[11px] text-slate-500"><span>0%</span><span>50%</span><span>100%</span></div>
             {scan?.statement && (
               <div className="space-y-2 border-t border-teal-100 pt-3 text-sm">
-                <div className="flex justify-between gap-2"><span>วันที่ Statement</span><strong>{String(scan.statement.as_of_date || '-')}</strong></div>
+                <div className="flex justify-between gap-2"><span>วันที่ Statement</span><strong>{westernDay(String(scan.statement.as_of_date || '-'))}</strong></div>
                 <div className="flex justify-between gap-2"><span>สมาชิก</span><strong>{String(scan.statement.masked_member_id || '-')}</strong></div>
                 <div className="flex justify-between gap-2"><span>ยอด PVD ล่าสุดที่บันทึกในระบบ</span><strong>{formatAmount(scan.current_nav)}</strong></div>
                 <div className="flex justify-between gap-2"><span>มูลค่าตาม Statement ฉบับใหม่</span><strong>{formatAmount(scan.new_nav)}</strong></div>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../../../api/client'
 import type { PvdNotebookLMExportStatusDTO } from '../../../api/types'
+import { westernDayTime } from '../../../lib/dateFormat'
 import {
   AlertTriangleIcon,
   BookOpenIcon,
@@ -266,7 +267,7 @@ export const PvdNotebookLMExport: React.FC<PvdNotebookLMExportProps> = ({
               <div className="flex justify-between items-center text-[11px] text-slate-500">
                 <span>สร้างชุดข้อมูลเมื่อ:</span>
                 <span className="font-mono text-slate-700">
-                  {exportData.snapshot_at ? new Date(exportData.snapshot_at).toLocaleString('th-TH') : 'N/A'}
+                  {exportData.snapshot_at ? westernDayTime(exportData.snapshot_at) : 'N/A'}
                 </span>
               </div>
               <div className="flex justify-between items-center text-[11px] text-slate-500">

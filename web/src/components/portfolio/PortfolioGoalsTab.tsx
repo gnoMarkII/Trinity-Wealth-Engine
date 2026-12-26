@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ActualGoalItemDTO, ActualGoalsResponseDTO } from '../../api/types'
 import { formatTHB } from '../../utils/formatters'
+import { westernDay, westernDayTime } from '../../lib/dateFormat'
 import { api } from '../../api/client'
 import GoalModal from './Modals/GoalModal'
 import GoalFundingTensionSimulator from './GoalFundingTensionSimulator'
@@ -115,7 +116,7 @@ export default function PortfolioGoalsTab({
         <div className="flex flex-wrap items-center gap-3">
           {generatedAt && (
             <span className="text-xs text-slate-500">
-              อัปเดต: {new Date(generatedAt).toLocaleString('th-TH')}
+              อัปเดต: {westernDayTime(generatedAt)}
             </span>
           )}
           {onSuccess && (
@@ -333,7 +334,7 @@ export default function PortfolioGoalsTab({
                 <div>
                   {goal.deadline ? (
                     <span className="text-slate-600 font-medium">
-                      📅 เป้าหมาย: <strong className="text-slate-800 font-semibold">{goal.deadline}</strong>
+                      📅 เป้าหมาย: <strong className="text-slate-800 font-semibold">{westernDay(goal.deadline)}</strong>
                     </span>
                   ) : (
                     <span className="text-slate-500">ไม่มีกำหนดระยะเวลา</span>

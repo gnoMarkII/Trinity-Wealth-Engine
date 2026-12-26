@@ -284,6 +284,11 @@ describe('Portfolio Page', () => {
     )
 
     await waitFor(() => expect(api.getActualPortfolioState).toHaveBeenCalledWith(false, false, 'port-pvd'))
+    // The tab itself opens there too, as the asset table of such a portfolio is empty
+    await screen.findByRole('button', { name: 'ดู/อัปเดต Statement PVD' })
+    fireEvent.click(screen.getByRole('button', { name: /^Transactions/ }))
+    expect(await screen.findByRole('tab', { name: 'PVD' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('button', { name: /Holdings/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'ดู/อัปเดต Statement PVD' }))
 
     await waitFor(() => {

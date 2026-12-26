@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react'
 import type { ActualHoldingDTO, ActualPortfolioStateDTO, DividendRoundDTO, IncomeRecordDTO, SyncDividendsResponseDTO } from '../../api/types'
 import { api } from '../../api/client'
 import { dividendPayers, hasDividendFeed } from '../../lib/dividendPayers'
+import { westernDay } from '../../lib/dateFormat'
 import { daysUntil, isDue } from '../../lib/dividendRounds'
 import { holdingCurrency } from '../../lib/holdingCurrency'
 import { formatTHB } from '../../utils/formatters'
@@ -95,7 +96,7 @@ export default function PortfolioIncomesTab({
     const effect = rec.cash_amount == null
       ? 'ระบบจะหักเงินสดคืนและปรับยอดรายได้/ปันผลสะสมให้'
       : `ปันผลรอบนี้จะกลับไปรอยืนยัน ${rec.cash_amount > 0 ? 'และหักเงินสดที่เพิ่มไว้คืน' : 'เงินสดไม่เปลี่ยน'}`
-    if (!window.confirm(`ลบรายการรายได้ ${rec.date} ${formatTHB(rec.amount_thb)} หรือไม่?\n${effect}`)) return
+    if (!window.confirm(`ลบรายการรายได้ ${westernDay(rec.date)} ${formatTHB(rec.amount_thb)} หรือไม่?\n${effect}`)) return
     const incomeId = rec.income_id
     setDeletingIncomeId(incomeId)
     setIncomeError(null)
@@ -653,7 +654,7 @@ export default function PortfolioIncomesTab({
               <tbody className="divide-y divide-slate-100">
                 {incomeRecords.map((rec) => (
                   <tr key={rec.income_id}>
-                    <td className="px-4 py-2.5 font-mono text-slate-800">{rec.date}</td>
+                    <td className="px-4 py-2.5 font-mono text-slate-800">{westernDay(rec.date)}</td>
                     <td className="px-3 py-2.5 text-slate-700">{rec.income_type}</td>
                     <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">{rec.source_symbol || '-'}</td>
                     <td className="px-3 py-2.5 text-right font-mono font-bold text-emerald-600">{formatTHB(rec.amount_thb)}</td>
@@ -663,7 +664,7 @@ export default function PortfolioIncomesTab({
                         type="button"
                         onClick={() => setEditingIncome(rec)}
                         disabled={deletingIncomeId !== null}
-                        aria-label={`แก้ไขรายได้ ${rec.date} ${rec.source_symbol || rec.income_type}`}
+                        aria-label={`แก้ไขรายได้ ${westernDay(rec.date)} ${rec.source_symbol || rec.income_type}`}
                         className="mr-1.5 rounded-lg border border-sky-200 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-50 cursor-pointer"
                       >
                         แก้ไข
@@ -672,7 +673,7 @@ export default function PortfolioIncomesTab({
                         type="button"
                         onClick={() => handleDeleteIncome(rec)}
                         disabled={deletingIncomeId !== null}
-                        aria-label={`ลบรายได้ ${rec.date} ${rec.source_symbol || rec.income_type}`}
+                        aria-label={`ลบรายได้ ${westernDay(rec.date)} ${rec.source_symbol || rec.income_type}`}
                         className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
                       >
                         {deletingIncomeId === rec.income_id ? 'กำลังลบ...' : 'ลบ'}
@@ -741,7 +742,7 @@ export default function PortfolioIncomesTab({
                 <span className="rounded-full bg-cyan-50 border border-cyan-200 px-2.5 py-0.5 text-xs font-bold text-cyan-700">NEXT</span>
               </div>
               <div className="mt-2.5 text-xl sm:text-2xl font-extrabold text-flow-blue">
-                {nextRound ? `${nextRound.pay_date || nextRound.ex_date} (${nextRound.symbol})` : 'ไม่มีรายการรอจ่าย'}
+                {nextRound ? `${westernDay(nextRound.pay_date || nextRound.ex_date)} (${nextRound.symbol})` : 'ไม่มีรายการรอจ่าย'}
               </div>
               <div className="mt-1.5 text-xs text-slate-600 font-mono font-medium">
                 {nextRound ? getDaysUntil(nextRound.pay_date || nextRound.ex_date).text : 'ไม่มีรอบที่ประกาศไว้'}
@@ -810,10 +811,10 @@ export default function PortfolioIncomesTab({
                             </div>
                           </td>
 
-                          <td className="col-start-1 row-start-2 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-semibold text-slate-700 text-sm sm:text-base"><span className="wide:hidden font-sans text-xs font-medium text-slate-500">XD </span>{r.ex_date}</td>
+                          <td className="col-start-1 row-start-2 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-semibold text-slate-700 text-sm sm:text-base"><span className="wide:hidden font-sans text-xs font-medium text-slate-500">XD </span>{westernDay(r.ex_date)}</td>
 
                           <td className="col-start-1 row-start-3 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-bold text-slate-900 text-sm sm:text-base">
-                            <span className="wide:hidden font-sans text-xs font-medium text-slate-500">จ่าย </span>{r.pay_date || '—'}
+                            <span className="wide:hidden font-sans text-xs font-medium text-slate-500">จ่าย </span>{westernDay(r.pay_date || '—')}
                           </td>
 
                           <td className="col-start-2 row-start-2 justify-self-end whitespace-nowrap wide:px-3 wide:py-3.5 text-center">
@@ -932,9 +933,9 @@ export default function PortfolioIncomesTab({
                           )}
                         </td>
 
-                        <td className="px-3 py-3 text-slate-900 font-bold">{r.ex_date}</td>
+                        <td className="px-3 py-3 text-slate-900 font-bold">{westernDay(r.ex_date)}</td>
 
-                        <td className="px-3 py-3 text-slate-700 font-semibold">{r.pay_date || '—'}</td>
+                        <td className="px-3 py-3 text-slate-700 font-semibold">{westernDay(r.pay_date || '—')}</td>
 
                         <td className="px-3 py-3 text-right text-slate-800 font-semibold">{r.dps.toFixed(4)}</td>
 

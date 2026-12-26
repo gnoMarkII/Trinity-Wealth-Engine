@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { ActualPortfolioStateDTO, DividendRoundDTO } from '../../api/types'
+import { westernDay } from '../../lib/dateFormat'
 
 interface Props {
   rounds: DividendRoundDTO[]
@@ -49,7 +50,7 @@ export default function DividendsToConfirm({ rounds, portfolioId, onSuccess }: P
             <li key={keyOf(r)} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
               <span className="min-w-[150px]">
                 <span className="font-mono font-extrabold text-slate-900">{r.symbol}</span>
-                <span className="ml-2 whitespace-nowrap text-xs text-slate-600">จ่าย {r.pay_date}</span>
+                <span className="ml-2 whitespace-nowrap text-xs text-slate-600">จ่าย {westernDay(r.pay_date ?? '')}</span>
               </span>
               <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-700">
                 <span>{r.currency === 'USD' ? '$' : '฿'}</span>

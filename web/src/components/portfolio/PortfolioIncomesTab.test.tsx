@@ -214,7 +214,7 @@ describe('PortfolioIncomesTab', () => {
     // Check Upcoming UI elements
     expect(screen.getByText('เงินปันผลที่รอรับทั้งหมด (Total Upcoming)')).toBeInTheDocument()
     expect(screen.getByText('วันจ่ายเงิน')).toBeInTheDocument()
-    expect(screen.getByText('2099-08-20')).toBeInTheDocument()
+    expect(screen.getByText('20 ส.ค. 2099')).toBeInTheDocument()
   })
 
   it('handles dividend sync click and updates state', async () => {
@@ -313,8 +313,8 @@ describe('PortfolioIncomesTab', () => {
 
     // Check modal open
     expect(screen.getByText('รายละเอียดรอบเงินปันผล: AAPL')).toBeInTheDocument()
-    expect(screen.getByText('2026-08-01')).toBeInTheDocument()
-    expect(screen.getByText('2026-05-10')).toBeInTheDocument()
+    expect(screen.getByText('1 ส.ค. 2026')).toBeInTheDocument()
+    expect(screen.getByText('10 พ.ค. 2026')).toBeInTheDocument()
     expect(screen.getByText('⏳ รอจ่าย')).toBeInTheDocument()
     expect(screen.getByText('✅ ได้รับแล้ว')).toBeInTheDocument()
 
@@ -339,7 +339,7 @@ describe('PortfolioIncomesTab', () => {
     render(<PortfolioIncomesTab state={withRecords} selectedPortfolioId="default" onSuccess={onSuccess} />)
     expect(screen.getByText('รายได้ที่บันทึกแล้ว (2 รายการ)')).toBeInTheDocument()
 
-    const del = screen.getByLabelText('ลบรายได้ 2026-09-20 PTT')
+    const del = screen.getByLabelText('ลบรายได้ 20 ก.ย. 2026 PTT')
     fireEvent.click(del) // cancelled
     expect(api.deleteIncome).not.toHaveBeenCalled()
 
@@ -359,7 +359,7 @@ describe('PortfolioIncomesTab', () => {
     )
     expect(screen.getByRole('heading', { name: /หุ้นที่ขายไปแล้ว ฿130\.97/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /PG ฿130\.97 · 2 รอบ/ }))
-    expect(within(screen.getByRole('dialog')).getByText('2026-07-24')).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByText('24 ก.ค. 2026')).toBeInTheDocument()
   })
 
   it('says which symbols could not be looked up during a sync', async () => {
@@ -382,7 +382,7 @@ describe('PortfolioIncomesTab', () => {
         onSuccess={vi.fn()}
       />
     )
-    fireEvent.click(screen.getByLabelText('ลบรายได้ 2026-11-01 Rental'))
+    fireEvent.click(screen.getByLabelText('ลบรายได้ 1 พ.ย. 2026 Rental'))
     expect(await screen.findByRole('alert')).toHaveTextContent('เงินสด THB ไม่พอ')
     confirmSpy.mockRestore()
   })
@@ -453,7 +453,7 @@ describe('PortfolioIncomesTab', () => {
       const { rerender } = render(<PortfolioIncomesTab state={due} selectedPortfolioId="p1" onSuccess={vi.fn()} />)
       fireEvent.click(screen.getByRole('button', { name: /รอรับเงิน \(Upcoming\)/ }))
       expect(screen.getByText('รอยืนยัน')).toBeInTheDocument()
-      expect(screen.getByText('2099-08-20 (AAPL)')).toBeInTheDocument()
+      expect(screen.getByText('20 ส.ค. 2099 (AAPL)')).toBeInTheDocument()
       rerender(<PortfolioIncomesTab state={mockState} selectedPortfolioId="p1" onSuccess={vi.fn()} />)
       expect(screen.queryByRole('region', { name: 'ปันผลที่ถึงวันจ่ายแล้ว' })).not.toBeInTheDocument()
     })
@@ -462,8 +462,8 @@ describe('PortfolioIncomesTab', () => {
       const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
       const rec = { income_id: 'i1', income_type: 'Dividend' as const, amount_thb: 66.82, date: '2026-08-14', source_symbol: 'PG', cash_currency: 'USD' as const, cash_amount: 0 }
       render(<PortfolioIncomesTab state={{ ...mockState, income_records: [rec] }} selectedPortfolioId="p1" onSuccess={vi.fn()} />)
-      expect(screen.queryByLabelText('แก้ไขรายได้ 2026-08-14 PG')).not.toBeInTheDocument()
-      fireEvent.click(screen.getByLabelText('ลบรายได้ 2026-08-14 PG'))
+      expect(screen.queryByLabelText('แก้ไขรายได้ 14 ส.ค. 2026 PG')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByLabelText('ลบรายได้ 14 ส.ค. 2026 PG'))
       expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('เงินสดไม่เปลี่ยน'))
       confirmSpy.mockRestore()
     })

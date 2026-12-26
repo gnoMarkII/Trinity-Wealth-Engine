@@ -4,6 +4,7 @@ import Modal from '../../ui/Modal'
 import { EditIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
 import type { AllocationTargetDTO, ActualHoldingDTO, ActualPortfolioStateDTO } from '../../../api/types'
+import { westernDay } from '../../../lib/dateFormat'
 import { holdingCurrency } from '../../../lib/holdingCurrency'
 import { isPvdHolding, isValidIsoDate } from '../../../lib/pvdPresentation'
 
@@ -100,7 +101,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
           <dt className="text-slate-500">หน่วย</dt><dd className="text-right font-mono">{holding.units.toLocaleString()}</dd>
           <dt className="text-slate-500">มูลค่า</dt><dd className="text-right font-mono">{holding.market_value_thb.toLocaleString()}</dd>
           <dt className="text-slate-500">วันที่ Statement</dt>
-          <dd className="text-right font-mono">{isValidIsoDate(asOfDate) ? asOfDate : 'ไม่ทราบวันที่ Statement'}</dd>
+          <dd className="text-right font-mono">{isValidIsoDate(asOfDate) ? westernDay(asOfDate) : 'ไม่ทราบวันที่ Statement'}</dd>
         </dl>
         <div className="mt-5 flex justify-end">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">ปิด</button>

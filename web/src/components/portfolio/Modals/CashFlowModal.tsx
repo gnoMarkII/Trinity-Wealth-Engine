@@ -21,16 +21,22 @@ export default function CashFlowModal({ selectedPortfolioId, holdings, onClose, 
   const [exchangeRate, setExchangeRate] = useState<string>('')
   const [date, setDate] = useState<string>(() => todayLocalDateString())
   const [notes, setNotes] = useState<string>('')
+  const [historyOnly, setHistoryOnly] = useState(false)
+  const [saved, setSaved] = useState(0)
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const cashOf = (symbol: string) => holdings.find((h) => h.symbol === symbol)?.units ?? 0
   const available = cashOf(`CASH_${currency}`)
-  const overdrawn = action === 'withdraw' && parseFloat(amount) > available
+  const overdrawn = !historyOnly && action === 'withdraw' && parseFloat(amount) > available
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (historyOnly && !date) {
+      setError('กรุณาระบุวันที่ของรายการเก่า')
+      return
+    }
     if (!amount || parseFloat(amount) <= 0) {
       setError('กรุณาระบุจำนวนเงินให้ถูกต้อง')
       return
@@ -46,11 +52,20 @@ export default function CashFlowModal({ selectedPortfolioId, holdings, onClose, 
           exchange_rate: exchangeRate ? parseFloat(exchangeRate) : null,
           date: date || null,
           notes: notes.trim(),
+          history_only: historyOnly,
         },
         selectedPortfolioId
       )
       onSuccess(state)
-      onClose()
+      if (historyOnly) {
+        // Old entries come several at a time, so the form stays for the next one
+        setAmount('')
+        setNotes('')
+        setExchangeRate('') // the rate belongs to the day just saved
+        setSaved((count) => count + 1)
+      } else {
+        onClose()
+      }
     } catch (err: any) {
       setError(err?.message || 'บันทึกกระแสเงินสดไม่สำเร็จ')
     } finally {
@@ -68,7 +83,11 @@ export default function CashFlowModal({ selectedPortfolioId, holdings, onClose, 
       error={error}
       loading={loading}
       submitDisabled={overdrawn}
-      submitText={action === 'deposit' ? '✅ ยืนยันการฝากเงิน (Deposit)' : '🚨 ยืนยันการถอนเงิน (Withdraw)'}
+      submitText={
+        historyOnly
+          ? `บันทึกรายการ${action === 'deposit' ? 'ฝาก' : 'ถอน'}เก่า`
+          : action === 'deposit' ? '✅ ยืนยันการฝากเงิน (Deposit)' : '🚨 ยืนยันการถอนเงิน (Withdraw)'
+      }
       submitClassName={action === 'deposit' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'}
       panelClassName="max-w-md rounded-2xl border border-sky-100 bg-white p-6 shadow-2xl"
     >
@@ -130,7 +149,7 @@ export default function CashFlowModal({ selectedPortfolioId, holdings, onClose, 
       {currency === 'USD' && (
         <FormField
           label="อัตราแลกเปลี่ยน (USD/THB)"
-          hint="* ว่างไว้เพื่อใช้เรทตลาดปัจจุบันอัตโนมัติจากระบบ"
+          hint="* ว่างไว้เพื่อใช้เรทของวันที่ทำรายการ"
         >
           <FormInput
             type="number"
@@ -165,7 +184,26 @@ export default function CashFlowModal({ selectedPortfolioId, holdings, onClose, 
         </FormField>
       </div>
 
-      <RecentCashFlows portfolioId={selectedPortfolioId} onUndone={onSuccess} />
+      <div className="flex items-start gap-2.5">
+        <input
+          id="cashflow-history-only"
+          type="checkbox"
+          checked={historyOnly}
+          onChange={(e) => setHistoryOnly(e.target.checked)}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-sky-700"
+        />
+        <label htmlFor="cashflow-history-only" className="cursor-pointer font-bold text-slate-700">
+          รายการเก่า ไม่เปลี่ยนเงินสดตอนนี้
+          <span className="block font-normal text-slate-500">ใช้ดูว่าแต่ละปีเติมเงินเท่าไหร่ ในแท็บผลงาน</span>
+        </label>
+      </div>
+      {!historyOnly && !!date && date < todayLocalDateString() && (
+        <p className="font-semibold text-amber-800">
+          วันที่ผ่านมาแล้ว ถ้าไม่ติ๊กช่องนี้ ระบบจะ{action === 'deposit' ? 'เพิ่ม' : 'หัก'}เงินสดที่มีอยู่ตอนนี้ด้วย
+        </p>
+      )}
+
+      <RecentCashFlows key={saved} portfolioId={selectedPortfolioId} onUndone={onSuccess} />
     </FormModal>
   )
 }

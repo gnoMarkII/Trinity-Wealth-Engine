@@ -5,6 +5,7 @@ import type {
   PvdFundSearchItemDTO,
   PvdSelectableFundDTO,
 } from '../../../api/types'
+import { PHONE_QUERY, useMediaQuery } from '../../../hooks/useMediaQuery'
 import Modal from '../../ui/Modal'
 import { ASSET_CLASS_LABELS, ASSET_CLASS_OPTIONS, FX_HEDGE_LABELS } from './pvdLabels'
 import PvdProxySearchInput from './PvdProxySearchInput'
@@ -56,6 +57,9 @@ export default function PvdFundMenuPanel({
   const [expandedCode, setExpandedCode] = useState<string | null>(null)
   const [sortMode, setSortMode] = useState<FundSortMode>('original')
   const [filterQuery, setFilterQuery] = useState('')
+  // Twenty tall cards on a phone, so they wait behind a button there
+  const phone = useMediaQuery(PHONE_QUERY)
+  const [listOpen, setListOpen] = useState(false)
   const [confirmDeleteCode, setConfirmDeleteCode] = useState<string | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [showBulkModal, setShowBulkModal] = useState(false)
@@ -309,6 +313,17 @@ export default function PvdFundMenuPanel({
         </div>
       </div>
 
+      {phone && funds.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={listOpen}
+          onClick={() => setListOpen(!listOpen)}
+          className="w-full rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          {listOpen ? 'ซ่อนรายการกองทุน' : `ดูและปรับกองทุนทั้ง ${funds.length} กอง`}
+        </button>
+      )}
+
       {/* Loading / Empty state */}
       {funds.length === 0 && loading ? (
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-6 text-center space-y-2 animate-pulse">
@@ -339,7 +354,7 @@ export default function PvdFundMenuPanel({
             </button>
           </div>
         </div>
-      ) : (
+      ) : phone && !listOpen ? null : (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">

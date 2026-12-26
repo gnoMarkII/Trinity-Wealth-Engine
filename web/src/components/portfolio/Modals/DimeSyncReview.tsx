@@ -1,4 +1,5 @@
 import type { DimeStagedItemDTO } from '../../../api/types'
+import { westernDay } from '../../../lib/dateFormat'
 
 interface Props {
   items: DimeStagedItemDTO[]
@@ -47,7 +48,7 @@ export default function DimeSyncReview({ items, selectedIds, onChangeSelected }:
                 type="checkbox"
                 checked={selected}
                 onChange={() => toggle(it.item_id)}
-                aria-label={`เลือก ${it.symbol} ${it.trade_date}`}
+                aria-label={`เลือก ${it.symbol} ${westernDay(it.trade_date)}`}
                 className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 text-flow-blue"
               />
               <div className="min-w-0 flex-1">
@@ -60,7 +61,7 @@ export default function DimeSyncReview({ items, selectedIds, onChangeSelected }:
                   </p>
                 </div>
                 <p className="mt-0.5 text-xs tabular-nums text-slate-500">
-                  {it.trade_date} · {withCommas(it.units)} หน่วย × {withCommas(it.price)}
+                  {westernDay(it.trade_date)} · {withCommas(it.units)} หน่วย × {withCommas(it.price)}
                 </p>
                 <details className="mt-1 text-xs text-slate-500">
                   <summary className="w-fit cursor-pointer hover:text-slate-700">รายละเอียด</summary>

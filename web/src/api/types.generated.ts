@@ -6190,6 +6190,11 @@ export interface components {
              * @default
              */
             notes: string;
+            /**
+             * History Only
+             * @default false
+             */
+            history_only: boolean;
             /** Reverses Event Id */
             reverses_event_id?: string | null;
             /**
@@ -6224,6 +6229,11 @@ export interface components {
             notes: string;
             /** Idempotency Key */
             idempotency_key?: string | null;
+            /**
+             * History Only
+             * @default false
+             */
+            history_only: boolean;
         };
         /** CatalystEventDTO */
         CatalystEventDTO: {

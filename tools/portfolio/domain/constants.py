@@ -25,6 +25,9 @@ DEFAULT_DIVIDEND_WITHHOLDING_RATES = {"THB": "0.10", "USD": "0.15"}
 # were never tracked against cash, so they count as already in it.
 DIVIDENDS_CONFIRMED_FROM = "2026-12-27"
 
+# Kind of a deposit or withdrawal put on record long after the day: it is in the cash already, so it moves none.
+HISTORY_ONLY_FLOW = "HISTORY_ONLY"
+
 FUNDAMENTALS_TTL_SECONDS = 20 * 3600  # under a day, so the daily refresh never skips a morning
 MARKET_CAP_MEGA_USD = 200_000_000_000
 MARKET_CAP_LARGE_USD = 10_000_000_000

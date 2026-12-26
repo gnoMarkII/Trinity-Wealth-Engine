@@ -11,6 +11,7 @@ import type {
 } from '../../api/types'
 import { formatTHB } from '../../utils/formatters'
 import { api } from '../../api/client'
+import { westernDay } from '../../lib/dateFormat'
 import JournalEntryList from './JournalEntryList'
 import BatchAssignBucketModal from './Modals/BatchAssignBucketModal'
 import HoldingCorrectionModal from './Modals/HoldingCorrectionModal'
@@ -678,7 +679,7 @@ export default function PortfolioHoldingsTab({
                   ? statementNav.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
                   : 'N/A'
                 const statementDate = isValidIsoDate(h.pvd_valuation?.as_of_date)
-                  ? h.pvd_valuation.as_of_date
+                  ? westernDay(h.pvd_valuation.as_of_date)
                   : 'ไม่ทราบวันที่ Statement'
                 const isUsd = holdingCurrency(h) === 'USD'
                 const symbolEntries = (journalRows || []).filter((e) => mentionsSymbol(e.content, h.symbol))

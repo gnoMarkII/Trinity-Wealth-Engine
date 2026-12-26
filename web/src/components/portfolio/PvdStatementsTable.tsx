@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ActualPortfolioStateDTO, TransactionItemDTO } from '../../api/types'
 import { api } from '../../api/client'
+import { westernDay } from '../../lib/dateFormat'
 import { formatMoneyCents, type PvdFundComparison, type PvdHistory, type PvdStatementGroup } from '../../lib/pvdStatementHistory'
 import PvdStatementModal from './Modals/PvdStatementModal'
 
@@ -16,9 +17,7 @@ interface Props {
   onSuccess?: (state: ActualPortfolioStateDTO) => void
 }
 
-const dateLabel = (date: string | null) => date
-  ? new Date(`${date}T00:00:00.000Z`).toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
-  : 'ไม่ทราบวันที่'
+const dateLabel = (date: string | null) => date ? westernDay(date) : 'ไม่ทราบวันที่'
 
 function formatBaht(cents: bigint | null, showSign = false) {
   if (cents === null) return '—'

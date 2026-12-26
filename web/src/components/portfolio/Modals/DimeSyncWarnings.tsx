@@ -1,5 +1,6 @@
 import { api } from '../../../api/client'
 import type { DimeBatchScanWarningEvent } from '../../../api/types'
+import { westernDayTime } from '../../../lib/dateFormat'
 import { AlertTriangleIcon, ChevronDownIcon } from '../../ui/AppIcons'
 import type { SyncSource } from './syncSources'
 
@@ -44,7 +45,7 @@ export default function DimeSyncWarnings({ source, warnings, password, onInspect
           <li key={idx} className="space-y-1 py-2.5">
             <p className="break-words font-semibold text-slate-900">
               {w.filename || w.subject || 'ใบยืนยัน'}
-              {w.received_at && <span className="ml-1.5 font-normal text-slate-500">{w.received_at}</span>}
+              {w.received_at && <span className="ml-1.5 font-normal text-slate-500">{westernDayTime(w.received_at)}</span>}
             </p>
             <p className="break-words leading-relaxed">{w.reason}</p>
             {w.message_id && (w.attachment_id || w.can_preview) && (

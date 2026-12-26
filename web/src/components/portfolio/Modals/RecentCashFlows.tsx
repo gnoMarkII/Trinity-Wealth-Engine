@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../../api/client'
 import type { ActualPortfolioStateDTO, CashFlowItemDTO } from '../../../api/types'
-import { formatThaiShortDate } from '../../../lib/dateFormat'
+import { westernDay } from '../../../lib/dateFormat'
 
 interface Props {
   portfolioId: string
@@ -50,14 +50,14 @@ export default function RecentCashFlows({ portfolioId, onUndone }: Props) {
       {error && <p role="alert" className="mt-1 font-semibold text-rose-700">{error}</p>}
       {!items && !error && <p className="mt-1 text-slate-500">กำลังโหลด...</p>}
       {entries?.length === 0 && (
-        <p className="mt-1 text-slate-500">ยังไม่มีรายการ (รายการเก่าดูได้ใน Trading Journal)</p>
+        <p className="mt-1 text-slate-500">ยังไม่มีรายการ</p>
       )}
       {!!entries?.length && (
         <ul className="mt-1 max-h-44 divide-y divide-slate-100 overflow-y-auto custom-scrollbar">
           {entries.map((item) => (
             <li key={item.event_id} className="flex items-center gap-3 py-2">
               <div className="min-w-0 flex-1">
-                <span className="text-slate-600">{formatThaiShortDate(item.date)}</span>
+                <span className="text-slate-600">{westernDay(item.date)}{item.history_only && ' · รายการเก่า'}</span>
                 {item.notes && <span className="block truncate text-slate-500" title={item.notes}>{item.notes}</span>}
               </div>
               <span

@@ -114,7 +114,7 @@ function MixHistory({ rows }: { rows: PerformanceSnapshotDTO[] }) {
         <div className="mt-2 text-xs text-amber-800">
           <p>บางวันยอดรวมของแต่ละประเภทไม่ตรงกับมูลค่าพอร์ต</p>
           <ul>
-            {warnings.slice(-3).map((row) => <li key={row.Date}>{`${row.Date}: ${row.coverage_warning}`}</li>)}
+            {warnings.slice(-3).map((row) => <li key={row.Date}>{`${longDay(row.Date)}: ${row.coverage_warning}`}</li>)}
           </ul>
         </div>
       )}

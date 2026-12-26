@@ -217,7 +217,7 @@ describe('PortfolioSummaryCards', () => {
 
     expect(screen.getByText('ผลประโยชน์สะสมตาม Statement')).toBeInTheDocument()
     expect(screen.getByText(/เทียบเงินต้นสะสม · ไม่ใช่ผลตอบแทนรายปี/)).toBeInTheDocument()
-    expect(screen.getAllByText('PVD ตาม Statement ณ 2026-06-30')).toHaveLength(2)
+    expect(screen.getAllByText('PVD ตาม Statement ณ 30 มิ.ย. 2026')).toHaveLength(2)
     expect(screen.getByText(/บันทึกพอร์ตล่าสุด/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'ดู/อัปเดต Statement PVD' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /อัปเดตราคาตลาด/ })).not.toBeInTheDocument()

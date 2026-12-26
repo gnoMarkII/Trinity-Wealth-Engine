@@ -8,7 +8,14 @@ import re
 import uuid
 from typing import Dict, List, Optional, Literal, Tuple
 
-from tools.portfolio.domain.constants import _FLOAT_EPS, _MONEY_DP, CASH_THB_SYMBOL, CASH_USD_SYMBOL, _CASH_SYMBOLS
+from tools.portfolio.domain.constants import (
+    _CASH_SYMBOLS,
+    _FLOAT_EPS,
+    _MONEY_DP,
+    CASH_THB_SYMBOL,
+    CASH_USD_SYMBOL,
+    HISTORY_ONLY_FLOW,
+)
 from tools.portfolio.domain.models import PortfolioState, Holding, DividendRound, IncomeRecord, _now_iso
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.events import SystemJournalEvent
@@ -118,7 +125,14 @@ class PortfolioCashFlowService:
         notes: str = "",
         portfolio_id: str = "default",
         idempotency_key: Optional[str] = None,
+        history_only: bool = False,
     ) -> PortfolioState:
+        """Record a deposit or withdrawal.
+
+        Args:
+            history_only: The money is already in today's figures, such as a deposit of an earlier year,
+                so only the record is kept and cash stays as it is.
+        """
         _, state = self._manage_cash_flow_internal(
             amount=amount,
             action=action,
@@ -128,6 +142,7 @@ class PortfolioCashFlowService:
             notes=notes,
             portfolio_id=portfolio_id,
             idempotency_key=idempotency_key,
+            history_only=history_only,
         )
         return state
 
@@ -142,6 +157,7 @@ class PortfolioCashFlowService:
         portfolio_id: str = "default",
         idempotency_key: Optional[str] = None,
         reverses: Optional[Dict] = None,
+        history_only: bool = False,
     ) -> Tuple[str, PortfolioState]:
         try:
             amount_decimal = Decimal(str(amount))
@@ -157,6 +173,9 @@ class PortfolioCashFlowService:
         if currency not in ("THB", "USD"):
             raise ValueError("currency ต้องเป็น 'THB' หรือ 'USD'")
 
+        if history_only and not date:
+            raise ValueError("รายการเก่าต้องระบุวันที่")
+
         pid = validate_portfolio_id(portfolio_id)
         idempotency_key = str(idempotency_key or f"cashflow-{uuid.uuid4().hex}").strip()
         if not idempotency_key:
@@ -169,6 +188,7 @@ class PortfolioCashFlowService:
             "date": str(date or ""),
             "exchange_rate": str(exchange_rate) if exchange_rate is not None else None,
             "notes": str(notes or "").strip(),
+            **({"history_only": True} if history_only else {}),
         }
         request_digest = hashlib.sha256(
             json.dumps(request_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -208,11 +228,15 @@ class PortfolioCashFlowService:
                         date_str=occurred_at_utc[:10], fallback_rate=None
                     )
                     candidate = Decimal(str(fetched_rate))
-                    if candidate.is_finite() and candidate > Decimal("0") and fetched_source in ("historical", "live"):
+                    # Today's rate says nothing about an old deposit
+                    usable = ("historical",) if history_only else ("historical", "live")
+                    if candidate.is_finite() and candidate > Decimal("0") and fetched_source in usable:
                         fx_rate_decimal = candidate
                         fx_source_id = f"market_price_provider:{fetched_source}"
                 except Exception:
                     fx_rate_decimal = None
+                if history_only and fx_rate_decimal is None:
+                    raise ValueError(f"หาเรท USD/THB ของวันที่ {occurred_at_utc[:10]} ไม่ได้ กรุณากรอกเรทของวันนั้นเอง")
                     fx_source_id = None
 
         lookup_event = getattr(self.repo, "get_cash_flow_event", None)
@@ -236,29 +260,31 @@ class PortfolioCashFlowService:
                 e["event_id"] == reverses["event_id"] for e in self._recorded_cash_flows(pid)
             ):
                 raise ValueError("พอร์ตนี้ถูกรีเซ็ตไปแล้ว จึงยกเลิกรายการเดิมไม่ได้")
-            if currency == "USD" and fx_rate_decimal is not None:
-                seed_fx_if_missing(state, fx_rate_decimal)
-            cash = _require_cash(state, currency)
-
-            if action == "withdraw":
-                if apply_cash_delta(cash.units, 0) < amount_decimal:
+            if history_only:
+                outcome = "รายการเก่า ไม่เปลี่ยนเงินสด"
+            else:
+                if currency == "USD" and fx_rate_decimal is not None:
+                    seed_fx_if_missing(state, fx_rate_decimal)
+                cash = _require_cash(state, currency)
+                if action == "withdraw" and apply_cash_delta(cash.units, 0) < amount_decimal:
                     raise ValueError(
                         f"เงินสด {currency} ไม่พอ (ต้องการ {amount_float:,.2f} มี {cash.units:,.2f})"
                     )
-                cash.units = apply_cash_delta(cash.units, -amount_decimal)
-            else:
-                cash.units = apply_cash_delta(cash.units, amount_decimal)
+                cash.units = apply_cash_delta(cash.units, amount_decimal if action == "deposit" else -amount_decimal)
+                recalc_all(state)
+                outcome = f"CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
 
             res_str = (
                 f"[{action.upper()}] {currency} | "
                 f"{'+' if action == 'deposit' else '-'}{amount_decimal:,.2f} {currency} | "
-                f"CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+                f"{outcome}"
             )
 
             content = f"**[CASH FLOW NOTE]** {action.upper()} {amount_float:,.2f} {currency}"
+            if history_only:
+                content += f" ({outcome})"
             if notes and notes.strip():
                 content += f" — {notes.strip()}"
-            recalc_all(state)
             signed_native_amount = amount_decimal if action == "deposit" else -amount_decimal
             signed_thb_amount = (
                 (signed_native_amount * fx_rate_decimal).quantize(Decimal("0.01"))
@@ -278,7 +304,7 @@ class PortfolioCashFlowService:
                 "occurred_on": str(date).strip()[:10] if date else _now_iso()[:10],
                 "notes": str(notes or "").strip(),
                 "reverses_event_id": reverses["event_id"] if reverses is not None else None,
-                "flow_kind": "EXTERNAL_CONTRIBUTION",
+                "flow_kind": HISTORY_ONLY_FLOW if history_only else "EXTERNAL_CONTRIBUTION",
                 "flow_coverage_status": "COMPLETE" if signed_thb_amount is not None else "MISSING_FX",
             }
             commit_mutation(
@@ -306,7 +332,7 @@ class PortfolioCashFlowService:
         reader = getattr(self.repo, "cash_flow_events_since_reset", None)
         return reader(portfolio_id) if callable(reader) else []
 
-    def list_cash_flows(self, portfolio_id: str = "default", limit: int = 20) -> List[Dict]:
+    def list_cash_flows(self, portfolio_id: str = "default", limit: int = 200) -> List[Dict]:
         """Recorded deposits and withdrawals, newest first."""
         events = self._recorded_cash_flows(validate_portfolio_id(portfolio_id))
         undone = {e["payload"].get("reverses_event_id") for e in events}
@@ -318,6 +344,7 @@ class PortfolioCashFlowService:
                 "currency": e["currency"],
                 "date": e["payload"].get("occurred_on") or e["occurred_at_utc"][:10],
                 "notes": e["payload"].get("notes") or "",
+                "history_only": e["flow_kind"] == HISTORY_ONLY_FLOW,
                 "reverses_event_id": e["payload"].get("reverses_event_id"),
                 "can_undo": e["payload"].get("reverses_event_id") is None and e["event_id"] not in undone,
             }
@@ -341,6 +368,9 @@ class PortfolioCashFlowService:
             # One key per entry, so pressing twice cancels once.
             idempotency_key=f"undo-{event_id}",
             reverses=original,
+            # What never moved cash must not move it on the way back
+            history_only=original["flow_kind"] == HISTORY_ONLY_FLOW,
+            date=original["payload"].get("occurred_on") if original["flow_kind"] == HISTORY_ONLY_FLOW else None,
         )
         return state
 

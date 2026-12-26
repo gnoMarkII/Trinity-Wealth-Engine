@@ -910,6 +910,7 @@ export interface CashFlowPayload {
   exchange_rate?: number | null
   date?: string | null
   notes?: string
+  history_only?: boolean
 }
 
 export type CashFlowItemDTO = components['schemas']['CashFlowItemDTO']

@@ -1,10 +1,31 @@
 /** Shared Thai short date formatter (e.g. "20 ธ.ค. 2569") for consistent dates across Equity pages. */
+import { longDay } from './yearlyReport'
 
 const THAI_SHORT_FORMATTER = new Intl.DateTimeFormat('th-TH', {
   day: 'numeric',
   month: 'short',
   year: 'numeric',
 })
+
+const RECORDED = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}.*)?$/
+
+/**
+ * "20 ธ.ค. 2026" for the Portfolio page, where years follow the trade confirmations.
+ *
+ * Takes a plain day or a moment, shown on the user's clock; anything else comes back as it is.
+ */
+export function westernDay(value: string): string {
+  if (!RECORDED.test(value)) return value
+  return longDay(value.length === 10 ? value : localDateKey(new Date(value)))
+}
+
+/** As westernDay, with the time when there is one. */
+export function westernDayTime(value: string): string {
+  if (!RECORDED.test(value) || value.length === 10) return westernDay(value)
+  const at = new Date(value)
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${westernDay(value)} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+}
 
 /** YYYY-MM-DD of the day on the user's clock; toISOString() gives yesterday before 07:00 in Thailand. */
 export function localDateKey(date: Date = new Date()): string {

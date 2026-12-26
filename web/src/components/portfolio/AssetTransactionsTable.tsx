@@ -2,6 +2,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import type { TransactionItemDTO, TransactionSummaryDTO, ActualPortfolioStateDTO, ActualHoldingDTO } from '../../api/types'
 import { api } from '../../api/client'
+import { westernDay, westernDayTime } from '../../lib/dateFormat'
+import { PHONE_QUERY, useMediaQuery } from '../../hooks/useMediaQuery'
 import { formatTHB } from '../../utils/formatters'
 import { actionName, cancelledTradeIds, readableNote } from '../../lib/cancelledTrades'
 import { TradeIcon, EditIcon, PlusIcon, DeleteIcon } from './icons/PortfolioIcons'
@@ -47,7 +49,10 @@ export default function AssetTransactionsTable({
   const [currencyView, setCurrencyView] = useState<'NATIVE' | 'THB'>('NATIVE')
 
   // Pagination
-  const [pageSize, setPageSize] = useState<number>(50)
+  const [chosenPageSize, setPageSize] = useState<number | null>(null)
+  // A trade is a tall card on a phone, so 50 of them put the page buttons many screens away
+  const phone = useMediaQuery(PHONE_QUERY)
+  const pageSize = chosenPageSize ?? (phone ? 10 : 50)
   const [currentPage, setCurrentPage] = useState<number>(1)
 
   // Full Edit Modal State
@@ -529,8 +534,8 @@ export default function AssetTransactionsTable({
                     </td>
 
                     {/* Date; noon stands for "no time given" */}
-                    <td className="col-start-1 row-start-3 wide:py-3.5 wide:px-3 align-top text-slate-600 font-mono tabular-nums text-xs sm:text-sm whitespace-nowrap">
-                      {tradeDay}
+                    <td className="col-start-1 row-start-3 wide:py-3.5 wide:px-3 align-top text-slate-600 tabular-nums text-xs sm:text-sm whitespace-nowrap">
+                      {westernDay(tradeDay ?? '')}
                       {tradeTime && tradeTime !== '12:00:00' && (
                         <span className="ml-1.5 wide:ml-0 wide:block text-xs text-slate-400">{tradeTime}</span>
                       )}
@@ -867,7 +872,7 @@ export default function AssetTransactionsTable({
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">วันที่:</span>
-  <span className="font-mono text-slate-600">{deletingTx.timestamp}</span>
+  <span className="font-mono text-slate-600">{westernDayTime(deletingTx.timestamp)}</span>
               </div>
             </div>
 

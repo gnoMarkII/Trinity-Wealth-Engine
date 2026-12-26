@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import Modal from '../../ui/Modal'
 import { api } from '../../../api/client'
 import type { DimeBatchScanWarningEvent, DimePdfTextResponseDTO } from '../../../api/types'
+import { westernDayTime } from '../../../lib/dateFormat'
 
 interface Props {
   warning: DimeBatchScanWarningEvent
@@ -132,7 +133,7 @@ export default function DimePdfViewerModal({ warning, password, source = 'dime',
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              {warning.subject || 'Confirmation Note'} {warning.received_at ? `• ได้รับเมื่อ ${warning.received_at}` : ''}
+              {warning.subject || 'Confirmation Note'} {warning.received_at ? `• ได้รับเมื่อ ${westernDayTime(warning.received_at)}` : ''}
             </p>
           </div>
         </div>
