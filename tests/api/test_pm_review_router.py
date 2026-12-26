@@ -55,7 +55,7 @@ def test_sign_off_morning_review_endpoint(authed_client: TestClient):
         "/api/manager/pm-review/sign-off",
         json={
             "review_date": r_date,
-            "signed_off_by": "CHINO_PM",
+            "signed_off_by": "DEMO_PM",
             "notes": "Morning allocations verified.",
             "packet_sha256": sha,
             "verified_sample_ids": sample_ids,
@@ -221,7 +221,7 @@ def test_sign_off_missing_checksum_rejected(authed_client):
         "/api/manager/pm-review/sign-off",
         json={
             "review_date": "2026-11-06",
-            "signed_off_by": "CHINO_PM",
+            "signed_off_by": "DEMO_PM",
             "notes": "Missing checksum test",
         },
     )

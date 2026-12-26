@@ -292,7 +292,7 @@ export const MorningDeltaCard: React.FC<MorningDeltaCardProps> = ({
               className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 font-mono text-[11px] font-bold text-emerald-800 shadow-sm"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              SIGNED OFF ({packet.signoff_info?.signed_off_by || 'CHINO_PM'})
+              SIGNED OFF ({packet.signoff_info?.signed_off_by || 'HUMAN_PM'})
             </span>
           ) : (
             <span

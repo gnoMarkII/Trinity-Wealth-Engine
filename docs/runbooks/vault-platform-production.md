@@ -17,7 +17,7 @@ the single external runtime root resolved by `tools/archivist/runtime_layout.py`
 Production defaults:
 
 ```powershell
-Set-Location C:\ChinoDoc\Projects\Claude\invest-agents
+Set-Location C:\path\to\Trinity-Wealth-Engine
 $vault = "memories"
 $runtime = "data\vault_runtime"
 ```

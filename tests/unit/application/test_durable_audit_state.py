@@ -73,7 +73,7 @@ def test_catalyst_service_durable_persistence(tmp_path: Path):
     reviewed = svc1.review_exception(
         exception_id=target_ex.exception_id,
         human_assessment="Reschedule acknowledged; negligible NAV impact.",
-        reviewer="CHINO_PM",
+        reviewer="DEMO_PM",
         date_overrides={"CAT-001": "2026-11-05"},
     )
     assert reviewed is not None
@@ -85,7 +85,7 @@ def test_catalyst_service_durable_persistence(tmp_path: Path):
     reloaded_exceptions = svc2.scan_exceptions(date_overrides={"CAT-001": "2026-11-05"})
     reloaded_target = next(e for e in reloaded_exceptions if e.catalyst_id == "CAT-001")
     assert reloaded_target.status == "ACKNOWLEDGED"
-    assert "[CHINO_PM] Reschedule acknowledged" in (reloaded_target.human_assessment or "")
+    assert "[DEMO_PM] Reschedule acknowledged" in (reloaded_target.human_assessment or "")
 
 
 def test_estimate_ledger_durable_persistence(tmp_path: Path):

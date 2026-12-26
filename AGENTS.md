@@ -71,6 +71,6 @@ flowchart TD
 ## 4. 🗺️ Context Map (Nested Scoping)
 
 For detailed domain-specific conventions, refer to the nested `AGENTS.md` files:
-- [Agents Guidelines](file:///c:/ChinoDoc/Projects/Claude/invest-agents/agents/AGENTS.md): Tool harness, prompt loading, LangGraph ReAct agents.
-- [API Guidelines](file:///c:/ChinoDoc/Projects/Claude/invest-agents/api/AGENTS.md): REST endpoints, saga orchestrators, lease fencing, status codes.
-- [Web Guidelines](file:///c:/ChinoDoc/Projects/Claude/invest-agents/web/AGENTS.md): React 19, Vite, TypeScript, Tailwind/CSS conventions.
+- [Agents Guidelines](agents/AGENTS.md): Tool harness, prompt loading, LangGraph ReAct agents.
+- [API Guidelines](api/AGENTS.md): REST endpoints, saga orchestrators, lease fencing, status codes.
+- [Web Guidelines](web/AGENTS.md): React 19, Vite, TypeScript, Tailwind/CSS conventions.

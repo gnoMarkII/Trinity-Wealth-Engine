@@ -297,13 +297,13 @@ def test_indexed_text_hash_handles_html_entities_and_escaped_backslashes():
     local_md = (
         "- **Summary:** The S&amp;P 500 &#8216;rally&#8217; &nbsp;&nbsp; &#8220;steady&#8221; &#8211; more&#8230; &zwnj;\n"
         "```json\n"
-        '{"store_path": "C:\\\\ChinoDoc\\\\Projects\\\\digest_store.json", "spread_bps": 287.5}\n'
+        '{"store_path": "C:\\\\DemoDocs\\\\Projects\\\\digest_store.json", "spread_bps": 287.5}\n'
         "```\n"
     )
     remote_dom_text = (
         "Summary:\n\n The S&P 500 ‘rally’  “steady” – more… \u200c\n\n"
         "json\n\n"
-        '{"store_path": "C:\\ChinoDoc\\Projects\\digest_store.json", "spread_bps": 287.5}\n'
+        '{"store_path": "C:\\DemoDocs\\Projects\\digest_store.json", "spread_bps": 287.5}\n'
     )
     assert pipeline._indexed_text_hash(local_md) == pipeline._indexed_text_hash(remote_dom_text)
     assert pipeline._indexed_text_hash(local_md) != pipeline._indexed_text_hash(

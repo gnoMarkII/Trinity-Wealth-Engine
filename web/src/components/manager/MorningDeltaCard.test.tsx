@@ -89,7 +89,7 @@ describe('MorningDeltaCard Component', () => {
         signoff_id: 'SIG-001',
         review_date: '2026-11-02',
         status: 'SIGNED_OFF',
-        signed_off_by: 'CHINO_PM',
+        signed_off_by: 'DEMO_PM',
         signed_off_at_utc: '2026-11-02T16:00:00Z',
         acknowledged_exceptions_count: 1,
         notes: 'Verified allocations.',
@@ -99,7 +99,7 @@ describe('MorningDeltaCard Component', () => {
 
     render(<MorningDeltaCard initialPacket={signedOffPacket} />)
     expect(screen.getByTestId('status-signed-off')).toBeInTheDocument()
-    expect(screen.getByText('SIGNED OFF (CHINO_PM)')).toBeInTheDocument()
+    expect(screen.getByText('SIGNED OFF (DEMO_PM)')).toBeInTheDocument()
   })
 
   it('opens sign-off modal and calls signOffMorningReview API upon confirmation', async () => {

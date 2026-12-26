@@ -176,7 +176,7 @@ def test_pm_review_signoff_flow(memory_db):
         conn=memory_db,
         signoff_id="SIG-20261102",
         review_date="2026-11-02",
-        signed_off_by="CHINO_PM",
+        signed_off_by="DEMO_PM",
         signed_off_at_utc="2026-11-02T16:00:00Z",
         acknowledged_exceptions_count=2,
         notes="All margins re-checked; approved holding position.",
@@ -185,7 +185,7 @@ def test_pm_review_signoff_flow(memory_db):
 
     signoff = get_signoff(memory_db, "2026-11-02")
     assert signoff is not None
-    assert signoff["signed_off_by"] == "CHINO_PM"
+    assert signoff["signed_off_by"] == "DEMO_PM"
     assert signoff["acknowledged_exceptions_count"] == 2
     assert signoff["packet_sha256"] == "abc123sha256"
 

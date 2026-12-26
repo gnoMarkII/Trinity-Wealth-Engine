@@ -120,19 +120,19 @@ def test_sign_off_morning_review():
 
     result = pm_svc.sign_off(
         review_date="2026-11-02",
-        signed_off_by="CHINO_PM",
+        signed_off_by="DEMO_PM",
         notes="Reviewed morning briefing. Allocations on track.",
         packet_sha256=current_packet.packet_sha256,
         verified_sample_ids=sample_ids,
     )
     assert result["status"] == "SIGNED_OFF"
-    assert result["signed_off_by"] == "CHINO_PM"
+    assert result["signed_off_by"] == "DEMO_PM"
 
     # Re-building packet now shows SIGNED_OFF
     packet = pm_svc.build_morning_packet(review_date="2026-11-02")
     assert packet.status == "SIGNED_OFF"
     assert packet.signoff_info is not None
-    assert packet.signoff_info["signed_off_by"] == "CHINO_PM"
+    assert packet.signoff_info["signed_off_by"] == "DEMO_PM"
 
 
 def test_build_morning_packet_with_advisory_and_coverage():
@@ -399,7 +399,7 @@ def test_sign_off_records_verified_sample_ids():
     with pytest.raises(ValueError, match="Invalid verified sample ID"):
         pm_svc.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             verified_sample_ids=["SMP-FORGED-999"],
             packet_sha256=packet.packet_sha256,
         )
@@ -408,7 +408,7 @@ def test_sign_off_records_verified_sample_ids():
     with pytest.raises(ValueError, match="Packet SHA-256 checksum is mandatory"):
         pm_svc.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             packet_sha256="",
         )
 
@@ -416,7 +416,7 @@ def test_sign_off_records_verified_sample_ids():
     with pytest.raises(ValueError, match="Review sample verification required"):
         pm_svc.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             packet_sha256=packet.packet_sha256,
             verified_sample_ids=[],
         )
@@ -425,7 +425,7 @@ def test_sign_off_records_verified_sample_ids():
     with pytest.raises(ValueError, match="Packet SHA-256 mismatch"):
         pm_svc.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             packet_sha256="0" * 64,
             verified_sample_ids=valid_samples[:1],
         )
@@ -434,7 +434,7 @@ def test_sign_off_records_verified_sample_ids():
     with pytest.raises(ValueError, match="inspect every packet sample"):
         pm_svc.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             packet_sha256=packet.packet_sha256,
             verified_sample_ids=valid_samples[:1],
         )
@@ -443,7 +443,7 @@ def test_sign_off_records_verified_sample_ids():
     verified = list(reversed(valid_samples)) + [valid_samples[0]]
     result = pm_svc.sign_off(
         review_date="2026-11-05",
-        signed_off_by="CHINO_PM",
+        signed_off_by="DEMO_PM",
         notes="Sample checks confirmed.",
         verified_sample_ids=verified,
         packet_sha256=packet.packet_sha256,
@@ -484,7 +484,7 @@ def test_sign_off_requires_and_persists_pending_exception_acknowledgements():
     with pytest.raises(ValueError, match="Exception acknowledgement required"):
         service.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             packet_sha256=packet.packet_sha256,
             verified_sample_ids=sample_ids,
             acknowledged_exception_ids=[],
@@ -493,7 +493,7 @@ def test_sign_off_requires_and_persists_pending_exception_acknowledgements():
     with pytest.raises(ValueError, match="not a pending exception"):
         service.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             packet_sha256=packet.packet_sha256,
             verified_sample_ids=sample_ids,
             acknowledged_exception_ids=["EXC-FORGED"],
@@ -501,7 +501,7 @@ def test_sign_off_requires_and_persists_pending_exception_acknowledgements():
 
     result = service.sign_off(
         review_date="2026-11-05",
-        signed_off_by="CHINO_PM",
+        signed_off_by="DEMO_PM",
         packet_sha256=packet.packet_sha256,
         verified_sample_ids=sample_ids,
         acknowledged_exception_ids=["EXC-PENDING-1"],
@@ -544,7 +544,7 @@ def test_sign_off_fails_when_repository_cannot_persist_required_acknowledgements
     with pytest.raises(SignoffPersistenceUnavailable, match="cannot durably store exception acknowledgements"):
         service.sign_off(
             review_date="2026-11-05",
-            signed_off_by="CHINO_PM",
+            signed_off_by="DEMO_PM",
             packet_sha256=packet.packet_sha256,
             verified_sample_ids=sample_ids,
             acknowledged_exception_ids=["EXC-PENDING-2"],
@@ -562,7 +562,7 @@ def test_sign_off_portfolio_isolation():
     res_a = pm_svc.sign_off(
         review_date="2026-11-05",
         portfolio_id="fund_alpha",
-        signed_off_by="CHINO_PM",
+        signed_off_by="DEMO_PM",
         notes="Alpha signed off",
         packet_sha256=packet_a_initial.packet_sha256,
         verified_sample_ids=sample_ids,
