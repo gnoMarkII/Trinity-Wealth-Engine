@@ -1,0 +1,10 @@
+#!/bin/sh
+# Turn on once per clone: git config core.hooksPath .githooks
+root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+for python in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" python3 python; do
+  if command -v "$python" >/dev/null 2>&1; then
+    PYTHONUTF8=1 exec "$python" "$(git rev-parse --show-toplevel)/scripts/check_private_data.py" --staged
+  fi
+done
+echo "Python was not found, so private data could not be checked. Commit stopped."
+exit 1

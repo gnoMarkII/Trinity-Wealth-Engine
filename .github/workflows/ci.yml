@@ -9,6 +9,13 @@ on:
   pull_request:
 
 jobs:
+  private-data:
+    name: No private data or secrets in the files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_private_data.py --all
+
   web:
     name: Web UI (lint + typecheck + test + build)
     runs-on: ubuntu-latest

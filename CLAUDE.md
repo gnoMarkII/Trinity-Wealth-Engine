@@ -138,6 +138,9 @@
 ### 5.5 PII Gateway & Secret Safety
 * ข้อมูล PII และ Secrets (เช่น API Keys, เลขบัตรประชาชน, เลขบัญชีธนาคารไทย, อีเมล, เบอร์โทร) ต้องถูก Redact ผ่าน `core/security.py` (`redact_for_egress` / `sanitize_messages_for_llm`) ก่อนส่งไปยัง External LLM หรือเขียนลง Log เสมอ ห้าม Bypass
 * ห้าม Hardcode API Keys ลงในโค้ด ต้องโหลดผ่าน `.env` และ `os.getenv()` เสมอ
+* **Repo นี้เป็นสาธารณะ:** ตัวอย่างในเทสต์ Fixture คอมเมนต์ และเอกสาร ต้องเป็นข้อมูลสมมติเท่านั้น ห้ามคัดลอกชื่อ เลขบัญชี เลขเอกสาร หรือรายการซื้อขายจริงมาใช้
+* `scripts/check_private_data.py` ตรวจทุก commit ผ่าน `.githooks/pre-commit` (เปิดใช้ครั้งเดียวต่อเครื่อง: `git config core.hooksPath .githooks`) ห้ามข้ามด้วย `--no-verify` และก่อน push ให้รันแบบ `--all`
+* คำต้องห้ามอยู่ใน `data/private_words.txt` ในเครื่องเท่านั้น ห้าม commit เมื่อมีบัญชีใหม่ให้เพิ่มเลขบัญชีลงไป
 
 ---
 
@@ -173,6 +176,7 @@
 3. **Green Test Gate:** ก่อนส่งมอบงานทุกครั้ง โค้ดต้องผ่านการทดสอบครบถ้วน:
    - Architecture AST Rules: `.venv\Scripts\pytest tests/architecture/ -v`
    - OpenAPI Contract: `.venv\Scripts\pytest tests/api/test_openapi_contract.py -v`
+   - Private Data Check: `.venv\Scripts\python scripts/check_private_data.py --all`
    - Frontend OpenAPI Type Sync: `npm --prefix web run check:types`
    - Frontend Lint, Typecheck & Tests: `npm --prefix web run lint`, `npm --prefix web run typecheck`, และ `npm --prefix web test -- --run`
 

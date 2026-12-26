@@ -13,6 +13,8 @@
 * `audit_macro_page_data.py` — ตรวจสอบ AI lineage integrity และข้อมูล Macro page ควบคุมโดย `tests/tools/macro/test_ai_data_lineage.py`
 * `migrate_investor_principles_v2.py` — ตรวจสอบและย้าย Investor Essence principles ควบคุมโดย `tests/unit/investor_essence/test_d9_migration_and_audit.py`
 
+* `check_private_data.py` — กันข้อมูลส่วนตัวและ API Key ขึ้น GitHub ทำงานก่อนทุก commit (`.githooks/pre-commit`) และใน CI ควบคุมโดย `tests/unit/scripts/test_check_private_data.py`
+
 ### 2. 📊 Macro Intelligence & Pipeline Tooling
 * `run_daily_macro_strategy.py` — สคริปต์รันไปป์ไลน์วิเคราะห์กลยุทธ์ Macro ประจำวัน
 * `recommit_macro_strategy.py` — รันและซิงค์ Macro strategy notes เข้าสู่ระบบ
