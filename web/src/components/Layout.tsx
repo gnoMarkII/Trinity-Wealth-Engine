@@ -16,6 +16,7 @@ function resolveSectionKey(pathname: string): string {
   if (pathname.startsWith('/equity')) return 'equity'
   if (pathname.startsWith('/funds')) return 'funds'
   if (pathname.startsWith('/screener')) return 'screener'
+  if (pathname.startsWith('/arena')) return 'arena'
   if (pathname.startsWith('/data-status')) return 'data-status'
   return 'default'
 }
@@ -30,6 +31,7 @@ const SECTION_LABELS: Record<string, string> = {
   equity: 'Equity Analysis',
   funds: 'Fund Analysis',
   screener: 'Stock Screener',
+  arena: 'Stock Arena',
   'data-status': 'สถานะระบบ',
   default: 'Money ReRoute',
 }

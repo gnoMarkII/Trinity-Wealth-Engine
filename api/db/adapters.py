@@ -13,7 +13,8 @@ adapter boundary and contains only connection/row mapping concerns.
 
 from collections import Counter
 from contextlib import closing, contextmanager
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 import hashlib
 import json
 import sqlite3
@@ -21,6 +22,15 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Dict, Sequence
 
+from application.arena.ports import (
+    ArenaStorePort,
+    Booking,
+    Decision,
+    Round,
+    RoundPacket,
+    Season,
+    SeasonConflictError,
+)
 from application.equity.notebooklm_export_ports import (
     EquityExportRecord,
     EquityExportRepositoryPort,
@@ -34,10 +44,23 @@ from application.resilience.data_health_service import DataHealthStorePort
 from application.resilience.health_service import DatabaseHealthPort
 from application.roundtable.ports import RoundtableSessionRepoPort
 from application.thesis.ports import ThesisExceptionStorePort
+from core.arena.models import (
+    Bar,
+    Contestant,
+    Correction,
+    DayValue,
+    Pick,
+    Rules,
+    Session,
+    Settlement,
+    Stock,
+    Trade,
+)
 from core.data_health.state import Report, SourceState
 from core.roundtable.models import RoundtableSession, RoundtableTurn
 from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
 import api.db.repositories.advisor_chat_repository as advisor_chat_repo_dao
+import api.db.repositories.arena_repository as arena_repo_dao
 import api.db.repositories.data_health_repository as data_health_repo_dao
 import api.db.repositories.equity_export_repository as equity_export_repo_dao
 import api.db.repositories.macro_export_repository as macro_export_repo_dao
@@ -1468,6 +1491,218 @@ class SqliteDataHealthAdapter(_SqliteAdapterBase, DataHealthStorePort):
             for row in data_health_repo_dao.load_daily(conn, since.isoformat()):
                 out.setdefault(row["dataset"], {}).setdefault(row["day"], {})[row["outcome"]] = row["times"]
         return out
+
+
+class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
+    """The simulated stock league. Each call is one transaction."""
+
+    def latest_season(self) -> Optional[Season]:
+        with self._connection() as conn:
+            row = arena_repo_dao.latest_season(conn)
+        if row is None:
+            return None
+        return Season(
+            id=row["season_id"],
+            status=row["status"],
+            practice=bool(row["practice"]),
+            first_month=row["first_month"],
+            rules=Rules.from_dict(json.loads(row["rules_json"])),
+            created_at=datetime.fromisoformat(row["created_at"]),
+            last_run_at=datetime.fromisoformat(row["last_run_at"]) if row["last_run_at"] else None,
+            last_error=row["last_error"],
+        )
+
+    def create_season(
+        self, practice: bool, first_month: str, rules: Rules, contestants: Sequence[Contestant], now: datetime
+    ) -> Season:
+        try:
+            with self._connection(write=True) as conn:
+                season_id = arena_repo_dao.insert_season(
+                    conn, practice, first_month, json.dumps(rules.to_dict()), now.isoformat()
+                )
+                arena_repo_dao.insert(
+                    conn, "arena_contestants", season_id,
+                    [(i, c.id, c.name, c.kind, c.recipe) for i, c in enumerate(contestants)],
+                )
+        except sqlite3.IntegrityError as exc:
+            raise SeasonConflictError("มีฤดูกาลที่กำลังแข่งอยู่แล้ว") from exc
+        return Season(season_id, "active", practice, first_month, rules, now)
+
+    def end_season(self, season_id: int, status: str, now: datetime) -> bool:
+        with self._connection(write=True) as conn:
+            return arena_repo_dao.end_season(conn, season_id, status, now.isoformat())
+
+    def note_run(self, season_id: int, now: datetime, error: Optional[str]) -> None:
+        with self._connection(write=True) as conn:
+            arena_repo_dao.note_run(conn, season_id, now.isoformat(), error)
+
+    def _rows(self, table: str, season_id: int) -> List[sqlite3.Row]:
+        with self._connection() as conn:
+            return arena_repo_dao.rows(conn, table, season_id)
+
+    def contestants(self, season_id: int) -> List[Contestant]:
+        return [
+            Contestant(r["contestant_id"], r["name"], r["kind"], r["recipe"])
+            for r in self._rows("arena_contestants", season_id)
+        ]
+
+    def rounds(self, season_id: int) -> List[Round]:
+        return [
+            Round(
+                r["number"], r["month"], datetime.fromisoformat(r["submitted_at"]), date.fromisoformat(r["fill_on"]),
+                date.fromisoformat(r["list_as_of"]), r["recipe_version"],
+            )
+            for r in self._rows("arena_rounds", season_id)
+        ]
+
+    def open_round(self, season_id: int, opened: Round, packet: RoundPacket, decisions: Sequence[Decision]) -> bool:
+        def stocks(items: Sequence[Stock]) -> List[Dict[str, Any]]:
+            return [
+                {"symbol": s.symbol, "name": s.name, "sector": s.sector, "ranks": dict(s.ranks), "member_of": s.member_of}
+                for s in items
+            ]
+
+        payload = {
+            "pool": stocks(packet.pool),
+            "outside_pool": stocks(packet.outside_pool),
+            "random_books": packet.random_books,
+            "random_seed": packet.random_seed,
+        }
+        with self._connection(write=True) as conn:
+            months = {r["month"] for r in arena_repo_dao.rows(conn, "arena_rounds", season_id)}
+            if opened.month in months or not arena_repo_dao.is_active(conn, season_id):
+                return False
+            arena_repo_dao.insert(conn, "arena_rounds", season_id, [(
+                opened.number, opened.month, opened.submitted_at.isoformat(), opened.fill_on.isoformat(),
+                opened.list_as_of.isoformat(), opened.recipe_version,
+            )])
+            arena_repo_dao.insert(
+                conn, "arena_packets", season_id, [(opened.number, json.dumps(payload, ensure_ascii=False))]
+            )
+            arena_repo_dao.insert(conn, "arena_decisions", season_id, [
+                (
+                    d.round_number, d.contestant_id,
+                    json.dumps([[p.symbol, str(p.weight), p.reason] for p in d.picks], ensure_ascii=False), d.seed,
+                )
+                for d in decisions
+            ])
+        return True
+
+    def decisions(self, season_id: int) -> List[Decision]:
+        return [
+            Decision(
+                r["round_number"], r["contestant_id"],
+                tuple(Pick(symbol, Decimal(weight), reason) for symbol, weight, reason in json.loads(r["picks_json"])),
+                r["seed"],
+            )
+            for r in self._rows("arena_decisions", season_id)
+        ]
+
+    def packets(self, season_id: int) -> Dict[int, RoundPacket]:
+        def stocks(items: List[Dict[str, Any]]) -> List[Stock]:
+            return [Stock(**{**s, "member_of": tuple(s["member_of"])}) for s in items]
+
+        found = {}
+        for r in self._rows("arena_packets", season_id):
+            raw = json.loads(r["payload_json"])
+            found[r["round_number"]] = RoundPacket(
+                stocks(raw["pool"]), stocks(raw["outside_pool"]), raw["random_books"], raw["random_seed"]
+            )
+        return found
+
+    def sessions(self, season_id: int) -> List[Session]:
+        by_day: Dict[str, Dict[str, Bar]] = {}
+        for r in self._rows("arena_prices", season_id):
+            by_day.setdefault(r["day"], {})[r["symbol"]] = Bar(
+                None if r["open"] is None else Decimal(r["open"]),
+                Decimal(r["close"]), Decimal(r["dividend"]), Decimal(r["split"]),
+            )
+        return [Session(date.fromisoformat(day), bars) for day, bars in by_day.items()]
+
+    def corrections(self, season_id: int) -> List[Correction]:
+        return [
+            Correction(
+                r["symbol"], date.fromisoformat(r["ex_day"]), r["kind"], Decimal(r["amount"]),
+                date.fromisoformat(r["booked_on"]),
+            )
+            for r in self._rows("arena_corrections", season_id)
+        ]
+
+    def settlements(self, season_id: int) -> List[Settlement]:
+        return [
+            Settlement(
+                r["symbol"], Decimal(r["price"]), r["source"], datetime.fromisoformat(r["confirmed_at"]),
+                date.fromisoformat(r["effective_on"]),
+            )
+            for r in self._rows("arena_settlements", season_id)
+        ]
+
+    def add_settlement(self, season_id: int, settlement: Settlement) -> bool:
+        try:
+            with self._connection(write=True) as conn:
+                arena_repo_dao.insert(conn, "arena_settlements", season_id, [(
+                    settlement.symbol, str(settlement.price), settlement.source,
+                    settlement.confirmed_at.isoformat(), settlement.effective_on.isoformat(),
+                )])
+        except sqlite3.IntegrityError:
+            return False
+        return True
+
+    def book(self, season_id: int, after: Optional[date], booking: Booking) -> bool:
+        with self._connection(write=True) as conn:
+            last = arena_repo_dao.last_day(conn, season_id)
+            if last != (after.isoformat() if after else None) or not arena_repo_dao.is_active(conn, season_id):
+                return False
+            arena_repo_dao.insert(conn, "arena_prices", season_id, [
+                (
+                    s.day.isoformat(), symbol, None if bar.open is None else str(bar.open),
+                    str(bar.close), str(bar.dividend), str(bar.split),
+                )
+                for s in booking.sessions for symbol, bar in s.bars.items()
+            ])
+            arena_repo_dao.insert(conn, "arena_corrections", season_id, [
+                (c.symbol, c.ex_day.isoformat(), c.kind, str(c.amount), c.booked_on.isoformat())
+                for c in booking.corrections
+            ])
+            arena_repo_dao.insert(conn, "arena_daily_values", season_id, [
+                (d.day.isoformat(), name, str(d.value), str(d.cash)) for name, days in booking.values.items() for d in days
+            ])
+            seq = arena_repo_dao.next_seq(conn, season_id)
+            trades = [(name, t) for name, made in booking.trades.items() for t in made]
+            arena_repo_dao.insert(conn, "arena_trades", season_id, [
+                (
+                    seq + i, name, t.day.isoformat(), t.symbol, t.side, t.reason,
+                    str(t.shares), str(t.price), str(t.cost),
+                )
+                for i, (name, t) in enumerate(trades)
+            ])
+            arena_repo_dao.insert(conn, "arena_random_values", season_id, [
+                (day.isoformat(), json.dumps([str(v) for v in values])) for day, values in booking.random_values.items()
+            ])
+        return True
+
+    def values(self, season_id: int) -> Dict[str, List[DayValue]]:
+        found: Dict[str, List[DayValue]] = {}
+        for r in self._rows("arena_daily_values", season_id):
+            found.setdefault(r["contestant_id"], []).append(
+                DayValue(date.fromisoformat(r["day"]), Decimal(r["value"]), Decimal(r["cash"]))
+            )
+        return found
+
+    def trades(self, season_id: int) -> Dict[str, List[Trade]]:
+        found: Dict[str, List[Trade]] = {}
+        for r in self._rows("arena_trades", season_id):
+            found.setdefault(r["contestant_id"], []).append(Trade(
+                date.fromisoformat(r["day"]), r["symbol"], r["side"], r["reason"],
+                Decimal(r["shares"]), Decimal(r["price"]), Decimal(r["cost"]),
+            ))
+        return found
+
+    def random_values(self, season_id: int) -> Dict[date, List[Decimal]]:
+        return {
+            date.fromisoformat(r["day"]): [Decimal(v) for v in json.loads(r["values_json"])]
+            for r in self._rows("arena_random_values", season_id)
+        }
 
 
 class SqliteNotebookLMWorkerStateAdapter(_SqliteAdapterBase):

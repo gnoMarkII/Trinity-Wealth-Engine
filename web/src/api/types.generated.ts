@@ -4943,6 +4943,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/arena": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Arena
+         * @description ฤดูกาลล่าสุด อันดับ และกราฟของสนามแข่งพอร์ตจำลอง
+         */
+        get: operations["get_arena_api_arena_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/arena/contestants/{contestant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Contestant
+         * @description หุ้นที่ถือ เหตุผล และรายการซื้อขายจำลองของผู้แข่งหนึ่งราย
+         */
+        get: operations["get_contestant_api_arena_contestants__contestant_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/arena/season": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Season
+         * @description เริ่มฤดูกาล งานตั้งเวลาเป็นผู้เปิดรอบแรก
+         */
+        post: operations["start_season_api_arena_season_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/arena/season/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Season
+         * @description หยุดฤดูกาลทันที แข่งต่อไม่ได้อีก แต่ผลเดิมยังดูได้
+         */
+        post: operations["stop_season_api_arena_season_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/arena/settlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Stock
+         * @description ยืนยันราคาปิดบัญชีของหุ้นที่ไม่มีราคาแล้ว มีผลในวันทำการถัดไป
+         */
+        post: operations["settle_stock_api_arena_settlements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -5553,6 +5653,345 @@ export interface components {
             preview_id?: string | null;
             /** Payload Hash */
             payload_hash?: string | null;
+        };
+        /** ArenaChartDTO */
+        ArenaChartDTO: {
+            /** Days */
+            days: string[];
+            /**
+             * Lines
+             * @description Gain in percent since the start, by contestant
+             */
+            lines: {
+                [key: string]: number[];
+            };
+            /**
+             * Random
+             * @description 10th, 50th and 90th percentile of the random books
+             */
+            random: {
+                [key: string]: number[];
+            };
+        };
+        /** ArenaContestantDTO */
+        ArenaContestantDTO: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "formula" | "monkey" | "benchmark";
+            /** Value */
+            value: number;
+            /** Cash */
+            cash: number;
+            /** Dividends */
+            dividends: number;
+            /** Costs */
+            costs: number;
+            /**
+             * Stop Level Pct
+             * @description Loss limit that was reached this round
+             */
+            stop_level_pct?: number | null;
+            /** Stop Sold All */
+            stop_sold_all: boolean;
+            /** Holdings */
+            holdings: components["schemas"]["ArenaHoldingDTO"][];
+            /**
+             * Ordered
+             * @description Chosen but not bought yet
+             */
+            ordered: components["schemas"]["ArenaOrderDTO"][];
+            /**
+             * Trades
+             * @description Newest first
+             */
+            trades: components["schemas"]["ArenaTradeDTO"][];
+        };
+        /** ArenaHaltedDTO */
+        ArenaHaltedDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Last Price */
+            last_price: number;
+            /** Missing Sessions */
+            missing_sessions: number;
+            /**
+             * Settling
+             * @description A price was confirmed and will be used at the next session
+             */
+            settling: boolean;
+        };
+        /** ArenaHoldingDTO */
+        ArenaHoldingDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /** Shares */
+            shares: number;
+            /** Price */
+            price: number;
+            /** Value */
+            value: number;
+            /** Weight Pct */
+            weight_pct: number;
+            /** Missing Sessions */
+            missing_sessions: number;
+            /** Reason */
+            reason: string;
+        };
+        /** ArenaNextStartDTO */
+        ArenaNextStartDTO: {
+            /**
+             * Practice
+             * Format: date
+             * @description First day of a practice season started now
+             */
+            practice: string;
+            /**
+             * Season
+             * Format: date
+             * @description First day of a real season started now
+             */
+            season: string;
+        };
+        /** ArenaOrderDTO */
+        ArenaOrderDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /** Weight Pct */
+            weight_pct: number;
+            /** Reason */
+            reason: string;
+        };
+        /** ArenaOverviewDTO */
+        ArenaOverviewDTO: {
+            /** Enabled */
+            enabled: boolean;
+            season?: components["schemas"]["ArenaSeasonDTO"] | null;
+            next_start: components["schemas"]["ArenaNextStartDTO"];
+            /** Rounds */
+            rounds: components["schemas"]["ArenaRoundDTO"][];
+            /** Standings */
+            standings: components["schemas"]["ArenaStandingDTO"][];
+            chart?: components["schemas"]["ArenaChartDTO"] | null;
+            /** Halted */
+            halted: components["schemas"]["ArenaHaltedDTO"][];
+        };
+        /** ArenaRoundDTO */
+        ArenaRoundDTO: {
+            /** Number */
+            number: number;
+            /** Month */
+            month: string;
+            /**
+             * Fill On
+             * Format: date
+             */
+            fill_on: string;
+            /**
+             * List As Of
+             * Format: date
+             */
+            list_as_of: string;
+            /**
+             * Champion
+             * @description Contestant that beat the index by most in a finished round
+             */
+            champion?: string | null;
+        };
+        /** ArenaSeasonDTO */
+        ArenaSeasonDTO: {
+            /** Id */
+            id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "finished" | "stopped";
+            /**
+             * Practice
+             * @description A rehearsal whose result does not count
+             */
+            practice: boolean;
+            /** Start Cash */
+            start_cash: number;
+            /** Round Count */
+            round_count: number;
+            /** Rounds Finished */
+            rounds_finished: number;
+            /**
+             * Rounds To Rank
+             * @description Finished rounds needed before the ranking says anything
+             */
+            rounds_to_rank: number;
+            /** Too Early */
+            too_early: boolean;
+            /** Random Books */
+            random_books: number;
+            /** Picks */
+            picks: number;
+            /** Per Sector */
+            per_sector: number;
+            /**
+             * Cost Pct
+             * @description Cost of each side of a trade, in percent
+             */
+            cost_pct: number;
+            /**
+             * Half At Pct
+             * @description Fall from the peak at which half is sold
+             */
+            half_at_pct: number;
+            /**
+             * Cash At Pct
+             * @description Fall from the peak at which all is sold
+             */
+            cash_at_pct: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Last Run At
+             * @description Last visit of the scheduled job; null when it has never run
+             */
+            last_run_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Booked To */
+            booked_to?: string | null;
+            /** Next Round On */
+            next_round_on?: string | null;
+        };
+        /** ArenaSettlementDTO */
+        ArenaSettlementDTO: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Effective On
+             * Format: date
+             */
+            effective_on: string;
+        };
+        /** ArenaSettlementRequest */
+        ArenaSettlementRequest: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Price
+             * @description US dollars a share; zero when it became worthless
+             */
+            price: number | string;
+            /**
+             * Source
+             * @description Where the price was announced
+             */
+            source: string;
+        };
+        /** ArenaStandingDTO */
+        ArenaStandingDTO: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "formula" | "monkey" | "benchmark";
+            /**
+             * Place
+             * @description Null for benchmarks
+             */
+            place?: number | null;
+            /** Value */
+            value: number;
+            /** Gain Pct */
+            gain_pct: number;
+            /**
+             * Excess Pct
+             * @description Gain above the index, in percentage points; null for the index
+             */
+            excess_pct?: number | null;
+            /** Round Gain Pct */
+            round_gain_pct?: number | null;
+            /** Worst Fall Pct */
+            worst_fall_pct: number;
+            /**
+             * Beats Random Pct
+             * @description Share of the random books that did worse
+             */
+            beats_random_pct?: number | null;
+            /** Costs */
+            costs: number;
+            /** Cash Pct */
+            cash_pct: number;
+            /** Rounds Won */
+            rounds_won: number;
+            /** Behind Monkey */
+            behind_monkey: boolean;
+        };
+        /** ArenaStartRequest */
+        ArenaStartRequest: {
+            /**
+             * Practice
+             * @default false
+             */
+            practice: boolean;
+        };
+        /** ArenaStartedDTO */
+        ArenaStartedDTO: {
+            /** Season Id */
+            season_id: number;
+            /** Practice */
+            practice: boolean;
+            /** First Month */
+            first_month: string;
+        };
+        /** ArenaTradeDTO */
+        ArenaTradeDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /**
+             * Why
+             * @enum {string}
+             */
+            why: "rebalance" | "drawdown" | "settlement";
+            /** Shares */
+            shares: number;
+            /** Price */
+            price: number;
+            /** Cost */
+            cost: number;
         };
         /** ArrGoldBatchScanRequestDTO */
         ArrGoldBatchScanRequestDTO: {
@@ -26355,6 +26794,141 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountsCheckDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_arena_api_arena_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaOverviewDTO"];
+                };
+            };
+        };
+    };
+    get_contestant_api_arena_contestants__contestant_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaContestantDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_season_api_arena_season_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArenaStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaStartedDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_season_api_arena_season_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    settle_stock_api_arena_settlements_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArenaSettlementRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaSettlementDTO"];
                 };
             };
             /** @description Validation Error */

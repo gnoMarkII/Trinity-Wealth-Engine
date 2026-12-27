@@ -4862,3 +4862,13 @@ export type SimulateGoalRequestDTO = components['schemas']['SimulateGoalRequestD
 export type BucketSimulationDTO = components['schemas']['BucketSimulationDTO']
 export type SimulateBucketsRequestDTO = components['schemas']['SimulateBucketsRequestDTO']
 export type HeldFundAdvisoryMetricsDTO = components['schemas']['HeldFundAdvisoryMetricsDTO']
+
+// Simulated stock league
+export type ArenaOverviewDTO = components['schemas']['ArenaOverviewDTO']
+export type ArenaSeasonDTO = components['schemas']['ArenaSeasonDTO']
+export type ArenaStandingDTO = components['schemas']['ArenaStandingDTO']
+export type ArenaChartDTO = components['schemas']['ArenaChartDTO']
+export type ArenaHaltedDTO = components['schemas']['ArenaHaltedDTO']
+export type ArenaContestantDTO = components['schemas']['ArenaContestantDTO']
+export type ArenaStartedDTO = components['schemas']['ArenaStartedDTO']
+export type ArenaSettlementDTO = components['schemas']['ArenaSettlementDTO']

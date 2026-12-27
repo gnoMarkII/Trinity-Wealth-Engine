@@ -11,6 +11,7 @@ const PortfolioAdvisory = lazy(() => import('./pages/PortfolioAdvisory'))
 const Macro = lazy(() => import('./pages/Macro'))
 const Equity = lazy(() => import('./pages/Equity'))
 const Funds = lazy(() => import('./pages/Funds'))
+const Arena = lazy(() => import('./pages/Arena'))
 const Screener = lazy(() => import('./pages/Screener'))
 const SystemStatus = lazy(() => import('./pages/SystemStatus'))
 const DailyDigest = lazy(() => import('./pages/DailyDigest'))
@@ -47,6 +48,7 @@ function App() {
                 <Route path="/equity" element={<Equity />} />
                 <Route path="/equity/:ticker" element={<Equity />} />
                 <Route path="/screener" element={<Screener />} />
+                <Route path="/arena" element={<Arena />} />
                 <Route path="/data-status" element={<SystemStatus />} />
                 <Route path="/funds" element={<Funds />} />
                 <Route path="/funds/*" element={<Funds />} />

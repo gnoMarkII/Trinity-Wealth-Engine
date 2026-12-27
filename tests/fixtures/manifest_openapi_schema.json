@@ -119,6 +119,90 @@
         ]
       }
     },
+    "/api/arena": {
+      "get": {
+        "operationId": "get_arena_api_arena_get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Arena",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
+    "/api/arena/contestants/{contestant_id}": {
+      "get": {
+        "operationId": "get_contestant_api_arena_contestants__contestant_id__get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Contestant",
+        "parameters": [
+          {
+            "name": "contestant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z\\-]{1,40}$",
+              "title": "Contestant Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/arena/season": {
+      "post": {
+        "operationId": "start_season_api_arena_season_post",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Start Season",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "202",
+          "422"
+        ]
+      }
+    },
+    "/api/arena/season/stop": {
+      "post": {
+        "operationId": "stop_season_api_arena_season_stop_post",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Stop Season",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "204"
+        ]
+      }
+    },
+    "/api/arena/settlements": {
+      "post": {
+        "operationId": "settle_stock_api_arena_settlements_post",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Settle Stock",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "202",
+          "422"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "operationId": "login_api_auth_login_post",

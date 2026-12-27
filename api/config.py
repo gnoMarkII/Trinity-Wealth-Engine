@@ -72,3 +72,8 @@ def schedulers_enabled() -> bool:
     """
     val = os.getenv("SCHEDULER_ENABLED", "true").strip().lower()
     return val not in ("0", "false", "no", "off")
+
+
+def arena_enabled() -> bool:
+    """Whether the simulated stock league may start seasons and do its scheduled work; off by default."""
+    return os.getenv("ARENA_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")

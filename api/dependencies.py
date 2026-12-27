@@ -66,6 +66,8 @@ from application.equity.service import (
     EquityValuationApplicationService,
 )
 from application.equity.query_service import EquityResearchQueryService
+from application.arena.service import ArenaService
+from application.arena.stock_list import ScreenerStockList
 from application.equity.screener_follow_up import ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService
 from application.equity.stock_buzz_service import StockBuzzService
@@ -2278,6 +2280,20 @@ def get_equity_screener_service() -> EquityScreenerService:
         dividend_history=YahooDividendAdapter(cache / "yahoo_dividends.json"),
         exchange_rates=YahooExchangeRateAdapter(),
         store=FileScreenerSnapshotStore(data / "screener"),
+    )
+
+
+def get_arena_service() -> ArenaService:
+    """The simulated stock league, for the web page and for its scheduled job."""
+    from api.config import arena_enabled
+    from api.db.adapters import SqliteArenaStoreAdapter
+    from tools.arena.adapters.price_adapter import YahooArenaPrices
+
+    return ArenaService(
+        store=SqliteArenaStoreAdapter(),
+        prices=YahooArenaPrices(),
+        stock_list=ScreenerStockList(get_equity_screener_service()),
+        enabled=arena_enabled(),
     )
 
 

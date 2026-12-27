@@ -1,0 +1,120 @@
+from collections import Counter
+from datetime import date, datetime
+from decimal import Decimal as D
+
+import pytest
+
+from core.arena import scoring
+from core.arena.models import CONTESTANTS, Pick, Rules, Stock
+from core.arena.pickers import build_pool, choose, formula_picks, monkey_picks, random_books
+from core.arena.rules import entry_day, fill_day, first_month, next_entry_day, sessions_between, violations
+from core.market_calendar import BANGKOK_TZ
+
+RULES = Rules(random_books=50)
+
+
+def stocks(count=120, sectors=8):
+    return [
+        Stock(f"T{i:03}", f"Test {i}", f"Sector {i % sectors}", {"quality": i + 1, "value": count - i},
+              tuple(r for r, ok in (("quality", i < 60), ("value", i >= 60)) if ok))
+        for i in range(count)
+    ]
+
+
+def thai(*parts):
+    return datetime(*parts, tzinfo=BANGKOK_TZ)
+
+
+def test_rules_survive_being_stored():
+    assert Rules.from_dict(Rules().to_dict()) == Rules()
+
+
+def test_pool_is_the_best_forty_of_every_recipe():
+    pool = build_pool(stocks(), RULES)
+    assert len(pool) == 80
+    assert {s.symbol for s in pool} == {f"T{i:03}" for i in (*range(40), *range(80, 120))}
+
+
+def test_formula_takes_the_best_with_three_of_a_sector():
+    crowded = [Stock(f"T{i:03}", "", "Same" if i < 10 else f"S{i % 5}", {"quality": i + 1}, ("quality",)) for i in range(40)]
+    picks = formula_picks(crowded, "quality", RULES)
+    assert [p.symbol for p in picks] == ["T000", "T001", "T002", *(f"T{i:03}" for i in range(10, 19))]
+
+
+def test_formula_with_too_few_stocks_keeps_the_rest_in_cash():
+    picks = formula_picks(stocks()[:5], "quality", RULES)
+    assert [p.weight for p in picks] == [D("0.083333")] * 5
+
+
+@pytest.mark.parametrize("contestant", [c for c in CONTESTANTS if not c.is_benchmark], ids=lambda c: c.id)
+def test_every_contestant_keeps_the_rules(contestant):
+    everything = stocks()
+    pool = build_pool(everything, RULES)
+    for seed in range(20):
+        picks = choose(contestant, everything, pool, seed, RULES)
+        assert len(picks) == 12 and all(p.reason for p in picks)
+        assert violations(picks, {s.symbol: s.sector for s in everything}, [s.symbol for s in everything], RULES) == []
+
+
+def test_benchmarks_hold_the_index_or_the_whole_list():
+    pool = build_pool(stocks(), RULES)
+    by_id = {c.id: choose(c, stocks(), pool, 1, RULES) for c in CONTESTANTS if c.is_benchmark}
+    assert by_id["spy"] == (Pick("SPY", D(1)),)
+    assert len(by_id["equal-weight"]) == 80 and sum(p.weight for p in by_id["equal-weight"]) <= 1
+
+
+def test_draws_repeat_with_the_seed_whatever_the_order_of_the_list():
+    everything = stocks()
+    assert monkey_picks(everything, 7, RULES) == monkey_picks(everything[::-1], 7, RULES)
+    assert monkey_picks(everything, 7, RULES) != monkey_picks(everything, 8, RULES)
+    books = random_books(everything, 7, RULES)
+    assert books == random_books(everything[::-1], 7, RULES)
+    sector = {s.symbol: s.sector for s in everything}
+    assert all(len(b) == 12 and max(Counter(sector[s] for s in b).values()) <= 3 for b in books)
+
+
+def test_violations_name_what_is_wrong():
+    picks = [Pick("A", D("0.2")), Pick("B", D("0.2")), Pick("X", D("0.7"))]
+    found = " | ".join(violations(picks, {"A": "Tech", "B": "Tech"}, ["A", "B"], RULES))
+    assert all(part in found for part in ("list: X", "one stock: A, B, X", "more than the portfolio", "one sector"))
+
+
+def test_orders_fill_at_the_first_open_after_them():
+    assert fill_day(thai(2027, 2, 1, 19, 59)) == date(2027, 2, 1)
+    assert fill_day(thai(2027, 2, 1, 21, 30)) == date(2027, 2, 2)  # 09:30 in New York
+    assert fill_day(thai(2027, 7, 1, 20, 29)) == date(2027, 7, 1)  # 09:29, summer time
+    assert fill_day(thai(2027, 7, 1, 20, 30)) == date(2027, 7, 2)
+    assert fill_day(thai(2027, 2, 6, 12, 0)) == date(2027, 2, 8)  # Saturday
+
+
+def test_rounds_open_on_trading_days_between_six_and_twenty():
+    assert entry_day(thai(2027, 2, 1, 5, 59)) is None
+    assert entry_day(thai(2027, 2, 1, 6, 0)) == date(2027, 2, 1)
+    assert entry_day(thai(2027, 2, 1, 20, 0)) is None
+    assert entry_day(thai(2027, 1, 1, 12, 0)) is None  # New Year
+    assert next_entry_day(thai(2027, 2, 5, 21, 0)) == date(2027, 2, 8)
+
+
+def test_a_season_starts_with_the_next_month_that_can_be_entered_on_its_first_day():
+    assert first_month(thai(2026, 12, 27, 12, 0)) == "2027-01"
+    assert first_month(thai(2027, 1, 4, 19, 0)) == "2027-01"  # the first session of 2027
+    assert first_month(thai(2027, 1, 4, 20, 0)) == "2027-02"
+
+
+def test_sessions_between_skips_weekends_and_holidays():
+    assert sessions_between(date(2026, 12, 24), date(2026, 12, 28)) == 1
+
+
+def test_gains_of_each_round_start_from_the_close_before():
+    days = [(date(2027, 1, 4), D(110)), (date(2027, 1, 29), D(120)), (date(2027, 2, 1), D(108)), (date(2027, 2, 2), D(132))]
+    assert scoring.round_gains(days, [date(2027, 1, 4), date(2027, 2, 1), date(2027, 3, 1)], D(100)) == [D(20), D(10)]
+
+
+def test_scores():
+    assert scoring.worst_fall([D(110), D(88), D(120)], D(100)) == D(-20)
+    assert scoring.worst_fall([D(101)], D(100)) == 0
+    assert scoring.percentile(D(3), [D(1), D(2), D(3), D(4)]) == D(50)
+    assert scoring.percentile(D(3), []) is None
+    assert scoring.champion({"a": D(1), "b": D(2)}) == "b"
+    assert scoring.champion({"a": D(2), "b": D(2)}) is None
+    assert scoring.places({"a": D(1), "b": D(3), "c": D(3)}) == {"a": 3, "b": 1, "c": 1}

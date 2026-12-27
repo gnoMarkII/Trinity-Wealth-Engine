@@ -606,6 +606,19 @@ export const api = {
 
   refreshScreener: () => request<{ started: boolean }>('/api/screener/us/refresh', { method: 'POST' }),
 
+  getArena: () => request<import('./types').ArenaOverviewDTO>('/api/arena'),
+
+  getArenaContestant: (id: string) =>
+    request<import('./types').ArenaContestantDTO>(`/api/arena/contestants/${encodeURIComponent(id)}`),
+
+  startArenaSeason: (practice: boolean) =>
+    request<import('./types').ArenaStartedDTO>('/api/arena/season', { method: 'POST', body: JSON.stringify({ practice }) }),
+
+  stopArenaSeason: () => request<void>('/api/arena/season/stop', { method: 'POST' }),
+
+  settleArenaStock: (settlement: { symbol: string; price: string; source: string }) =>
+    request<import('./types').ArenaSettlementDTO>('/api/arena/settlements', { method: 'POST', body: JSON.stringify(settlement) }),
+
   getScreenerPortfolioFit: (symbols: string[], portfolioId: string) => {
     const params = new URLSearchParams({ symbols: symbols.join(','), portfolio_id: portfolioId })
     return request<import('./types').PortfolioFitDTO>(`/api/screener/us/portfolio-fit?${params.toString()}`)

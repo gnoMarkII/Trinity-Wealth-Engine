@@ -13,6 +13,7 @@ PAGES: Dict[str, str] = {
     "advisory": "Advisory Desk",
     "macro": "Macroeconomic",
     "screener": "Stock Screener",
+    "arena": "Stock Arena",
     "equity": "Equity Analysis",
     "funds": "Fund Analysis",
     "digest": "Daily Digest",
@@ -95,6 +96,9 @@ DATASETS: Dict[str, Dataset] = {
     "screener.trending": Dataset("หุ้นที่คนค้นหามากบน Yahoo", "Yahoo Finance", ("screener",),
                                  "แท็บคนพูดถึงไม่มีป้ายติดกระแส Yahoo", _WEEK,
                                  called="เปิดแท็บคนพูดถึงในหน้า Stock Screener"),
+    "arena.prices": Dataset("ราคาหุ้นของสนามแข่งพอร์ตจำลอง", "Yahoo Finance", ("arena",),
+                            "ผลของสนามหยุดอยู่ที่วันล่าสุดที่ปิดบัญชีได้", timedelta(days=5),
+                            called="งานตั้งเวลาของสนามปิดบัญชีวันที่ตลาดปิดแล้ว"),
     # Economy and markets
     "macro.fred_csv": Dataset("ตัวเลขเศรษฐกิจสหรัฐสำหรับผู้ช่วย AI", "FRED", ("macro",), "ผู้ช่วย AI ตอบด้วยตัวเลขเก่าหรือตอบไม่ได้", _WEEK,
                               called="สั่ง AI วิจัยเศรษฐกิจ"),

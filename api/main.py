@@ -20,6 +20,7 @@ setup_logging()
 from api import auth, jobs, notebooklm_worker
 from api.db import get_connection, init_schema
 from api.routers.agents_router import router as agents_router
+from api.routers.arena_router import router as arena_router
 from api.routers.debug_router import router as debug_router
 from api.routers.kanban_router import router as kanban_router
 from api.routers.notebooklm_router import router as notebooklm_router
@@ -228,6 +229,7 @@ app.include_router(governance_router)
 app.include_router(resilience_router)
 app.include_router(roundtable_router)
 app.include_router(screener_router)
+app.include_router(arena_router)
 
 
 @app.get("/health")

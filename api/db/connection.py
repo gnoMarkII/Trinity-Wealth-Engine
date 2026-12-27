@@ -523,6 +523,127 @@ CREATE TABLE IF NOT EXISTS roundtable_guru_profiles (
     debate_order INTEGER NOT NULL DEFAULT 1,
     updated_at REAL NOT NULL
 );
+
+-- Simulated stock league. Money, shares and prices are text so that no digit is lost.
+CREATE TABLE IF NOT EXISTS arena_seasons (
+    season_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    status TEXT NOT NULL,
+    practice INTEGER NOT NULL,
+    first_month TEXT NOT NULL,
+    rules_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    ended_at TEXT,
+    last_run_at TEXT,
+    last_error TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_arena_one_active_season ON arena_seasons(status) WHERE status = 'active';
+CREATE TABLE IF NOT EXISTS arena_contestants (
+    season_id INTEGER NOT NULL REFERENCES arena_seasons(season_id),
+    contestant_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    recipe TEXT,
+    PRIMARY KEY (season_id, contestant_id)
+);
+CREATE TABLE IF NOT EXISTS arena_rounds (
+    season_id INTEGER NOT NULL REFERENCES arena_seasons(season_id),
+    number INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    fill_on TEXT NOT NULL,
+    list_as_of TEXT NOT NULL,
+    recipe_version TEXT NOT NULL,
+    PRIMARY KEY (season_id, number),
+    UNIQUE (season_id, month)
+);
+CREATE TABLE IF NOT EXISTS arena_packets (
+    season_id INTEGER NOT NULL,
+    round_number INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (season_id, round_number)
+);
+CREATE TABLE IF NOT EXISTS arena_decisions (
+    season_id INTEGER NOT NULL,
+    round_number INTEGER NOT NULL,
+    contestant_id TEXT NOT NULL,
+    picks_json TEXT NOT NULL,
+    seed INTEGER,
+    PRIMARY KEY (season_id, round_number, contestant_id)
+);
+CREATE TABLE IF NOT EXISTS arena_prices (
+    season_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    open TEXT,
+    close TEXT NOT NULL,
+    dividend TEXT NOT NULL,
+    split TEXT NOT NULL,
+    PRIMARY KEY (season_id, day, symbol)
+);
+CREATE TABLE IF NOT EXISTS arena_corrections (
+    season_id INTEGER NOT NULL,
+    symbol TEXT NOT NULL,
+    ex_day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    booked_on TEXT NOT NULL,
+    PRIMARY KEY (season_id, symbol, ex_day, kind)
+);
+CREATE TABLE IF NOT EXISTS arena_settlements (
+    season_id INTEGER NOT NULL,
+    symbol TEXT NOT NULL,
+    price TEXT NOT NULL,
+    source TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL,
+    effective_on TEXT NOT NULL,
+    PRIMARY KEY (season_id, symbol)
+);
+CREATE TABLE IF NOT EXISTS arena_daily_values (
+    season_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    contestant_id TEXT NOT NULL,
+    value TEXT NOT NULL,
+    cash TEXT NOT NULL,
+    PRIMARY KEY (season_id, day, contestant_id)
+);
+CREATE TABLE IF NOT EXISTS arena_random_values (
+    season_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    values_json TEXT NOT NULL,
+    PRIMARY KEY (season_id, day)
+);
+CREATE TABLE IF NOT EXISTS arena_trades (
+    season_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    contestant_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    shares TEXT NOT NULL,
+    price TEXT NOT NULL,
+    cost TEXT NOT NULL,
+    PRIMARY KEY (season_id, seq),
+    UNIQUE (season_id, contestant_id, day, symbol, reason)
+);
+-- What was decided, traded or booked is never rewritten.
+CREATE TRIGGER IF NOT EXISTS arena_decisions_no_update BEFORE UPDATE ON arena_decisions
+BEGIN SELECT RAISE(ABORT, 'arena_decisions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_decisions_no_delete BEFORE DELETE ON arena_decisions
+BEGIN SELECT RAISE(ABORT, 'arena_decisions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_trades_no_update BEFORE UPDATE ON arena_trades
+BEGIN SELECT RAISE(ABORT, 'arena_trades is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_trades_no_delete BEFORE DELETE ON arena_trades
+BEGIN SELECT RAISE(ABORT, 'arena_trades is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_prices_no_update BEFORE UPDATE ON arena_prices
+BEGIN SELECT RAISE(ABORT, 'arena_prices is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_prices_no_delete BEFORE DELETE ON arena_prices
+BEGIN SELECT RAISE(ABORT, 'arena_prices is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_daily_values_no_update BEFORE UPDATE ON arena_daily_values
+BEGIN SELECT RAISE(ABORT, 'arena_daily_values is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_daily_values_no_delete BEFORE DELETE ON arena_daily_values
+BEGIN SELECT RAISE(ABORT, 'arena_daily_values is append-only'); END;
 """
 
 _INITIALIZED_DB_PATHS: set[str] = set()

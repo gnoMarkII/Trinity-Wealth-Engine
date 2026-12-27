@@ -16,6 +16,7 @@ import {
   SidebarCollapseIcon,
   SidebarExpandIcon,
   SparklesIcon,
+  TargetIcon,
   type AppIconProps,
 } from './ui/AppIcons'
 
@@ -93,6 +94,11 @@ const navSections: NavSection[] = [
         to: '/screener',
         label: 'Stock Screener',
         Icon: SearchIcon,
+      },
+      {
+        to: '/arena',
+        label: 'Stock Arena',
+        Icon: TargetIcon,
       },
       {
         to: '/equity',
