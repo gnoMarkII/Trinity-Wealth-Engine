@@ -9,7 +9,7 @@ A personal investing workspace that runs on your own computer. It keeps your who
 > [!WARNING]
 > This project is still in development. It is a study and record-keeping tool, **not investment advice**, and it never sends orders to a broker.
 
-**Contents:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Install](#install) · [Run](#run) · [Daily jobs and backups](#daily-jobs-and-backups) · [For developers](#for-developers) · [License](#license)
+**Contents:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Install](#install) · [Run](#run) · [Scheduled jobs and backups](#scheduled-jobs-and-backups) · [For developers](#for-developers) · [License](#license)
 
 The screens are in Thai. Portfolio pictures on this page use **made-up data**.
 
@@ -179,6 +179,14 @@ npm --prefix web run build
 
 Open <http://localhost:8000> and sign in with your `WEBUI_PASSWORD`. Build again after each update.
 
+On Windows, the server can start by itself whenever you sign in, and restart within a minute if it crashes:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register_backend_task.ps1
+```
+
+Stop it with `Stop-ScheduledTask InvestAgents-Backend` and start it again with `Start-ScheduledTask InvestAgents-Backend`. Stop it before you change backend code or run the tests, and restart it after an update.
+
 **To change the code**, use two terminals:
 
 ```powershell
@@ -193,19 +201,15 @@ Open <http://localhost:5173>.
 
 ---
 
-## Daily jobs and backups
+## Scheduled jobs and backups
 
-On Windows, two daily tasks can back up your data and refresh the search index. First set a backup passphrase, then register the tasks with a folder that syncs to the cloud:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\set_backup_passphrase.ps1
-```
+On Windows, two scheduled tasks can back up your data every Sunday and refresh the search index every day. Register them once:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\register_maintenance_tasks.ps1 -CloudDir "D:\CloudFolder\backup"
+powershell -ExecutionPolicy Bypass -File scripts\register_maintenance_tasks.ps1
 ```
 
-Only encrypted files go to the cloud folder. Keep the passphrase somewhere else too: without it, those backups cannot be opened.
+Each week makes one encrypted `.7z` file in the `invest-agents-backups` folder next to the project; the last 3 are kept. Upload them to the cloud yourself if you like. A file opens with the `WEBUI_PASSWORD` of the day it was made. Keep that password somewhere else too: `.env` is not in the backup, and without the password the file cannot be opened.
 
 ---
 

@@ -1,6 +1,7 @@
 """Unpack a backup into a new folder and verify it. The live vault and data are never touched.
 
-BACKUP is a bundle-... folder, or an invest-agents-....7z file from the cloud folder.
+BACKUP is an invest-agents-....7z file, or a bundle-... folder from before 2026-12-28. A file opens with
+the web password (WEBUI_PASSWORD) of the day it was made; before 2026-12-28, with the backup passphrase.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ def main() -> int:
         import py7zr
 
         with tempfile.TemporaryDirectory(dir=args.target.resolve().parent) as unpacked:
-            with py7zr.SevenZipFile(args.backup, "r", password=getpass.getpass("Passphrase: ")) as archive:
+            with py7zr.SevenZipFile(args.backup, "r", password=getpass.getpass("Password: ")) as archive:
                 archive.extractall(unpacked)
             bundle = next(Path(unpacked).iterdir())
             result = restore_recovery_bundle(bundle_root=bundle, restore_root=args.target)

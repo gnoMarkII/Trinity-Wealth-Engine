@@ -571,8 +571,8 @@
       "source": "tools/archivist/scheduled_backup.py",
       "profile": "evidence_report",
       "owner": "vault-maintenance",
-      "reason": "verified and rotated backups written outside the vault; the cloud copy is encrypted",
-      "target_pattern": "../invest-agents-backups/**|<cloud folder>/invest-agents-*.7z",
+      "reason": "verified, encrypted and rotated backups written outside the vault",
+      "target_pattern": "../invest-agents-backups/**",
       "test_id": "test_scheduled_backup",
       "expires_on": "2027-09-30"
     },

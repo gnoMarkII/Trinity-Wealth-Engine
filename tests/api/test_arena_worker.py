@@ -71,6 +71,7 @@ def test_it_comes_back_after_the_interval_and_sooner_after_a_problem(make):
         failing.result = problem
         make(failing, retry=0.02)
         until(lambda: failing.runs >= 3)
+        assert failing.most_at_once == 1
 
 
 def test_waking_it_during_a_run_adds_one_run_and_never_a_second_at_once(make):
