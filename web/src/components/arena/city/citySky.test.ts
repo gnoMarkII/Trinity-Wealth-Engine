@@ -16,6 +16,15 @@ describe('twoLines', () => {
   it('breaks a long headline near its middle and leaves a short one alone', () => {
     expect(twoLines('STOCK ARENA')).toEqual(['STOCK ARENA'])
     expect(twoLines('one two three four five')).toEqual(['one two three', 'four five'])
-    expect(twoLines('ประโยคยาวที่ไม่มีช่องว่างเลย')).toHaveLength(1)
+    expect(twoLines('Supercalifragilistic')).toHaveLength(1)
+  })
+
+  it('breaks Thai between words even where there is no space', () => {
+    const text = 'ข่าวสมมติเพื่อทดสอบ: หลายประเทศขึ้นภาษีนำเข้าสินค้า ตลาดหุ้นแกว่งแรง'
+    const lines = twoLines(text)
+    expect(lines).toHaveLength(2)
+    expect(lines.join('').replaceAll(' ', '')).toBe(text.replaceAll(' ', ''))
+    expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(45)
+    expect(twoLines('หลายประเทศขึ้นภาษีนำเข้า')).toHaveLength(2)
   })
 })

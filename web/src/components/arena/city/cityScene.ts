@@ -43,7 +43,7 @@ export interface City {
   /** Puts the AI contestants on the stage above the city; a speaker of null ends their debate */
   talk: (talkers: Talker[], speaker: string | null) => void
   setMood: (mood: CityMood) => void
-  /** The latest event, written on the airship */
+  /** The latest event, written on the banner under the airship */
   setHeadline: (text: string | null) => void
   zoom: (closer: boolean) => void
   dispose: () => void
