@@ -174,6 +174,7 @@ class Preparing:
         self._day = day
         self._started = started
         self._closes = closes
+        self._advice: Dict[str, str] = {}  # by contestant without an answer in this run
 
     # --- frozen parts ----------------------------------------------------------------------------
 
@@ -222,17 +223,23 @@ class Preparing:
     # --- the steps -------------------------------------------------------------------------------
 
     def portfolios(self, contestants: Sequence[Contestant], start: RoundStart, number: int) -> Dict[str, Portfolio]:
-        """Raises AiNotReadyError when another run is needed."""
+        """Raises AiNotReadyError when another run is needed.
+
+        The first round waits for everybody, to the next session if it has to: there is nothing to keep but cash.
+        """
         if not contestants:
             return {}
-        listed = self._shortlists(contestants, start)
+        is_first = number == 1
+        listed = self._shortlists(contestants, start, is_first)
         in_pool = set(start.pool)
         wanted = {s for symbols in listed.values() for s in symbols}
         held = {s for weights in start.held.values() for s in weights}
         finalists = shuffled(wanted | (held & in_pool), start.seed)
         cards = self._cards([*finalists, *sorted(held - in_pool)], start)
         desks = self._notes(contestants, start, listed, [cards[s] for s in finalists], cards, number)
-        drafts = self._drafts([d for d in desks if d.cards], start)
+        drafts = self._drafts([d for d in desks if d.cards], start, is_first)
+        if is_first and (without := [c.name for c in contestants if c.id not in drafts]):
+            raise AiNotReadyError(f"{', '.join(without)} ยังเลือกหุ้นไม่ได้ จะเปิดรอบแรกในวันทำการถัดไป")
         books = {d.contestant.id: self._to_trade(d, drafts[d.contestant.id].picks) for d in desks if d.contestant.id in drafts}
         # Kept, because what the debate was worth is the difference to these.
         self.freeze("drafts", lambda: {c: [[p.symbol, str(p.weight), p.hold] for p in picks] for c, picks in books.items()})
@@ -253,7 +260,7 @@ class Preparing:
         stay = must_not_buy(picks, {s: c.sector for s, c in desk.cards.items()}, desk.buyable, self._season.rules)
         return tuple(replace(p, hold=p.symbol in stay) for p in picks)
 
-    def _shortlists(self, contestants: Sequence[Contestant], start: RoundStart) -> Dict[str, List[str]]:
+    def _shortlists(self, contestants: Sequence[Contestant], start: RoundStart, is_needed: bool) -> Dict[str, List[str]]:
         rules = self._season.rules
         table = pool_table(shuffled(start.pool, start.seed), start.rows)
         sectors = {s: start.rows[s]["sector"] for s in start.pool}
@@ -282,7 +289,7 @@ class Preparing:
             }, check)
             for c in contestants
         ]
-        answers = self._ask(jobs)
+        answers = self._ask(jobs, is_needed)
         # Still not right after the corrections: what fits is used.
         named = {c.id: list(answers[c.id, "shortlist"].content.get("symbols", [])) for c in contestants}
         lists = draft_lists(named, sectors, start.seed, rules)
@@ -381,13 +388,13 @@ class Preparing:
             "table": short_table(list(desk.cards.values())),
         }
 
-    def _drafts(self, desks: Sequence[_Desk], start: RoundStart) -> Dict[str, Draft]:
+    def _drafts(self, desks: Sequence[_Desk], start: RoundStart, is_needed: bool) -> Dict[str, Draft]:
         answers = self._ask([
             Job(d.contestant, "draft", "draft", self._desk_view(own, start),
                  lambda content, own=own: self._check_portfolio(content, own, start.macro),
                  lambda content, own=own: self._within_limits(content, own))
             for d in desks for own in [d.only(d.own)]
-        ])
+        ], is_needed)
         found = {}
         for d in desks:
             answer = answers[d.contestant.id, "draft"]
@@ -534,8 +541,8 @@ class Preparing:
             found.setdefault((answer.contestant_id, answer.step), []).append(answer)
         return found
 
-    def _ask(self, jobs: Sequence[Job]) -> Dict[Tuple[str, str], AiAnswer]:
-        """The last answer to every job, asking only for those that are not settled yet."""
+    def _ask(self, jobs: Sequence[Job], is_needed: bool = False) -> Dict[Tuple[str, str], AiAnswer]:
+        """The last answer to every job, asking only for those not settled yet. What `is_needed` is never given up."""
         saved = self._saved()
         todo = [job for job in jobs if not _settled(job, saved)]
         if todo:
@@ -547,14 +554,19 @@ class Preparing:
                 self._ask_at_once(todo, saved)
                 saved = self._saved()
                 todo = [job for job in todo if not _settled(job, saved)]
-            if todo and self._left() > GIVE_UP_BEFORE:
-                names = ", ".join(sorted({job.contestant.name for job in todo}))
-                raise AiNotReadyError(f"{names} ยังไม่ตอบ จะถามใหม่")
+            if todo and (is_needed or self._left() > GIVE_UP_BEFORE):
+                raise AiNotReadyError(self.no_answer_from([job.contestant for job in todo]))
             for job in todo:
                 attempt = len(saved.get((job.contestant.id, job.step), [])) + 1
                 self._save(AiAnswer(job.contestant.id, job.step, attempt, "gave_up", self._clock()))
             saved = self._saved()
         return {(job.contestant.id, job.step): saved[job.contestant.id, job.step][-1] for job in jobs}
+
+    def no_answer_from(self, contestants: Sequence[Contestant]) -> str:
+        """For the user: who has not answered, and what can be done about it."""
+        names = ", ".join(sorted({c.name for c in contestants}))
+        advice = sorted({text for c in contestants if (text := self._advice.get(c.id))})
+        return " · ".join([f"{names} ยังไม่ตอบ จะถามใหม่", *advice])
 
     def ask_when_possible(self, jobs: Sequence[Job]) -> Dict[Tuple[str, str], AiAnswer]:
         """Like `_ask` without the hours of an opening round: whoever cannot answer now is asked by a later run."""
@@ -585,6 +597,7 @@ class Preparing:
                 content, model = self._ai.ask(setup, job.contestant.recipe or "", job.task, job.data, before[-1] if before else None)
             except AiUnavailableError as exc:
                 log.warning("[ARENA AI] | %s %s | no answer: %s", job.contestant.id, job.step, exc)
+                self._advice[job.contestant.id] = exc.advice
                 return
             content = json.loads(json.dumps(content), parse_float=Decimal, parse_int=Decimal)
             problems = job.check(content) if content else ["the answer could not be read"]

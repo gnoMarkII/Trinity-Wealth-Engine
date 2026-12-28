@@ -200,6 +200,13 @@ def test_no_answer_and_an_unreadable_answer_are_different(llm):
         LlmContestants().ask(SETUP, "value", "shortlist", {})
 
 
+def test_a_full_quota_tells_the_user_where_to_look(llm):
+    llm.reply = RuntimeError("429 RESOURCE_EXHAUSTED: monthly spending cap")
+    with pytest.raises(AiUnavailableError) as raised:
+        LlmContestants().ask(SETUP, "value", "shortlist", {})
+    assert "เพดานงบ" in raised.value.advice and "429" not in raised.value.advice
+
+
 def test_every_instruction_exists_and_is_kept_with_the_season():
     setup = LlmContestants().setup()
     assert set(setup.prompts) == set(SETUP.prompts) and all(setup.prompts.values())

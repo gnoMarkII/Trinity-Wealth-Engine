@@ -88,8 +88,11 @@ class EventDesk:
         self._new_seed = new_seed
         self._on_found = on_found
 
-    def run(self, season: Season, started: datetime) -> List[EventBatch]:
-        """The events found by this run. Raises ArenaError when something has to be tried again."""
+    def run(self, season: Season, started: datetime, waiting_for: List[str]) -> List[EventBatch]:
+        """The events found by this run. Raises ArenaError when something has to be tried again.
+
+        Who has not answered is added to `waiting_for`; it holds up neither the others nor the other events.
+        """
         books = SeasonBooks(self._store, season)
         current = books.rounds[-1] if books.rounds else None
         if current is None or not books.sessions or books.sessions[-1].day < current.fill_on:
@@ -102,7 +105,7 @@ class EventDesk:
             found = self._find(books, current, work, here)
             for batch in self._store.events(season.id):
                 if batch.round_number == current.number:
-                    self._answer(season, current, batch, work.on(batch.day))
+                    self._answer(season, current, batch, work.on(batch.day), waiting_for)
         return found
 
     # --- finding ---------------------------------------------------------------------------------
@@ -196,7 +199,7 @@ class EventDesk:
 
     # --- answering -------------------------------------------------------------------------------
 
-    def _answer(self, season: Season, current: Round, batch: EventBatch, work: Preparing) -> None:
+    def _answer(self, season: Season, current: Round, batch: EventBatch, work: Preparing, waiting_for: List[str]) -> None:
         books = SeasonBooks(self._store, season)
         done = {a.contestant_id for a in books.answers if a.event_number == batch.number}
         waiting = [c for c in books.contestants if c.kind in {"ai", "monkey"} and c.id not in done]
@@ -227,7 +230,9 @@ class EventDesk:
             else:
                 thinking.append((c, now, limits))
         if thinking:
-            self._think(season, current, batch, work, books, thinking)
+            silent = self._think(season, current, batch, work, books, thinking)
+            if silent and (said := work.no_answer_from(silent)) not in waiting_for:
+                waiting_for.append(said)
 
     def _save(self, season: Season, current: Round, work: Preparing, answer: EventAnswer) -> None:
         now = self._clock()
@@ -260,7 +265,8 @@ class EventDesk:
     def _think(
         self, season: Season, current: Round, batch: EventBatch, work: Preparing, books: SeasonBooks,
         thinking: Sequence[Tuple[Contestant, Standing, _Limits]],
-    ) -> None:
+    ) -> List[Contestant]:
+        """Those who have not answered yet."""
         def part(name: str) -> Dict[str, Any]:
             return self._store.preparation(season.id, current.fill_on, name).get(name) or {}
 
@@ -314,10 +320,12 @@ class EventDesk:
             jobs.append(Job(c, f"event-{batch.number}", "event", data, check, mend))
             checked[c.id] = now
         answers = work.ask_when_possible(jobs)
+        silent = []
         for c, now, _ in thinking:
             answer = answers.get((c.id, f"event-{batch.number}"))
             if answer is None:
                 log.warning("[ARENA EVENT %d] | %s | no answer yet", batch.number, c.id)
+                silent.append(c)
                 continue
             good = answer.status == "ok"
             changes = _changes(answer.content, now) if good else []
@@ -326,6 +334,7 @@ class EventDesk:
                 answer.content["why"] if good else "", model=answer.model,
                 cites={raw["symbol"]: raw["cites"] for raw in answer.content["changes"]} if good else {},
             ))
+        return silent
 
     def _packet(
         self, season: Season, current: Round, batch: EventBatch, work: Preparing, affected: Set[str], shown_stocks: Set[str]

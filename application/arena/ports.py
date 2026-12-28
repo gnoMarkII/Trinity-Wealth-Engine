@@ -35,6 +35,10 @@ class ResearchUnavailableError(ArenaError):
 class AiUnavailableError(ArenaError):
     """No answer came: the provider is down, slow or refusing. Worth asking again later."""
 
+    def __init__(self, code: str, advice: str = "") -> None:
+        super().__init__(code)
+        self.advice = advice  # what the user can do about it, in Thai; empty when waiting is all
+
 
 class AiNotReadyError(ArenaError):
     """The contestants that use AI need another run before the round can open."""

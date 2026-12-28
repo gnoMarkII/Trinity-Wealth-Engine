@@ -210,7 +210,7 @@ class ArenaService:
             problems.append("เปิดรอบไม่สำเร็จ ดูรายละเอียดใน log")
         if books_in_order:  # answers are limited by what is held
             try:
-                found = self._events.run(season, started)
+                found = self._events.run(season, started, waiting)
                 done["events"] = [headline(h) for batch in found for h in batch.happenings]
             except AiNotReadyError as exc:
                 waiting.append(str(exc))

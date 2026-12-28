@@ -82,7 +82,7 @@ class FakeAi:
             special = waiting.pop(0) if waiting else None
         self.on_call(school, task)
         if school in self.down:
-            raise AiUnavailableError("down")
+            raise AiUnavailableError("down", "ตรวจงบ AI")
         if isinstance(special, Exception):
             raise special
         usual = getattr(self, f"_{task}")(school, json.loads(sent))

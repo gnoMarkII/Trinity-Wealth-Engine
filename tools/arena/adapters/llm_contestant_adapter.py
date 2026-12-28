@@ -16,6 +16,8 @@ from core.security import redact_for_egress
 
 log = logging.getLogger(__name__)
 
+SPENDING = {"google": " ที่ https://aistudio.google.com/spend"}  # by provider: where the user sees the limit
+
 SCHOOLS = ("value", "growth", "quality", "macro")
 
 
@@ -110,6 +112,14 @@ def _plain(value: Any) -> Any:
     raise TypeError(type(value).__name__)
 
 
+def _advice(code: str, model: str) -> str:
+    if code == "LLM_RATE_LIMITED":
+        return f"โควตาหรือเพดานงบของ AI เต็ม ตรวจได้{SPENDING.get(detect_provider(model), 'ที่หน้าบัญชีของผู้ให้บริการ')}"
+    if code in {"LLM_MISSING_KEY", "LLM_AUTH_FAILED"}:
+        return "API key ของ AI ใช้ไม่ได้ ตรวจใน .env"
+    return ""
+
+
 class LlmContestants:
     def setup(self) -> AiSetup:
         harness = get_harness("arena")
@@ -135,7 +145,7 @@ class LlmContestants:
             reply = llm.with_structured_output(TASKS[task], include_raw=True).invoke(messages)
         except Exception as exc:
             code, _ = classify_llm_exception(exc)
-            raise AiUnavailableError(code) from exc
+            raise AiUnavailableError(code, _advice(code, setup.model)) from exc
         model = (getattr(reply["raw"], "response_metadata", None) or {}).get("model_name")
         parsed = reply["parsed"]
         if parsed is None:

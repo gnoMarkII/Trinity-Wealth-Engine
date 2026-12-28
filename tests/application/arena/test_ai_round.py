@@ -74,14 +74,24 @@ def test_a_run_that_breaks_off_is_carried_on_without_asking_twice(started, tmp_p
     assert [d.picks for d in started.store.decisions(1)] == [d.picks for d in whole.store.decisions(1)]
 
 
-def test_after_seven_in_the_evening_the_round_opens_without_the_ai(started):
-    started.ai.down = set(SCHOOLS)
-    assert started.at(START, 18, 30)["opened_round"] is None
-    assert started.at(START, 19)["opened_round"] == 1
-    assert statuses(started) == dict.fromkeys(AI, "kept")
-    started.at(date(2027, 1, 5), 8)
-    shown = started.service.contestant("ai-value")
-    assert (shown["holdings"], shown["cash"]) == ([], 100000)  # the first round: nothing to keep but cash
+def test_the_first_round_waits_for_everybody_to_the_next_session(started):
+    """Nobody has anything to keep yet, so opening without an AI would leave it in cash for a month."""
+    started.ai.down = {"value"}
+    for hour in (12, 18, 19):
+        assert started.at(START, hour)["opened_round"] is None
+    assert started.service.overview()["season"]["last_error"] == "AI Value ยังไม่ตอบ จะถามใหม่ · ตรวจงบ AI"
+    started.ai.down = set()
+    assert started.at(START, 19, 20)["opened_round"] == 1  # still in time
+
+
+def test_the_first_round_opens_a_day_later_when_an_ai_never_came(started):
+    started.ai.down = {"value"}
+    started.at(START, 19)
+    started.at(START, 19, 55)
+    started.ai.down = set()
+    assert started.at(START, 21)["opened_round"] == 1
+    assert statuses(started) == dict.fromkeys(AI, "debated")
+    assert [r.fill_on for r in started.store.rounds(1)] == [date(2027, 1, 5)]
 
 
 def test_an_ai_that_fails_later_keeps_what_it_holds(running):
@@ -101,8 +111,8 @@ def test_nobody_is_asked_right_before_the_close(started):
     started.ai.down = set(SCHOOLS)
     assert started.at(START, 18, 50)["opened_round"] is None
     started.ai.down, started.ai.calls = set(), []
-    assert started.at(START, 19, 55)["opened_round"] == 1
-    assert started.ai.calls == [] and statuses(started) == dict.fromkeys(AI, "kept")
+    assert started.at(START, 19, 55)["opened_round"] is None
+    assert started.ai.calls == []
 
 
 def test_failing_in_the_debate_leaves_the_draft(started):
@@ -133,8 +143,8 @@ def test_one_correction_then_the_answer_is_used(started):
 def test_a_portfolio_that_keeps_breaking_a_rule_never_reaches_the_books(started, spoil, said):
     broken = lambda usual: {**usual, "picks": [spoil(p) for p in usual["picks"]]}
     started.ai.replace["value", "draft"] = [broken] * 4
-    started.at(START)
-    assert statuses(started)["ai-value"] == "kept" and picks_of(started, "ai-value") == ()
+    assert started.at(START)["opened_round"] is None
+    assert started.service.overview()["season"]["last_error"] == "AI Value ยังเลือกหุ้นไม่ได้ จะเปิดรอบแรกในวันทำการถัดไป"
     answers = [a for a in started.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-value", "draft")]
     assert [a.status for a in answers] == ["rejected"] * 4
     assert any(said in p for p in answers[0].problems)
@@ -146,7 +156,7 @@ def test_a_rejected_answer_counts_even_when_the_run_breaks_off(started):
     started.at(START, 8)
     started.at(START, 9)
     assert started.ai.count("draft", "value") == 5
-    assert statuses(started)["ai-value"] == "kept"  # the first one was not forgotten
+    assert started.store.rounds(1) == []  # the first one was not forgotten
 
 
 def test_shortlist_over_the_limit_is_cut_by_the_rules(started):
@@ -365,7 +375,7 @@ def test_data_source_that_fails_is_waited_for(started):
     assert started.ai.count("notes") == 0
     started.research.down = False
     started.research.missing = {"T05"}
-    assert started.at(START, 9)["opened_round"] == 1
+    started.at(START, 9)
     card = next(c for _, t, sent, _ in started.ai.calls if t == "notes" for c in json.loads(sent)["cards"] if c["symbol"] == "T05")
     assert card["values"]["roic_pct"] == "ไม่มีข้อมูล" and "Screener" in card["warnings"][-1]
 

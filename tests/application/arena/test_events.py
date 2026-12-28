@@ -149,8 +149,10 @@ def test_an_ai_that_is_down_is_asked_again_and_holds_up_nobody(holding):
     holding.ai.down = {"macro"}
     holding.at(WED, 8)
     assert set(answers(holding)) == {"ai-value", "ai-growth", "ai-quality", "monkey"}
+    assert holding.service.overview()["season"]["last_error"].endswith("ยังไม่ตอบ จะถามใหม่ · ตรวจงบ AI")
     holding.ai.down = set()
     holding.at(WED, 9)
+    assert holding.service.overview()["season"]["last_error"] is None
     assert answers(holding)["ai-macro"].status == "kept"
     assert holding.ai.count("event", "value") == 1
 
