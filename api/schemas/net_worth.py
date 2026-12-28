@@ -57,6 +57,18 @@ class NetWorthItemDTO(BaseModel):
     out_of_date: bool
 
 
+class NetWorthMonthDTO(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    # The last day of the month, or today
+    day: date
+    net_thb: float
+    assets_thb: float
+    debts_thb: float
+    # Counted from this month on, so the total moves by them without a gain or a loss
+    started: List[str]
+
+
 class NetWorthDTO(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -68,6 +80,10 @@ class NetWorthDTO(BaseModel):
     portfolios: List[NetWorthPortfolioDTO]
     access: List[NetWorthAccessDTO]
     items: List[NetWorthItemDTO]
+    # Oldest first; null when the past could not be read
+    months: Optional[List[NetWorthMonthDTO]]
+    # Since the end of last month, without what started this month; null when that is not known
+    change_thb: Optional[float]
 
 
 AssetOrDebtCategory = Literal[

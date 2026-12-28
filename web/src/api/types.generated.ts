@@ -13370,6 +13370,10 @@ export interface components {
             access: components["schemas"]["NetWorthAccessDTO"][];
             /** Items */
             items: components["schemas"]["NetWorthItemDTO"][];
+            /** Months */
+            months: components["schemas"]["NetWorthMonthDTO"][] | null;
+            /** Change Thb */
+            change_thb: number | null;
         };
         /** NetWorthItemAmountDTO */
         NetWorthItemAmountDTO: {
@@ -13398,6 +13402,22 @@ export interface components {
             closed_on?: string | null;
             /** Out Of Date */
             out_of_date: boolean;
+        };
+        /** NetWorthMonthDTO */
+        NetWorthMonthDTO: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Net Thb */
+            net_thb: number;
+            /** Assets Thb */
+            assets_thb: number;
+            /** Debts Thb */
+            debts_thb: number;
+            /** Started */
+            started: string[];
         };
         /** NetWorthPortfolioDTO */
         NetWorthPortfolioDTO: {

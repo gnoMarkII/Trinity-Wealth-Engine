@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Optional, Protocol, Sequence
+from typing import Any, Mapping, Optional, Protocol, Sequence
 
 from core.portfolio.net_worth import NetWorthItem
 
@@ -13,6 +13,13 @@ class PortfoliosReaderPort(Protocol):
         ...
 
     def get_structured_portfolio_state(self, refresh_prices: bool = False, *, portfolio_id: str) -> Any:
+        ...
+
+    def get_structured_performance_history(self, *, portfolio_id: str) -> Sequence[Mapping[str, Any]]:
+        """The value recorded each day; a day may have several revisions."""
+        ...
+
+    def get_structured_trades_log(self, *, portfolio_id: str) -> Sequence[dict[str, Any]]:
         ...
 
 

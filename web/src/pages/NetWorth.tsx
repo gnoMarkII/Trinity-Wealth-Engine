@@ -3,9 +3,11 @@ import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { NetWorthDTO } from '../api/types'
 import ItemList from '../components/netWorth/ItemList'
+import MonthlyChart from '../components/netWorth/MonthlyChart'
 import { typeName } from '../components/netWorth/names'
 import Button from '../components/ui/Button'
 import { westernDay } from '../lib/dateFormat'
+import { signedBaht } from '../lib/yearlyReport'
 import { formatTHB } from '../utils/formatters'
 
 type Portfolio = NetWorthDTO['portfolios'][number]
@@ -58,6 +60,9 @@ function Totals({ data, onChange }: { data: NetWorthDTO; onChange: (worth: NetWo
         <p className="mt-2 flex flex-wrap gap-x-6 text-sm text-slate-700">
           <span>ทรัพย์สิน <span className="font-mono font-semibold">{formatTHB(data.assets_thb)}</span></span>
           <span>หนี้สิน <span className="font-mono font-semibold">{formatTHB(data.debts_thb)}</span></span>
+          {data.change_thb !== null && (
+            <span><span className="font-mono font-semibold">{signedBaht(data.change_thb)}</span> จากสิ้นเดือนก่อน</span>
+          )}
         </p>
         {!data.is_complete && (
           <div role="alert" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -97,6 +102,11 @@ function Totals({ data, onChange }: { data: NetWorthDTO; onChange: (worth: NetWo
           </ul>
         </section>
       )}
+
+      <section className={CARD} aria-labelledby="months-title">
+        <h2 id="months-title" className="mb-3 text-base font-bold text-slate-900">รายเดือน</h2>
+        <MonthlyChart months={data.months} />
+      </section>
 
       <section className={CARD} aria-labelledby="where-title">
         <h2 id="where-title" className="text-base font-bold text-slate-900">พอร์ต</h2>

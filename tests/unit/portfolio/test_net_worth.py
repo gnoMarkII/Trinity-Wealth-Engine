@@ -64,7 +64,7 @@ def test_nothing_owned_is_zero_and_not_an_error():
     assert (worth.assets_thb, worth.is_complete, [g.share_pct for g in worth.access]) == (0, True, [0, 0, 0])
 
 
-def _service(states, items=None):
+def _service(states, items=None, history=None, trades=None):
     def read(refresh_prices, portfolio_id):
         assert refresh_prices is False
         if isinstance(states[portfolio_id], Exception):
@@ -72,7 +72,13 @@ def _service(states, items=None):
         return states[portfolio_id]
 
     metas = [SimpleNamespace(id=pid, name=pid.upper()) for pid in states]
-    return NetWorthService(SimpleNamespace(list_portfolios=lambda: metas, get_structured_portfolio_state=read), items or SimpleNamespace(items=list), lambda: TODAY)
+    portfolios = SimpleNamespace(
+        list_portfolios=lambda: metas,
+        get_structured_portfolio_state=read,
+        get_structured_performance_history=lambda portfolio_id: (history or {}).get(portfolio_id, []),
+        get_structured_trades_log=lambda portfolio_id: (trades or {}).get(portfolio_id, []),
+    )
+    return NetWorthService(portfolios, items or SimpleNamespace(items=list), lambda: TODAY)
 
 
 def _state(*holdings):
@@ -89,7 +95,7 @@ def test_saved_holdings_are_read_with_the_day_each_figure_is_of():
             Holding(symbol="NEW", asset_type="Stock", units=5, valuation_status="MISSING_PRICE", price_as_of=None),
         ),
         "pvd": _state(fund),
-    }).get()
+    }).get().worth
     pvd, main = worth.portfolios
     assert (pvd.value_thb, pvd.oldest_day, pvd.from_statement, pvd.out_of_date) == (300, date(2026, 6, 30), True, [])
     assert (main.value_thb, main.out_of_date, main.without_price) == (50, ["AAA"], ["NEW"])
@@ -98,7 +104,7 @@ def test_saved_holdings_are_read_with_the_day_each_figure_is_of():
 
 def test_a_portfolio_that_cannot_be_read_is_named_and_the_rest_still_adds_up():
     worth = _service({"ok": _state(Holding(symbol="CASH_THB", asset_type="Cash", units=10, market_value_thb=10)),
-                      "bad": RuntimeError("damaged")}).get()
+                      "bad": RuntimeError("damaged")}).get().worth
     assert (worth.assets_thb, worth.unreadable, worth.is_complete) == (10, ["BAD"], False)
 
 
@@ -129,8 +135,8 @@ def desk(tmp_path):
     return _service({}, SqliteNetWorthItemsAdapter(db_path=str(tmp_path / "state.sqlite")))
 
 
-def _only(worth):
-    (line,) = worth.items
+def _only(report):
+    (line,) = report.worth.items
     return line.item
 
 
@@ -138,13 +144,13 @@ def test_an_item_keeps_the_amount_of_every_day(desk):
     item_id = _only(desk.add_item("asset", "  Demo   bank ", "bank", Decimal("100.005"), date(2026, 11, 1))).item_id
     desk.set_amount(item_id, TODAY, Decimal("250"))
     desk.set_amount(item_id, date(2026, 10, 1), Decimal("80"))  # an older one, entered late
-    worth = desk.set_amount(item_id, TODAY, Decimal("240.50"))  # corrects the same day
-    assert _only(worth).name == "Demo bank"
-    assert [(a.day.month, str(a.amount_thb)) for a in _only(worth).amounts] == [(10, "80.00"), (11, "100.01"), (12, "240.50")]
-    assert worth.net_thb == Decimal("240.50")
+    report = desk.set_amount(item_id, TODAY, Decimal("240.50"))  # corrects the same day
+    assert _only(report).name == "Demo bank"
+    assert [(a.day.month, str(a.amount_thb)) for a in _only(report).amounts] == [(10, "80.00"), (11, "100.01"), (12, "240.50")]
+    assert report.worth.net_thb == Decimal("240.50")
 
-    worth = desk.remove_amount(item_id, TODAY)
-    assert worth.net_thb == Decimal("100.01")
+    report = desk.remove_amount(item_id, TODAY)
+    assert report.worth.net_thb == Decimal("100.01")
     desk.remove_amount(item_id, date(2026, 10, 1))
     with pytest.raises(ValueError, match="เหลือยอดเดียว"):
         desk.remove_amount(item_id, date(2026, 11, 1))
@@ -156,17 +162,17 @@ def test_an_item_is_closed_opened_again_and_deleted(desk):
     item_id = _only(desk.add_item("debt", "Demo loan", "car_loan", Decimal("500"), date(2026, 12, 1))).item_id
     with pytest.raises(ValueError, match="ไม่ก่อน"):
         desk.set_closed(item_id, date(2026, 11, 30))
-    assert desk.set_closed(item_id, date(2026, 12, 20)).debts_thb == 0
+    assert desk.set_closed(item_id, date(2026, 12, 20)).worth.debts_thb == 0
     with pytest.raises(ValueError, match="ปิดแล้ว"):
         desk.set_amount(item_id, TODAY, Decimal("1"))
     # Its name is free for another while it is closed, so opening it again has to wait
     other = desk.add_item("debt", "demo LOAN", "card", Decimal("9"), TODAY)
     with pytest.raises(ValueError, match="อยู่แล้ว"):
         desk.set_closed(item_id, None)
-    desk.delete_item(next(line.item.item_id for line in other.items if line.item.category == "card"))
-    assert desk.set_closed(item_id, None).debts_thb == 500
+    desk.delete_item(next(line.item.item_id for line in other.worth.items if line.item.category == "card"))
+    assert desk.set_closed(item_id, None).worth.debts_thb == 500
     assert _only(desk.describe_item(item_id, "Demo loan", "other_debt")).category == "other_debt"
-    assert desk.delete_item(item_id).items == []
+    assert desk.delete_item(item_id).worth.items == []
 
 
 @pytest.mark.parametrize("change", [

@@ -98,7 +98,7 @@ export default function ItemForm({ form, onClose, onSaved }: Props) {
       {form.task !== 'describe' && (
         <Field
           label={form.task === 'close' ? 'เลิกนับตั้งแต่วันที่' : 'ยอด ณ วันที่'}
-          hint={form.task === 'close' ? 'เช่น ขายไปแล้วหรือผ่อนหมดแล้ว ประวัติยังเก็บไว้' : 'ใส่วันที่ย้อนหลังได้'}
+          hint={form.task === 'close' ? 'เช่น ขายไปแล้วหรือผ่อนหมดแล้ว ประวัติยังเก็บไว้' : 'ถ้ามีอยู่ก่อนแล้ว ใส่ยอดเก่าย้อนหลังเพิ่มได้ กราฟจะได้ต่อเนื่อง'}
         >
           <FormInput type="date" required max={today} value={day} onChange={(e) => setDay(e.target.value)} />
         </Field>

@@ -2062,12 +2062,26 @@ export interface NetWorthItemDTO {
   out_of_date: boolean
 }
 
+/** The figures at the end of a month, or today's. */
+export interface NetWorthMonthDTO {
+  day: string
+  net_thb: number
+  assets_thb: number
+  debts_thb: number
+  /** Counted from this month on, so the total moves by them without a gain or a loss. */
+  started: string[]
+}
+
 /** Everything owned less what is owed, from the figures already saved. Shares are of everything owned. */
 export interface NetWorthDTO {
   net_thb: number
   assets_thb: number
   debts_thb: number
   items: NetWorthItemDTO[]
+  /** Oldest first; null when the past could not be read. */
+  months: NetWorthMonthDTO[] | null
+  /** Since the end of last month, without what started this month; null when that is not known. */
+  change_thb: number | null
   is_complete: boolean
   /** Names of portfolios left out because they could not be read. */
   unreadable: string[]

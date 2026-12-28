@@ -15,7 +15,7 @@ export const monthName = (iso: string): string => MONTHS[Number(iso.slice(5, 7))
 export const shortDay = (iso: string): string => `${Number(iso.slice(8, 10))} ${monthName(iso)}`
 export const longDay = (iso: string): string => `${shortDay(iso)} ${iso.slice(0, 4)}`
 
-function signed(rounded: number, text: string): string {
+export function signed(rounded: number, text: string): string {
   if (rounded === 0) return text
   return (rounded > 0 ? '+' : '−') + text
 }

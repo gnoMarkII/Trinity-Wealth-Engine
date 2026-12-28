@@ -32898,6 +32898,31 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "months": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NetWorthMonthDTO"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Months"
+          },
+          "change_thb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Thb"
           }
         },
         "type": "object",
@@ -32909,7 +32934,9 @@
           "unreadable",
           "portfolios",
           "access",
-          "items"
+          "items",
+          "months",
+          "change_thb"
         ],
         "title": "NetWorthDTO"
       },
@@ -32992,6 +33019,43 @@
         ],
         "title": "NetWorthItemDTO",
         "description": "An asset or a debt typed in by the user."
+      },
+      "NetWorthMonthDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "net_thb": {
+            "type": "number",
+            "title": "Net Thb"
+          },
+          "assets_thb": {
+            "type": "number",
+            "title": "Assets Thb"
+          },
+          "debts_thb": {
+            "type": "number",
+            "title": "Debts Thb"
+          },
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Started"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "net_thb",
+          "assets_thb",
+          "debts_thb",
+          "started"
+        ],
+        "title": "NetWorthMonthDTO"
       },
       "NetWorthPortfolioDTO": {
         "properties": {

@@ -10,7 +10,7 @@ const line = (over: Partial<NetWorthDTO['portfolios'][number]>) => ({
   from_statement: false, out_of_date: [], without_price: [], ...over,
 })
 const DATA: NetWorthDTO = {
-  net_thb: 1000, assets_thb: 1000, debts_thb: 0, items: [], is_complete: true, unreadable: [],
+  net_thb: 1000, assets_thb: 1000, debts_thb: 0, items: [], months: null, change_thb: null, is_complete: true, unreadable: [],
   portfolios: [
     line({}),
     line({ portfolio_id: 'pvd', name: 'กองทุน', value_thb: 300, share_pct: 30, oldest_day: '2026-06-30', newest_day: '2026-06-30', from_statement: true }),
@@ -54,6 +54,24 @@ describe('NetWorth', () => {
     render(<MemoryRouter><NetWorth /></MemoryRouter>)
     fireEvent.click(await screen.findByRole('button', { name: 'ลองใหม่' }))
     expect(await screen.findByRole('heading', { name: 'ยอดสุทธิ' })).toBeInTheDocument()
+  })
+
+  it('draws the months and tells what was only entered later', async () => {
+    const month = (day: string, net: number, started: string[] = []) => ({ day, net_thb: net, assets_thb: net + 50, debts_thb: 50, started })
+    open({ ...DATA, change_thb: -20, months: [month('2026-10-31', 900), month('2026-11-30', 920), month('2026-12-28', 1000, ['Demo house'])] })
+    expect(await screen.findByText('−20')).toBeInTheDocument()
+    const chart = within(screen.getByRole('region', { name: 'รายเดือน' }))
+    expect(chart.getByRole('img', { name: 'กราฟยอดสุทธิรายเดือน จาก 900 เป็น 1,000 บาท' })).toBeInTheDocument()
+    expect(chart.getByText(/เริ่มนับ Demo house/)).toHaveTextContent('ธ.ค. 2026')
+    expect(chart.getByRole('row', { name: 'พ.ย. 2026 920 970 50' })).toBeInTheDocument()
+    fireEvent.pointerMove(chart.getByTestId('plot'), { clientX: 0 })
+    expect(chart.getByText('สิ้นเดือน ต.ค. 2026')).toBeInTheDocument()
+  })
+
+  it('says why there is no chart', async () => {
+    open(DATA)
+    expect(await screen.findByText(/อ่านยอดย้อนหลังไม่ได้/)).toBeInTheDocument()
+    expect(screen.queryByText(/จากสิ้นเดือนก่อน/)).not.toBeInTheDocument()
   })
 
   const item = (over: Partial<NetWorthItemDTO> = {}): NetWorthItemDTO => ({

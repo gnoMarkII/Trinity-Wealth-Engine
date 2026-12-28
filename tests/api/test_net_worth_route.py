@@ -21,6 +21,10 @@ def served(tmp_path, authed_client):
     portfolios = SimpleNamespace(
         list_portfolios=lambda: [SimpleNamespace(id="p1", name="One")],
         get_structured_portfolio_state=lambda refresh_prices, portfolio_id: STATE,
+        get_structured_performance_history=lambda portfolio_id: [
+            {"Date": "2026-11-29", "Revision": "1", "Total_NAV_THB": "70.00", "Snapshot_ID": "PERF-1"},
+        ],
+        get_structured_trades_log=lambda portfolio_id: [{"Asset_Type": "Stock"}],
     )
     items = SqliteNetWorthItemsAdapter(db_path=str(tmp_path / "net_worth.sqlite"))
     app.dependency_overrides[get_net_worth_service] = lambda: NetWorthService(portfolios, items, lambda: date(2026, 12, 28))
@@ -37,12 +41,20 @@ def test_assets_and_debts_are_typed_in_changed_and_closed(served):
     body = served.get("/api/net-worth").json()
     assert (body["net_thb"], body["items"], body["portfolios"][0]["newest_day"]) == (74.5, [], "2026-12-28")
 
+    assert body["months"] == [
+        {"day": "2026-11-30", "net_thb": 70.0, "assets_thb": 70.0, "debts_thb": 0.0, "started": []},
+        {"day": "2026-12-28", "net_thb": 74.5, "assets_thb": 74.5, "debts_thb": 0.0, "started": []},
+    ]
+    assert body["change_thb"] == 4.5
+
     served.post("/api/net-worth/items", json={"kind": "asset", "name": "Bank", "category": "bank", "amount_thb": 25.5, "day": "2026-12-01"})
     r = served.post("/api/net-worth/items", json={"kind": "debt", "name": "Loan", "category": "car_loan", "amount_thb": 40, "day": "2026-12-01"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert (body["assets_thb"], body["debts_thb"], body["net_thb"]) == (100.0, 40.0, 60.0)
     assert [(g["access"], g["share_pct"]) for g in body["access"]] == [("now", 25.5), ("days", 74.5), ("tied", 0.0)]
+    # Typing in what was already there is not a gain
+    assert (body["change_thb"], body["months"][1]["started"]) == (4.5, ["Bank", "Loan"])
 
     loan = f"/api/net-worth/items/{body['items'][0]['item_id']}"
     body = served.put(f"{loan}/amounts/2026-12-28", json={"amount_thb": 30}).json()

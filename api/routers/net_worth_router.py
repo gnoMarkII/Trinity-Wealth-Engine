@@ -16,8 +16,8 @@ from api.schemas.net_worth import (
     NetWorthItemAmountDTO,
     NetWorthItemDTO,
 )
-from application.net_worth.service import ItemNotFoundError, NetWorthService
-from core.portfolio.net_worth import ItemLine, NetWorth
+from application.net_worth.service import ItemNotFoundError, NetWorthReport, NetWorthService
+from core.portfolio.net_worth import ItemLine
 
 router = APIRouter(prefix="/api/net-worth", tags=["net-worth"], dependencies=[Depends(require_session)])
 
@@ -39,11 +39,14 @@ def _item(line: ItemLine) -> NetWorthItemDTO:
     )
 
 
-def _dto(worth: NetWorth) -> NetWorthDTO:
+def _dto(report: NetWorthReport) -> NetWorthDTO:
+    worth, history = report.worth, report.history
     return NetWorthDTO(
         net_thb=worth.net_thb, assets_thb=worth.assets_thb, debts_thb=worth.debts_thb,
         is_complete=worth.is_complete, unreadable=worth.unreadable,
         portfolios=worth.portfolios, access=worth.access, items=[_item(line) for line in worth.items],
+        months=history.points if history else None,
+        change_thb=history.change_thb if history and worth.is_complete else None,
     )
 
 
