@@ -419,7 +419,8 @@ class History:
         if symbol in held.get(self._who.id, {}) or in_pool and (symbol in listed or any(symbol in h for h in held.values())):
             card: Card = cards_from([symbol], start["rows"], kept.get("research", {}))[symbol]
             return {
-                "full": True, "industry": card.industry or None, "business": card.business or None, "as_of": card.as_of or None, "values": _values(card.values), "warnings": list(card.warnings),
+                "full": True, "industry": card.industry or None, "business": card.business or None,
+                "revenue_year": card.revenue_year or None, "revenue_parts": _values(card.revenue_parts), "as_of": card.as_of or None, "values": _values(card.values), "warnings": list(card.warnings),
                 "topics": [{"topic": t, "values": _values(card.topics[t])} for t in topics if t in card.topics],
             }
         if not in_pool:

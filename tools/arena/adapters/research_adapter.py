@@ -211,6 +211,7 @@ class ArenaResearch:
         after_reports: Callable[[str], Any] = lambda symbol: None,
         talked_about: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
         results: Callable[[str], Any] = lambda symbol: fetch_earnings_dates(symbol.replace(".", "-"), "America/New_York"),
+        revenue: Callable[[Sequence[str]], Mapping[str, Tuple[Mapping[str, Decimal], str]]] = lambda symbols: {},
         profile: Callable[[str], Mapping[str, Any]] = lambda symbol: _get_info_cached(symbol.replace(".", "-")),
         signals: Callable[[str], str] = lambda symbol: compute_equity_quant_signals.func(symbol, "US"),  # type: ignore[attr-defined]
     ) -> None:
@@ -220,11 +221,14 @@ class ArenaResearch:
         self._after_reports = after_reports
         self._talked_about = talked_about
         self._results = results
+        self._revenue = revenue
         self._profile = profile
         self._signals = signals
 
     def fetch(self, symbols: Sequence[str]) -> Dict[str, Research]:
-        with ThreadPoolExecutor(AT_ONCE, thread_name_prefix="arena-research") as pool:
+        with ThreadPoolExecutor(AT_ONCE + 1, thread_name_prefix="arena-research") as pool:
+            # From another source, so it does not count among the requests to Yahoo
+            revenue = pool.submit(self._revenue, symbols)
             answers = list(pool.map(self._one, symbols))
             found = {symbol: r for symbol, r in zip(symbols, answers) if r is not None}
             # Yahoo turns down single requests now and then, each time others. Asked once more, the gaps mostly close.
@@ -234,7 +238,14 @@ class ArenaResearch:
                     found[symbol] = filled(found[symbol], second) if symbol in found else second
         if symbols and not found:
             raise ResearchUnavailableError("ดึงข้อมูลเชิงลึกของหุ้นไม่สำเร็จ")
-        return found
+        try:
+            parts = revenue.result()
+        except Exception as exc:
+            log.warning("[ARENA RESEARCH] | revenue parts | not available: %s", type(exc).__name__)
+            parts = {}
+        return {
+            s: replace(r, revenue_parts=parts[s][0], revenue_year=parts[s][1]) if s in parts else r for s, r in found.items()
+        }
 
     def _one(self, symbol: str) -> Optional[Research]:
         try:

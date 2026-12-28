@@ -1,7 +1,7 @@
 import type { ArenaEconomyDTO, ArenaEventSeenDTO, ArenaEventStockDTO, ArenaInstructionsDTO, ArenaSeenDTO } from '../../../api/types'
-import { shortDay, signedPct } from '../../../lib/yearlyReport'
+import { longDay, shortDay, signedPct } from '../../../lib/yearlyReport'
 import { points } from '../arenaLabels'
-import { citeText } from '../citeLabels'
+import { citeText, PART_KINDS } from '../citeLabels'
 import { INSTRUCTIONS, MUTED, REGIMES, SCHOOLS, sectorName, STAGES, TOPICS, valueName } from './historyLabels'
 import { More } from './parts'
 
@@ -51,6 +51,26 @@ export function Seen({ data }: { data: ArenaSeenDTO }) {
     <>
       {(data.industry || data.business) && (
         <More title={`ธุรกิจ${data.industry ? `: ${data.industry}` : ''}`}><p lang="en" className="break-words">{data.business ?? 'ไม่มีคำอธิบายบริษัท'}</p></More>
+      )}
+      {data.revenue_parts.length > 0 && (
+        <More title={`รายได้มาจากไหน${data.revenue_year ? ` ปีบัญชีถึง ${longDay(data.revenue_year)}` : ''}`}>
+          <div className="space-y-2">
+            {Object.entries(PART_KINDS).map(([kind, title]) => {
+              const parts = data.revenue_parts.filter((p) => p.name.startsWith(`${kind}_pct.`))
+              return parts.length > 0 && (
+                <div key={kind}>
+                  <strong>แบ่งตาม{title}</strong>
+                  <ul className="grid gap-x-8 tabular-nums mid:grid-cols-2">
+                    {parts.map((p) => {
+                      const name = p.name.slice(kind.length + 5)
+                      return <li key={name} className="break-words">{name === 'other or not split' ? 'อื่น ๆ หรือไม่ได้แยกไว้' : name} {p.value?.toFixed(1)}%</li>
+                    })}
+                  </ul>
+                </div>
+              )
+            })}
+          </div>
+        </More>
       )}
       {data.warnings.length > 0 && <div><strong>คำเตือน:</strong><ul className="list-disc pl-5">{data.warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       <More title={`ตัวเลขที่เห็น (${data.values.length})`}><Values values={data.values} /></More>

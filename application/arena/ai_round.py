@@ -712,6 +712,7 @@ def to_keep(found: Mapping[str, Research]) -> Dict[str, Any]:
         symbol: {
             "values": dict(r.values), "not_used": sorted(r.not_used), "topics": {k: dict(v) for k, v in r.topics.items()},
             "warnings": list(r.warnings), "as_of": r.as_of, "industry": r.industry, "business": r.business,
+            "revenue_parts": dict(r.revenue_parts), "revenue_year": r.revenue_year,
         }
         for symbol, r in found.items()
     }
@@ -729,7 +730,7 @@ def cards_from(symbols: Sequence[str], rows: Mapping[str, Mapping[str, Any]], ra
 def _research_from(kept: Mapping[str, Any]) -> Research:
     return Research(
         kept["values"], frozenset(kept["not_used"]), kept["topics"], kept["warnings"], kept["as_of"],
-        kept.get("industry", ""), kept.get("business", ""),
+        kept.get("industry", ""), kept.get("business", ""), kept.get("revenue_parts", {}), kept.get("revenue_year", ""),
     )
 
 

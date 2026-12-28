@@ -41,6 +41,7 @@ class FakeResearch:
             s: Research(
                 {"roic_pct": self.roic, "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, as_of="2027-01-01",
                 industry="Test Makers", business=f"{s} sells 40 kinds of test goods to shops.",
+                revenue_parts={"segment_pct.Test shops": D(70), "segment_pct.other or not split": D(30)}, revenue_year="2026-12-31",
             )
             for s in symbols if s not in self.missing
         }

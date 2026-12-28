@@ -1,3 +1,4 @@
+from dataclasses import replace
 from decimal import Decimal as D
 
 from core.arena.debate import Draft, overlap, stocks_to_debate
@@ -85,7 +86,10 @@ def test_a_moat_is_judged_only_where_the_business_is_known():
     card = make_card("T1", "Test", "Tech", {}, [], Research(values, business="Sells goods in 40 countries."))
     assert wrong_moat("wide", ["brand"], "ขายใน 40 ประเทศ และกำไรอย่างน้อย 15%", cites, card) == []
     assert wrong_moat("unclear", [], "", [], card) == []
-    assert wrong_moat("none", [], "ใครก็ขายได้", cites, card) == []
+    assert wrong_moat("none", [], "ใครก็ขายได้", [], card) == []
+    assert wrong_moat("none", [], "ใครก็ขายได้", [("roe_5y_pct", D(99))], card)
     assert wrong_moat("narrow", [], "", cites[:1], card) == ["no moat_why", "moat_from must say where the moat comes from", "moat: quote at least 2 different values"]
+    parts = replace(card, revenue_parts={"product_pct.Office 365": D("30.7")})
+    assert wrong_moat("wide", ["switching"], "Office 365 ทำรายได้ 31%", [*cites, ("product_pct.Office 365", D("30.7"))], parts) == []
     unknown = make_card("T1", "Test", "Tech", {}, [], Research(values))
     assert wrong_moat("wide", ["brand"], "x", cites, unknown) and wrong_moat("unclear", [], "", [], unknown) == []

@@ -48,6 +48,8 @@ class Research:
     as_of: str = ""
     industry: str = ""
     business: str = ""  # what the company does, in its own words
+    revenue_parts: Mapping[str, Decimal] = field(default_factory=dict)  # percent of the revenue of the last full year
+    revenue_year: str = ""  # its last day
 
     @property
     def is_sparse(self) -> bool:
@@ -68,6 +70,8 @@ def filled(first: Research, second: Research) -> Research:
         as_of=first.as_of or second.as_of,
         industry=first.industry or second.industry,
         business=first.business or second.business,
+        revenue_parts=first.revenue_parts or second.revenue_parts,
+        revenue_year=first.revenue_year or second.revenue_year,
     )
 
 
@@ -127,11 +131,13 @@ class Card:
     topics: Mapping[str, Mapping[str, Decimal]]
     industry: str = ""
     business: str = ""
+    revenue_parts: Mapping[str, Decimal] = field(default_factory=dict)
+    revenue_year: str = ""
 
     def numbers(self) -> Dict[str, Decimal]:
         found = {name: v for name, v in self.values.items() if isinstance(v, Decimal)}
         # The table shows how many there are, so it may be quoted like any other value
-        return {**found, "warnings": Decimal(len(self.warnings))}
+        return {**found, **self.revenue_parts, "warnings": Decimal(len(self.warnings))}
 
 
 def make_card(
@@ -154,7 +160,8 @@ def make_card(
         if (numbers := {k: v for k, v in tidy(research.topics.get(topic, {})).items() if v is not None})
     }
     return Card(
-        symbol, name, sector, research.as_of, values, tuple(dict.fromkeys(warnings)), topics, research.industry, research.business
+        symbol, name, sector, research.as_of, values, tuple(dict.fromkeys(warnings)), topics, research.industry, research.business,
+        {name: shown(share) for name, share in research.revenue_parts.items()}, research.revenue_year,
     )
 
 
@@ -196,7 +203,9 @@ def _written(text: str) -> List[str]:
 def wrong_numbers(text: str, known: Mapping[str, Decimal], source: str = "") -> List[str]:
     """Numbers in a sentence that are none of the values shown, rounded or not, nor written in the `source`. The
     sentence gives the direction in words, so the sign is left out."""
-    sizes = [*(abs(v) for v in known.values()), *(Decimal(n.replace(",", "")) for n in _written(source))]
+    # The name of a product may hold a number itself
+    names = " ".join(name.partition("_pct.")[2] for name in known)
+    sizes = [*(abs(v) for v in known.values()), *(Decimal(n.replace(",", "")) for n in _written(f"{source} {names}"))]
     found = []
     for written in _written(text):
         number = Decimal(written.replace(",", ""))
@@ -212,7 +221,7 @@ NO_MOAT = {"moat": "unclear", "moat_from": [], "moat_why": "", "moat_cites": []}
 
 def wrong_moat(size: str, sources: Sequence[str], why: str, cited: Sequence[Tuple[str, Decimal]], card: Card) -> List[str]:
     """What is wrong with a judgement on the advantage of a company over its competitors. It is an opinion, but it
-    has to say where the advantage comes from and rest on values of the card."""
+    has to say where the advantage comes from and rest on values of the card. That there is none needs no proof."""
     if size == "unclear":
         return []
     if not card.business:
@@ -221,4 +230,4 @@ def wrong_moat(size: str, sources: Sequence[str], why: str, cited: Sequence[Tupl
     found = [] if why.strip() else ["no moat_why"]
     if size != "none" and not sources:
         found.append("moat_from must say where the moat comes from")
-    return [*found, *(f"moat: {p}" for p in (*wrong_citations(cited, known, 2), *wrong_numbers(why, known, card.business)))]
+    return [*found, *(f"moat: {p}" for p in (*wrong_citations(cited, known, 0 if size == "none" else 2), *wrong_numbers(why, known, card.business)))]

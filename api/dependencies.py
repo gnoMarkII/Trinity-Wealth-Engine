@@ -2303,6 +2303,7 @@ def get_arena_service() -> ArenaService:
     from tools.arena.adapters.llm_contestant_adapter import LlmContestants
     from tools.arena.adapters.price_adapter import YahooArenaPrices
     from tools.arena.adapters.research_adapter import ArenaResearch
+    from tools.arena.adapters.revenue_adapter import RevenueParts
     from tools.desktop_notice import show_desktop_notice
     from tools.market.terminal_v2.adapters.rss_news_adapter import RssNewsDiscoveryAdapter
 
@@ -2318,6 +2319,7 @@ def get_arena_service() -> ArenaService:
         headlines=lambda symbol: RssNewsDiscoveryAdapter().get_news_candidates(symbol, limit=25).items,
         after_reports=lambda symbol: get_event_study_service().run_event_study(symbol, "earnings", horizons=[5]),
         talked_about=lambda: get_stock_buzz_service().current()["stocks"],
+        revenue=RevenueParts().of,
     )
     return ArenaService(
         store=store,

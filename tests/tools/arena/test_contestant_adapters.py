@@ -48,6 +48,14 @@ def test_the_business_comes_from_the_profile_and_may_be_missing():
     assert found["DOWN"].business == "" and found["DOWN"].is_sparse and asked.count("DOWN") == 2
 
 
+def test_parts_of_the_revenue_are_added_and_their_failure_costs_nothing_else():
+    make = lambda revenue: ArenaResearch(dict, dict, dict, signals=lambda s: json.dumps(SIGNALS), profile=PROFILE, revenue=revenue).fetch(["A", "B"])
+    found = make(lambda symbols: {"A": ({"segment_pct.Shops": D(70)}, "2026-12-31")})
+    assert (found["A"].revenue_parts, found["A"].revenue_year) == ({"segment_pct.Shops": 70}, "2026-12-31")
+    assert found["B"].revenue_parts == {} and not found["B"].revenue_year
+    assert set(make(lambda symbols: 1 / 0)) == {"A", "B"}
+
+
 def test_a_long_business_text_ends_with_a_sentence_and_orders_in_it_are_dropped():
     long = "It sells lime to builders. " * 60
     text = business_of({"longBusinessSummary": long})[1]

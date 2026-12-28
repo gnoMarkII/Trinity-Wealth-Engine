@@ -18999,6 +18999,28 @@
             "title": "Business",
             "description": "What the company does, as it was given to the AI"
           },
+          "revenue_year": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Year",
+            "description": "Last day of the year the parts of revenue are of"
+          },
+          "revenue_parts": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaSeenValueDTO"
+            },
+            "type": "array",
+            "title": "Revenue Parts",
+            "description": "Percent of revenue by segment, product and place",
+            "default": []
+          },
           "values": {
             "items": {
               "$ref": "#/components/schemas/ArenaSeenValueDTO"

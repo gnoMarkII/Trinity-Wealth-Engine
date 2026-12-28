@@ -151,7 +151,8 @@ def topic_shares(topics: int, groups: int) -> List[int]:
 def card_view(card: Card) -> Dict[str, Any]:
     return {
         "symbol": card.symbol, "name": card.name, "sector": card.sector, "industry": card.industry or NO_DATA,
-        "business": card.business or NO_DATA, "data_date": card.as_of,
+        "business": card.business or NO_DATA,
+        "revenue_parts": {"year_until": card.revenue_year, **card.revenue_parts} if card.revenue_parts else NO_DATA, "data_date": card.as_of,
         "values": dict(card.values), "warnings": list(card.warnings), "can_open": list(card.topics),
     }
 

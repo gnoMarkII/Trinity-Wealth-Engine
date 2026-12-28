@@ -30,11 +30,16 @@ const NAMES: Record<string, string> = {
   high_yield_spread_pts: 'ส่วนต่างหุ้นกู้เสี่ยงสูง', vix: 'VIX', dollar_index: 'ดัชนีดอลลาร์', oil_wti_usd: 'น้ำมัน WTI', gold_usd_oz: 'ทองคำต่อออนซ์',
 }
 
+/** Views of the same revenue; they do not add up to more than one hundred each */
+export const PART_KINDS: Record<string, string> = { segment: 'ธุรกิจ', product: 'สินค้า', place: 'พื้นที่' }
+
 export const valueName = (name: string): string => NAMES[name] ?? name.replace(/_/g, ' ')
 
 /** A value an AI contestant quoted, such as "statements.revenue_growth_pct_2026", in words. */
 export function citeText({ name, value }: ArenaCiteDTO): string {
   if (name.startsWith('announced_')) return `ตัวเลขในข่าว ${value.toLocaleString('en-US')}`
+  const part = /^(segment|product|place)_pct\.(.+)$/.exec(name)
+  if (part) return `${PART_KINDS[part[1]!]}${part[2] === 'other or not split' ? 'อื่น ๆ' : ` ${part[2]}`} ${value}% ของรายได้`
   const bare = name.replace(/^((valuation|statements|estimates|insiders|peers)\.|event\d+_)/, '')
   const [, base = bare, year] = /^(.*?)(?:_(\d{4}))?$/.exec(bare) ?? []
   const label = `${valueName(base)}${year ? ` ปี ${year}` : ''}`

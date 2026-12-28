@@ -702,6 +702,8 @@ class ArenaSeenDTO(BaseModel):
     as_of: Optional[date] = None
     industry: Optional[str] = None
     business: Optional[str] = Field(default=None, description="What the company does, as it was given to the AI")
+    revenue_year: Optional[date] = Field(default=None, description="Last day of the year the parts of revenue are of")
+    revenue_parts: List[ArenaSeenValueDTO] = Field(default=[], description="Percent of revenue by segment, product and place")
     values: List[ArenaSeenValueDTO]
     warnings: List[str]
     topics: List[ArenaTopicDTO] = Field(description="Only those it saw")

@@ -184,6 +184,7 @@ def test_a_moat_must_rest_on_the_card_or_it_is_taken_out(started):
     assert {(n["moat"], n["for"]) for a in last for n in a.content["notes"]} == {("unclear", "good")}
     card = json.loads(next(c[2] for c in started.ai.calls if c[1] == "notes"))["cards"][0]
     assert card["industry"] == "Test Makers" and "40 kinds" in card["business"]
+    assert card["revenue_parts"] == {"year_until": "2026-12-31", "segment_pct.Test shops": 70, "segment_pct.other or not split": 30}
 
 
 def test_a_short_shortlist_is_added_to_instead_of_named_again(started):

@@ -7385,6 +7385,17 @@ export interface components {
              * @description What the company does, as it was given to the AI
              */
             business?: string | null;
+            /**
+             * Revenue Year
+             * @description Last day of the year the parts of revenue are of
+             */
+            revenue_year?: string | null;
+            /**
+             * Revenue Parts
+             * @description Percent of revenue by segment, product and place
+             * @default []
+             */
+            revenue_parts: components["schemas"]["ArenaSeenValueDTO"][];
             /** Values */
             values: components["schemas"]["ArenaSeenValueDTO"][];
             /** Warnings */

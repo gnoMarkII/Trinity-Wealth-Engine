@@ -99,6 +99,9 @@ DATASETS: Dict[str, Dataset] = {
     "arena.prices": Dataset("ราคาหุ้นของสนามแข่งพอร์ตจำลอง", "Yahoo Finance", ("arena",),
                             "ผลของสนามหยุดอยู่ที่วันล่าสุดที่ปิดบัญชีได้", timedelta(days=5),
                             called="งานเบื้องหลังของสนามปิดบัญชีวันที่ตลาดปิดแล้ว"),
+    "arena.revenue": Dataset("รายได้แยกตามธุรกิจ สินค้า และพื้นที่", "SEC EDGAR", ("arena",),
+                             "ผู้แข่ง AI ไม่เห็นว่ารายได้ของบริษัทมาจากไหน", timedelta(days=40),
+                             called="ผู้แข่ง AI อ่านข้อมูลหุ้นก่อนตัดสินใจ"),
     # Economy and markets
     "macro.fred_csv": Dataset("ตัวเลขเศรษฐกิจสหรัฐสำหรับผู้ช่วย AI", "FRED", ("macro",), "ผู้ช่วย AI ตอบด้วยตัวเลขเก่าหรือตอบไม่ได้", _WEEK,
                               called="สั่ง AI วิจัยเศรษฐกิจ"),
