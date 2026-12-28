@@ -18062,6 +18062,11 @@
             ],
             "title": "Why"
           },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "description": "Which rule of the house formula led to the sale; empty for other trades"
+          },
           "shares": {
             "type": "number",
             "title": "Shares"
@@ -18082,6 +18087,7 @@
           "day",
           "side",
           "why",
+          "note",
           "shares",
           "price",
           "cost"

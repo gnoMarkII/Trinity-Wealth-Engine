@@ -161,6 +161,7 @@ export default function ContestantPanel({ id, version, standing }: { id: string;
                   {t.shares.toLocaleString('en-US', { maximumFractionDigits: 2 })} หุ้น ที่ {dollars(t.price, 2)}
                 </span>
                 <span className="text-slate-500 dark:text-slate-400">{WHY[t.why]}</span>
+                {t.note && <span className="w-full text-slate-700 dark:text-slate-200">{t.note}</span>}
               </li>
             ))}
           </ul>

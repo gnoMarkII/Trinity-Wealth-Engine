@@ -25,14 +25,15 @@ class Facts:
     dividend_yield: Optional[Decimal]
     dividend_years: Optional[Decimal]  # in a row in which it grew
     net_income: Optional[Decimal]
-    odd_profit: bool
+    odd_profit: Tuple[str, ...]  # why the profit is doubtful, in the words of the page
 
     def to_dict(self) -> Dict[str, Any]:
         return {f.name: str(v) if isinstance(v := getattr(self, f.name), Decimal) else v for f in fields(self)}
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "Facts":
-        return cls(**{name: Decimal(v) if isinstance(v, str) else v for name, v in raw.items()})
+        numbers = {name: None if v is None else Decimal(v) for name, v in raw.items() if name != "odd_profit"}
+        return cls(**numbers, odd_profit=tuple(raw["odd_profit"]))
 
 
 def may_buy(facts: Optional[Facts], rules: Rules) -> bool:
@@ -47,13 +48,24 @@ def may_buy(facts: Optional[Facts], rules: Rules) -> bool:
     )
 
 
-def must_sell(facts: Optional[Facts], rules: Rules) -> bool:
-    return facts is not None and (
-        facts.odd_profit
-        or _below(facts.quality, rules.keep_quality)
-        or _below(facts.value, rules.keep_value)
-        or any(known is not None and known <= 0 for known in (facts.dividend_years, facts.dividend_yield, facts.net_income))
-    )
+def why_sell(facts: Optional[Facts], rules: Rules) -> List[str]:
+    """Every rule for keeping a stock that this one is known to break; empty when it may stay."""
+    if facts is None:
+        return []
+    found = [
+        f"{name} เหลือ {value:f} ต่ำกว่า {limit}"
+        for name, value, limit in (("Quality", facts.quality, rules.keep_quality), ("Value", facts.value, rules.keep_value))
+        if value is not None and value < limit
+    ]
+    if facts.dividend_yield is not None and facts.dividend_yield <= 0:
+        found.append("ไม่จ่ายปันผลแล้ว")
+    elif facts.dividend_years is not None and facts.dividend_years <= 0:
+        found.append("ปันผลหยุดโต")
+    if facts.net_income is not None and facts.net_income <= 0:
+        found.append("ขาดทุน")
+    if marks := [mark for mark in facts.odd_profit if mark not in found]:
+        found.append(f"งบมีป้ายเตือน: {', '.join(marks)}")
+    return found
 
 
 def our_picks(
@@ -70,7 +82,7 @@ def our_picks(
     `refill` is for the round after the drawdown rule sold part of the portfolio: what stays is bought back up.
     """
     buyable = {s.symbol for s in pool}
-    kept = [symbol for symbol in sorted(held) if not must_sell(facts.get(symbol), rules)]
+    kept = [symbol for symbol in sorted(held) if not why_sell(facts.get(symbol), rules)]
     refilled = [symbol for symbol in kept if refill and symbol in buyable]
     picks = [_kept(symbol, held[symbol], facts.get(symbol), rules) for symbol in kept if symbol not in refilled]
 
@@ -120,7 +132,3 @@ def _words(facts: Optional[Facts]) -> str:
 
 def _at_least(value: Optional[Decimal], limit: int) -> bool:
     return value is not None and value >= limit
-
-
-def _below(value: Optional[Decimal], limit: int) -> bool:
-    return value is not None and value < limit

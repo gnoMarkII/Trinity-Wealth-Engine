@@ -218,6 +218,7 @@ class ArenaTradeDTO(BaseModel):
     day: date
     side: Literal["buy", "sell"]
     why: Literal["rebalance", "event", "drawdown", "settlement"]
+    note: str = Field(description="Which rule of the house formula led to the sale; empty for other trades")
     shares: float
     price: float
     cost: float

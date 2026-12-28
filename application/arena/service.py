@@ -56,8 +56,9 @@ from core.arena.models import (
     Session,
     Settlement,
     Stock,
+    Trade,
 )
-from core.arena.our_formula import Facts, our_picks
+from core.arena.our_formula import Facts, our_picks, why_sell
 from core.arena.pickers import book_picks, build_pool, choose, monkey_guess, random_books
 from core.arena.rules import (
     TIME_TO_PREPARE,
@@ -766,6 +767,14 @@ class ArenaService:
             stock = stocks.get(symbol)
             return {"symbol": symbol, "name": stock.name if stock else symbol, "sector": stock.sector if stock else None}
 
+        notes = self._why_sold(season, rounds, decisions) if found.kind == "formula" else {}
+
+        def note(trade: Trade) -> str:
+            if trade.side != "sell" or trade.reason != "rebalance":
+                return ""
+            opened = max((r for r in rounds if r.fill_on <= trade.day), key=lambda r: r.number)
+            return notes.get((opened.number, trade.symbol), "")
+
         # Before the first fill there is nothing to hold yet, only the order.
         filled = bool(result.days)
         return {
@@ -801,10 +810,24 @@ class ArenaService:
                 if not filled or rounds[-1].fill_on > result.days[-1].day or p.symbol in result.waiting
             ],
             "trades": [
-                {**about(t.symbol), "day": t.day, "side": t.side, "why": t.reason, "shares": t.shares, "price": t.price, "cost": t.cost}
+                {
+                    **about(t.symbol), "day": t.day, "side": t.side, "why": t.reason, "note": note(t),
+                    "shares": t.shares, "price": t.price, "cost": t.cost,
+                }
                 for t in reversed(result.trades)
             ],
         }
+
+    def _why_sold(self, season: Season, rounds: Sequence[Round], decisions: Sequence[Decision]) -> Dict[Tuple[int, str], str]:
+        """By round and stock, from what the house formula knew when it chose."""
+        found = {}
+        chosen = {d.round_number: d.picks for d in decisions}
+        for opened in rounds:
+            start = self._store.preparation(season.id, opened.fill_on, "start").get("start", {})
+            for symbol, raw in start.get("formula", {}).get("facts", {}).items():
+                found[opened.number, symbol] = " · ".join(why_sell(Facts.from_dict(raw), season.rules))
+            found.update({(opened.number, p.symbol): p.reason for p in chosen.get(opened.number, ()) if p.hold and not p.untouched})
+        return found
 
     def _halted(self, books: SeasonBooks) -> Dict[str, Any]:
         return halted([*books.now.values(), *books.shadows_now()], books.season.rules)

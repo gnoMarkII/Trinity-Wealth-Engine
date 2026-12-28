@@ -66,7 +66,7 @@ const contestant = (id: string): ArenaContestantDTO => ({
   id, name: id, kind: 'monkey', value: 105_000, cash: 500, dividends: 40, costs: 120, stop_level_pct: null, stop_sold_all: false,
   holdings: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', shares: 10, price: 50, value: 500, weight_pct: 8.3, missing_sessions: 0, reason: 'กล้วยหล่นทับชื่อนี้พอดี', cites: [] }],
   ordered: [],
-  trades: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', day: '2027-01-04', side: 'buy', why: 'rebalance', shares: 10, price: 49, cost: 0.5 }],
+  trades: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', day: '2027-01-04', side: 'buy', why: 'rebalance', note: '', shares: 10, price: 49, cost: 0.5 }],
 })
 
 const withAi: ArenaOverviewDTO = {
@@ -292,12 +292,14 @@ describe('Arena', () => {
   })
 
   it('says what the house formula looks for and what its result cannot tell', async () => {
-    vi.mocked(api.getArenaContestant).mockImplementation(async (id) => ({ ...contestant(id), kind: id === 'monkey' ? 'monkey' : 'formula' }))
+    vi.mocked(api.getArenaContestant).mockImplementation(async (id) => ({ ...contestant(id), kind: id === 'monkey' ? 'monkey' : 'formula',
+      trades: [{ ...contestant(id).trades[0]!, side: 'sell', note: id === 'monkey' ? '' : 'ปันผลหยุดโต' }] }))
     open(playing)
     expect(await screen.findByText(/Quality ตั้งแต่ 70 กับ Value ตั้งแต่ 50/)).toHaveTextContent('Quality ต่ำกว่า 60 Value ต่ำกว่า 30')
     expect(screen.queryByText(/ใช้เฉพาะหลักคัดหุ้นรายตัว/)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /สูตรของเรา/ }))
     expect(await screen.findByText(/ใช้เฉพาะหลักคัดหุ้นรายตัว/)).toBeInTheDocument()
+    expect(screen.getByText('ปันผลหยุดโต')).toBeInTheDocument()
   })
 
   it('shows the leader first and another portfolio when chosen', async () => {

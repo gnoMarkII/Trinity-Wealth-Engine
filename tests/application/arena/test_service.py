@@ -322,9 +322,9 @@ def test_facts_for_the_house_formula_come_from_the_screener():
     source.current = lambda: raw
     found = lambda: ScreenerStockList(source).latest().facts["T01"]
     # Left out by a rule counts as the lowest; the history of dividends is not known
-    assert found() == Facts(D("88.5"), D(0), D("1.25"), None, D(-5), False)
+    assert found() == Facts(D("88.5"), D(0), D("1.25"), None, D(-5), ())
     raw["stocks"][0].update(not_ranked={"value": "history_too_short"}, flags=["weak_price", "peak_earnings"])
-    assert (found().value, found().odd_profit) == (None, True)
+    assert (found().value, found().odd_profit) == (None, ("กำไรล่าสุดสูงกว่าปกติของบริษัท",))
 
 
 def test_house_formula_trades_only_what_no_longer_qualifies(running):
@@ -333,16 +333,21 @@ def test_house_formula_trades_only_what_no_longer_qualifies(running):
     assert [t.symbol for t in first] == [f"T{i:02}" for i in range(12)]
     # Prices part, so that equal weights would mean trading everything
     for n in range(25, 32):
-        running.prices.changes["T00", date(2027, 1, n)] = Bar(D(150), D(150))
-    running.prices.changes["T00", date(2027, 2, 1)] = Bar(D(120), D(120))
+        running.prices.changes["T00", date(2027, 1, n)] = Bar(D(200), D(200))
+    running.prices.changes["T00", date(2027, 2, 1)] = Bar(D(200), D(200))
     running.stocks.facts["T05"] = replace(running.stocks.facts["T05"], quality=D(59))
     running.stocks.without = {"T07"}
     assert running.at(date(2027, 2, 1), 12)["opened_round"] == 2
     running.at(date(2027, 2, 2), 8)
     later = [t for t in running.store.trades(1)["formula-ours"] if t.day == date(2027, 2, 1)]
-    # T00 closed at 150 of about 1300, above 10%, and is only cut when it also opens above
-    assert [(t.symbol, t.side) for t in later if t.symbol != "T00"] == [("T05", "sell"), ("T12", "buy")]
-    held = {h["symbol"]: h for h in running.service.contestant("formula-ours")["holdings"]}
+    # T00 grew to about 12% of the portfolio, above the limit of one stock
+    assert sorted((t.symbol, t.side) for t in later) == [("T00", "sell"), ("T05", "sell"), ("T12", "buy")]
+    shown = running.service.contestant("formula-ours")
+    notes = {(t["symbol"], t["side"]): t["note"] for t in shown["trades"]}
+    assert notes["T05", "sell"] == "Quality เหลือ 59 ต่ำกว่า 60"
+    assert "ตามเพดานต่อหุ้น" in notes["T00", "sell"]
+    assert {note for (_, side), note in notes.items() if side == "buy"} == {""}
+    held = {h["symbol"]: h for h in shown["holdings"]}
     assert held["T07"]["reason"] == "ถือต่อ: รอบนี้ไม่มีข้อมูลใหม่" and "Quality 98" in held["T01"]["reason"]
 
 

@@ -5,11 +5,11 @@ from decimal import Decimal as D
 import pytest
 
 from core.arena.models import Rules, Stock
-from core.arena.our_formula import Facts, may_buy, must_sell, our_picks
+from core.arena.our_formula import Facts, may_buy, our_picks, why_sell
 from core.arena.rules import violations
 
 RULES = Rules()
-AT_THE_BAR = Facts(D(70), D(50), D("0.1"), D(5), D(1), False)
+AT_THE_BAR = Facts(D(70), D(50), D("0.1"), D(5), D(1), ())
 EVEN = D("0.083333")
 
 
@@ -30,7 +30,7 @@ def choose(facts=FACTS, held={}, pool=POOL, sectors=SECTORS, **more):
 
 @pytest.mark.parametrize("change", [
     {"quality": D("69.99")}, {"value": D("49.99")}, {"dividend_years": D(4)}, {"dividend_yield": D(0)}, {"net_income": D(0)},
-    {"odd_profit": True},
+    {"odd_profit": ("กำไรลดลง",)},
     *({name: None} for name in ("quality", "value", "dividend_years", "dividend_yield", "net_income")),
 ], ids=str)
 def test_buys_only_what_is_known_to_pass_every_bar(change):
@@ -42,12 +42,20 @@ def test_buys_only_what_is_known_to_pass_every_bar(change):
 @pytest.mark.parametrize("change, sold", [
     ({"quality": D(60), "value": D(30), "dividend_years": D(1)}, False),  # may no longer be bought, but stays
     ({"quality": D("59.99")}, True), ({"value": D("29.99")}, True), ({"dividend_years": D(0)}, True),
-    ({"dividend_yield": D(0)}, True), ({"net_income": D(-1)}, True), ({"odd_profit": True}, True),
+    ({"dividend_yield": D(0)}, True), ({"net_income": D(-1)}, True), ({"odd_profit": ("กำไรลดลง",)}, True),
     *(({name: None}, False) for name in ("quality", "value", "dividend_years", "dividend_yield", "net_income")),
 ], ids=str)
 def test_sells_only_what_is_known_to_have_failed(change, sold):
-    assert must_sell(replace(AT_THE_BAR, **change), RULES) is sold
-    assert not must_sell(None, RULES)
+    assert bool(why_sell(replace(AT_THE_BAR, **change), RULES)) is sold
+    assert why_sell(None, RULES) == []
+
+
+def test_says_every_rule_that_was_broken_once():
+    failed = Facts(D("59.99"), D(0), D(0), D(0), D(-1), ("ขาดทุน", "กำไรลดลง"))
+    assert why_sell(failed, RULES) == [
+        "Quality เหลือ 59.99 ต่ำกว่า 60", "Value เหลือ 0 ต่ำกว่า 30", "ไม่จ่ายปันผลแล้ว", "ขาดทุน", "งบมีป้ายเตือน: กำไรลดลง",
+    ]
+    assert why_sell(replace(AT_THE_BAR, dividend_years=D(0)), RULES) == ["ปันผลหยุดโต"]
 
 
 def test_takes_the_best_twelve_with_three_of_a_sector():
@@ -110,5 +118,5 @@ def test_a_sector_that_grew_by_a_change_of_sector_is_never_bought_above_its_limi
 
 
 def test_facts_survive_being_stored():
-    for facts in (AT_THE_BAR, Facts(None, D("1.5"), None, D(0), D("-2"), True)):
+    for facts in (AT_THE_BAR, Facts(None, D("1.5"), None, D(0), D("-2"), ("กำไรลดลง", "ขาดทุน"))):
         assert Facts.from_dict(facts.to_dict()) == facts

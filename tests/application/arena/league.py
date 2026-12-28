@@ -25,7 +25,7 @@ STOCKS = [
 ]
 # The first thirty qualify for the house formula, the lowest number best.
 FACTS = {
-    s.symbol: Facts(D(99 - i), D(80), D(2), D(10), D(1), False) if i < 30 else Facts(D(40), D(90), D(0), None, D(1), False)
+    s.symbol: Facts(D(99 - i), D(80), D(2), D(10), D(1), ()) if i < 30 else Facts(D(40), D(90), D(0), None, D(1), ())
     for i, s in enumerate(STOCKS)
 }
 START = date(2027, 1, 4)  # the first session of January 2027

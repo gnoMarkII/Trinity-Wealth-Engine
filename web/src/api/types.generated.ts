@@ -7034,6 +7034,11 @@ export interface components {
              * @enum {string}
              */
             why: "rebalance" | "event" | "drawdown" | "settlement";
+            /**
+             * Note
+             * @description Which rule of the house formula led to the sale; empty for other trades
+             */
+            note: string;
             /** Shares */
             shares: number;
             /** Price */

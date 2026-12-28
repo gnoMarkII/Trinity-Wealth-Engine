@@ -109,7 +109,7 @@ def _facts(stock: Dict[str, Any]) -> Facts:
         dividend_yield=_number(stock.get("dividend_yield_pct")),
         dividend_years=_number(stock.get("metrics", {}).get("dividend_growth_years")),
         net_income=_number(stock.get("latest_net_income")),
-        odd_profit=not ODD_PROFIT.isdisjoint(stock.get("flags", [])),
+        odd_profit=tuple(FLAGS[flag] for flag in stock.get("flags", []) if flag in ODD_PROFIT),
     )
 
 
