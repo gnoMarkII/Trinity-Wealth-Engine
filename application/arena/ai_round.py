@@ -8,7 +8,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 import json
 import logging
@@ -43,9 +43,9 @@ from core.market_calendar import BANGKOK_TZ
 
 log = logging.getLogger(__name__)
 
-# Thai time. Until the first, a provider that is down is waited for; after the second nothing new is asked.
-GIVE_UP_FROM = time(19, 0)
-LAST_CALL = time(19, 50)
+# Before orders close. Until the first, a provider that is down is waited for; after the second nothing new is asked.
+GIVE_UP_BEFORE = timedelta(hours=1)
+LAST_CALL_BEFORE = timedelta(minutes=10)
 LEASE = timedelta(minutes=15)
 # A run is ended after 25 minutes, so what may take long is left to the next one.
 START_STEPS_FOR = timedelta(minutes=15)
@@ -140,9 +140,9 @@ class AiRound:
         return self._research.macro(today, rules.macro_max_age)
 
     @contextmanager
-    def preparing(self, season: Season, day: date, started: datetime) -> Iterator["Preparing"]:
-        """The right to prepare the round of `day`, for one run at a time."""
-        work = Preparing(self._store, self._research, self._ai, self._clock, self._new_holder(), season, day, started)
+    def preparing(self, season: Season, day: date, started: datetime, closes: datetime) -> Iterator["Preparing"]:
+        """The right to work on what is kept under `day`, for one run at a time. Orders have to be in when it `closes`."""
+        work = Preparing(self._store, self._research, self._ai, self._clock, self._new_holder(), season, day, started, closes)
         work.extend_lease()
         try:
             yield work
@@ -163,6 +163,7 @@ class Preparing:
         season: Season,
         day: date,
         started: datetime,
+        closes: datetime,
     ) -> None:
         self._store = store
         self._research = research
@@ -172,6 +173,7 @@ class Preparing:
         self._season = season
         self._day = day
         self._started = started
+        self._closes = closes
 
     # --- frozen parts ----------------------------------------------------------------------------
 
@@ -182,7 +184,7 @@ class Preparing:
 
     def on(self, day: date) -> "Preparing":
         """The same run, working with what is kept under another day."""
-        return Preparing(self._store, self._research, self._ai, self._clock, self.holder, self._season, day, self._started)
+        return Preparing(self._store, self._research, self._ai, self._clock, self.holder, self._season, day, self._started, self._closes)
 
     def part(self, name: str) -> Optional[Dict[str, Any]]:
         return self._store.preparation(self._season.id, self._day, name).get(name)
@@ -200,10 +202,10 @@ class Preparing:
 
     def refresh_economy(self) -> None:
         """See to it that everybody decides on a report of today. Raises AiNotReadyError when another run is needed."""
-        if self.part("start") is not None or self._research.economy_written_on() == self._day:
+        if self.part("start") is not None or self._research.economy_written_on() == self._clock().astimezone(BANGKOK_TZ).date():
             return
         attempt = next((n for n in range(1, ECONOMY_TRIES + 1) if self.part(f"economy-{n}") is None), None)
-        if attempt is None or self._local_time() >= GIVE_UP_FROM:
+        if attempt is None or self._left() <= GIVE_UP_BEFORE:
             log.warning("[ARENA ECONOMY] | no report of today | going on with the latest")
             return
         # Written down first, so that a run that is killed halfway counts too.
@@ -302,14 +304,14 @@ class Preparing:
         found: Dict[str, Research] = {}
         try:
             for i in range(0, len(symbols), FETCH_AT_ONCE):
-                if self._local_time() >= LAST_CALL:
+                if self._left() <= LAST_CALL_BEFORE:
                     break
                 self.extend_lease()
                 found.update(self._research.fetch(symbols[i : i + FETCH_AT_ONCE]))
             if len(symbols) - len(found) > len(symbols) * MOST_MISSING:
                 raise ResearchUnavailableError("ข้อมูลเชิงลึกของหุ้นขาดมากเกินไป")
         except ResearchUnavailableError as exc:
-            if self._local_time() < GIVE_UP_FROM:
+            if self._left() > GIVE_UP_BEFORE:
                 raise AiNotReadyError(f"{exc} จะลองใหม่") from exc
         return to_keep(found)
 
@@ -512,8 +514,9 @@ class Preparing:
 
     # --- asking ----------------------------------------------------------------------------------
 
-    def _local_time(self) -> time:
-        return self._clock().astimezone(BANGKOK_TZ).time()
+    def _left(self) -> timedelta:
+        """Time until orders close."""
+        return self._closes - self._clock()
 
     @staticmethod
     def _held_view(held: Mapping[str, Decimal], buyable: Set[str]) -> List[Dict[str, Any]]:
@@ -533,14 +536,14 @@ class Preparing:
         todo = [job for job in jobs if not _settled(job, saved)]
         if todo:
             self.extend_lease()
-            if self._local_time() < LAST_CALL:
+            if self._left() > LAST_CALL_BEFORE:
                 if self._clock() - self._started > START_STEPS_FOR:
                     raise AiNotReadyError("ผู้แข่ง AI กำลังเลือกหุ้น จะทำต่อในการทำงานครั้งถัดไป")
                 log.info("[ARENA AI] | %s | %d to ask", todo[0].task, len(todo))
                 self._ask_at_once(todo, saved)
                 saved = self._saved()
                 todo = [job for job in todo if not _settled(job, saved)]
-            if todo and self._local_time() < GIVE_UP_FROM:
+            if todo and self._left() > GIVE_UP_BEFORE:
                 names = ", ".join(sorted({job.contestant.name for job in todo}))
                 raise AiNotReadyError(f"{names} ยังไม่ตอบ จะถามใหม่")
             for job in todo:

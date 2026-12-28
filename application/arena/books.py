@@ -83,7 +83,7 @@ class SeasonBooks:
 
     # --- shadows ---------------------------------------------------------------------------------
 
-    def _sessions_of(self, index: int) -> List[Session]:
+    def sessions_of(self, index: int) -> List[Session]:
         """From the start of the season to the end of that round."""
         end = self.rounds[index + 1].fill_on if index + 1 < len(self.rounds) else date.max
         return [s for s in self.sessions if s.day < end]
@@ -106,7 +106,7 @@ class SeasonBooks:
         if order is not None:
             orders[-1] = order
         earlier = [a for _, a in self.adjustments(name) if a.fill_on < opened.fill_on]
-        return self.work_out(name, self._sessions_of(index), orders=orders, adjustments=earlier)
+        return self.work_out(name, self.sessions_of(index), orders=orders, adjustments=earlier)
 
     def _running(self) -> List[int]:
         """Rounds with sessions still to be booked: the last, and the one before when booking is behind."""
@@ -139,26 +139,34 @@ class SeasonBooks:
             *(c.symbol for a in self.answers if a.event_number in events for c in a.changes),
         }
 
-    def effects(self, name: str) -> Tuple[Optional[Decimal], Optional[Decimal]]:
-        """Percentage points gained by answering events and by the debate, added up over the rounds.
+    def effects_by_round(self, name: str) -> List[Tuple[Optional[Decimal], Optional[Decimal]]]:
+        """Percentage points gained by answering events and by the debate, for every round that has begun.
 
         None when there was nothing of the kind to measure.
         """
-        by_events: Optional[Decimal] = None
-        by_debate: Optional[Decimal] = None
+        found = []
         real = {d.day: d.value for d in self.now[name].days}
         for index, opened in enumerate(self.rounds):
-            days = [s.day for s in self._sessions_of(index)]
+            days = [s.day for s in self.sessions_of(index)]
             if not days or days[-1] < opened.fill_on:
                 break
+            by_events: Optional[Decimal] = None
+            by_debate: Optional[Decimal] = None
             base = next((real[d] for d in reversed(days) if d < opened.fill_on), self.season.rules.start_cash)
             twin = real[days[-1]]
             if any(opened.fill_on <= a.fill_on <= days[-1] for _, a in self.adjustments(name)):
                 twin = self.twin(name, index).days[-1].value
-                by_events = (by_events or Decimal(0)) + (real[days[-1]] - twin) / base * HUNDRED
+                by_events = (real[days[-1]] - twin) / base * HUNDRED
             if (order := self.draft_order(name, index)) is not None:
-                by_debate = (by_debate or Decimal(0)) + (twin - self.twin(name, index, order).days[-1].value) / base * HUNDRED
-        return by_events, by_debate
+                by_debate = (twin - self.twin(name, index, order).days[-1].value) / base * HUNDRED
+            found.append((by_events, by_debate))
+        return found
+
+    def effects(self, name: str) -> Tuple[Optional[Decimal], Optional[Decimal]]:
+        """The same, added up over the rounds."""
+        rounds = self.effects_by_round(name)
+        events, debates = ([part for r in rounds if (part := r[i]) is not None] for i in (0, 1))
+        return sum(events, Decimal(0)) if events else None, sum(debates, Decimal(0)) if debates else None
 
     def worth_of(self, answer: EventAnswer) -> Optional[Decimal]:
         """Points the portfolio gained by this one answer after the season's number of sessions, or by the end of
@@ -166,7 +174,7 @@ class SeasonBooks:
         if answer.fill_on is None:
             return None
         index = max(i for i, r in enumerate(self.rounds) if r.fill_on <= answer.fill_on)
-        within = self._sessions_of(index)
+        within = self.sessions_of(index)
         since = [s.day for s in within if s.day >= answer.fill_on]
         over = index + 1 < len(self.rounds) or self.season.status == "finished"
         wanted = self.season.rules.reveal_after

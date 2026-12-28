@@ -79,7 +79,7 @@ class _Book:
         self._stop_level: Optional[Decimal] = None
         self._held_on: Dict[date, Dict[str, Decimal]] = {}
         self._settled: Set[str] = set()
-        self._dividends = ZERO
+        self._paid: Dict[str, Decimal] = defaultdict(Decimal)
         self._days: List[DayValue] = []
         self._trades: List[Trade] = []
 
@@ -106,11 +106,11 @@ class _Book:
                 shares = self._shares[symbol] = _whole_steps(shares * bar.split)
                 self._price[symbol] /= bar.split
             if bar.dividend:
-                self._pay(shares * bar.dividend)
+                self._pay(symbol, shares * bar.dividend)
         for c in corrections:
             then = self._held_on.get(c.ex_day, {}).get(c.symbol, ZERO)
             if c.kind == "dividend":
-                self._pay(then * c.amount)
+                self._pay(c.symbol, then * c.amount)
             elif now := self._shares.get(c.symbol):
                 self._shares[c.symbol] = _whole_steps(now + min(then, now) * (c.amount - 1))
                 if self._missing[c.symbol]:  # the last price is still from before the split
@@ -214,9 +214,9 @@ class _Book:
 
     # --- cash and shares -------------------------------------------------------------------------
 
-    def _pay(self, amount: Decimal) -> None:
+    def _pay(self, symbol: str, amount: Decimal) -> None:
         self._cash += amount
-        self._dividends += amount
+        self._paid[symbol] += amount
 
     def _sell(self, day: date, symbol: str, shares: Decimal, price: Decimal, reason: str) -> None:
         if not shares:
@@ -258,7 +258,7 @@ class _Book:
                 Holding(s, n, self._price[s], self._missing[s]) for s, n in sorted(self._shares.items())
             ),
             waiting=tuple(sorted({*self._targets, *self._sales})),
-            dividends=self._dividends,
+            paid=dict(self._paid),
             stop_level=self._stop_level,
             selling=dict(self._sales),
         )

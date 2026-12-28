@@ -88,6 +88,7 @@ def test_an_ai_that_fails_later_keeps_what_it_holds(running):
     running.at(date(2027, 1, 5), 8)
     before = running.service.contestant("ai-value")
     running.ai.down = {"value"}
+    running.at(FEBRUARY, 18)
     running.at(FEBRUARY, 19)
     running.at(date(2027, 2, 2), 8)
     assert statuses(running, 2) == {**dict.fromkeys(AI, "debated"), "ai-value": "kept"}
@@ -97,6 +98,9 @@ def test_an_ai_that_fails_later_keeps_what_it_holds(running):
 
 
 def test_nobody_is_asked_right_before_the_close(started):
+    started.ai.down = set(SCHOOLS)
+    assert started.at(START, 18, 50)["opened_round"] is None
+    started.ai.down, started.ai.calls = set(), []
     assert started.at(START, 19, 55)["opened_round"] == 1
     assert started.ai.calls == [] and statuses(started) == dict.fromkeys(AI, "kept")
 

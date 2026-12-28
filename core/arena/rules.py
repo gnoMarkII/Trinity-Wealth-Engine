@@ -12,10 +12,8 @@ from core.market_calendar import BANGKOK_TZ, NY_TZ, is_us_trading_day
 
 OPEN_TIME = time(9, 30)
 WEIGHT_STEP = Decimal("0.0001")
-# Thai time. The previous US session has closed by 05:00; 20:00 is before the open all year round.
-ENTRY_FROM = time(6, 0)
-ENTRY_UNTIL = time(20, 0)
-USE_OLD_LIST_FROM = time(18, 0)
+ENTRY_UNTIL = time(20, 0)  # Thai time, before the US open all year round
+TIME_TO_PREPARE = timedelta(hours=1)  # the AI contestants need about ten minutes, and some for trying again
 
 
 def next_session(day: date) -> date:
@@ -37,28 +35,51 @@ def month_of(day: date) -> str:
     return day.strftime("%Y-%m")
 
 
-def entry_day(now: datetime) -> date | None:
-    """The session that orders sent now would fill in, when this is a time to open a round."""
-    here = now.astimezone(BANGKOK_TZ)
-    if not is_us_trading_day(here.date()) or not ENTRY_FROM <= here.time() < ENTRY_UNTIL:
-        return None
-    return here.date()
+def closing_time(day: date) -> datetime:
+    """When orders for the open of that day have to be in."""
+    return datetime.combine(day, ENTRY_UNTIL, BANGKOK_TZ)
 
 
-def next_entry_day(now: datetime) -> date:
-    """The coming day on which a round can open."""
+def entry_day(now: datetime) -> date:
+    """The session that orders sent now would fill in. Never one whose open is known already."""
     here = now.astimezone(BANGKOK_TZ)
     if is_us_trading_day(here.date()) and here.time() < ENTRY_UNTIL:
         return here.date()
     return next_session(here.date())
 
 
-def first_month(now: datetime) -> str:
-    """The first month whose opening session can still be entered."""
-    day = next_entry_day(now)
-    while month_of(previous_session(day)) == month_of(day):
-        day = next_session(day)
+def round_day(now: datetime) -> date:
+    """The first session a round can open for when its preparation begins now."""
+    return entry_day(now + TIME_TO_PREPARE)
+
+
+def first_month(now: datetime, practice: bool, rules: Rules) -> str:
+    """The month of a new season's first round. One that counts does not begin with a stump of a month."""
+    day = round_day(now)
+    if not practice and len(sessions_left(day)) < rules.first_round_sessions:
+        return month_of(first_session(month_after(month_of(day))))
     return month_of(day)
+
+
+def sessions_left(day: date) -> List[date]:
+    """That session and the later ones of its month."""
+    found, month = [], month_of(day)
+    while month_of(day) == month:
+        found.append(day)
+        day = next_session(day)
+    return found
+
+
+def first_session(month: str) -> date:
+    return next_session(date.fromisoformat(f"{month}-01") - timedelta(days=1))
+
+
+def last_session(month: str) -> date:
+    return previous_session(first_session(month_after(month)))
+
+
+def month_after(month: str) -> str:
+    return month_of(date.fromisoformat(f"{month}-01") + timedelta(days=31))
 
 
 def previous_session(day: date) -> date:

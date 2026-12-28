@@ -43,7 +43,7 @@ def main() -> int:
     from api.config import arena_enabled
 
     if not arena_enabled():
-        print("[ARENA] | switched off | set ARENA_ENABLED=true in .env")
+        print("[ARENA] | switched off by ARENA_ENABLED in .env")
         return 0
 
     from api.data_health import recording_data_health

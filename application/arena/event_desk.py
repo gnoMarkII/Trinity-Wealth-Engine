@@ -42,7 +42,7 @@ from core.arena.events import (
     unusual_move,
 )
 from core.arena.models import BENCHMARK, Bar, Change, Contestant, Rules, Stock
-from core.arena.rules import WEIGHT_STEP, fill_day, month_of, next_session, previous_session, sessions_between
+from core.arena.rules import WEIGHT_STEP, closing_time, entry_day, fill_day, month_of, next_session, previous_session, sessions_between
 from core.arena.stock_card import Card, shown, wrong_citations, wrong_numbers
 from core.market_calendar import BANGKOK_TZ, NY_TZ
 
@@ -98,7 +98,7 @@ class EventDesk:
         here = now.astimezone(BANGKOK_TZ)
         if here.time() < START_FROM or month_of(fill_day(now)) != current.month:
             return []  # the next round chooses everything anew at that open
-        with self._ai.preparing(season, here.date(), started) as work:
+        with self._ai.preparing(season, here.date(), started, closing_time(entry_day(now))) as work:
             found = self._find(books, current, work, here)
             for batch in self._store.events(season.id):
                 if batch.round_number == current.number:

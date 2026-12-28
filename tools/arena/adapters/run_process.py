@@ -43,7 +43,8 @@ class ArenaProcess:
             return False
         if code and not self._closed:
             log.warning("[ARENA] | exit %d | see logs/arena.jsonl", code)
-        return code == 0
+        # A script can still end well when only what it had started was stopped
+        return code == 0 and not self._closed
 
     def close(self) -> None:
         """Ends the work at once. What is saved stays, and the next run carries on from there."""

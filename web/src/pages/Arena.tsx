@@ -1,30 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../api/client'
-import type { ArenaOverviewDTO, ArenaSeasonDTO } from '../api/types'
+import type { ArenaOverviewDTO, ArenaReviewDTO, ArenaSeasonDTO } from '../api/types'
 import ArenaChart from '../components/arena/ArenaChart'
 import ArenaCity from '../components/arena/ArenaCity'
 import { CARD, dollars, lookOf } from '../components/arena/arenaLabels'
 import { canDrawCity, firstView, rememberView, type ArenaView } from '../components/arena/city/cityView'
 import { playersOf } from '../components/arena/city/cityData'
+import CalendarPanel from '../components/arena/CalendarPanel'
 import ContestantPanel from '../components/arena/ContestantPanel'
 import DebateNight from '../components/arena/DebateNight'
 import type { DebateLine } from '../components/arena/debateLines'
 import EventsPanel from '../components/arena/EventsPanel'
 import GuessCard from '../components/arena/GuessCard'
 import HaltedStocks from '../components/arena/HaltedStocks'
+import { MEDALS } from '../components/arena/medals'
+import SeasonPanel from '../components/arena/SeasonPanel'
 import Standings from '../components/arena/Standings'
+import WhatToDo from '../components/arena/WhatToDo'
 import { Toast } from '../components/common/Toast'
 import { AlertTriangleIcon, RefreshIcon } from '../components/ui/AppIcons'
 import Button from '../components/ui/Button'
 import { TopLoadingRibbon } from '../components/ui/FlowSkeleton'
 import Modal from '../components/ui/Modal'
 import { westernDayTime } from '../lib/dateFormat'
-import { longDay, monthName, shortDay, signedPct } from '../lib/yearlyReport'
+import { longDay, monthName, signedPct } from '../lib/yearlyReport'
 
 /** The server looks every half hour; after this long something is wrong with it. */
 const QUIET_MS = 3 * 3_600_000
+/** While a round is being prepared the page looks by itself. */
+const LOOK_AGAIN_MS = 20_000
 
-type Tab = 'ranking' | 'chart' | 'debate' | 'events' | 'guess' | 'rules'
+type Tab = 'ranking' | 'calendar' | 'chart' | 'summary' | 'debate' | 'events' | 'guess' | 'rules'
 type Action = 'practice' | 'season' | 'stop'
 type ToastState = { message: string; type: 'success' | 'error' }
 
@@ -68,7 +74,7 @@ function ConfirmAction({ action, arena, busy, onCancel, onConfirm }: {
       <p className="mt-2 text-sm text-slate-700">
         {stopping
           ? 'หยุดทันทีและแข่งต่อจากเดิมไม่ได้ ผลที่ผ่านมายังดูได้จนกว่าจะเริ่มการแข่งใหม่'
-          : `ผู้แข่งจะเลือกหุ้นวันที่ ${longDay(arena.next_start[action])} และได้ราคาเปิดของวันนั้น กติกาแก้ไม่ได้หลังเริ่ม`}
+          : `${arena.next_start[action] === arena.next_start.practice ? 'ผู้แข่งจะเริ่มเลือกหุ้นทันที ใช้เวลาราว 10 นาที เปิดแอปไว้จนเสร็จ' : 'ผู้แข่งจะเลือกหุ้นก่อนวันแรก'} และได้ราคาเปิดวันที่ ${longDay(arena.next_start[action])} กติกาแก้ไม่ได้หลังเริ่ม`}
       </p>
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" size="sm" onClick={onCancel}>ยกเลิก</Button>
@@ -91,6 +97,8 @@ export default function Arena() {
   const [tab, setTab] = useState<Tab>('ranking')
   const [folded, setFolded] = useState(false)
   const [line, setLine] = useState<DebateLine | null>(null)
+  const [review, setReview] = useState<{ key: string; found: ArenaReviewDTO | null } | null>(null)
+  const [reviewTry, setReviewTry] = useState(0)
   const requestRef = useRef(0)
 
   const load = useCallback(async () => {
@@ -111,6 +119,25 @@ export default function Arena() {
   useEffect(() => {
     void load()
   }, [load])
+
+  const openingFor = arena?.season?.opening_for
+  useEffect(() => {
+    if (!openingFor) return
+    const timer = setInterval(() => void load(), LOOK_AGAIN_MS)
+    return () => clearInterval(timer)
+  }, [openingFor, load])
+
+  const runNow = async () => {
+    setBusy(true)
+    try {
+      await api.runArena()
+      setToast({ message: 'สั่งแล้ว ผู้แข่งใช้เวลาเลือกหุ้นราว 10 นาที', type: 'success' })
+    } catch (exc) {
+      setToast({ message: exc instanceof ApiError && exc.status === 409 ? exc.message : 'ทำรายการไม่สำเร็จ', type: 'error' })
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const switchView = () => {
     const next = view === 'city' ? 'plain' : 'city'
@@ -153,6 +180,20 @@ export default function Arena() {
   const lastRound = rounds[rounds.length - 1]
   const champions = rounds.filter((r) => r.champion)
   const version = `${season?.id}|${season?.booked_to}|${lastRound?.number}`
+  const reviewKey = `${version}|${season?.status}`
+  const hasReview = season != null
+  useEffect(() => {
+    if (!hasReview) return
+    let cancelled = false
+    api
+      .getArenaReview()
+      .then((found) => !cancelled && setReview({ key: reviewKey, found }))
+      .catch(() => !cancelled && setReview({ key: reviewKey, found: null }))
+    return () => {
+      cancelled = true
+    }
+  }, [hasReview, reviewKey, reviewTry])
+  const reviewed = review?.key === reviewKey ? review : null
   const hasAi = arena?.players.some((p) => p.kind === 'ai') ?? false
   const guessing = arena?.guessing
   const canGuess = guessing != null && (guessing.round != null || guessing.history.length > 0)
@@ -197,26 +238,25 @@ export default function Arena() {
   )
   const debate = hasAi && lastRound && <DebateNight key={`${season?.id}|${lastRound.number}`} round={lastRound.number} onSpeak={setLine} />
   const events = season && lastRound && <EventsPanel key={season.id} version={`${version}|${season.last_run_at}`} />
+  const retryReview = () => {
+    setReview(null)
+    setReviewTry((n) => n + 1)
+  }
+  const summary = hasReview && (lastRound != null || (reviewed?.found?.hall.length ?? 0) > 0) && (
+    <SeasonPanel key={season.id} season={season} review={reviewed?.found ?? null} failed={reviewed != null && !reviewed.found} onRetry={retryReview} />
+  )
   const start = (
     <>
       {arena && !arena.enabled && (
         <div className={`${CARD} text-xs text-slate-700 dark:text-slate-200`}>
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">สนามยังปิดอยู่</h2>
-          <p className="mt-1">ตั้ง <code>ARENA_ENABLED=true</code> ในไฟล์ .env แล้วเปิดเซิร์ฟเวอร์ใหม่</p>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">สนามถูกปิดไว้</h2>
+          <p className="mt-1">ลบ <code>ARENA_ENABLED=false</code> ออกจากไฟล์ .env แล้วเปิดเซิร์ฟเวอร์ใหม่</p>
         </div>
       )}
-      {arena?.enabled && !isActive && (
-        <section className={`${CARD} text-xs text-slate-700 dark:text-slate-200`}>
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">เริ่มการแข่งใหม่</h2>
-          <p className="mt-1">AI 4 รายที่มีแนวคิดต่างกัน สูตร Quality สูตร Value และลิงปาเป้า แข่งกันเดือนละรอบ เทียบกับ SPY และพอร์ตที่สุ่มหุ้นมา</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setAction('practice')}>รอบซ้อม เริ่ม {shortDay(arena.next_start.practice)}</Button>
-            <Button size="sm" onClick={() => setAction('season')}>ฤดูกาลจริง เริ่ม {shortDay(arena.next_start.season)}</Button>
-          </div>
-        </section>
-      )}
+      {arena && <WhatToDo arena={arena} busy={busy} onStart={setAction} onRun={() => void runNow()} />}
     </>
   )
+  const calendar = arena && <CalendarPanel version={`${version}|${season?.status}|${season?.opening_for}`} />
   const status = season && (
     <p className="text-xs text-slate-600 dark:text-slate-300">
       {describe(season)}
@@ -231,9 +271,9 @@ export default function Arena() {
   const waiting = season && arena && (
     <>
       {isActive && <HaltedStocks stocks={arena.halted} onDone={() => void load()} />}
-      {!lastRound && isActive && season.next_round_on && (
+      {!lastRound && isActive && !season.opening_for && season.next_round_on && (
         <p className="rounded-2xl border border-dashed border-edge bg-white p-8 text-center text-sm text-slate-600 dark:border-white/20 dark:bg-transparent dark:text-slate-300">
-          ผู้แข่งจะเลือกหุ้นวันที่ {longDay(season.next_round_on)}
+          รอบแรกใช้ราคาเปิดวันที่ {longDay(season.next_round_on)} ผู้แข่งจะเลือกหุ้นก่อนนั้น
         </p>
       )}
       {lastRound && !arena.chart && (
@@ -293,6 +333,7 @@ export default function Arena() {
       )}
       <li>ลงจากจุดสูงสุด {season.half_at_pct}% ระบบขายครึ่งหนึ่ง ลงถึง {season.cash_at_pct}% ขายทั้งหมดจนถึงรอบหน้า ตัวเทียบไม่ใช้กฎนี้</li>
       <li>“เทียบ SPY” คือผลตอบแทนที่มากหรือน้อยกว่า SPY เป็นจุดเปอร์เซ็นต์ และเป็นตัวตัดสินอันดับ</li>
+      <li>เหรียญประจำรอบ: {MEDALS.map(({ name, rule }) => `${name} ${rule(season)}`).join(' · ')}</li>
       <li>“ชนะพอร์ตสุ่ม” คือชนะกี่เปอร์เซ็นต์ของพอร์ตที่สุ่มหุ้นจากรายชื่อเดียวกัน {season.random_books.toLocaleString()} ชุด ราว 50% แปลว่าไม่ต่างจากโชค</li>
     </ul>
   )
@@ -306,7 +347,9 @@ export default function Arena() {
   if (arena && view === 'city') {
     const tabs: { id: Tab; name: string }[] = [
       { id: 'ranking', name: 'อันดับ' },
+      { id: 'calendar', name: 'ปฏิทิน' },
       ...(chart ? [{ id: 'chart' as const, name: 'กราฟ' }] : []),
+      ...(summary ? [{ id: 'summary' as const, name: 'สรุป' }] : []),
       ...(debate ? [{ id: 'debate' as const, name: 'คืนถก' }] : []),
       ...(events ? [{ id: 'events' as const, name: 'เหตุการณ์' }] : []),
       ...(canGuess ? [{ id: 'guess' as const, name: 'ทายผล' }] : []),
@@ -323,6 +366,7 @@ export default function Arena() {
           selected={selected}
           onSelect={pick}
           line={line}
+          replay={reviewed?.found?.replay ?? null}
           onFail={dropCity}
           compact={folded || line != null}
           header={(
@@ -352,14 +396,14 @@ export default function Arena() {
                     type="button"
                     aria-pressed={current === id}
                     onClick={() => openTab(id)}
-                    className={`min-h-9 rounded-xl px-2 text-xs font-semibold beside:px-2.5 ${current === id ? 'bg-white text-slate-900' : 'text-slate-200 hover:bg-white/15'}`}
+                    className={`min-h-9 rounded-xl px-1.5 text-xs font-semibold ${current === id ? 'bg-white text-slate-900' : 'text-slate-200 hover:bg-white/15'}`}
                   >
                     {name}
                   </button>
                 ))}
               </div>
             )}
-            {!line && <Button size="sm" variant="ghost" aria-expanded={!folded} onClick={() => setFolded(!folded)}>{folded ? 'ขยาย' : 'ย่อ'}</Button>}
+            {!line && <Button size="sm" variant="ghost" className="shrink-0 !px-2" aria-expanded={!folded} onClick={() => setFolded(!folded)}>{folded ? 'ขยาย' : 'ย่อ'}</Button>}
           </div>
           {!folded && (
             <div key={selected ?? current} className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-4 [container-type:inline-size]">
@@ -376,7 +420,14 @@ export default function Arena() {
                       {records}
                     </>
                   )}
+                  {current === 'calendar' && (
+                    <>
+                      {start}
+                      {calendar}
+                    </>
+                  )}
                   {current === 'chart' && chart}
+                  {current === 'summary' && summary}
                   {current === 'debate' && debate}
                   {current === 'events' && events}
                   {current === 'guess' && guess}
@@ -411,6 +462,7 @@ export default function Arena() {
       {alerts}
       {debate}
       {start}
+      {calendar}
       {season && arena && (
         <>
           {status}
@@ -428,6 +480,7 @@ export default function Arena() {
             </>
           )}
           {shown && <div className="[container-type:inline-size]"><ContestantPanel id={shown} version={version} standing={arena.standings.find((r) => r.id === shown)} /></div>}
+          {summary}
           {events}
           <details className="rounded-2xl border border-edge bg-white px-4 py-3 text-xs text-slate-700">
             <summary className="cursor-pointer font-semibold text-slate-800">กติกาและวิธีอ่านผล</summary>

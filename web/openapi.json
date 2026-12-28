@@ -12865,6 +12865,99 @@
         }
       }
     },
+    "/api/arena/review": {
+      "get": {
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Review",
+        "description": "\u0e2a\u0e23\u0e38\u0e1b\u0e23\u0e2d\u0e1a\u0e17\u0e35\u0e48\u0e08\u0e1a\u0e41\u0e25\u0e49\u0e27 \u0e40\u0e2b\u0e23\u0e35\u0e22\u0e0d \u0e17\u0e35\u0e48\u0e21\u0e32\u0e02\u0e2d\u0e07\u0e1c\u0e25\u0e15\u0e2d\u0e1a\u0e41\u0e17\u0e19 \u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e40\u0e25\u0e48\u0e19\u0e22\u0e49\u0e2d\u0e19\u0e2b\u0e25\u0e31\u0e07 \u0e41\u0e25\u0e30\u0e2b\u0e2d\u0e40\u0e01\u0e35\u0e22\u0e23\u0e15\u0e34\u0e22\u0e28",
+        "operationId": "get_review_api_arena_review_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArenaReviewDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/arena/calendar": {
+      "get": {
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Calendar",
+        "description": "\u0e27\u0e31\u0e19\u0e40\u0e23\u0e34\u0e48\u0e21\u0e41\u0e25\u0e30\u0e08\u0e1a\u0e23\u0e2d\u0e1a \u0e27\u0e31\u0e19\u0e2b\u0e22\u0e38\u0e14\u0e15\u0e25\u0e32\u0e14 \u0e41\u0e25\u0e30\u0e27\u0e31\u0e19\u0e17\u0e35\u0e48\u0e04\u0e27\u0e23\u0e40\u0e1b\u0e34\u0e14 backend \u0e44\u0e27\u0e49\u0e02\u0e2d\u0e07\u0e40\u0e14\u0e37\u0e2d\u0e19\u0e2b\u0e19\u0e36\u0e48\u0e07",
+        "operationId": "get_calendar_api_arena_calendar_get",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20[2-9]\\d-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArenaCalendarDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/arena/run": {
+      "post": {
+        "tags": [
+          "arena"
+        ],
+        "summary": "Run Now",
+        "description": "\u0e43\u0e2b\u0e49\u0e07\u0e32\u0e19\u0e40\u0e1a\u0e37\u0e49\u0e2d\u0e07\u0e2b\u0e25\u0e31\u0e07\u0e15\u0e23\u0e27\u0e08\u0e2a\u0e19\u0e32\u0e21\u0e17\u0e31\u0e19\u0e17\u0e35 \u0e44\u0e21\u0e48\u0e15\u0e49\u0e2d\u0e07\u0e23\u0e2d\u0e23\u0e2d\u0e1a\u0e16\u0e31\u0e14\u0e44\u0e1b",
+        "operationId": "run_now_api_arena_run_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/arena/events": {
       "get": {
         "tags": [
@@ -14880,6 +14973,104 @@
         ],
         "title": "ArenaBecauseDTO"
       },
+      "ArenaCalendarDTO": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "title": "Today",
+            "description": "In Thailand"
+          },
+          "round_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Number",
+            "description": "Null when no season has a round in this month"
+          },
+          "is_plan": {
+            "type": "boolean",
+            "title": "Is Plan",
+            "description": "The round has not begun"
+          },
+          "champion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaCalendarDayDTO"
+            },
+            "type": "array",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "today",
+          "is_plan",
+          "days"
+        ],
+        "title": "ArenaCalendarDTO"
+      },
+      "ArenaCalendarDayDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "market_open": {
+            "type": "boolean",
+            "title": "Market Open"
+          },
+          "starts_round": {
+            "type": "boolean",
+            "title": "Starts Round",
+            "description": "Everybody trades at the open of this day"
+          },
+          "ends_round": {
+            "type": "boolean",
+            "title": "Ends Round"
+          },
+          "keep_on": {
+            "type": "boolean",
+            "title": "Keep On",
+            "description": "The server should be on, so that the round gets the first open of its month"
+          },
+          "events": {
+            "type": "integer",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "market_open",
+          "starts_round",
+          "ends_round",
+          "keep_on",
+          "events"
+        ],
+        "title": "ArenaCalendarDayDTO"
+      },
       "ArenaChangeDTO": {
         "properties": {
           "symbol": {
@@ -15303,6 +15494,30 @@
         ],
         "title": "ArenaEventsDTO"
       },
+      "ArenaFavouriteDTO": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "excess_pct": {
+            "type": "number",
+            "title": "Excess Pct",
+            "description": "Points between the stock and the index over the round"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "symbol",
+          "excess_pct"
+        ],
+        "title": "ArenaFavouriteDTO"
+      },
       "ArenaGuessDTO": {
         "properties": {
           "champion": {
@@ -15497,6 +15712,101 @@
         ],
         "title": "ArenaGuessingDTO"
       },
+      "ArenaHallDTO": {
+        "properties": {
+          "season_id": {
+            "type": "integer",
+            "title": "Season Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "finished",
+              "stopped"
+            ],
+            "title": "Status"
+          },
+          "first_month": {
+            "type": "string",
+            "title": "First Month"
+          },
+          "last_month": {
+            "type": "string",
+            "title": "Last Month"
+          },
+          "champion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion"
+          },
+          "excess_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Pct"
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaHallRoundDTO"
+            },
+            "type": "array",
+            "title": "Rounds"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaVerdictDTO"
+            },
+            "type": "array",
+            "title": "Decisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "season_id",
+          "status",
+          "first_month",
+          "last_month",
+          "rounds",
+          "decisions"
+        ],
+        "title": "ArenaHallDTO"
+      },
+      "ArenaHallRoundDTO": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "champion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month"
+        ],
+        "title": "ArenaHallRoundDTO"
+      },
       "ArenaHaltedDTO": {
         "properties": {
           "symbol": {
@@ -15688,6 +15998,53 @@
         ],
         "title": "ArenaHoldingDTO"
       },
+      "ArenaMedalDTO": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "timely",
+              "steady",
+              "stubborn",
+              "monkey"
+            ],
+            "title": "Kind"
+          },
+          "contestant": {
+            "type": "string",
+            "title": "Contestant"
+          },
+          "points": {
+            "type": "number",
+            "title": "Points"
+          },
+          "cases": {
+            "type": "integer",
+            "title": "Cases",
+            "description": "Answers or stocks it was judged on"
+          },
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About",
+            "description": "The event or the stock, when there was one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "contestant",
+          "points",
+          "cases"
+        ],
+        "title": "ArenaMedalDTO"
+      },
       "ArenaMoveDTO": {
         "properties": {
           "symbol": {
@@ -15772,12 +16129,19 @@
             "format": "date",
             "title": "Season",
             "description": "First day of a real season started now"
+          },
+          "press_before": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Press Before",
+            "description": "Until when a start still gives the first of these days"
           }
         },
         "type": "object",
         "required": [
           "practice",
-          "season"
+          "season",
+          "press_before"
         ],
         "title": "ArenaNextStartDTO"
       },
@@ -15827,6 +16191,31 @@
           "cites"
         ],
         "title": "ArenaOrderDTO"
+      },
+      "ArenaOriginDTO": {
+        "properties": {
+          "sectors": {
+            "type": "number",
+            "title": "Sectors"
+          },
+          "stocks": {
+            "type": "number",
+            "title": "Stocks"
+          },
+          "other": {
+            "type": "number",
+            "title": "Other",
+            "description": "Trades during the month, costs and the night before the first open"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sectors",
+          "stocks",
+          "other"
+        ],
+        "title": "ArenaOriginDTO",
+        "description": "Distance to the equal-weight list, in points."
       },
       "ArenaOverviewDTO": {
         "properties": {
@@ -15949,6 +16338,120 @@
         ],
         "title": "ArenaPlayerDTO"
       },
+      "ArenaReplayBooksDTO": {
+        "properties": {
+          "fill_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Fill On"
+          },
+          "holdings": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ArenaWeightDTO"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Holdings",
+            "description": "By contestant, after the first trades of the round"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fill_on",
+          "holdings"
+        ],
+        "title": "ArenaReplayBooksDTO"
+      },
+      "ArenaReplayDTO": {
+        "properties": {
+          "books": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReplayBooksDTO"
+            },
+            "type": "array",
+            "title": "Books"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReplayEventDTO"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "books",
+          "events"
+        ],
+        "title": "ArenaReplayDTO"
+      },
+      "ArenaReplayEventDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "headline": {
+            "type": "string",
+            "title": "Headline"
+          },
+          "storm": {
+            "type": "boolean",
+            "title": "Storm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "headline",
+          "storm"
+        ],
+        "title": "ArenaReplayEventDTO"
+      },
+      "ArenaReviewDTO": {
+        "properties": {
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaRoundReviewDTO"
+            },
+            "type": "array",
+            "title": "Rounds",
+            "description": "Finished ones, newest first"
+          },
+          "season": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArenaSeasonReviewDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replay": {
+            "$ref": "#/components/schemas/ArenaReplayDTO"
+          },
+          "hall": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaHallDTO"
+            },
+            "type": "array",
+            "title": "Hall",
+            "description": "Seasons that count, newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rounds",
+          "replay",
+          "hall"
+        ],
+        "title": "ArenaReviewDTO"
+      },
       "ArenaRivalsDTO": {
         "properties": {
           "ai": {
@@ -16025,6 +16528,188 @@
           "list_as_of"
         ],
         "title": "ArenaRoundDTO"
+      },
+      "ArenaRoundResultDTO": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "place": {
+            "type": "integer",
+            "title": "Place"
+          },
+          "gain_pct": {
+            "type": "number",
+            "title": "Gain Pct"
+          },
+          "excess_pct": {
+            "type": "number",
+            "title": "Excess Pct"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArenaOriginDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "place",
+          "gain_pct",
+          "excess_pct"
+        ],
+        "title": "ArenaRoundResultDTO"
+      },
+      "ArenaRoundReviewDTO": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "title": "First Day"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Day"
+          },
+          "champion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion",
+            "description": "Null when the first place was shared"
+          },
+          "index_gain_pct": {
+            "type": "number",
+            "title": "Index Gain Pct"
+          },
+          "beat_index": {
+            "type": "integer",
+            "title": "Beat Index"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaRoundResultDTO"
+            },
+            "type": "array",
+            "title": "Results",
+            "description": "Best first"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaVerdictDTO"
+            },
+            "type": "array",
+            "title": "Decisions"
+          },
+          "medals": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaMedalDTO"
+            },
+            "type": "array",
+            "title": "Medals"
+          },
+          "favourites": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaFavouriteDTO"
+            },
+            "type": "array",
+            "title": "Favourites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "month",
+          "first_day",
+          "last_day",
+          "index_gain_pct",
+          "beat_index",
+          "results",
+          "decisions",
+          "medals",
+          "favourites"
+        ],
+        "title": "ArenaRoundReviewDTO"
+      },
+      "ArenaScreenDTO": {
+        "properties": {
+          "screen": {
+            "type": "string",
+            "enum": [
+              "quality",
+              "value"
+            ],
+            "title": "Screen"
+          },
+          "average": {
+            "type": "number",
+            "title": "Average",
+            "description": "Rank correlation with the month that followed, from -1 to 1"
+          },
+          "right": {
+            "type": "integer",
+            "title": "Right"
+          },
+          "rounds": {
+            "type": "integer",
+            "title": "Rounds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "screen",
+          "average",
+          "right",
+          "rounds"
+        ],
+        "title": "ArenaScreenDTO"
+      },
+      "ArenaScreensDTO": {
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "title": "Ready"
+          },
+          "rounds_needed": {
+            "type": "integer",
+            "title": "Rounds Needed"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaScreenDTO"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ready",
+          "rounds_needed",
+          "rows"
+        ],
+        "title": "ArenaScreensDTO"
       },
       "ArenaSeasonDTO": {
         "properties": {
@@ -16168,6 +16853,26 @@
             "title": "Wide Turnover Pct",
             "description": "Part of the portfolio that may be traded at each"
           },
+          "reveal_after": {
+            "type": "integer",
+            "title": "Reveal After",
+            "description": "Sessions until an answer is judged"
+          },
+          "medal_answer_pts": {
+            "type": "number",
+            "title": "Medal Answer Pts",
+            "description": "Points all answers of a round must add for a medal"
+          },
+          "medal_hold_pts": {
+            "type": "number",
+            "title": "Medal Hold Pts",
+            "description": "Average lead of what was kept through events"
+          },
+          "medal_month_pts": {
+            "type": "number",
+            "title": "Medal Month Pts",
+            "description": "Average lead over the round of stocks kept against an objection"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -16220,6 +16925,19 @@
               }
             ],
             "title": "Next Round On"
+          },
+          "opening_for": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening For",
+            "description": "Set while a round is due: the open it is being prepared for"
           }
         },
         "type": "object",
@@ -16251,9 +16969,114 @@
           "stock_turnover_pct",
           "wide_answers",
           "wide_turnover_pct",
+          "reveal_after",
+          "medal_answer_pts",
+          "medal_hold_pts",
+          "medal_month_pts",
           "created_at"
         ],
         "title": "ArenaSeasonDTO"
+      },
+      "ArenaSeasonReviewDTO": {
+        "properties": {
+          "champion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion",
+            "description": "Null until the last round is over"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaVerdictDTO"
+            },
+            "type": "array",
+            "title": "Decisions"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaSeasonRowDTO"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "screens": {
+            "$ref": "#/components/schemas/ArenaScreensDTO"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decisions",
+          "rows",
+          "screens"
+        ],
+        "title": "ArenaSeasonReviewDTO"
+      },
+      "ArenaSeasonRowDTO": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "excess_pct": {
+            "type": "number",
+            "title": "Excess Pct"
+          },
+          "beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta",
+            "description": "Null while there are too few days"
+          },
+          "market_pts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Pts",
+            "description": "Points that moving more or less than the index explains"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArenaOriginDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Added up over the rounds"
+          },
+          "medals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Medals"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "excess_pct",
+          "medals"
+        ],
+        "title": "ArenaSeasonRowDTO"
       },
       "ArenaSettlementDTO": {
         "properties": {
@@ -16732,6 +17555,74 @@
         ],
         "title": "ArenaTradeDTO"
       },
+      "ArenaVerdictDTO": {
+        "properties": {
+          "helped": {
+            "type": "boolean",
+            "title": "Helped"
+          },
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "Of the round it was made in; the points count that round only"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pick",
+              "answer",
+              "debate"
+            ],
+            "title": "Kind"
+          },
+          "contestant": {
+            "type": "string",
+            "title": "Contestant"
+          },
+          "points": {
+            "type": "number",
+            "title": "Points",
+            "description": "Points it added to the portfolio; an answer is measured over the sessions after it"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          },
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About",
+            "description": "The event that was answered"
+          }
+        },
+        "type": "object",
+        "required": [
+          "helped",
+          "month",
+          "kind",
+          "contestant",
+          "points",
+          "why"
+        ],
+        "title": "ArenaVerdictDTO"
+      },
       "ArenaWaitingNewsDTO": {
         "properties": {
           "title": {
@@ -16810,6 +17701,24 @@
           "lines"
         ],
         "title": "ArenaWeekDTO"
+      },
+      "ArenaWeightDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "weight_pct": {
+            "type": "number",
+            "title": "Weight Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "weight_pct"
+        ],
+        "title": "ArenaWeightDTO"
       },
       "ArrGoldBatchScanRequestDTO": {
         "properties": {

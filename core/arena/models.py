@@ -26,6 +26,7 @@ class Rules:
     halt_after: int = 5  # sessions without a price
     max_list_age: int = 3  # sessions, when the stock list could not be refreshed
     rounds: int = 6
+    first_round_sessions: int = 10  # with fewer left in the month, a season that counts waits for the next
     rounds_to_rank: int = 3
     # Contestants that use AI
     min_picks: int = 10
@@ -54,6 +55,10 @@ class Rules:
     wide_answers: int = 4  # a round, for events of the market and the world
     wide_turnover: Decimal = Decimal("0.25")  # each
     reveal_after: int = 5  # sessions until the page says what an answer was worth
+    # Points from which a finished round brings a medal
+    medal_answer: Decimal = Decimal("0.2")  # all answers together added to the portfolio
+    medal_hold: Decimal = Decimal("1")  # after an event, what was kept did better than the index, on average
+    medal_month: Decimal = Decimal("3")  # stocks others spoke against did better than the index over the round, on average
 
     def to_dict(self) -> Dict[str, Any]:
         return {f.name: v if isinstance(v := getattr(self, f.name), int) else str(v) for f in fields(self)}
@@ -206,9 +211,13 @@ class BookResult:
     cash: Decimal
     holdings: Tuple[Holding, ...]
     waiting: Tuple[str, ...]  # symbols with an order that has no price yet
-    dividends: Decimal
+    paid: Mapping[str, Decimal]  # dividends by stock
     stop_level: Optional[Decimal] = field(default=None)  # drawdown rule that fired this round
     selling: Mapping[str, Decimal] = field(default_factory=dict)  # part of each stock the drawdown rule sells next
+
+    @property
+    def dividends(self) -> Decimal:
+        return sum(self.paid.values(), Decimal(0))
 
     @property
     def costs(self) -> Decimal:

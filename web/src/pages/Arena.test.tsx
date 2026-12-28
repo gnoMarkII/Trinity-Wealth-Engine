@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../api/client'
-import type { ArenaContestantDTO, ArenaEventsDTO, ArenaOverviewDTO, ArenaSeasonDTO, ArenaStandingDTO, ArenaTalkDTO } from '../api/types'
+import type { ArenaCalendarDTO, ArenaContestantDTO, ArenaEventsDTO, ArenaOverviewDTO, ArenaReviewDTO, ArenaSeasonDTO, ArenaStandingDTO, ArenaTalkDTO } from '../api/types'
 import Arena from './Arena'
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -19,7 +19,7 @@ vi.mock('../api/client', async (importOriginal) => {
       settleArenaStock: vi.fn(),
       getArenaTalk: vi.fn(),
       guessArenaRound: vi.fn(),
-      getArenaEvents: vi.fn(),
+      getArenaEvents: vi.fn(), getArenaReview: vi.fn(), getArenaCalendar: vi.fn(), runArena: vi.fn(),
       announceArenaNews: vi.fn(),
     },
   }
@@ -27,7 +27,7 @@ vi.mock('../api/client', async (importOriginal) => {
 
 const season: ArenaSeasonDTO = {
   id: 1, status: 'active', practice: false, start_cash: 100_000, round_count: 6, rounds_finished: 1, rounds_to_rank: 3,
-  too_early: true, random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30, unusual_move: 3, market_move_pct: 3, vix_level: 30, stock_answers: 10, stock_turnover_pct: 25, wide_answers: 4, wide_turnover_pct: 25, half_at_pct: 15, cash_at_pct: 25,
+  too_early: true, random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30, unusual_move: 3, market_move_pct: 3, vix_level: 30, stock_answers: 10, stock_turnover_pct: 25, wide_answers: 4, wide_turnover_pct: 25, reveal_after: 5, medal_answer_pts: 0.2, medal_hold_pts: 1, medal_month_pts: 3, half_at_pct: 15, cash_at_pct: 25,
   created_at: '2027-01-02T03:00:00Z', last_run_at: '2027-02-03T01:00:00Z', last_error: null,
   booked_to: '2027-02-02', next_round_on: '2027-03-01',
 }
@@ -39,7 +39,7 @@ const row = (id: string, gain: number, changes: Partial<ArenaStandingDTO> = {}):
 })
 
 const empty: ArenaOverviewDTO = {
-  weather: { storm: false, headline: null }, enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' },
+  weather: { storm: false, headline: null }, enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04', press_before: '2026-12-28T19:00:00+07:00' },
   rounds: [], standings: [], chart: null, halted: [], players: [], rivals: [],
 }
 
@@ -107,6 +107,37 @@ const eventful: ArenaEventsDTO = {
   }],
 }
 
+const february: ArenaCalendarDTO = {
+  month: '2027-02', today: '2027-02-03', round_number: 2, is_plan: false, champion: null,
+  days: Array.from({ length: 28 }, (_, i) => ({
+    day: `2027-02-${String(i + 1).padStart(2, '0')}`, market_open: i % 7 < 5, starts_round: i === 0, ends_round: i === 25, keep_on: i >= 26, events: i === 2 ? 1 : 0,
+  })),
+}
+const nothing: ArenaReviewDTO = { rounds: [], season: null, replay: { books: [], events: [] }, hall: [] }
+const origin = { sectors: 1.5, stocks: -0.25, other: 0.1 }
+const reviewed: ArenaReviewDTO = {
+  ...nothing,
+  rounds: [
+    {
+      number: 2, month: '2027-02', first_day: '2027-02-01', last_day: '2027-02-26', champion: 'ai-value', index_gain_pct: 1, beat_index: 1,
+      results: [{ id: 'ai-value', place: 1, gain_pct: 3, excess_pct: 2, origin }, { id: 'monkey', place: 2, gain_pct: 0.5, excess_pct: -0.5, origin: null }],
+      decisions: [
+        { helped: true, month: '2027-02', kind: 'pick', contestant: 'ai-value', points: 1.2, symbol: 'TST', why: 'กำไรโต', about: null },
+        { helped: false, month: '2027-02', kind: 'answer', contestant: 'monkey', points: -0.4, symbol: null, why: '', about: 'TST ประกาศงบ' },
+      ],
+      medals: [{ kind: 'steady', contestant: 'ai-value', points: 1.4, cases: 2, about: null }],
+      favourites: [{ id: 'ai-value', symbol: 'TST', excess_pct: 4 }],
+    },
+    { number: 1, month: '2027-01', first_day: '2027-01-04', last_day: '2027-01-29', champion: null, index_gain_pct: 0, beat_index: 0, results: [], decisions: [], medals: [], favourites: [] },
+  ],
+  season: {
+    champion: null, decisions: [{ helped: true, month: '2027-01', kind: 'pick', contestant: 'monkey', points: 7.2, symbol: 'TST', why: '', about: null }],
+    rows: [{ id: 'ai-value', excess_pct: 2.5, beta: 0.8, market_pts: -0.3, origin, medals: { steady: 2 } }],
+    screens: { ready: false, rounds_needed: 6, rows: [] },
+  },
+  hall: [{ season_id: 1, status: 'finished', first_month: '2026-07', last_month: '2026-12', champion: 'monkey', excess_pct: 3.2, rounds: [{ month: '2026-07', champion: 'monkey' }, { month: '2026-08', champion: null }], decisions: [] }],
+}
+
 const open = (arena: ArenaOverviewDTO) => {
   vi.mocked(api.getArena).mockResolvedValue(arena)
   return render(<MemoryRouter><Arena /></MemoryRouter>)
@@ -118,6 +149,8 @@ describe('Arena', () => {
     vi.mocked(api.getArenaContestant).mockImplementation(async (id) => contestant(id))
     vi.mocked(api.getArenaTalk).mockResolvedValue(talk)
     vi.mocked(api.getArenaEvents).mockResolvedValue(quiet)
+    vi.mocked(api.getArenaCalendar).mockResolvedValue(february)
+    vi.mocked(api.getArenaReview).mockResolvedValue(nothing)
   })
 
   it('shows who did what about an event and how it turned out', async () => {
@@ -134,6 +167,38 @@ describe('Arena', () => {
     expect(of('🐒 ลิงปาเป้า')).toHaveTextContent('ใช้สิทธิ์ปรับครบแล้ว')
     expect(panel).toHaveTextContent('AI Value นำสัปดาห์นี้ +2.0%')
     expect(panel).toHaveTextContent('ข่าวที่เพิ่งประกาศ รอผู้แข่งตอบ')
+  })
+
+  it('sums up a round, the season and the seasons before', async () => {
+    vi.mocked(api.getArenaReview).mockResolvedValue(reviewed)
+    open(withAi)
+    const panel = await screen.findByRole('region', { name: 'สรุปผล' })
+    const round = await within(panel).findByRole('region', { name: 'สรุปรอบ ก.พ. 2027' })
+    expect(round).toHaveTextContent('🏆 AI Value ชนะรอบ ก.พ. 2027 +3.0%')
+    expect(round).toHaveTextContent('👍 AI Value ถือ TST +1.2 จุด“กำไรโต”')
+    expect(round).toHaveTextContent('👎 🐒 ลิงปาเป้า ปรับพอร์ตหลัง TST ประกาศงบ −0.4 จุด')
+    expect(round).toHaveTextContent('เฉลี่ยอย่างน้อย 1 จุดใน 5 วันทำการ')
+    expect(within(round).getAllByRole('link', { name: 'TST' })[0]).toHaveAttribute('href', '/equity/TST')
+    expect(within(round).getByRole('row', { name: /AI Value/ })).toHaveTextContent('AI Value+2.0+1.5−0.3+0.1')
+    await userEvent.click(within(panel).getByRole('button', { name: 'ม.ค.' }))
+    expect(panel).toHaveTextContent('รอบ ม.ค. 2027 มีผู้ชนะร่วมกัน')
+    await userEvent.click(within(panel).getByRole('button', { name: 'ทั้งฤดูกาล' }))
+    const whole = within(panel).getByRole('region', { name: 'สรุปทั้งฤดูกาล' })
+    expect(whole).toHaveTextContent('ยังไม่จบฤดูกาล')
+    expect(whole).toHaveTextContent('ถือ TST รอบ ม.ค. +7.2 จุด')
+    expect(whole).toHaveTextContent('0.80−0.3')
+    expect(whole).toHaveTextContent('ดูได้เมื่อครบ 6 รอบ')
+    expect(within(panel).getByRole('region', { name: 'หอเกียรติยศ' })).toHaveTextContent('ก.ค. ลิงปาเป้า · ส.ค. ชนะร่วมกัน'.replace('ลิง', '🐒 ลิง'))
+  })
+
+  it('says when the summary could not be read and tries again', async () => {
+    vi.mocked(api.getArenaReview).mockRejectedValueOnce(new Error('offline'))
+    open(withAi)
+    const panel = await screen.findByRole('region', { name: 'สรุปผล' })
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('โหลดสรุปไม่สำเร็จ')
+    vi.mocked(api.getArenaReview).mockResolvedValue(reviewed)
+    await userEvent.click(within(panel).getByRole('button', { name: 'ลองใหม่' }))
+    expect(await screen.findByRole('region', { name: 'สรุปรอบ ก.พ. 2027' })).toBeInTheDocument()
   })
 
   it('announces news and says why it was refused', async () => {
@@ -236,10 +301,43 @@ describe('Arena', () => {
     expect(await screen.findByRole('link', { name: 'TST' })).toHaveAttribute('href', '/equity/TST')
   })
 
+  it('says what to do now: nothing, wait, or open the round at once', async () => {
+    vi.mocked(api.runArena).mockResolvedValue(undefined)
+    open(playing)
+    expect(await screen.findByText(/ตอนนี้ไม่ต้องกดอะไร รอบถัดไปเริ่ม 1 มี.ค. 2027/)).toBeInTheDocument()
+    vi.mocked(api.getArena).mockResolvedValue({ ...playing, season: { ...season, opening_for: '2027-03-02' } })
+    await userEvent.click(screen.getByRole('button', { name: 'โหลดใหม่' }))
+    const todo = await screen.findByRole('region', { name: 'ต้องทำอะไรตอนนี้' })
+    expect(todo).toHaveTextContent('กำลังเตรียมรอบที่ 3')
+    expect(todo).toHaveTextContent('2 มี.ค. 2027')
+    await userEvent.click(within(todo).getByRole('button', { name: 'เปิดรอบนี้เลย' }))
+    expect(api.runArena).toHaveBeenCalledOnce()
+    expect(await screen.findByText(/สั่งแล้ว/)).toBeInTheDocument()
+  })
+
+  it('shows the month with what each day is for and goes to the next', async () => {
+    open(playing)
+    const calendar = await screen.findByRole('region', { name: 'ปฏิทิน' })
+    expect(calendar).toHaveTextContent('รอบที่ 2: 1 ก.พ. 2027 ถึง 26 ก.พ. 2027')
+    expect(within(calendar).getByText('เริ่มรอบ ใช้ราคาเปิดวันนี้')).toBeInTheDocument()
+    expect(within(calendar).getAllByText('เปิดแอปไว้ · ตลาดหุ้นสหรัฐปิด')).toHaveLength(2)
+    expect(calendar.querySelector('[aria-current="date"]')).toHaveTextContent('เหตุการณ์ 1 เรื่อง')
+    await userEvent.click(within(calendar).getByRole('button', { name: 'เดือนถัดไป' }))
+    expect(api.getArenaCalendar).toHaveBeenLastCalledWith('2027-03')
+  })
+
+  it('offers to read the calendar again', async () => {
+    vi.mocked(api.getArenaCalendar).mockRejectedValueOnce(new Error('down'))
+    open(playing)
+    await screen.findByText('โหลดปฏิทินไม่สำเร็จ')
+    await userEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }))
+    expect(await screen.findByRole('region', { name: 'ปฏิทิน' })).toBeInTheDocument()
+  })
+
   it('starts a season only after it is confirmed', async () => {
     vi.mocked(api.startArenaSeason).mockResolvedValue({ season_id: 1, practice: false, first_month: '2027-01' })
     open(empty)
-    await userEvent.click(await screen.findByRole('button', { name: 'ฤดูกาลจริง เริ่ม 4 ม.ค.' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'เริ่มฤดูกาลจริง' }))
     expect(api.startArenaSeason).not.toHaveBeenCalled()
     const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveTextContent('4 ม.ค. 2027')
@@ -251,14 +349,14 @@ describe('Arena', () => {
   it('says why a season could not be started', async () => {
     vi.mocked(api.startArenaSeason).mockRejectedValue(new ApiError(409, 'มีฤดูกาลที่กำลังแข่งอยู่แล้ว'))
     open(empty)
-    await userEvent.click(await screen.findByRole('button', { name: /รอบซ้อม/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'เริ่มรอบซ้อม' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'เริ่ม' }))
     expect(await screen.findByText('มีฤดูกาลที่กำลังแข่งอยู่แล้ว')).toBeInTheDocument()
   })
 
   it('offers no start while switched off', async () => {
     open({ ...empty, enabled: false })
-    expect(await screen.findByText('สนามยังปิดอยู่')).toBeInTheDocument()
+    expect(await screen.findByText('สนามถูกปิดไว้')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /เริ่ม/ })).not.toBeInTheDocument()
   })
 

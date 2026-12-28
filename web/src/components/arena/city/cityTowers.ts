@@ -3,6 +3,7 @@ import { mergeStaticMeshes } from '../../roundtable/stageMeshMerge'
 import type { CityFloor, CityTower } from './cityData'
 import { addEmblem } from './cityEmblems'
 import { add, ball, box, cylinder, disposeTree, facade, glowing, matte, seededRandom, TAU } from './cityKit'
+import { buildCup, CUP_ROOM, type Cup } from './cityPrize'
 
 /** Distance of the towers from the middle of the city */
 export const PLOTS = 24
@@ -178,6 +179,7 @@ export class Tower {
   private readonly storeys: Storey[] = []
   private readonly body = new THREE.Group()
   private built = ''
+  private prize: { kind: Cup; cup: THREE.Group } | null = null
   private height = 0
   private wantedHeight = 0
   private open = 0
@@ -209,10 +211,28 @@ export class Tower {
 
   show(tower: CityTower, height: number): void {
     this.wantedHeight = height
+    this.award(tower.cup ?? null)
     const key = JSON.stringify(tower.floors)
     if (key === this.built) return
     this.built = key
     this.build(tower.floors)
+  }
+
+  private award(kind: Cup | null): void {
+    if (kind === (this.prize?.kind ?? null)) return
+    if (this.prize) {
+      this.prize.cup.removeFromParent()
+      disposeTree(this.prize.cup)
+    }
+    this.prize = kind && { kind, cup: buildCup(kind) }
+    if (this.prize) {
+      this.prize.cup.position.y = this.style.crownHeight + 0.6
+      this.crown.add(this.prize.cup)
+    }
+  }
+
+  get cup(): Cup | null {
+    return this.prize?.kind ?? null
   }
 
   select(on: boolean): void {
@@ -231,6 +251,7 @@ export class Tower {
 
   animate(seconds: number): void {
     this.animateCrown?.(seconds)
+    if (this.prize) this.prize.cup.rotation.y = seconds * 0.6
   }
 
   /** Height of the roof line, with the floors as far apart as they are now */
@@ -240,7 +261,7 @@ export class Tower {
 
   /** Room for the crown on top of the roof line */
   get crownHeight(): number {
-    return this.style.crownHeight
+    return this.style.crownHeight + (this.prize ? CUP_ROOM[this.prize.kind] : 0)
   }
 
   /** Where the roof line is going to be */

@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequ
 from application.arena.ai_round import AiRound, Portfolio, Preparing, RoundStart
 from application.arena.ai_talk import cited_values, round_talk
 from application.arena.books import SeasonBooks, held_symbols, order_symbols
+from application.arena.calendar_view import calendar_view
 from application.arena.event_desk import EventDesk
 from application.arena.event_view import events_view, headline, last_week, weather
 from application.arena.ports import (
@@ -36,6 +37,7 @@ from application.arena.ports import (
     StockListPort,
     StockListUnavailableError,
 )
+from application.arena.season_view import season_review
 from core.arena import scoring
 from core.arena.debate import borrowed_stocks
 from core.arena.ledger import halted
@@ -55,16 +57,19 @@ from core.arena.models import (
 )
 from core.arena.pickers import book_picks, build_pool, choose, monkey_guess, random_books
 from core.arena.rules import (
-    ENTRY_UNTIL,
-    USE_OLD_LIST_FROM,
+    TIME_TO_PREPARE,
     WEIGHT_STEP,
+    closing_time,
     entry_day,
     fill_day,
     first_month,
+    first_session,
+    last_session,
+    month_after,
     month_of,
-    next_entry_day,
     next_session,
     previous_session,
+    round_day,
     sessions_between,
     violations,
 )
@@ -76,6 +81,7 @@ log = logging.getLogger(__name__)
 SETTLE_TIME = timedelta(hours=1)  # closing prices are final by then
 WAIT_FOR_PRICES = timedelta(hours=12)  # after the close, before a missing price counts as missing
 MOST_MISSING = Decimal("0.10")  # more than this is the source failing, not the stocks
+USE_OLD_LIST_BEFORE = timedelta(hours=2)  # orders close; until then a failed update is tried again
 LOOK_BACK = timedelta(days=21)  # for dividends and splits published late
 NO_ACTION = Bar(open=None, close=Decimal(0))
 BANDS = {"low": Decimal("0.1"), "middle": Decimal("0.5"), "high": Decimal("0.9")}
@@ -111,10 +117,9 @@ class ArenaService:
 
     def start_season(self, practice: bool) -> Season:
         if not self._enabled:
-            raise SeasonConflictError("สนามยังปิดอยู่ ตั้ง ARENA_ENABLED=true ในไฟล์ .env ก่อน")
+            raise SeasonConflictError("สนามถูกปิดไว้ด้วย ARENA_ENABLED=false ในไฟล์ .env")
         now = self._clock()
-        month = month_of(next_entry_day(now)) if practice else first_month(now)
-        return self._store.create_season(practice, month, self._rules, CONTESTANTS, now, self._ai.setup())
+        return self._store.create_season(practice, first_month(now, practice, self._rules), self._rules, CONTESTANTS, now, self._ai.setup())
 
     def stop_season(self) -> None:
         season = self._store.latest_season()
@@ -191,7 +196,7 @@ class ArenaService:
             log.exception("[ARENA] | booking failed | season %d", season.id)
             problems.append("ปิดบัญชีไม่สำเร็จ ดูรายละเอียดใน log")
         try:
-            done["opened_round"] = self._open_round(season, started)
+            done["opened_round"] = self._open_round(season, started, books_in_order)
         except AiNotReadyError as exc:
             waiting.append(str(exc))
         except ArenaError as exc:
@@ -220,9 +225,7 @@ class ArenaService:
         return done
 
     def _rounds_finished(self, season: Season) -> int:
-        days = sorted(self._store.random_values(season.id))
-        latest = self._store.latest_season()
-        return _finished_rounds(self._store.rounds(season.id), days, season if latest is None else latest)
+        return self._finished_of(self._store.latest_season() or season)  # which may just have ended
 
     def _tell_events(self, found: Sequence[EventBatch]) -> None:
         """Called once, when they are stored: answering them may fail and be tried again."""
@@ -244,7 +247,7 @@ class ArenaService:
             if week is None or self._clock().astimezone(BANGKOK_TZ).date() - week["last_day"] > timedelta(days=3):
                 return
             if "week" not in self._store.preparation(season.id, week["last_day"], "week"):
-                with self._ai.preparing(season, week["last_day"], started) as work:
+                with self._ai.preparing(season, week["last_day"], started, closing_time(entry_day(started))) as work:
                     work.freeze("week", lambda: {"lines": week["lines"]})
                 self._notify("สนามแข่งพอร์ต: สรุปสัปดาห์", " · ".join(week["lines"]))
         except Exception:
@@ -252,15 +255,32 @@ class ArenaService:
 
     # Opening a round ------------------------------------------------------------------------------
 
-    def _open_round(self, season: Season, started: datetime) -> Optional[int]:
-        day = entry_day(self._clock())
+    def _open_round(self, season: Season, started: datetime, books_in_order: bool) -> Optional[int]:
         rounds = self._store.rounds(season.id)
-        if day is None or month_of(day) < season.first_month or len(rounds) >= season.rules.rounds:
+        day = self._day_to_open(season, rounds, self._clock())
+        if day is None:
             return None
-        if any(r.month == month_of(day) for r in rounds):
-            return None
-        with self._ai.preparing(season, day, started) as work:
+        if rounds and not books_in_order and closing_time(day) - self._clock() > USE_OLD_LIST_BEFORE:
+            return None  # the contestants choose from what they hold, which is not known yet
+        with self._ai.preparing(season, day, started, closing_time(day)) as work:
             return self._prepare_and_open(season, rounds, day, work)
+
+    def _day_to_open(self, season: Season, rounds: Sequence[Round], now: datetime) -> Optional[date]:
+        """The open that the round due now is for. None when none is due."""
+        if season.status != "active" or len(rounds) >= season.rules.rounds:
+            return None
+        day = entry_day(now)
+        if not self._store.preparation(season.id, day, "start"):
+            day = round_day(now)  # what has begun is finished, but nothing is begun too late to be finished
+        if month_of(day) < season.first_month:
+            return None
+        if rounds:
+            if month_of(day) <= rounds[-1].month:
+                return None
+            before = previous_session(day)
+            if month_of(before) <= rounds[-1].month and get_last_completed_regular_session(now - SETTLE_TIME) < before:
+                return None  # the last session of the round before is still to come
+        return day
 
     def _prepare_and_open(self, season: Season, rounds: Sequence[Round], day: date, work: Preparing) -> Optional[int]:
         rules = season.rules
@@ -280,8 +300,8 @@ class ArenaService:
         portfolios = work.portfolios(thinkers, start, number)
 
         now = self._clock()
-        if entry_day(now) != day:
-            raise StockListUnavailableError("เตรียมรอบเสร็จหลัง 20:00 น. เลื่อนรอบไปวันทำการถัดไป")
+        if now >= closing_time(day):
+            raise StockListUnavailableError("เลือกหุ้นเสร็จหลัง 20:00 น. เลื่อนไปใช้ราคาเปิดวันทำการถัดไป")
         decisions = [self._decide(c, number, stocks, pool, portfolios, rules) for c in players]
         in_pool = {s.symbol for s in pool}
         chosen = {p.symbol for d in decisions for p in d.picks}
@@ -293,7 +313,7 @@ class ArenaService:
             random_books=random_books(pool, random_seed, rules),
             random_seed=random_seed,
         )
-        opened = Round(number, month_of(day), now, fill_day(now), date.fromisoformat(frozen["as_of"]), frozen["recipe_version"])
+        opened = Round(number, month_of(day), now, day, date.fromisoformat(frozen["as_of"]), frozen["recipe_version"])
         guess = monkey_guess([c.id for c in players if not c.is_benchmark], self._new_seed())
         if not self._store.open_round(season.id, opened, packet, decisions, Prediction(number, "monkey", *guess, now)):
             return None
@@ -375,12 +395,12 @@ class ArenaService:
 
     def _list_for(self, day: date, rules: Rules) -> StockList:
         latest = self._stock_list.latest()
-        if latest is not None and latest.built_at.astimezone(BANGKOK_TZ).date() == day:
+        if latest is not None and latest.built_at.astimezone(BANGKOK_TZ).date() == self._clock().astimezone(BANGKOK_TZ).date():
             return latest
         try:
             return self._stock_list.refresh()
         except StockListUnavailableError:
-            if self._clock().astimezone(BANGKOK_TZ).time() < USE_OLD_LIST_FROM:
+            if closing_time(day) - self._clock() > USE_OLD_LIST_BEFORE:
                 raise StockListUnavailableError("อัปเดตรายชื่อหุ้นไม่สำเร็จ จะลองใหม่รอบถัดไป") from None
             if latest is None or sessions_between(latest.as_of, day) > rules.max_list_age:
                 raise StockListUnavailableError("รายชื่อหุ้นเก่าเกินไป เลื่อนรอบไปวันทำการถัดไป") from None
@@ -462,7 +482,11 @@ class ArenaService:
         shown: Dict[str, Any] = {
             "enabled": self._enabled,
             "season": None,
-            "next_start": {"practice": next_entry_day(now), "season": _first_day(first_month(now))},
+            "next_start": {
+                "practice": round_day(now),
+                "season": self._start_of_a_season(now),
+                "press_before": closing_time(round_day(now)) - TIME_TO_PREPARE,
+            },
             "rounds": [],
             "players": [],
             "standings": [],
@@ -510,11 +534,16 @@ class ArenaService:
                 "stock_turnover_pct": season.rules.stock_turnover * 100,
                 "wide_answers": season.rules.wide_answers,
                 "wide_turnover_pct": season.rules.wide_turnover * 100,
+                "reveal_after": season.rules.reveal_after,
+                "medal_answer_pts": season.rules.medal_answer,
+                "medal_hold_pts": season.rules.medal_hold,
+                "medal_month_pts": season.rules.medal_month,
                 "created_at": season.created_at,
                 "last_run_at": season.last_run_at,
                 "last_error": season.last_error,
                 "booked_to": days[-1] if days else None,
                 "next_round_on": _next_round_day(season, rounds, now),
+                "opening_for": self._day_to_open(season, rounds, now),
             },
             rounds=[{"number": r.number, "month": r.month, "fill_on": r.fill_on, "list_as_of": r.list_as_of} for r in rounds],
         )
@@ -581,11 +610,38 @@ class ArenaService:
         mine = next((g for g in guesses if coming and (g.round_number, g.who) == (coming[0], "you")), None)
         return {
             "round": coming and {
-                "number": coming[0], "closes_at": datetime.combine(coming[1], ENTRY_UNTIL, BANGKOK_TZ),
+                "number": coming[0], "closes_at": closing_time(coming[1]),
                 "mine": mine and {"champion": mine.champion, "below_monkey": mine.below_monkey},
             },
             "history": history,
         }
+
+    def _start_of_a_season(self, now: datetime) -> date:
+        """The first day of one that counts, if it is started now."""
+        return max(round_day(now), first_session(first_month(now, False, self._rules)))
+
+    def calendar(self, month: Optional[str]) -> Dict[str, Any]:
+        """The days of a month, this one when none is named."""
+        now = self._clock()
+        today = now.astimezone(BANGKOK_TZ).date()
+        season = self._store.latest_season()
+        rounds = self._store.rounds(season.id) if season else []
+        champions = {}
+        if season and (finished := self._finished_of(season)):
+            gains = {
+                c.id: scoring.round_gains(
+                    [(d.day, d.value) for d in self._store.values(season.id)[c.id]], [r.fill_on for r in rounds], season.rules.start_cash
+                )
+                for c in self._store.contestants(season.id) if not c.is_benchmark
+            }
+            champions = {r.number: scoring.champion({c: g[i] for c, g in gains.items()}) for i, r in enumerate(rounds[:finished])}
+        if season and season.status == "active":
+            coming = self._day_to_open(season, rounds, now) or _next_round_day(season, rounds, now)
+        else:
+            coming = self._start_of_a_season(now)
+        return calendar_view(
+            month or month_of(today), today, season, rounds, champions, self._store.events(season.id) if season else [], coming
+        )
 
     def events(self) -> Dict[str, Any]:
         """Every event of the season with what each contestant did, newest first, and the past week."""
@@ -595,6 +651,13 @@ class ArenaService:
         return events_view(
             SeasonBooks(self._store, season), self._store.events(season.id), self._store.announcements(season.id), self._stocks(season)
         )
+
+    def review(self) -> Dict[str, Any]:
+        """Finished rounds, the season so far and the hall of fame."""
+        return season_review(self._store, self._finished_of, self._stocks)
+
+    def _finished_of(self, season: Season) -> int:
+        return _finished_rounds(self._store.rounds(season.id), sorted(self._store.random_values(season.id)), season)
 
     def talk(self, number: int) -> Dict[str, Any]:
         """How the AI contestants chose in one round."""
@@ -723,31 +786,23 @@ class ArenaService:
 # --- days ----------------------------------------------------------------------------------------
 
 
-def _first_day(month: str) -> date:
-    return next_session(date.fromisoformat(f"{month}-01") - timedelta(days=1))
-
-
-def _next_month(month: str) -> str:
-    return month_of(date.fromisoformat(f"{month}-01") + timedelta(days=31))
-
-
 def _last_day(rounds: Sequence[Round], rules: Rules) -> Optional[date]:
     """The season's last session, known once its last round has begun."""
     if len(rounds) < rules.rounds:
         return None
-    return previous_session(_first_day(_next_month(rounds[-1].month)))
+    return last_session(rounds[-1].month)
 
 
 def _next_round_day(season: Season, rounds: Sequence[Round], now: datetime) -> Optional[date]:
     if season.status != "active" or len(rounds) >= season.rules.rounds:
         return None
-    month = _next_month(rounds[-1].month) if rounds else season.first_month
-    return max(_first_day(month), next_entry_day(now))
+    month = month_after(rounds[-1].month) if rounds else season.first_month
+    return max(first_session(month), round_day(now))
 
 
 def _round_to_guess(season: Season, rounds: Sequence[Round], now: datetime) -> Optional[Tuple[int, date]]:
     """Its number and the day on whose evening guessing ends."""
-    if rounds and season.status == "active" and rounds[-1].fill_on == entry_day(now):
+    if rounds and season.status == "active" and now < closing_time(rounds[-1].fill_on):
         return rounds[-1].number, rounds[-1].fill_on
     day = _next_round_day(season, rounds, now)
     return None if day is None else (len(rounds) + 1, day)

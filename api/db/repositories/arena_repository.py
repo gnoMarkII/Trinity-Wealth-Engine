@@ -9,6 +9,10 @@ def latest_season(conn: sqlite3.Connection) -> Optional[sqlite3.Row]:
     return conn.execute("SELECT * FROM arena_seasons ORDER BY season_id DESC LIMIT 1").fetchone()
 
 
+def seasons(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    return conn.execute("SELECT * FROM arena_seasons ORDER BY season_id").fetchall()
+
+
 def is_active(conn: sqlite3.Connection, season_id: int) -> bool:
     row = conn.execute("SELECT status FROM arena_seasons WHERE season_id = ?", (season_id,)).fetchone()
     return row is not None and row["status"] == "active"

@@ -112,14 +112,23 @@ def test_unknown_contestant_and_bad_settlements(web, league):
         assert web.post("/api/arena/settlements", json={**good, **change}).status_code == 422
 
 
+def test_the_calendar_and_the_button_that_opens_a_round_at_once(web, league):
+    assert web.post("/api/arena/run").status_code == 409  # nothing is on
+    shown = web.get("/api/arena/calendar", params={"month": "2027-02"}).json()
+    assert (shown["month"], len(shown["days"]), shown["days"][0]["starts_round"]) == ("2027-02", 28, True)
+    assert web.get("/api/arena/calendar", params={"month": "2027-13"}).status_code == 422
+    web.post("/api/arena/season", json={"practice": True})
+    assert web.post("/api/arena/run").status_code == 202
+
+
 def test_starting_is_refused_while_switched_off(web, league):
     league.service = league.make(enabled=False)
     refused = web.post("/api/arena/season", json={"practice": True})
     assert refused.status_code == 409 and "ARENA_ENABLED" in refused.json()["detail"]
 
 
-@pytest.mark.parametrize("value, on", [(None, False), ("", False), ("false", False), ("true", True), ("1", True)])
-def test_the_league_is_off_unless_asked_for(monkeypatch, value, on):
+@pytest.mark.parametrize("value, on", [(None, True), ("true", True), ("false", False), ("0", False), ("off", False)])
+def test_the_league_is_on_unless_switched_off(monkeypatch, value, on):
     monkeypatch.delenv("ARENA_ENABLED", raising=False)
     if value is not None:
         monkeypatch.setenv("ARENA_ENABLED", value)
@@ -164,3 +173,15 @@ def test_starting_a_season_and_announcing_news_wake_the_background_work(web, lea
     league.at(START)
     assert web.post("/api/arena/events", json=news).status_code == 202
     assert worker.woken == 2
+
+
+def test_the_review_of_a_round_that_is_over(web, league):
+    assert web.get("/api/arena/review").json()["rounds"] == []
+    web.post("/api/arena/season", json={"practice": False})
+    league.at(START)
+    league.at(date(2027, 1, 30), 8)
+    league.at(date(2027, 2, 1))
+    league.at(date(2027, 2, 2), 8)
+    found = web.get("/api/arena/review").json()
+    assert [r["month"] for r in found["rounds"]] == ["2027-01"]
+    assert len(found["rounds"][0]["results"]) == 7 and len(found["hall"]) == 1

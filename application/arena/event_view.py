@@ -9,6 +9,7 @@ from application.arena.books import SeasonBooks
 from application.arena.ports import Announcement, EventBatch
 from core.arena.events import EARNINGS, MARKET, WORLD, Happening
 from core.arena.models import BENCHMARK, Session, Stock
+from core.arena.review import grown
 from core.arena.rules import fill_day, next_session, sessions_between
 
 HUNDRED = Decimal(100)
@@ -31,14 +32,9 @@ def headline(h: Happening) -> str:
 def _after(symbol: str, sessions: Sequence[Session], since: date, count: int) -> Optional[Decimal]:
     """Percent from the first open after the event to the close `count` sessions on. None while it is too early."""
     days = [s for s in sessions if s.day >= since][:count]
-    bars = [s.bars.get(symbol) for s in days]
-    if len(days) < count or bars[0] is None or bars[0].open is None or any(b is None for b in bars):
+    if len(days) < count or any(symbol not in s.bars for s in days):
         return None
-    grown = bars[0].close / bars[0].open
-    for before, bar in zip(bars, bars[1:]):
-        assert before is not None and bar is not None
-        grown *= (bar.close + bar.dividend) * bar.split / before.close
-    return (grown - 1) * HUNDRED
+    return grown(symbol, days)
 
 
 def events_view(

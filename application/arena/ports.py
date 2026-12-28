@@ -200,6 +200,10 @@ class ArenaStorePort(Protocol):
 
     def latest_season(self) -> Optional[Season]: ...
 
+    def seasons(self) -> List[Season]:
+        """Oldest first."""
+        ...
+
     def create_season(
         self, practice: bool, first_month: str, rules: Rules, contestants: Sequence[Contestant], now: datetime,
         ai: Optional[AiSetup] = None,

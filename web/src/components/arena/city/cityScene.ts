@@ -7,6 +7,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { floorLabel, heightScale, INDEX_LABEL, WORDS_LABEL, type CityModel } from './cityData'
 import { buildGround } from './cityGround'
 import { add, disposeTree, glowing, swing, TAU } from './cityKit'
+import { CUP_ROOM, Fireworks } from './cityPrize'
 import { buildSky, type CityMood } from './citySky'
 import { Talk, type Talker } from './cityTalk'
 import { PLOTS, Tower } from './cityTowers'
@@ -53,6 +54,7 @@ const BLURRIEST = 0.7
 /** Slower than this many seconds a frame, the picture gets fewer pixels */
 const SLOW_FRAME = 0.03
 const FRAMES_MEASURED = 60
+const TALLEST_CROWN = 13.5 + CUP_ROOM.season
 /** Direction of the first tower from the middle, in radians */
 const FIRST_PLOT = 0.35
 const NEAREST = 22
@@ -87,6 +89,8 @@ export function createCity(host: HTMLElement, events: CityEvents, still: boolean
   const towers = new Map<string, Tower>()
   const talk = new Talk(scene, still)
   const ground = buildGround(scene)
+  const party = still ? null : new Fireworks(scene)
+  const partyAt = new THREE.Vector3()
   const sky = buildSky(scene, renderer, () => [...ground.walls, ...[...towers.values()].flatMap((tower) => tower.walls)])
 
   const ring = new THREE.Group()
@@ -140,7 +144,9 @@ export function createCity(host: HTMLElement, events: CityEvents, still: boolean
       controls.update()
     } else flight = { from: camera.position.clone(), aimFrom: controls.target.clone(), to, aimTo, done: 0, seconds, around }
   }
-  const tallest = () => Math.max(0, ...[...towers.values()].map((tower) => tower.finalRoof + tower.crownHeight))
+  /** Top of the tallest tower there will be during a replay */
+  let ceiling = 0
+  const tallest = () => Math.max(ceiling, ...[...towers.values()].map((tower) => tower.finalRoof + tower.crownHeight))
   const highest = () => Math.max(tallest(), talk.top)
   let framed = 0
   const showCity = (seconds: number) => {
@@ -283,6 +289,9 @@ export function createCity(host: HTMLElement, events: CityEvents, still: boolean
       tower.advance(step(5))
       if (!still) tower.animate(clock)
     }
+    const winner = [...towers.values()].find((tower) => tower.cup === 'season')
+    if (winner) partyAt.copy(winner.group.position).setY(winner.roof + winner.crownHeight)
+    party?.advance(clock, winner && !talk.seat ? partyAt : null)
     // With its floors pulled apart a tower is taller than its return, so the ring would mislead
     ring.visible = hasIndex && !selected
     ring.position.y += (ringHeight - ring.position.y) * step(5)
@@ -400,6 +409,7 @@ export function createCity(host: HTMLElement, events: CityEvents, still: boolean
         tower.show(data, scale(data.gainPct))
         tower.select(data.id === selected)
       })
+      ceiling = model.range ? scale(model.range.best) + TALLEST_CROWN : 0
       talk.riseOver(tallest())
       hasIndex = model.indexGainPct != null
       ringHeight = scale(model.indexGainPct)

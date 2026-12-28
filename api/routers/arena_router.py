@@ -1,11 +1,12 @@
 """HTTP routes for the simulated stock league."""
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 
 from api.auth import require_session
 from api.dependencies import get_arena_service
 from application.arena.ports import SeasonConflictError
 from application.arena.service import ArenaService
 from schemas.arena_schemas import (
+    ArenaCalendarDTO,
     ArenaContestantDTO,
     ArenaEventsDTO,
     ArenaGuessedDTO,
@@ -13,6 +14,7 @@ from schemas.arena_schemas import (
     ArenaNewsDTO,
     ArenaNewsRequest,
     ArenaOverviewDTO,
+    ArenaReviewDTO,
     ArenaSettlementDTO,
     ArenaSettlementRequest,
     ArenaStartedDTO,
@@ -57,6 +59,29 @@ def get_talk(
         return ArenaTalkDTO.model_validate(service.talk(number))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/review", response_model=ArenaReviewDTO)
+def get_review(service: ArenaService = Depends(get_arena_service)) -> ArenaReviewDTO:
+    """สรุปรอบที่จบแล้ว เหรียญ ที่มาของผลตอบแทน ข้อมูลเล่นย้อนหลัง และหอเกียรติยศ"""
+    return ArenaReviewDTO.model_validate(service.review())
+
+
+@router.get("/calendar", response_model=ArenaCalendarDTO)
+def get_calendar(
+    month: str | None = Query(None, pattern=r"^20[2-9]\d-(0[1-9]|1[0-2])$"), service: ArenaService = Depends(get_arena_service)
+) -> ArenaCalendarDTO:
+    """วันเริ่มและจบรอบ วันหยุดตลาด และวันที่ควรเปิด backend ไว้ของเดือนหนึ่ง"""
+    return ArenaCalendarDTO.model_validate(service.calendar(month))
+
+
+@router.post("/run", status_code=status.HTTP_202_ACCEPTED)
+def run_now(http: Request, service: ArenaService = Depends(get_arena_service)) -> Response:
+    """ให้งานเบื้องหลังตรวจสนามทันที ไม่ต้องรอรอบถัดไป"""
+    if not service.is_playing():
+        raise HTTPException(status_code=409, detail="ไม่มีฤดูกาลที่กำลังแข่ง")
+    _wake_worker(http)
+    return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.get("/events", response_model=ArenaEventsDTO)

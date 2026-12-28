@@ -133,6 +133,39 @@
         ]
       }
     },
+    "/api/arena/calendar": {
+      "get": {
+        "operationId": "get_calendar_api_arena_calendar_get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Calendar",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20[2-9]\\d-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/arena/contestants/{contestant_id}": {
       "get": {
         "operationId": "get_contestant_api_arena_contestants__contestant_id__get",
@@ -201,6 +234,20 @@
         ]
       }
     },
+    "/api/arena/review": {
+      "get": {
+        "operationId": "get_review_api_arena_review_get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Review",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
     "/api/arena/rounds/{number}/talk": {
       "get": {
         "operationId": "get_talk_api_arena_rounds__number__talk_get",
@@ -225,6 +272,20 @@
         "responses": [
           "200",
           "422"
+        ]
+      }
+    },
+    "/api/arena/run": {
+      "post": {
+        "operationId": "run_now_api_arena_run_post",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Run Now",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "202"
         ]
       }
     },

@@ -615,6 +615,13 @@ export const api = {
 
   getArenaEvents: () => request<import('./types').ArenaEventsDTO>('/api/arena/events'),
 
+  getArenaCalendar: (month?: string) =>
+    request<import('./types').ArenaCalendarDTO>(`/api/arena/calendar${month ? `?month=${month}` : ''}`),
+
+  runArena: () => request<void>('/api/arena/run', { method: 'POST' }),
+
+  getArenaReview: () => request<import('./types').ArenaReviewDTO>('/api/arena/review'),
+
   announceArenaNews: (news: { title: string; detail: string; link: string }) =>
     request<import('./types').ArenaNewsDTO>('/api/arena/events', { method: 'POST', body: JSON.stringify(news) }),
 

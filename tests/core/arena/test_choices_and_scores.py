@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -7,7 +7,7 @@ import pytest
 from core.arena import scoring
 from core.arena.models import CONTESTANTS, Pick, Rules, Stock
 from core.arena.pickers import build_pool, choose, formula_picks, monkey_picks, random_books
-from core.arena.rules import entry_day, fill_day, first_month, must_not_buy, next_entry_day, sessions_between, violations
+from core.arena.rules import entry_day, fill_day, first_month, must_not_buy, round_day, sessions_between, violations
 from core.market_calendar import BANGKOK_TZ
 
 RULES = Rules(random_books=50)
@@ -102,18 +102,26 @@ def test_orders_fill_at_the_first_open_after_them():
     assert fill_day(thai(2027, 2, 6, 12, 0)) == date(2027, 2, 8)  # Saturday
 
 
-def test_rounds_open_on_trading_days_between_six_and_twenty():
-    assert entry_day(thai(2027, 2, 1, 5, 59)) is None
-    assert entry_day(thai(2027, 2, 1, 6, 0)) == date(2027, 2, 1)
-    assert entry_day(thai(2027, 2, 1, 20, 0)) is None
-    assert entry_day(thai(2027, 1, 1, 12, 0)) is None  # New Year
-    assert next_entry_day(thai(2027, 2, 5, 21, 0)) == date(2027, 2, 8)
+def test_orders_can_be_made_at_any_time_and_fill_at_an_open_still_to_come():
+    moment = thai(2026, 12, 20, 0, 0)
+    while moment < thai(2027, 12, 20, 0, 0):
+        assert entry_day(moment) >= fill_day(moment)
+        assert round_day(moment) >= entry_day(moment)
+        moment += timedelta(minutes=30)
+    assert entry_day(thai(2027, 2, 1, 1, 0)) == entry_day(thai(2027, 2, 1, 19, 59)) == date(2027, 2, 1)
+    assert entry_day(thai(2027, 2, 1, 20, 0)) == date(2027, 2, 2)
+    assert entry_day(thai(2027, 1, 1, 12, 0)) == date(2027, 1, 4)  # New Year
+    assert (round_day(thai(2027, 2, 1, 18, 59)), round_day(thai(2027, 2, 1, 19, 0))) == (date(2027, 2, 1), date(2027, 2, 2))
 
 
-def test_a_season_starts_with_the_next_month_that_can_be_entered_on_its_first_day():
-    assert first_month(thai(2026, 12, 27, 12, 0)) == "2027-01"
-    assert first_month(thai(2027, 1, 4, 19, 0)) == "2027-01"  # the first session of 2027
-    assert first_month(thai(2027, 1, 4, 20, 0)) == "2027-02"
+@pytest.mark.parametrize("now, practice, real", [
+    ((2026, 12, 27, 12, 0), "2026-12", "2027-01"),
+    ((2027, 1, 9, 12, 0), "2027-01", "2027-01"),  # 14 sessions from Monday on
+    ((2027, 1, 15, 12, 0), "2027-01", "2027-01"),  # 10
+    ((2027, 1, 15, 19, 0), "2027-01", "2027-02"),  # 9
+])
+def test_a_season_that_counts_does_not_begin_with_a_stump_of_a_month(now, practice, real):
+    assert (first_month(thai(*now), True, RULES), first_month(thai(*now), False, RULES)) == (practice, real)
 
 
 def test_sessions_between_skips_weekends_and_holidays():

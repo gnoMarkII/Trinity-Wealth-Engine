@@ -1521,8 +1521,14 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
     def latest_season(self) -> Optional[Season]:
         with self._connection() as conn:
             row = arena_repo_dao.latest_season(conn)
-        if row is None:
-            return None
+        return None if row is None else self._season(row)
+
+    def seasons(self) -> List[Season]:
+        with self._connection() as conn:
+            return [self._season(row) for row in arena_repo_dao.seasons(conn)]
+
+    @staticmethod
+    def _season(row: sqlite3.Row) -> Season:
         return Season(
             id=row["season_id"],
             status=row["status"],

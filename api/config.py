@@ -75,5 +75,6 @@ def schedulers_enabled() -> bool:
 
 
 def arena_enabled() -> bool:
-    """Whether the simulated stock league may start seasons and do its scheduled work; off by default."""
-    return os.getenv("ARENA_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+    """Whether the simulated stock league may start seasons and do its scheduled work. Nothing happens until the
+    user starts a season, so it is on unless it is switched off."""
+    return os.getenv("ARENA_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")

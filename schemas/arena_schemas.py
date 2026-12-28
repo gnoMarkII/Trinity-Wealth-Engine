@@ -16,6 +16,7 @@ AiStatus = Literal["debated", "undebated", "kept"]
 class ArenaNextStartDTO(BaseModel):
     practice: date = Field(description="First day of a practice season started now")
     season: date = Field(description="First day of a real season started now")
+    press_before: datetime = Field(description="Until when a start still gives the first of these days")
 
 
 class ArenaSeasonDTO(BaseModel):
@@ -47,11 +48,16 @@ class ArenaSeasonDTO(BaseModel):
     stock_turnover_pct: float = Field(description="Part of the portfolio that may be traded over all of them")
     wide_answers: int = Field(description="Events of the market and the world each may answer in a round")
     wide_turnover_pct: float = Field(description="Part of the portfolio that may be traded at each")
+    reveal_after: int = Field(description="Sessions until an answer is judged")
+    medal_answer_pts: float = Field(description="Points all answers of a round must add for a medal")
+    medal_hold_pts: float = Field(description="Average lead of what was kept through events")
+    medal_month_pts: float = Field(description="Average lead over the round of stocks kept against an objection")
     created_at: datetime
     last_run_at: Optional[datetime] = Field(default=None, description="Last visit of the background job; null when it has never run")
     last_error: Optional[str] = None
     booked_to: Optional[date] = None
     next_round_on: Optional[date] = None
+    opening_for: Optional[date] = Field(default=None, description="Set while a round is due: the open it is being prepared for")
 
 
 class ArenaRoundDTO(BaseModel):
@@ -153,6 +159,24 @@ class ArenaOverviewDTO(BaseModel):
     chart: Optional[ArenaChartDTO] = None
     halted: List[ArenaHaltedDTO]
     weather: ArenaWeatherDTO
+
+
+class ArenaCalendarDayDTO(BaseModel):
+    day: date
+    market_open: bool
+    starts_round: bool = Field(description="Everybody trades at the open of this day")
+    ends_round: bool
+    keep_on: bool = Field(description="The server should be on, so that the round gets the first open of its month")
+    events: int
+
+
+class ArenaCalendarDTO(BaseModel):
+    month: str
+    today: date = Field(description="In Thailand")
+    round_number: Optional[int] = Field(default=None, description="Null when no season has a round in this month")
+    is_plan: bool = Field(description="The round has not begun")
+    champion: Optional[str] = None
+    days: List[ArenaCalendarDayDTO]
 
 
 class ArenaCiteDTO(BaseModel):
@@ -359,3 +383,131 @@ class ArenaGuessRequest(BaseModel):
 
 class ArenaGuessedDTO(ArenaGuessDTO):
     round_number: int
+
+
+class ArenaVerdictDTO(BaseModel):
+    helped: bool
+    month: str = Field(description="Of the round it was made in; the points count that round only")
+    kind: Literal["pick", "answer", "debate"]
+    contestant: str
+    points: float = Field(description="Points it added to the portfolio; an answer is measured over the sessions after it")
+    symbol: Optional[str] = None
+    why: str
+    about: Optional[str] = Field(default=None, description="The event that was answered")
+
+
+class ArenaMedalDTO(BaseModel):
+    kind: Literal["timely", "steady", "stubborn", "monkey"]
+    contestant: str
+    points: float
+    cases: int = Field(description="Answers or stocks it was judged on")
+    about: Optional[str] = Field(default=None, description="The event or the stock, when there was one")
+
+
+class ArenaOriginDTO(BaseModel):
+    """Distance to the equal-weight list, in points."""
+
+    sectors: float
+    stocks: float
+    other: float = Field(description="Trades during the month, costs and the night before the first open")
+
+
+class ArenaRoundResultDTO(BaseModel):
+    id: str
+    place: int
+    gain_pct: float
+    excess_pct: float
+    origin: Optional[ArenaOriginDTO] = None
+
+
+class ArenaFavouriteDTO(BaseModel):
+    id: str
+    symbol: str
+    excess_pct: float = Field(description="Points between the stock and the index over the round")
+
+
+class ArenaRoundReviewDTO(BaseModel):
+    number: int
+    month: str
+    first_day: date
+    last_day: date
+    champion: Optional[str] = Field(default=None, description="Null when the first place was shared")
+    index_gain_pct: float
+    beat_index: int
+    results: List[ArenaRoundResultDTO] = Field(description="Best first")
+    decisions: List[ArenaVerdictDTO]
+    medals: List[ArenaMedalDTO]
+    favourites: List[ArenaFavouriteDTO]
+
+
+class ArenaSeasonRowDTO(BaseModel):
+    id: str
+    excess_pct: float
+    beta: Optional[float] = Field(default=None, description="Null while there are too few days")
+    market_pts: Optional[float] = Field(default=None, description="Points that moving more or less than the index explains")
+    origin: Optional[ArenaOriginDTO] = Field(default=None, description="Added up over the rounds")
+    medals: Dict[str, int]
+
+
+class ArenaScreenDTO(BaseModel):
+    screen: Literal["quality", "value"]
+    average: float = Field(description="Rank correlation with the month that followed, from -1 to 1")
+    right: int
+    rounds: int
+
+
+class ArenaScreensDTO(BaseModel):
+    ready: bool
+    rounds_needed: int
+    rows: List[ArenaScreenDTO]
+
+
+class ArenaSeasonReviewDTO(BaseModel):
+    champion: Optional[str] = Field(default=None, description="Null until the last round is over")
+    decisions: List[ArenaVerdictDTO]
+    rows: List[ArenaSeasonRowDTO]
+    screens: ArenaScreensDTO
+
+
+class ArenaWeightDTO(BaseModel):
+    symbol: str
+    weight_pct: float
+
+
+class ArenaReplayBooksDTO(BaseModel):
+    fill_on: date
+    holdings: Dict[str, List[ArenaWeightDTO]] = Field(description="By contestant, after the first trades of the round")
+
+
+class ArenaReplayEventDTO(BaseModel):
+    day: date
+    headline: str
+    storm: bool
+
+
+class ArenaReplayDTO(BaseModel):
+    books: List[ArenaReplayBooksDTO]
+    events: List[ArenaReplayEventDTO]
+
+
+class ArenaHallRoundDTO(BaseModel):
+    month: str
+    champion: Optional[str] = None
+
+
+class ArenaHallDTO(BaseModel):
+    season_id: int
+    status: SeasonStatus
+    first_month: str
+    last_month: str
+    champion: Optional[str] = None
+    excess_pct: Optional[float] = None
+    rounds: List[ArenaHallRoundDTO]
+    decisions: List[ArenaVerdictDTO]
+
+
+class ArenaReviewDTO(BaseModel):
+    rounds: List[ArenaRoundReviewDTO] = Field(description="Finished ones, newest first")
+    season: Optional[ArenaSeasonReviewDTO] = None
+    replay: ArenaReplayDTO
+    hall: List[ArenaHallDTO] = Field(description="Seasons that count, newest first")

@@ -143,10 +143,9 @@ def test_dividend_published_late_is_booked_on_the_next_day(running):
     assert running.store.corrections(1) == found
 
 
-def test_missed_window_moves_the_round_to_the_next_trading_day(league):
+def test_a_missed_open_moves_the_round_to_the_next_trading_day(league):
     league.service.start_season(practice=False)
-    assert league.at(START, 20, 30)["opened_round"] is None
-    assert league.at(date(2027, 1, 5), 7)["opened_round"] == 1
+    assert league.at(START, 20, 30)["opened_round"] == 1
     assert league.store.rounds(1)[0].fill_on == date(2027, 1, 5)
 
 
@@ -276,7 +275,9 @@ def test_practice_starts_on_the_next_trading_day(league):
 
 def test_next_start_dates(league):
     league.now = thai(date(2027, 1, 4), 21)
-    assert league.service.overview()["next_start"] == {"practice": date(2027, 1, 5), "season": date(2027, 2, 1)}
+    assert league.service.overview()["next_start"] == {
+        "practice": date(2027, 1, 5), "season": date(2027, 1, 5), "press_before": thai(date(2027, 1, 5), 19),
+    }
 
 
 class Screener:

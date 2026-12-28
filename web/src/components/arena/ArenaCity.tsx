@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../../api/client'
-import type { ArenaContestantDTO, ArenaOverviewDTO } from '../../api/types'
-import { signedPct } from '../../lib/yearlyReport'
+import type { ArenaContestantDTO, ArenaOverviewDTO, ArenaReplayDTO } from '../../api/types'
+import { longDay, signedPct } from '../../lib/yearlyReport'
 import { lookOf } from './arenaLabels'
-import { cityModel, floorLabel, INDEX_LABEL, playersOf, WORDS_LABEL, type CityModel, type CityTower } from './city/cityData'
+import { cityModel, floorLabel, INDEX_LABEL, playersOf, replayDay, WORDS_LABEL, type CityModel, type CityTower } from './city/cityData'
 import type { City, LabelSpot } from './city/cityScene'
 import type { CityMood } from './city/citySky'
 import { prefersLessMotion } from './city/cityView'
@@ -17,10 +17,15 @@ const MOODS: { id: CityMood; name: string }[] = [
 const STORM: (typeof MOODS)[number] = { id: 'storm', name: 'พายุ' }
 const TAG = 'absolute left-0 top-0 whitespace-nowrap rounded-full border border-white/20 bg-slate-950/75 text-white'
 
+/** Time for one day of the replay, and for the day a storm breaks out so that it can be read */
+const DAY_MS = 250
+const STORM_MS = 2500
+
 /** Nearly solid, so that text stays readable over a bright city */
 const GLASS = 'rounded-2xl border border-white/15 bg-slate-950/[0.88] shadow-xl'
 
-function caption(model: CityModel, tower: CityTower | null, hasRound: boolean): string {
+function caption(model: CityModel, tower: CityTower | null, hasRound: boolean, isPast: boolean): string {
+  if (isPast) return 'ความสูงคือผลตอบแทนถึงวันนั้น ส่วนชั้นหุ้นคือพอร์ตต้นรอบ ไม่รวมที่ปรับระหว่างเดือน'
   if (tower?.floors?.every((floor) => floor.weightPct == null)) return 'ขายหุ้นหมดแล้ว ตอนนี้ถือเงินสดอย่างเดียว'
   if (tower?.floors) return 'หนึ่งชั้นคือหนึ่งหุ้น ชั้นที่หนากว่าคือถือมากกว่า หุ้นที่ถือมากสุดอยู่ล่างสุด'
   if (model.indexGainPct != null) return 'เส้นเรืองแสงใต้ยอดตึกคือผลตอบแทน ยิ่งสูงยิ่งได้มาก วงแหวนขาวคือ SPY หนึ่งชั้นคือหนึ่งหุ้น หนาตามสัดส่วนที่ถือ'
@@ -36,6 +41,8 @@ interface Props {
   onSelect: (id: string | null) => void
   /** What an AI contestant is saying on the stage above the city */
   line: DebateLine | null
+  /** What the past days looked like; null while it is not known */
+  replay: ArenaReplayDTO | null
   /** What stands over the top left of the city */
   header: ReactNode
   /** The details: at the right of a wide page, along the bottom of a narrow one */
@@ -46,7 +53,7 @@ interface Props {
   onFail: () => void
 }
 
-export default function ArenaCity({ arena, version, selected, onSelect, line, header, children, compact, onFail }: Props) {
+export default function ArenaCity({ arena, version, selected, onSelect, line, replay, header, children, compact, onFail }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const headerRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -111,7 +118,24 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
     // A reload brings a new `arena`, which also retries what failed
   }, [arena, version, hasRound])
 
-  const model = useMemo(() => cityModel(arena, books?.version === version ? books.found : {}), [arena, books, version])
+  const live = useMemo(() => cityModel(arena, books?.version === version ? books.found : {}), [arena, books, version])
+
+  // The season over again, one day at a time
+  const [step, setStep] = useState<number | null>(null)
+  const [playing, setPlaying] = useState(false)
+  const lastStep = (arena.chart?.days.length ?? 0) - 1
+  const past = useMemo(
+    () => (replay && step != null && !line ? replayDay(arena, replay, Math.min(step, lastStep)) : null),
+    [arena, replay, step, lastStep, line],
+  )
+  const isRunning = playing && past != null && step != null && step < lastStep
+  const breaksOut = past != null && replay != null && replay.events.some((e) => e.storm && e.day === past.day)
+  useEffect(() => {
+    if (!isRunning) return
+    const timer = setTimeout(() => setStep((n) => (n == null ? null : n + 1)), breaksOut ? STORM_MS : DAY_MS)
+    return () => clearTimeout(timer)
+  }, [isRunning, breaksOut, step])
+  const model = past?.model ?? live
   // The index has no tower of its own
   const tower = model.towers.find((t) => t.id === selected) ?? null
 
@@ -137,10 +161,11 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
     city?.talk(talkers, line?.speaker ?? null)
   }, [city, arena, line])
   // They argue in the evening before the first trade
-  const { storm, headline } = arena.weather
+  const { storm, headline } = past ?? arena.weather
   // The market's mood until the user picks another
   const chosenMood = mood === 'storm' && !storm ? 'dusk' : (mood ?? (storm ? 'storm' : 'dusk'))
-  const shownMood = line ? 'night' : chosenMood
+  // During the replay the storms come and go by themselves
+  const shownMood = line ? 'night' : past?.storm ? 'storm' : chosenMood
   useEffect(() => city?.setMood(shownMood), [city, shownMood])
 
   useEffect(() => city?.setHeadline(headline ?? null), [city, headline])
@@ -150,8 +175,39 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
     else labelsRef.current.delete(key)
   }, [])
 
-  const controls = city && (
-    <div className="pointer-events-auto flex items-center gap-2">
+  const play = () => {
+    // From the start when it has run out
+    if (step == null || step >= lastStep) setStep(0)
+    setPlaying(!isRunning)
+  }
+  const rerun = past && step != null && (
+    <div role="group" aria-label="เล่นย้อนหลัง" className={`${GLASS} pointer-events-auto flex w-full max-w-xl items-center gap-2 px-2 py-1.5 text-xs text-white`}>
+      <button type="button" onClick={play} className="min-h-9 shrink-0 rounded-xl bg-white px-3 font-semibold text-slate-900">{isRunning ? 'พัก' : 'เล่น'}</button>
+      <input
+        type="range"
+        aria-label="วันที่ย้อนดู"
+        aria-valuetext={longDay(past.day)}
+        min={0}
+        max={lastStep}
+        value={Math.min(step, lastStep)}
+        onChange={(e) => {
+          setPlaying(false)
+          setStep(Number(e.target.value))
+        }}
+        className="h-9 min-w-0 flex-1 accent-white"
+      />
+      <span className="w-24 shrink-0 text-center tabular-nums">{longDay(past.day)}</span>
+      <button type="button" onClick={() => { setPlaying(false); setStep(null) }} className="min-h-9 shrink-0 rounded-xl px-2 font-semibold hover:bg-white/15">กลับวันนี้</button>
+    </div>
+  )
+
+  const controls = city && !past && (
+    <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 beside:gap-2">
+      {replay && lastStep > 1 && (
+        <button type="button" onClick={() => { setStep(0); setPlaying(!prefersLessMotion()) }} aria-label="เล่นย้อนหลัง" className="h-10 min-w-10 rounded-full border border-white/20 bg-slate-950/80 px-2 text-xs font-medium text-white hover:bg-slate-800 beside:px-4">
+          <span aria-hidden="true">▶</span><span className="ml-1.5 hidden beside:inline">เล่นย้อนหลัง</span>
+        </button>
+      )}
       <div role="group" aria-label="บรรยากาศ" className="flex rounded-full border border-white/20 bg-slate-950/80 p-1">
         {(storm ? [...MOODS, STORM] : MOODS).map(({ id, name }) => (
           <button
@@ -159,7 +215,7 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
             type="button"
             aria-pressed={chosenMood === id}
             onClick={() => setMood(id)}
-            className={`min-h-8 rounded-full px-3 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${chosenMood === id ? 'bg-white text-slate-900' : 'text-white hover:bg-white/15'}`}
+            className={`min-h-8 rounded-full px-2.5 text-xs beside:px-3 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${chosenMood === id ? 'bg-white text-slate-900' : 'text-white hover:bg-white/15'}`}
           >
             {name}
           </button>
@@ -221,9 +277,10 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
       <div className="pointer-events-none absolute inset-2 flex flex-col justify-end gap-2 beside:contents">
         <div ref={barRef} className="flex flex-col items-start gap-2 beside:pointer-events-none beside:absolute beside:bottom-3 beside:left-3 beside:right-[23.5rem] wide:right-[27.5rem]">
           {!line && controls}
+          {rerun}
           <p className={`${GLASS} hidden px-3 py-1.5 text-xs text-slate-200 beside:block`}>
-            {!line && headline && <strong className="block text-white">ข่าวล่าสุด: {headline}</strong>}
-            {line ? 'AI ทั้งสี่ส่งร่างพอร์ตแล้วมาถกกันบนเวทีลอยฟ้าเหนือเมือง ก่อนตัดสินใจครั้งสุดท้าย' : caption(model, tower, hasRound)}
+            {!line && headline && <strong className="block text-white">{past ? 'ข่าวตอนนั้น' : 'ข่าวล่าสุด'}: {headline}</strong>}
+            {line ? 'AI ทั้งสี่ส่งร่างพอร์ตแล้วมาถกกันบนเวทีลอยฟ้าเหนือเมือง ก่อนตัดสินใจครั้งสุดท้าย' : caption(model, tower, hasRound, past != null)}
           </p>
         </div>
         <div

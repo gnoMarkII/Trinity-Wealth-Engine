@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from application.arena.ai_round import read_picks
 from application.arena.ports import AiAnswer, ArenaStorePort, Decision, Round, Season
@@ -28,6 +28,37 @@ def cited_values(store: ArenaStorePort, season: Season, rounds: Sequence[Round],
         used = final if final and not final.content["keep_draft"] else mine.get("draft")
         for pick in used.content["picks"] if used else ():
             found[pick["symbol"]] = pick["cites"]
+    return found
+
+
+def favourites(store: ArenaStorePort, season: Season, opened: Round) -> Dict[str, str]:
+    """The stock each AI believed in most when it decided."""
+    found = {}
+    for name, mine in _accepted(store.answers(season.id, opened.fill_on)).items():
+        final = mine.get("final")
+        used = final if final and not final.content["keep_draft"] else mine.get("draft")
+        if used:
+            found[name] = used.content["favourite"]
+    return found
+
+
+def objections(store: ArenaStorePort, season: Season, opened: Round, decisions: Sequence[Decision]) -> List[Tuple[str, str]]:
+    """Who kept at least as much of a stock as in the draft although somebody else spoke against it."""
+    said = _accepted(store.answers(season.id, opened.fill_on))
+    against = {
+        (other, x["symbol"]) for other, steps in said.items() if "comment" in steps
+        for x in steps["comment"].content["comments"] if x["stance"] == "against"
+    }
+    found = []
+    for d in decisions:
+        draft = said.get(d.contestant_id, {}).get("draft")
+        if d.round_number != opened.number or d.status != "debated" or draft is None:
+            continue
+        wanted = {p.symbol: p.weight for p in read_picks(draft.content)}
+        found += [
+            (d.contestant_id, p.symbol) for p in d.picks
+            if p.weight >= wanted.get(p.symbol, Decimal(2)) and any(s == p.symbol and o != d.contestant_id for o, s in against)
+        ]
     return found
 
 

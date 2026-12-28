@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../api/client'
@@ -16,7 +16,7 @@ const row = (id: string, gain: number, kind: ArenaStandingDTO['kind']): ArenaSta
   beats_random_pct: 50, costs: 0, cash_pct: 0, rounds_won: 0, behind_monkey: false,
 })
 const arena: ArenaOverviewDTO = {
-  weather: { storm: false, headline: null }, enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' }, chart: null, halted: [],
+  weather: { storm: false, headline: null }, enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04', press_before: '2026-12-28T19:00:00+07:00' }, chart: null, halted: [],
   players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }, { id: 'formula-value', name: 'v', kind: 'formula' }], rivals: [],
   rounds: [{ number: 1, month: '2027-01', fill_on: '2027-01-04', list_as_of: '2027-01-04', champion: null }],
   standings: [row('monkey', 5, 'monkey'), row('formula-value', -2, 'formula'), row('spy', 1, 'benchmark')],
@@ -31,7 +31,7 @@ const onFail = vi.fn()
 
 function Page({ line = null, weather = arena.weather }: { line?: DebateLine | null; weather?: ArenaOverviewDTO['weather'] }) {
   const [selected, setSelected] = useState<string | null>(null)
-  return <ArenaCity arena={{ ...arena, weather }} version="1" selected={selected} onSelect={setSelected} line={line} header={<h1>สนาม</h1>} compact={false} onFail={onFail}><button type="button" onClick={() => setSelected(null)}>ดูทั้งเมือง</button></ArenaCity>
+  return <ArenaCity arena={{ ...arena, weather }} version="1" selected={selected} onSelect={setSelected} line={line} replay={null} header={<h1>สนาม</h1>} compact={false} onFail={onFail}><button type="button" onClick={() => setSelected(null)}>ดูทั้งเมือง</button></ArenaCity>
 }
 const events = () => vi.mocked(createCity).mock.calls.at(-1)![1] as CityEvents
 
@@ -78,6 +78,34 @@ describe('ArenaCity', () => {
     expect(city.setHeadline).toHaveBeenLastCalledWith('ตลาดแกว่งแรง')
     await userEvent.click(screen.getByRole('button', { name: 'กลางวัน' }))
     expect(city.setMood).toHaveBeenLastCalledWith('day')
+  })
+
+  it('plays the season again, day by day, and comes back to today', async () => {
+    const played: ArenaOverviewDTO = {
+      ...arena, chart: { days: ['2026-12-31', '2027-01-04', '2027-01-05'], lines: { monkey: [0, 9, 5], 'formula-value': [0, 1, -2], spy: [0, 2, 1] }, random: { low: [0, 0, 0], middle: [0, 0, 0], high: [0, 0, 0] } },
+    }
+    const replay = {
+      books: [{ fill_on: '2027-01-04', holdings: { monkey: [{ symbol: 'OLD', weight_pct: 90 }] } }],
+      events: [{ day: '2027-01-04', headline: 'ตลาดแกว่งแรง', storm: true }],
+    }
+    render(<ArenaCity arena={played} replay={replay} version="1" selected="monkey" onSelect={vi.fn()} line={null} header={null} compact={false} onFail={onFail}>{null}</ArenaCity>)
+    await userEvent.click(await screen.findByRole('button', { name: 'เล่นย้อนหลัง' }))
+    const slider = screen.getByRole('slider', { name: 'วันที่ย้อนดู' })
+    expect(slider).toHaveAttribute('aria-valuetext', '31 ธ.ค. 2026')
+    await waitFor(() => expect(slider).toHaveAttribute('aria-valuetext', '4 ม.ค. 2027'))
+    // Moving the slider stops the clock
+    fireEvent.change(slider, { target: { value: '2' } })
+    fireEvent.change(slider, { target: { value: '1' } })
+    expect(screen.getByRole('button', { name: 'เล่น' })).toBeInTheDocument()
+    expect(city.setData.mock.lastCall![0].range).toEqual({ worst: -2, best: 9 })
+    expect(screen.getByText('SPY +2.0%')).toBeInTheDocument()
+    expect(screen.getByText('OLD 90.0%')).toBeInTheDocument()
+    expect(screen.getByText(/ชั้นหุ้นคือพอร์ตต้นรอบ/)).toBeInTheDocument()
+    expect(city.setMood).toHaveBeenLastCalledWith('storm')
+    expect(city.setHeadline).toHaveBeenLastCalledWith('ตลาดแกว่งแรง')
+    await userEvent.click(screen.getByRole('button', { name: 'กลับวันนี้' }))
+    expect(city.setData.mock.lastCall![0].range).toBeUndefined()
+    expect(city.setMood).toHaveBeenLastCalledWith('dusk')
   })
 
   it('offers no storm on a quiet day', async () => {
