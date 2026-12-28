@@ -611,6 +611,11 @@ export const api = {
   getArenaContestant: (id: string) =>
     request<import('./types').ArenaContestantDTO>(`/api/arena/contestants/${encodeURIComponent(id)}`),
 
+  getArenaTalk: (round: number) => request<import('./types').ArenaTalkDTO>(`/api/arena/rounds/${round}/talk`),
+
+  guessArenaRound: (guess: import('./types').ArenaGuessRequest) =>
+    request<import('./types').ArenaGuessedDTO>('/api/arena/predictions', { method: 'POST', body: JSON.stringify(guess) }),
+
   startArenaSeason: (practice: boolean) =>
     request<import('./types').ArenaStartedDTO>('/api/arena/season', { method: 'POST', body: JSON.stringify({ practice }) }),
 

@@ -159,6 +159,48 @@
         ]
       }
     },
+    "/api/arena/predictions": {
+      "post": {
+        "operationId": "add_prediction_api_arena_predictions_post",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Add Prediction",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "201",
+          "422"
+        ]
+      }
+    },
+    "/api/arena/rounds/{number}/talk": {
+      "get": {
+        "operationId": "get_talk_api_arena_rounds__number__talk_get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Talk",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Number"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/arena/season": {
       "post": {
         "operationId": "start_season_api_arena_season_post",

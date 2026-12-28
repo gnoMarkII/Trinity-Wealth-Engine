@@ -3,14 +3,14 @@ from core.model_registry import REGISTRY, get_model_name, get_registry_summary
 
 
 def test_registry_has_all_centralized_slots():
-    assert len(REGISTRY) == 22
+    assert len(REGISTRY) == 23
 
 
 def test_registry_has_expected_layer_counts():
     agent_slots = [s for s in REGISTRY.values() if s.layer == "agent"]
     tool_slots = [s for s in REGISTRY.values() if s.layer == "tool"]
     core_slots = [s for s in REGISTRY.values() if s.layer == "core"]
-    assert len(agent_slots) == 12
+    assert len(agent_slots) == 13
     assert len(tool_slots) == 9
     assert len(core_slots) == 1
 
@@ -19,7 +19,7 @@ def test_all_expected_slot_keys_present():
     expected = {
         "manager", "archivist", "macro_quant", "economist", "allocator",
         "equity_quant", "equity_narrative", "equity_synthesizer", "portfolio_synthesizer",
-        "roundtable", "sandbox_default", "sandbox_reasoning",
+        "roundtable", "arena", "sandbox_default", "sandbox_reasoning",
         "extractor", "youtube_pitch", "news_triage", "thai_title_translation", "news_funnel",
         "earnings_call_summarizer", "promise_extractor", "investor_essence", "roundtable_tts",
         "fallback",

@@ -13,19 +13,23 @@ adapter boundary and contains only connection/row mapping concerns.
 
 from collections import Counter
 from contextlib import closing, contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import hashlib
 import json
 import sqlite3
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Iterator, List, Optional, Dict, Sequence
+from typing import Any, Callable, Iterator, List, Mapping, Optional, Dict, Sequence
 
 from application.arena.ports import (
+    AiAnswer,
+    AiSetup,
     ArenaStorePort,
     Booking,
     Decision,
+    LeaseLostError,
+    Prediction,
     Round,
     RoundPacket,
     Season,
@@ -1493,6 +1497,19 @@ class SqliteDataHealthAdapter(_SqliteAdapterBase, DataHealthStorePort):
         return out
 
 
+def _prediction_row(p: Prediction) -> Sequence[Any]:
+    return p.round_number, p.who, p.champion, p.below_monkey, p.made_at.isoformat()
+
+
+def _number_json(value: Any) -> str:
+    """Decimals as plain numbers; the ones kept this way have been rounded, so nothing is lost."""
+    return json.dumps(value, ensure_ascii=False, default=lambda v: float(v) if isinstance(v, Decimal) else str(v))
+
+
+def _exact_json(text: str) -> Any:
+    return json.loads(text, parse_float=Decimal, parse_int=Decimal)
+
+
 class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
     """The simulated stock league. Each call is one transaction."""
 
@@ -1510,15 +1527,18 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
             created_at=datetime.fromisoformat(row["created_at"]),
             last_run_at=datetime.fromisoformat(row["last_run_at"]) if row["last_run_at"] else None,
             last_error=row["last_error"],
+            ai=AiSetup(**json.loads(row["ai_json"])) if row["ai_json"] else None,
         )
 
     def create_season(
-        self, practice: bool, first_month: str, rules: Rules, contestants: Sequence[Contestant], now: datetime
+        self, practice: bool, first_month: str, rules: Rules, contestants: Sequence[Contestant], now: datetime,
+        ai: Optional[AiSetup] = None,
     ) -> Season:
+        frozen = None if ai is None else json.dumps({"model": ai.model, "prompts": dict(ai.prompts)}, ensure_ascii=False)
         try:
             with self._connection(write=True) as conn:
                 season_id = arena_repo_dao.insert_season(
-                    conn, practice, first_month, json.dumps(rules.to_dict()), now.isoformat()
+                    conn, practice, first_month, json.dumps(rules.to_dict()), now.isoformat(), frozen
                 )
                 arena_repo_dao.insert(
                     conn, "arena_contestants", season_id,
@@ -1526,7 +1546,7 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
                 )
         except sqlite3.IntegrityError as exc:
             raise SeasonConflictError("มีฤดูกาลที่กำลังแข่งอยู่แล้ว") from exc
-        return Season(season_id, "active", practice, first_month, rules, now)
+        return Season(season_id, "active", practice, first_month, rules, now, ai=ai)
 
     def end_season(self, season_id: int, status: str, now: datetime) -> bool:
         with self._connection(write=True) as conn:
@@ -1555,7 +1575,9 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
             for r in self._rows("arena_rounds", season_id)
         ]
 
-    def open_round(self, season_id: int, opened: Round, packet: RoundPacket, decisions: Sequence[Decision]) -> bool:
+    def open_round(
+        self, season_id: int, opened: Round, packet: RoundPacket, decisions: Sequence[Decision], guess: Prediction
+    ) -> bool:
         def stocks(items: Sequence[Stock]) -> List[Dict[str, Any]]:
             return [
                 {"symbol": s.symbol, "name": s.name, "sector": s.sector, "ranks": dict(s.ranks), "member_of": s.member_of}
@@ -1582,18 +1604,84 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
             arena_repo_dao.insert(conn, "arena_decisions", season_id, [
                 (
                     d.round_number, d.contestant_id,
-                    json.dumps([[p.symbol, str(p.weight), p.reason] for p in d.picks], ensure_ascii=False), d.seed,
+                    json.dumps([[p.symbol, str(p.weight), p.reason, p.hold] for p in d.picks], ensure_ascii=False),
+                    d.seed, d.status,
                 )
                 for d in decisions
             ])
+            arena_repo_dao.insert(conn, "arena_predictions", season_id, [_prediction_row(guess)])
         return True
+
+    def predictions(self, season_id: int) -> List[Prediction]:
+        return [
+            Prediction(
+                r["round_number"], r["who"], r["champion"], r["below_monkey"], datetime.fromisoformat(r["made_at"])
+            )
+            for r in self._rows("arena_predictions", season_id)
+        ]
+
+    def add_prediction(self, season_id: int, prediction: Prediction) -> bool:
+        try:
+            with self._connection(write=True) as conn:
+                arena_repo_dao.insert(conn, "arena_predictions", season_id, [_prediction_row(prediction)])
+        except sqlite3.IntegrityError:
+            return False
+        return True
+
+    def take_lease(self, season_id: int, holder: str, now: datetime, until: datetime) -> bool:
+        with self._connection(write=True) as conn:
+            return arena_repo_dao.take_lease(
+                conn, season_id, holder, *(t.astimezone(timezone.utc).isoformat() for t in (now, until))
+            )
+
+    def end_lease(self, season_id: int, holder: str) -> None:
+        with self._connection(write=True) as conn:
+            arena_repo_dao.end_lease(conn, season_id, holder)
+
+    def preparation(self, season_id: int, day: date) -> Dict[str, Any]:
+        with self._connection() as conn:
+            found = arena_repo_dao.rows_of_day(conn, "arena_preparations", season_id, day.isoformat())
+        return {r["part"]: _exact_json(r["payload_json"]) for r in found}
+
+    def _insert_as_holder(self, season_id: int, holder: str, table: str, row: Sequence[Any]) -> None:
+        try:
+            with self._connection(write=True) as conn:
+                if not arena_repo_dao.has_lease(conn, season_id, holder):
+                    raise LeaseLostError("งานอีกชุดกำลังเตรียมรอบนี้อยู่")
+                arena_repo_dao.insert(conn, table, season_id, [row])
+        except sqlite3.IntegrityError as exc:
+            raise LeaseLostError("งานอีกชุดบันทึกขั้นนี้ไปแล้ว") from exc
+
+    def save_preparation(self, season_id: int, holder: str, day: date, part: str, payload: Mapping[str, Any]) -> None:
+        self._insert_as_holder(season_id, holder, "arena_preparations", (day.isoformat(), part, _number_json(payload)))
+
+    def answers(self, season_id: int, day: date) -> List[AiAnswer]:
+        with self._connection() as conn:
+            found = arena_repo_dao.rows_of_day(conn, "arena_ai_answers", season_id, day.isoformat())
+        return sorted(
+            (
+                AiAnswer(
+                    r["contestant_id"], r["step"], r["attempt"], r["status"], datetime.fromisoformat(r["answered_at"]),
+                    r["model"], _exact_json(r["content_json"]), json.loads(r["problems_json"]),
+                )
+                for r in found
+            ),
+            key=lambda a: (a.contestant_id, a.step, a.attempt),
+        )
+
+    def save_answer(self, season_id: int, holder: str, day: date, answer: AiAnswer) -> None:
+        self._insert_as_holder(season_id, holder, "arena_ai_answers", (
+            day.isoformat(), answer.contestant_id, answer.step, answer.attempt, answer.status,
+            answer.answered_at.isoformat(), answer.model, _number_json(answer.content),
+            json.dumps(list(answer.problems), ensure_ascii=False),
+        ))
 
     def decisions(self, season_id: int) -> List[Decision]:
         return [
             Decision(
                 r["round_number"], r["contestant_id"],
-                tuple(Pick(symbol, Decimal(weight), reason) for symbol, weight, reason in json.loads(r["picks_json"])),
-                r["seed"],
+                tuple(Pick(symbol, Decimal(weight), *rest) for symbol, weight, *rest in json.loads(r["picks_json"])),
+                r["seed"], r["status"],
             )
             for r in self._rows("arena_decisions", season_id)
         ]

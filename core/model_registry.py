@@ -31,6 +31,7 @@ REGISTRY: dict[str, ModelSlot] = {
     "equity_synthesizer": ModelSlot("EQUITY_SYNTHESIZER_MODEL", "gemini-3.1-flash-lite-preview", "Equity final report synthesis agent", "agent"),
     "portfolio_synthesizer": ModelSlot("PORTFOLIO_SYNTHESIZER_MODEL", "gemini-3.1-flash-lite-preview", "Portfolio Advisory Playbook synthesis agent", "agent"),
     "roundtable":            ModelSlot("ROUNDTABLE_MODEL",            "gemini-3.1-flash-lite-preview", "Multi-persona Guru Roundtable debate & Hermes distillation", "agent"),
+    "arena":                 ModelSlot("ARENA_MODEL",                 "gemini-3.1-flash-lite-preview", "AI contestants of the simulated stock league", "agent"),
     "sandbox_default":       ModelSlot("SANDBOX_DEFAULT_MODEL",       "gemini-3.1-flash-lite-preview", "Hermes Sandbox default advisor model", "agent"),
     "sandbox_reasoning":     ModelSlot("SANDBOX_REASONING_MODEL",     "gemini-3.1-pro-preview",        "Hermes Sandbox deep reasoning advisor model", "agent"),
     # --- Tool Layer ---

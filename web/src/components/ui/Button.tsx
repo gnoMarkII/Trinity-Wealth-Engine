@@ -9,11 +9,11 @@ const VARIANT_CLASS: Record<NonNullable<Props['variant']>, string> = {
   primary:
     'bg-section-accent text-white shadow-[0_8px_20px_rgb(var(--section-accent)/0.22)] hover:brightness-110',
   secondary:
-    'border border-sky-200/90 bg-white/85 text-slate-700 shadow-sm hover:border-sky-300 hover:bg-sky-50/70 hover:text-slate-900',
+    'border border-sky-200/90 bg-white/85 text-slate-700 shadow-sm hover:border-sky-300 hover:bg-sky-50/70 hover:text-slate-900 dark:border-white/20 dark:bg-white/10 dark:text-slate-100 dark:hover:border-white/30 dark:hover:bg-white/20 dark:hover:text-white',
   ghost:
-    'text-slate-600 hover:bg-sky-50/70 hover:text-slate-900',
+    'text-slate-600 hover:bg-sky-50/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/15 dark:hover:text-white',
   danger:
-    'border border-rose-200 bg-rose-50/80 text-rose-700 hover:bg-rose-600 hover:text-white',
+    'border border-rose-200 bg-rose-50/80 text-rose-700 hover:bg-rose-600 hover:text-white dark:border-rose-300/40 dark:bg-rose-400/15 dark:text-rose-200 dark:hover:bg-rose-600',
 }
 
 const SIZE_CLASS: Record<string, string> = {

@@ -1,0 +1,107 @@
+"""Stands in for the AI and for the source of full data. Answers are made from what the contestant is shown."""
+from decimal import Decimal as D
+import json
+import threading
+
+from application.arena.ports import AiSetup, AiUnavailableError, ResearchUnavailableError
+from core.arena.stock_card import Research
+
+SCHOOLS = ("value", "growth", "quality", "macro")
+MACRO = {"numbers": {"vix": {"value": D("17.4"), "date": "2027-01-01"}}, "report": None, "sectors": None, "events": []}
+
+
+class FakeResearch:
+    def __init__(self):
+        self.asked = []
+        self.down = False
+        self.missing = set()
+        self.clock = None
+        self.written_on = None  # a function; without it the report is always of today
+        self.refreshes = 0
+        self.on_refresh = lambda: None
+
+    def fetch(self, symbols):
+        if self.down:
+            raise ResearchUnavailableError("no data")
+        self.asked += symbols
+        return {
+            s: Research(
+                {"roic_pct": D(10), "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, as_of="2027-01-01"
+            )
+            for s in symbols if s not in self.missing
+        }
+
+    def economy_written_on(self):
+        return self.written_on() if self.written_on else self.clock().date()
+
+    def refresh_economy(self, still_here):
+        self.refreshes += 1
+        still_here()
+        self.on_refresh()
+
+    def macro(self, today, max_age):
+        return MACRO
+
+
+def cites():
+    return [{"name": "roic_pct", "value": 10}, {"name": "beta", "value": 1.1}]
+
+
+class FakeAi:
+    """`replace` maps (school, task) to answers given instead, one after another; an exception is raised."""
+
+    def __init__(self):
+        self.calls = []  # (school, task, data as sent, answer being corrected)
+        self.replace = {}
+        self.down = set()  # schools
+        self.on_call = lambda school, task: None
+        self._lock = threading.Lock()
+
+    def setup(self):
+        return AiSetup("model-a", {"value.md": "text"})
+
+    def ask(self, setup, school, task, data, rejected=None):
+        sent = json.dumps(data, ensure_ascii=False, default=float)
+        with self._lock:
+            self.calls.append((school, task, sent, rejected))
+            waiting = self.replace.get((school, task))
+            special = waiting.pop(0) if waiting else None
+        self.on_call(school, task)
+        if school in self.down:
+            raise AiUnavailableError("down")
+        if isinstance(special, Exception):
+            raise special
+        usual = getattr(self, f"_{task}")(school, json.loads(sent))
+        return (special(usual) if callable(special) else usual if special is None else special), "model-a-001"
+
+    def count(self, task=None, school=None):
+        return sum(task in (None, t) and school in (None, s) for s, t, _, _ in self.calls)
+
+    def _shortlist(self, school, data):
+        first = SCHOOLS.index(school) * 10
+        symbols = sorted(row[0] for row in data["table"]["rows"])
+        return {"symbols": (symbols[first:] + symbols[:first])[: data["wanted"]["stocks"]]}
+
+    def _notes(self, school, data):
+        return {
+            "notes": [{"symbol": c["symbol"], "for": "good", "against": "bad", "view": "maybe"} for c in data["cards"]],
+            "open": [{"symbol": c["symbol"], "topic": "valuation"} for c in data["cards"]],
+        }
+
+    def _book(self, school, data, weight=8):
+        symbols = [p["symbol"] for p in data["your_draft"]] if "your_draft" in data else sorted(row[0] for row in data["table"]["rows"])[:12]
+        return {
+            "picks": [{"symbol": s, "weight_pct": weight, "reason": f"เหตุผลของ {school}", "cites": cites()} for s in symbols],
+            "favourite": symbols[SCHOOLS.index(school) * 3],
+        }
+
+    def _draft(self, school, data):
+        return {**self._book(school, data), "tease": f"แซวจาก {school}"}
+
+    def _comment(self, school, data):
+        return {"comments": [
+            {"symbol": s["symbol"], "stance": "for", "text": f"ความเห็นของ {school}", "cites": cites()[:1]} for s in data["stocks"]
+        ]}
+
+    def _final(self, school, data):
+        return {"keep_draft": True, "picks": [], "favourite": "", "changes": []}

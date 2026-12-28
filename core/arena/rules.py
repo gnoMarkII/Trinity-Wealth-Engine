@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import Collection, Dict, List, Mapping, Sequence
 
 from core.arena.models import Pick, Rules
 from core.market_calendar import BANGKOK_TZ, NY_TZ, is_us_trading_day
 
 OPEN_TIME = time(9, 30)
+WEIGHT_STEP = Decimal("0.0001")
 # Thai time. The previous US session has closed by 05:00; 20:00 is before the open all year round.
 ENTRY_FROM = time(6, 0)
 ENTRY_UNTIL = time(20, 0)
@@ -75,25 +77,70 @@ def sessions_between(older: date, newer: date) -> int:
     return count
 
 
+def _sector_weights(picks: Sequence[Pick], sectors: Mapping[str, str]) -> Dict[str, Decimal]:
+    total: Dict[str, Decimal] = defaultdict(Decimal)
+    for p in picks:
+        total[sectors.get(p.symbol, "")] += p.weight
+    return total
+
+
+def must_not_buy(
+    picks: Sequence[Pick], sectors: Mapping[str, str], buyable: Collection[str], rules: Rules
+) -> Dict[str, str]:
+    """Picks that may only stay or shrink, and why: a price that rose may leave them above a limit."""
+    by_sector = _sector_weights(picks, sectors)
+    found = {}
+    for p in picks:
+        sector = sectors.get(p.symbol, "")
+        if p.symbol not in buyable:
+            found[p.symbol] = "not on the list"
+        elif p.weight > rules.max_weight:
+            found[p.symbol] = f"above the limit of one stock, {rules.max_weight * 100:f}%"
+        elif by_sector[sector] > rules.max_sector:
+            found[p.symbol] = f"{sector} adds up to {by_sector[sector] * 100:f}%, limit {rules.max_sector * 100:f}%"
+    return found
+
+
+def cut_to_limits(
+    picks: Sequence[Pick], sectors: Mapping[str, str], buyable: Collection[str], rules: Rules, held: Mapping[str, Decimal]
+) -> List[Pick]:
+    """The same stocks with every weight above a limit brought down to it. What is cut stays in cash."""
+    def least(p: Pick) -> Decimal:
+        now = held.get(p.symbol, Decimal(0))
+        return min(p.weight, max(now, rules.max_weight) if p.symbol in buyable else now)
+
+    cut = [replace(p, weight=least(p)) for p in picks]
+    for sector, total in _sector_weights(cut, sectors).items():
+        if total > rules.max_sector:
+            cut = [
+                replace(p, weight=(p.weight * rules.max_sector / total).quantize(WEIGHT_STEP, ROUND_DOWN))
+                if sectors.get(p.symbol, "") == sector else p
+                for p in cut
+            ]
+    total = sum((p.weight for p in cut), Decimal(0))
+    return [replace(p, weight=(p.weight / total).quantize(WEIGHT_STEP, ROUND_DOWN)) for p in cut] if total > 1 else cut
+
+
 def violations(
-    picks: Sequence[Pick], sectors: Mapping[str, str], allowed: Collection[str], rules: Rules
+    picks: Sequence[Pick],
+    sectors: Mapping[str, str],
+    buyable: Collection[str],
+    rules: Rules,
+    held: Mapping[str, Decimal] = {},
 ) -> List[str]:
-    """Rules a contestant's new portfolio breaks; empty when it may be traded."""
+    """Rules a contestant's new portfolio breaks; empty when it may be traded. `held` are its weights today."""
     found = []
     symbols = [p.symbol for p in picks]
-    if len(set(symbols)) != len(symbols):
-        found.append("same stock twice")
-    if outside := sorted(set(symbols) - set(allowed)):
-        found.append(f"not on the list: {', '.join(outside)}")
+    if twice := sorted({s for s in symbols if symbols.count(s) > 1}):
+        found.append(f"same stock twice: {', '.join(twice)}")
     if any(p.weight <= 0 for p in picks):
         found.append("weight must be above zero")
-    if heavy := [p.symbol for p in picks if p.weight > rules.max_weight]:
-        found.append(f"above the limit of one stock: {', '.join(heavy)}")
-    if sum((p.weight for p in picks), Decimal(0)) > 1:
-        found.append("weights add up to more than the portfolio")
-    by_sector: Dict[str, Decimal] = defaultdict(Decimal)
-    for p in picks:
-        by_sector[sectors.get(p.symbol, "")] += p.weight
-    if full := sorted(name for name, weight in by_sector.items() if weight > rules.max_sector):
-        found.append(f"above the limit of one sector: {', '.join(full)}")
+    if (total := sum((p.weight for p in picks), Decimal(0))) > 1:
+        found.append(f"weights add up to {total * 100:f}%, more than the portfolio")
+    weights = {p.symbol: p.weight for p in picks}
+    found += [
+        f"{symbol}: {why}"
+        for symbol, why in must_not_buy(picks, sectors, buyable, rules).items()
+        if weights[symbol] > held.get(symbol, Decimal(0))
+    ]
     return found

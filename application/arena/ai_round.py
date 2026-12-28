@@ -1,0 +1,637 @@
+"""How the AI contestants reach their portfolios: shortlist, notes, draft, debate, decision.
+
+Every answer is saved as it comes and never asked for again, so a run that stops halfway is carried on by the next.
+What they see is frozen with the day. Money, rankings, guesses and teases are never part of it.
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time, timedelta
+from decimal import ROUND_DOWN, Decimal
+import json
+import logging
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+
+from application.arena.packet_builder import (
+    card_groups,
+    card_view,
+    pool_table,
+    rules_view,
+    short_table,
+    shuffled,
+    topic_shares,
+)
+from application.arena.ports import (
+    AiAnswer,
+    AiNotReadyError,
+    AiSetup,
+    AiUnavailableError,
+    ArenaStorePort,
+    ContestantAiPort,
+    LeaseLostError,
+    ResearchPort,
+    ResearchUnavailableError,
+    Season,
+)
+from core.arena.debate import Draft, draft_lists, stocks_to_debate
+from core.arena.models import Contestant, Pick, Rules
+from core.arena.rules import WEIGHT_STEP, cut_to_limits, must_not_buy, violations
+from core.arena.stock_card import Card, Research, make_card, wrong_citations, wrong_numbers
+from core.market_calendar import BANGKOK_TZ
+
+log = logging.getLogger(__name__)
+
+# Thai time. Until the first, a provider that is down is waited for; after the second nothing new is asked.
+GIVE_UP_FROM = time(19, 0)
+LAST_CALL = time(19, 50)
+LEASE = timedelta(minutes=15)
+# The Windows task ends a run after 25 minutes, so what may take long is left to the next one.
+START_STEPS_FOR = timedelta(minutes=15)
+START_RESEARCH_FOR = timedelta(minutes=10)
+STEP_SECONDS = 6 * 60
+AT_ONCE = 4
+ECONOMY_TRIES = 2  # a day; after that the latest report is used, or the numbers alone when it is too old
+GO_ON_AFTER_ECONOMY = timedelta(minutes=5)  # the stock list may need the rest of the run
+# An answer and its corrections. The portfolio rests on all but the notes, so those get more.
+ATTEMPTS = {"shortlist": 4, "notes": 2, "draft": 4, "comment": 4, "final": 4}
+FETCH_AT_ONCE = 8  # stocks between two extensions of the lease
+MOST_MISSING = Decimal("0.25")  # of the stocks; more is the source failing
+
+Content = Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RoundStart:
+    """What is frozen first, before anybody is asked."""
+
+    pool: Sequence[str]
+    rows: Mapping[str, Mapping[str, Any]]  # of the pool and of everything the AI contestants hold
+    held: Mapping[str, Mapping[str, Decimal]]  # by contestant
+    borrowed: Mapping[str, Sequence[str]]  # what each still holds that others had proposed
+    seed: int
+    macro: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Portfolio:
+    picks: Tuple[Pick, ...]
+    status: str  # debated, undebated or kept
+
+
+@dataclass(frozen=True)
+class _Job:
+    contestant: Contestant
+    step: str  # name of the answer, once per contestant and day
+    task: str  # name of the instructions
+    data: Mapping[str, Any]
+    check: Callable[[Content], List[str]]
+    mend: Optional[Callable[[Content], Content]] = None  # used when the last attempt still breaks a rule
+
+
+@dataclass(frozen=True)
+class _Desk:
+    """What one contestant has in front of it when choosing."""
+
+    contestant: Contestant
+    cards: Mapping[str, Card]  # everything it has read about
+    buyable: Set[str]
+    own: Set[str]  # what is on its list or held; anything else has to be borrowed in the debate
+    borrowed: Set[str]  # held from an earlier debate and still not on its own list
+    held: Mapping[str, Decimal]
+    notes: Sequence[Mapping[str, Any]]
+    opened: Mapping[str, Mapping[str, Decimal]]  # by stock; names start with the topic
+
+    def known(self, symbol: str, macro: Mapping[str, Any]) -> Dict[str, Decimal]:
+        numbers = {name: item["value"] for name, item in macro["numbers"].items()}
+        return {**numbers, **self.cards[symbol].numbers(), **self.opened.get(symbol, {})}
+
+    def only(self, symbols: Set[str]) -> "_Desk":
+        """The same desk with nothing on it about other stocks."""
+        return replace(
+            self,
+            cards={s: c for s, c in self.cards.items() if s in symbols},
+            buyable=self.buyable & symbols,
+            notes=[n for n in self.notes if n["symbol"] in symbols],
+            opened={s: v for s, v in self.opened.items() if s in symbols},
+        )
+
+
+class AiRound:
+    def __init__(
+        self,
+        store: ArenaStorePort,
+        research: ResearchPort,
+        ai: ContestantAiPort,
+        clock: Callable[[], datetime],
+        new_holder: Callable[[], str],
+    ) -> None:
+        self._store = store
+        self._research = research
+        self._ai = ai
+        self._clock = clock
+        self._new_holder = new_holder
+
+    def setup(self) -> AiSetup:
+        return self._ai.setup()
+
+    def macro(self, today: date, rules: Rules) -> Dict[str, Any]:
+        return self._research.macro(today, rules.macro_max_age)
+
+    @contextmanager
+    def preparing(self, season: Season, day: date, started: datetime) -> Iterator["Preparing"]:
+        """The right to prepare the round of `day`, for one run at a time."""
+        work = Preparing(self._store, self._research, self._ai, self._clock, self._new_holder(), season, day, started)
+        work.extend_lease()
+        try:
+            yield work
+        finally:
+            self._store.end_lease(season.id, work.holder)
+
+
+class Preparing:
+    """One run's work on one round."""
+
+    def __init__(
+        self,
+        store: ArenaStorePort,
+        research: ResearchPort,
+        ai: ContestantAiPort,
+        clock: Callable[[], datetime],
+        holder: str,
+        season: Season,
+        day: date,
+        started: datetime,
+    ) -> None:
+        self._store = store
+        self._research = research
+        self._ai = ai
+        self._clock = clock
+        self.holder = holder
+        self._season = season
+        self._day = day
+        self._started = started
+
+    # --- frozen parts ----------------------------------------------------------------------------
+
+    def extend_lease(self) -> None:
+        now = self._clock()
+        if not self._store.take_lease(self._season.id, self.holder, now, now + LEASE):
+            raise LeaseLostError("งานอีกชุดกำลังเตรียมรอบนี้อยู่")
+
+    def part(self, name: str) -> Optional[Dict[str, Any]]:
+        return self._store.preparation(self._season.id, self._day).get(name)
+
+    def freeze(self, name: str, make: Callable[[], Mapping[str, Any]]) -> Dict[str, Any]:
+        """The saved part, made now if there is none. Always read back, so every run sees the same."""
+        found = self.part(name)
+        if found is None:
+            payload = make()
+            self.extend_lease()
+            self._store.save_preparation(self._season.id, self.holder, self._day, name, payload)
+            found = self.part(name)
+            assert found is not None
+        return found
+
+    def refresh_economy(self) -> None:
+        """See to it that everybody decides on a report of today. Raises AiNotReadyError when another run is needed."""
+        if self.part("start") is not None or self._research.economy_written_on() == self._day:
+            return
+        attempt = next((n for n in range(1, ECONOMY_TRIES + 1) if self.part(f"economy-{n}") is None), None)
+        if attempt is None or self._local_time() >= GIVE_UP_FROM:
+            log.warning("[ARENA ECONOMY] | no report of today | going on with the latest")
+            return
+        # Written down first, so that a run that is killed halfway counts too.
+        self.freeze(f"economy-{attempt}", lambda: {"started": self._clock().isoformat()})
+        try:
+            self._research.refresh_economy(self.extend_lease)
+        except ResearchUnavailableError as exc:
+            if attempt < ECONOMY_TRIES:
+                raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจไม่สำเร็จ จะลองใหม่") from exc
+            log.warning("[ARENA ECONOMY] | %s | going on with the latest", exc)
+        if self._clock() - self._started > GO_ON_AFTER_ECONOMY:
+            raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจแล้ว จะเลือกหุ้นต่อในการทำงานครั้งถัดไป")
+
+    # --- the steps -------------------------------------------------------------------------------
+
+    def portfolios(self, contestants: Sequence[Contestant], start: RoundStart, number: int) -> Dict[str, Portfolio]:
+        """Raises AiNotReadyError when another run is needed."""
+        if not contestants:
+            return {}
+        rules = self._season.rules
+        listed = self._shortlists(contestants, start)
+        in_pool = set(start.pool)
+        wanted = {s for symbols in listed.values() for s in symbols}
+        held = {s for weights in start.held.values() for s in weights}
+        finalists = shuffled(wanted | (held & in_pool), start.seed)
+        cards = self._cards([*finalists, *sorted(held - in_pool)], start)
+        desks = self._notes(contestants, start, listed, [cards[s] for s in finalists], cards, number)
+        drafts = self._drafts([d for d in desks if d.cards], start)
+        debated = self._debate([d for d in desks if d.contestant.id in drafts], drafts, start)
+        found = {}
+        for desk in desks:
+            draft = drafts.get(desk.contestant.id)
+            if draft is None:
+                found[desk.contestant.id] = Portfolio((), "kept")
+                continue
+            talked = desk.contestant.id in debated
+            picks = debated[desk.contestant.id] if talked else draft.picks
+            sectors = {s: c.sector for s, c in desk.cards.items()}
+            stay = must_not_buy(picks, sectors, desk.buyable, rules)
+            found[desk.contestant.id] = Portfolio(
+                tuple(Pick(p.symbol, p.weight, p.reason, hold=p.symbol in stay) for p in picks),
+                "debated" if talked else "undebated",
+            )
+        return found
+
+    def _shortlists(self, contestants: Sequence[Contestant], start: RoundStart) -> Dict[str, List[str]]:
+        rules = self._season.rules
+        table = pool_table(shuffled(start.pool, start.seed), start.rows)
+        sectors = {s: start.rows[s]["sector"] for s in start.pool}
+
+        def check(content: Content) -> List[str]:
+            symbols = list(content.get("symbols", []))
+            problems = []
+            if outside := sorted(set(symbols) - sectors.keys()):
+                problems.append(f"not in the table: {', '.join(outside)}")
+            if len(set(symbols)) != len(symbols):
+                problems.append("same stock twice")
+            usable = draft_lists({"": symbols}, sectors, 0, rules)[""]
+            if len(usable) < rules.shortlist:
+                problems.append(
+                    f"only {len(usable)} of the {len(symbols)} stocks can be used with at most {rules.shortlist_per_sector} "
+                    f"of one sector, at least {rules.shortlist} are needed: name more of other sectors"
+                )
+            return problems
+
+        jobs = [
+            _Job(c, "shortlist", "shortlist", {
+                "wanted": {"stocks": rules.proposals, "own_list": rules.shortlist, "most_of_one_sector": rules.shortlist_per_sector},
+                "economy": start.macro,
+                "your_portfolio": self._held_view(start.held.get(c.id, {}), set(start.pool)),
+                "table": table,
+            }, check)
+            for c in contestants
+        ]
+        answers = self._ask(jobs)
+        # Still not right after the corrections: what fits is used.
+        named = {c.id: list(answers[c.id, "shortlist"].content.get("symbols", [])) for c in contestants}
+        lists = draft_lists(named, sectors, start.seed, rules)
+        everybody = sorted({s for mine in lists.values() for s in mine})
+        # Too few names for a portfolio: better to choose from everybody's than to sit in cash for a month.
+        lists = {
+            c: mine if len({*mine, *start.held.get(c, {})}) >= rules.min_picks else everybody for c, mine in lists.items()
+        }
+        # Kept, because next month needs to know which stocks were borrowed.
+        return self.freeze("lists", lambda: lists)
+
+    def _cards(self, symbols: Sequence[str], start: RoundStart) -> Dict[str, Card]:
+        raw = self.freeze("research", lambda: self._fetch(symbols))
+        cards = {}
+        for symbol in symbols:
+            row, found = start.rows[symbol], raw.get(symbol)
+            research = None if found is None else Research(
+                found["values"], frozenset(found["not_used"]), found["topics"], found["warnings"], found["as_of"]
+            )
+            cards[symbol] = make_card(symbol, row["name"], row["sector"], row["values"], row["flags"], research)
+        return cards
+
+    def _fetch(self, symbols: Sequence[str]) -> Dict[str, Any]:
+        if self._clock() - self._started > START_RESEARCH_FOR:
+            raise AiNotReadyError("กำลังเตรียมรอบ จะดึงข้อมูลหุ้นต่อในการทำงานครั้งถัดไป")
+        found: Dict[str, Research] = {}
+        try:
+            for i in range(0, len(symbols), FETCH_AT_ONCE):
+                if self._local_time() >= LAST_CALL:
+                    break
+                self.extend_lease()
+                found.update(self._research.fetch(symbols[i : i + FETCH_AT_ONCE]))
+            if len(symbols) - len(found) > len(symbols) * MOST_MISSING:
+                raise ResearchUnavailableError("ข้อมูลเชิงลึกของหุ้นขาดมากเกินไป")
+        except ResearchUnavailableError as exc:
+            if self._local_time() < GIVE_UP_FROM:
+                raise AiNotReadyError(f"{exc} จะลองใหม่") from exc
+        return {
+            symbol: {
+                "values": dict(r.values), "not_used": sorted(r.not_used), "topics": {k: dict(v) for k, v in r.topics.items()},
+                "warnings": list(r.warnings), "as_of": r.as_of,
+            }
+            for symbol, r in found.items()
+        }
+
+    def _notes(
+        self, contestants: Sequence[Contestant], start: RoundStart, listed: Mapping[str, Sequence[str]],
+        shared: Sequence[Card], cards: Mapping[str, Card], number: int,
+    ) -> List[_Desk]:
+        rules = self._season.rules
+        everybody = card_groups(shared, rules.card_groups, number)
+        shares = topic_shares(rules.topics, max(1, len(everybody)))
+        jobs, groups_of, own_of = [], {}, {}
+        for c in contestants:
+            own_of[c.id] = {*listed[c.id], *start.held.get(c.id, {})}
+            # Stocks that left the list are nobody else's business.
+            own = [cards[s] for s in sorted(start.held.get(c.id, {})) if s not in start.pool]
+            groups = [list(g) for g in everybody] or ([[]] if own else [])
+            if own:
+                groups[-1] += own
+            groups_of[c.id] = groups
+            jobs += [
+                _Job(c, f"notes-{i + 1}", "notes", {
+                    "economy": start.macro, "may_open": shares[i],
+                    "your_list": [card.symbol for card in group if card.symbol in own_of[c.id]],
+                    "cards": [card_view(card) for card in group],
+                }, lambda content, group=group: _check_notes(content, group))
+                for i, group in enumerate(groups)
+            ]
+        answers = self._ask(jobs)
+        desks = []
+        for c in contestants:
+            notes: List[Mapping[str, Any]] = []
+            opened: Dict[str, Dict[str, Decimal]] = {}
+            seen: Dict[str, Card] = {}
+            for i, group in enumerate(groups_of[c.id]):
+                here = {card.symbol: card for card in group}
+                seen.update(here)
+                answer = answers[c.id, f"notes-{i + 1}"]
+                if answer.status != "ok":
+                    continue
+                notes += answer.content["notes"]
+                asked = dict.fromkeys(
+                    (o["symbol"], o["topic"]) for o in answer.content["open"]
+                    if o["symbol"] in here and o["topic"] in here[o["symbol"]].topics
+                )
+                for symbol, topic in list(asked)[: shares[i]]:
+                    opened.setdefault(symbol, {}).update(
+                        {f"{topic}.{name}": value for name, value in here[symbol].topics[topic].items()}
+                    )
+            buyable = {s for s in seen if s in set(start.pool)}
+            desks.append(_Desk(
+                c, seen, buyable, own_of[c.id], set(start.borrowed.get(c.id, ())) - set(listed[c.id]),
+                start.held.get(c.id, {}), notes, opened,
+            ))
+        return desks
+
+    def _desk_view(self, desk: _Desk, start: RoundStart) -> Dict[str, Any]:
+        return {
+            "rules": rules_view(self._season.rules),
+            "economy": start.macro,
+            "your_portfolio": self._held_view(desk.held, desk.buyable),
+            "your_notes": list(desk.notes),
+            "opened": desk.opened,
+            "table": short_table(list(desk.cards.values())),
+        }
+
+    def _drafts(self, desks: Sequence[_Desk], start: RoundStart) -> Dict[str, Draft]:
+        answers = self._ask([
+            _Job(d.contestant, "draft", "draft", self._desk_view(own, start),
+                 lambda content, own=own: self._check_portfolio(content, own, start.macro),
+                 lambda content, own=own: self._within_limits(content, own))
+            for d in desks for own in [d.only(d.own)]
+        ])
+        found = {}
+        for d in desks:
+            answer = answers[d.contestant.id, "draft"]
+            if answer.status == "ok":
+                picks = read_picks(answer.content)
+                turned_down = {n["symbol"] for n in d.notes if n["view"] == "reject"} - {p.symbol for p in picks}
+                found[d.contestant.id] = Draft(picks, answer.content["favourite"], frozenset(turned_down))
+        return found
+
+    def _debate(
+        self, desks: Sequence[_Desk], drafts: Mapping[str, Draft], start: RoundStart
+    ) -> Dict[str, Tuple[Pick, ...]]:
+        """Portfolios of those who both spoke and decided; the others stay with their draft."""
+        if len(desks) < 2:
+            return {}
+        schools = {d.contestant.id: d.contestant.recipe or "" for d in desks}
+        # A stock that left the list is known to its holder only.
+        common = set(desks[0].cards).intersection(*(d.cards for d in desks))
+        shown = {i: Draft([p for p in x.picks if p.symbol in common], x.favourite, x.turned_down) for i, x in drafts.items()}
+        stocks = [s for s in stocks_to_debate(shown, self._season.rules.debate_stocks + len(desks)) if s in common]
+        stocks = stocks[: self._season.rules.debate_stocks]
+        subjects = [
+            {
+                **card_view(desks[0].cards[symbol]),
+                "held_by": [
+                    {"school": schools[i], "weight_pct": p.weight * 100, "reason": p.reason}
+                    for i, draft in drafts.items() for p in draft.picks if p.symbol == symbol
+                ],
+                "turned_down_by": [
+                    {"school": schools[d.contestant.id], "why": n["against"]}
+                    for d in desks if symbol in drafts[d.contestant.id].turned_down
+                    for n in d.notes if n["symbol"] == symbol
+                ],
+            }
+            for symbol in stocks
+        ]
+        answers = self._ask([
+            _Job(d.contestant, "comment", "comment", {"economy": start.macro, "stocks": subjects, "opened": {s: d.opened[s] for s in stocks if s in d.opened}},
+                 lambda content, d=d: _check_comments(content, stocks, d, start.macro))
+            for d in desks
+        ])
+        said = [
+            {"school": schools[d.contestant.id], "symbol": c["symbol"], "stance": c["stance"], "text": c["text"]}
+            for d in desks if answers[d.contestant.id, "comment"].status == "ok"
+            for c in answers[d.contestant.id, "comment"].content["comments"]
+        ]
+        jobs = []
+        for d in desks:
+            mine = schools[d.contestant.id]
+            others = [s for s in said if s["school"] != mine]
+            if answers[d.contestant.id, "comment"].status != "ok" or not others:
+                continue
+            draft = drafts[d.contestant.id]
+            may_borrow = {s["symbol"] for s in others} & d.buyable - d.own
+            desk = d.only(d.own | may_borrow)
+            data = {
+                **self._desk_view(desk, start),
+                "may_borrow": {"most": self._season.rules.max_borrowed, "already": sorted(d.borrowed), "stocks": sorted(may_borrow)},
+                "your_draft": [{"symbol": p.symbol, "weight_pct": p.weight * 100, "reason": p.reason} for p in draft.picks],
+                "your_comments": [s for s in said if s["school"] == mine],
+                "comments": others,
+            }
+            jobs.append(_Job(
+                d.contestant, "final", "final", data,
+                lambda content, desk=desk, others=others: self._check_final(content, desk, start.macro, others),
+                lambda content, desk=desk: self._within_limits(content, desk),
+            ))
+        finals = self._ask(jobs)
+        return {
+            job.contestant.id: (
+                tuple(drafts[job.contestant.id].picks) if answer.content["keep_draft"] else read_picks(answer.content)
+            )
+            for job in jobs
+            if (answer := finals[job.contestant.id, "final"]).status == "ok"
+        }
+
+    # --- checks ----------------------------------------------------------------------------------
+
+    def _check_portfolio(self, content: Content, desk: _Desk, macro: Mapping[str, Any]) -> List[str]:
+        rules = self._season.rules
+        picks = read_picks(content)
+        sectors = {s: c.sector for s, c in desk.cards.items()}
+        problems = violations(picks, sectors, desk.buyable, rules, desk.held)
+        if not rules.min_picks <= len(picks) <= rules.max_picks:
+            problems.append(f"{len(picks)} stocks, wanted {rules.min_picks} to {rules.max_picks}")
+        for raw in content.get("picks", []):
+            symbol = raw["symbol"]
+            if symbol not in desk.cards:
+                continue  # already named above
+            if not raw["reason"].strip():
+                problems.append(f"{symbol}: no reason")
+            known = desk.known(symbol, macro)
+            problems += [f"{symbol}: {p}" for p in (*wrong_citations(_cited(raw), known, 2), *wrong_numbers(raw["reason"], known))]
+        if content.get("favourite") not in {p.symbol for p in picks}:
+            problems.append("favourite must be one of the stocks in the portfolio")
+        return problems
+
+    def _within_limits(self, content: Content, desk: _Desk) -> Content:
+        """The models add up badly. Once they had their tries, code cuts weights above a limit, nothing else."""
+        sectors = {s: c.sector for s, c in desk.cards.items()}
+        cut = cut_to_limits(read_picks(content), sectors, desk.buyable, self._season.rules, desk.held)
+        return {**content, "picks": [{**raw, "weight_pct": p.weight * 100} for raw, p in zip(content.get("picks", []), cut)]}
+
+    def _check_final(
+        self, content: Content, desk: _Desk, macro: Mapping[str, Any], others: Sequence[Mapping[str, Any]]
+    ) -> List[str]:
+        if not content:
+            return ["the answer could not be read"]
+        if content["keep_draft"]:
+            return []
+        problems = self._check_portfolio(content, desk, macro)
+        for change in content["changes"]:
+            if change["symbol"] in desk.cards:
+                known = desk.known(change["symbol"], macro)
+                problems += [f"{change['symbol']}: {p}" for p in wrong_numbers(change["why"], known)]
+        said = {(c["school"], c["symbol"]) for c in others}
+        explained = {c["symbol"] for c in content["changes"] if (c["school"], c["symbol"]) in said and c["why"].strip()}
+        borrowed = sorted({p["symbol"] for p in content["picks"]} & desk.cards.keys() - desk.own)
+        with_old = sorted({*borrowed, *(p["symbol"] for p in content["picks"] if p["symbol"] in desk.borrowed)})
+        if borrowed and len(with_old) > (most := self._season.rules.max_borrowed):
+            problems.append(f"{len(with_old)} stocks of others ({', '.join(with_old)}), at most {most}")
+        if unexplained := [s for s in borrowed if s not in explained]:
+            problems.append(f"taken from may_borrow without naming in changes whose comment on it convinced you: {', '.join(unexplained)}")
+        if not explained:
+            comments = ", ".join(f"{school} on {symbol}" for school, symbol in sorted(said))
+            problems.append(f"changes must name at least one comment by another school that changed your mind: {comments}")
+        return problems
+
+    # --- asking ----------------------------------------------------------------------------------
+
+    def _local_time(self) -> time:
+        return self._clock().astimezone(BANGKOK_TZ).time()
+
+    @staticmethod
+    def _held_view(held: Mapping[str, Decimal], buyable: Set[str]) -> List[Dict[str, Any]]:
+        return [
+            {"symbol": s, "weight_pct": w * 100, "may_buy_more": s in buyable} for s, w in sorted(held.items())
+        ]
+
+    def _saved(self) -> Dict[Tuple[str, str], List[AiAnswer]]:
+        found: Dict[Tuple[str, str], List[AiAnswer]] = {}
+        for answer in self._store.answers(self._season.id, self._day):
+            found.setdefault((answer.contestant_id, answer.step), []).append(answer)
+        return found
+
+    def _ask(self, jobs: Sequence[_Job]) -> Dict[Tuple[str, str], AiAnswer]:
+        """The last answer to every job, asking only for those that are not settled yet."""
+        saved = self._saved()
+        todo = [job for job in jobs if not _settled(job, saved)]
+        if todo:
+            self.extend_lease()
+            if self._local_time() < LAST_CALL:
+                if self._clock() - self._started > START_STEPS_FOR:
+                    raise AiNotReadyError("ผู้แข่ง AI กำลังเลือกหุ้น จะทำต่อในการทำงานครั้งถัดไป")
+                log.info("[ARENA AI] | %s | %d to ask", todo[0].task, len(todo))
+                self._ask_at_once(todo, saved)
+                saved = self._saved()
+                todo = [job for job in todo if not _settled(job, saved)]
+            if todo and self._local_time() < GIVE_UP_FROM:
+                names = ", ".join(sorted({job.contestant.name for job in todo}))
+                raise AiNotReadyError(f"{names} ยังไม่ตอบ จะถามใหม่")
+            for job in todo:
+                attempt = len(saved.get((job.contestant.id, job.step), [])) + 1
+                self._save(AiAnswer(job.contestant.id, job.step, attempt, "gave_up", self._clock()))
+            saved = self._saved()
+        return {(job.contestant.id, job.step): saved[job.contestant.id, job.step][-1] for job in jobs}
+
+    def _ask_at_once(self, jobs: Sequence[_Job], saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> None:
+        pool = ThreadPoolExecutor(AT_ONCE, thread_name_prefix="arena-ai")
+        running = [pool.submit(self._answer, job, list(saved.get((job.contestant.id, job.step), []))) for job in jobs]
+        try:
+            finished = wait(running, timeout=STEP_SECONDS).done
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        for future in finished:
+            future.result()
+
+    def _answer(self, job: _Job, before: List[AiAnswer]) -> None:
+        setup = self._season.ai
+        assert setup is not None
+        while len(before) < ATTEMPTS[job.task]:
+            try:
+                content, model = self._ai.ask(setup, job.contestant.recipe or "", job.task, job.data, before[-1] if before else None)
+            except AiUnavailableError as exc:
+                log.warning("[ARENA AI] | %s %s | no answer: %s", job.contestant.id, job.step, exc)
+                return
+            content = json.loads(json.dumps(content), parse_float=Decimal, parse_int=Decimal)
+            problems = job.check(content) if content else ["the answer could not be read"]
+            accepted = not problems
+            if problems and content and job.mend and len(before) + 1 == ATTEMPTS[job.task]:
+                mended = job.mend(content)
+                if accepted := not job.check(mended):
+                    log.info("[ARENA AI] | %s %s | weights cut to the limits", job.contestant.id, job.step)
+                    content = mended
+            answer = AiAnswer(
+                job.contestant.id, job.step, len(before) + 1, "ok" if accepted else "rejected",
+                self._clock(), model, content, problems,
+            )
+            self._save(answer)
+            if accepted:
+                return
+            before.append(answer)
+
+    def _save(self, answer: AiAnswer) -> None:
+        self._store.save_answer(self._season.id, self.holder, self._day, answer)
+
+
+def _settled(job: _Job, saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> bool:
+    answers = saved.get((job.contestant.id, job.step), [])
+    return bool(answers) and (answers[-1].status != "rejected" or len(answers) >= ATTEMPTS[job.task])
+
+
+def read_picks(content: Content) -> Tuple[Pick, ...]:
+    return tuple(
+        Pick(raw["symbol"], (raw["weight_pct"] / 100).quantize(WEIGHT_STEP, ROUND_DOWN), raw["reason"])
+        for raw in content.get("picks", [])
+    )
+
+
+def _cited(raw: Mapping[str, Any]) -> List[Tuple[str, Decimal]]:
+    return [(c["name"], Decimal(c["value"])) for c in raw["cites"]]
+
+
+def _check_notes(content: Content, group: Sequence[Card]) -> List[str]:
+    symbols = [n["symbol"] for n in content["notes"]]
+    wanted = {c.symbol for c in group}
+    problems = []
+    if missing := sorted(wanted - set(symbols)):
+        problems.append(f"no note about {', '.join(missing)}")
+    if other := sorted(set(symbols) - wanted):
+        problems.append(f"not among the cards: {', '.join(other)}")
+    if len(set(symbols)) != len(symbols):
+        problems.append("more than one note about the same stock")
+    return problems
+
+
+def _check_comments(content: Content, stocks: Sequence[str], desk: _Desk, macro: Mapping[str, Any]) -> List[str]:
+    comments = content["comments"]
+    problems = []
+    if sorted(c["symbol"] for c in comments) != sorted(stocks):
+        problems.append(f"wanted one comment about each of {', '.join(stocks)}")
+    for c in comments:
+        if c["symbol"] in stocks:
+            known = desk.known(c["symbol"], macro)
+            problems += [f"{c['symbol']}: {p}" for p in (*wrong_citations(_cited(c), known, 1), *wrong_numbers(c["text"], known))]
+    return problems

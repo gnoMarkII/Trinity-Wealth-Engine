@@ -1,115 +1,14 @@
 """The league over a real (temporary) database, with made-up stocks and prices and a clock the test turns."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from decimal import Decimal as D
 import sqlite3
 
 import pytest
 
-from api.db.adapters import SqliteArenaStoreAdapter
-from application.arena.ports import (
-    ArenaError,
-    PricesUnavailableError,
-    SeasonConflictError,
-    StockList,
-    StockListUnavailableError,
-)
-from application.arena.service import ArenaService
+from application.arena.ports import ArenaError, SeasonConflictError, StockListUnavailableError
 from application.arena.stock_list import ScreenerStockList
 from core.arena.models import CONTESTANTS, Bar, Rules, Stock
-from core.market_calendar import BANGKOK_TZ, is_us_trading_day
-
-RULES = Rules(random_books=20, pool_per_recipe=20)
-STOCKS = [
-    Stock(f"T{i:02}", f"Test {i}", f"Sector {i % 8}", {"quality": i + 1, "value": 60 - i},
-          ("quality",) if i < 30 else ("value",))
-    for i in range(60)
-]
-START = date(2027, 1, 4)  # the first session of January 2027
-
-
-def thai(day, hour=12, minute=0):
-    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=BANGKOK_TZ)
-
-
-class Prices:
-    """Every stock opens at 100 and gains one a day, unless the test says otherwise."""
-
-    def __init__(self, clock):
-        self.clock = clock
-        self.changes = {}  # (symbol, day) -> Bar, or None for no price
-        self.asked = []
-        self.down = False
-
-    def fetch(self, symbols, since):
-        if self.down:
-            raise PricesUnavailableError("down")
-        self.asked.append((tuple(symbols), since))
-        today = self.clock().astimezone(timezone.utc).date()
-        found = {}
-        for symbol in symbols:
-            day = since
-            while day <= today:
-                if is_us_trading_day(day):
-                    n = (day - START).days
-                    usual = Bar(D(100 + n), D(101 + n))
-                    if (bar := self.changes.get((symbol, day), usual)) is not None:
-                        found.setdefault(symbol, {})[day] = bar
-                day += timedelta(days=1)
-        return found
-
-
-class Stocks:
-    def __init__(self, clock):
-        self.clock = clock
-        self.built = thai(date(2027, 1, 2))
-        self.fails = False
-        self.refreshes = 0
-
-    def latest(self):
-        return StockList(self.built.date(), self.built, "us-test", STOCKS)
-
-    def refresh(self):
-        self.refreshes += 1
-        if self.fails:
-            raise StockListUnavailableError("no list")
-        self.built = self.clock()
-        return self.latest()
-
-
-class League:
-    def __init__(self, path):
-        self.now = thai(date(2027, 1, 3))
-        self.path = path
-        self.store = SqliteArenaStoreAdapter(path)
-        self.prices = Prices(lambda: self.now)
-        self.stocks = Stocks(lambda: self.now)
-        self.seeds = iter(range(1, 1000))
-        self.service = self.make()
-
-    def make(self, **more):
-        settings = {"enabled": True, "rules": RULES, "clock": lambda: self.now, "new_seed": lambda: next(self.seeds), **more}
-        return ArenaService(self.store, self.prices, self.stocks, **settings)
-
-    def at(self, day, hour=12, minute=0):
-        self.now = thai(day, hour, minute)
-        return self.service.run()
-
-    def dump(self):
-        with sqlite3.connect(self.path) as conn:
-            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'arena_%'")]
-            return {t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in tables if t != "arena_seasons"}
-
-
-@pytest.fixture
-def league(tmp_path):
-    return League(str(tmp_path / "arena.sqlite"))
-
-
-@pytest.fixture
-def running(league):
-    league.service.start_season(practice=False)
-    assert league.at(START)["opened_round"] == 1
-    return league
+from tests.application.arena.league import START, STOCKS, League, thai
 
 
 def test_nothing_happens_while_switched_off(league):
@@ -337,7 +236,7 @@ def test_changed_history_stops_the_booking(running):
     assert result["booked"] == [] and "ไม่ตรง" in result["error"]
 
 
-@pytest.mark.parametrize("table", ["arena_decisions", "arena_trades", "arena_prices", "arena_daily_values"])
+@pytest.mark.parametrize("table", ["arena_decisions", "arena_trades", "arena_prices", "arena_daily_values", "arena_predictions"])
 def test_history_cannot_be_rewritten(running, table):
     running.at(date(2027, 1, 5), 8)
     with sqlite3.connect(running.path) as conn:
@@ -408,3 +307,36 @@ def test_stock_list_waits_for_a_newer_result():
     assert found.stocks == [Stock("T01", "Test", "Energy", {"quality": 1, "value": 9}, ("quality",))]
     with pytest.raises(ArenaError):
         ScreenerStockList(Screener(None), slept.append).refresh()
+
+
+def test_a_guess_is_open_until_the_round_starts_and_is_scored_after_it(league):
+    league.service.start_season(practice=False)
+    league.at(START, 12)
+    assert league.service.overview()["guessing"]["round"]["number"] == 1
+    league.now = thai(START, 19, 59)
+    league.service.predict(1, "monkey", None)
+    league.now = thai(START, 20)
+    with pytest.raises(SeasonConflictError):
+        league.service.predict(1, "monkey", None)
+    before = league.service.overview()["guessing"]
+    assert before["history"] == [] and before["round"]["number"] == 2
+
+    league.at(date(2027, 2, 1), 12)
+    league.at(date(2027, 2, 2), 8)
+    shown = league.service.overview()
+    assert {(g["number"], g["who"]) for g in shown["guessing"]["history"]} == {(1, "you"), (1, "monkey")}
+    mine = next(g for g in shown["guessing"]["history"] if g["who"] == "you")
+    assert mine["champion_right"] == (shown["rounds"][0]["champion"] == "monkey")
+    assert [(r["ai"], r["won"] + r["lost"] + r["drawn"]) for r in shown["rivals"]] == [("ai-value", 1), ("ai-quality", 1)]
+
+
+def test_guesses_never_reach_the_ai_or_change_a_result(league, tmp_path):
+    other = League(str(tmp_path / "other.sqlite"))
+    for one in (league, other):
+        one.service.start_season(practice=False)
+    league.service.predict(1, "ai-macro", "ai-value")
+    for one in (league, other):
+        one.at(START)
+        one.at(date(2027, 1, 5), 8)
+    assert [c[:3] for c in sorted(league.ai.calls, key=lambda c: c[:2])] == [c[:3] for c in sorted(other.ai.calls, key=lambda c: c[:2])]
+    assert league.service.overview()["standings"] == other.service.overview()["standings"]

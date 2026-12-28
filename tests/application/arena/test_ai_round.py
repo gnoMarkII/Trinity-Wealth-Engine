@@ -1,0 +1,375 @@
+"""The AI contestants: what they are asked, what is accepted, and what happens when they fail."""
+from datetime import date, timedelta
+from decimal import Decimal as D
+from dataclasses import replace
+import json
+import sqlite3
+
+import pytest
+
+from application.arena.ports import AiUnavailableError, ResearchUnavailableError
+from core.arena.debate import borrowed_stocks, draft_lists
+from core.arena.models import CONTESTANTS, Pick
+from core.arena.rules import cut_to_limits, violations
+from tests.application.arena.fake_ai import SCHOOLS
+from tests.application.arena.league import RULES, START, STOCKS, League
+
+AI = [c.id for c in CONTESTANTS if c.kind == "ai"]
+FEBRUARY = date(2027, 2, 1)
+
+
+def statuses(league, number=1):
+    return {d.contestant_id: d.status for d in league.store.decisions(1) if d.round_number == number and d.contestant_id in AI}
+
+
+def picks_of(league, name, number=1):
+    return next(d.picks for d in league.store.decisions(1) if (d.contestant_id, d.round_number) == (name, number))
+
+
+def lists_of(league, day=START):
+    return {name: set(own) for name, own in league.store.preparation(1, day)["lists"].items()}
+
+
+def shown(league, school, task):
+    """What it was given the last time."""
+    return json.loads(next(c[2] for c in reversed(league.ai.calls) if c[:2] == (school, task)))
+
+
+@pytest.fixture
+def started(league):
+    league.service.start_season(practice=False)
+    return league
+
+
+def test_everybody_goes_through_every_step_once(running):
+    assert statuses(running) == dict.fromkeys(AI, "debated")
+    for school in SCHOOLS:
+        assert [running.ai.count(t, school) for t in ("shortlist", "notes", "draft", "comment", "final")] == [1, 4, 1, 1, 1]
+    assert all(len(picks_of(running, name)) == 12 for name in AI)
+    assert len(running.research.asked) == len(set(running.research.asked)) == 40
+
+
+def test_models_and_instructions_stay_as_they_were_when_the_season_began(started):
+    season = started.store.latest_season()
+    assert (season.ai.model, dict(season.ai.prompts)) == ("model-a", {"value.md": "text"})
+    started.ai.setup = lambda: pytest.fail("the season has its own")
+    started.at(START)
+    assert {a.model for a in started.store.answers(1, START)} == {"model-a-001"}
+
+
+@pytest.mark.parametrize("task", ["shortlist", "notes", "draft", "comment", "final"])
+def test_a_run_that_breaks_off_is_carried_on_without_asking_twice(started, tmp_path, task):
+    whole = League(str(tmp_path / "whole.sqlite"))
+    whole.service.start_season(practice=False)
+    whole.at(START)
+
+    started.ai.replace["growth", task] = [AiUnavailableError("busy")]
+    first = started.at(START, 8)
+    assert (first["status"], first["opened_round"]) == ("preparing", None)
+    assert "AI Growth" in started.store.latest_season().last_error
+    assert started.at(START, 9)["opened_round"] == 1
+    assert started.store.latest_season().last_error is None
+    assert started.ai.count() == whole.ai.count() + 1  # only the one that got no answer
+    assert started.stocks.refreshes == 1 and len(started.research.asked) == 40
+    assert [d.picks for d in started.store.decisions(1)] == [d.picks for d in whole.store.decisions(1)]
+
+
+def test_after_seven_in_the_evening_the_round_opens_without_the_ai(started):
+    started.ai.down = set(SCHOOLS)
+    assert started.at(START, 18, 30)["opened_round"] is None
+    assert started.at(START, 19)["opened_round"] == 1
+    assert statuses(started) == dict.fromkeys(AI, "kept")
+    started.at(date(2027, 1, 5), 8)
+    shown = started.service.contestant("ai-value")
+    assert (shown["holdings"], shown["cash"]) == ([], 100000)  # the first round: nothing to keep but cash
+
+
+def test_an_ai_that_fails_later_keeps_what_it_holds(running):
+    running.at(date(2027, 1, 5), 8)
+    before = running.service.contestant("ai-value")
+    running.ai.down = {"value"}
+    running.at(FEBRUARY, 19)
+    running.at(date(2027, 2, 2), 8)
+    assert statuses(running, 2) == {**dict.fromkeys(AI, "debated"), "ai-value": "kept"}
+    after = running.service.contestant("ai-value")
+    assert [(h["symbol"], h["shares"]) for h in after["holdings"]] == [(h["symbol"], h["shares"]) for h in before["holdings"]]
+    assert len(after["trades"]) == len(before["trades"])
+
+
+def test_nobody_is_asked_right_before_the_close(started):
+    assert started.at(START, 19, 55)["opened_round"] == 1
+    assert started.ai.calls == [] and statuses(started) == dict.fromkeys(AI, "kept")
+
+
+def test_failing_in_the_debate_leaves_the_draft(started):
+    started.ai.replace["macro", "comment"] = [{}] * 4
+    started.at(START)
+    assert statuses(started)["ai-macro"] == "undebated"
+    assert started.ai.count("final", "macro") == 0
+    draft = next(a for a in started.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-macro", "draft"))
+    assert [p.symbol for p in picks_of(started, "ai-macro")] == [p["symbol"] for p in draft.content["picks"]]
+
+
+def test_one_correction_then_the_answer_is_used(started):
+    too_heavy = lambda usual: {**usual, "picks": [{**p, "weight_pct": 20} for p in usual["picks"]]}
+    started.ai.replace["value", "draft"] = [too_heavy]
+    started.at(START)
+    assert statuses(started)["ai-value"] == "debated"
+    first, second = [c[3] for c in started.ai.calls if c[:2] == ("value", "draft")]
+    assert first is None and any("limit of one stock" in p for p in second.problems)
+
+
+@pytest.mark.parametrize("spoil, said", [
+    (lambda p: {**p, "cites": [{"name": "roic_pct", "value": 11}, {"name": "beta", "value": 1.1}]}, "roic_pct is 10, not 11"),
+    (lambda p: {**p, "cites": p["cites"][:1]}, "at least 2"),
+    (lambda p: {**p, "symbol": "T59" if p["symbol"] != "T59" else "T58"}, "same stock twice"),
+    (lambda p: {**p, "symbol": "NOPE" + p["symbol"]}, "not on the list"),
+    (lambda p: {**p, "reason": " "}, "no reason"),
+])
+def test_a_portfolio_that_keeps_breaking_a_rule_never_reaches_the_books(started, spoil, said):
+    broken = lambda usual: {**usual, "picks": [spoil(p) for p in usual["picks"]]}
+    started.ai.replace["value", "draft"] = [broken] * 4
+    started.at(START)
+    assert statuses(started)["ai-value"] == "kept" and picks_of(started, "ai-value") == ()
+    answers = [a for a in started.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-value", "draft")]
+    assert [a.status for a in answers] == ["rejected"] * 4
+    assert any(said in p for p in answers[0].problems)
+
+
+def test_a_rejected_answer_counts_even_when_the_run_breaks_off(started):
+    empty = lambda usual: {**usual, "picks": []}
+    started.ai.replace["value", "draft"] = [empty, AiUnavailableError("busy"), empty, empty, empty]
+    started.at(START, 8)
+    started.at(START, 9)
+    assert started.ai.count("draft", "value") == 5
+    assert statuses(started)["ai-value"] == "kept"  # the first one was not forgotten
+
+
+def test_shortlist_over_the_limit_is_cut_by_the_rules(started):
+    crowded = lambda usual: {"symbols": [s.symbol for s in STOCKS if s.sector in ("Sector 1", "Sector 2")]}
+    started.ai.replace["growth", "shortlist"] = [crowded] * 4
+    started.at(START)
+    assert statuses(started)["ai-growth"] == "debated"
+    assert started.ai.count("shortlist", "growth") == 4
+    # Eight are left, too few for a portfolio, so everybody's stocks are open to it
+    assert len(shown(started, "growth", "draft")["table"]["rows"]) > 15
+    assert len(shown(started, "value", "draft")["table"]["rows"]) == 15
+
+
+def test_a_change_of_mind_must_name_the_comment_behind_it(started):
+    def changed(school):
+        def answer(usual):
+            data = json.loads(next(c[2] for c in reversed(started.ai.calls) if c[:2] == ("quality", "final")))
+            book = started.ai._book("quality", data, weight=7)
+            said = data["comments"][0]
+            return {"keep_draft": False, **book, "changes": [{"school": school or said["school"], "symbol": said["symbol"], "why": "x"}]}
+        return answer
+    started.ai.replace["quality", "final"] = [changed("quality"), changed(None)]
+    started.at(START)
+    assert statuses(started)["ai-quality"] == "debated"
+    assert {p.weight for p in picks_of(started, "ai-quality")} == {D("0.07")}
+    assert started.ai.count("final", "quality") == 2
+
+
+def test_a_draft_is_made_from_the_own_list_only(started):
+    foreign = lambda usual: {**usual, "picks": [{**usual["picks"][0], "symbol": "T20"}, *usual["picks"][1:]]}
+    started.ai.replace["value", "draft"] = [foreign]
+    started.at(START)
+    data, own = shown(started, "value", "draft"), lists_of(started)["ai-value"]
+    assert {r[0] for r in data["table"]["rows"]} == {n["symbol"] for n in data["your_notes"]} == own
+    assert data["opened"] and set(data["opened"]) <= own
+    rejected = next(a for a in started.store.answers(1, START) if (a.contestant_id, a.step, a.status) == ("ai-value", "draft", "rejected"))
+    assert any(p.startswith("T20: not on the list") for p in rejected.problems)
+
+
+def borrowing(league, school, count, explain):
+    """Puts the first `count` stocks on offer in the place of the first of the draft."""
+    def answer(usual):
+        data = json.loads(next(c[2] for c in reversed(league.ai.calls) if c[:2] == (school, "final")))
+        taken = [s for s in data["may_borrow"]["stocks"]][:count]
+        book = league.ai._book(school, data)
+        picks = [{**p, "symbol": s} for p, s in zip(book["picks"], taken)] + book["picks"][len(taken):]
+        said = {c["symbol"]: c["school"] for c in data["comments"]}
+        named = taken if explain else [next(s for s in said if s not in taken)]
+        return {
+            "keep_draft": False, "picks": picks, "favourite": picks[-1]["symbol"],
+            "changes": [{"symbol": s, "school": said[s], "why": "เห็นด้วย"} for s in named],
+        }
+    return answer
+
+
+def test_a_stock_of_another_is_borrowed_after_the_debate_and_really_bought(started):
+    started.ai.replace["value", "final"] = [borrowing(started, "value", 1, True)]
+    started.at(START)
+    offered = shown(started, "value", "final")["may_borrow"]
+    assert offered["most"] == 3 and offered["already"] == [] and not lists_of(started)["ai-value"] & set(offered["stocks"])
+    borrowed = offered["stocks"][0]
+    assert started.ai.count("final", "value") == 1
+    assert [p.hold for p in picks_of(started, "ai-value") if p.symbol == borrowed] == [False]
+    started.at(date(2027, 1, 5), 8)
+    assert borrowed in {h["symbol"] for h in started.service.contestant("ai-value")["holdings"]}
+    # What it holds is its own next month
+    started.at(FEBRUARY)
+    assert borrowed in {r[0] for r in shown(started, "value", "draft")["table"]["rows"]}
+    assert shown(started, "value", "final")["may_borrow"]["already"] == [borrowed]
+
+
+@pytest.mark.parametrize("count, explain, most, said", [(1, True, 0, "at most 0"), (1, False, 3, "without naming in changes")])
+def test_borrowing_too_much_or_without_a_comment_is_refused(league, count, explain, most, said):
+    league.service = league.make(rules=replace(RULES, max_borrowed=most))
+    league.service.start_season(practice=False)
+    league.ai.replace["value", "final"] = [borrowing(league, "value", count, explain)] * 4
+    league.at(START)
+    assert statuses(league)["ai-value"] == "undebated"
+    refused = [a for a in league.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-value", "final")]
+    assert any(said in p for p in refused[0].problems)
+
+
+def test_lists_are_drafted_in_turns_and_share_only_a_few_names():
+    everything = [f"S{i:02}" for i in range(60)]
+    sectors = {s: f"sector {i % 10}" for i, s in enumerate(everything)}
+    named = {"a": everything[:30], "b": everything[:30], "c": ["GONE", *everything[1:30]], "d": everything[30:]}
+    lists = draft_lists(named, sectors, 5, RULES)
+    assert lists == draft_lists(named, sectors, 5, RULES)
+    for one, mine in lists.items():
+        assert len(set(mine)) == len(mine) <= 15 and set(mine) <= set(named[one])
+        assert max(sum(sectors[s] == x for s in mine) for x in sectors.values()) <= 4
+        assert all(len(set(mine) & set(other)) <= 3 for name, other in lists.items() if name != one)
+    assert lists["d"] == everything[30:45] and sum(map(len, lists.values())) >= 45
+
+
+def test_borrowed_stocks_stay_borrowed_until_proposed():
+    # B is taken over now, H was held all along, O was borrowed earlier, P too but is now on the own list
+    assert borrowed_stocks({"O", "P"}, ["A", "B", "H", "O", "P"], own=["A", "P"], held=["H", "O", "P"]) == {"B", "O"}
+
+
+def test_weights_above_a_limit_are_cut_and_nothing_else():
+    book = [Pick("A", D("0.12"), ""), Pick("B", D("0.1"), ""), Pick("C", D("0.1"), ""), Pick("D", D("0.08"), ""), Pick("OLD", D("0.07"), "")]
+    sectors = {"A": "x", "B": "x", "C": "x", "D": "x", "OLD": "y"}
+    held = {"OLD": D("0.05")}
+    cut = cut_to_limits(book, sectors, {"A", "B", "C", "D"}, RULES, held)
+    assert violations(cut, sectors, {"A", "B", "C", "D"}, RULES, held) == []
+    assert [p.symbol for p in cut] == [p.symbol for p in book] and cut[-1].weight == D("0.05")
+    assert D("0.299") < sum(p.weight for p in cut[:4]) <= D("0.3")
+
+
+def test_a_portfolio_wrong_only_in_its_weights_is_cut_after_the_last_try(started):
+    too_heavy = lambda usual: {**usual, "picks": [{**p, "weight_pct": 20} for p in usual["picks"]]}
+    started.ai.replace["value", "draft"] = [too_heavy] * 4
+    started.at(START)
+    assert statuses(started)["ai-value"] == "debated" and started.ai.count("draft", "value") == 4
+    assert {p.weight for p in picks_of(started, "ai-value")} <= {D("0.0833"), D("0.1")}
+
+
+def of_yesterday(league):
+    league.research.written_on = lambda: date(2027, 1, 3)
+
+
+def test_the_economy_is_brought_up_to_date_before_anybody_decides(started):
+    of_yesterday(started)
+    seen = []
+    started.research.on_refresh = lambda: (seen.append(started.ai.count()), setattr(started.research, "written_on", None))
+    assert started.at(START)["opened_round"] == 1
+    assert (started.research.refreshes, seen) == (1, [0])
+    started.at(date(2027, 1, 5), 8)
+    assert started.research.refreshes == 1
+
+
+def test_a_report_that_fails_is_tried_twice_then_the_round_goes_on(started):
+    of_yesterday(started)
+    started.research.on_refresh = lambda: (_ for _ in ()).throw(ResearchUnavailableError("no report"))
+    first = started.at(START, 8)
+    assert (first["status"], started.ai.count()) == ("preparing", 0) and "เศรษฐกิจ" in first["waiting_for"]
+    assert started.at(START, 9)["opened_round"] == 1
+    assert started.research.refreshes == 2
+
+
+def test_after_a_long_refresh_the_next_run_goes_on(started):
+    of_yesterday(started)
+    def slow():
+        started.now += timedelta(minutes=9)
+        started.research.written_on = None
+    started.research.on_refresh = slow
+    assert started.at(START, 8)["status"] == "preparing"
+    assert started.at(START, 8, 30)["opened_round"] == 1
+    assert started.research.refreshes == 1
+
+
+def test_answers_and_what_was_shown_can_never_be_changed(running):
+    with sqlite3.connect(running.path) as conn:
+        for table in ("arena_ai_answers", "arena_preparations"):
+            for sql in (f"UPDATE {table} SET day = 'x'", f"DELETE FROM {table}"):
+                with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                    conn.execute(sql)
+
+
+def test_drafts_are_made_without_seeing_the_others(running):
+    for school, task, sent, _ in running.ai.calls:
+        if task in ("shortlist", "notes", "draft"):
+            assert not any(f"เหตุผลของ {other}" in sent for other in SCHOOLS)
+        if task == "final":
+            assert all(f"ความเห็นของ {other}" in sent for other in SCHOOLS)
+
+
+def test_the_same_facts_for_everybody_and_nothing_about_the_race(running):
+    running.at(date(2027, 1, 5), 8)
+    running.at(FEBRUARY)
+    everything = "".join(c[2] for c in running.ai.calls)
+    secrets = ("แซวจาก", "ลิง", "formula", "standings", '"place"', "gain_pct", "champion", "monkey", "ai-value")
+    assert [word for word in secrets if word in everything] == []
+    first = [json.loads(sent) for _, task, sent, _ in running.ai.calls if task == "shortlist"][:4]
+    assert all(d["table"] == first[0]["table"] and d["economy"] == first[0]["economy"] for d in first)
+    notes = {s: [sent for school, task, sent, _ in running.ai.calls[:20] if (school, task) == (s, "notes")] for s in SCHOOLS}
+    facts = {s: sorted(json.dumps({**json.loads(n), "your_list": None}) for n in notes[s]) for s in SCHOOLS}
+    assert all(facts[s] == facts["value"] for s in SCHOOLS)
+
+
+def test_a_stock_that_left_the_list_may_be_held_but_not_bought_and_stays_private(running):
+    running.at(date(2027, 1, 5), 8)
+    gone = picks_of(running, "ai-value")[0].symbol
+    running.stocks.without = {gone}
+    keep = lambda usual: {**usual, "picks": [{**usual["picks"][0], "symbol": gone, "weight_pct": 5}, *usual["picks"][1:]], "favourite": gone}
+    running.ai.replace["value", "draft"] = [keep]
+    calls = len(running.ai.calls)
+    running.at(FEBRUARY)
+    pick = next(p for p in picks_of(running, "ai-value", 2) if p.symbol == gone)
+    assert (pick.weight, pick.hold) == (D("0.05"), True)
+    others_hold = {name for name in AI if gone in {p.symbol for p in picks_of(running, name)}}
+    for school, task, sent, _ in running.ai.calls[calls:]:
+        if f"ai-{school}" not in others_hold:
+            seen = f'"{gone}"' in sent
+            assert not seen, (school, task)
+    assert gone in running.store.packets(1)[2].outside_pool[0].symbol
+    running.at(date(2027, 2, 2), 8)
+    assert [t for t in running.store.trades(1)["ai-value"] if t.symbol == gone and t.day == FEBRUARY][0].side == "sell"
+
+
+def test_only_one_run_prepares_at_a_time(started):
+    inner = {}
+    def second_run(school, task):
+        started.ai.on_call = lambda *_: None
+        inner.update(started.make().run())
+    started.ai.on_call = second_run
+    assert started.at(START)["opened_round"] == 1
+    assert (inner["status"], inner["opened_round"]) == ("preparing", None)
+    assert started.ai.count() == 32
+
+
+def test_data_source_that_fails_is_waited_for(started):
+    started.research.down = True
+    assert started.at(START, 8)["status"] == "preparing"
+    assert started.ai.count("notes") == 0
+    started.research.down = False
+    started.research.missing = {"T05"}
+    assert started.at(START, 9)["opened_round"] == 1
+    card = next(c for _, t, sent, _ in started.ai.calls if t == "notes" for c in json.loads(sent)["cards"] if c["symbol"] == "T05")
+    assert card["values"]["roic_pct"] == "ไม่มีข้อมูล" and "Screener" in card["warnings"][-1]
+
+
+def test_an_answer_of_yesterday_is_not_used_today(started):
+    started.ai.replace["growth", "draft"] = [AiUnavailableError("busy")]
+    started.at(START, 8)
+    asked = started.ai.count("shortlist")
+    assert started.at(date(2027, 1, 5), 8)["opened_round"] == 1
+    assert started.ai.count("shortlist") == asked + 4
+    assert started.store.rounds(1)[0].fill_on == date(2027, 1, 5)

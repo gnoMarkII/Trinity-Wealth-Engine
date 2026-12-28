@@ -534,7 +534,8 @@ CREATE TABLE IF NOT EXISTS arena_seasons (
     created_at TEXT NOT NULL,
     ended_at TEXT,
     last_run_at TEXT,
-    last_error TEXT
+    last_error TEXT,
+    ai_json TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_arena_one_active_season ON arena_seasons(status) WHERE status = 'active';
 CREATE TABLE IF NOT EXISTS arena_contestants (
@@ -569,7 +570,42 @@ CREATE TABLE IF NOT EXISTS arena_decisions (
     contestant_id TEXT NOT NULL,
     picks_json TEXT NOT NULL,
     seed INTEGER,
+    status TEXT NOT NULL DEFAULT 'chosen',
     PRIMARY KEY (season_id, round_number, contestant_id)
+);
+CREATE TABLE IF NOT EXISTS arena_leases (
+    season_id INTEGER PRIMARY KEY REFERENCES arena_seasons(season_id),
+    holder TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS arena_preparations (
+    season_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    part TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (season_id, day, part)
+);
+CREATE TABLE IF NOT EXISTS arena_ai_answers (
+    season_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    contestant_id TEXT NOT NULL,
+    step TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    answered_at TEXT NOT NULL,
+    model TEXT,
+    content_json TEXT NOT NULL,
+    problems_json TEXT NOT NULL,
+    PRIMARY KEY (season_id, day, contestant_id, step, attempt)
+);
+CREATE TABLE IF NOT EXISTS arena_predictions (
+    season_id INTEGER NOT NULL,
+    round_number INTEGER NOT NULL,
+    who TEXT NOT NULL,
+    champion TEXT NOT NULL,
+    below_monkey TEXT,
+    made_at TEXT NOT NULL,
+    PRIMARY KEY (season_id, round_number, who)
 );
 CREATE TABLE IF NOT EXISTS arena_prices (
     season_id INTEGER NOT NULL,
@@ -644,12 +680,26 @@ CREATE TRIGGER IF NOT EXISTS arena_daily_values_no_update BEFORE UPDATE ON arena
 BEGIN SELECT RAISE(ABORT, 'arena_daily_values is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS arena_daily_values_no_delete BEFORE DELETE ON arena_daily_values
 BEGIN SELECT RAISE(ABORT, 'arena_daily_values is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_preparations_no_update BEFORE UPDATE ON arena_preparations
+BEGIN SELECT RAISE(ABORT, 'arena_preparations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_preparations_no_delete BEFORE DELETE ON arena_preparations
+BEGIN SELECT RAISE(ABORT, 'arena_preparations is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_ai_answers_no_update BEFORE UPDATE ON arena_ai_answers
+BEGIN SELECT RAISE(ABORT, 'arena_ai_answers is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_ai_answers_no_delete BEFORE DELETE ON arena_ai_answers
+BEGIN SELECT RAISE(ABORT, 'arena_ai_answers is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_predictions_no_update BEFORE UPDATE ON arena_predictions
+BEGIN SELECT RAISE(ABORT, 'arena_predictions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_predictions_no_delete BEFORE DELETE ON arena_predictions
+BEGIN SELECT RAISE(ABORT, 'arena_predictions is append-only'); END;
 """
 
 _INITIALIZED_DB_PATHS: set[str] = set()
 _INIT_LOCK = threading.Lock()
 
 _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
+    "arena_seasons": {"ai_json": "ai_json TEXT"},
+    "arena_decisions": {"status": "status TEXT NOT NULL DEFAULT 'chosen'"},
     "pm_review_signoffs": {
         "portfolio_id": "portfolio_id TEXT NOT NULL DEFAULT 'default'",
         "verified_sample_ids_json": "verified_sample_ids_json TEXT",

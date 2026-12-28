@@ -7,7 +7,7 @@ import { BoxKey, Legend, LineKey } from '../charts/Legend'
 import TimePlot, { PlotLine } from '../charts/TimePlot'
 import { lookOf } from './arenaLabels'
 
-const BAND_COLOR = '#cbd5e1'
+const BAND_COLOR = 'light-dark(#cbd5e1, #64748b)'
 
 export default function ArenaChart({ chart, standings }: { chart: ArenaChartDTO; standings: ArenaStandingDTO[] }) {
   const { days, random } = chart
@@ -25,7 +25,7 @@ export default function ArenaChart({ chart, standings }: { chart: ArenaChartDTO;
       <Legend>
         <li>{dayNamer(days)(days[at]!)}</li>
         {lines.map((line) => (
-          <LineKey key={line.id} color={line.color} dash={line.dash}>
+          <LineKey key={line.id} color={line.ink} dash={line.dash}>
             {line.short} {signedPct(line.values[at]!)}
           </LineKey>
         ))}
@@ -40,13 +40,13 @@ export default function ArenaChart({ chart, standings }: { chart: ArenaChartDTO;
         tickText={(tick) => signedPct(tick, digits)}
         pointed={pointed}
         onPoint={onPoint}
-        dots={lines.map((line) => ({ color: line.color, value: line.values[at]! })).reverse()}
+        dots={lines.map((line) => ({ color: line.ink, value: line.values[at]! })).reverse()}
       >
         {(scale) => (
           <>
             <path d={areaPath(random.high!, random.low!, scale)} fill={BAND_COLOR} opacity={0.45} />
             {[...lines].reverse().map((line) => (
-              <PlotLine key={line.id} values={line.values} scale={scale} color={line.color} width={line.width} dash={line.dash} />
+              <PlotLine key={line.id} values={line.values} scale={scale} color={line.ink} width={line.width} dash={line.dash} />
             ))}
           </>
         )}

@@ -1,0 +1,6 @@
+## Task: decide
+You see your draft and what the others said in the debate. Decide alone. You are not asked to agree with them; the contest only works if each school keeps its own view.
+- If no comment shows you a fact or a danger you had not weighed, keep the draft: "keep_draft" true, "picks" and "changes" empty, "favourite" as before.
+- If one does, set "keep_draft" false and give the whole new portfolio in "picks", also the stocks that stay the same, under the same "rules" as the draft: number of stocks (count them, fewer is refused), most in one stock, most in one sector (at 10% a stock no more than 3 of the same sector), at most 100 in total, a reason and at least 2 exact values in "cites" for each.
+- "table" is your own list plus the stocks in "may_borrow", which others proposed and spoke about. Hold at most "most" stocks of others, those in "already" from earlier months included. Take one over and only when a comment convinced you: each needs its own entry in "changes".
+- "changes": only stocks you changed because of what another school said in the debate: "symbol" and "school" of that comment, copied from "comments", and "why" in one Thai sentence. Never name your own school. Leave out changes with another cause.

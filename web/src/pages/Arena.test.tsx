@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../api/client'
-import type { ArenaContestantDTO, ArenaOverviewDTO, ArenaSeasonDTO, ArenaStandingDTO } from '../api/types'
+import type { ArenaContestantDTO, ArenaOverviewDTO, ArenaSeasonDTO, ArenaStandingDTO, ArenaTalkDTO } from '../api/types'
 import Arena from './Arena'
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -17,13 +17,15 @@ vi.mock('../api/client', async (importOriginal) => {
       startArenaSeason: vi.fn(),
       stopArenaSeason: vi.fn(),
       settleArenaStock: vi.fn(),
+      getArenaTalk: vi.fn(),
+      guessArenaRound: vi.fn(),
     },
   }
 })
 
 const season: ArenaSeasonDTO = {
   id: 1, status: 'active', practice: false, start_cash: 100_000, round_count: 6, rounds_finished: 1, rounds_to_rank: 3,
-  too_early: true, random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, half_at_pct: 15, cash_at_pct: 25,
+  too_early: true, random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30, half_at_pct: 15, cash_at_pct: 25,
   created_at: '2027-01-02T03:00:00Z', last_run_at: '2027-02-03T01:00:00Z', last_error: null,
   booked_to: '2027-02-02', next_round_on: '2027-03-01',
 }
@@ -36,7 +38,7 @@ const row = (id: string, gain: number, changes: Partial<ArenaStandingDTO> = {}):
 
 const empty: ArenaOverviewDTO = {
   enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' },
-  rounds: [], standings: [], chart: null, halted: [],
+  rounds: [], standings: [], chart: null, halted: [], players: [], rivals: [],
 }
 
 const playing: ArenaOverviewDTO = {
@@ -60,20 +62,93 @@ const playing: ArenaOverviewDTO = {
 
 const contestant = (id: string): ArenaContestantDTO => ({
   id, name: id, kind: 'monkey', value: 105_000, cash: 500, dividends: 40, costs: 120, stop_level_pct: null, stop_sold_all: false,
-  holdings: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', shares: 10, price: 50, value: 500, weight_pct: 8.3, missing_sessions: 0, reason: 'กล้วยหล่นทับชื่อนี้พอดี' }],
+  holdings: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', shares: 10, price: 50, value: 500, weight_pct: 8.3, missing_sessions: 0, reason: 'กล้วยหล่นทับชื่อนี้พอดี', cites: [] }],
   ordered: [],
   trades: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', day: '2027-01-04', side: 'buy', why: 'rebalance', shares: 10, price: 49, cost: 0.5 }],
 })
 
+const withAi: ArenaOverviewDTO = {
+  ...playing,
+  players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }],
+  rivals: [{ ai: 'ai-value', formula: 'formula-value', won: 1, lost: 0, drawn: 0 }],
+  guessing: {
+    round: { number: 3, closes_at: '2027-03-01T20:00:00+07:00', mine: null },
+    history: [
+      { number: 1, who: 'you', champion: 'ai-value', below_monkey: null, champion_right: false, below_right: false },
+      { number: 1, who: 'monkey', champion: 'monkey', below_monkey: 'ai-value', champion_right: true, below_right: true },
+    ],
+  },
+}
+const talk: ArenaTalkDTO = {
+  number: 2, month: '2027-02', stocks: [{ symbol: 'TST', name: 'Test Inc.' }], overlap_before_pct: 20.4, overlap_after_pct: 25.6, too_alike: false, economy_report_on: null,
+  players: [{
+    id: 'ai-value', name: 'AI Value', status: 'debated', model: 'm', favourite: 'TST', tease: 'ลิงยังอ่านงบได้ดีกว่า',
+    comments: [{ symbol: 'TST', stance: 'against', text: 'หนี้สูงเกินไป', cites: [{ name: 'net_debt_to_ebitda', value: 7.2 }] }],
+    moves: [{ symbol: 'TST', from_pct: 8, to_pct: 0 }], because: [{ symbol: 'TST', contestant: 'ai-macro', why: 'ดอกเบี้ยยังสูง' }],
+  }],
+}
+
 const open = (arena: ArenaOverviewDTO) => {
   vi.mocked(api.getArena).mockResolvedValue(arena)
-  render(<MemoryRouter><Arena /></MemoryRouter>)
+  return render(<MemoryRouter><Arena /></MemoryRouter>)
 }
 
 describe('Arena', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(api.getArenaContestant).mockImplementation(async (id) => contestant(id))
+    vi.mocked(api.getArenaTalk).mockResolvedValue(talk)
+  })
+
+  it('plays the debate one speaker at a time and ends with the decision', async () => {
+    open(withAi)
+    await userEvent.click(await screen.findByRole('button', { name: 'ดูคืนถก' }))
+    expect(api.getArenaTalk).toHaveBeenCalledWith(2)
+    const debate = screen.getByRole('region', { name: 'คืนถก' })
+    const now = () => debate.querySelector('[aria-live]')!
+    expect(now()).toHaveTextContent('AI Value · TST · ไม่น่าถือ')
+    expect(now()).toHaveTextContent('หนี้สุทธิต่อ EBITDA 7.2')
+    await userEvent.click(within(debate).getByRole('button', { name: 'ถัดไป' }))
+    expect(now()).toHaveTextContent('ปรับพอร์ตหลังถก: TST 8% → 0%')
+    expect(now()).toHaveTextContent('TST เปลี่ยนเพราะ AI Macro: ดอกเบี้ยยังสูง')
+    expect(within(debate).getByRole('button', { name: 'ถัดไป' })).toBeDisabled()
+    expect(debate).toHaveTextContent('20% ก่อนถก และ 26% หลังถก')
+  })
+
+  it('warns only when the AI portfolios are too alike', async () => {
+    const { unmount } = open(withAi)
+    expect(await screen.findByText(/20% ก่อนถก/)).not.toHaveTextContent('คล้ายกันเกินไป')
+    unmount()
+    vi.mocked(api.getArenaTalk).mockResolvedValue({ ...talk, too_alike: true })
+    open(withAi)
+    expect(await screen.findByText(/20% ก่อนถก/)).toHaveTextContent('คล้ายกันเกินไป')
+  })
+
+  it('has no debate in a season without AI', async () => {
+    open(playing)
+    await screen.findByRole('table', { name: 'อันดับผู้แข่งและตัวเทียบ' })
+    expect(api.getArenaTalk).not.toHaveBeenCalled()
+  })
+
+  it('sends one guess for the round on screen and keeps score against the monkey', async () => {
+    vi.mocked(api.guessArenaRound).mockRejectedValueOnce(new ApiError(409, 'รอบนี้ปิดรับคำทายแล้ว'))
+    open(withAi)
+    const card = await screen.findByRole('region', { name: 'ทายผล' })
+    expect(card).toHaveTextContent('คุณแชมป์ถูก 0 · คนแพ้ลิงถูก 0 จาก 1 รอบ')
+    expect(card).toHaveTextContent('ลิงแชมป์ถูก 1 · คนแพ้ลิงถูก 1 จาก 1 รอบ')
+    const send = within(card).getByRole('button', { name: 'ส่งคำทาย' })
+    expect(send).toBeDisabled()
+    await userEvent.selectOptions(within(card).getByLabelText('แชมป์รอบที่ 3'), 'ai-value')
+    await userEvent.selectOptions(within(card).getByLabelText('ใครจะแพ้ลิง'), 'ไม่มีใครแพ้ลิง')
+    await userEvent.click(send)
+    expect(await within(card).findByText('รอบนี้ปิดรับคำทายแล้ว')).toBeInTheDocument()
+    expect(api.guessArenaRound).toHaveBeenCalledWith({ round_number: 3, champion: 'ai-value', below_monkey: null })
+    expect(screen.getByText(/คู่ปรับ/).closest('p')).toHaveTextContent('AI Value ชนะ 1 แพ้ 0 ต่อ สูตร Value')
+  })
+
+  it('marks an AI behind the monkey like anyone else', async () => {
+    open({ ...playing, standings: [row('monkey', 5, { kind: 'monkey' }), row('ai-value', 3, { kind: 'ai', behind_monkey: true })] })
+    expect(await screen.findByText('แพ้ลิงอยู่')).toBeInTheDocument()
   })
 
   it('ranks the players, marks who is behind the monkey and says it is early', async () => {
@@ -134,6 +209,14 @@ describe('Arena', () => {
     expect(screen.getByText('ดึงราคาไม่สำเร็จ')).toBeInTheDocument()
   })
 
+  it('keeps the plain view and says why where 3D cannot be drawn', async () => {
+    open(playing)
+    await userEvent.click(await screen.findByRole('button', { name: 'มุมมองเมือง 3D' }))
+    expect(screen.getByText(/เปิดภาพ 3D ไม่ได้/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'เมืองสนามแข่ง' })).not.toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'อันดับผู้แข่งและตัวเทียบ' })).toBeInTheDocument()
+  })
+
   it('warns when the scheduled job has stopped coming', async () => {
     const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
     open({ ...playing, season: { ...season, last_run_at: hoursAgo(5) } })
@@ -146,7 +229,7 @@ describe('Arena', () => {
   it('shows what was chosen before the first day is over', async () => {
     vi.mocked(api.getArenaContestant).mockResolvedValue({
       ...contestant('monkey'), holdings: [], trades: [],
-      ordered: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', weight_pct: 8.3, reason: 'ชื่อย่อดูน่าเคี้ยว' }],
+      ordered: [{ symbol: 'TST', name: 'Test Inc.', sector: 'Energy', weight_pct: 8.3, reason: 'ชื่อย่อดูน่าเคี้ยว', cites: [] }],
     })
     open({ ...playing, rounds: playing.rounds.slice(0, 1), standings: [], chart: null })
     expect(await screen.findByText(/ผลวันแรกจะมาหลังตลาดปิดวันที่ 4 ม.ค. 2027/)).toBeInTheDocument()

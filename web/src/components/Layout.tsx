@@ -42,6 +42,7 @@ export default function Layout() {
   const sectionKey = resolveSectionKey(location.pathname)
   const sectionLabel = SECTION_LABELS[sectionKey] || 'Money ReRoute'
   const isFullHeightPage =
+    location.pathname.startsWith('/arena') ||
     location.pathname.startsWith('/equity') ||
     location.pathname.startsWith('/funds') ||
     location.pathname.startsWith('/manager') ||

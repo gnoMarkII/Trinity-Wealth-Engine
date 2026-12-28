@@ -4,7 +4,7 @@ import type { ArenaHaltedDTO } from '../../api/types'
 import Button from '../ui/Button'
 import { dollars } from './arenaLabels'
 
-const INPUT = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-flow-cyan'
+const INPUT = 'mt-1 w-full rounded-lg border border-slate-300 dark:border-white/15 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-flow-cyan'
 
 function SettleForm({ stock, onDone }: { stock: ArenaHaltedDTO; onDone: () => void }) {
   const [price, setPrice] = useState('')
@@ -37,7 +37,7 @@ function SettleForm({ stock, onDone }: { stock: ArenaHaltedDTO; onDone: () => vo
         <input className={INPUT} required minLength={3} maxLength={300} value={source} placeholder="เช่น ลิงก์ประกาศของบริษัท" onChange={(e) => setSource(e.target.value)} />
       </label>
       <Button type="submit" size="sm" disabled={sending}>ยืนยันราคา</Button>
-      {error && <p role="alert" className="font-semibold text-rose-700 sm:col-span-3">{error}</p>}
+      {error && <p role="alert" className="font-semibold text-rose-700 dark:text-rose-300 sm:col-span-3">{error}</p>}
     </form>
   )
 }
@@ -45,7 +45,7 @@ function SettleForm({ stock, onDone }: { stock: ArenaHaltedDTO; onDone: () => vo
 export default function HaltedStocks({ stocks, onDone }: { stocks: ArenaHaltedDTO[]; onDone: () => void }) {
   if (stocks.length === 0) return null
   return (
-    <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
+    <section className="rounded-2xl border border-amber-200 dark:border-amber-300/40 bg-amber-50 dark:bg-amber-400/15 p-4 text-xs text-amber-950 dark:text-amber-100">
       <h2 className="text-sm font-bold">หุ้นที่ไม่มีราคาแล้ว</h2>
       <p className="mt-1">อาจถูกซื้อกิจการหรือถอนจากตลาด หาราคาสุดท้ายที่ผู้ถือหุ้นได้รับ แล้วยืนยันเพื่อเปลี่ยนเป็นเงินสด ยืนยันแล้วแก้ไม่ได้</p>
       <ul className="mt-3 space-y-3">

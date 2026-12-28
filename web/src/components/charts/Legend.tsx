@@ -5,7 +5,7 @@ import type { Dash } from '../../lib/plotScale'
 export function Legend({ children }: { children: ReactNode }) {
   return (
     // Two rows of room on a phone, so that longer figures do not push the chart away under the finger
-    <ul className="flex min-h-9 flex-wrap content-start items-center gap-x-4 gap-y-1 text-xs tabular-nums text-slate-600 sm:min-h-4">
+    <ul className="flex min-h-9 flex-wrap content-start items-center gap-x-4 gap-y-1 text-xs tabular-nums text-slate-600 dark:text-slate-300 sm:min-h-4">
       {children}
     </ul>
   )

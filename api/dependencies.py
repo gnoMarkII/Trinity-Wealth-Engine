@@ -66,6 +66,7 @@ from application.equity.service import (
     EquityValuationApplicationService,
 )
 from application.equity.query_service import EquityResearchQueryService
+from application.arena.ai_round import AiRound
 from application.arena.service import ArenaService
 from application.arena.stock_list import ScreenerStockList
 from application.equity.screener_follow_up import ScreenerFollowUpService
@@ -2285,14 +2286,31 @@ def get_equity_screener_service() -> EquityScreenerService:
 
 def get_arena_service() -> ArenaService:
     """The simulated stock league, for the web page and for its scheduled job."""
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
     from api.config import arena_enabled
     from api.db.adapters import SqliteArenaStoreAdapter
+    from tools.arena.adapters.economy_refresh import refresh_economy
+    from tools.arena.adapters.llm_contestant_adapter import LlmContestants
     from tools.arena.adapters.price_adapter import YahooArenaPrices
+    from tools.arena.adapters.research_adapter import ArenaResearch
 
+    def plain(found: Any) -> Any:
+        return found.model_dump(mode="json") if hasattr(found, "model_dump") else found
+
+    store = SqliteArenaStoreAdapter()
+    research = ArenaResearch(
+        report=lambda: plain(get_macro_service().dashboard()),
+        rotation=lambda: plain(get_sector_rotation_service().latest(timeframe="weekly", tail=1)),
+        calendar=lambda: plain(get_economic_calendar_service().get_calendar()),
+        refresh=refresh_economy,
+    )
     return ArenaService(
-        store=SqliteArenaStoreAdapter(),
+        store=store,
         prices=YahooArenaPrices(),
         stock_list=ScreenerStockList(get_equity_screener_service()),
+        ai=AiRound(store, research, LlmContestants(), lambda: datetime.now(timezone.utc), lambda: uuid4().hex),
         enabled=arena_enabled(),
     )
 

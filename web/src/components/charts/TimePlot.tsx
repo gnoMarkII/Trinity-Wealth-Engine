@@ -49,10 +49,10 @@ export function PlotFrame({ label, ticks, tickText, names, onPoint, children }: 
         {ticks.map((tick) => (
           <div
             key={tick}
-            className={`absolute inset-x-0 border-t ${tick === 0 ? 'border-slate-400' : 'border-slate-200'}`}
+            className={`absolute inset-x-0 border-t ${tick === 0 ? 'border-slate-400 dark:border-slate-500' : 'border-slate-200 dark:border-white/10'}`}
             style={{ top: y(tick) }}
           >
-            <span className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2 text-[11px] tabular-nums text-slate-500">
+            <span className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
               {tickText(tick)}
             </span>
           </div>
@@ -62,7 +62,7 @@ export function PlotFrame({ label, ticks, tickText, names, onPoint, children }: 
       {names.map(({ at, text, centered, optional }) => (
         <span
           key={at}
-          className={`absolute bottom-0 whitespace-nowrap text-[11px] text-slate-500 ${centered ? '-translate-x-1/2' : ''} ${
+          className={`absolute bottom-0 whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400 ${centered ? '-translate-x-1/2' : ''} ${
             optional ? 'hidden sm:inline' : ''
           }`}
           style={{ left: `${at * 100}%` }}
@@ -139,7 +139,7 @@ export default function TimePlot({ label, days, ticks, tickText, pointed, onPoin
       {dots.map(({ color, value }) => (
         <span
           key={color}
-          className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white"
+          className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white dark:border-slate-900"
           style={{ left, top: scale.y(value), background: color }}
         />
       ))}

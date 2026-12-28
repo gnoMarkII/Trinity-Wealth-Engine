@@ -1,0 +1,170 @@
+"""One stock as every AI contestant sees it: the same values in the same order, and what stands out."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import ROUND_HALF_EVEN, Decimal
+import re
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+
+NO_DATA = "ไม่มีข้อมูล"
+NOT_USED = "ไม่ใช้กับธุรกิจนี้"
+TOPICS = ("valuation", "statements", "estimates", "insiders", "peers")
+
+# In the order they are shown. Names carry the unit, so a cited value cannot be misread.
+CARD_VALUES: Tuple[str, ...] = (
+    "price_usd", "pe", "earnings_yield_5y_pct", "dividend_yield_pct", "momentum_12_1_pct",
+    "value_score", "quality_score", "growth_score", "momentum_score", "dividend_score", "solvency_score",
+    "revenue_growth_pct", "net_income_growth_pct", "operating_margin_pct", "roic_pct", "roe_pct",
+    "fcf_yield_pct", "fcf_margin_pct", "cash_flow_to_net_income", "interest_coverage", "net_debt_to_ebitda",
+    "fair_value_upside_pct", "growth_in_price_pct", "analyst_upside_pct", "pe_vs_peers_pct",
+    "eps_estimate_change_30d_pct", "insider_net_buying_usd_m", "price_vs_200d_avg_pct", "beta",
+)
+# Enough to choose from; the notes and the opened topics hold the rest.
+SHORT_VALUES: Tuple[str, ...] = (
+    "pe", "revenue_growth_pct", "net_income_growth_pct", "operating_margin_pct", "roic_pct", "fcf_yield_pct",
+    "net_debt_to_ebitda", "fair_value_upside_pct", "analyst_upside_pct", "eps_estimate_change_30d_pct",
+    "momentum_12_1_pct", "beta",
+)
+# Yahoo and the models put a ceiling where a ratio has no meaning, such as interest cover without interest.
+LARGEST_RATIO = {"interest_coverage": Decimal(1000), "cash_flow_to_net_income": Decimal(100)}
+
+Value = Optional[Decimal]
+
+
+@dataclass(frozen=True)
+class Research:
+    """Full data of one stock, already without anything from the user's own notes."""
+
+    values: Mapping[str, Value]
+    not_used: FrozenSet[str] = frozenset()  # values that mean nothing for this business
+    topics: Mapping[str, Mapping[str, Value]] = field(default_factory=dict)
+    warnings: Sequence[str] = ()
+    as_of: str = ""
+
+
+def shown(value: Decimal) -> Decimal:
+    """What is printed, and what a cited value is compared with."""
+    places = Decimal("0.01") if abs(value) >= 1 else Decimal("0.0001")
+    rounded = value.quantize(places, ROUND_HALF_EVEN).normalize()
+    return rounded.quantize(Decimal(1)) + 0 if rounded == rounded.to_integral() else rounded
+
+
+def tidy(values: Mapping[str, Value]) -> Dict[str, Value]:
+    return {
+        name: None if v is None or not v.is_finite() or abs(v) > LARGEST_RATIO.get(name, abs(v)) else shown(v)
+        for name, v in values.items()
+    }
+
+
+def _over(limit: str, message: str):
+    return lambda v: message if v is not None and v > Decimal(limit) else None
+
+
+def _under(limit: str, message: str):
+    return lambda v: message if v is not None and v < Decimal(limit) else None
+
+
+# Checked on all the data of a stock, whether or not the value is on the card.
+_CHECKS = (
+    ("net_debt_to_ebitda", _over("4", "หนี้สุทธิเกิน 4 เท่าของกำไรก่อนดอกเบี้ย ภาษี และค่าเสื่อม")),
+    ("interest_coverage", _under("2", "กำไรจ่ายดอกเบี้ยได้ไม่ถึง 2 เท่า")),
+    ("current_ratio", _under("1", "สินทรัพย์หมุนเวียนน้อยกว่าหนี้ระยะสั้น")),
+    ("cash_flow_to_net_income", _under("0.6", "กำไรไม่ค่อยกลายเป็นเงินสด")),
+    ("accruals_ratio", _over("0.1", "กำไรมาจากรายการค้างรับมากผิดปกติ")),
+    ("fcf_margin_pct", _under("0", "กระแสเงินสดอิสระติดลบ")),
+    ("f_score", _under("4", "คะแนนความแข็งแรงของงบ (Piotroski) ต่ำ")),
+    ("payout_ratio_pct", _over("100", "จ่ายปันผลเกินกำไร")),
+    ("eps_estimate_change_30d_pct", _under("-10", "นักวิเคราะห์ลดประมาณการกำไรเกิน 10% ใน 30 วัน")),
+    ("operating_margin_change_pts", _under("-5", "อัตรากำไรจากการดำเนินงานลดเกิน 5 จุดจากปีก่อน")),
+    ("insider_net_buying_usd_m", _under("-20", "ผู้บริหารขายหุ้นสุทธิเกิน 20 ล้านดอลลาร์ใน 90 วัน")),
+    ("short_interest_pct", _over("15", "มีคนขายชอร์ตเกิน 15% ของหุ้นที่ซื้อขายได้")),
+    ("terminal_value_pct", _over("85", "มูลค่าที่ประเมินพึ่งพาอนาคตไกลเกิน 85%")),
+    ("share_count_change_pct", _over("5", "จำนวนหุ้นเพิ่มเกิน 5% จากปีก่อน")),
+)
+
+
+def oddities(values: Mapping[str, Value]) -> List[str]:
+    return [message for name, check in _CHECKS if (message := check(values.get(name)))]
+
+
+@dataclass(frozen=True)
+class Card:
+    symbol: str
+    name: str
+    sector: str
+    as_of: str
+    values: Mapping[str, Any]  # Decimal, or why there is none
+    warnings: Sequence[str]
+    topics: Mapping[str, Mapping[str, Decimal]]
+
+    def numbers(self) -> Dict[str, Decimal]:
+        found = {name: v for name, v in self.values.items() if isinstance(v, Decimal)}
+        # The table shows how many there are, so it may be quoted like any other value
+        return {**found, "warnings": Decimal(len(self.warnings))}
+
+
+def make_card(
+    symbol: str, name: str, sector: str, screened: Mapping[str, Value], flags: Sequence[str], found: Optional[Research]
+) -> Card:
+    """`screened` comes from the stock list; without `found` it is all there is."""
+    research = found or Research({})
+    known = {k: v for k, v in tidy(screened).items() if v is not None}
+    everything = {**known, **{k: v for k, v in tidy(research.values).items() if v is not None}}
+    values: Dict[str, Any] = {}
+    for key in CARD_VALUES:
+        values[key] = NOT_USED if key in research.not_used else everything.get(key, NO_DATA)
+    usable = {k: v for k, v in everything.items() if k not in research.not_used}
+    warnings = [*oddities(usable), *flags, *research.warnings]
+    if found is None:
+        warnings.append("ดึงข้อมูลเชิงลึกไม่ได้ มีแค่ตัวเลขจาก Screener")
+    topics = {
+        topic: numbers
+        for topic in TOPICS
+        if (numbers := {k: v for k, v in tidy(research.topics.get(topic, {})).items() if v is not None})
+    }
+    return Card(symbol, name, sector, research.as_of, values, tuple(dict.fromkeys(warnings)), topics)
+
+
+def _without_topic(name: str) -> str:
+    topic, _, rest = name.partition(".")
+    return rest if topic in TOPICS else name
+
+
+def wrong_citations(cited: Sequence[Tuple[str, Decimal]], known: Mapping[str, Decimal], at_least: int) -> List[str]:
+    """What is wrong with the values an answer quotes; empty when all of them are real.
+
+    What stands before the name, such as a topic or the ticker, may be wrong or missing. Name and number may not.
+    """
+    found = []
+    different = set()
+    for name, value in cited:
+        bare = next((b for b in map(_without_topic, known) if name == b or name.endswith(f".{b}")), name)
+        different.add(bare)
+        if any(_without_topic(other) == bare and shown(value) == number for other, number in known.items()):
+            continue
+        if name not in known:
+            found.append(f"{name} has no number here, use a value that has one")
+        else:
+            found.append(f"{name} is {known[name]:f}, not {value:f}")
+    if len(different) < at_least:
+        found.append(f"quote at least {at_least} different values")
+    return found
+
+
+# Lengths of time, years and names such as S&P 500, 5G or 10-K are no claims about a company.
+_NOT_A_CLAIM = re.compile(r"S&P\s*500|\b\d+-?[A-Z]+\b|\b(?:19|20)\d\d\b(?![.,]\d)|\d+\s*(?:-\s*\d+\s*)?(?:วัน|เดือน|ปี|ไตรมาส|สัปดาห์)")
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def wrong_numbers(text: str, known: Mapping[str, Decimal]) -> List[str]:
+    """Numbers in a sentence that are none of the values shown, rounded or not. The sentence gives the direction in
+    words, so the sign is left out."""
+    sizes = [abs(v) for v in known.values()]
+    found = []
+    for written in _NUMBER.findall(_NOT_A_CLAIM.sub(" ", text)):
+        number = Decimal(written.replace(",", ""))
+        step = Decimal(1).scaleb(-len(written.partition(".")[2]))
+        # Half a step either way: a last digit of 5 may have been rounded up or down
+        if not any(abs(size - number) <= step / 2 for size in sizes):
+            found.append(f"{written} in the text is not a value of this stock")
+    return found

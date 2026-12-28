@@ -4,9 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Collection, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from core.arena.models import Bar, Contestant, Correction, DayValue, Pick, Rules, Session, Settlement, Stock, Trade
+from core.arena.stock_card import Research
 
 
 class ArenaError(RuntimeError):
@@ -25,6 +26,22 @@ class StockListUnavailableError(ArenaError):
     pass
 
 
+class ResearchUnavailableError(ArenaError):
+    """The source of the full data is failing, not single stocks."""
+
+
+class AiUnavailableError(ArenaError):
+    """No answer came: the provider is down, slow or refusing. Worth asking again later."""
+
+
+class AiNotReadyError(ArenaError):
+    """The contestants that use AI need another run before the round can open."""
+
+
+class LeaseLostError(AiNotReadyError):
+    """Another run has taken over."""
+
+
 @dataclass(frozen=True)
 class Season:
     id: int
@@ -35,6 +52,29 @@ class Season:
     created_at: datetime
     last_run_at: Optional[datetime] = None
     last_error: Optional[str] = None
+    ai: Optional["AiSetup"] = None
+
+
+@dataclass(frozen=True)
+class AiSetup:
+    """The model and the instructions, kept for the whole season."""
+
+    model: str
+    prompts: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class AiAnswer:
+    """One answer, never changed. The last attempt of a step says how it ended."""
+
+    contestant_id: str
+    step: str
+    attempt: int
+    status: str  # ok, rejected or gave_up
+    answered_at: datetime
+    model: Optional[str] = None  # as reported by the provider
+    content: Mapping[str, Any] = field(default_factory=dict)
+    problems: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
@@ -53,6 +93,18 @@ class Decision:
     contestant_id: str
     picks: Tuple[Pick, ...]
     seed: Optional[int]
+    status: str = "chosen"  # for an AI: debated, undebated, or kept when it has no new portfolio
+
+
+@dataclass(frozen=True)
+class Prediction:
+    """A guess about one round, for fun: it changes nothing in the contest."""
+
+    round_number: int
+    who: str  # you or monkey
+    champion: str
+    below_monkey: Optional[str]  # None: nobody does worse than the monkey
+    made_at: datetime
 
 
 @dataclass(frozen=True)
@@ -82,6 +134,7 @@ class StockList:
     built_at: datetime
     recipe_version: str
     stocks: Sequence[Stock]
+    rows: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # name, sector, values, flags, next_earnings
 
 
 class ArenaStorePort(Protocol):
@@ -90,7 +143,8 @@ class ArenaStorePort(Protocol):
     def latest_season(self) -> Optional[Season]: ...
 
     def create_season(
-        self, practice: bool, first_month: str, rules: Rules, contestants: Sequence[Contestant], now: datetime
+        self, practice: bool, first_month: str, rules: Rules, contestants: Sequence[Contestant], now: datetime,
+        ai: Optional[AiSetup] = None,
     ) -> Season:
         """Raises SeasonConflictError while another season is active."""
         ...
@@ -105,8 +159,38 @@ class ArenaStorePort(Protocol):
 
     def rounds(self, season_id: int) -> List[Round]: ...
 
-    def open_round(self, season_id: int, opened: Round, packet: RoundPacket, decisions: Sequence[Decision]) -> bool:
-        """False when the round was opened by another run or the season has ended."""
+    def open_round(self, season_id: int, opened: Round, packet: RoundPacket, decisions: Sequence[Decision], guess: Prediction) -> bool:
+        """`guess` is the monkey's. False when the round was opened by another run or the season has ended."""
+        ...
+
+    def predictions(self, season_id: int) -> List[Prediction]: ...
+
+    def add_prediction(self, season_id: int, prediction: Prediction) -> bool:
+        """False when the same one has guessed for that round before."""
+        ...
+
+    # The day a round opens, before it is open. Everything here is kept; nothing is written twice.
+
+    def take_lease(self, season_id: int, holder: str, now: datetime, until: datetime) -> bool:
+        """Take or extend the right to prepare a round. False while another run has it."""
+        ...
+
+    def end_lease(self, season_id: int, holder: str) -> None: ...
+
+    def preparation(self, season_id: int, day: date) -> Dict[str, Any]:
+        """Parts frozen for the round of that day, by name."""
+        ...
+
+    def save_preparation(self, season_id: int, holder: str, day: date, part: str, payload: Mapping[str, Any]) -> None:
+        """Raises LeaseLostError."""
+        ...
+
+    def answers(self, season_id: int, day: date) -> List[AiAnswer]:
+        """In the order of contestant, step and attempt."""
+        ...
+
+    def save_answer(self, season_id: int, holder: str, day: date, answer: AiAnswer) -> None:
+        """Raises LeaseLostError, also when this attempt was saved before."""
         ...
 
     def decisions(self, season_id: int) -> List[Decision]: ...
@@ -149,4 +233,40 @@ class StockListPort(Protocol):
 
     def refresh(self) -> StockList:
         """Build a new list and wait for it. Raises StockListUnavailableError."""
+        ...
+
+
+class ResearchPort(Protocol):
+    def fetch(self, symbols: Sequence[str]) -> Dict[str, Research]:
+        """Full data of the stocks it could get. Raises ResearchUnavailableError."""
+        ...
+
+    def economy_written_on(self) -> Optional[date]:
+        """The Thai day of the latest report on the economy."""
+        ...
+
+    def refresh_economy(self, still_here: Callable[[], None]) -> None:
+        """Write a new report from fresh data, which takes minutes; `still_here` is called all the while.
+
+        Raises ResearchUnavailableError.
+        """
+        ...
+
+    def macro(self, today: date, max_age: int) -> Dict[str, Any]:
+        """The economy, the same for everybody; parts that cannot be read are left empty."""
+        ...
+
+
+class ContestantAiPort(Protocol):
+    def setup(self) -> AiSetup:
+        """The model and instructions a season starting now would use."""
+        ...
+
+    def ask(
+        self, setup: AiSetup, school: str, task: str, data: Mapping[str, Any], rejected: Optional[AiAnswer] = None
+    ) -> Tuple[Mapping[str, Any], Optional[str]]:
+        """The answer and the model that gave it. `rejected` is the answer to correct. Raises AiUnavailableError.
+
+        An answer that cannot be read is an empty one.
+        """
         ...

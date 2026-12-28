@@ -4,7 +4,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from datetime import date
 from decimal import Decimal
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 HUNDRED = Decimal(100)
 
@@ -58,3 +58,14 @@ def champion(gains: Mapping[str, Decimal]) -> Optional[str]:
 def places(excess: Mapping[str, Decimal]) -> Dict[str, int]:
     """1 for the best; equal results share a place."""
     return {name: 1 + sum(other > value for other in excess.values()) for name, value in excess.items()}
+
+
+def below(gains: Mapping[str, Decimal], name: str) -> Set[str]:
+    """Who did worse than `name` in a round."""
+    return {other for other, value in gains.items() if value < gains[name]}
+
+
+def record(ours: Sequence[Decimal], theirs: Sequence[Decimal]) -> Tuple[int, int, int]:
+    """Rounds won, lost and drawn."""
+    pairs = list(zip(ours, theirs))
+    return sum(a > b for a, b in pairs), sum(a < b for a, b in pairs), sum(a == b for a, b in pairs)

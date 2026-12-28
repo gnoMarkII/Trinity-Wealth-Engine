@@ -14,10 +14,13 @@ def is_active(conn: sqlite3.Connection, season_id: int) -> bool:
     return row is not None and row["status"] == "active"
 
 
-def insert_season(conn: sqlite3.Connection, practice: bool, first_month: str, rules_json: str, created_at: str) -> int:
+def insert_season(
+    conn: sqlite3.Connection, practice: bool, first_month: str, rules_json: str, created_at: str, ai_json: Optional[str]
+) -> int:
     cursor = conn.execute(
-        "INSERT INTO arena_seasons(status, practice, first_month, rules_json, created_at) VALUES ('active', ?, ?, ?, ?)",
-        (int(practice), first_month, rules_json, created_at),
+        "INSERT INTO arena_seasons(status, practice, first_month, rules_json, created_at, ai_json)"
+        " VALUES ('active', ?, ?, ?, ?, ?)",
+        (int(practice), first_month, rules_json, created_at, ai_json),
     )
     return int(cursor.lastrowid or 0)
 
@@ -39,7 +42,12 @@ _COLUMNS: Dict[str, Tuple[str, ...]] = {
     "arena_contestants": ("seq", "contestant_id", "name", "kind", "recipe"),
     "arena_rounds": ("number", "month", "submitted_at", "fill_on", "list_as_of", "recipe_version"),
     "arena_packets": ("round_number", "payload_json"),
-    "arena_decisions": ("round_number", "contestant_id", "picks_json", "seed"),
+    "arena_decisions": ("round_number", "contestant_id", "picks_json", "seed", "status"),
+    "arena_preparations": ("day", "part", "payload_json"),
+    "arena_ai_answers": (
+        "day", "contestant_id", "step", "attempt", "status", "answered_at", "model", "content_json", "problems_json",
+    ),
+    "arena_predictions": ("round_number", "who", "champion", "below_monkey", "made_at"),
     "arena_prices": ("day", "symbol", "open", "close", "dividend", "split"),
     "arena_corrections": ("symbol", "ex_day", "kind", "amount", "booked_on"),
     "arena_settlements": ("symbol", "price", "source", "confirmed_at", "effective_on"),
@@ -63,6 +71,32 @@ def rows(conn: sqlite3.Connection, table: str, season_id: int) -> List[sqlite3.R
     return conn.execute(
         f"SELECT {', '.join(columns)} FROM {table} WHERE season_id = ? ORDER BY {', '.join(columns[:2])}", (season_id,)
     ).fetchall()
+
+
+def rows_of_day(conn: sqlite3.Connection, table: str, season_id: int, day: str) -> List[sqlite3.Row]:
+    return conn.execute(
+        f"SELECT {', '.join(_COLUMNS[table])} FROM {table} WHERE season_id = ? AND day = ? ORDER BY rowid", (season_id, day)
+    ).fetchall()
+
+
+def take_lease(conn: sqlite3.Connection, season_id: int, holder: str, now: str, until: str) -> bool:
+    """Times are ISO text in UTC, so they compare as text."""
+    cursor = conn.execute(
+        "INSERT INTO arena_leases(season_id, holder, expires_at) VALUES (?, ?, ?)"
+        " ON CONFLICT(season_id) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at"
+        " WHERE arena_leases.holder = excluded.holder OR arena_leases.expires_at <= ?",
+        (season_id, holder, until, now),
+    )
+    return cursor.rowcount == 1
+
+
+def end_lease(conn: sqlite3.Connection, season_id: int, holder: str) -> None:
+    conn.execute("DELETE FROM arena_leases WHERE season_id = ? AND holder = ?", (season_id, holder))
+
+
+def has_lease(conn: sqlite3.Connection, season_id: int, holder: str) -> bool:
+    row = conn.execute("SELECT holder FROM arena_leases WHERE season_id = ?", (season_id,)).fetchone()
+    return row is not None and row["holder"] == holder
 
 
 def next_seq(conn: sqlite3.Connection, season_id: int) -> int:

@@ -1,0 +1,238 @@
+"""Full data of single stocks and the state of the economy, from the tools the app already has.
+
+Only the fields named here pass on. The signals also hold summaries from the user's own notes and scores made
+with them; a few companies would have an advantage, and private notes have no place in the league.
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+from decimal import Decimal
+import json
+import logging
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+
+from application.arena.packet_builder import macro_view
+from application.arena.ports import ResearchUnavailableError
+from core.arena.stock_card import Research
+from core.market_calendar import BANGKOK_TZ
+from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
+from tools.market.equity_quant_tool import compute_equity_quant_signals
+
+log = logging.getLogger(__name__)
+
+AT_ONCE = 4  # Yahoo refuses more
+SPARSE = 7  # empty values; a company that lacks this many was often answered only in part
+MILLION = Decimal(1_000_000)
+# Values that need the cash flow or the debt of an ordinary company
+NOT_FOR_LENDERS = frozenset({
+    "roic_pct", "fcf_yield_pct", "fcf_margin_pct", "cash_flow_to_net_income", "interest_coverage", "net_debt_to_ebitda",
+    "solvency_score", "growth_in_price_pct", "current_ratio", "accruals_ratio", "f_score",
+})
+PLAIN = {
+    "value_score": "value_score", "quality_score": "quality_score", "growth_score": "growth_score",
+    "momentum_score": "momentum_score", "dividend_score": "dividend_score", "solvency_score": "solvency_score",
+    "revenue_growth_pct": "revenue_growth_yoy_pct", "net_income_growth_pct": "net_income_growth_yoy_pct",
+    "roic_pct": "roic_pct", "fcf_yield_pct": "fcf_yield_pct", "fcf_margin_pct": "fcf_margin_pct",
+    "cash_flow_to_net_income": "ocf_to_net_income", "interest_coverage": "interest_coverage",
+    "net_debt_to_ebitda": "net_debt_ebitda", "current_ratio": "current_ratio", "payout_ratio_pct": "payout_ratio_pct",
+    "analyst_upside_pct": "upside_pct", "pe_vs_peers_pct": "pe_vs_peer_avg_pct", "beta": "beta",
+    "eps_estimate_change_30d_pct": "eps_estimate_change_30d_pct",
+}
+
+Signals = Mapping[str, Any]
+
+
+def _num(value: Any, divide_by: Decimal = Decimal(1)) -> Optional[Decimal]:
+    if value is None or isinstance(value, bool) or value == "":
+        return None
+    try:
+        return Decimal(str(value)) / divide_by
+    except ArithmeticError:
+        return None
+
+
+def _part(signals: Signals, name: str) -> Mapping[str, Any]:
+    return signals.get(name) or {}
+
+
+def _change_pct(new: Optional[Decimal], old: Optional[Decimal]) -> Optional[Decimal]:
+    return None if new is None or not old else (new / old - 1) * 100
+
+
+def to_research(signals: Signals) -> Research:
+    fair, market = _part(signals, "reverse_dcf_result"), _part(signals, "atomic_market_snapshot")
+    insiders, owners = _part(signals, "insider_conviction"), _part(signals, "smart_money_flags")
+    is_lender = fair.get("status") == "not_applicable"
+    price = _num(market.get("analysis_price"))
+    values = {ours: _num(signals.get(theirs)) for ours, theirs in PLAIN.items()}
+
+    bought, sold = _num(insiders.get("open_market_p_value_usd"), MILLION), _num(insiders.get("open_market_s_value_usd"), MILLION)
+    has_insiders = insiders.get("data_status") == "available" and bought is not None and sold is not None
+    if is_lender:
+        upside = _num(fair.get("alternative_upside_12m_pct"))
+        margin = _num(_part(signals, "provider_ebit_margin").get("value_pct"))
+    else:
+        upside = _num(fair.get("upside_12m_pct")) if fair.get("status") == "available" and fair.get("is_actionable") else None
+        margin = _num(_part(signals, "gaap_operating_margin").get("value_pct"))
+    years = fair.get("historical_financials_3y") or []
+    margins = [_num(y.get("ebit_margin_pct")) for y in years]
+    solved = fair.get("solver_status") == "converged"
+    values.update(
+        price_usd=price,
+        operating_margin_pct=margin,
+        roe_pct=_num(_part(signals, "dupont_breakdown").get("roe_pct")),
+        fair_value_upside_pct=upside,
+        growth_in_price_pct=_num(fair.get("market_implied_growth_pct")) if solved else None,
+        insider_net_buying_usd_m=bought - sold if has_insiders and bought is not None and sold is not None else None,
+        price_vs_200d_avg_pct=_change_pct(price, _num(_part(signals, "tactical_setup").get("sma_200"))),
+        accruals_ratio=_num(_part(signals, "sloan_accrual").get("sloan_accrual_ratio")),
+        f_score=_num(_part(signals, "piotroski_breakdown").get("f_score")),
+        short_interest_pct=_num(owners.get("short_interest_pct")),
+        terminal_value_pct=_num(_part(fair, "valuation_sanity_audit").get("terminal_value_pct_of_ev")),
+        operating_margin_change_pts=(
+            margins[-1] - margins[-2] if len(margins) > 1 and margins[-1] is not None and margins[-2] is not None else None
+        ),
+    )
+    flags = [str(f) for f in signals.get("data_quality_flags") or []]
+    return Research(
+        values=values,
+        not_used=NOT_FOR_LENDERS if is_lender else frozenset(),
+        topics=_topics(signals, fair, insiders, owners, years),
+        warnings=[f"ข้อมูลมีปัญหา: {f}" for f in flags if categorize_equity_flag(f) is EquityFlagCategory.ISSUE],
+        as_of=str(market.get("analysis_price_as_of") or ""),
+    )
+
+
+def _topics(
+    signals: Signals, fair: Mapping[str, Any], insiders: Mapping[str, Any], owners: Mapping[str, Any], years: List[Any]
+) -> Dict[str, Dict[str, Optional[Decimal]]]:
+    model = _part(signals, "dcf_result")
+    cases = model.get("scenarios") or {}
+    audit = _part(fair, "valuation_sanity_audit")
+    statements: Dict[str, Optional[Decimal]] = {}
+    for y in years:
+        year = str(y.get("fiscal_year", "")).rstrip("AE")
+        statements.update({
+            f"revenue_usd_m_{year}": _num(y.get("revenue"), MILLION),
+            f"revenue_growth_pct_{year}": _num(y.get("revenue_growth_pct")),
+            f"gross_margin_pct_{year}": _num(y.get("gross_margin_pct")),
+            f"operating_margin_pct_{year}": _num(y.get("ebit_margin_pct")),
+            f"free_cash_flow_usd_m_{year}": _num(y.get("fcf"), MILLION),
+            f"capex_usd_m_{year}": _num(y.get("capex"), MILLION),
+        })
+    peers = {
+        "peer_count": _num(signals.get("peer_count")),
+        "pe_vs_peers_pct": _num(signals.get("pe_vs_peer_avg_pct")),
+        "peer_score": _num(signals.get("peer_relative_score")),
+    }
+    for kpi in _part(signals, "sector_kpis").get("kpis") or []:
+        if kpi.get("status") == "available":
+            peers[f"{kpi['name']} [{kpi.get('unit')}]"] = _num(kpi.get("value"))
+    return {
+        "valuation": {
+            **{f"{case}_target_usd": _num((cases.get(case) or {}).get("target_price")) for case in ("bear", "base", "bull")},
+            "book_value_model_target_usd": _num(fair.get("alternative_target_price_12m")),
+            "cost_of_capital_pct": _num(model.get("wacc_pct")),
+            "far_future_share_pct": _num(audit.get("terminal_value_pct_of_ev")),
+            "exit_multiple_target_usd": _num(fair.get("target_price_exit_multiple_12m")),
+        },
+        "statements": statements,
+        "estimates": {
+            "analysts": _num(fair.get("analyst_count")),
+            "target_low_usd": _num(fair.get("consensus_target_low")),
+            "target_mean_usd": _num(fair.get("consensus_target_price")),
+            "target_high_usd": _num(fair.get("consensus_target_high")),
+            "eps_raised_minus_cut_30d": _num(signals.get("eps_revision_net_30d")),
+            "eps_estimate_change_30d_pct": _num(signals.get("eps_estimate_change_30d_pct")),
+        },
+        "insiders": {
+            "bought_usd_m_90d": _num(insiders.get("open_market_p_value_usd"), MILLION),
+            "sold_usd_m_90d": _num(insiders.get("open_market_s_value_usd"), MILLION),
+            "sold_by_plan_usd_m_90d": _num(insiders.get("rule_10b5_1_s_value_usd"), MILLION),
+            "purchases_90d": _num(insiders.get("open_market_p_count_90d")),
+            "sales_90d": _num(insiders.get("open_market_s_count_90d")),
+            "insiders_own_pct": _num(owners.get("insider_ownership_pct")),
+            "short_interest_pct": _num(owners.get("short_interest_pct")),
+        } if insiders.get("data_status") == "available" else {},
+        "peers": peers,
+    }
+
+
+def _gaps(found: Research) -> int:
+    return sum(value is None and name not in found.not_used for name, value in found.values.items())
+
+
+def _filled(first: Research, second: Research) -> Research:
+    def size(numbers: Mapping[str, Optional[Decimal]]) -> int:
+        return sum(v is not None for v in numbers.values())
+
+    return Research(
+        values={name: second.values[name] if value is None else value for name, value in first.values.items()},
+        # A bank is only told from another company when its accounts were read
+        not_used=first.not_used | second.not_used,
+        topics={t: max(first.topics[t], second.topics[t], key=size) for t in first.topics},
+        warnings=list(dict.fromkeys([*first.warnings, *second.warnings])),
+        as_of=first.as_of or second.as_of,
+    )
+
+
+class ArenaResearch:
+    """The readers of the economy come from outside, because this module may not know the web server."""
+
+    def __init__(
+        self,
+        report: Callable[[], Optional[Mapping[str, Any]]],
+        rotation: Callable[[], Optional[Mapping[str, Any]]],
+        calendar: Callable[[], Optional[Mapping[str, Any]]],
+        refresh: Callable[[Callable[[], None]], None] = lambda still_here: None,
+        signals: Callable[[str], str] = lambda symbol: compute_equity_quant_signals.func(symbol, "US"),  # type: ignore[attr-defined]
+    ) -> None:
+        self._readers = {"report": report, "rotation": rotation, "calendar": calendar}
+        self._refresh = refresh
+        self._signals = signals
+
+    def fetch(self, symbols: Sequence[str]) -> Dict[str, Research]:
+        with ThreadPoolExecutor(AT_ONCE, thread_name_prefix="arena-research") as pool:
+            answers = list(pool.map(self._one, symbols))
+            found = {symbol: r for symbol, r in zip(symbols, answers) if r is not None}
+            # Yahoo turns down single requests now and then, each time others. Asked once more, the gaps mostly close.
+            again = [symbol for symbol in symbols if symbol not in found or _gaps(found[symbol]) >= SPARSE]
+            for symbol, second in zip(again, list(pool.map(self._one, again))):
+                if second is not None:
+                    found[symbol] = _filled(found[symbol], second) if symbol in found else second
+        if symbols and not found:
+            raise ResearchUnavailableError("ดึงข้อมูลเชิงลึกของหุ้นไม่สำเร็จ")
+        return found
+
+    def _one(self, symbol: str) -> Optional[Research]:
+        try:
+            # The tool reports a failure as text that is not JSON.
+            signals = json.loads(self._signals(symbol))
+            found = to_research(signals)
+        except Exception as exc:
+            log.warning("[ARENA RESEARCH] | %s | no data: %s", symbol, type(exc).__name__)
+            return None
+        return found if found.values.get("price_usd") is not None else None
+
+    def economy_written_on(self) -> Optional[date]:
+        try:
+            written = datetime.fromisoformat(str((self._readers["report"]() or {}).get("evaluated_at")).replace("Z", "+00:00"))
+        except Exception as exc:
+            log.warning("[ARENA RESEARCH] | report | not available: %s", type(exc).__name__)
+            return None
+        # Without a zone it is the time of this computer
+        return (written if written.tzinfo else written.replace(tzinfo=BANGKOK_TZ)).astimezone(BANGKOK_TZ).date()
+
+    def refresh_economy(self, still_here: Callable[[], None]) -> None:
+        self._refresh(still_here)
+
+    def macro(self, today: date, max_age: int) -> Dict[str, Any]:
+        parts: Dict[str, Optional[Mapping[str, Any]]] = {}
+        for name, read in self._readers.items():
+            try:
+                parts[name] = read()
+            except Exception as exc:
+                log.warning("[ARENA RESEARCH] | %s | not available: %s", name, type(exc).__name__)
+                parts[name] = None
+        return macro_view(parts["report"], parts["rotation"], parts["calendar"], today, max_age)

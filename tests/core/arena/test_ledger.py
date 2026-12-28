@@ -194,3 +194,24 @@ def test_late_split_of_a_stock_without_a_price_keeps_its_value():
     late = Correction("A", DAYS[1], "split", D(2), booked_on=DAYS[2])
     book = run([order(A=0.1)], [{"A": bar(100, 100)}, {}, {}], corrections=[late])
     assert [d.value for d in book.days] == [D(1000)] * 3
+
+
+def test_a_round_that_keeps_the_portfolio_trades_nothing():
+    days = [{"A": bar(100 + n, 100 + n)} for n in range(4)]
+    kept = run([order(0, A=0.5), Rebalance(DAYS[2], (), keep=True)], days)
+    assert (len(kept.trades), kept.holdings[0].shares) == (1, D(5))
+    assert run([order(0, A=0.5), Rebalance(DAYS[2], ())], days).holdings == ()  # no picks means cash
+
+
+def test_keeping_starts_the_peak_again_after_the_loss_limit():
+    days = [{"A": bar(p, p)} for p in (100, 80, 80, 80, 80)]
+    assert run([order(0, A=1)], days).stop_level == D("0.15")
+    book = run([order(0, A=1), Rebalance(DAYS[3], (), keep=True)], days)
+    assert book.stop_level is None and len(book.trades) == 2
+
+
+def test_a_stock_marked_hold_is_never_bought():
+    days = [{"A": bar(100, 100)}, {"A": bar(50, 50)}]
+    hold = lambda weight: Rebalance(DAYS[1], (Pick("A", D(weight), hold=True),))
+    assert len(run([order(0, A=0.1), hold("0.10")], days).trades) == 1  # a normal order would buy after the fall
+    assert [t.side for t in run([order(0, A=0.1), hold("0.01")], days).trades] == ["buy", "sell"]

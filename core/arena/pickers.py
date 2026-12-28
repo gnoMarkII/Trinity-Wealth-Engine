@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from decimal import ROUND_DOWN, Decimal
 import random
-from typing import Iterable, List, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from core.arena.models import BENCHMARK, Contestant, Pick, Rules, Stock
 
@@ -83,6 +83,12 @@ def monkey_picks(stocks: Sequence[Stock], seed: int, rules: Rules) -> Tuple[Pick
     return tuple(Pick(s.symbol, weight, reasons[i % len(reasons)]) for i, s in enumerate(chosen))
 
 
+def monkey_guess(players: Sequence[str], seed: int) -> Tuple[str, Optional[str]]:
+    """Who wins the round and who does worse than the monkey, or nobody. It may well bet on itself."""
+    rng = random.Random(seed)
+    return rng.choice(players), rng.choice([None, *(p for p in players if p != "monkey")])
+
+
 def random_books(pool: Sequence[Stock], seed: int, rules: Rules) -> List[Tuple[str, ...]]:
     rng = random.Random(seed)
     return [tuple(s.symbol for s in _draw(pool, rng, rules)) for _ in range(rules.random_books)]
@@ -98,6 +104,8 @@ def choose(contestant: Contestant, stocks: Sequence[Stock], pool: Sequence[Stock
         return formula_picks(pool, contestant.recipe or "", rules)
     if contestant.kind == "monkey":
         return monkey_picks(stocks, seed, rules)
+    if not contestant.is_benchmark:
+        raise ValueError(f"{contestant.id} does not choose by a formula")
     if contestant.id == "spy":
         return (Pick(BENCHMARK, Decimal(1)),)
     weight = equal_weight(len(pool))

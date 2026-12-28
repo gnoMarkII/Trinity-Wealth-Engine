@@ -1,0 +1,79 @@
+from decimal import Decimal as D
+
+from core.arena.debate import Draft, overlap, stocks_to_debate
+from core.arena.models import Pick
+from core.arena.stock_card import CARD_VALUES, NO_DATA, NOT_USED, Research, make_card, wrong_citations, wrong_numbers
+
+
+def book(**weights):
+    return [Pick(s, D(str(w))) for s, w in weights.items()]
+
+
+def test_card_says_why_a_value_is_missing():
+    found = Research({"roic_pct": D(9), "beta": D("1.2345")}, frozenset({"roic_pct"}))
+    card = make_card("T1", "Test", "Banks", {"pe": D("10.006")}, [], found)
+    assert list(card.values) == list(CARD_VALUES)
+    assert (card.values["pe"], card.values["beta"]) == (D("10.01"), D("1.23"))
+    assert (card.values["roic_pct"], card.values["fcf_yield_pct"]) == (NOT_USED, NO_DATA)
+    assert "roic_pct" not in card.numbers()
+    assert card.numbers()["warnings"] == len(card.warnings)
+
+
+def test_card_warns_about_values_it_does_not_show():
+    found = Research({"accruals_ratio": D("0.2"), "short_interest_pct": D(30), "fcf_margin_pct": D(5)}, warnings=["x"])
+    card = make_card("T1", "Test", "Tech", {}, ["from the list"], found)
+    assert "accruals_ratio" not in card.values
+    assert len(card.warnings) == 4
+
+
+def test_warnings_leave_out_values_that_mean_nothing_for_a_bank():
+    found = Research({"fcf_margin_pct": D(-5)}, frozenset({"fcf_margin_pct"}))
+    assert make_card("B", "Bank", "Banks", {}, [], found).warnings == ()
+
+
+def test_impossible_ratios_count_as_missing():
+    card = make_card("T1", "Test", "Tech", {}, [], Research({"interest_coverage": D(1979161572), "pe": D("NaN")}))
+    assert (card.values["interest_coverage"], card.values["pe"]) == (NO_DATA, NO_DATA)
+
+
+def test_stock_without_deep_data_is_shown_as_such():
+    card = make_card("T1", "Test", "Tech", {"pe": D(10)}, [], None)
+    assert card.values["pe"] == 10 and "Screener" in card.warnings[0]
+
+
+def test_cited_values_must_be_real():
+    known = {"pe": D("10.01"), "beta": D("1.2")}
+    assert wrong_citations([("pe", D("10.01")), ("beta", D("1.20"))], known, 2) == []
+    assert "not 11" in wrong_citations([("pe", D(11)), ("beta", D("1.2"))], known, 2)[0]
+    assert "roe has no number" in wrong_citations([("roe", D(1)), ("pe", D("10.01"))], known, 2)[0]
+    opened = {"valuation.base_target_usd": D(50), "pe": D(9)}
+    assert wrong_citations([("base_target_usd", D(50)), ("valuation.pe", D(9))], opened, 2) == []
+    assert wrong_citations([("T1.valuation.base_target_usd", D(50)), ("table.pe", D(9))], opened, 2) == []
+    assert len(wrong_citations([("base_target_usd", D(51)), ("pe", D(9))], opened, 1)) == 1
+    assert "at least 2" in wrong_citations([("pe", D(9)), ("valuation.pe", D(9))], opened, 2)[0]
+    assert "at least 2" in wrong_citations([("pe", D("10.01")), ("pe", D("10.01"))], known, 2)[0]
+
+
+def test_debate_takes_favourites_once_then_the_widest_disagreements():
+    drafts = {
+        "a": Draft(book(X=0.05, P=0.10, Q=0.08), "X"),
+        "b": Draft(book(X=0.05, R=0.02), "X", frozenset({"P", "Q"})),
+        "c": Draft(book(Y=0.05), "Y", frozenset({"Q"})),
+    }
+    assert stocks_to_debate(drafts, 6) == ["X", "Y", "Q", "P"]  # Q: 0.08 x 2 against, P: 0.10 x 1; nobody minds R
+    assert stocks_to_debate(drafts, 3) == ["X", "Y", "Q"]
+
+
+def test_overlap_is_the_shared_weight_of_every_pair():
+    assert overlap([book(A=0.5, B=0.5), book(A=0.2, C=0.8)]) == 20
+    assert overlap([book(A=1), book(A=1), book(B=1)]) == D(100) / 3
+    assert overlap([book(A=1)]) is None
+
+
+def test_numbers_in_a_sentence_must_be_values_of_the_stock():
+    known = {"revenue_growth_pct": D("-7.25"), "pe": D("19.5"), "statements.revenue_usd_m_2026": D(12345)}
+    fine = "รายได้ลดลง 7.25% หรือราว 7.3% ใน 12 เดือน P/E 19.5 เทียบ S&P 500 รายได้ปี 2026 คือ 12,345 ล้าน ราคาต่ำกว่าเฉลี่ย 200 วัน และขายอุปกรณ์ 5G"
+    assert wrong_numbers(fine, known) == []
+    assert wrong_numbers("รายได้โต 12% และ P/E 19.4", known) == [
+        "12 in the text is not a value of this stock", "19.4 in the text is not a value of this stock",
+    ]

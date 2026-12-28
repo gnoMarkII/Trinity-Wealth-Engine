@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 
 from fastapi import FastAPI
@@ -8,7 +9,7 @@ from api import config
 from api.auth import require_session
 from api.dependencies import get_arena_service
 from api.routers.arena_router import router
-from tests.application.arena.test_service import START, League
+from tests.application.arena.league import RULES, START, League
 
 
 @pytest.fixture
@@ -50,6 +51,57 @@ def test_a_season_from_start_to_stop(web, league):
     assert web.post("/api/arena/season/stop").status_code == 204
     assert web.post("/api/arena/season/stop").status_code == 409
     assert web.get("/api/arena").json()["season"]["status"] == "stopped"
+
+
+def test_the_debate_of_a_round(web, league):
+    assert web.get("/api/arena/rounds/1/talk").status_code == 404
+    league.service = league.make(rules=replace(RULES, alike_before=5))
+    web.post("/api/arena/season", json={"practice": False})
+
+    def swap(answer):
+        """Growth sells its favourite because of what value said."""
+        draft = league.ai._draft("growth", swap.data)
+        gone = draft["favourite"]
+        draft["picks"] = [p for p in draft["picks"] if p["symbol"] != gone]
+        return {"keep_draft": False, "picks": draft["picks"], "favourite": draft["picks"][0]["symbol"],
+                "changes": [{"school": "value", "symbol": gone, "why": "หนี้สูงกว่าที่คิด"},
+                            {"school": "growth", "symbol": gone, "why": "ความเห็นของตัวเอง"}]}
+
+    real = league.ai._draft
+    def draft(school, data):
+        if school == "growth":
+            swap.data = data
+        return real(school, data)
+    league.ai._draft = draft
+    league.ai.replace[("growth", "final")] = [swap]
+    league.at(START)
+    talk = web.get("/api/arena/rounds/1/talk").json()
+    assert [p["id"] for p in talk["players"]] == ["ai-value", "ai-growth", "ai-quality", "ai-macro"]
+    stocks = [s["symbol"] for s in talk["stocks"]]
+    assert stocks and all([c["symbol"] for c in p["comments"]] == stocks for p in talk["players"])
+    growth, value = talk["players"][1], talk["players"][0]
+    assert (growth["tease"], value["moves"]) == ("แซวจาก growth", [])
+    assert [(m["from_pct"], m["to_pct"]) for m in growth["moves"]] == [(8, 0)]
+    assert growth["because"] == [{"symbol": growth["moves"][0]["symbol"], "contestant": "ai-value", "why": "หนี้สูงกว่าที่คิด"}]
+    # Two lists share at most three names, so only a target this low is missed
+    assert talk["overlap_before_pct"] > 5 and talk["overlap_after_pct"] is not None and talk["too_alike"] is True
+    shown = web.get("/api/arena/contestants/ai-growth").json()
+    assert shown["ai_status"] == "debated"
+    assert shown["ordered"][0]["cites"] == [{"name": "roic_pct", "value": 10}, {"name": "beta", "value": 1.1}]
+
+
+def test_guessing_the_round(web, league):
+    guess = {"round_number": 1, "champion": "ai-macro", "below_monkey": None}
+    assert web.post("/api/arena/predictions", json=guess).status_code == 409
+    web.post("/api/arena/season", json={"practice": False})
+    assert web.post("/api/arena/predictions", json={**guess, "champion": "spy"}).status_code == 422
+    assert web.post("/api/arena/predictions", json={**guess, "champion": "monkey", "below_monkey": "monkey"}).status_code == 422
+    assert web.post("/api/arena/predictions", json=guess).status_code == 201
+    assert web.post("/api/arena/predictions", json=guess).status_code == 409  # locked
+    guessing = web.get("/api/arena").json()["guessing"]
+    assert guessing["round"]["mine"] == {"champion": "ai-macro", "below_monkey": None} and guessing["round"]["closes_at"].startswith("2027-01-04T20:00")
+    league.at(START, 20)
+    assert web.post("/api/arena/predictions", json=guess).status_code == 409
 
 
 def test_unknown_contestant_and_bad_settlements(web, league):

@@ -61,6 +61,7 @@ class _Book:
         self._price: Dict[str, Decimal] = {}
         self._missing: Dict[str, int] = defaultdict(int)
         self._targets: Dict[str, Decimal] = {}  # weights still to be traded
+        self._never_buy: Set[str] = set()
         self._sales: Dict[str, Decimal] = {}  # shares the drawdown rule still has to sell, as a fraction
         self._peak = rules.start_cash
         self._stop_level: Optional[Decimal] = None
@@ -107,9 +108,11 @@ class _Book:
 
     def rebalance(self, order: Rebalance, bars: Mapping[str, Bar]) -> None:
         """Replaces whatever was still waiting. The peak starts again if the drawdown rule had fired."""
-        self._sales = {}
-        self._targets = {symbol: ZERO for symbol in self._shares}
-        self._targets.update({p.symbol: p.weight for p in order.picks if p.symbol not in self._settled})
+        if not order.keep:
+            self._sales = {}
+            self._targets = {symbol: ZERO for symbol in self._shares}
+            self._targets.update({p.symbol: p.weight for p in order.picks if p.symbol not in self._settled})
+            self._never_buy = {p.symbol for p in order.picks if p.hold}
         self._missing = defaultdict(int, {s: n for s, n in self._missing.items() if s in self._shares})
         if self._stop_level is not None:
             self._peak = self._worth_at_open(bars)
@@ -137,7 +140,8 @@ class _Book:
             price = opens.get(symbol) or self._price.get(symbol)
             gap = worth * weight - (self._shares.get(symbol, ZERO) * price if price else ZERO)
             if gap > 0:
-                to_buy[symbol] = gap
+                if symbol not in self._never_buy:
+                    to_buy[symbol] = gap
             elif symbol in opens and symbol in self._shares:
                 held = self._shares[symbol]
                 self._sell(session.day, symbol, held if weight == 0 else _whole_steps(-gap / opens[symbol]), opens[symbol], "rebalance")

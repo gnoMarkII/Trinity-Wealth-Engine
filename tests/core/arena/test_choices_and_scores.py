@@ -7,7 +7,7 @@ import pytest
 from core.arena import scoring
 from core.arena.models import CONTESTANTS, Pick, Rules, Stock
 from core.arena.pickers import build_pool, choose, formula_picks, monkey_picks, random_books
-from core.arena.rules import entry_day, fill_day, first_month, next_entry_day, sessions_between, violations
+from core.arena.rules import entry_day, fill_day, first_month, must_not_buy, next_entry_day, sessions_between, violations
 from core.market_calendar import BANGKOK_TZ
 
 RULES = Rules(random_books=50)
@@ -46,7 +46,7 @@ def test_formula_with_too_few_stocks_keeps_the_rest_in_cash():
     assert [p.weight for p in picks] == [D("0.083333")] * 5
 
 
-@pytest.mark.parametrize("contestant", [c for c in CONTESTANTS if not c.is_benchmark], ids=lambda c: c.id)
+@pytest.mark.parametrize("contestant", [c for c in CONTESTANTS if c.kind in ("formula", "monkey")], ids=lambda c: c.id)
 def test_every_contestant_keeps_the_rules(contestant):
     everything = stocks()
     pool = build_pool(everything, RULES)
@@ -76,7 +76,22 @@ def test_draws_repeat_with_the_seed_whatever_the_order_of_the_list():
 def test_violations_name_what_is_wrong():
     picks = [Pick("A", D("0.2")), Pick("B", D("0.2")), Pick("X", D("0.7"))]
     found = " | ".join(violations(picks, {"A": "Tech", "B": "Tech"}, ["A", "B"], RULES))
-    assert all(part in found for part in ("list: X", "one stock: A, B, X", "more than the portfolio", "one sector"))
+    assert all(part in found for part in ("X: not on the list", "A: above the limit of one stock", "110.0%, more than"))
+    crowded = [Pick(s, D("0.1")) for s in "ABCD"]
+    assert "A: Tech adds up to 40.0%" in violations(crowded, dict.fromkeys("ABCD", "Tech"), "ABCD", RULES)[0]
+
+
+def test_what_is_held_may_stay_above_a_limit_but_not_grow():
+    held = {"A": D("0.13"), "OLD": D("0.05")}
+    sectors = {"A": "Tech", "OLD": "Banks"}
+    assert violations([Pick("A", D("0.13")), Pick("OLD", D("0.05"))], sectors, ["A"], RULES, held) == []
+    assert len(violations([Pick("A", D("0.14")), Pick("OLD", D("0.06"))], sectors, ["A"], RULES, held)) == 2
+    assert set(must_not_buy([Pick("A", D("0.13")), Pick("OLD", D("0.05"))], sectors, ["A"], RULES)) == {"A", "OLD"}
+
+
+def test_only_benchmarks_get_the_whole_list_without_choosing():
+    with pytest.raises(ValueError):
+        choose(CONTESTANTS[0], stocks(), stocks(), 1, RULES)
 
 
 def test_orders_fill_at_the_first_open_after_them():
@@ -118,3 +133,8 @@ def test_scores():
     assert scoring.champion({"a": D(1), "b": D(2)}) == "b"
     assert scoring.champion({"a": D(2), "b": D(2)}) is None
     assert scoring.places({"a": D(1), "b": D(3), "c": D(3)}) == {"a": 3, "b": 1, "c": 1}
+
+
+def test_rounds_against_a_rival_and_who_is_below_the_monkey():
+    assert scoring.record([D(1), D(2), D(3)], [D(0), D(2), D(4)]) == (1, 1, 1)
+    assert scoring.below({"monkey": D(1), "a": D(0), "b": D(1), "c": D(2)}, "monkey") == {"a"}

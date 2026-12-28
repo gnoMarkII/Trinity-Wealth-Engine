@@ -27,6 +27,21 @@ class Rules:
     max_list_age: int = 3  # sessions, when the stock list could not be refreshed
     rounds: int = 6
     rounds_to_rank: int = 3
+    # Contestants that use AI
+    min_picks: int = 10
+    max_picks: int = 15
+    proposals: int = 25  # stocks each names, best first; its own list is drafted from them
+    shortlist: int = 15
+    shortlist_shared: int = 3  # names two own lists may have in common
+    shortlist_per_sector: int = 4
+    card_groups: int = 4
+    topics: int = 10  # full data each may ask to open
+    debate_stocks: int = 6
+    max_borrowed: int = 3  # stocks proposed by others that may be taken over after the debate
+    # Percent of weight the AI portfolios have in common, above which the page warns
+    alike_before: int = 25
+    alike_after: int = 35
+    macro_max_age: int = 7  # days, for the report; older ones leave only the raw numbers
 
     def to_dict(self) -> Dict[str, Any]:
         return {f.name: v if isinstance(v := getattr(self, f.name), int) else str(v) for f in fields(self)}
@@ -40,8 +55,8 @@ class Rules:
 class Contestant:
     id: str
     name: str
-    kind: str  # formula, monkey or benchmark
-    recipe: Optional[str] = None
+    kind: str  # ai, formula, monkey or benchmark
+    recipe: Optional[str] = None  # for an AI, its school
 
     @property
     def is_benchmark(self) -> bool:
@@ -49,12 +64,19 @@ class Contestant:
 
 
 CONTESTANTS: Tuple[Contestant, ...] = (
+    Contestant("ai-value", "AI Value", "ai", "value"),
+    Contestant("ai-growth", "AI Growth", "ai", "growth"),
+    Contestant("ai-quality", "AI Quality", "ai", "quality"),
+    Contestant("ai-macro", "AI Macro", "ai", "macro"),
     Contestant("formula-quality", "สูตร Quality", "formula", "quality"),
     Contestant("formula-value", "สูตร Value", "formula", "value"),
     Contestant("monkey", "ลิงปาเป้า", "monkey"),
     Contestant("spy", "S&P 500 (SPY)", "benchmark"),
     Contestant("equal-weight", "ทุกตัวในรายชื่อ น้ำหนักเท่ากัน", "benchmark"),
 )
+
+# The same idea, once with AI and once as a formula.
+RIVALS: Tuple[Tuple[str, str], ...] = (("ai-value", "formula-value"), ("ai-quality", "formula-quality"))
 
 
 @dataclass(frozen=True)
@@ -71,6 +93,7 @@ class Pick:
     symbol: str
     weight: Decimal
     reason: str = ""
+    hold: bool = False  # may shrink or stay, never be bought
 
 
 @dataclass(frozen=True)
@@ -95,6 +118,7 @@ class Rebalance:
 
     fill_on: date
     picks: Tuple[Pick, ...]
+    keep: bool = False  # a new round without a new portfolio: nothing is traded
 
 
 @dataclass(frozen=True)

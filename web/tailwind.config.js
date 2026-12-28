@@ -62,6 +62,7 @@ export default {
     // Use inside an element with [container-type:inline-size].
     plugin(({ addVariant }) => {
       addVariant('mid', '@container (min-width: 560px)')
+      addVariant('beside', '@container (min-width: 720px)')
       addVariant('wide', '@container (min-width: 910px)')
       addVariant('snug', '@container (min-width: 910px) and (max-width: 1000px)')
       addVariant('roomy', '@container (min-width: 1115px)')

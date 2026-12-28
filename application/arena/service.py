@@ -6,17 +6,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 import logging
 import secrets
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
+from application.arena.ai_round import AiRound, Portfolio, Preparing, RoundStart
+from application.arena.ai_talk import cited_values, round_talk
 from application.arena.ports import (
+    AiNotReadyError,
     ArenaError,
     ArenaPricesPort,
     ArenaStorePort,
     Booking,
     Decision,
+    Prediction,
     PricesUnavailableError,
     Round,
     RoundPacket,
@@ -27,10 +31,12 @@ from application.arena.ports import (
     StockListUnavailableError,
 )
 from core.arena import scoring
+from core.arena.debate import borrowed_stocks
 from core.arena.ledger import halted, replay
 from core.arena.models import (
     BENCHMARK,
     CONTESTANTS,
+    RIVALS,
     Bar,
     BookResult,
     Contestant,
@@ -41,9 +47,11 @@ from core.arena.models import (
     Settlement,
     Stock,
 )
-from core.arena.pickers import book_picks, build_pool, choose, random_books
+from core.arena.pickers import book_picks, build_pool, choose, monkey_guess, random_books
 from core.arena.rules import (
+    ENTRY_UNTIL,
     USE_OLD_LIST_FROM,
+    WEIGHT_STEP,
     entry_day,
     fill_day,
     first_month,
@@ -80,6 +88,7 @@ class ArenaService:
         store: ArenaStorePort,
         prices: ArenaPricesPort,
         stock_list: StockListPort,
+        ai: AiRound,
         *,
         enabled: bool,
         rules: Rules = Rules(),
@@ -89,6 +98,7 @@ class ArenaService:
         self._store = store
         self._prices = prices
         self._stock_list = stock_list
+        self._ai = ai
         self._enabled = enabled
         self._rules = rules
         self._clock = clock
@@ -101,7 +111,7 @@ class ArenaService:
             raise SeasonConflictError("สนามยังปิดอยู่ ตั้ง ARENA_ENABLED=true ในไฟล์ .env ก่อน")
         now = self._clock()
         month = month_of(next_entry_day(now)) if practice else first_month(now)
-        return self._store.create_season(practice, month, self._rules, CONTESTANTS, now)
+        return self._store.create_season(practice, month, self._rules, CONTESTANTS, now, self._ai.setup())
 
     def stop_season(self) -> None:
         season = self._store.latest_season()
@@ -121,6 +131,21 @@ class ArenaService:
             raise SeasonConflictError(f"ยืนยันราคาของ {symbol} ไปแล้ว")
         return settlement
 
+    def predict(self, number: int, champion: str, below_monkey: Optional[str]) -> Prediction:
+        """The user's guess about the coming round, or about today's until orders close. It cannot be changed."""
+        season = self._store.latest_season()
+        now = self._clock()
+        coming = None if season is None else _round_to_guess(season, self._store.rounds(season.id), now)
+        if season is None or coming is None or coming[0] != number:
+            raise SeasonConflictError("รอบนี้ปิดรับคำทายแล้ว")
+        players = {c.id for c in self._store.contestants(season.id) if not c.is_benchmark}
+        if champion not in players or below_monkey not in {None, *players} - {"monkey"}:
+            raise ValueError("ไม่มีผู้แข่งรายนี้")
+        prediction = Prediction(number, "you", champion, below_monkey, now)
+        if not self._store.add_prediction(season.id, prediction):
+            raise SeasonConflictError("ทายรอบนี้ไปแล้ว แก้คำทายไม่ได้")
+        return prediction
+
     # --- the scheduled job -----------------------------------------------------------------------
 
     def run(self) -> Dict[str, Any]:
@@ -132,6 +157,8 @@ class ArenaService:
             return {"status": "no_season"}
         done: Dict[str, Any] = {"status": "ok", "booked": [], "opened_round": None}
         problems = []
+        waiting = None
+        started = self._clock()
         try:
             done["booked"] = [day.isoformat() for day in self._book_sessions(season)]
         except ArenaError as exc:
@@ -140,58 +167,144 @@ class ArenaService:
             log.exception("[ARENA] | booking failed | season %d", season.id)
             problems.append("ปิดบัญชีไม่สำเร็จ ดูรายละเอียดใน log")
         try:
-            done["opened_round"] = self._open_round(season)
+            done["opened_round"] = self._open_round(season, started)
+        except AiNotReadyError as exc:
+            waiting = str(exc)
         except ArenaError as exc:
             problems.append(str(exc))
         except Exception:
             log.exception("[ARENA] | opening a round failed | season %d", season.id)
             problems.append("เปิดรอบไม่สำเร็จ ดูรายละเอียดใน log")
         error = " / ".join(problems) or None
-        self._store.note_run(season.id, self._clock(), error)
+        self._store.note_run(season.id, self._clock(), " / ".join(filter(None, [error, waiting])) or None)
         if error:
             done.update(status="problem", error=error)
+        elif waiting:
+            done.update(status="preparing", waiting_for=waiting)
         return done
 
     # Opening a round ------------------------------------------------------------------------------
 
-    def _open_round(self, season: Season) -> Optional[int]:
+    def _open_round(self, season: Season, started: datetime) -> Optional[int]:
         day = entry_day(self._clock())
         rounds = self._store.rounds(season.id)
         if day is None or month_of(day) < season.first_month or len(rounds) >= season.rules.rounds:
             return None
         if any(r.month == month_of(day) for r in rounds):
             return None
-        stock_list = self._list_for(day, season.rules)
+        with self._ai.preparing(season, day, started) as work:
+            return self._prepare_and_open(season, rounds, day, work)
+
+    def _prepare_and_open(self, season: Season, rounds: Sequence[Round], day: date, work: Preparing) -> Optional[int]:
+        rules = season.rules
+        players = self._store.contestants(season.id)
+        thinkers = [c for c in players if c.kind == "ai"]
+        if thinkers:
+            work.refresh_economy()
+        frozen = work.freeze("start", lambda: self._start_of(season, rounds, day, thinkers))
+        stocks = [
+            Stock(s["symbol"], s["name"], s["sector"], {k: int(v) for k, v in s["ranks"].items()}, tuple(s["member_of"]))
+            for s in frozen["stocks"]
+        ]
+        pool = build_pool(stocks, rules)
+        number = len(rounds) + 1
+        held = {c: {s: Decimal(w) for s, w in weights.items()} for c, weights in frozen["held"].items()}
+        start = RoundStart([s.symbol for s in pool], frozen["rows"], held, frozen["borrowed"], int(frozen["seed"]), frozen["macro"])
+        portfolios = work.portfolios(thinkers, start, number)
+
         now = self._clock()
         if entry_day(now) != day:
-            raise StockListUnavailableError("รายชื่อหุ้นเสร็จหลัง 20:00 น. เลื่อนรอบไปวันทำการถัดไป")
-
-        rules = season.rules
-        pool = build_pool(stock_list.stocks, rules)
-        if len(pool) < rules.picks:
-            raise StockListUnavailableError("รายชื่อหุ้นจาก Screener มีไม่พอเปิดรอบ")
-        number = len(rounds) + 1
-        decisions = []
-        for contestant in self._store.contestants(season.id):
-            seed = self._new_seed()
-            picks = choose(contestant, stock_list.stocks, pool, seed, rules)
-            decisions.append(Decision(number, contestant.id, picks, seed if contestant.kind == "monkey" else None))
-            if not contestant.is_benchmark:
-                self._check_rules(contestant, decisions[-1], stock_list.stocks, rules)
+            raise StockListUnavailableError("เตรียมรอบเสร็จหลัง 20:00 น. เลื่อนรอบไปวันทำการถัดไป")
+        decisions = [self._decide(c, number, stocks, pool, portfolios, rules) for c in players]
         in_pool = {s.symbol for s in pool}
         chosen = {p.symbol for d in decisions for p in d.picks}
+        known = {**self._stocks(season), **{s.symbol: s for s in stocks}}
         random_seed = self._new_seed()
         packet = RoundPacket(
             pool=pool,
-            outside_pool=[s for s in stock_list.stocks if s.symbol in chosen - in_pool],
+            outside_pool=[known[symbol] for symbol in sorted(chosen - in_pool - {BENCHMARK})],
             random_books=random_books(pool, random_seed, rules),
             random_seed=random_seed,
         )
-        opened = Round(number, month_of(day), now, fill_day(now), stock_list.as_of, stock_list.recipe_version)
-        if not self._store.open_round(season.id, opened, packet, decisions):
+        opened = Round(number, month_of(day), now, fill_day(now), date.fromisoformat(frozen["as_of"]), frozen["recipe_version"])
+        guess = monkey_guess([c.id for c in players if not c.is_benchmark], self._new_seed())
+        if not self._store.open_round(season.id, opened, packet, decisions, Prediction(number, "monkey", *guess, now)):
             return None
         log.info("[ARENA ROUND %d] | %d stocks on the list | fills on %s", number, len(pool), opened.fill_on)
         return number
+
+    def _decide(
+        self,
+        contestant: Contestant,
+        number: int,
+        stocks: Sequence[Stock],
+        pool: Sequence[Stock],
+        portfolios: Mapping[str, Portfolio],
+        rules: Rules,
+    ) -> Decision:
+        if contestant.kind == "ai":  # its rules were checked together with its answers
+            found = portfolios[contestant.id]
+            return Decision(number, contestant.id, found.picks, None, found.status)
+        seed = self._new_seed()
+        picks = choose(contestant, stocks, pool, seed, rules)
+        sectors = {s.symbol: s.sector for s in stocks}
+        if not contestant.is_benchmark and (broken := violations(picks, sectors, sectors, rules)):
+            raise ValueError(f"{contestant.id}: {'; '.join(broken)}")
+        return Decision(number, contestant.id, picks, seed if contestant.kind == "monkey" else None)
+
+    def _start_of(
+        self, season: Season, rounds: Sequence[Round], day: date, thinkers: Sequence[Contestant]
+    ) -> Dict[str, Any]:
+        """Everything a round is opened from, as it is on this day."""
+        stock_list = self._list_for(day, season.rules)
+        pool = build_pool(stock_list.stocks, season.rules)
+        if len(pool) < season.rules.picks:
+            raise StockListUnavailableError("รายชื่อหุ้นจาก Screener มีไม่พอเปิดรอบ")
+        held = self._weights_held(season, rounds, [c.id for c in thinkers]) if thinkers else {}
+        known = {**self._stocks(season), **{s.symbol: s for s in stock_list.stocks}}
+        rows: Dict[str, Any] = {}
+        for symbol in {s.symbol for s in pool}.union(*(w.keys() for w in held.values())) if thinkers else ():
+            rows[symbol] = stock_list.rows.get(symbol) or {
+                "name": known[symbol].name, "sector": known[symbol].sector, "values": {}, "flags": [], "next_earnings": None,
+            }
+        return {
+            "as_of": stock_list.as_of.isoformat(),
+            "recipe_version": stock_list.recipe_version,
+            "stocks": [
+                {"symbol": s.symbol, "name": s.name, "sector": s.sector, "ranks": dict(s.ranks), "member_of": s.member_of}
+                for s in stock_list.stocks
+            ],
+            "rows": rows,
+            "held": {c: {s: str(w) for s, w in weights.items()} for c, weights in held.items()},
+            "borrowed": self._borrowed(season, rounds, [c.id for c in thinkers]),
+            "seed": self._new_seed(),
+            "macro": self._ai.macro(day, season.rules) if thinkers else {},
+        }
+
+    def _borrowed(self, season: Season, rounds: Sequence[Round], names: Sequence[str]) -> Dict[str, List[str]]:
+        """Stocks each took over from others in an earlier debate and has not proposed since."""
+        decisions = {(d.round_number, d.contestant_id): d for d in self._store.decisions(season.id)}
+        found: Dict[str, FrozenSet[str]] = dict.fromkeys(names, frozenset())
+        for opened in rounds:
+            saved = self._store.preparation(season.id, opened.fill_on)
+            for name in names:
+                decision = decisions.get((opened.number, name))
+                if decision and decision.status != "kept" and "lists" in saved:
+                    found[name] = borrowed_stocks(
+                        found[name], [p.symbol for p in decision.picks], saved["lists"][name], saved["start"]["held"].get(name, {})
+                    )
+        return {name: sorted(symbols) for name, symbols in found.items()}
+
+    def _weights_held(self, season: Season, rounds: Sequence[Round], names: Sequence[str]) -> Dict[str, Dict[str, Decimal]]:
+        """Share of each stock at the last booked close, rounded down so that holding on is never buying."""
+        books = self._books(season, rounds)
+        wanted = {name: orders for name, orders in books.contestants.items() if name in names}
+        found = {}
+        for name, book in self._replay_stored(season, replace(books, contestants=wanted, random=())).items():
+            value = book.days[-1].value if book.days else season.rules.start_cash
+            weights = {h.symbol: (h.shares * h.price / value).quantize(WEIGHT_STEP, ROUND_DOWN) for h in book.holdings}
+            found[name] = {symbol: weight for symbol, weight in weights.items() if weight}
+        return found
 
     def _list_for(self, day: date, rules: Rules) -> StockList:
         latest = self._stock_list.latest()
@@ -205,12 +318,6 @@ class ArenaService:
             if latest is None or sessions_between(latest.as_of, day) > rules.max_list_age:
                 raise StockListUnavailableError("รายชื่อหุ้นเก่าเกินไป เลื่อนรอบไปวันทำการถัดไป") from None
             return latest
-
-    @staticmethod
-    def _check_rules(contestant: Contestant, decision: Decision, stocks: Sequence[Stock], rules: Rules) -> None:
-        sectors = {s.symbol: s.sector for s in stocks}
-        if broken := violations(decision.picks, sectors, sectors, rules):
-            raise ValueError(f"{contestant.id}: {'; '.join(broken)}")
 
     # Booking --------------------------------------------------------------------------------------
 
@@ -277,7 +384,7 @@ class ArenaService:
         fills = {r.number: r.fill_on for r in rounds}
         contestants: Dict[str, List[Rebalance]] = {c.id: [] for c in self._store.contestants(season.id)}
         for d in self._store.decisions(season.id):
-            contestants[d.contestant_id].append(Rebalance(fills[d.round_number], d.picks))
+            contestants[d.contestant_id].append(Rebalance(fills[d.round_number], d.picks, keep=d.status == "kept"))
         drawn = [
             [Rebalance(fills[number], book_picks(symbols, season.rules)) for symbols in packet.random_books]
             for number, packet in sorted(self._store.packets(season.id).items())
@@ -322,9 +429,12 @@ class ArenaService:
             "season": None,
             "next_start": {"practice": next_entry_day(now), "season": _first_day(first_month(now))},
             "rounds": [],
+            "players": [],
             "standings": [],
             "chart": None,
             "halted": [],
+            "rivals": [],
+            "guessing": None,
         }
         if season is None:
             return shown
@@ -346,6 +456,13 @@ class ArenaService:
                 "rounds_to_rank": season.rules.rounds_to_rank,
                 "random_books": season.rules.random_books,
                 "picks": season.rules.picks,
+                "min_picks": season.rules.min_picks,
+                "max_picks": season.rules.max_picks,
+                "shortlist": season.rules.shortlist,
+                "max_borrowed": season.rules.max_borrowed,
+                "max_weight_pct": season.rules.max_weight * 100,
+                "max_sector_pct": season.rules.max_sector * 100,
+                "ai_model": season.ai.model if season.ai else None,
                 "per_sector": season.rules.per_sector,
                 "cost_pct": season.rules.cost_rate * 100,
                 "half_at_pct": season.rules.half_at * 100,
@@ -358,6 +475,8 @@ class ArenaService:
             },
             rounds=[{"number": r.number, "month": r.month, "fill_on": r.fill_on, "list_as_of": r.list_as_of} for r in rounds],
         )
+        shown["players"] = [{"id": c.id, "name": c.name, "kind": c.kind} for c in contestants if not c.is_benchmark]
+        shown["guessing"] = self._guessing(season, rounds, {}, now)
         if not days:
             return shown
         gains = {
@@ -372,6 +491,14 @@ class ArenaService:
         }
         for r in shown["rounds"]:
             r["champion"] = champions.get(r["number"])
+        done = [{c.id: gains[c.id][i] for c in contestants if not c.is_benchmark} for i in range(finished)]
+        shown["guessing"] = self._guessing(season, rounds, dict(zip((r.number for r in rounds), done)), now)
+        shown["rivals"] = [
+            dict(zip(("ai", "formula", "won", "lost", "drawn"), (ai, formula, *scoring.record(
+                [r[ai] for r in done], [r[formula] for r in done]
+            ))))
+            for ai, formula in RIVALS if ai in gains and formula in gains
+        ]
         halted_now = self._halted(season)
         names = self._stocks(season)
         shown.update(
@@ -389,6 +516,41 @@ class ArenaService:
             ],
         )
         return shown
+
+    def _guessing(
+        self, season: Season, rounds: Sequence[Round], results: Mapping[int, Mapping[str, Decimal]], now: datetime
+    ) -> Dict[str, Any]:
+        """The round that can be guessed now, and how the user and the monkey have done in finished ones."""
+        guesses = self._store.predictions(season.id)
+        coming = _round_to_guess(season, rounds, now)
+        history = []
+        for number, gains in results.items():
+            champion, worse = scoring.champion(gains), scoring.below(gains, "monkey")
+            for g in guesses:
+                if g.round_number == number:
+                    history.append({
+                        "number": number, "who": g.who, "champion": g.champion, "below_monkey": g.below_monkey,
+                        "champion_right": g.champion == champion,
+                        "below_right": g.below_monkey in worse if g.below_monkey else not worse,
+                    })
+        mine = next((g for g in guesses if coming and (g.round_number, g.who) == (coming[0], "you")), None)
+        return {
+            "round": coming and {
+                "number": coming[0], "closes_at": datetime.combine(coming[1], ENTRY_UNTIL, BANGKOK_TZ),
+                "mine": mine and {"champion": mine.champion, "below_monkey": mine.below_monkey},
+            },
+            "history": history,
+        }
+
+    def talk(self, number: int) -> Dict[str, Any]:
+        """How the AI contestants chose in one round."""
+        season = self._store.latest_season()
+        opened = next((r for r in self._store.rounds(season.id) if r.number == number), None) if season else None
+        if season is None or opened is None:
+            raise LookupError(f"ไม่พบรอบที่ {number}")
+        return round_talk(
+            self._store, season, opened, self._store.contestants(season.id), self._store.decisions(season.id), self._stocks(season)
+        )
 
     def _standings(
         self,
@@ -436,6 +598,7 @@ class ArenaService:
         stocks = self._stocks(season)
         decisions = [d for d in self._store.decisions(season.id) if d.contestant_id == contestant_id]
         reasons = {p.symbol: p.reason for d in decisions for p in d.picks}
+        cites = cited_values(self._store, season, rounds, contestant_id) if found.kind == "ai" else {}
         value = result.days[-1].value if result.days else season.rules.start_cash
 
         def about(symbol: str) -> Dict[str, Any]:
@@ -448,6 +611,7 @@ class ArenaService:
             "id": found.id,
             "name": found.name,
             "kind": found.kind,
+            "ai_status": decisions[-1].status if found.kind == "ai" and decisions else None,
             "value": value,
             "cash": result.cash,
             "dividends": result.dividends,
@@ -464,13 +628,14 @@ class ArenaService:
                         "weight_pct": h.shares * h.price / value * 100,
                         "missing_sessions": h.missing,
                         "reason": reasons.get(h.symbol, ""),
+                        "cites": cites.get(h.symbol, []),
                     }
                     for h in result.holdings
                 ),
                 key=lambda h: (-h["value"], h["symbol"]),
             ),
             "ordered": [
-                {**about(p.symbol), "weight_pct": p.weight * 100, "reason": p.reason}
+                {**about(p.symbol), "weight_pct": p.weight * 100, "reason": p.reason, "cites": cites.get(p.symbol, [])}
                 for p in (decisions[-1].picks if decisions else ())
                 if not filled or rounds[-1].fill_on > result.days[-1].day or p.symbol in result.waiting
             ],
@@ -529,6 +694,14 @@ def _next_round_day(season: Season, rounds: Sequence[Round], now: datetime) -> O
         return None
     month = _next_month(rounds[-1].month) if rounds else season.first_month
     return max(_first_day(month), next_entry_day(now))
+
+
+def _round_to_guess(season: Season, rounds: Sequence[Round], now: datetime) -> Optional[Tuple[int, date]]:
+    """Its number and the day on whose evening guessing ends."""
+    if rounds and season.status == "active" and rounds[-1].fill_on == entry_day(now):
+        return rounds[-1].number, rounds[-1].fill_on
+    day = _next_round_day(season, rounds, now)
+    return None if day is None else (len(rounds) + 1, day)
 
 
 def _finished_rounds(rounds: Sequence[Round], days: Sequence[date], season: Season) -> int:
