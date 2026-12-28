@@ -4,6 +4,8 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
 from tools.archivist.identity_store import DurableIdentityStore
 from tools.archivist.identity_store import DuplicateNoteIdError, IdentityConflictError
 
@@ -89,3 +91,36 @@ def test_bulk_import_conflict_does_not_partially_mutate_store(tmp_path: Path) ->
     else:
         raise AssertionError("expected bulk note-id conflict")
     assert store.get_note_identity("legacy:duplicate-id") is None
+
+
+def test_allocations_are_read_again_only_after_the_file_changed(tmp_path, monkeypatch):
+    from tools.archivist import identity_store
+
+    parsed = []
+    loads = identity_store.json.loads
+    monkeypatch.setattr(identity_store.json, "loads", lambda text: parsed.append(1) or loads(text))
+    store = DurableIdentityStore(root=tmp_path)
+    first = store.reserve_note_identity("portfolio_item:a")
+    assert [store.reserve_note_identity("portfolio_item:a").note_id for _ in range(5)] == [first.note_id] * 5
+    assert len(parsed) == 2  # the empty file, then the saved one
+
+    # Another process adds a note.
+    path = tmp_path / ".system" / "identity_allocations.json"
+    data = loads(path.read_text(encoding="utf-8"))
+    data["portfolio_item:b"] = {"note_id": "note_other", "document_key": "portfolio_item:b"}
+    path.write_text(identity_store.json.dumps(data), encoding="utf-8")
+    assert store.reserve_note_identity("portfolio_item:b").note_id == "note_other"
+
+
+def test_an_identity_that_could_not_be_saved_is_not_remembered(tmp_path, monkeypatch):
+    store = DurableIdentityStore(root=tmp_path)
+    store.reserve_note_identity("portfolio_item:a")
+
+    def full_disk(data):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(store, "_save_allocations", full_disk)
+        with pytest.raises(OSError):
+            store.reserve_note_identity("portfolio_item:b")
+    assert store.get_note_identity("portfolio_item:b") is None

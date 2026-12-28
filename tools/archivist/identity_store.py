@@ -38,6 +38,9 @@ class StoreCorruptError(Exception):
 
 _PROCESS_LOCKS: dict[str, threading.RLock] = {}
 _PROCESS_LOCKS_GUARD = threading.Lock()
+# Last allocations read, by store file, with the file version they came from. One portfolio save asks for
+# an identity per note, and parsing the whole file each time took most of the save. Never change these in place.
+_LAST_READ: dict[Path, tuple[tuple[int, int, int], dict[str, dict[str, Any]]]] = {}
 
 
 def _get_process_lock(path_str: str) -> threading.RLock:
@@ -81,12 +84,18 @@ class DurableIdentityStore(IdentityReservationPort):
             try:
                 if not self._store_file.exists():
                     return {}
+                stat = self._store_file.stat()
+                version = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+                known = _LAST_READ.get(self._store_file)
+                if known and known[0] == version:
+                    return known[1]
                 with self._store_file.open("r", encoding="utf-8") as f:
                     content = f.read().strip()
                     if not content:
                         return {}
                     data = json.loads(content)
                     if isinstance(data, dict):
+                        _LAST_READ[self._store_file] = (version, data)
                         return data
                     # File contains valid JSON but not a dict — treat as corrupt
                     raise ValueError(f"Identity store is not a JSON object (got {type(data).__name__})")
@@ -148,13 +157,13 @@ class DurableIdentityStore(IdentityReservationPort):
                 # Allocate new stable note_id
                 now_str = datetime.now(timezone.utc).isoformat()
                 new_id = f"note_{uuid.uuid4().hex[:12]}"
-                allocations[document_key] = {
+                record = {
                     "note_id": new_id,
                     "document_key": document_key,
                     "entity_id": entity_id,
                     "created_at": now_str,
                 }
-                self._save_allocations(allocations)
+                self._save_allocations({**allocations, document_key: record})
 
                 return NoteIdentity(
                     note_id=new_id,
@@ -208,13 +217,13 @@ class DurableIdentityStore(IdentityReservationPort):
                         )
 
                 now_str = created_at or datetime.now(timezone.utc).isoformat()
-                allocations[document_key] = {
+                record = {
                     "note_id": note_id,
                     "document_key": document_key,
                     "entity_id": entity_id,
                     "created_at": now_str,
                 }
-                self._save_allocations(allocations)
+                self._save_allocations({**allocations, document_key: record})
                 return NoteIdentity(
                     note_id=note_id,
                     document_key=document_key,

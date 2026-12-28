@@ -570,6 +570,13 @@ class PvdAllocationService:
         policy = (facts.dividend_policy if facts is not None else None) or "UNKNOWN"
         return returns, describe_dividend_gap(returns, policy)
 
+    def _load_constituents(self, symbol: str) -> Optional[Any]:
+        try:
+            return self._fund_port.fetch_constituents(symbol)
+        except Exception as e:
+            log.debug("Failed to fetch constituents for %s: %s", symbol, e)
+            return None
+
     def _build_optimization_context(
         self,
         portfolio_id: str,
@@ -651,19 +658,18 @@ class PvdAllocationService:
         # Enrich each selectable fund with Look-Through + NAV History
         lookup_symbols = list(dict.fromkeys(f.proxy_symbol or f.fund_code for f in funds_cfg))
         with ThreadPoolExecutor(max_workers=_FUND_FETCH_WORKERS) as executor:
+            constituents = executor.map(self._load_constituents, lookup_symbols)
             returns_by_symbol = dict(zip(lookup_symbols, executor.map(self._load_return_series, lookup_symbols)))
+            constituents_by_symbol = dict(zip(lookup_symbols, constituents))
         nav_series_map: Dict[str, List[Tuple[str, Decimal]]] = {}
         constituents_by_code: Dict[str, Any] = {}
         lt_count = 0
         for f in funds_cfg:
             lookup_sym = f.proxy_symbol or f.fund_code
-            try:
-                const_data = self._fund_port.fetch_constituents(lookup_sym)
-                if const_data:
-                    constituents_by_code[f.fund_code] = const_data
-                    lt_count += 1
-            except Exception as e:
-                log.debug("Failed to fetch constituents for %s: %s", lookup_sym, e)
+            const_data = constituents_by_symbol[lookup_sym]
+            if const_data:
+                constituents_by_code[f.fund_code] = const_data
+                lt_count += 1
 
             returns, _ = returns_by_symbol[lookup_sym]
             if returns is not None:
