@@ -658,6 +658,15 @@
       "expires_on": "2027-09-30"
     },
     {
+      "source": "tools/market/adapters/company_profile_adapter.py",
+      "profile": "derived_artifact",
+      "owner": "market-adapter",
+      "reason": "re-readable company profiles cache, outside the vault",
+      "target_pattern": "data/cache/company_profiles/**",
+      "test_id": "test_profiles_are_kept_in_files",
+      "expires_on": "2027-09-30"
+    },
+    {
       "source": "tools/market/adapters/screener_snapshot_store.py",
       "profile": "derived_artifact",
       "owner": "market-adapter",

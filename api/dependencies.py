@@ -65,6 +65,7 @@ from application.equity.service import (
     EquityInsiderApplicationService,
     EquityValuationApplicationService,
 )
+from application.equity.company_profile_service import CompanyProfileService
 from application.equity.query_service import EquityResearchQueryService
 from application.arena.ai_round import AiRound
 from application.arena.service import ArenaService
@@ -2269,6 +2270,31 @@ def get_equity_financials_service() -> EquityFinancialsApplicationService:
 
 
 @lru_cache(maxsize=1)
+def get_revenue_parts() -> Any:
+    """One reader per process, so the stock page and the arena share what was read."""
+    from tools.market.adapters.revenue_parts_adapter import RevenueParts
+
+    return RevenueParts()
+
+
+@lru_cache(maxsize=1)
+def get_company_profile_service() -> CompanyProfileService:
+    """One per process, so a page opened twice reads its sources once."""
+    from datetime import datetime, timezone
+
+    from tools.market.adapters.company_profile_adapter import CompanyProfileSource, FileCompanyProfileStore
+    from tools.market.equity_quant_tool import _get_info_cached
+
+    return CompanyProfileService(
+        resolver=MarketAssetResolverAdapter(),
+        source=CompanyProfileSource(_get_info_cached, get_revenue_parts().of),
+        # Can be fetched again, so backups skip it
+        store=FileCompanyProfileStore(Path(__file__).resolve().parents[1] / "data" / "cache" / "company_profiles"),
+        clock=lambda: datetime.now(timezone.utc),
+    )
+
+
+@lru_cache(maxsize=1)
 def get_equity_screener_service() -> EquityScreenerService:
     """One screener per process, so page views share its result and its background refresh."""
     from tools.market.adapters.screener_snapshot_store import FileScreenerSnapshotStore
@@ -2303,7 +2329,6 @@ def get_arena_service() -> ArenaService:
     from tools.arena.adapters.llm_contestant_adapter import LlmContestants
     from tools.arena.adapters.price_adapter import YahooArenaPrices
     from tools.arena.adapters.research_adapter import ArenaResearch
-    from tools.arena.adapters.revenue_adapter import RevenueParts
     from tools.desktop_notice import show_desktop_notice
     from tools.market.terminal_v2.adapters.rss_news_adapter import RssNewsDiscoveryAdapter
 
@@ -2319,7 +2344,7 @@ def get_arena_service() -> ArenaService:
         headlines=lambda symbol: RssNewsDiscoveryAdapter().get_news_candidates(symbol, limit=25).items,
         after_reports=lambda symbol: get_event_study_service().run_event_study(symbol, "earnings", horizons=[5]),
         talked_about=lambda: get_stock_buzz_service().current()["stocks"],
-        revenue=RevenueParts().of,
+        revenue=get_revenue_parts().of,
     )
     return ArenaService(
         store=store,

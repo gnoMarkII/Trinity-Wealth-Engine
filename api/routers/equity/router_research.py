@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from api.routers.equity.router_valuation import router as valuation_router, get_equity_valuation_targets
 from api.routers.equity.router_insider import router as insider_router, get_equity_insider_filings
 from api.routers.equity.router_analyst import router as analyst_router, get_equity_analyst_context
+from api.routers.equity.router_company_profile import router as company_profile_router, get_company_profile
 from api.routers.equity.router_financials import router as financials_router, get_equity_financial_statements
 from api.routers.equity.router_earnings_call import (
     router as earnings_call_router,
@@ -23,6 +24,7 @@ router = APIRouter()
 router.include_router(valuation_router)
 router.include_router(insider_router)
 router.include_router(analyst_router)
+router.include_router(company_profile_router)
 router.include_router(financials_router)
 router.include_router(earnings_call_router)
 router.include_router(event_study_router)
@@ -35,6 +37,7 @@ __all__ = [
     "get_equity_valuation_targets",
     "get_equity_insider_filings",
     "get_equity_analyst_context",
+    "get_company_profile",
     "get_equity_financial_statements",
     "summarize_earnings_call",
     "get_earnings_call_run",

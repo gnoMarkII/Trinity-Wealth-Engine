@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { EquitySummaryDTO, EquityDetailDTO } from '../api/types'
+import { CompanyProfileCard } from '../components/equity/CompanyProfileCard'
 import type { StockOption } from '../components/equity/RunEquityAnalysisModal'
 import { EquityDetail } from '../components/equity/EquityDetail'
 import { sentimentClass } from '../lib/sentiment'
@@ -837,6 +838,7 @@ export default function Equity() {
               }}
               onNotify={(msg) => setToastState({ message: msg })}
             />
+            {detailStatus === 'not-found' && ticker && <div className="mt-6"><CompanyProfileCard ticker={ticker} /></div>}
           </div>
         )}
       </div>

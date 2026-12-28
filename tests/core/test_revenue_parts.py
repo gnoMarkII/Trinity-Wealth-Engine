@@ -1,6 +1,6 @@
 from decimal import Decimal as D
 
-from core.arena.revenue_parts import RevenueFact, revenue_parts
+from core.equity_analytics.revenue_parts import RevenueFact, revenue_parts
 
 
 def facts(total=1000, **kinds):

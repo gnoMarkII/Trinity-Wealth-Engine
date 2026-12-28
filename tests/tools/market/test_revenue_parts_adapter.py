@@ -5,9 +5,9 @@ import threading
 
 import pytest
 
-from core.arena.revenue_parts import revenue_parts
-from tools.arena.adapters import revenue_adapter
-from tools.arena.adapters.revenue_adapter import RevenueParts, facts_of
+from core.equity_analytics.revenue_parts import revenue_parts
+from tools.market.adapters import revenue_parts_adapter
+from tools.market.adapters.revenue_parts_adapter import RevenueParts, facts_of
 
 TODAY = date(2027, 1, 4)
 
@@ -46,7 +46,7 @@ def test_an_old_report_is_not_used():
 
 def test_answers_are_kept_and_failures_are_not(monkeypatch):
     asked, now, told = [], [0.0], []
-    monkeypatch.setattr(revenue_adapter, "report", lambda dataset, outcome, item="", reason="": told.append((dataset, outcome.name, item)))
+    monkeypatch.setattr(revenue_parts_adapter, "report", lambda dataset, outcome, item="", reason="": told.append((dataset, outcome.name, item)))
 
     def read(symbol):
         asked.append(symbol)
@@ -57,14 +57,14 @@ def test_answers_are_kept_and_failures_are_not(monkeypatch):
     parts = RevenueParts(read, lambda: ThreadPoolExecutor(1), lambda: now[0])
     assert set(parts.of(["A", "BAD"])) == {"A"} and set(parts.of(["A", "BAD"])) == {"A"}
     assert asked == ["A", "BAD", "BAD"]
-    assert sorted(told) == [("arena.revenue", "FAILED", "BAD")] * 2 + [("arena.revenue", "OK", "A")]
-    now[0] = revenue_adapter.KEPT_SECONDS + 1
+    assert sorted(told) == [("equity.revenue_parts", "FAILED", "BAD")] * 2 + [("equity.revenue_parts", "OK", "A")]
+    now[0] = revenue_parts_adapter.KEPT_SECONDS + 1
     parts.of(["A"])
     assert asked[-1] == "A"
 
 
 def test_a_report_that_takes_too_long_is_left_out(monkeypatch):
-    monkeypatch.setattr(revenue_adapter, "WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(revenue_parts_adapter, "WAIT_SECONDS", 0.2)
     let_go = threading.Event()
     parts = RevenueParts(lambda s: let_go.wait(20) and ({}, "") if s == "SLOW" else ({}, ""), lambda: ThreadPoolExecutor(2))
     found = parts.of(["SLOW", "FAST"])
@@ -75,4 +75,4 @@ def test_a_report_that_takes_too_long_is_left_out(monkeypatch):
 def test_without_an_identity_nothing_is_asked(monkeypatch):
     monkeypatch.delenv("SEC_EDGAR_USER_AGENT", raising=False)
     with pytest.raises(RuntimeError):
-        revenue_adapter.read_parts("T01")
+        revenue_parts_adapter.read_parts("T01")

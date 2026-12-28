@@ -19,6 +19,7 @@ vi.mock('../api/client', () => {
     api: {
       getEquityLatest: vi.fn(),
       getEquityDetail: vi.fn(),
+      getCompanyProfile: vi.fn(() => new Promise(() => {})),
       getEarningsCalls: vi.fn().mockResolvedValue({ ticker: 'AAPL', total_count: 0, items: [] }),
       createKanbanCard: vi.fn(),
       dispatchJob: vi.fn(),

@@ -10,6 +10,7 @@ import type {
   OptionsMaxPainResponseDTO,
   QuantSignalsDTO,
 } from '../../api/types'
+import { CompanyProfileCard } from './CompanyProfileCard'
 import ScoreRing from './ScoreRing'
 import { sentimentClass } from '../../lib/sentiment'
 import { formatThaiShortDate } from '../../lib/dateFormat'
@@ -579,6 +580,8 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
 
       {visitedTabs.has('overview') && (
         <div className={activeTab === 'overview' ? 'space-y-8 block animate-fade-in' : 'hidden'}>
+          <CompanyProfileCard ticker={data.ticker} />
+
           {/* =========================================================
               TIER 1: Executive Investment Thesis Hero Card (AI-First)
              ========================================================= */}

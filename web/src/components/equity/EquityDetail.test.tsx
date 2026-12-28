@@ -12,6 +12,7 @@ vi.mock('../../api/client', async (importOriginal) => {
     api: {
       ...actual.api,
       getEarningsCalls: vi.fn().mockResolvedValue({ items: [] }),
+      getCompanyProfile: vi.fn(() => Promise.resolve({ ticker: 'AAPL', industry: '', summary_th: 'ขายของทดสอบ', business: '', revenue_year: null, revenue_parts: [], missing: [], checked_at: '' })),
       getLatestEquityNotebookLMExport: vi.fn().mockResolvedValue(null),
       getVariantPerception: vi.fn().mockResolvedValue(null),
       getPositionReview: vi.fn().mockResolvedValue(null),

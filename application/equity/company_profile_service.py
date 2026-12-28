@@ -1,0 +1,113 @@
+"""What a company does and where its revenue comes from, kept so that a page opens at once."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from decimal import Decimal
+import hashlib
+import logging
+import threading
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
+
+from application.equity.ports import AssetResolverPort
+from application.equity.validation import validate_ticker
+from core.equity_analytics.revenue_parts import REST
+from core.portfolio.security_identity import resolve_market
+
+log = logging.getLogger(__name__)
+
+KEPT = timedelta(days=7)
+TRY_AGAIN = timedelta(minutes=10)  # when a source did not answer
+
+
+class CompanyProfileSourcePort(Protocol):
+    def business(self, provider_symbol: str) -> Tuple[str, str]:
+        """Industry and the company's own description. Raises when the source does not answer."""
+
+    def revenue(self, symbol: str) -> Tuple[Mapping[str, Decimal], str]:
+        """Percent by name, and the last day of that year. Raises when the source does not answer."""
+
+    def in_thai(self, business: str) -> str:
+        """A short summary, empty when it cannot be trusted. Raises when the model does not answer."""
+
+
+class CompanyProfileStorePort(Protocol):
+    def load(self, symbol: str) -> Optional[Dict[str, Any]]: ...
+
+    def save(self, symbol: str, profile: Mapping[str, Any]) -> None: ...
+
+
+def _parts(shares: Mapping[str, Decimal]) -> List[Dict[str, Any]]:
+    found = []
+    for name, share in shares.items():
+        kind, _, part = name.partition("_pct.")
+        found.append({"kind": kind, "name": None if part == REST else part, "percent": str(share)})
+    return found
+
+
+class CompanyProfileService:
+    def __init__(
+        self, resolver: AssetResolverPort, source: CompanyProfileSourcePort, store: CompanyProfileStorePort,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self._resolver = resolver
+        self._source = source
+        self._store = store
+        self._clock = clock
+        self._guard = threading.Lock()
+        self._locks: Dict[str, threading.Lock] = {}
+
+    def get(self, ticker: str) -> Dict[str, Any]:
+        """Raises ValueError for a ticker that cannot be one."""
+        clean = validate_ticker(ticker)
+        resolved = self._resolver.resolve(clean)
+        symbol = str(getattr(resolved, "provider_symbol", None) or clean).upper()
+        validate_ticker(symbol)
+        market = resolve_market(symbol, getattr(resolved, "market", None)) or "US"
+        with self._guard:
+            lock = self._locks.setdefault(symbol, threading.Lock())
+        # A page opened twice asks the sources once
+        with lock:
+            kept = self._store.load(symbol)
+            if kept is None or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
+                kept = self._ask(symbol, market, kept or {})
+                self._store.save(symbol, kept)
+        return {**kept, "ticker": clean}
+
+    def _ask(self, symbol: str, market: str, before: Mapping[str, Any]) -> Dict[str, Any]:
+        """What a source does not answer stays as it was."""
+        found: Dict[str, Any] = {
+            "industry": "", "business": "", "summary_th": "", "summary_of": "", "revenue_year": "", "revenue_parts": [], **before,
+        }
+        missing: List[str] = []
+        with ThreadPoolExecutor(1, thread_name_prefix="company-revenue") as pool:
+            # Only companies that report to the SEC say this in a form that can be read
+            revenue = pool.submit(self._source.revenue, symbol) if market == "US" else None
+            try:
+                found["industry"], found["business"] = self._source.business(symbol)
+                found.update(self._summary(found, missing))
+            except Exception as exc:
+                log.warning("[COMPANY PROFILE] | %s | business not read: %s", symbol, type(exc).__name__)
+                missing.append("business")
+            if revenue is not None:
+                try:
+                    shares, found["revenue_year"] = revenue.result()
+                    found["revenue_parts"] = _parts(shares)
+                except Exception as exc:
+                    log.warning("[COMPANY PROFILE] | %s | revenue not read: %s", symbol, type(exc).__name__)
+                    missing.append("revenue")
+        now = self._clock()
+        return {**found, "missing": missing, "checked_at": now.isoformat(), "ask_again_at": (now + (TRY_AGAIN if missing else KEPT)).isoformat()}
+
+    def _summary(self, found: Mapping[str, Any], missing: List[str]) -> Dict[str, str]:
+        """Written once for each text of the company."""
+        text = str(found["business"])
+        mark = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
+        if mark == found["summary_of"] and (found["summary_th"] or not text):
+            return {}
+        try:
+            return {"summary_th": self._source.in_thai(text) if text else "", "summary_of": mark}
+        except Exception as exc:
+            log.warning("[COMPANY PROFILE] | no summary: %s", type(exc).__name__)
+            missing.append("summary")
+            return {"summary_th": "", "summary_of": ""}

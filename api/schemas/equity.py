@@ -227,6 +227,23 @@ class AnalystContextDTO(BaseModel):
     synced_at: str                                              # ISO UTC datetime string
 
 
+class RevenuePartDTO(BaseModel):
+    kind: Literal["segment", "product", "place"]
+    name: Optional[str] = Field(default=None, description="Empty for the rest that the report does not split")
+    percent: float
+
+
+class CompanyProfileDTO(BaseModel):
+    ticker: str
+    industry: str
+    summary_th: str = Field(description="Written by AI from the company's own description; empty when there is none")
+    business: str = Field(description="The company's own description, in English")
+    revenue_year: Optional[str] = Field(default=None, description="Last day (YYYY-MM-DD) of the year the parts are of")
+    revenue_parts: list[RevenuePartDTO] = Field(description="Each kind is a view of the same revenue")
+    missing: list[Literal["business", "summary", "revenue"]] = Field(description="Sources that did not answer")
+    checked_at: str
+
+
 class EarningsCallSummarizeRequest(BaseModel):
     period: str = Field(..., min_length=2, max_length=20, description="Earnings period, e.g. 'Q4 2024'")
     transcript: str = Field(..., min_length=20, max_length=120000, description="Raw earnings call transcript text")

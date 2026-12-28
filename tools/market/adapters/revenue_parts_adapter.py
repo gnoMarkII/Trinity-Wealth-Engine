@@ -1,7 +1,7 @@
 """Reads where the revenue of a company comes from in its latest yearly report at the SEC."""
 from __future__ import annotations
 
-from concurrent.futures import ProcessPoolExecutor, wait
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait
 from datetime import date, timedelta
 from decimal import Decimal
 import logging
@@ -9,7 +9,7 @@ import re
 import time
 from typing import AbstractSet, Any, Callable, Dict, List, Mapping, Sequence, Set, Tuple
 
-from core.arena.revenue_parts import RevenueFact, revenue_parts
+from core.equity_analytics.revenue_parts import RevenueFact, revenue_parts
 from core.data_health import Outcome, report
 from core.equity_analytics.canary_guard import scan_untrusted_text
 from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, list_recent_filings_only
@@ -126,7 +126,8 @@ class RevenueParts:
         todo = [s for s in symbols if s not in found]
         if not todo:
             return found
-        pool = self._pool()
+        # Starting a process takes longer than reading one report
+        pool = self._pool() if len(todo) > 1 else ThreadPoolExecutor(1, thread_name_prefix="revenue-parts")
         try:
             running = {pool.submit(self._read, s): s for s in todo}
             done, late = wait(running, timeout=WAIT_SECONDS)
@@ -135,14 +136,14 @@ class RevenueParts:
         for future in done:
             symbol, failure = running[future], future.exception()
             if failure is not None:
-                log.warning("[ARENA REVENUE] | %s | not read: %s", symbol, type(failure).__name__)
-                report("arena.revenue", Outcome.FAILED, symbol, type(failure).__name__)
+                log.warning("[REVENUE PARTS] | %s | not read: %s", symbol, type(failure).__name__)
+                report("equity.revenue_parts", Outcome.FAILED, symbol, type(failure).__name__)
                 continue
             found[symbol] = future.result()
             self._kept[symbol] = (now, found[symbol])
-            report("arena.revenue", Outcome.OK, symbol)
+            report("equity.revenue_parts", Outcome.OK, symbol)
         for future in late:
-            report("arena.revenue", Outcome.FAILED, running[future], "timeout")
+            report("equity.revenue_parts", Outcome.FAILED, running[future], "timeout")
         if late:
-            log.warning("[ARENA REVENUE] | %s | took too long", ", ".join(running[f] for f in late))
+            log.warning("[REVENUE PARTS] | %s | took too long", ", ".join(running[f] for f in late))
         return found

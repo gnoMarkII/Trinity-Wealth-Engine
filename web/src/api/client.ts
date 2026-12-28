@@ -325,6 +325,9 @@ export const api = {
       { signal }
     ),
 
+  getCompanyProfile: (ticker: string, signal?: AbortSignal) =>
+    cachedGet<import('./types').CompanyProfileDTO>(`/api/equity/${encodeURIComponent(ticker)}/company-profile`, 60_000, { signal }),
+
   getEquityFinancials: (ticker: string, market?: 'US' | 'TH', forceRefresh = false, signal?: AbortSignal) => {
     const params = new URLSearchParams({ force_refresh: String(forceRefresh) })
     if (market) params.set('market', market)

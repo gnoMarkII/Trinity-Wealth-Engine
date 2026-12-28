@@ -19,6 +19,7 @@ from application.arena.ports import Report, ResearchUnavailableError
 from core.arena.stock_card import OF_PAST_YEARS, Research, filled, shown
 from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ
+from tools.market.adapters.company_profile_adapter import business_of
 from tools.market.earnings import fetch_earnings_dates
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 from tools.market.equity_quant_tool import _get_info_cached, compute_equity_quant_signals
@@ -174,17 +175,6 @@ def _topics(
     }
 
 
-def business_of(profile: Mapping[str, Any]) -> Tuple[str, str]:
-    """Industry and what the company does, cut after a whole sentence."""
-    text = " ".join(str(profile.get("longBusinessSummary") or "").split())
-    if len(text) > BUSINESS_LENGTH:
-        head = text[:BUSINESS_LENGTH]
-        end = head.rfind(". ")
-        text = head[: end + 1] if end > 0 else head
-    industry = str(profile.get("industry") or "")
-    return industry, text if scan_untrusted_text(text).is_safe else ""
-
-
 def _reactions(study: Any) -> Dict[str, Decimal]:
     """What the stock did in the five sessions after earlier results, from the study the app already has."""
     stats = study.horizon_stats.get(5) if study is not None else None
@@ -258,7 +248,7 @@ class ArenaResearch:
         if found.values.get("price_usd") is None:
             return None
         try:
-            industry, business = business_of(self._profile(symbol))
+            industry, business = business_of(self._profile(symbol), BUSINESS_LENGTH)
         except Exception as exc:
             log.warning("[ARENA RESEARCH] | %s | no profile: %s", symbol, type(exc).__name__)
             return found

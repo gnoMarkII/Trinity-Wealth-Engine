@@ -6848,6 +6848,48 @@
         }
       }
     },
+    "/api/equity/{ticker}/company-profile": {
+      "get": {
+        "tags": [
+          "equity"
+        ],
+        "summary": "Get Company Profile",
+        "operationId": "get_company_profile_api_equity__ticker__company_profile_get",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyProfileDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/equity/{ticker}/financials": {
       "get": {
         "tags": [
@@ -22117,6 +22159,76 @@
           "fetched_at"
         ],
         "title": "CommodityVolSnapshotSchema"
+      },
+      "CompanyProfileDTO": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "title": "Ticker"
+          },
+          "industry": {
+            "type": "string",
+            "title": "Industry"
+          },
+          "summary_th": {
+            "type": "string",
+            "title": "Summary Th",
+            "description": "Written by AI from the company's own description; empty when there is none"
+          },
+          "business": {
+            "type": "string",
+            "title": "Business",
+            "description": "The company's own description, in English"
+          },
+          "revenue_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Year",
+            "description": "Last day (YYYY-MM-DD) of the year the parts are of"
+          },
+          "revenue_parts": {
+            "items": {
+              "$ref": "#/components/schemas/RevenuePartDTO"
+            },
+            "type": "array",
+            "title": "Revenue Parts",
+            "description": "Each kind is a view of the same revenue"
+          },
+          "missing": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "business",
+                "summary",
+                "revenue"
+              ]
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "Sources that did not answer"
+          },
+          "checked_at": {
+            "type": "string",
+            "title": "Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticker",
+          "industry",
+          "summary_th",
+          "business",
+          "revenue_parts",
+          "missing",
+          "checked_at"
+        ],
+        "title": "CompanyProfileDTO"
       },
       "ConfirmAxisRequest": {
         "properties": {
@@ -41229,6 +41341,41 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ReturnMetric"
+      },
+      "RevenuePartDTO": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "segment",
+              "product",
+              "place"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Empty for the rest that the report does not split"
+          },
+          "percent": {
+            "type": "number",
+            "title": "Percent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "percent"
+        ],
+        "title": "RevenuePartDTO"
       },
       "ReviewCatalystRequestDTO": {
         "properties": {

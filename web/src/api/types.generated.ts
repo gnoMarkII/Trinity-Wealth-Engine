@@ -2516,6 +2516,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/equity/{ticker}/company-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Company Profile */
+        get: operations["get_company_profile_api_equity__ticker__company_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/equity/{ticker}/financials": {
         parameters: {
             query?: never;
@@ -8708,6 +8725,40 @@ export interface components {
             stale_reason?: string | null;
             /** Limitations */
             limitations?: string[];
+        };
+        /** CompanyProfileDTO */
+        CompanyProfileDTO: {
+            /** Ticker */
+            ticker: string;
+            /** Industry */
+            industry: string;
+            /**
+             * Summary Th
+             * @description Written by AI from the company's own description; empty when there is none
+             */
+            summary_th: string;
+            /**
+             * Business
+             * @description The company's own description, in English
+             */
+            business: string;
+            /**
+             * Revenue Year
+             * @description Last day (YYYY-MM-DD) of the year the parts are of
+             */
+            revenue_year?: string | null;
+            /**
+             * Revenue Parts
+             * @description Each kind is a view of the same revenue
+             */
+            revenue_parts: components["schemas"]["RevenuePartDTO"][];
+            /**
+             * Missing
+             * @description Sources that did not answer
+             */
+            missing: ("business" | "summary" | "revenue")[];
+            /** Checked At */
+            checked_at: string;
         };
         /** ConfirmAxisRequest */
         ConfirmAxisRequest: {
@@ -16715,6 +16766,21 @@ export interface components {
             freshness: "fresh" | "stale" | "unknown";
             /** Reason */
             reason?: string | null;
+        };
+        /** RevenuePartDTO */
+        RevenuePartDTO: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "segment" | "product" | "place";
+            /**
+             * Name
+             * @description Empty for the rest that the report does not split
+             */
+            name?: string | null;
+            /** Percent */
+            percent: number;
         };
         /**
          * ReviewCatalystRequestDTO
@@ -24823,6 +24889,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalystContextDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_company_profile_api_equity__ticker__company_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticker: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyProfileDTO"];
                 };
             };
             /** @description Validation Error */
