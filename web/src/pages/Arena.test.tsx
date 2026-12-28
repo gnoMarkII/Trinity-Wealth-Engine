@@ -27,7 +27,7 @@ vi.mock('../api/client', async (importOriginal) => {
 
 const season: ArenaSeasonDTO = {
   id: 1, status: 'active', practice: false, start_cash: 100_000, round_count: 6, rounds_finished: 1, rounds_to_rank: 3,
-  too_early: true, random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30, unusual_move: 3, market_move_pct: 3, vix_level: 30, stock_answers: 10, stock_turnover_pct: 25, wide_answers: 4, wide_turnover_pct: 25, reveal_after: 5, medal_answer_pts: 0.2, medal_hold_pts: 1, medal_month_pts: 3, half_at_pct: 15, cash_at_pct: 25,
+  too_early: true, random_books: 1000, picks: 12, per_sector: 3, buy_quality: 70, buy_value: 50, buy_dividend_years: 5, keep_quality: 60, keep_value: 30, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30, unusual_move: 3, market_move_pct: 3, vix_level: 30, stock_answers: 10, stock_turnover_pct: 25, wide_answers: 4, wide_turnover_pct: 25, reveal_after: 5, medal_answer_pts: 0.2, medal_hold_pts: 1, medal_month_pts: 3, half_at_pct: 15, cash_at_pct: 25,
   created_at: '2027-01-02T03:00:00Z', last_run_at: '2027-02-03T01:00:00Z', last_error: null,
   booked_to: '2027-02-02', next_round_on: '2027-03-01',
 }
@@ -52,12 +52,12 @@ const playing: ArenaOverviewDTO = {
   ],
   standings: [
     row('monkey', 5, { kind: 'monkey', rounds_won: 1 }),
-    row('formula-value', 3, { place: 2, behind_monkey: true }),
+    row('formula-ours', 3, { place: 2, behind_monkey: true }),
     row('spy', 2, { kind: 'benchmark', place: null, excess_pct: null, behind_monkey: true }),
   ],
   chart: {
     days: ['2026-12-31', '2027-01-04', '2027-02-02'],
-    lines: { monkey: [0, 1, 5], 'formula-value': [0, 2, 3], spy: [0, 1, 2] },
+    lines: { monkey: [0, 1, 5], 'formula-ours': [0, 2, 3], spy: [0, 1, 2] },
     random: { low: [0, -1, -2], middle: [0, 0, 1], high: [0, 2, 6] },
   },
 }
@@ -72,7 +72,7 @@ const contestant = (id: string): ArenaContestantDTO => ({
 const withAi: ArenaOverviewDTO = {
   ...playing,
   players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }],
-  rivals: [{ ai: 'ai-value', formula: 'formula-value', won: 1, lost: 0, drawn: 0 }],
+  rivals: [{ ai: 'ai-value', formula: 'formula-ours', won: 1, lost: 0, drawn: 0 }],
   guessing: {
     round: { number: 3, closes_at: '2027-03-01T20:00:00+07:00', mine: null },
     history: [
@@ -217,10 +217,10 @@ describe('Arena', () => {
   })
 
   it('shows what events and the debate brought an AI, and nothing of it for a formula', async () => {
-    open({ ...withAi, standings: [row('ai-value', 5, { kind: 'ai', events_pts: 0.4, debate_pts: null }), row('formula-value', 3)] })
+    open({ ...withAi, standings: [row('ai-value', 5, { kind: 'ai', events_pts: 0.4, debate_pts: null }), row('formula-ours', 3)] })
     expect(await screen.findByText(/ผลจากการปรับตามเหตุการณ์/)).toHaveTextContent('ปรับตามเหตุการณ์ +0.40 จุด · ผลจากการถก ยังไม่มี')
-    await userEvent.click(screen.getByRole('button', { name: /สูตร Value/ }))
-    await screen.findByRole('heading', { name: 'พอร์ตของ สูตร Value' })
+    await userEvent.click(screen.getByRole('button', { name: /สูตรของเรา/ }))
+    await screen.findByRole('heading', { name: 'พอร์ตของ สูตรของเรา' })
     expect(screen.queryByText(/ผลจากการปรับตามเหตุการณ์/)).not.toBeInTheDocument()
   })
 
@@ -267,7 +267,7 @@ describe('Arena', () => {
     await userEvent.click(send)
     expect(await within(card).findByText('รอบนี้ปิดรับคำทายแล้ว')).toBeInTheDocument()
     expect(api.guessArenaRound).toHaveBeenCalledWith({ round_number: 3, champion: 'ai-value', below_monkey: null })
-    expect(screen.getByText(/คู่ปรับ/).closest('p')).toHaveTextContent('AI Value ชนะ 1 แพ้ 0 ต่อ สูตร Value')
+    expect(screen.getByText(/คู่ปรับ/).closest('p')).toHaveTextContent('AI Value ชนะ 1 แพ้ 0 ต่อ สูตรของเรา')
   })
 
   it('marks an AI behind the monkey like anyone else', async () => {
@@ -280,7 +280,7 @@ describe('Arena', () => {
     const table = await screen.findByRole('table', { name: 'อันดับผู้แข่งและตัวเทียบ' })
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows.map((r) => r.textContent)).toEqual([
-      expect.stringContaining('ลิงปาเป้า'), expect.stringContaining('สูตร Value'), expect.stringContaining('SPY'),
+      expect.stringContaining('ลิงปาเป้า'), expect.stringContaining('สูตรของเรา'), expect.stringContaining('SPY'),
     ])
     expect(within(rows[1]!).getByText('แพ้ลิงอยู่')).toBeInTheDocument()
     expect(within(rows[2]!).queryByText('แพ้ลิงอยู่')).not.toBeInTheDocument()
@@ -291,13 +291,22 @@ describe('Arena', () => {
     expect(screen.getByText(/แชมป์ประจำรอบ/).closest('p')).toHaveTextContent('ม.ค. 🐒 ลิงปาเป้า')
   })
 
+  it('says what the house formula looks for and what its result cannot tell', async () => {
+    vi.mocked(api.getArenaContestant).mockImplementation(async (id) => ({ ...contestant(id), kind: id === 'monkey' ? 'monkey' : 'formula' }))
+    open(playing)
+    expect(await screen.findByText(/Quality ตั้งแต่ 70 กับ Value ตั้งแต่ 50/)).toHaveTextContent('Quality ต่ำกว่า 60 Value ต่ำกว่า 30')
+    expect(screen.queryByText(/ใช้เฉพาะหลักคัดหุ้นรายตัว/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /สูตรของเรา/ }))
+    expect(await screen.findByText(/ใช้เฉพาะหลักคัดหุ้นรายตัว/)).toBeInTheDocument()
+  })
+
   it('shows the leader first and another portfolio when chosen', async () => {
     open(playing)
     expect(await screen.findByText('กล้วยหล่นทับชื่อนี้พอดี')).toBeInTheDocument()
     expect(api.getArenaContestant).toHaveBeenLastCalledWith('monkey')
-    await userEvent.click(screen.getByRole('button', { name: /สูตร Value/ }))
-    expect(await screen.findByRole('heading', { name: 'พอร์ตของ สูตร Value' })).toBeInTheDocument()
-    expect(api.getArenaContestant).toHaveBeenLastCalledWith('formula-value')
+    await userEvent.click(screen.getByRole('button', { name: /สูตรของเรา/ }))
+    expect(await screen.findByRole('heading', { name: 'พอร์ตของ สูตรของเรา' })).toBeInTheDocument()
+    expect(api.getArenaContestant).toHaveBeenLastCalledWith('formula-ours')
     expect(await screen.findByRole('link', { name: 'TST' })).toHaveAttribute('href', '/equity/TST')
   })
 

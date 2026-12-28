@@ -1,4 +1,4 @@
-"""How the players without AI choose: the shared list, the formulas, the monkey and the random books."""
+"""The shared list, and who chooses from it without thinking: the monkey, the random books and the benchmarks."""
 from __future__ import annotations
 
 from collections import Counter
@@ -9,7 +9,6 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 from core.arena.models import BENCHMARK, Contestant, Pick, Rules, Stock
 
 RECIPES = ("quality", "value", "growth", "dividend")
-RECIPE_NAMES = {"quality": "Quality", "value": "Value", "growth": "Growth", "dividend": "ปันผล"}
 WEIGHT_STEP = Decimal("0.000001")
 
 MONKEY_REASONS = (
@@ -59,16 +58,6 @@ def _within_sectors(ordered: Iterable[Stock], rules: Rules) -> List[Stock]:
     return chosen
 
 
-def formula_picks(pool: Sequence[Stock], recipe: str, rules: Rules) -> Tuple[Pick, ...]:
-    members = sorted((s for s in pool if recipe in s.member_of), key=lambda s: (s.ranks[recipe], s.symbol))
-    # The weight does not grow when fewer qualify: the rest stays in cash.
-    weight = equal_weight(rules.picks)
-    return tuple(
-        Pick(s.symbol, weight, f"อันดับ {s.ranks[recipe]} ของสูตร {RECIPE_NAMES[recipe]}")
-        for s in _within_sectors(members, rules)
-    )
-
-
 def _draw(stocks: Sequence[Stock], rng: random.Random, rules: Rules) -> List[Stock]:
     shuffled = sorted(stocks, key=lambda s: s.symbol)
     rng.shuffle(shuffled)
@@ -100,12 +89,10 @@ def book_picks(symbols: Sequence[str], rules: Rules) -> Tuple[Pick, ...]:
 
 
 def choose(contestant: Contestant, stocks: Sequence[Stock], pool: Sequence[Stock], seed: int, rules: Rules) -> Tuple[Pick, ...]:
-    if contestant.kind == "formula":
-        return formula_picks(pool, contestant.recipe or "", rules)
     if contestant.kind == "monkey":
         return monkey_picks(stocks, seed, rules)
     if not contestant.is_benchmark:
-        raise ValueError(f"{contestant.id} does not choose by a formula")
+        raise ValueError(f"{contestant.id} does not choose by chance")
     if contestant.id == "spy":
         return (Pick(BENCHMARK, Decimal(1)),)
     weight = equal_weight(len(pool))

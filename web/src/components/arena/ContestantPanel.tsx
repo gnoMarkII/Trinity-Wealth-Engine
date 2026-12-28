@@ -92,6 +92,11 @@ export default function ContestantPanel({ id, version, standing }: { id: string;
         </p>
       </div>
       {standing && <Effects row={standing} />}
+      {state.found.kind === 'formula' && (
+        <p className="mt-2 text-slate-600 dark:text-slate-300">
+          สูตรนี้ใช้เฉพาะหลักคัดหุ้นรายตัว ผลที่นี่จึงไม่ได้บอกผลของแผนลงทุนทั้งแผน และผลไม่กี่เดือนยังมีโชคปนอยู่มาก จึงไม่ควรปรับสูตรตามผลรายเดือน
+        </p>
+      )}
       {aiNote && <p className="mt-2 text-slate-600 dark:text-slate-300">{aiNote}</p>}
       {stop != null && (
         <p className="mt-2 rounded-lg bg-amber-50 dark:bg-amber-400/15 px-3 py-2 font-semibold text-amber-900 dark:text-amber-200">

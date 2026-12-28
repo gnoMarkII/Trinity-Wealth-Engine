@@ -17271,6 +17271,28 @@
             "type": "integer",
             "title": "Per Sector"
           },
+          "buy_quality": {
+            "type": "integer",
+            "title": "Buy Quality",
+            "description": "The house formula: lowest percentile within the sector to buy"
+          },
+          "buy_value": {
+            "type": "integer",
+            "title": "Buy Value"
+          },
+          "buy_dividend_years": {
+            "type": "integer",
+            "title": "Buy Dividend Years"
+          },
+          "keep_quality": {
+            "type": "integer",
+            "title": "Keep Quality",
+            "description": "The house formula: a held stock is sold below this percentile"
+          },
+          "keep_value": {
+            "type": "integer",
+            "title": "Keep Value"
+          },
           "min_picks": {
             "type": "integer",
             "title": "Min Picks",
@@ -17459,6 +17481,11 @@
           "random_books",
           "picks",
           "per_sector",
+          "buy_quality",
+          "buy_value",
+          "buy_dividend_years",
+          "keep_quality",
+          "keep_value",
           "min_picks",
           "max_picks",
           "shortlist",

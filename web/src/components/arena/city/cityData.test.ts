@@ -18,15 +18,15 @@ const book = (holdings: [string, number][], ordered: [string, number][] = []): A
 
 describe('cityModel', () => {
   it('gives players a tower, the index a ring and other benchmarks nothing', () => {
-    const model = cityModel(arena([row('monkey', 5, 'monkey'), row('formula-value', -2), row('spy', 1, 'benchmark'), row('equal-weight', 3, 'benchmark')]), {})
-    expect(model.towers.map((t) => [t.id, t.gainPct, t.floors])).toEqual([['formula-value', -2, null], ['monkey', 5, null]])
+    const model = cityModel(arena([row('monkey', 5, 'monkey'), row('formula-ours', -2), row('spy', 1, 'benchmark'), row('equal-weight', 3, 'benchmark')]), {})
+    expect(model.towers.map((t) => [t.id, t.gainPct, t.floors])).toEqual([['formula-ours', -2, null], ['monkey', 5, null]])
     expect(model.indexGainPct).toBe(1)
   })
 
   it('shows equal towers without numbers before there is a result', () => {
     const model = cityModel(arena([]), {})
     const height = heightScale(model)
-    expect(model.towers).toHaveLength(7)
+    expect(model.towers).toHaveLength(6)
     expect(new Set(model.towers.map((t) => height(t.gainPct))).size).toBe(1)
     expect(model.indexGainPct).toBeNull()
   })
@@ -34,7 +34,7 @@ describe('cityModel', () => {
 
 describe('heightScale', () => {
   it.each([[[0.2, -0.1, 0.1]], [[-4.7, -1.5, -2.3]], [[180, -40, 12]], [[-95, -60, 5]]])('keeps order and stays inside the city for %j', ([a, b, index]) => {
-    const height = heightScale(cityModel(arena([row('formula-value', a!), row('monkey', b!, 'monkey'), row('spy', index!, 'benchmark')]), {}))
+    const height = heightScale(cityModel(arena([row('formula-ours', a!), row('monkey', b!, 'monkey'), row('spy', index!, 'benchmark')]), {}))
     const sorted = [a!, b!, index!].sort((x, y) => x - y)
     const heights = sorted.map(height)
     expect(heights).toEqual([...heights].sort((x, y) => x - y))
@@ -43,12 +43,12 @@ describe('heightScale', () => {
   })
 
   it('does not blow up a tiny gap', () => {
-    const height = heightScale(cityModel(arena([row('formula-value', 0.1), row('monkey', 0, 'monkey')]), {}))
+    const height = heightScale(cityModel(arena([row('formula-ours', 0.1), row('monkey', 0, 'monkey')]), {}))
     expect(height(0.1) - height(0)).toBeLessThan(1)
   })
 
   it('makes a lead of a few points stand out', () => {
-    const height = heightScale(cityModel(arena([row('formula-value', -1.6), row('monkey', 1, 'monkey')]), {}))
+    const height = heightScale(cityModel(arena([row('formula-ours', -1.6), row('monkey', 1, 'monkey')]), {}))
     expect(height(1) - height(-1.6)).toBeGreaterThan(20)
   })
 })
@@ -79,15 +79,15 @@ describe('floorsOf', () => {
 describe('replayDay', () => {
   const days = ['2026-12-31', '2027-01-04', '2027-01-29', '2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05']
   const season: ArenaOverviewDTO = {
-    ...arena([row('monkey', -4, 'monkey'), { ...row('formula-value', -9), place: 2 }, row('spy', 1, 'benchmark')]),
+    ...arena([row('monkey', -4, 'monkey'), { ...row('formula-ours', -9), place: 2 }, row('spy', 1, 'benchmark')]),
     season: { status: 'finished', rounds_finished: 2 } as ArenaOverviewDTO['season'],
-    players: [{ id: 'monkey', name: 'm', kind: 'monkey' }, { id: 'formula-value', name: 'v', kind: 'formula' }],
+    players: [{ id: 'monkey', name: 'm', kind: 'monkey' }, { id: 'formula-ours', name: 'v', kind: 'formula' }],
     rounds: [
-      { number: 1, month: '2027-01', fill_on: '2027-01-04', list_as_of: '2027-01-04', champion: 'formula-value' },
+      { number: 1, month: '2027-01', fill_on: '2027-01-04', list_as_of: '2027-01-04', champion: 'formula-ours' },
       { number: 2, month: '2027-02', fill_on: '2027-02-01', list_as_of: '2027-02-01', champion: 'monkey' },
     ],
     chart: {
-      days, lines: { monkey: [0, 1, 2, 3, 4, 5, 6, -4], 'formula-value': [0, 9, 8, 7, 6, 5, 4, -9], spy: [0, 0, 0, 0, 0, 0, 0, 1] },
+      days, lines: { monkey: [0, 1, 2, 3, 4, 5, 6, -4], 'formula-ours': [0, 9, 8, 7, 6, 5, 4, -9], spy: [0, 0, 0, 0, 0, 0, 0, 1] },
       random: { low: [], middle: [], high: [] },
     },
   }
@@ -105,7 +105,7 @@ describe('replayDay', () => {
   it('shows the gains, stocks and cup of that day only', () => {
     expect([monkey(0).floors, monkey(2).floors![0]!.label, monkey(3).floors![0]!.label]).toEqual([null, 'OLD', 'NEW'])
     expect(monkey(3).gainPct).toBe(3)
-    expect([cups(0), cups(2), cups(3), cups(7)]).toEqual([[], [], [['formula-value', 'round']], [['monkey', 'season']]])
+    expect([cups(0), cups(2), cups(3), cups(7)]).toEqual([[], [], [['formula-ours', 'round']], [['monkey', 'season']]])
     expect(replayDay(season, replay, days.length)).toBeNull()
   })
 

@@ -1662,7 +1662,7 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
             arena_repo_dao.insert(conn, "arena_decisions", season_id, [
                 (
                     d.round_number, d.contestant_id,
-                    json.dumps([[p.symbol, str(p.weight), p.reason, p.hold] for p in d.picks], ensure_ascii=False),
+                    json.dumps([[p.symbol, str(p.weight), p.reason, p.hold, p.untouched] for p in d.picks], ensure_ascii=False),
                     d.seed, d.status,
                 )
                 for d in decisions

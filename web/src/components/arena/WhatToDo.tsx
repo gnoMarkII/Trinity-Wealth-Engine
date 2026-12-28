@@ -42,7 +42,7 @@ export default function WhatToDo({ arena, busy, onStart, onRun }: {
   return (
     <section aria-label="ต้องทำอะไรตอนนี้" className={card}>
       <h2 className="text-sm font-bold text-slate-900 dark:text-white">เริ่มการแข่งใหม่</h2>
-      <p className="mt-1">AI 4 รายที่มีแนวคิดต่างกัน สูตร Quality สูตร Value และลิงปาเป้า แข่งกันเดือนละรอบ เทียบกับ SPY และพอร์ตที่สุ่มหุ้นมา</p>
+      <p className="mt-1">AI 4 รายที่มีแนวคิดต่างกัน สูตรของเราที่คัดหุ้นคุณภาพดี ราคาไม่แพง ปันผลโต และลิงปาเป้า แข่งกันเดือนละรอบ เทียบกับ SPY และพอร์ตที่สุ่มหุ้นมา</p>
       <p className="mt-2">
         กดได้ทุกเวลา {atOnce ? 'ถ้าเริ่มตอนนี้' : 'รอบซ้อมที่เริ่มตอนนี้'} ผู้แข่งจะได้ราคาเปิดวันที่ <strong>{longDay(next.practice)}</strong> เหลือเวลาอีก {timeLeft(next.press_before, now)}
         {!atOnce && <> ส่วนฤดูกาลจริงจะเริ่ม <strong>{longDay(next.season)}</strong> เพราะเดือนนี้เหลือวันแข่งน้อยเกินไป</>}

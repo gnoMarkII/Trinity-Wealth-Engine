@@ -28,7 +28,7 @@ export interface CityModel {
 }
 
 /** Shown before there is a season */
-export const PLAYERS = ['ai-value', 'ai-growth', 'ai-quality', 'ai-macro', 'formula-quality', 'formula-value', 'monkey']
+export const PLAYERS = ['ai-value', 'ai-growth', 'ai-quality', 'ai-macro', 'formula-ours', 'monkey']
 
 /** Names of the labels that do not belong to a tower */
 export const INDEX_LABEL = '#index'

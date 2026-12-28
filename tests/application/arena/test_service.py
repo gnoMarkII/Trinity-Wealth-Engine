@@ -1,4 +1,5 @@
 """The league over a real (temporary) database, with made-up stocks and prices and a clock the test turns."""
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 import sqlite3
@@ -8,6 +9,7 @@ import pytest
 from application.arena.ports import ArenaError, SeasonConflictError, StockListUnavailableError
 from application.arena.stock_list import ScreenerStockList
 from core.arena.models import CONTESTANTS, Bar, Rules, Stock
+from core.arena.our_formula import Facts
 from tests.application.arena.league import START, STOCKS, League, thai
 
 
@@ -65,7 +67,7 @@ def test_missing_price_is_waited_for_then_booked_without_it_for_good(running):
     del running.prices.changes[held, START]  # the price turns up after the day was closed
     running.at(date(2027, 1, 6), 8)
     assert held not in running.store.sessions(1)[0].bars
-    bought = [t.day for t in running.store.trades(1)["formula-quality"] if t.symbol == held]
+    bought = [t.day for t in running.store.trades(1)["formula-ours"] if t.symbol == held]
     assert bought == [date(2027, 1, 5)]
 
 
@@ -103,13 +105,13 @@ def test_a_day_with_only_the_index_missing_is_not_taken_for_a_closed_one(running
 def test_action_on_a_day_without_a_price_is_found_later(running, bar, kind):
     held, day = running.store.decisions(1)[0].picks[0].symbol, date(2027, 1, 5)
     running.at(day, 8)
-    before = running.service.contestant("formula-quality")
+    before = running.service.contestant("formula-ours")
     running.prices.changes[held, day] = None
     assert running.at(date(2027, 1, 6), 19)["booked"] == ["2027-01-05"]
     running.prices.changes[held, day] = bar
     running.at(date(2027, 1, 7), 19)
     assert [(c.symbol, c.ex_day, c.kind) for c in running.store.corrections(1)] == [(held, day, kind)]
-    after = running.service.contestant("formula-quality")
+    after = running.service.contestant("formula-ours")
     shares = {h["symbol"]: h["shares"] for h in before["holdings"]}[held]
     now = {h["symbol"]: h["shares"] for h in after["holdings"]}[held]
     assert (now, after["dividends"]) == ((shares * 2, 0) if kind == "split" else (shares, shares))
@@ -138,7 +140,7 @@ def test_dividend_published_late_is_booked_on_the_next_day(running):
     found = running.store.corrections(1)
     assert [(c.symbol, c.ex_day, c.booked_on) for c in found] == [(held, day, date(2027, 1, 7))]
     assert running.dump()["arena_daily_values"][: len(before)] == before
-    assert running.service.contestant("formula-quality")["dividends"] > 80  # about 83 shares x 1
+    assert running.service.contestant("formula-ours")["dividends"] > 80  # about 83 shares x 1
     running.at(date(2027, 1, 9), 8)
     assert running.store.corrections(1) == found
 
@@ -194,10 +196,10 @@ def test_overview_before_the_first_day_shows_the_orders(running):
 
 def test_contestant_shows_what_it_holds(running):
     running.at(date(2027, 1, 5), 8)
-    shown = running.service.contestant("formula-value")
+    shown = running.service.contestant("formula-ours")
     assert len(shown["holdings"]) == 12 and shown["ordered"] == []
     assert shown["value"] == shown["cash"] + sum(h["value"] for h in shown["holdings"])
-    row = next(r for r in running.service.overview()["standings"] if r["id"] == "formula-value")
+    row = next(r for r in running.service.overview()["standings"] if r["id"] == "formula-ours")
     assert row["value"] == shown["value"] and row["place"] in (1, 2, 3)
     with pytest.raises(LookupError):
         running.service.contestant("nobody")
@@ -223,7 +225,7 @@ def test_stock_without_prices_waits_for_the_user(running):
         running.service.settle(held, D(95), "made-up notice")
     running.at(date(2027, 1, 14), 8)
     assert running.service.overview()["halted"] == []
-    assert [t.reason for t in running.store.trades(1)["formula-quality"] if t.symbol == held] == ["rebalance", "settlement"]
+    assert [t.reason for t in running.store.trades(1)["formula-ours"] if t.symbol == held] == ["rebalance", "settlement"]
 
 
 def test_changed_history_stops_the_booking(running):
@@ -308,6 +310,56 @@ def test_stock_list_waits_for_a_newer_result():
     assert found.stocks == [Stock("T01", "Test", "Energy", {"quality": 1, "value": 9}, ("quality",))]
     with pytest.raises(ArenaError):
         ScreenerStockList(Screener(None), slept.append).refresh()
+
+
+def test_facts_for_the_house_formula_come_from_the_screener():
+    source = Screener(None)
+    raw = source.current()
+    raw["stocks"][0].update(
+        recipes={"quality": {"rank": 1, "sector_percentile": 88.5}}, not_ranked={"value": "low_quality"}, dividend_yield_pct=1.25,
+        latest_net_income=-5.0, metrics={}, flags=["weak_price"],
+    )
+    source.current = lambda: raw
+    found = lambda: ScreenerStockList(source).latest().facts["T01"]
+    # Left out by a rule counts as the lowest; the history of dividends is not known
+    assert found() == Facts(D("88.5"), D(0), D("1.25"), None, D(-5), False)
+    raw["stocks"][0].update(not_ranked={"value": "history_too_short"}, flags=["weak_price", "peak_earnings"])
+    assert (found().value, found().odd_profit) == (None, True)
+
+
+def test_house_formula_trades_only_what_no_longer_qualifies(running):
+    running.at(date(2027, 1, 5), 8)
+    first = running.store.trades(1)["formula-ours"]
+    assert [t.symbol for t in first] == [f"T{i:02}" for i in range(12)]
+    # Prices part, so that equal weights would mean trading everything
+    for n in range(25, 32):
+        running.prices.changes["T00", date(2027, 1, n)] = Bar(D(150), D(150))
+    running.prices.changes["T00", date(2027, 2, 1)] = Bar(D(120), D(120))
+    running.stocks.facts["T05"] = replace(running.stocks.facts["T05"], quality=D(59))
+    running.stocks.without = {"T07"}
+    assert running.at(date(2027, 2, 1), 12)["opened_round"] == 2
+    running.at(date(2027, 2, 2), 8)
+    later = [t for t in running.store.trades(1)["formula-ours"] if t.day == date(2027, 2, 1)]
+    # T00 closed at 150 of about 1300, above 10%, and is only cut when it also opens above
+    assert [(t.symbol, t.side) for t in later if t.symbol != "T00"] == [("T05", "sell"), ("T12", "buy")]
+    held = {h["symbol"]: h for h in running.service.contestant("formula-ours")["holdings"]}
+    assert held["T07"]["reason"] == "ถือต่อ: รอบนี้ไม่มีข้อมูลใหม่" and "Quality 98" in held["T01"]["reason"]
+
+
+def test_house_formula_buys_back_up_after_the_loss_limit(running):
+    running.at(date(2027, 1, 5), 8)
+    for n in range(6, 32):
+        for s in STOCKS:
+            running.prices.changes[s.symbol, date(2027, 1, n)] = Bar(D(80), D(80))
+    for s in STOCKS:
+        running.prices.changes[s.symbol, date(2027, 2, 1)] = Bar(D(80), D(80))
+    running.at(date(2027, 1, 30), 8)
+    halved = running.service.contestant("formula-ours")
+    assert halved["stop_level_pct"] == 15 and halved["cash"] > halved["value"] * D("0.4")
+    running.at(date(2027, 2, 1), 12)
+    running.at(date(2027, 2, 2), 8)
+    after = running.service.contestant("formula-ours")
+    assert len(after["holdings"]) == 12 and after["cash"] < after["value"] * D("0.01")
 
 
 def test_a_guess_is_open_until_the_round_starts_and_is_scored_after_it(league):

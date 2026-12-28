@@ -275,3 +275,12 @@ def test_an_answer_given_before_the_loss_limit_fired_buys_nothing_afterwards():
 def test_what_the_loss_limit_will_sell_is_known_before_the_open():
     book = run([order(A=1)], [{"A": bar(10, 8.4)}])
     assert book.selling == {"A": D("0.5")}
+
+
+def test_an_untouched_stock_keeps_its_shares_wherever_it_opens():
+    days = [{"A": bar(100, 100), "B": bar(100, 100)}, {"A": bar(130, 130), "B": bar(80, 80)}]
+    still = lambda s: Pick(s, D("0.4"), hold=True, untouched=True)
+    first = order(0, A=0.4, B=0.4)
+    book = run([first, Rebalance(DAYS[1], (still("A"), still("B")))], days)
+    assert (shares(book), len(book.trades)) == ({"A": D(4), "B": D(4)}, 2)
+    assert shares(run([first, Rebalance(DAYS[1], (still("A"),))], days)) == {"A": D(4)}  # B is not in the order

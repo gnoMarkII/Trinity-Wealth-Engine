@@ -17,9 +17,9 @@ const row = (id: string, gain: number, kind: ArenaStandingDTO['kind']): ArenaSta
 })
 const arena: ArenaOverviewDTO = {
   weather: { storm: false, headline: null }, enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04', press_before: '2026-12-28T19:00:00+07:00' }, chart: null, halted: [],
-  players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }, { id: 'formula-value', name: 'v', kind: 'formula' }], rivals: [],
+  players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }, { id: 'formula-ours', name: 'v', kind: 'formula' }], rivals: [],
   rounds: [{ number: 1, month: '2027-01', fill_on: '2027-01-04', list_as_of: '2027-01-04', champion: null }],
-  standings: [row('monkey', 5, 'monkey'), row('formula-value', -2, 'formula'), row('spy', 1, 'benchmark')],
+  standings: [row('monkey', 5, 'monkey'), row('formula-ours', -2, 'formula'), row('spy', 1, 'benchmark')],
 }
 const monkey: ArenaContestantDTO = {
   id: 'monkey', name: 'monkey', kind: 'monkey', value: 1, cash: 0, dividends: 0, costs: 0, stop_level_pct: null, stop_sold_all: false,
@@ -50,7 +50,7 @@ describe('ArenaCity', () => {
     render(<Page />)
     await screen.findByRole('button', { name: 'กลางคืน' })
     placeLabels()
-    expect(screen.getByRole('button', { name: /สูตร Value ?−2\.0%/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /สูตรของเรา ?−2\.0%/ })).toBeInTheDocument()
     expect(screen.getByText('SPY +1.0%')).toBeInTheDocument()
     // The other contestants could not be read; their towers simply have no floors
     await waitFor(() => expect(city.setData.mock.lastCall![0].towers.map((t: { floors: unknown }) => t.floors === null)).toEqual([true, false]))
@@ -82,7 +82,7 @@ describe('ArenaCity', () => {
 
   it('plays the season again, day by day, and comes back to today', async () => {
     const played: ArenaOverviewDTO = {
-      ...arena, chart: { days: ['2026-12-31', '2027-01-04', '2027-01-05'], lines: { monkey: [0, 9, 5], 'formula-value': [0, 1, -2], spy: [0, 2, 1] }, random: { low: [0, 0, 0], middle: [0, 0, 0], high: [0, 0, 0] } },
+      ...arena, chart: { days: ['2026-12-31', '2027-01-04', '2027-01-05'], lines: { monkey: [0, 9, 5], 'formula-ours': [0, 1, -2], spy: [0, 2, 1] }, random: { low: [0, 0, 0], middle: [0, 0, 0], high: [0, 0, 0] } },
     }
     const replay = {
       books: [{ fill_on: '2027-01-04', holdings: { monkey: [{ symbol: 'OLD', weight_pct: 90 }] } }],
@@ -142,5 +142,5 @@ describe('ArenaCity', () => {
 
 /** The scene normally moves the labels into view */
 function placeLabels() {
-  for (const key of ['monkey', 'formula-value', '#index']) events().onPlace(key, { x: 1, y: 1, order: 1 })
+  for (const key of ['monkey', 'formula-ours', '#index']) events().onPlace(key, { x: 1, y: 1, order: 1 })
 }

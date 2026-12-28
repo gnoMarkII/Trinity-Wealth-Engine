@@ -8,6 +8,7 @@ from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Pro
 
 from core.arena.events import Happening
 from core.arena.models import Bar, Change, Contestant, Correction, DayValue, Pick, Rules, Session, Settlement, Stock, Trade
+from core.arena.our_formula import Facts
 from core.arena.stock_card import Research
 
 
@@ -193,6 +194,7 @@ class StockList:
     recipe_version: str
     stocks: Sequence[Stock]
     rows: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # name, sector, values, flags, next_earnings
+    facts: Mapping[str, Facts] = field(default_factory=dict)  # for the house formula
 
 
 class ArenaStorePort(Protocol):

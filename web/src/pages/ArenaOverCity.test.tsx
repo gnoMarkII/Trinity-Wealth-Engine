@@ -22,7 +22,7 @@ const arena: ArenaOverviewDTO = {
   weather: { storm: false, headline: null }, enabled: true, next_start: { practice: '2026-12-28', season: '2027-01-04', press_before: '2026-12-28T19:00:00+07:00' }, halted: [], rivals: [],
   season: {
     id: 1, status: 'active', practice: true, start_cash: 100_000, round_count: 6, rounds_finished: 0, rounds_to_rank: 3, too_early: true,
-    random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30,
+    random_books: 1000, picks: 12, per_sector: 3, buy_quality: 70, buy_value: 50, buy_dividend_years: 5, keep_quality: 60, keep_value: 30, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30,
     unusual_move: 3, market_move_pct: 3, vix_level: 30, stock_answers: 10, stock_turnover_pct: 25, wide_answers: 4, wide_turnover_pct: 25, reveal_after: 5, medal_answer_pts: 0.2, medal_hold_pts: 1, medal_month_pts: 3, half_at_pct: 15, cash_at_pct: 25, created_at: '2027-01-02T03:00:00Z', last_run_at: new Date().toISOString(), last_error: null,
   },
   players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }],

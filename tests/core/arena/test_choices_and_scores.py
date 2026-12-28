@@ -6,7 +6,7 @@ import pytest
 
 from core.arena import scoring
 from core.arena.models import CONTESTANTS, Pick, Rules, Stock
-from core.arena.pickers import build_pool, choose, formula_picks, monkey_picks, random_books
+from core.arena.pickers import build_pool, choose, monkey_picks, random_books
 from core.arena.rules import entry_day, fill_day, first_month, must_not_buy, round_day, sessions_between, violations
 from core.market_calendar import BANGKOK_TZ
 
@@ -35,19 +35,8 @@ def test_pool_is_the_best_forty_of_every_recipe():
     assert {s.symbol for s in pool} == {f"T{i:03}" for i in (*range(40), *range(80, 120))}
 
 
-def test_formula_takes_the_best_with_three_of_a_sector():
-    crowded = [Stock(f"T{i:03}", "", "Same" if i < 10 else f"S{i % 5}", {"quality": i + 1}, ("quality",)) for i in range(40)]
-    picks = formula_picks(crowded, "quality", RULES)
-    assert [p.symbol for p in picks] == ["T000", "T001", "T002", *(f"T{i:03}" for i in range(10, 19))]
-
-
-def test_formula_with_too_few_stocks_keeps_the_rest_in_cash():
-    picks = formula_picks(stocks()[:5], "quality", RULES)
-    assert [p.weight for p in picks] == [D("0.083333")] * 5
-
-
-@pytest.mark.parametrize("contestant", [c for c in CONTESTANTS if c.kind in ("formula", "monkey")], ids=lambda c: c.id)
-def test_every_contestant_keeps_the_rules(contestant):
+def test_the_monkey_keeps_the_rules():
+    contestant = next(c for c in CONTESTANTS if c.kind == "monkey")
     everything = stocks()
     pool = build_pool(everything, RULES)
     for seed in range(20):

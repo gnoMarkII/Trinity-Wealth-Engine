@@ -31,6 +31,11 @@ class ArenaSeasonDTO(BaseModel):
     random_books: int
     picks: int = Field(description="Stocks of the formulas, the monkey and the random books")
     per_sector: int
+    buy_quality: int = Field(description="The house formula: lowest percentile within the sector to buy")
+    buy_value: int
+    buy_dividend_years: int
+    keep_quality: int = Field(description="The house formula: a held stock is sold below this percentile")
+    keep_value: int
     min_picks: int = Field(description="Fewest stocks of an AI contestant")
     max_picks: int
     shortlist: int = Field(description="Length of the own list each AI makes its portfolio from")

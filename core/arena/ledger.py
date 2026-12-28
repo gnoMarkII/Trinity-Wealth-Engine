@@ -122,8 +122,11 @@ class _Book:
         """Replaces whatever was still waiting. The peak starts again if the drawdown rule had fired."""
         if not order.keep:
             self._sales = {}
-            self._targets = {symbol: ZERO for symbol in self._shares}
-            self._targets.update({p.symbol: p.weight for p in order.picks if p.symbol not in self._settled})
+            untouched = {p.symbol for p in order.picks if p.untouched}
+            self._targets = {symbol: ZERO for symbol in self._shares if symbol not in untouched}
+            self._targets.update({
+                p.symbol: p.weight for p in order.picks if p.symbol not in self._settled and p.symbol not in untouched
+            })
             self._never_buy = {p.symbol for p in order.picks if p.hold}
             self._never_sell, self._by_event = set(), set()
         self._missing = defaultdict(int, {s: n for s, n in self._missing.items() if s in self._shares})

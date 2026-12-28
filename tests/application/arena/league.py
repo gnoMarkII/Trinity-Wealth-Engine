@@ -12,6 +12,7 @@ from application.arena.ports import (
 )
 from application.arena.service import ArenaService
 from core.arena.models import Bar, Rules, Stock
+from core.arena.our_formula import Facts
 from core.market_calendar import BANGKOK_TZ, is_us_trading_day
 from tests.application.arena.fake_ai import FakeAi, FakeResearch
 
@@ -22,6 +23,11 @@ STOCKS = [
           ("quality",) if i < 30 else ("value",))
     for i in range(60)
 ]
+# The first thirty qualify for the house formula, the lowest number best.
+FACTS = {
+    s.symbol: Facts(D(99 - i), D(80), D(2), D(10), D(1), False) if i < 30 else Facts(D(40), D(90), D(0), None, D(1), False)
+    for i, s in enumerate(STOCKS)
+}
 START = date(2027, 1, 4)  # the first session of January 2027
 
 
@@ -63,9 +69,12 @@ class Stocks:
         self.fails = False
         self.refreshes = 0
         self.without = set()
+        self.facts = dict(FACTS)
 
     def latest(self):
-        return StockList(self.built.date(), self.built, "us-test", [s for s in STOCKS if s.symbol not in self.without])
+        listed = [s for s in STOCKS if s.symbol not in self.without]
+        facts = {s.symbol: self.facts[s.symbol] for s in listed}
+        return StockList(self.built.date(), self.built, "us-test", listed, facts=facts)
 
     def refresh(self):
         self.refreshes += 1

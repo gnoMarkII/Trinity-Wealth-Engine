@@ -44,17 +44,20 @@ from core.arena.ledger import halted
 from core.arena.models import (
     BENCHMARK,
     CONTESTANTS,
+    OURS,
     RIVALS,
     Bar,
     BookResult,
     Contestant,
     Correction,
+    Pick,
     Rebalance,
     Rules,
     Session,
     Settlement,
     Stock,
 )
+from core.arena.our_formula import Facts, our_picks
 from core.arena.pickers import book_picks, build_pool, choose, monkey_guess, random_books
 from core.arena.rules import (
     TIME_TO_PREPARE,
@@ -298,14 +301,15 @@ class ArenaService:
         held = {c: {s: Decimal(w) for s, w in weights.items()} for c, weights in frozen["held"].items()}
         start = RoundStart([s.symbol for s in pool], frozen["rows"], held, frozen["borrowed"], int(frozen["seed"]), frozen["macro"])
         portfolios = work.portfolios(thinkers, start, number)
+        known = {**self._stocks(season), **{s.symbol: s for s in stocks}}
+        ours = self._our_picks(frozen["formula"], pool, known, rules)
 
         now = self._clock()
         if now >= closing_time(day):
             raise StockListUnavailableError("เลือกหุ้นเสร็จหลัง 20:00 น. เลื่อนไปใช้ราคาเปิดวันทำการถัดไป")
-        decisions = [self._decide(c, number, stocks, pool, portfolios, rules) for c in players]
+        decisions = [self._decide(c, number, stocks, pool, portfolios, ours, rules) for c in players]
         in_pool = {s.symbol for s in pool}
         chosen = {p.symbol for d in decisions for p in d.picks}
-        known = {**self._stocks(season), **{s.symbol: s for s in stocks}}
         random_seed = self._new_seed()
         packet = RoundPacket(
             pool=pool,
@@ -327,17 +331,32 @@ class ArenaService:
         stocks: Sequence[Stock],
         pool: Sequence[Stock],
         portfolios: Mapping[str, Portfolio],
+        ours: Tuple[Pick, ...],
         rules: Rules,
     ) -> Decision:
         if contestant.kind == "ai":  # its rules were checked together with its answers
             found = portfolios[contestant.id]
             return Decision(number, contestant.id, found.picks, None, found.status)
+        if contestant.kind == "formula":
+            return Decision(number, contestant.id, ours, None)
         seed = self._new_seed()
         picks = choose(contestant, stocks, pool, seed, rules)
         sectors = {s.symbol: s.sector for s in stocks}
         if not contestant.is_benchmark and (broken := violations(picks, sectors, sectors, rules)):
             raise ValueError(f"{contestant.id}: {'; '.join(broken)}")
         return Decision(number, contestant.id, picks, seed if contestant.kind == "monkey" else None)
+
+    @staticmethod
+    def _our_picks(
+        frozen: Mapping[str, Any], pool: Sequence[Stock], known: Mapping[str, Stock], rules: Rules
+    ) -> Tuple[Pick, ...]:
+        held = {symbol: Decimal(weight) for symbol, weight in frozen["held"].items()}
+        sectors = {symbol: stock.sector for symbol, stock in known.items()}
+        facts = {symbol: Facts.from_dict(raw) for symbol, raw in frozen["facts"].items()}
+        picks = our_picks(pool, facts, held, sectors, rules, refill=frozen["refill"])
+        if broken := violations(picks, sectors, {s.symbol for s in pool}, rules, held):
+            raise ValueError(f"house formula: {'; '.join(broken)}")
+        return picks
 
     def _start_of(
         self, season: Season, rounds: Sequence[Round], day: date, thinkers: Sequence[Contestant]
@@ -349,6 +368,8 @@ class ArenaService:
             raise StockListUnavailableError("รายชื่อหุ้นจาก Screener มีไม่พอเปิดรอบ")
         held = self._weights_held(season, rounds, [c.id for c in thinkers]) if thinkers else {}
         known = {**self._stocks(season), **{s.symbol: s for s in stock_list.stocks}}
+        our_book = SeasonBooks(self._store, season, rounds).now[OURS]
+        our_held = self._weights_held(season, rounds, [OURS])[OURS]
         rows: Dict[str, Any] = {}
         for symbol in {s.symbol for s in pool}.union(*(w.keys() for w in held.values())) if thinkers else ():
             rows[symbol] = stock_list.rows.get(symbol) or {
@@ -366,6 +387,14 @@ class ArenaService:
             "borrowed": self._borrowed(season, rounds, [c.id for c in thinkers]),
             "seed": self._new_seed(),
             "macro": self._ai.macro(day, season.rules) if thinkers else {},
+            "formula": {
+                "held": {symbol: str(weight) for symbol, weight in our_held.items()},
+                "refill": our_book.stop_level is not None,
+                "facts": {
+                    symbol: stock_list.facts[symbol].to_dict()
+                    for symbol in sorted({s.symbol for s in pool} | our_held.keys()) if symbol in stock_list.facts
+                },
+            },
         }
 
     def _borrowed(self, season: Season, rounds: Sequence[Round], names: Sequence[str]) -> Dict[str, List[str]]:
@@ -524,6 +553,11 @@ class ArenaService:
                 "max_sector_pct": season.rules.max_sector * 100,
                 "ai_model": season.ai.model if season.ai else None,
                 "per_sector": season.rules.per_sector,
+                "buy_quality": season.rules.buy_quality,
+                "buy_value": season.rules.buy_value,
+                "buy_dividend_years": season.rules.buy_dividend_years,
+                "keep_quality": season.rules.keep_quality,
+                "keep_value": season.rules.keep_value,
                 "cost_pct": season.rules.cost_rate * 100,
                 "half_at_pct": season.rules.half_at * 100,
                 "cash_at_pct": season.rules.cash_at * 100,

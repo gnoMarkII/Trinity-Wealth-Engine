@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, Optional, Protocol
 from application.arena.ports import StockList, StockListUnavailableError
 from application.equity.screener_service import ScreenerUnavailableError
 from core.arena.models import Stock
+from core.arena.our_formula import ODD_PROFIT, Facts
 from core.arena.stock_card import tidy
 
 WAIT_SECONDS = 15 * 60
@@ -23,6 +24,8 @@ METRICS = (
     ("low_liabilities", "low_liabilities", False),
     ("cash_backed_profit", "cash_backed_profit", False),
 )
+# Left out of a recipe by its own rules, unlike a stock whose data is missing
+RULED_OUT = {"too_expensive", "low_quality"}
 FLAGS = {
     "losing_money": "ขาดทุน",
     "peak_earnings": "กำไรล่าสุดสูงกว่าปกติของบริษัท",
@@ -86,6 +89,27 @@ def _to_list(snapshot: Dict[str, Any]) -> StockList:
             for s in snapshot["stocks"]
         ],
         rows={s["symbol"]: _row(s) for s in snapshot["stocks"]},
+        facts={s["symbol"]: _facts(s) for s in snapshot["stocks"]},
+    )
+
+
+def _number(value: Any) -> Optional[Decimal]:
+    return None if value is None else Decimal(str(value))
+
+
+def _facts(stock: Dict[str, Any]) -> Facts:
+    def percentile(recipe: str) -> Optional[Decimal]:
+        if stock.get("not_ranked", {}).get(recipe) in RULED_OUT:
+            return Decimal(0)
+        return _number(stock["recipes"].get(recipe, {}).get("sector_percentile"))
+
+    return Facts(
+        quality=percentile("quality"),
+        value=percentile("value"),
+        dividend_yield=_number(stock.get("dividend_yield_pct")),
+        dividend_years=_number(stock.get("metrics", {}).get("dividend_growth_years")),
+        net_income=_number(stock.get("latest_net_income")),
+        odd_profit=not ODD_PROFIT.isdisjoint(stock.get("flags", [])),
     )
 
 

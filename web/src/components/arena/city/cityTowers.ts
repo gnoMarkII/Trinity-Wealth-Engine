@@ -67,31 +67,22 @@ const STYLES: Record<string, Style> = {
     wall: glass('#5b4524', '#e2c793', 24),
     crown: emblem('ai-macro'),
   },
-  'formula-quality': {
-    sides: 6,
-    crownHeight: 8,
-    width: (part) => 5 - part * 1.4,
-    wall: glass('#22407c', '#7db4f2', 24),
-    crown: (crown, color) => {
-      const gem = add(crown, new THREE.OctahedronGeometry(2.3), matte('#a9d0ff', { metalness: 0.3, roughness: 0.05, emissive: color, emissiveIntensity: 1.1, flatShading: true }), [0, 3.4, 0])
-      add(crown, new THREE.TorusGeometry(3, 0.09, 8, 60), glowing(color, 2.4), [0, 3.4, 0], [1.3, 0, 0], false)
-      return (s) => void (gem.rotation.y = s * 0.6)
-    },
-  },
-  'formula-value': {
+  // A bank of stone with a gem over its dome: a fair price and quality in one
+  'formula-ours': {
     square: true,
     sides: 4,
-    crownHeight: 8,
+    crownHeight: 10.5,
     width: (part) => 4.7 - Math.floor(part * 2.999) * 0.75,
     wall: (color) => facade({ columns: 7, rows: 3, wall: '#e6d9bd', glass: '#4f6d66', lit: [color, '#ffe6bd', '#ffd9a0'] }, seededRandom(29), { roughness: 0.5, metalness: 0.1 }),
     crown: (crown, color) => {
-      const gold = matte('#f0b64a', { metalness: 0.9, roughness: 0.22 })
-      add(crown, box(5.8, 0.5, 5.8), matte('#fff6df'), [0, 0.25, 0])
-      add(crown, new THREE.SphereGeometry(2.4, 32, 16, 0, TAU, 0, Math.PI / 2), gold, [0, 0.5, 0])
-      add(crown, cylinder(0.08, 0.12, 2.6, 8), gold, [0, 4, 0])
-      add(crown, ball(0.28), glowing(color, 3), [0, 5.4, 0], [0, 0, 0], false)
-      mergeStaticMeshes(crown)
-      return undefined
+      const temple = new THREE.Group()
+      crown.add(temple)
+      add(temple, box(5.8, 0.5, 5.8), matte('#fff6df'), [0, 0.25, 0])
+      add(temple, new THREE.SphereGeometry(2.4, 32, 16, 0, TAU, 0, Math.PI / 2), matte('#f0b64a', { metalness: 0.9, roughness: 0.22 }), [0, 0.5, 0])
+      mergeStaticMeshes(temple)
+      const gem = add(crown, new THREE.OctahedronGeometry(1.9), matte('#b9ffe4', { metalness: 0.3, roughness: 0.05, emissive: color, emissiveIntensity: 1.1, flatShading: true }), [0, 6, 0])
+      add(crown, new THREE.TorusGeometry(2.7, 0.09, 8, 60), glowing(color, 2.4), [0, 6, 0], [1.3, 0, 0], false)
+      return (s) => void (gem.rotation.y = s * 0.6)
     },
   },
   monkey: {

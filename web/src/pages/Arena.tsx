@@ -317,7 +317,12 @@ export default function Arena() {
   )
   const rules = season && (
     <ul className="mt-2 list-disc space-y-1 pl-5">
-      <li>เริ่มคนละ {dollars(season.start_cash)} จัดพอร์ตใหม่เดือนละครั้ง สูตรและลิงถือ {season.picks} ตัว น้ำหนักเท่ากัน ไม่เกิน {season.per_sector} ตัวต่อ sector</li>
+      <li>เริ่มคนละ {dollars(season.start_cash)} จัดพอร์ตใหม่เดือนละครั้ง ลิงถือ {season.picks} ตัว น้ำหนักเท่ากัน ไม่เกิน {season.per_sector} ตัวต่อ sector</li>
+      <li>
+        สูตรของเราซื้อหุ้นที่มีกำไร งบไม่มีป้ายเตือน ปันผลโตต่อเนื่องอย่างน้อย {season.buy_dividend_years} ปี และได้คะแนนเทียบใน sector เดียวกัน Quality ตั้งแต่ {season.buy_quality} กับ Value ตั้งแต่ {season.buy_value}
+        ถือไม่เกิน {season.picks} ตัว ไม่เกิน {season.per_sector} ตัวต่อ sector เริ่มตัวละเท่ากัน ถ้าผ่านไม่ครบ ที่เหลือเป็นเงินสด
+        แล้วถือต่อจน Quality ต่ำกว่า {season.keep_quality} Value ต่ำกว่า {season.keep_value} ปันผลหยุดโต ขาดทุน หรืองบมีป้ายเตือน ตัวที่โตเกิน {season.max_weight_pct}% ตัดเหลือเท่านั้น และไม่ปรับตามข่าวระหว่างเดือน
+      </li>
       {hasAi && (
         <li>
           AI ถือ {season.min_picks}–{season.max_picks} ตัว ไม่เกิน {season.max_weight_pct}% ต่อหุ้น และ {season.max_sector_pct}% ต่อ sector ที่เหลือเป็นเงินสดได้

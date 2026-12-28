@@ -28,6 +28,12 @@ class Rules:
     rounds: int = 6
     first_round_sessions: int = 10  # with fewer left in the month, a season that counts waits for the next
     rounds_to_rank: int = 3
+    # The house formula: percentiles within the sector to buy, and lower ones to keep
+    buy_quality: int = 70
+    buy_value: int = 50
+    buy_dividend_years: int = 5
+    keep_quality: int = 60
+    keep_value: int = 30
     # Contestants that use AI
     min_picks: int = 10
     max_picks: int = 15
@@ -80,20 +86,21 @@ class Contestant:
         return self.kind == "benchmark"
 
 
+OURS = "formula-ours"
+
 CONTESTANTS: Tuple[Contestant, ...] = (
     Contestant("ai-value", "AI Value", "ai", "value"),
     Contestant("ai-growth", "AI Growth", "ai", "growth"),
     Contestant("ai-quality", "AI Quality", "ai", "quality"),
     Contestant("ai-macro", "AI Macro", "ai", "macro"),
-    Contestant("formula-quality", "สูตร Quality", "formula", "quality"),
-    Contestant("formula-value", "สูตร Value", "formula", "value"),
+    Contestant(OURS, "สูตรของเรา", "formula"),
     Contestant("monkey", "ลิงปาเป้า", "monkey"),
     Contestant("spy", "S&P 500 (SPY)", "benchmark"),
     Contestant("equal-weight", "ทุกตัวในรายชื่อ น้ำหนักเท่ากัน", "benchmark"),
 )
 
-# The same idea, once with AI and once as a formula.
-RIVALS: Tuple[Tuple[str, str], ...] = (("ai-value", "formula-value"), ("ai-quality", "formula-quality"))
+# The house formula looks for both quality and value.
+RIVALS: Tuple[Tuple[str, str], ...] = (("ai-value", OURS), ("ai-quality", OURS))
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,7 @@ class Pick:
     weight: Decimal
     reason: str = ""
     hold: bool = False  # may shrink or stay, never be bought
+    untouched: bool = False  # keeps its shares, wherever it opens
 
 
 @dataclass(frozen=True)

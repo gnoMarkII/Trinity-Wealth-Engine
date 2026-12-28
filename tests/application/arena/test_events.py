@@ -51,7 +51,7 @@ def test_a_quiet_month_asks_nobody_and_measures_nothing(holding):
         assert holding.at(day, 8)["events"] == []
     assert holding.ai.count("event") == 0
     rows = {r["id"]: r for r in holding.service.overview()["standings"]}
-    assert rows["ai-value"]["events_pts"] is None and rows["formula-value"]["debate_pts"] is None
+    assert rows["ai-value"]["events_pts"] is None and rows["formula-ours"]["debate_pts"] is None
 
 
 def test_results_are_answered_once_by_those_who_hold_the_stock_and_traded_at_the_next_open(holding):

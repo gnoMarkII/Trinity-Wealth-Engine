@@ -3,7 +3,8 @@ import { mergeStaticMeshes } from '../../roundtable/stageMeshMerge'
 import { add, ball, box, cylinder, facade, glowing, matte, painted, scatter, seededRandom, TAU } from './cityKit'
 
 const ISLAND = 62
-const SPOKES = Array.from({ length: 7 }, (_, i) => ((i + 0.5) / 7) * TAU + 0.2)
+/** One street between each pair of the six towers */
+const SPOKES = Array.from({ length: 6 }, (_, i) => ((i + 0.5) / 6) * TAU + 0.2)
 const WHEEL = { x: 38.3, z: 30.4 }
 const CARS = 220
 

@@ -184,4 +184,4 @@ def test_the_review_of_a_round_that_is_over(web, league):
     league.at(date(2027, 2, 2), 8)
     found = web.get("/api/arena/review").json()
     assert [r["month"] for r in found["rounds"]] == ["2027-01"]
-    assert len(found["rounds"][0]["results"]) == 7 and len(found["hall"]) == 1
+    assert len(found["rounds"][0]["results"]) == 6 and len(found["hall"]) == 1

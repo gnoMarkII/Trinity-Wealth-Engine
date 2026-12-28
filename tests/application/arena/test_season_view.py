@@ -168,7 +168,7 @@ def test_losing_to_the_monkey_is_a_medal_too(holding):
     [told] = to_february(holding)["rounds"]
     assert told["champion"] == "monkey"
     lost = [m for m in told["medals"] if m["kind"] == "monkey"]
-    assert len(lost) == 6 and all(m["points"] < 0 for m in lost)
+    assert len(lost) == 5 and all(m["points"] < 0 for m in lost)
 
 
 def play_to_the_end(league):

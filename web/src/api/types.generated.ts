@@ -6682,6 +6682,22 @@ export interface components {
             /** Per Sector */
             per_sector: number;
             /**
+             * Buy Quality
+             * @description The house formula: lowest percentile within the sector to buy
+             */
+            buy_quality: number;
+            /** Buy Value */
+            buy_value: number;
+            /** Buy Dividend Years */
+            buy_dividend_years: number;
+            /**
+             * Keep Quality
+             * @description The house formula: a held stock is sold below this percentile
+             */
+            keep_quality: number;
+            /** Keep Value */
+            keep_value: number;
+            /**
              * Min Picks
              * @description Fewest stocks of an AI contestant
              */
