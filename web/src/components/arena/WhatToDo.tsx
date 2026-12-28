@@ -4,13 +4,15 @@ import { longDay } from '../../lib/yearlyReport'
 import Button from '../ui/Button'
 import { CARD } from './arenaLabels'
 import { timeLeft } from './calendar'
+import Readiness from './Readiness'
 
 /** One line on what there is to do now, with its button. */
-export default function WhatToDo({ arena, busy, onStart, onRun }: {
+export default function WhatToDo({ arena, busy, onStart, onRun, onChange }: {
   arena: ArenaOverviewDTO
   busy: boolean
   onStart: (kind: 'practice' | 'season') => void
   onRun: () => void
+  onChange: () => void
 }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -22,11 +24,15 @@ export default function WhatToDo({ arena, busy, onStart, onRun }: {
   const card = `${CARD} text-xs text-slate-700 dark:text-slate-200`
   if (season?.status === 'active') {
     if (season.opening_for) {
+      const { readiness } = arena
       return (
         <section aria-label="ต้องทำอะไรตอนนี้" className={card}>
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">กำลังเตรียมรอบที่ {arena.rounds.length + 1}</h2>
-          <p className="mt-1">ผู้แข่งกำลังเลือกหุ้น ใช้เวลาราว 10 นาที และจะได้ราคาเปิดวันที่ {longDay(season.opening_for)} เปิดแอปไว้จนกว่าจะเสร็จ</p>
-          <Button className="mt-3" size="sm" disabled={busy} onClick={onRun}>เปิดรอบนี้เลย</Button>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">{readiness?.waiting ? `รอบที่ ${arena.rounds.length + 1} รอคุณดูข้อมูล` : `กำลังเตรียมรอบที่ ${arena.rounds.length + 1}`}</h2>
+          <p className="mt-1">
+            {readiness?.waiting ? `ข้อมูลบางส่วนยังไม่พร้อม ผู้แข่งจึงหยุดรอ รอบนี้ใช้ราคาเปิดวันที่ ${longDay(season.opening_for)}` : `ผู้แข่งกำลังเลือกหุ้น ใช้เวลาราว 10 นาที และจะได้ราคาเปิดวันที่ ${longDay(season.opening_for)} เปิดแอปไว้จนกว่าจะเสร็จ`}
+          </p>
+          {!readiness?.waiting && <Button className="mt-3" size="sm" disabled={busy} onClick={onRun}>เปิดรอบนี้เลย</Button>}
+          {readiness && <Readiness key={readiness.step} readiness={readiness} onDone={onChange} />}
         </section>
       )
     }

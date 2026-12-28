@@ -4872,6 +4872,9 @@ export type HeldFundAdvisoryMetricsDTO = components['schemas']['HeldFundAdvisory
 
 // Simulated stock league
 export type ArenaOverviewDTO = components['schemas']['ArenaOverviewDTO']
+export type ArenaReadinessDTO = components['schemas']['ArenaReadinessDTO']
+export type ArenaReadinessRequest = components['schemas']['ArenaReadinessRequest']
+export type ArenaReadyItemDTO = components['schemas']['ArenaReadyItemDTO']
 export type ArenaSeasonDTO = components['schemas']['ArenaSeasonDTO']
 export type ArenaStandingDTO = components['schemas']['ArenaStandingDTO']
 export type ArenaChartDTO = components['schemas']['ArenaChartDTO']

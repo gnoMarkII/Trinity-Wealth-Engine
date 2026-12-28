@@ -26,6 +26,7 @@ from application.arena.ports import (
     Round,
     Season,
 )
+from application.arena.readiness import WITHOUT, Item, only_lacking, stocks_item
 from core.arena.events import (
     EARNINGS,
     MARKET,
@@ -79,6 +80,7 @@ class EventDesk:
         clock: Callable[[], datetime],
         new_seed: Callable[[], int],
         on_found: Callable[[Sequence[EventBatch]], None],
+        on_lacking: Callable[[EventBatch, Sequence[Item], bool], None],
     ) -> None:
         self._store = store
         self._prices = prices
@@ -87,6 +89,7 @@ class EventDesk:
         self._clock = clock
         self._new_seed = new_seed
         self._on_found = on_found
+        self._on_lacking = on_lacking  # the last says whether it is still being tried for
 
     def run(self, season: Season, started: datetime, waiting_for: List[str]) -> List[EventBatch]:
         """The events found by this run. Raises ArenaError when something has to be tried again.
@@ -279,6 +282,7 @@ class EventDesk:
         seen = work.freeze(
             f"event-{batch.number}", lambda: self._packet(season, current, batch, work, affected & everyones, everyones)
         )
+        self._note_lacking(batch, work, seen.get("lacking", []), is_final=True)
         # Data of the round, replaced by what was fetched for this event
         cards = cards_from(sorted(everyones), rows, {**part("research"), **seen["research"]})
         jobs, checked = [], {}
@@ -352,6 +356,7 @@ class EventDesk:
                     found.update(self._research.fetch(wanted))
             except ResearchUnavailableError:
                 if self._clock() - batch.found_at < WAIT_FOR_DATA:
+                    self._note_lacking(batch, work, [stocks_item(wanted, [s for s in wanted if s not in found], [])], is_final=False)
                     raise
                 log.warning("[ARENA EVENT %d] | no new data, going on with that of the round", batch.number)
         work.extend_lease()
@@ -361,12 +366,26 @@ class EventDesk:
             day = current.fill_on
             table = self._prices.fetch(sorted({*shown_stocks, BENCHMARK}), day - NEW_PRICES_FOR)
             since = {s: change for s, bars in table.items() if (change := _since(bars, day)) is not None}
+        macro = self._ai.macro(today, season.rules) if batch.is_wide else None
+        checked = [stocks_item(wanted, [s for s in wanted if s not in found], [])] if wanted else []
         return {
+            "lacking": only_lacking([*checked, *(work.economy_items(macro) if macro else [])]),
             "research": to_keep(found),
             "background": {s: self._research.background(s, s in reported) for s in sorted(affected)},
             "since": since,
-            "macro": self._ai.macro(today, season.rules) if batch.is_wide else None,
+            "macro": macro,
         }
+
+    def _note_lacking(self, batch: EventBatch, work: Preparing, items: List[Item], is_final: bool) -> None:
+        """Kept for the page, and told once for each event."""
+        late, final = f"{WITHOUT}{batch.number}-late", f"{WITHOUT}{batch.number}-final"
+        name = final if is_final else late
+        if work.part(name) is not None:
+            return
+        was_told = work.part(late) is not None
+        work.freeze(name, lambda: {"items": items})
+        if items and not was_told:
+            self._on_lacking(batch, items, not is_final)
 
     @staticmethod
     def _known(

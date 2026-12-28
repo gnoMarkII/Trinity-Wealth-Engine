@@ -14,6 +14,7 @@ from application.arena.event_desk import limits_left, standing_of
 from application.arena.event_view import event_rows
 from application.arena.packet_builder import topic_shares
 from application.arena.ports import AiAnswer, ArenaStorePort, Decision, EventBatch, Round, Season
+from application.arena.readiness import lacking
 from core.arena import scoring
 from core.arena.models import OURS, Contestant, Stock
 from core.arena.our_formula import Facts, buy_checks, may_buy, why_sell
@@ -129,6 +130,7 @@ class History:
             "seed": decision.seed,
             "held": [{**self._called(s), "weight_pct": Decimal(w) * HUNDRED} for s, w in sorted(held.items())],
             "instructions": None, "economy": None, "proposed": [], "listed": [], "notes": [], "draft": None, "debate": None,
+            "lacking": lacking(kept),
             "picks": [
                 {**self._called(p.symbol), "weight_pct": p.weight * HUNDRED, "reason": p.reason, "cites": cites.get(p.symbol, [])}
                 for p in decision.picks
@@ -262,6 +264,7 @@ class History:
             ]
             found.append({
                 "number": row["number"], "found_at": row["found_at"], "happenings": happenings, "answer": row["answers"][0],
+                "lacking": row["lacking"], "data_pending": row["data_pending"],
                 "seen": self._seen_at_event(opened, kept, batch) if asked else None,
                 "rejected": self._rejected(asked),
             })

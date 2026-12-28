@@ -152,6 +152,35 @@ class ArenaWeatherDTO(BaseModel):
     headline: Optional[str] = Field(default=None, description="Latest event")
 
 
+ReadyWhat = Literal["list", "books", "economy", "numbers", "sectors", "calendar", "stocks"]
+ReadyStep = Literal["start", "stocks"]
+
+
+class ArenaReadyItemDTO(BaseModel):
+    what: ReadyWhat
+    state: Literal["ready", "old", "partial", "missing"]
+    on: Optional[date] = Field(default=None, description="Date of the data")
+    have: Optional[int] = None
+    of: Optional[int] = None
+    names: List[str] = Field(description="Stocks or values without any data")
+    thin: List[str] = Field(description="Stocks whose data came with many gaps")
+
+
+class ArenaReadinessDTO(BaseModel):
+    step: ReadyStep = Field(description="Looked at before anybody is asked, and again before the portfolios are made")
+    checked_at: datetime
+    items: List[ArenaReadyItemDTO]
+    waiting: bool = Field(description="The round waits for the user")
+    waits_until: datetime = Field(description="Then it goes on by itself")
+    can_go_on: bool = Field(description="False without a stock list")
+    asked: bool = Field(description="The user has asked for something that is not done yet")
+
+
+class ArenaReadinessRequest(BaseModel):
+    step: ReadyStep = Field(description="The look shown to the user, so a late answer is not taken for the next one")
+    fetch_again: Optional[ReadyWhat] = Field(default=None, description="Null: go on with what there is")
+
+
 class ArenaOverviewDTO(BaseModel):
     enabled: bool
     season: Optional[ArenaSeasonDTO] = None
@@ -163,6 +192,7 @@ class ArenaOverviewDTO(BaseModel):
     standings: List[ArenaStandingDTO]
     chart: Optional[ArenaChartDTO] = None
     halted: List[ArenaHaltedDTO]
+    readiness: Optional[ArenaReadinessDTO] = Field(default=None, description="Of the round being prepared")
     weather: ArenaWeatherDTO
 
 
@@ -347,6 +377,8 @@ class ArenaEventDTO(BaseModel):
     wide: bool = Field(description="Of the market or the world, so everybody answers")
     missed: bool = Field(description="Found too late to be answered")
     happenings: List[ArenaHappeningDTO]
+    lacking: List[ArenaReadyItemDTO] = Field(description="New data that did not come; that of the round was used instead")
+    data_pending: bool = Field(description="What is lacking is still being tried for")
     answers: List[ArenaEventAnswerDTO]
 
 
@@ -704,6 +736,8 @@ class ArenaPastEventDTO(BaseModel):
     number: int
     found_at: datetime
     happenings: List[ArenaHappeningDTO]
+    lacking: List[ArenaReadyItemDTO]
+    data_pending: bool
     answer: ArenaEventAnswerDTO
     seen: Optional[ArenaEventSeenDTO] = Field(default=None, description="Null when it was not asked")
     rejected: List[ArenaRejectedDTO]
@@ -736,6 +770,7 @@ class ArenaTrailDTO(BaseModel):
     notes: List[ArenaNoteDTO]
     draft: Optional[ArenaDraftDTO] = None
     debate: Optional[ArenaDebateDTO] = None
+    lacking: List[ArenaReadyItemDTO] = Field(description="What everybody had to do without")
     picks: List[ArenaOrderDTO] = Field(description="The portfolio it decided on; empty when it kept the old one")
     formula: Optional[ArenaFormulaDTO] = None
     events: List[ArenaPastEventDTO] = Field(description="Oldest first")

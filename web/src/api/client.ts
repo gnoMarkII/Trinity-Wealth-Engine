@@ -252,7 +252,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (method !== 'GET' && !/\/simulate(\?|$)/.test(path)) {
     invalidateApiCache()
   }
-  if (res.status === 204) return undefined as T
+  // An order that was only taken in (202) has no body either
+  if (res.status === 204 || res.headers?.get('content-length') === '0') return undefined as T
   return (await res.json()) as T
 }
 
@@ -620,6 +621,9 @@ export const api = {
 
   getArenaCalendar: (month?: string) =>
     request<import('./types').ArenaCalendarDTO>(`/api/arena/calendar${month ? `?month=${month}` : ''}`),
+
+  seeToArenaData: (wish: import('./types').ArenaReadinessRequest) =>
+    request<void>('/api/arena/readiness', { method: 'POST', body: JSON.stringify(wish) }),
 
   runArena: () => request<void>('/api/arena/run', { method: 'POST' }),
 

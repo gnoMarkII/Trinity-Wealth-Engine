@@ -35,10 +35,25 @@ from application.arena.ports import (
     ResearchUnavailableError,
     Season,
 )
+from application.arena.readiness import (
+    AGAIN,
+    CHECK,
+    ECONOMY,
+    GO_ON,
+    SEE_TO_IT_BEFORE,
+    STOCKS,
+    DataNotReadyError,
+    Item,
+    economy_items,
+    is_lacking,
+    last_request,
+    stamp,
+    stocks_item,
+)
 from core.arena.debate import Draft, draft_lists, stocks_to_debate
 from core.arena.models import Contestant, Pick, Rules
 from core.arena.rules import WEIGHT_STEP, cut_to_limits, must_not_buy, violations
-from core.arena.stock_card import Card, Research, make_card, wrong_citations, wrong_numbers
+from core.arena.stock_card import Card, Research, filled, make_card, wrong_citations, wrong_numbers
 from core.market_calendar import BANGKOK_TZ
 
 log = logging.getLogger(__name__)
@@ -203,22 +218,61 @@ class Preparing:
 
     def refresh_economy(self) -> None:
         """See to it that everybody decides on a report of today. Raises AiNotReadyError when another run is needed."""
-        if self._research.economy_written_on() == self._clock().astimezone(BANGKOK_TZ).date():
+        today = self._today()
+        before = self._store.parts_named(self._season.id, self._day, "economy-")
+        requests = self._store.parts_named(self._season.id, self._day, AGAIN).values()
+        asked = sum(r["what"] in ECONOMY for r in requests)
+        is_asked = asked > max((int(p.get("asked", 0)) for p in before.values()), default=0)
+        if self._research.economy_written_on() == today and not is_asked:
             return
-        attempt = next((n for n in range(1, ECONOMY_TRIES + 1) if self.part(f"economy-{n}") is None), None)
-        if attempt is None or self._left() <= GIVE_UP_BEFORE:
+        # What was done on a user's request is not one of the usual tries. A round may be held over a weekend.
+        attempt = 1 + sum(
+            not p.get("on_request") and datetime.fromisoformat(p["started"]).astimezone(BANGKOK_TZ).date() == today for p in before.values()
+        )
+        if (attempt > ECONOMY_TRIES and not is_asked) or self._left() <= GIVE_UP_BEFORE:
             log.warning("[ARENA ECONOMY] | no report of today | going on with the latest")
             return
         # Written down first, so that a run that is killed halfway counts too.
-        self.freeze(f"economy-{attempt}", lambda: {"started": self._clock().isoformat()})
+        self.freeze(
+            f"economy-{len(before) + 1}",
+            lambda: {"started": self._clock().isoformat(), "asked": asked, "on_request": is_asked},
+        )
         try:
             self._research.refresh_economy(self.extend_lease)
         except ResearchUnavailableError as exc:
-            if attempt < ECONOMY_TRIES:
+            if attempt < ECONOMY_TRIES and not is_asked:
                 raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจไม่สำเร็จ จะลองใหม่") from exc
             log.warning("[ARENA ECONOMY] | %s | going on with the latest", exc)
         if self._clock() - self._started > GO_ON_AFTER_ECONOMY:
             raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจแล้ว จะให้ AI ตัดสินใจต่อในการทำงานครั้งถัดไป")
+
+    # --- what is lacking -------------------------------------------------------------------------
+
+    def _today(self) -> date:
+        return self._clock().astimezone(BANGKOK_TZ).date()
+
+    def economy_items(self, macro: Mapping[str, Any]) -> List[Item]:
+        return economy_items(macro, self._research.economy_written_on(), self._today())
+
+    def check(self, step: str, items: List[Item]) -> None:
+        """Keep it for the page. Raises DataNotReadyError while the user may still see to what is lacking."""
+        kept = self._store.parts_named(self._season.id, self._day, "ready-")
+        before = [payload for name, payload in kept.items() if name.startswith(f"{CHECK}{step}-")]
+        holds = is_lacking(items) and self._may_wait(kept, step)
+        if not before or (before[-1]["items"], before[-1]["holds"]) != (items, holds) or last_request(kept) >= before[-1]["at"]:
+            self.extend_lease()
+            self._store.save_preparation(
+                self._season.id, self.holder, self._day, f"{CHECK}{step}-{len(before) + 1}",
+                {"step": step, "at": stamp(self._clock()), "items": items, "holds": holds},
+            )
+        if holds:
+            until = (self._closes - SEE_TO_IT_BEFORE).astimezone(BANGKOK_TZ)
+            raise DataNotReadyError(
+                f"ข้อมูลยังไม่ครบ รอคุณตรวจ ถ้าไม่กดอะไรจะไปต่อเองหลัง {until:%H:%M} น.", is_new=not any(b["holds"] for b in before)
+            )
+
+    def _may_wait(self, kept: Mapping[str, Any], step: str) -> bool:
+        return GO_ON + step not in kept and self._left() > SEE_TO_IT_BEFORE
 
     # --- the steps -------------------------------------------------------------------------------
 
@@ -306,12 +360,35 @@ class Preparing:
         return cards_from(symbols, start.rows, raw)
 
     def _fetch(self, symbols: Sequence[str]) -> Dict[str, Any]:
-        found: Dict[str, Research] = {}
+        """Raises AiNotReadyError while something is missing and there is time. What has come is kept for the next run."""
+        before = self._store.parts_named(self._season.id, self._day, "stocks-")
+        # Prices of another day do not belong beside those of today.
+        today = [p["found"] for p in before.values() if datetime.fromisoformat(p["at"]).astimezone(BANGKOK_TZ).date() == self._today()]
+        found = {s: _research_from(raw) for part in today for s, raw in part.items() if s in set(symbols)}
+        new: Dict[str, Research] = {}
+        failure = None
         try:
-            self.gather(symbols, found)
+            self.gather([s for s in symbols if s not in found], new)
         except ResearchUnavailableError as exc:
-            if self._left() > GIVE_UP_BEFORE:
-                raise AiNotReadyError(f"{exc} จะลองใหม่") from exc
+            failure = exc
+        found.update(new)
+        # By now the source has had a rest.
+        if (thin := sorted(s for s, r in found.items() if r.is_sparse)) and self._clock() - self._started < START_RESEARCH_FOR:
+            self.extend_lease()
+            try:
+                again = self._research.fetch(thin)
+            except ResearchUnavailableError:
+                again = {}
+            new.update({s: filled(found[s], r) for s, r in again.items()})
+            found.update(new)
+            thin = [s for s in thin if found[s].is_sparse]
+        missing = [s for s in symbols if s not in found]
+        if missing and new:
+            self.freeze(f"stocks-{len(before) + 1}", lambda: {"at": stamp(self._clock()), "found": to_keep(new)})
+        self.check(STOCKS, [stocks_item(symbols, missing, thin)])
+        kept = self._store.parts_named(self._season.id, self._day, GO_ON)
+        if len(missing) > len(symbols) * MOST_MISSING and self._left() > GIVE_UP_BEFORE and GO_ON + STOCKS not in kept:
+            raise AiNotReadyError("ข้อมูลเชิงลึกของหุ้นขาดมากเกินไป จะลองใหม่") from failure
         return to_keep(found)
 
     def gather(self, symbols: Sequence[str], found: Dict[str, Research]) -> None:
@@ -630,11 +707,13 @@ def cards_from(symbols: Sequence[str], rows: Mapping[str, Mapping[str, Any]], ra
     cards = {}
     for symbol in symbols:
         row, found = rows[symbol], raw.get(symbol)
-        research = None if found is None else Research(
-            found["values"], frozenset(found["not_used"]), found["topics"], found["warnings"], found["as_of"]
-        )
+        research = None if found is None else _research_from(found)
         cards[symbol] = make_card(symbol, row["name"], row["sector"], row["values"], row["flags"], research)
     return cards
+
+
+def _research_from(kept: Mapping[str, Any]) -> Research:
+    return Research(kept["values"], frozenset(kept["not_used"]), kept["topics"], kept["warnings"], kept["as_of"])
 
 
 def _settled(job: Job, saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> bool:

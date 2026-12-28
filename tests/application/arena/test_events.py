@@ -491,3 +491,57 @@ def test_a_report_before_the_open_is_answered_for_that_open(holding):
     holding.prices.changes[symbol, WED] = Bar(D(60), D(60))
     holding.at(THU, 8)
     assert len(holding.store.events(1)) == 1
+
+
+def lacking_notices(league):
+    return [text for title, text in league.notices if "ไม่ครบ" in title]
+
+
+def shown_event(league):
+    return league.service.events()["events"][0]
+
+
+def test_an_event_with_all_its_data_says_nothing(holding):
+    report(holding, only_held_by(holding, "ai-value"))
+    holding.at(WED, 8)
+    assert (shown_event(holding)["lacking"], shown_event(holding)["data_pending"], lacking_notices(holding)) == ([], False, [])
+
+
+def test_data_that_does_not_come_is_told_once_and_shown(holding):
+    symbol = only_held_by(holding, "ai-value")
+    report(holding, symbol)
+    fetch = holding.research.fetch
+    holding.research.fetch = lambda symbols: (_ for _ in ()).throw(ResearchUnavailableError("no data"))
+    holding.at(WED, 8)
+    holding.at(WED, 9)
+    (notice,) = lacking_notices(holding)
+    assert symbol in notice and "กำลังลองดึงใหม่" in notice
+    seen = shown_event(holding)
+    assert (seen["data_pending"], seen["lacking"][0]["names"]) == (True, [symbol])
+    holding.at(WED, 10, 30)  # given up
+    seen = shown_event(holding)
+    assert (seen["data_pending"], seen["lacking"][0]["names"]) == (False, [symbol])
+    assert answers(holding)["ai-value"].status == "kept" and len(lacking_notices(holding)) == 1
+    told = holding.service.decision_trail(1, 1, "ai-value")["events"][0]
+    assert told["lacking"][0]["names"] == [symbol]
+    holding.research.fetch = fetch
+
+
+def test_data_that_comes_late_leaves_nothing_lacking(holding):
+    report(holding, only_held_by(holding, "ai-value"))
+    fetch = holding.research.fetch
+    holding.research.fetch = lambda symbols: (_ for _ in ()).throw(ResearchUnavailableError("no data"))
+    holding.at(WED, 8)
+    holding.research.fetch = fetch
+    holding.at(WED, 9)
+    assert (shown_event(holding)["lacking"], shown_event(holding)["data_pending"]) == ([], False)
+
+
+def test_news_for_everybody_tells_of_an_old_economy(holding):
+    holding.research.macro_without = {"events": []}
+    holding.research.missing = {only_held_by(holding, "ai-value")}
+    holding.service.announce("ข่าวใหญ่ของโลก", "", "")
+    holding.at(WED, 8)
+    assert [i["what"] for i in shown_event(holding)["lacking"]] == ["stocks", "calendar"]
+    (notice,) = lacking_notices(holding)
+    assert "ปฏิทินเศรษฐกิจ" in notice and "เท่าที่มี" in notice

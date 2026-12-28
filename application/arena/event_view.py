@@ -57,6 +57,7 @@ def event_rows(
             "found_at": e.found_at,
             "wide": e.is_wide,
             "missed": e.missed,
+            **books.lacking_at(e),
             "happenings": [
                 {
                     "kind": h.kind, "day": h.day, "headline": headline(h), "symbol": h.symbol,

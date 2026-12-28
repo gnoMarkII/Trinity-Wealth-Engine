@@ -154,7 +154,7 @@ def test_a_missed_open_moves_the_round_to_the_next_trading_day(league):
 def test_old_list_is_used_only_in_the_evening_and_only_when_recent(league):
     league.service.start_season(practice=False)
     league.stocks.fails = True
-    assert league.at(START, 17, 59)["status"] == "problem"
+    assert league.at(START, 17, 59)["status"] == "preparing"  # the user may let it go on
     assert league.store.rounds(1) == []
     league.stocks.built = thai(date(2026, 12, 28))  # four sessions before
     assert league.at(START, 18)["opened_round"] is None

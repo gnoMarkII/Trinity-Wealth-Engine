@@ -19,7 +19,7 @@ vi.mock('../api/client', async (importOriginal) => {
       settleArenaStock: vi.fn(),
       getArenaTalk: vi.fn(),
       guessArenaRound: vi.fn(),
-      getArenaEvents: vi.fn(), getArenaReview: vi.fn(), getArenaCalendar: vi.fn(), runArena: vi.fn(),
+      getArenaEvents: vi.fn(), getArenaReview: vi.fn(), getArenaCalendar: vi.fn(), runArena: vi.fn(), seeToArenaData: vi.fn(),
       announceArenaNews: vi.fn(),
     },
   }
@@ -96,7 +96,7 @@ const eventful: ArenaEventsDTO = {
   week: { first_day: '2027-02-01', last_day: '2027-02-05', lines: ['AI Value นำสัปดาห์นี้ +2.0%'] },
   waiting: [{ title: 'ข่าวที่เพิ่งประกาศ', made_at: '2027-02-02T05:00:00Z', too_late: false }],
   events: [{
-    number: 1, round_number: 2, found_at: '2027-02-02T01:00:00Z', wide: false, missed: false,
+    number: 1, round_number: 2, found_at: '2027-02-02T01:00:00Z', wide: false, missed: false, lacking: [], data_pending: false,
     happenings: [{ kind: 'earnings', day: '2027-02-01', headline: 'TST ประกาศงบ', symbol: 'TST', name: 'Test Inc.', facts: { eps_usd: 1.1, eps_surprise_pct: 10 }, detail: '', link: null, after_pct: -4.2 }],
     answers: [
       { id: 'ai-value', name: 'AI Value', status: 'changed', why: 'กำไรดีแต่ราคาแพงแล้ว', fill_on: '2027-02-02', filled: true, worth_pts: 0.31,
@@ -224,6 +224,17 @@ describe('Arena', () => {
     expect(screen.queryByText(/ผลจากการปรับตามเหตุการณ์/)).not.toBeInTheDocument()
   })
 
+  it('says which new data an event was answered without', async () => {
+    const lacking = [{ what: 'stocks' as const, state: 'missing' as const, on: null, have: 0, of: 1, names: ['TST'], thin: [] }]
+    vi.mocked(api.getArenaEvents).mockResolvedValue({ ...eventful, events: [{ ...eventful.events[0]!, lacking }] })
+    const { unmount } = open(withAi)
+    expect(await screen.findByText(/AI จึงตอบด้วยข้อมูลเท่าที่มี/)).toHaveTextContent('ข้อมูลหุ้นรายตัว ไม่มี (0 จาก 1 · ไม่มี TST)')
+    unmount()
+    vi.mocked(api.getArenaEvents).mockResolvedValue({ ...eventful, events: [{ ...eventful.events[0]!, lacking, data_pending: true, answers: [] }] })
+    open(withAi)
+    expect(await screen.findByText(/กำลังลองดึงใหม่/)).toBeInTheDocument()
+  })
+
   it('plays the debate one speaker at a time and ends with the decision', async () => {
     open(withAi)
     await userEvent.click(await screen.findByRole('button', { name: 'ดูคืนถก' }))
@@ -324,6 +335,38 @@ describe('Arena', () => {
     await userEvent.click(within(todo).getByRole('button', { name: 'เปิดรอบนี้เลย' }))
     expect(api.runArena).toHaveBeenCalledOnce()
     expect(await screen.findByText(/สั่งแล้ว/)).toBeInTheDocument()
+  })
+
+  it('waits for the user when data is lacking, who fetches it again or goes on', async () => {
+    vi.mocked(api.seeToArenaData).mockResolvedValue(undefined)
+    const item = { on: null, have: null, of: null, names: [], thin: [] }
+    const readiness: NonNullable<ArenaOverviewDTO['readiness']> = {
+      step: 'stocks', checked_at: '2027-03-02T03:00:00Z', waiting: true, waits_until: '2027-03-02T18:00:00+07:00', can_go_on: true, asked: false,
+      items: [
+        { ...item, what: 'economy', state: 'ready', on: '2027-03-02' },
+        { ...item, what: 'numbers', state: 'partial', have: 16, of: 17, names: ['cpi_yoy_pct'] },
+        { ...item, what: 'stocks', state: 'partial', have: 47, of: 48, names: ['TST'], thin: ['ABC'] },
+      ],
+    }
+    const held = { ...playing, readiness, season: { ...season, opening_for: '2027-03-02' } }
+    open(held)
+    const panel = await screen.findByRole('region', { name: 'ความพร้อมของข้อมูล' })
+    expect(screen.getByRole('heading', { name: 'รอบที่ 3 รอคุณดูข้อมูล' })).toBeInTheDocument()
+    expect(panel).toHaveTextContent('16 จาก 17 · ไม่มี เงินเฟ้อ CPI')
+    expect(panel).toHaveTextContent('47 จาก 48 · ไม่มี TST · ข้อมูลบาง ABC')
+    expect(within(panel).queryByRole('button', { name: 'ดึงรายงานเศรษฐกิจใหม่' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'เปิดรอบนี้เลย' })).not.toBeInTheDocument()
+
+    vi.mocked(api.seeToArenaData).mockRejectedValueOnce(new ApiError(409, 'รอบนี้ไม่ได้รอแล้ว'))
+    await userEvent.click(within(panel).getByRole('button', { name: 'ใช้เท่าที่มี ไปต่อเลย' }))
+    expect(api.seeToArenaData).toHaveBeenLastCalledWith({ step: 'stocks', fetch_again: null })
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('รอบนี้ไม่ได้รอแล้ว')
+
+    vi.mocked(api.getArena).mockResolvedValue({ ...held, readiness: { ...readiness, asked: true } })
+    await userEvent.click(within(panel).getByRole('button', { name: 'ดึงข้อมูลหุ้นรายตัวใหม่' }))
+    expect(api.seeToArenaData).toHaveBeenLastCalledWith({ step: 'stocks', fetch_again: 'stocks' })
+    expect(await within(panel).findByText(/รับคำสั่งแล้ว/)).toBeInTheDocument()
+    expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
   })
 
   it('shows the month with what each day is for and goes to the next', async () => {

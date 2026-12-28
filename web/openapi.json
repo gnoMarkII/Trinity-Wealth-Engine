@@ -13556,6 +13556,46 @@
         }
       }
     },
+    "/api/arena/readiness": {
+      "post": {
+        "tags": [
+          "arena"
+        ],
+        "summary": "See To Data",
+        "description": "\u0e40\u0e21\u0e37\u0e48\u0e2d\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e01\u0e48\u0e2d\u0e19\u0e40\u0e25\u0e37\u0e2d\u0e01\u0e2b\u0e38\u0e49\u0e19\u0e44\u0e21\u0e48\u0e04\u0e23\u0e1a \u0e2a\u0e31\u0e48\u0e07\u0e14\u0e36\u0e07\u0e43\u0e2b\u0e21\u0e48\u0e40\u0e09\u0e1e\u0e32\u0e30\u0e2a\u0e48\u0e27\u0e19 \u0e2b\u0e23\u0e37\u0e2d\u0e43\u0e2b\u0e49\u0e1c\u0e39\u0e49\u0e41\u0e02\u0e48\u0e07\u0e44\u0e1b\u0e15\u0e48\u0e2d\u0e14\u0e49\u0e27\u0e22\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e40\u0e17\u0e48\u0e32\u0e17\u0e35\u0e48\u0e21\u0e35",
+        "operationId": "see_to_data_api_arena_readiness_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArenaReadinessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/arena/events": {
       "get": {
         "tags": [
@@ -16380,6 +16420,19 @@
             "type": "array",
             "title": "Happenings"
           },
+          "lacking": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReadyItemDTO"
+            },
+            "type": "array",
+            "title": "Lacking",
+            "description": "New data that did not come; that of the round was used instead"
+          },
+          "data_pending": {
+            "type": "boolean",
+            "title": "Data Pending",
+            "description": "What is lacking is still being tried for"
+          },
           "answers": {
             "items": {
               "$ref": "#/components/schemas/ArenaEventAnswerDTO"
@@ -16396,6 +16449,8 @@
           "wide",
           "missed",
           "happenings",
+          "lacking",
+          "data_pending",
           "answers"
         ],
         "title": "ArenaEventDTO"
@@ -17576,6 +17631,17 @@
             "type": "array",
             "title": "Halted"
           },
+          "readiness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArenaReadinessDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the round being prepared"
+          },
           "weather": {
             "$ref": "#/components/schemas/ArenaWeatherDTO"
           }
@@ -17611,6 +17677,17 @@
             "type": "array",
             "title": "Happenings"
           },
+          "lacking": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReadyItemDTO"
+            },
+            "type": "array",
+            "title": "Lacking"
+          },
+          "data_pending": {
+            "type": "boolean",
+            "title": "Data Pending"
+          },
           "answer": {
             "$ref": "#/components/schemas/ArenaEventAnswerDTO"
           },
@@ -17638,6 +17715,8 @@
           "number",
           "found_at",
           "happenings",
+          "lacking",
+          "data_pending",
           "answer",
           "rejected"
         ],
@@ -17756,6 +17835,188 @@
           "kind"
         ],
         "title": "ArenaPlayerDTO"
+      },
+      "ArenaReadinessDTO": {
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stocks"
+            ],
+            "title": "Step",
+            "description": "Looked at before anybody is asked, and again before the portfolios are made"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReadyItemDTO"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "description": "The round waits for the user"
+          },
+          "waits_until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Waits Until",
+            "description": "Then it goes on by itself"
+          },
+          "can_go_on": {
+            "type": "boolean",
+            "title": "Can Go On",
+            "description": "False without a stock list"
+          },
+          "asked": {
+            "type": "boolean",
+            "title": "Asked",
+            "description": "The user has asked for something that is not done yet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step",
+          "checked_at",
+          "items",
+          "waiting",
+          "waits_until",
+          "can_go_on",
+          "asked"
+        ],
+        "title": "ArenaReadinessDTO"
+      },
+      "ArenaReadinessRequest": {
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stocks"
+            ],
+            "title": "Step",
+            "description": "The look shown to the user, so a late answer is not taken for the next one"
+          },
+          "fetch_again": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "books",
+                  "economy",
+                  "numbers",
+                  "sectors",
+                  "calendar",
+                  "stocks"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Again",
+            "description": "Null: go on with what there is"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step"
+        ],
+        "title": "ArenaReadinessRequest"
+      },
+      "ArenaReadyItemDTO": {
+        "properties": {
+          "what": {
+            "type": "string",
+            "enum": [
+              "list",
+              "books",
+              "economy",
+              "numbers",
+              "sectors",
+              "calendar",
+              "stocks"
+            ],
+            "title": "What"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "old",
+              "partial",
+              "missing"
+            ],
+            "title": "State"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On",
+            "description": "Date of the data"
+          },
+          "have": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Have"
+          },
+          "of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names",
+            "description": "Stocks or values without any data"
+          },
+          "thin": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Thin",
+            "description": "Stocks whose data came with many gaps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "what",
+          "state",
+          "names",
+          "thin"
+        ],
+        "title": "ArenaReadyItemDTO"
       },
       "ArenaRegimeDTO": {
         "properties": {
@@ -19576,6 +19837,14 @@
               }
             ]
           },
+          "lacking": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReadyItemDTO"
+            },
+            "type": "array",
+            "title": "Lacking",
+            "description": "What everybody had to do without"
+          },
           "picks": {
             "items": {
               "$ref": "#/components/schemas/ArenaOrderDTO"
@@ -19644,6 +19913,7 @@
           "proposed",
           "listed",
           "notes",
+          "lacking",
           "picks",
           "events",
           "trades",

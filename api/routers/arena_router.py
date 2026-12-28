@@ -15,6 +15,7 @@ from schemas.arena_schemas import (
     ArenaNewsDTO,
     ArenaNewsRequest,
     ArenaOverviewDTO,
+    ArenaReadinessRequest,
     ArenaReviewDTO,
     ArenaSettlementDTO,
     ArenaSettlementRequest,
@@ -117,6 +118,17 @@ def run_now(http: Request, service: ArenaService = Depends(get_arena_service)) -
     """ให้งานเบื้องหลังตรวจสนามทันที ไม่ต้องรอรอบถัดไป"""
     if not service.is_playing():
         raise HTTPException(status_code=409, detail="ไม่มีฤดูกาลที่กำลังแข่ง")
+    _wake_worker(http)
+    return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+@router.post("/readiness", status_code=status.HTTP_202_ACCEPTED)
+def see_to_data(request: ArenaReadinessRequest, http: Request, service: ArenaService = Depends(get_arena_service)) -> Response:
+    """เมื่อข้อมูลก่อนเลือกหุ้นไม่ครบ สั่งดึงใหม่เฉพาะส่วน หรือให้ผู้แข่งไปต่อด้วยข้อมูลเท่าที่มี"""
+    try:
+        service.see_to_data(request.step, request.fetch_again)
+    except SeasonConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     _wake_worker(http)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 

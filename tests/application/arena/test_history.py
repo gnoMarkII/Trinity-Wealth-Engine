@@ -31,7 +31,7 @@ def symbols(rows):
 def test_a_round_is_told_from_the_list_to_the_portfolio(running):
     told = trail(running)
     assert (told["status"], told["held"], told["result"], told["trades"], told["rejected"]) == ("debated", [], None, [], [])
-    assert [(n["name"], n["value"]) for n in told["economy"]["numbers"]] == [("vix", D("17.4"))]
+    assert [(n["name"], n["value"]) for n in told["economy"]["numbers"]][-1] == ("gold_usd_oz", D("17.4")) and told["lacking"] == []
     assert len(told["proposed"]) == 25 and symbols(told["listed"]) == running.store.preparation(1, START, "lists")["lists"]["ai-value"]
     assert {n["symbol"] for n in told["notes"] if n["listed"]} == set(symbols(told["listed"]))
     assert {(n["good"], n["bad"], n["view"]) for n in told["notes"]} == {("good", "bad", "maybe")}
@@ -165,7 +165,7 @@ def test_news_for_everybody_shows_the_economy_and_a_line_of_every_stock(running)
     for event, asked in zip(events, sent):
         seen = event["seen"]
         assert_seen_as_sent(seen, asked)
-        assert [n["name"] for n in seen["economy"]["numbers"]] == ["vix"]
+        assert "vix" in [n["name"] for n in seen["economy"]["numbers"]]
         columns, rows = asked["your_list"]["columns"], asked["your_list"]["rows"]
         lines = {s["symbol"]: {v["name"]: v["value"] or v["note"] for v in s["data"]["values"]} for s in seen["stocks"]}
         assert lines.keys() == {row[0] for row in rows} and not any(s["data"]["full"] for s in seen["stocks"])

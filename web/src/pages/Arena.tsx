@@ -259,7 +259,7 @@ export default function Arena() {
           <p className="mt-1">ลบ <code>ARENA_ENABLED=false</code> ออกจากไฟล์ .env แล้วเปิดเซิร์ฟเวอร์ใหม่</p>
         </div>
       )}
-      {arena && <WhatToDo arena={arena} busy={busy} onStart={setAction} onRun={() => void runNow()} />}
+      {arena && <WhatToDo arena={arena} busy={busy} onStart={setAction} onRun={() => void runNow()} onChange={() => void load()} />}
     </>
   )
   const calendar = arena && <CalendarPanel version={`${version}|${season?.status}|${season?.opening_for}`} />

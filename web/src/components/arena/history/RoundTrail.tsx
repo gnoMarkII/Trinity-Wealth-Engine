@@ -3,6 +3,7 @@ import type { ArenaCheckedDTO, ArenaNoteDTO, ArenaTrailDTO } from '../../../api/
 import { longDay, signedPct } from '../../../lib/yearlyReport'
 import Button from '../../ui/Button'
 import { points, tone } from '../arenaLabels'
+import { foundText, PARTS, STATES } from '../readyLabels'
 import { about, MUTED, NOT_KEPT, OUTCOMES, TOPICS, VIEWS } from './historyLabels'
 import Events from './Events'
 import { Because, Checks, Comments, More, Portfolio, Rejected, Step, StockButton, Trades, type OpenStock } from './parts'
@@ -106,6 +107,9 @@ export default function RoundTrail({ trail, onStock }: { trail: ArenaTrailDTO; o
   return (
     <ol className="ml-1.5 text-xs leading-relaxed text-slate-700">
       <Step title="สิ่งที่เห็นตอนนั้น" note={`ข้อมูลหุ้นวันที่ ${longDay(trail.list_as_of)}${isAi ? (economy?.report_on ? ` · รายงานเศรษฐกิจวันที่ ${longDay(economy.report_on)}` : ' · ไม่มีรายงานเศรษฐกิจที่ใหม่พอ') : ''}`}>
+        {trail.lacking.length > 0 && (
+          <p><strong className="text-amber-800">ข้อมูลที่ไม่ครบตอนเริ่ม</strong> {trail.lacking.map((i) => `${PARTS[i.what]} ${STATES[i.state]} (${foundText(i)})`).join(' · ')}</p>
+        )}
         {economy && <Economy economy={economy} />}
         {trail.instructions && <Instructions instructions={trail.instructions} who={trail.contestant.id} />}
         {isAi && !economy && <p>ข้อมูลเศรษฐกิจ: {NOT_KEPT}</p>}

@@ -92,6 +92,14 @@ def part_of_day(conn: sqlite3.Connection, season_id: int, day: str, part: str) -
     ).fetchall()
 
 
+def parts_named(conn: sqlite3.Connection, season_id: int, day: str, prefix: str) -> List[sqlite3.Row]:
+    return conn.execute(
+        "SELECT part, payload_json FROM arena_preparations"
+        " WHERE season_id = ? AND day = ? AND substr(part, 1, ?) = ? ORDER BY rowid",
+        (season_id, day, len(prefix), prefix),
+    ).fetchall()
+
+
 def take_lease(conn: sqlite3.Connection, season_id: int, holder: str, now: str, until: str) -> bool:
     """Times are ISO text in UTC, so they compare as text."""
     cursor = conn.execute(

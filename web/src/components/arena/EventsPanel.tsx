@@ -7,6 +7,7 @@ import Button from '../ui/Button'
 import Cites from './Cites'
 import { CARD, lookOf, points, tone } from './arenaLabels'
 import { citeText } from './citeLabels'
+import { foundText, PARTS, STATES } from './readyLabels'
 
 const INPUT = 'mt-1 w-full rounded-lg border border-slate-300 dark:border-white/15 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-flow-cyan'
 const MUTED = 'text-slate-600 dark:text-slate-300'
@@ -108,6 +109,12 @@ export function Event({ event, revealAfter }: { event: ArenaEventDTO; revealAfte
         </div>
       ))}
       <p className="text-[11px] text-slate-500 dark:text-slate-400">ระบบพบเมื่อ {westernDayTime(event.found_at)}{event.missed && ' ช้าเกินไป จึงไม่ให้ปรับพอร์ต'}</p>
+      {event.lacking.length > 0 && (
+        <p className="mt-1 rounded-lg bg-amber-50 px-2 py-1 text-amber-900 dark:bg-amber-400/15 dark:text-amber-100">
+          <strong>ข้อมูลไม่ครบ</strong> {event.lacking.map((i) => `${PARTS[i.what]} ${STATES[i.state]} (${foundText(i)})`).join(' · ')}{' '}
+          {event.data_pending ? 'กำลังลองดึงใหม่ ไม่เกิน 2 ชั่วโมง' : 'AI จึงตอบด้วยข้อมูลเท่าที่มี'}
+        </p>
+      )}
       {!event.missed && (event.answers.length > 0
         ? <ul className="mt-1 divide-y divide-edge/60 dark:divide-white/15">{event.answers.map((a) => <Answer key={a.id} answer={a} revealAfter={revealAfter} />)}</ul>
         : <p className={`mt-1 ${MUTED}`}>กำลังรอคำตอบจากผู้แข่ง</p>)}

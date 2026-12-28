@@ -249,6 +249,14 @@ class ArenaStorePort(Protocol):
         """Parts frozen on that day, by name; with `part` only that one is read."""
         ...
 
+    def parts_named(self, season_id: int, day: date, prefix: str) -> Dict[str, Any]:
+        """Those parts whose name begins so, in the order they were saved."""
+        ...
+
+    def add_request(self, season_id: int, day: date, part: str, payload: Mapping[str, Any]) -> bool:
+        """Kept with the preparations without the right to work on them: it is the user's. False when it was there before."""
+        ...
+
     def save_preparation(self, season_id: int, holder: str, day: date, part: str, payload: Mapping[str, Any]) -> None:
         """Raises LeaseLostError."""
         ...

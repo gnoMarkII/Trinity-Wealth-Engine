@@ -38,6 +38,17 @@ from application.arena.ports import (
     StockListPort,
     StockListUnavailableError,
 )
+from application.arena.readiness import (
+    AGAIN,
+    GO_ON,
+    SEE_TO_IT_BEFORE,
+    START as BEFORE_START,
+    DataNotReadyError,
+    in_words,
+    item,
+    readiness_view,
+    stamp,
+)
 from application.arena.season_view import season_review
 from core.arena import scoring
 from core.arena.debate import borrowed_stocks
@@ -86,7 +97,6 @@ log = logging.getLogger(__name__)
 SETTLE_TIME = timedelta(hours=1)  # closing prices are final by then
 WAIT_FOR_PRICES = timedelta(hours=12)  # after the close, before a missing price counts as missing
 MOST_MISSING = Decimal("0.10")  # more than this is the source failing, not the stocks
-USE_OLD_LIST_BEFORE = timedelta(hours=2)  # orders close; until then a failed update is tried again
 LOOK_BACK = timedelta(days=21)  # for dividends and splits published late
 NO_ACTION = Bar(open=None, close=Decimal(0))
 BANDS = {"low": Decimal("0.1"), "middle": Decimal("0.5"), "high": Decimal("0.9")}
@@ -116,7 +126,7 @@ class ArenaService:
         self._clock = clock
         self._new_seed = new_seed
         self._notify = notify
-        self._events = EventDesk(store, prices, research, ai, clock, new_seed, self._tell_events)
+        self._events = EventDesk(store, prices, research, ai, clock, new_seed, self._tell_events, self._tell_lacking)
 
     # --- what the user does ----------------------------------------------------------------------
 
@@ -173,6 +183,23 @@ class ArenaService:
             raise SeasonConflictError("ทายรอบนี้ไปแล้ว แก้คำทายไม่ได้")
         return prediction
 
+    def see_to_data(self, step: str, what: Optional[str]) -> None:
+        """What the user wants of a round that waits: to have `what` fetched again, or with None to go on as it is."""
+        season = self._store.latest_season()
+        now = self._clock()
+        day = None if season is None else self._day_to_open(season, self._store.rounds(season.id), now)
+        if season is None or day is None:
+            raise SeasonConflictError("ไม่มีรอบที่กำลังเตรียม")
+        kept = self._store.parts_named(season.id, day, "ready-")
+        state = readiness_view(kept, closing_time(day), now)
+        if state is None or not state["waiting"] or state["step"] != step:
+            raise SeasonConflictError("รอบนี้ไม่ได้รอแล้ว กดโหลดใหม่เพื่อดูสถานะล่าสุด")
+        if what is None and not state["can_go_on"]:
+            raise SeasonConflictError("ยังไม่มีรายชื่อหุ้นให้เลือก จึงไปต่อไม่ได้")
+        part = GO_ON + step if what is None else f"{AGAIN}{1 + sum(name.startswith(AGAIN) for name in kept)}"
+        if not self._store.add_request(season.id, day, part, {"at": stamp(now), "what": what}):
+            raise SeasonConflictError("สั่งไปแล้ว")
+
     # --- the background job ----------------------------------------------------------------------
 
     def is_playing(self) -> bool:
@@ -189,7 +216,8 @@ class ArenaService:
         done: Dict[str, Any] = {"status": "ok", "booked": [], "opened_round": None, "events": []}
         problems = []
         books_in_order = False
-        waiting = []
+        waiting: List[str] = []
+        held = ""  # the page tells more about it than a line could, so it is not noted
         started = self._clock()
         finished = self._rounds_finished(season)
         try:
@@ -202,6 +230,10 @@ class ArenaService:
             problems.append("ปิดบัญชีไม่สำเร็จ ดูรายละเอียดใน log")
         try:
             done["opened_round"] = self._open_round(season, started, books_in_order)
+        except DataNotReadyError as exc:
+            held = str(exc)
+            if exc.is_new:
+                self._tell("สนามแข่งพอร์ต: ข้อมูลยังไม่ครบ", "เปิดหน้าสนามเพื่อดึงใหม่หรือให้ไปต่อ")
         except AiNotReadyError as exc:
             waiting.append(str(exc))
         except ArenaError as exc:
@@ -225,8 +257,8 @@ class ArenaService:
         self._store.note_run(season.id, self._clock(), " / ".join(filter(None, [error, *waiting])) or None)
         if error:
             done.update(status="problem", error=error)
-        elif waiting:
-            done.update(status="preparing", waiting_for=" / ".join(waiting))
+        elif held or waiting:
+            done.update(status="preparing", waiting_for=" / ".join(filter(None, [held, *waiting])))
         return done
 
     def _rounds_finished(self, season: Season) -> int:
@@ -235,10 +267,18 @@ class ArenaService:
     def _tell_events(self, found: Sequence[EventBatch]) -> None:
         """Called once, when they are stored: answering them may fail and be tried again."""
         if news := [headline(h) for batch in found if not batch.missed for h in batch.happenings]:
-            try:
-                self._notify("สนามแข่งพอร์ต: มีเหตุการณ์", " · ".join(news[:4]))
-            except Exception:
-                log.exception("[ARENA] | the notice of an event was not sent")
+            self._tell("สนามแข่งพอร์ต: มีเหตุการณ์", " · ".join(news[:4]))
+
+    def _tell_lacking(self, batch: EventBatch, items: Sequence[Mapping[str, Any]], is_trying: bool) -> None:
+        about = " · ".join(headline(h) for h in batch.happenings[:2])
+        then = "กำลังลองดึงใหม่ ไม่เกิน 2 ชั่วโมง" if is_trying else "AI ตอบด้วยข้อมูลเท่าที่มี"
+        self._tell("สนามแข่งพอร์ต: ข้อมูลของเหตุการณ์ไม่ครบ", f"{about} | ขาด {in_words(items)} | {then}")
+
+    def _tell(self, title: str, text: str) -> None:
+        try:
+            self._notify(title, text)
+        except Exception:
+            log.exception("[ARENA] | the notice was not sent | %s", title)
 
     def _tell_results(self, season: Season, finished_before: int, started: datetime) -> None:
         """A notice when a round has ended, and once a week."""
@@ -265,10 +305,8 @@ class ArenaService:
         day = self._day_to_open(season, rounds, self._clock())
         if day is None:
             return None
-        if rounds and not books_in_order and closing_time(day) - self._clock() > USE_OLD_LIST_BEFORE:
-            return None  # the contestants choose from what they hold, which is not known yet
         with self._ai.preparing(season, day, started, closing_time(day)) as work:
-            return self._prepare_and_open(season, rounds, day, work)
+            return self._prepare_and_open(season, rounds, day, work, books_in_order)
 
     def _day_to_open(self, season: Season, rounds: Sequence[Round], now: datetime) -> Optional[date]:
         """The open that the round due now is for. None when none is due."""
@@ -287,13 +325,15 @@ class ArenaService:
                 return None  # the last session of the round before is still to come
         return day
 
-    def _prepare_and_open(self, season: Season, rounds: Sequence[Round], day: date, work: Preparing) -> Optional[int]:
+    def _prepare_and_open(
+        self, season: Season, rounds: Sequence[Round], day: date, work: Preparing, books_in_order: bool
+    ) -> Optional[int]:
         rules = season.rules
         players = self._store.contestants(season.id)
         thinkers = [c for c in players if c.kind == "ai"]
         if thinkers and work.part("start") is None:
             work.refresh_economy()
-        frozen = work.freeze("start", lambda: self._start_of(season, rounds, day, thinkers))
+        frozen = work.freeze("start", lambda: self._start_of(season, rounds, day, thinkers, work, books_in_order))
         stocks = [
             Stock(s["symbol"], s["name"], s["sector"], {k: int(v) for k, v in s["ranks"].items()}, tuple(s["member_of"]))
             for s in frozen["stocks"]
@@ -361,10 +401,15 @@ class ArenaService:
         return picks
 
     def _start_of(
-        self, season: Season, rounds: Sequence[Round], day: date, thinkers: Sequence[Contestant]
+        self, season: Season, rounds: Sequence[Round], day: date, thinkers: Sequence[Contestant], work: Preparing, books_in_order: bool
     ) -> Dict[str, Any]:
-        """Everything a round is opened from, as it is on this day."""
-        stock_list = self._list_for(day, season.rules)
+        """Everything a round is opened from, as it is on this day. Raises AiNotReadyError while something is lacking."""
+        stock_list, is_new = self._list_for(day, season.rules, work)
+        macro = self._ai.macro(day, season.rules) if thinkers else {}
+        checked = [item("list", "ready" if is_new else "old", stock_list.as_of, have=len(stock_list.stocks))]
+        if rounds:  # the contestants choose from what they hold
+            checked.append(item("books", "ready" if books_in_order else "old"))
+        work.check(BEFORE_START, [*checked, *(work.economy_items(macro) if thinkers else [])])
         pool = build_pool(stock_list.stocks, season.rules)
         if len(pool) < season.rules.picks:
             raise StockListUnavailableError("รายชื่อหุ้นจาก Screener มีไม่พอเปิดรอบ")
@@ -388,7 +433,7 @@ class ArenaService:
             "held": {c: {s: str(w) for s, w in weights.items()} for c, weights in held.items()},
             "borrowed": self._borrowed(season, rounds, [c.id for c in thinkers]),
             "seed": self._new_seed(),
-            "macro": self._ai.macro(day, season.rules) if thinkers else {},
+            "macro": macro,
             "formula": {
                 "held": {symbol: str(weight) for symbol, weight in our_held.items()},
                 "refill": our_book.stop_level is not None,
@@ -424,18 +469,20 @@ class ArenaService:
             found[name] = {symbol: weight for symbol, weight in weights.items() if weight}
         return found
 
-    def _list_for(self, day: date, rules: Rules) -> StockList:
+    def _list_for(self, day: date, rules: Rules, work: Preparing) -> Tuple[StockList, bool]:
+        """The list, and whether it was made today."""
         latest = self._stock_list.latest()
         if latest is not None and latest.built_at.astimezone(BANGKOK_TZ).date() == self._clock().astimezone(BANGKOK_TZ).date():
-            return latest
+            return latest, True
         try:
-            return self._stock_list.refresh()
+            return self._stock_list.refresh(), True
         except StockListUnavailableError:
-            if closing_time(day) - self._clock() > USE_OLD_LIST_BEFORE:
+            if latest is not None and sessions_between(latest.as_of, day) <= rules.max_list_age:
+                return latest, False
+            work.check(BEFORE_START, [item("list", "missing", latest.as_of if latest else None)])
+            if closing_time(day) - self._clock() > SEE_TO_IT_BEFORE:
                 raise StockListUnavailableError("อัปเดตรายชื่อหุ้นไม่สำเร็จ จะลองใหม่รอบถัดไป") from None
-            if latest is None or sessions_between(latest.as_of, day) > rules.max_list_age:
-                raise StockListUnavailableError("รายชื่อหุ้นเก่าเกินไป เลื่อนรอบไปวันทำการถัดไป") from None
-            return latest
+            raise StockListUnavailableError("รายชื่อหุ้นเก่าเกินไป เลื่อนรอบไปวันทำการถัดไป") from None
 
     # Booking --------------------------------------------------------------------------------------
 
@@ -525,6 +572,7 @@ class ArenaService:
             "halted": [],
             "rivals": [],
             "guessing": None,
+            "readiness": None,
             "weather": {"storm": False, "headline": None},
         }
         if season is None:
@@ -585,6 +633,8 @@ class ArenaService:
         )
         shown["players"] = [{"id": c.id, "name": c.name, "kind": c.kind} for c in contestants if not c.is_benchmark]
         shown["guessing"] = self._guessing(season, rounds, {}, now)
+        if day := shown["season"]["opening_for"]:
+            shown["readiness"] = readiness_view(self._store.parts_named(season.id, day, "ready-"), closing_time(day), now)
         if not days:
             return shown
         gains = {

@@ -1704,6 +1704,21 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
                 found = arena_repo_dao.part_of_day(conn, season_id, day.isoformat(), part)
         return {r["part"]: _exact_json(r["payload_json"]) for r in found}
 
+    def parts_named(self, season_id: int, day: date, prefix: str) -> Dict[str, Any]:
+        with self._connection() as conn:
+            found = arena_repo_dao.parts_named(conn, season_id, day.isoformat(), prefix)
+        return {r["part"]: _exact_json(r["payload_json"]) for r in found}
+
+    def add_request(self, season_id: int, day: date, part: str, payload: Mapping[str, Any]) -> bool:
+        try:
+            with self._connection(write=True) as conn:
+                if not arena_repo_dao.is_active(conn, season_id):
+                    return False
+                arena_repo_dao.insert(conn, "arena_preparations", season_id, [(day.isoformat(), part, _number_json(payload))])
+        except sqlite3.IntegrityError:
+            return False
+        return True
+
     def _insert_as_holder(
         self, season_id: int, holder: str, table: str, row: Sequence[Any], not_booked: Optional[str] = None
     ) -> None:

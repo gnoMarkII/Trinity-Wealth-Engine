@@ -341,6 +341,21 @@
         ]
       }
     },
+    "/api/arena/readiness": {
+      "post": {
+        "operationId": "see_to_data_api_arena_readiness_post",
+        "tags": [
+          "arena"
+        ],
+        "summary": "See To Data",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "202",
+          "422"
+        ]
+      }
+    },
     "/api/arena/review": {
       "get": {
         "operationId": "get_review_api_arena_review_get",

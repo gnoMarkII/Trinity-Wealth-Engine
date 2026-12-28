@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from application.arena.packet_builder import macro_view
 from application.arena.ports import Report, ResearchUnavailableError
-from core.arena.stock_card import Research, shown
+from core.arena.stock_card import Research, filled, shown
 from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ
 from tools.market.earnings import fetch_earnings_dates
@@ -25,7 +25,6 @@ from tools.market.equity_quant_tool import compute_equity_quant_signals
 log = logging.getLogger(__name__)
 
 AT_ONCE = 4  # Yahoo refuses more
-SPARSE = 7  # empty values; a company that lacks this many was often answered only in part
 HEADLINES = 5
 HEADLINE_AGE = timedelta(days=5)
 MILLION = Decimal(1_000_000)
@@ -177,24 +176,6 @@ def _reactions(study: Any) -> Dict[str, Decimal]:
     }
 
 
-def _gaps(found: Research) -> int:
-    return sum(value is None and name not in found.not_used for name, value in found.values.items())
-
-
-def _filled(first: Research, second: Research) -> Research:
-    def size(numbers: Mapping[str, Optional[Decimal]]) -> int:
-        return sum(v is not None for v in numbers.values())
-
-    return Research(
-        values={name: second.values[name] if value is None else value for name, value in first.values.items()},
-        # A bank is only told from another company when its accounts were read
-        not_used=first.not_used | second.not_used,
-        topics={t: max(first.topics[t], second.topics[t], key=size) for t in first.topics},
-        warnings=list(dict.fromkeys([*first.warnings, *second.warnings])),
-        as_of=first.as_of or second.as_of,
-    )
-
-
 class ArenaResearch:
     """The readers of the economy come from outside, because this module may not know the web server."""
 
@@ -223,10 +204,10 @@ class ArenaResearch:
             answers = list(pool.map(self._one, symbols))
             found = {symbol: r for symbol, r in zip(symbols, answers) if r is not None}
             # Yahoo turns down single requests now and then, each time others. Asked once more, the gaps mostly close.
-            again = [symbol for symbol in symbols if symbol not in found or _gaps(found[symbol]) >= SPARSE]
+            again = [symbol for symbol in symbols if symbol not in found or found[symbol].is_sparse]
             for symbol, second in zip(again, list(pool.map(self._one, again))):
                 if second is not None:
-                    found[symbol] = _filled(found[symbol], second) if symbol in found else second
+                    found[symbol] = filled(found[symbol], second) if symbol in found else second
         if symbols and not found:
             raise ResearchUnavailableError("ดึงข้อมูลเชิงลึกของหุ้นไม่สำเร็จ")
         return found

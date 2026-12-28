@@ -28,7 +28,7 @@ const bbb = { symbol: 'BBB', name: 'Test B', sector: 'Energy' }
 const note = { ...aaa, good: 'กำไรโต', bad: 'ราคาแพง', view: 'want' as const, listed: true, opened: ['valuation'] }
 const order = { ...aaa, weight_pct: 8, reason: 'ถูกกว่ามูลค่า', cites: [{ name: 'pe', value: 12 }] }
 const trail: ArenaTrailDTO = {
-  season_id: 2, contestant: value, number: 2, month: '2027-02', submitted_at: '2027-02-01T05:00:00Z', fill_on: '2027-02-01', list_as_of: '2027-02-01',
+  season_id: 2, contestant: value, number: 2, month: '2027-02', submitted_at: '2027-02-01T05:00:00Z', fill_on: '2027-02-01', lacking: [{ what: 'calendar', state: 'missing', on: null, have: 0, of: null, names: [], thin: [] }], list_as_of: '2027-02-01',
   reveal_after: 5, status: 'debated', seed: null, held: [{ ...bbb, weight_pct: 9 }],
   economy: { numbers: [{ name: 'vix', value: 17.4, day: '2027-01-29' }], report_on: '2027-01-31', regimes: [{ name: 'Reflation', pct: 50 }], risks: [], sectors_on: null, sectors: [], ahead: [] },
   proposed: [aaa, bbb], listed: [aaa],
@@ -144,7 +144,7 @@ describe('ArenaHistory', () => {
   it('shows what an AI had before it when it answered an event, and its instructions', async () => {
     const event: ArenaPastEventDTO = {
       number: 1, found_at: '2027-02-05T01:00:00Z', rejected: [],
-      happenings: [{ kind: 'earnings', day: '2027-02-04', headline: 'AAA ประกาศงบ', symbol: 'AAA', name: 'Test A', facts: {}, detail: '', link: null, after_pct: null }],
+      lacking: [], data_pending: false, happenings: [{ kind: 'earnings', day: '2027-02-04', headline: 'AAA ประกาศงบ', symbol: 'AAA', name: 'Test A', facts: {}, detail: '', link: null, after_pct: null }],
       answer: { id: 'ai-value', name: 'AI Value', status: 'kept', why: 'เหตุผลเดิมยังอยู่', fill_on: null, filled: false, worth_pts: null, changes: [] },
       seen: {
         cash_pct: 4, may_change_pct: 20, answers_left: 2, economy: null,

@@ -27,12 +27,14 @@ const NAMES: Record<string, string> = {
   high_yield_spread_pts: 'ส่วนต่างหุ้นกู้เสี่ยงสูง', vix: 'VIX', dollar_index: 'ดัชนีดอลลาร์', oil_wti_usd: 'น้ำมัน WTI', gold_usd_oz: 'ทองคำต่อออนซ์',
 }
 
+export const valueName = (name: string): string => NAMES[name] ?? name.replace(/_/g, ' ')
+
 /** A value an AI contestant quoted, such as "statements.revenue_growth_pct_2026", in words. */
 export function citeText({ name, value }: ArenaCiteDTO): string {
   if (name.startsWith('announced_')) return `ตัวเลขในข่าว ${value.toLocaleString('en-US')}`
   const bare = name.replace(/^((valuation|statements|estimates|insiders|peers)\.|event\d+_)/, '')
   const [, base = bare, year] = /^(.*?)(?:_(\d{4}))?$/.exec(bare) ?? []
-  const label = `${NAMES[base] ?? base.replace(/_/g, ' ')}${year ? ` ปี ${year}` : ''}`
+  const label = `${valueName(base)}${year ? ` ปี ${year}` : ''}`
   const size = Math.abs(value).toLocaleString('en-US', { maximumFractionDigits: Math.abs(value) < 1 ? 4 : 2 })
   const sign = value < 0 ? '−' : ''
   if (/_usd_m(_|$)/.test(base)) return `${label} ${sign}$${size} ล้าน`

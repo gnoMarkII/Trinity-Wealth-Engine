@@ -289,12 +289,13 @@ def test_the_economy_is_brought_up_to_date_before_anybody_decides(started):
     assert started.research.refreshes == 1
 
 
-def test_a_report_that_fails_is_tried_twice_then_the_round_goes_on(started):
+def test_a_report_that_fails_is_tried_twice_then_the_round_goes_on_in_the_evening(started):
     of_yesterday(started)
     started.research.on_refresh = lambda: (_ for _ in ()).throw(ResearchUnavailableError("no report"))
     first = started.at(START, 8)
     assert (first["status"], started.ai.count()) == ("preparing", 0) and "เศรษฐกิจ" in first["waiting_for"]
-    assert started.at(START, 9)["opened_round"] == 1
+    assert "รอคุณ" in started.at(START, 9)["waiting_for"] and started.ai.count() == 0
+    assert started.at(START, 18)["opened_round"] == 1
     assert started.research.refreshes == 2
 
 
@@ -375,7 +376,7 @@ def test_data_source_that_fails_is_waited_for(started):
     assert started.ai.count("notes") == 0
     started.research.down = False
     started.research.missing = {"T05"}
-    started.at(START, 9)
+    started.at(START, 18)
     card = next(c for _, t, sent, _ in started.ai.calls if t == "notes" for c in json.loads(sent)["cards"] if c["symbol"] == "T05")
     assert card["values"]["roic_pct"] == "ไม่มีข้อมูล" and "Screener" in card["warnings"][-1]
 

@@ -9,9 +9,10 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from functools import cached_property
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
-from application.arena.ports import ArenaStorePort, EventAnswer, Round, Season
+from application.arena.ports import ArenaStorePort, EventAnswer, EventBatch, Round, Season
+from application.arena.readiness import WITHOUT, event_lacking
 from core.arena.ledger import replay
 from core.arena.models import Adjustment, BookResult, Correction, Pick, Rebalance, Session
 from core.arena.pickers import book_picks
@@ -87,6 +88,11 @@ class SeasonBooks:
         """From the start of the season to the end of that round."""
         end = self.rounds[index + 1].fill_on if index + 1 < len(self.rounds) else date.max
         return [s for s in self.sessions if s.day < end]
+
+    def lacking_at(self, event: EventBatch) -> Dict[str, Any]:
+        """What new data did not come when the event was answered."""
+        kept = self._store.parts_named(self.season.id, event.day, f"{WITHOUT}{event.number}-")
+        return event_lacking(kept, event.number)
 
     def draft_order(self, name: str, index: int) -> Optional[Rebalance]:
         """What an AI wanted before the debate. None when it did not take part."""

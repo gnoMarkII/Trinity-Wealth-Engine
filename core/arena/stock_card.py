@@ -29,6 +29,7 @@ SHORT_VALUES: Tuple[str, ...] = (
 LARGEST_RATIO = {"interest_coverage": Decimal(1000), "cash_flow_to_net_income": Decimal(100)}
 
 Value = Optional[Decimal]
+SPARSE = 7  # empty values; a company that lacks this many was often answered only in part
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,25 @@ class Research:
     topics: Mapping[str, Mapping[str, Value]] = field(default_factory=dict)
     warnings: Sequence[str] = ()
     as_of: str = ""
+
+    @property
+    def is_sparse(self) -> bool:
+        return sum(value is None and name not in self.not_used for name, value in self.values.items()) >= SPARSE
+
+
+def filled(first: Research, second: Research) -> Research:
+    """The first answer with its gaps closed from the second."""
+    def size(numbers: Mapping[str, Value]) -> int:
+        return sum(v is not None for v in numbers.values())
+
+    return Research(
+        values={name: second.values.get(name) if value is None else value for name, value in first.values.items()},
+        # A bank is only told from another company when its accounts were read
+        not_used=first.not_used | second.not_used,
+        topics={t: max(first.topics[t], second.topics.get(t, {}), key=size) for t in first.topics},
+        warnings=list(dict.fromkeys([*first.warnings, *second.warnings])),
+        as_of=first.as_of or second.as_of,
+    )
 
 
 def shown(value: Decimal) -> Decimal:

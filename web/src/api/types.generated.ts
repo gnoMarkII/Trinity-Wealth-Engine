@@ -5237,6 +5237,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/arena/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See To Data
+         * @description เมื่อข้อมูลก่อนเลือกหุ้นไม่ครบ สั่งดึงใหม่เฉพาะส่วน หรือให้ผู้แข่งไปต่อด้วยข้อมูลเท่าที่มี
+         */
+        post: operations["see_to_data_api_arena_readiness_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/arena/events": {
         parameters: {
             query?: never;
@@ -6287,6 +6307,16 @@ export interface components {
             missed: boolean;
             /** Happenings */
             happenings: components["schemas"]["ArenaHappeningDTO"][];
+            /**
+             * Lacking
+             * @description New data that did not come; that of the round was used instead
+             */
+            lacking: components["schemas"]["ArenaReadyItemDTO"][];
+            /**
+             * Data Pending
+             * @description What is lacking is still being tried for
+             */
+            data_pending: boolean;
             /** Answers */
             answers: components["schemas"]["ArenaEventAnswerDTO"][];
         };
@@ -6751,6 +6781,8 @@ export interface components {
             chart?: components["schemas"]["ArenaChartDTO"] | null;
             /** Halted */
             halted: components["schemas"]["ArenaHaltedDTO"][];
+            /** @description Of the round being prepared */
+            readiness?: components["schemas"]["ArenaReadinessDTO"] | null;
             weather: components["schemas"]["ArenaWeatherDTO"];
         };
         /** ArenaPastEventDTO */
@@ -6764,6 +6796,10 @@ export interface components {
             found_at: string;
             /** Happenings */
             happenings: components["schemas"]["ArenaHappeningDTO"][];
+            /** Lacking */
+            lacking: components["schemas"]["ArenaReadyItemDTO"][];
+            /** Data Pending */
+            data_pending: boolean;
             answer: components["schemas"]["ArenaEventAnswerDTO"];
             /** @description Null when it was not asked */
             seen?: components["schemas"]["ArenaEventSeenDTO"] | null;
@@ -6816,6 +6852,89 @@ export interface components {
              * @enum {string}
              */
             kind: "ai" | "formula" | "monkey" | "benchmark";
+        };
+        /** ArenaReadinessDTO */
+        ArenaReadinessDTO: {
+            /**
+             * Step
+             * @description Looked at before anybody is asked, and again before the portfolios are made
+             * @enum {string}
+             */
+            step: "start" | "stocks";
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Items */
+            items: components["schemas"]["ArenaReadyItemDTO"][];
+            /**
+             * Waiting
+             * @description The round waits for the user
+             */
+            waiting: boolean;
+            /**
+             * Waits Until
+             * Format: date-time
+             * @description Then it goes on by itself
+             */
+            waits_until: string;
+            /**
+             * Can Go On
+             * @description False without a stock list
+             */
+            can_go_on: boolean;
+            /**
+             * Asked
+             * @description The user has asked for something that is not done yet
+             */
+            asked: boolean;
+        };
+        /** ArenaReadinessRequest */
+        ArenaReadinessRequest: {
+            /**
+             * Step
+             * @description The look shown to the user, so a late answer is not taken for the next one
+             * @enum {string}
+             */
+            step: "start" | "stocks";
+            /**
+             * Fetch Again
+             * @description Null: go on with what there is
+             */
+            fetch_again?: ("list" | "books" | "economy" | "numbers" | "sectors" | "calendar" | "stocks") | null;
+        };
+        /** ArenaReadyItemDTO */
+        ArenaReadyItemDTO: {
+            /**
+             * What
+             * @enum {string}
+             */
+            what: "list" | "books" | "economy" | "numbers" | "sectors" | "calendar" | "stocks";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "old" | "partial" | "missing";
+            /**
+             * On
+             * @description Date of the data
+             */
+            on?: string | null;
+            /** Have */
+            have?: number | null;
+            /** Of */
+            of?: number | null;
+            /**
+             * Names
+             * @description Stocks or values without any data
+             */
+            names: string[];
+            /**
+             * Thin
+             * @description Stocks whose data came with many gaps
+             */
+            thin: string[];
         };
         /** ArenaRegimeDTO */
         ArenaRegimeDTO: {
@@ -7588,6 +7707,11 @@ export interface components {
             notes: components["schemas"]["ArenaNoteDTO"][];
             draft?: components["schemas"]["ArenaDraftDTO"] | null;
             debate?: components["schemas"]["ArenaDebateDTO"] | null;
+            /**
+             * Lacking
+             * @description What everybody had to do without
+             */
+            lacking: components["schemas"]["ArenaReadyItemDTO"][];
             /**
              * Picks
              * @description The portfolio it decided on; empty when it kept the old one
@@ -29228,6 +29352,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    see_to_data_api_arena_readiness_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArenaReadinessRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -202,3 +202,21 @@ def test_looking_back(web, league):
         assert shown["symbol"] == symbol and shown["rounds"][0]["pick"] == told["picks"][0] and shown["rounds"][0]["trades"]
     for missing in ("9/rounds/1/monkey", "1/rounds/2/monkey", "1/rounds/1/spy", "1/stocks/monkey/NOPE"):
         assert web.get(f"/api/arena/history/{missing}").status_code == 404
+
+
+def test_data_that_is_not_complete_is_shown_and_seen_to(web, league):
+    assert web.post("/api/arena/readiness", json={"step": "start"}).status_code == 409
+    web.post("/api/arena/season", json={"practice": False})
+    league.research.macro_without = {"events": []}
+    league.at(START, 8)
+    shown = web.get("/api/arena").json()["readiness"]
+    assert (shown["waiting"], shown["waits_until"][:16]) == (True, "2027-01-04T18:00")
+    assert next(i for i in shown["items"] if i["what"] == "calendar")["state"] == "missing"
+    assert web.post("/api/arena/readiness", json={"step": "start", "fetch_again": "weather"}).status_code == 422
+    assert web.post("/api/arena/readiness", json={"step": "stocks"}).status_code == 409
+    assert web.post("/api/arena/readiness", json={"step": "start", "fetch_again": "calendar"}).status_code == 202
+    assert web.post("/api/arena/readiness", json={"step": "start"}).status_code == 202
+    assert web.post("/api/arena/readiness", json={"step": "start"}).status_code == 409
+    league.at(START, 8, 10)
+    trail = web.get("/api/arena/history/1/rounds/1/ai-value").json()
+    assert [i["what"] for i in trail["lacking"]] == ["calendar"]

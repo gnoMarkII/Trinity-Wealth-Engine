@@ -3,11 +3,19 @@ from decimal import Decimal as D
 import json
 import threading
 
+from application.arena.packet_builder import MACRO_SERIES, SECTOR_OF_FUND
 from application.arena.ports import AiSetup, AiUnavailableError, ResearchUnavailableError
 from core.arena.stock_card import Research
 
 SCHOOLS = ("value", "growth", "quality", "macro")
-MACRO = {"numbers": {"vix": {"value": D("17.4"), "date": "2027-01-01"}}, "report": None, "sectors": None, "events": []}
+MACRO = {
+    "numbers": {name: {"value": D("17.4"), "date": "2027-01-01"} for name, _ in MACRO_SERIES.values()},
+    "report": {"date": "2027-01-01", "regime_probabilities_pct": {}, "main_risks": []},
+    "sectors": {"date": "2027-01-01", "against_sp500": [
+        {"sector": s, "stage": "leading", "excess_1m_pts": D(1), "excess_3m_pts": D(2)} for s in SECTOR_OF_FUND.values()
+    ]},
+    "events": [{"date": "2027-01-13", "event": "CPI", "importance": "high"}],
+}
 
 
 class FakeResearch:
@@ -23,6 +31,7 @@ class FakeResearch:
         self.reports_asked = 0
         self.roic = D(10)
         self.macro_days = []
+        self.macro_without = {}  # parts to show otherwise
 
     def fetch(self, symbols):
         if self.down:
@@ -54,7 +63,10 @@ class FakeResearch:
 
     def macro(self, today, max_age):
         self.macro_days.append(today)
-        return MACRO
+        found = {**MACRO, **self.macro_without}
+        if found["sectors"]:  # made with the report
+            found["sectors"] = {**found["sectors"], "date": today.isoformat()}
+        return found
 
 
 def cites():
