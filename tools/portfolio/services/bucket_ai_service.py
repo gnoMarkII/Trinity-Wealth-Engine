@@ -15,6 +15,7 @@ from core.logger import get_logger
 import core.llm_factory as llm_factory
 from core.model_registry import get_model_name
 from core.portfolio.fund_performance_models import FundFacts
+from core.portfolio.security_identity import is_coop
 from core.prompt_harness import get_harness
 from tools.portfolio.domain.models import PortfolioState
 
@@ -136,6 +137,8 @@ def _describe_holdings(
         }
         if h.asset_type == "Fund":
             item["fund"] = funds.get(h.symbol)
+        elif is_coop(h.asset_type):
+            item["about"] = "หุ้นสหกรณ์ออมทรัพย์: มูลค่าคงที่ ได้ปันผลปีละครั้ง ถอนได้ตามระเบียบสหกรณ์ ไม่ใช่หุ้นในตลาด"
         elif h.asset_type not in ("Cash", "Gold", "PVD"):
             item["pe_ratio"] = h.pe_ratio
             item["dividend_yield_percent"] = h.dividend_yield

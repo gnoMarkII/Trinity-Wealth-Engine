@@ -202,6 +202,7 @@ class PortfolioService:
         notes: str = "",
         bucket_id: Optional[str] = None,
         portfolio_id: str = "default",
+        paid_outside_cash: bool = False,
     ) -> PortfolioState:
         return self._trading_service.structured_execute_trade(
             symbol=symbol,
@@ -215,6 +216,7 @@ class PortfolioService:
             notes=notes,
             bucket_id=bucket_id,
             portfolio_id=portfolio_id,
+            paid_outside_cash=paid_outside_cash,
         )
 
     def _execute_trade_internal(

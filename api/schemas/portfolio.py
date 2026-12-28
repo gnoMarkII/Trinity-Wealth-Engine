@@ -388,6 +388,7 @@ class YearlyReportDTO(BaseModel):
     problem: Optional[YearlyProblemDTO] = None  # why there are no years, or why they are not up to date
     built_at: Optional[str] = None  # Bangkok time the prices were read
     late_navs: list[LateNavDTO] = []  # in every period that ends on the latest day
+    not_counted: list[str] = []  # cooperative shares: they have no market price to measure
     cash_from: Optional[str] = None  # first day with cash on record; the values before it are without
     recent: Optional[PeriodResultDTO] = None  # the last 30 days
     years: list[YearResultDTO]  # latest first
@@ -454,6 +455,8 @@ class TradeRequestDTO(BaseModel):
     date: Optional[str] = None
     notes: str = ""
     bucket_id: Optional[str] = None
+    # Cooperative shares paid from a salary or held from before: cash stays, the amount is recorded as a deposit
+    paid_outside_cash: bool = False
 
 
 class TransactionItemDTO(BaseModel):
@@ -602,6 +605,8 @@ class CashFlowItemDTO(BaseModel):
     # Set when this entry cancels an earlier one.
     reverses_event_id: Optional[str] = None
     can_undo: bool = False
+    # Paid for cooperative shares: follows its trade, and is cancelled there. Left out once that is done.
+    with_trade: bool = False
 
 
 class IncomeRequestDTO(BaseModel):

@@ -96,8 +96,8 @@ def resolve_holding_currency_and_market(holding: Any) -> Tuple[str, str]:
     symbol = str(getattr(holding, "symbol", "")).strip().upper()
     asset_type = str(getattr(holding, "asset_type", "")).strip().lower()
 
-    # Tax vehicles and domestic mutual funds/gold are always Thai Baht
-    if any(k in asset_type for k in ("fund", "mutual_fund", "gold", "bond", "pvd", "rmf", "ssf", "thaiesg")):
+    # Tax vehicles, domestic mutual funds/gold and cooperative shares are always Thai Baht
+    if any(k in asset_type for k in ("fund", "mutual_fund", "gold", "bond", "pvd", "rmf", "ssf", "thaiesg", "coop")):
         return "TH", "THB"
 
     # Explicit market on the holding, or an exchange suffix on its symbol

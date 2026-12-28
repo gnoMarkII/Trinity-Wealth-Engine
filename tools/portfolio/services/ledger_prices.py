@@ -8,6 +8,7 @@ from decimal import Decimal
 import logging
 from typing import Mapping, Optional, Sequence
 
+from core.portfolio.security_identity import COOP_ASSET_TYPE, is_coop
 from tools.portfolio.domain.errors import LedgerNotPricedError
 from tools.portfolio.domain.history_rebuild import PriceHistory, symbol_of
 from tools.portfolio.domain.yearly_report import closes_needed_until
@@ -49,6 +50,15 @@ def require_ledger_matches_holdings(repo: PortfolioRepositoryPort, portfolio_id:
         raise LedgerNotPricedError("holdings", different, f"trades and holdings disagree on {', '.join(different)}")
 
 
+def _coop_prices(trades: Sequence[dict]) -> dict[str, PriceHistory]:
+    """Cooperative shares have no market: they are worth what the latest purchase paid."""
+    closes: dict[str, dict[str, Decimal]] = {}
+    for row in sorted(trades, key=lambda r: str(r["Timestamp"])):
+        if is_coop(row.get("Asset_Type")) and str(row["Action"]).upper() == "BUY":
+            closes.setdefault(symbol_of(row), {})[str(row["Timestamp"])[:10]] = Decimal(str(row["Price"]))
+    return {symbol: PriceHistory(COOP_ASSET_TYPE, tuple(by_day.items())) for symbol, by_day in closes.items()}
+
+
 def fetch_ledger_prices(
     source: PriceHistoryPort,
     trades: Sequence[dict],
@@ -80,6 +90,7 @@ def fetch_ledger_prices(
         for symbol, history in sold.items()
         if history.closes[-1][0] >= closes_needed_until(date.fromisoformat(max(days[symbol]))).isoformat()
     }
+    assets.update(_coop_prices(trades))
 
     def start(traded: Sequence[str]) -> str:
         return (date.fromisoformat(min(traded)) - _LEAD).isoformat()

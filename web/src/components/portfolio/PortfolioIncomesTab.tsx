@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react'
 import type { ActualHoldingDTO, ActualPortfolioStateDTO, DividendRoundDTO, IncomeRecordDTO, SyncDividendsResponseDTO } from '../../api/types'
 import { api } from '../../api/client'
+import { assetTypeLabel } from '../../lib/coop'
 import { dividendPayers, hasDividendFeed } from '../../lib/dividendPayers'
 import { westernDay } from '../../lib/dateFormat'
 import { daysUntil, isDue } from '../../lib/dividendRounds'
@@ -494,7 +495,7 @@ export default function PortfolioIncomesTab({
 
                           <td className="hidden wide:table-cell px-3 py-3.5 font-sans">
                             <span className="rounded-md bg-sky-50 border border-sky-100 px-2 py-0.5 text-xs font-bold text-sky-800">
-                              {h.asset_type}
+                              {assetTypeLabel(h.asset_type)}
                             </span>
                           </td>
 

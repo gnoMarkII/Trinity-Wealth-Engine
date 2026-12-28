@@ -19179,6 +19179,11 @@
             "type": "boolean",
             "title": "Can Undo",
             "default": false
+          },
+          "with_trade": {
+            "type": "boolean",
+            "title": "With Trade",
+            "default": false
           }
         },
         "type": "object",
@@ -43564,6 +43569,11 @@
               }
             ],
             "title": "Bucket Id"
+          },
+          "paid_outside_cash": {
+            "type": "boolean",
+            "title": "Paid Outside Cash",
+            "default": false
           }
         },
         "type": "object",
@@ -46952,6 +46962,14 @@
             },
             "type": "array",
             "title": "Late Navs",
+            "default": []
+          },
+          "not_counted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Counted",
             "default": []
           },
           "cash_from": {

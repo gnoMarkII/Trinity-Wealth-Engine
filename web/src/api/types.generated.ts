@@ -7618,6 +7618,11 @@ export interface components {
              * @default false
              */
             can_undo: boolean;
+            /**
+             * With Trade
+             * @default false
+             */
+            with_trade: boolean;
         };
         /** CashFlowRequestDTO */
         CashFlowRequestDTO: {
@@ -17733,6 +17738,11 @@ export interface components {
             notes: string;
             /** Bucket Id */
             bucket_id?: string | null;
+            /**
+             * Paid Outside Cash
+             * @default false
+             */
+            paid_outside_cash: boolean;
         };
         /**
          * TradedAssetDTO
@@ -18915,6 +18925,11 @@ export interface components {
              * @default []
              */
             late_navs: components["schemas"]["LateNavDTO"][];
+            /**
+             * Not Counted
+             * @default []
+             */
+            not_counted: string[];
             /** Cash From */
             cash_from?: string | null;
             recent?: components["schemas"]["PeriodResultDTO"] | null;

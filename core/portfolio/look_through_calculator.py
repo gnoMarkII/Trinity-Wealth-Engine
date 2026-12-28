@@ -17,7 +17,7 @@ from core.portfolio.look_through_models import (
     PortfolioLookThroughReport,
     TrueSectorExposure,
 )
-from core.portfolio.sector_taxonomy import is_industry, lookup_ticker_sector, normalize_sector_name
+from core.portfolio.sector_taxonomy import COOP_SECTOR, is_industry, lookup_ticker_sector, normalize_sector_name
 from core.portfolio.security_identity import classify_asset_type, resolve_security_identity
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
@@ -95,9 +95,13 @@ class LookThroughCalculator:
                 sectors_agg[sec_en]["direct_val"] += val_thb
                 continue
 
-            if asset_class in ("GOLD", "BOND"):
+            if asset_class in ("GOLD", "BOND", "COOP"):
                 # Track in sectors but not in single-equity cap
-                sec_raw = str(getattr(h, "sector", "") or getattr(h, "sector_name", "") or asset_class).strip()
+                sec_raw = (
+                    COOP_SECTOR
+                    if asset_class == "COOP"
+                    else str(getattr(h, "sector", "") or getattr(h, "sector_name", "") or asset_class).strip()
+                )
                 sec_en, sec_th = normalize_sector_name(sec_raw)
                 if sec_en not in sectors_agg:
                     sectors_agg[sec_en] = {"th": sec_th, "direct_val": Decimal("0"), "funds_val": Decimal("0")}

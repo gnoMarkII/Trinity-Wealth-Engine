@@ -57,12 +57,12 @@ export default function RecentCashFlows({ portfolioId, onUndone }: Props) {
           {entries.map((item) => (
             <li key={item.event_id} className="flex items-center gap-3 py-2">
               <div className="min-w-0 flex-1">
-                <span className="text-slate-600">{westernDay(item.date)}{item.history_only && ' · รายการเก่า'}</span>
+                <span className="text-slate-600">{westernDay(item.date)}{item.with_trade ? ' · คู่กับรายการซื้อ' : item.history_only && ' · รายการเก่า'}</span>
                 {item.notes && <span className="block truncate text-slate-500" title={item.notes}>{item.notes}</span>}
               </div>
               <span
                 className={`whitespace-nowrap font-mono font-bold tabular-nums ${
-                  !item.can_undo
+                  !item.can_undo && !item.with_trade
                     ? 'text-slate-500 line-through'
                     : item.action === 'deposit' ? 'text-emerald-700' : 'text-slate-900'
                 }`}
@@ -71,7 +71,9 @@ export default function RecentCashFlows({ portfolioId, onUndone }: Props) {
                 {item.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
               <span className="flex w-[92px] shrink-0 justify-end gap-1">
-                {!item.can_undo ? (
+                {item.with_trade ? (
+                  <span className="text-slate-500" title="ยกเลิกที่รายการซื้อในประวัติซื้อขาย">แก้ที่รายการซื้อ</span>
+                ) : !item.can_undo ? (
                   <span className="text-slate-500">ยกเลิกแล้ว</span>
                 ) : confirmingId === item.event_id ? (
                   <>

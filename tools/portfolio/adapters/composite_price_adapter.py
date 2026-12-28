@@ -2,6 +2,7 @@ import concurrent.futures
 from typing import Optional, Tuple, Literal, Dict
 
 from core.logger import get_logger
+from core.portfolio.security_identity import is_coop
 from tools.portfolio.adapters.refresh_checks import date_price, note_price, refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding
 from tools.portfolio.ports.price_port import MarketPricePort
@@ -71,7 +72,7 @@ class CompositeMarketPriceAdapter(MarketPricePort):
                     if valuation is not None else "Statement NAV unavailable"
                 )
                 continue
-            if h.asset_type == "Cash" or h.status == "archived" or h.units <= 0:
+            if h.asset_type == "Cash" or is_coop(h.asset_type) or h.status == "archived" or h.units <= 0:
                 continue
             is_fund = self._is_fund(h.symbol, h.asset_type)
             ccy = "USD" if (h.avg_cost_usd is not None and not is_fund) else "THB"
@@ -158,6 +159,8 @@ class CompositeMarketPriceAdapter(MarketPricePort):
             if h.asset_type == "PVD" or h.symbol.upper().startswith("PVD_"):
                 results[h.symbol] = "PVD statement valuation (no fundamentals)"
                 continue
+            if is_coop(h.asset_type):
+                continue
             if self._is_fund(h.symbol, h.asset_type):
                 if not h.company_name or force:
                     raw_name = self.fund_provider.get_fund_name(h.symbol)
@@ -171,7 +174,7 @@ class CompositeMarketPriceAdapter(MarketPricePort):
             # Pass a state containing only eligible equity holdings across the
             # provider boundary, then copy its derived fields back by symbol.
             filtered_state = state.model_copy(deep=True)
-            filtered_state.holdings = [h for h in filtered_state.holdings if h.asset_type not in ("Cash", "PVD") and not h.symbol.upper().startswith("PVD_") and h.asset_type != "Fund"]
+            filtered_state.holdings = [h for h in filtered_state.holdings if h.asset_type not in ("Cash", "PVD") and not h.symbol.upper().startswith("PVD_") and h.asset_type != "Fund" and not is_coop(h.asset_type)]
             equity_results = self.equity_provider.fetch_fundamentals(filtered_state, force=force)
             updated = {h.symbol: h for h in filtered_state.holdings}
             for holding in state.holdings:

@@ -855,6 +855,8 @@ export interface TradePayload {
   date?: string | null
   notes?: string
   bucket_id?: string | null
+  /** Cooperative shares only: cash stays as it is and the amount is recorded as a deposit. */
+  paid_outside_cash?: boolean
 }
 
 export interface CashFlowPayload {

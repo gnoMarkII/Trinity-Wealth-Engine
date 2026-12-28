@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import Any, Mapping, Optional, Sequence
 
 from core.market_calendar import BANGKOK_TZ
+from core.portfolio.security_identity import is_coop
 from tools.portfolio.domain.calculations import (
     active_trade_rows,
     compute_realized_pnl_total,
@@ -268,7 +269,8 @@ def rebuild_history(
             if held is None:
                 continue
             price, close_day = book.price_thb(symbol, before)
-            if close_day is None or (day - date.fromisoformat(close_day)).days > _OLD_PRICE_DAYS:
+            fixed = is_coop(prices[symbol].asset_class)  # the last purchase price is the value, however old
+            if not fixed and (close_day is None or (day - date.fromisoformat(close_day)).days > _OLD_PRICE_DAYS):
                 result.estimated.setdefault(symbol, []).append(label)
             name = prices[symbol].asset_class
             classes[name] = classes.get(name, Decimal("0")) + held.units * price

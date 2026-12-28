@@ -24,7 +24,8 @@ def _trade(day, action, units, price, symbol="AAA", realized=""):
 
 BUY = _trade("2026-12-21", "BUY", "100", "10")
 NOTHING = {
-    "refreshing": False, "problem": None, "built_at": None, "late_navs": [], "cash_from": None,
+    "refreshing": False, "problem": None, "built_at": None, "late_navs": [], "not_counted": [],
+    "cash_from": None,
     "recent": None, "years": [], "since_start": None,
 }
 CLOSES = (("2026-12-21", "10"), ("2026-12-22", "11"), ("2026-12-23", "12"), ("2026-12-24", "15"), ("2026-12-25", "99"))

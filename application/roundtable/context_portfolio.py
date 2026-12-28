@@ -15,7 +15,7 @@ from application.roundtable.context_format import (
     _format_watchlist_entry_line,
     _safe_str_dec,
 )
-from core.portfolio.security_identity import bare_symbol, classify_asset_type
+from core.portfolio.security_identity import bare_symbol, classify_asset_type, is_coop
 from core.portfolio.stock_cap import DEFAULT_SINGLE_STOCK_CAP_PCT, StockCap
 from core.roundtable.models import ContextAttachmentState, PortfolioHoldingGuardState
 
@@ -119,7 +119,7 @@ def _build_portfolio_overview_lines(
         w_val = w_dec if w_dec is not None else Decimal("0")
         weighted_items.append((w_val, h))
         is_cash = asset_type.lower() == "cash" or sym.upper() in {"CASH_THB", "CASH_USD", "CASH"}
-        if not is_cash and w_val > 0:
+        if not is_cash and not is_coop(asset_type) and w_val > 0:  # neither can be too large a bet on one asset
             non_cash_weights.append((sym, w_val))
             asset_class = classify_asset_type(sym, asset_type_raw=asset_type, name=h.get("company_name"))
             limit = stock_cap.for_asset(asset_class)

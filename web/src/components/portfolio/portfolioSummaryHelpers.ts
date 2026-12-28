@@ -1,10 +1,11 @@
 import type { ActualHoldingDTO } from '../../api/types'
 import { thaiDayMonth } from '../../lib/dateFormat'
+import { isCoop } from '../../lib/coop'
 import { isPvdHolding } from '../../lib/pvdPresentation'
 
 /** Which day the prices are from, funds apart from the rest; the oldest one of each group, as it limits the total. */
 export function priceDateLabel(holdings: readonly ActualHoldingDTO[]): string | null {
-  const priced = holdings.filter((h) => h.asset_type !== 'Cash' && !isPvdHolding(h) && h.market_value_thb > 0)
+  const priced = holdings.filter((h) => h.asset_type !== 'Cash' && !isPvdHolding(h) && !isCoop(h.asset_type) && h.market_value_thb > 0)
   const oldest = (group: ActualHoldingDTO[]) => group.map((h) => h.price_as_of).filter((d): d is string => !!d).sort()[0]
   const funds = priced.filter((h) => h.asset_type === 'Fund')
   const others = priced.filter((h) => h.asset_type !== 'Fund')

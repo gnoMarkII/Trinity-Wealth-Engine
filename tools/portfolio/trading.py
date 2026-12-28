@@ -54,6 +54,7 @@ def structured_execute_trade(
     notes: str = "",
     bucket_id: Optional[str] = None,
     portfolio_id: str = "default",
+    paid_outside_cash: bool = False,
 ) -> PortfolioState:
     return get_default_service().structured_execute_trade(
         symbol=symbol,
@@ -67,6 +68,7 @@ def structured_execute_trade(
         notes=notes,
         bucket_id=bucket_id,
         portfolio_id=portfolio_id,
+        paid_outside_cash=paid_outside_cash,
     )
 
 def structured_manage_cash_flow(

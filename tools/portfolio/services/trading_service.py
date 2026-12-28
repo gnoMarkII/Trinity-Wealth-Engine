@@ -7,6 +7,7 @@ from typing import Optional, List, Dict, Tuple, Literal, Union
 
 from decimal import Decimal
 from core.market_calendar import BANGKOK_TZ
+from core.portfolio.security_identity import COOP_ASSET_TYPE, is_coop
 from tools.portfolio.domain.constants import (
     CASH_THB_SYMBOL,
     CASH_USD_SYMBOL,
@@ -28,6 +29,7 @@ from tools.portfolio.domain.events import SystemJournalEvent
 from tools.portfolio.domain.mutation import PortfolioMutation
 from tools.portfolio.domain.trade_rows import units_text
 from tools.portfolio.domain.calculations import (
+    active_trade_rows,
     calc_weighted_avg_cost,
     calc_realized_pnl,
     apply_cash_delta,
@@ -38,6 +40,7 @@ from tools.portfolio.domain.calculations import (
     resum_holding_dividends,
     seed_fx_if_missing,
     replay_symbol_ledger,
+    value_coop_at_last_purchase,
 )
 from tools.portfolio.domain.validator import validate_not_future, validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
@@ -51,10 +54,35 @@ from tools.market.portfolio_action_engine import (
 from schemas.micro_quant_schemas import DeterministicScorecard, QuantSignals
 from schemas.portfolio_policy_schemas import PortfolioPolicy
 from ._mutation_commit import commit_mutation
+from ._paid_in import paid_in_changes, paid_in_event
 
 
 def _find_holding(state: PortfolioState, symbol: str) -> Optional[Holding]:
     return next((h for h in state.holdings if h.symbol == symbol), None)
+
+
+def _type_to_trade(
+    symbol: str, requested: str, action: str, currency: str, holding: Optional[Holding], rows: List[Dict]
+) -> str:
+    """The asset type a trade is recorded with.
+
+    Cooperative shares are kept apart from everything else under the same name: their price and results
+    are worked out differently, over the whole ledger of the symbol.
+    """
+    if is_coop(requested):
+        requested = COOP_ASSET_TYPE
+    if holding is not None and holding.status == "active":
+        if is_coop(requested) and not is_coop(holding.asset_type):
+            raise ValueError(f"{symbol} มีในพอร์ตแล้วเป็นประเภท {holding.asset_type} ให้ใช้ชื่ออื่นสำหรับหุ้นสหกรณ์")
+        requested = holding.asset_type
+    elif action == "buy" and any(
+        str(r.get("Symbol") or "").strip().upper() == symbol and is_coop(r.get("Asset_Type")) != is_coop(requested)
+        for r in active_trade_rows(rows)
+    ):
+        raise ValueError(f"ชื่อ {symbol} เคยใช้กับสินทรัพย์ประเภทอื่นในประวัติซื้อขาย ให้ใช้ชื่ออื่น")
+    if is_coop(requested) and currency != "THB":
+        raise ValueError("หุ้นสหกรณ์ใช้เงินบาทเท่านั้น")
+    return requested
 
 
 def _require_cash(state: PortfolioState, currency: Literal["THB", "USD"] = "THB") -> Holding:
@@ -126,7 +154,14 @@ class PortfolioTradingService:
         notes: str = "",
         bucket_id: Optional[str] = None,
         portfolio_id: str = "default",
+        paid_outside_cash: bool = False,
     ) -> PortfolioState:
+        """Record a purchase or a sale.
+
+        Args:
+            paid_outside_cash: Cooperative shares paid from a salary, or held since before the portfolio was kept:
+                cash stays as it is and the amount is put on record as a deposit.
+        """
         _, state = self._execute_trade_internal(
             symbol=symbol,
             asset_type=asset_type,
@@ -139,6 +174,7 @@ class PortfolioTradingService:
             notes=notes,
             bucket_id=bucket_id,
             portfolio_id=portfolio_id,
+            paid_outside_cash=paid_outside_cash,
         )
         return state
 
@@ -155,6 +191,7 @@ class PortfolioTradingService:
         notes: str = "",
         bucket_id: Optional[str] = None,
         portfolio_id: str = "default",
+        paid_outside_cash: bool = False,
     ) -> Tuple[str, PortfolioState]:
         clean_sym = symbol.strip().upper()
         if asset_type.strip().upper() == "PVD" or clean_sym.startswith("PVD_"):
@@ -174,6 +211,12 @@ class PortfolioTradingService:
         pid = validate_portfolio_id(portfolio_id)
         with self.repo.unit_of_work(pid) as uow:
             state = uow.load_state()
+            existing_rows = uow.read_trade_log_locked()
+            asset_type = _type_to_trade(
+                clean_sym, asset_type, action, currency, _find_holding(state, clean_sym), existing_rows
+            )
+            if paid_outside_cash and not (is_coop(asset_type) and action == "buy"):
+                raise ValueError("หักจากเงินเดือน / ยอดยกมา ใช้ได้กับการซื้อหุ้นสหกรณ์เท่านั้น")
             today_str = _now_iso()[:10]
             is_backdate = bool(date and date.strip() and date.strip() < today_str)
 
@@ -230,8 +273,9 @@ class PortfolioTradingService:
                 "Settlement_Date": "",
                 "Source": "MANUAL",
                 "Fingerprint": "",
-                "Cash_Adjusted": "YES",
+                "Cash_Adjusted": "NO" if paid_outside_cash else "YES",
                 "Related_Transaction_ID": "",
+                "Asset_Type": asset_type,
             }
 
             holding = _find_holding(state, clean_sym)
@@ -245,10 +289,10 @@ class PortfolioTradingService:
                     if currency == "THB" and holding_ccy == "USD":
                         raise ValueError(f"สินทรัพย์ {clean_sym} มีสกุลเงินเป็น USD อยู่แล้ว ไม่สามารถทำรายการด้วย THB ได้")
 
-                if quantize_decimal(cash.units, MONEY_QUANTUM) < quantize_decimal(cost_native, MONEY_QUANTUM):
-                    raise ValueError(f"Insufficient cash in CASH_{currency} (required: {total_cost_native:,.2f}, available: {cash.units:,.2f})")
-
-                cash.units = apply_cash_delta(cash.units, -quantize_decimal(cost_native, MONEY_QUANTUM))
+                if not paid_outside_cash:
+                    if quantize_decimal(cash.units, MONEY_QUANTUM) < quantize_decimal(cost_native, MONEY_QUANTUM):
+                        raise ValueError(f"Insufficient cash in CASH_{currency} (required: {total_cost_native:,.2f}, available: {cash.units:,.2f})")
+                    cash.units = apply_cash_delta(cash.units, -quantize_decimal(cost_native, MONEY_QUANTUM))
                 cost_thb = quantize_decimal(cost_native * Decimal(str(fx_rate_for_log)), MONEY_QUANTUM)
                 ledger_row["Cost_THB"] = f"{cost_thb:.2f}"
 
@@ -329,7 +373,6 @@ class PortfolioTradingService:
                 sign = "+" if realized_pnl >= 0 else ""
                 res_str = f"[SELL] {clean_sym} {units_text(units)} units @ {price:,.2f} {currency} | Realized P/L: {sign}{realized_pnl:,.2f} {currency} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
 
-            existing_rows = uow.read_trade_log_locked()
             # A trade dated before any existing row of the same symbol changes the
             # chronological avg cost / realized P/L of later rows: replay the symbol.
             # USD trades always replay so the holding's THB cost basis (historical FX)
@@ -414,6 +457,7 @@ class PortfolioTradingService:
                 state,
                 PortfolioMutation(
                     ledger_change=ledger_change,
+                    durable_events=[paid_in_event(ledger_row)] if paid_outside_cash else [],
                     system_journal_events=[
                         SystemJournalEvent.from_entry(
                             event_type="trade_executed",
@@ -530,6 +574,8 @@ class PortfolioTradingService:
                 for item in raw_list:
                     sym = str(item["symbol"]).strip().upper()
                     asset_type = item.get("asset_type", "Stock")
+                    if is_coop(asset_type):
+                        asset_type = COOP_ASSET_TYPE
                     units = float(item["units"])
                     avg_cost = float(item["avg_cost"])
                     ccy = str(item.get("currency", "THB")).strip().upper()
@@ -538,6 +584,8 @@ class PortfolioTradingService:
                     if h is None:
                         h = Holding(symbol=sym, asset_type=asset_type, units=0.0)
                         state.holdings.append(h)
+                    if is_coop(h.asset_type) and ccy != "THB":
+                        return "Error: หุ้นสหกรณ์ใช้เงินบาทเท่านั้น"
 
                     h.units = units
                     h.status = "active"
@@ -547,6 +595,9 @@ class PortfolioTradingService:
                     price_day: Optional[str] = today
                     if item.get("current_price") is not None:
                         cprice = float(item["current_price"])
+                        provided_count += 1
+                    elif is_coop(h.asset_type):
+                        cprice = avg_cost  # what was paid is what the shares are worth
                         provided_count += 1
                     else:
                         fetched = None
@@ -740,9 +791,23 @@ class PortfolioTradingService:
                 h.dividend_source = None
                 resum_holding_dividends(h)
 
+            ledger_change = LedgerChange(kind="unchanged")
+            if is_coop(asset_type):
+                asset_type = COOP_ASSET_TYPE
             if asset_type is not None and asset_type != h.asset_type:
+                if is_coop(asset_type) and h.avg_cost_usd is not None:
+                    raise ValueError("หุ้นสหกรณ์ใช้เงินบาทเท่านั้น")
                 changes.append(f"asset_type: {h.asset_type} → {asset_type}")
                 h.asset_type = asset_type
+                rows = [
+                    {**r, "Asset_Type": asset_type} if str(r.get("Symbol") or "").strip().upper() == clean_sym else r
+                    for r in uow.read_trade_log_locked()
+                ]
+                if any(str(r.get("Symbol") or "").strip().upper() == clean_sym for r in rows):
+                    ledger_change = LedgerChange(kind="replace_all", rows=rows, tx_id=f"retype_{clean_sym}")
+                if is_coop(asset_type):
+                    h.market = None
+                    value_coop_at_last_purchase(h, rows)
 
             if bucket_id is not None and bucket_id != h.bucket_id:
                 changes.append(f"bucket_id: {h.bucket_id} → {bucket_id}")
@@ -785,7 +850,7 @@ class PortfolioTradingService:
                 uow,
                 state,
                 PortfolioMutation(
-                    ledger_change=LedgerChange(kind="unchanged"),
+                    ledger_change=ledger_change,
                     system_journal_events=[
                         SystemJournalEvent.from_entry(
                             event_type="holding_edited",
@@ -893,6 +958,10 @@ class PortfolioTradingService:
 
     _void_holding_transactions_locked = _purge_holding_transactions_locked
 
+    def _paid_in_of_removed(self, portfolio_id: str, before: List[Dict], after: List[Dict]) -> List[Dict]:
+        kept = {str(r.get("Transaction_ID")) for r in after}
+        return paid_in_changes(self.repo, portfolio_id, before, lambda trade_id: trade_id not in kept)
+
     def structured_remove_holding(self, symbol: str, portfolio_id: str = "default") -> PortfolioState:
         clean_sym = symbol.strip().upper()
         if clean_sym.startswith("PVD_"):
@@ -931,6 +1000,7 @@ class PortfolioTradingService:
                 state,
                 PortfolioMutation(
                     ledger_change=ledger_change,
+                    durable_events=self._paid_in_of_removed(pid, rows, final_rows),
                     system_journal_events=purge_events + [remove_event],
                     deleted_symbols=[clean_sym],
                 ),
@@ -963,6 +1033,7 @@ class PortfolioTradingService:
                         )
                     )
 
+            rows = uow.read_trade_log_locked()
             final_rows, purge_events, had_changes = self._purge_holding_transactions_locked(
                 uow, state, clean_syms
             )
@@ -978,6 +1049,7 @@ class PortfolioTradingService:
                 state,
                 PortfolioMutation(
                     ledger_change=ledger_change,
+                    durable_events=self._paid_in_of_removed(pid, rows, final_rows),
                     system_journal_events=purge_events + remove_events,
                     deleted_symbols=clean_syms,
                 ),
@@ -1032,7 +1104,7 @@ class PortfolioTradingService:
             with self.repo.unit_of_work(pid) as uow:
                 state = uow.load_state()
                 has_non_cash = any(
-                    h.asset_type != "Cash" and h.status == "active" and h.units > _FLOAT_EPS
+                    h.asset_type != "Cash" and not is_coop(h.asset_type) and h.status == "active" and h.units > _FLOAT_EPS
                     for h in state.holdings
                 )
                 results = self.price_provider.refresh_portfolio_prices(state)

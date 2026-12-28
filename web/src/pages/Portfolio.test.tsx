@@ -438,7 +438,7 @@ describe('Portfolio Page', () => {
     vi.mocked(api.getYearlyReport).mockResolvedValue({
       refreshing: false,
       problem: { reason: 'no_trades', symbols: [] },
-      late_navs: [],
+      late_navs: [], not_counted: [],
       years: [],
     })
     render(
@@ -456,7 +456,7 @@ describe('Portfolio Page', () => {
   })
 
   it.each(['yearly', 'analytics'])('opens the results from an old link to the %s tab', async (tab) => {
-    vi.mocked(api.getYearlyReport).mockResolvedValue({ refreshing: false, late_navs: [], years: [] })
+    vi.mocked(api.getYearlyReport).mockResolvedValue({ refreshing: false, late_navs: [], not_counted: [], years: [] })
     render(
       <MemoryRouter initialEntries={[`/portfolio?tab=${tab}&portfolio_id=growth`]}>
         <Portfolio />

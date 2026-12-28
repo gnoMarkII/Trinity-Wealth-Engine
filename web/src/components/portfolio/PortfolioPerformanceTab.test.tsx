@@ -111,6 +111,7 @@ const report = (changes: Partial<YearlyReportDTO> = {}): YearlyReportDTO => ({
   problem: null,
   built_at: '2026-03-04T06:05:09+07:00',
   late_navs: [],
+  not_counted: [],
   cash_from: null,
   recent,
   years: [thisYear, lastYear],
@@ -553,5 +554,11 @@ describe('PortfolioPerformanceTab', () => {
     expect(within(trading).getByText('ไม่ได้ขายในช่วงนี้')).toBeInTheDocument()
     expect(within(trading).getByText('ฝาก 5,000 · ถอน 700')).toBeInTheDocument()
     expect(within(trading).queryByText('ซื้อได้ดีที่สุด')).not.toBeInTheDocument()
+  })
+
+  it('says which cooperative shares are not in the results', async () => {
+    vi.mocked(api.getYearlyReport).mockResolvedValue(report({ not_counted: ['COOP_DEMO'] }))
+    render(<PortfolioPerformanceTab portfolioId="default" active portfolio={null} />)
+    expect(await screen.findByText(/ไม่รวมหุ้นสหกรณ์ \(COOP_DEMO\)/)).toBeInTheDocument()
   })
 })

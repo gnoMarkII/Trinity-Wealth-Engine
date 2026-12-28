@@ -58,7 +58,7 @@ from core.portfolio_advisory.sector_mapping import (
     normalize_to_canonical_sector,
 )
 from core.portfolio.price_age import max_price_age_days
-from core.portfolio.security_identity import bare_symbol, classify_asset_type, same_security, symbol_lookup_variants
+from core.portfolio.security_identity import bare_symbol, classify_asset_type, is_coop, same_security, symbol_lookup_variants
 from core.portfolio.currency_exposure import CurrencyGroup, currency_group
 from core.portfolio.sector_taxonomy import is_industry
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
@@ -148,6 +148,11 @@ def _stock_values_thb(holdings: List[Any], look_through_summary: Any, total_nav_
             weight = safe_decimal(_extract(exposure, "total_weight_pct"), quantum="0.0001")
             values[symbol] = max(values[symbol], weight / Decimal("100") * total_nav_thb)
     return values
+
+
+def _has_market_risk(asset_type: str) -> bool:
+    """Cash and cooperative shares keep their value, so they are no part of concentration or volatility."""
+    return not asset_type.lower().startswith("cash") and not is_coop(asset_type)
 
 
 def _look_through_exposures(look_through_summary: Any) -> List[Any]:
@@ -795,7 +800,7 @@ def evaluate_portfolio_advisory(
 
         # Classify 3 Tracks
         lower_type = asset_type.lower()
-        if any(k in lower_type for k in ("rmf", "ssf", "thaiesg", "pvd")):
+        if is_coop(asset_type) or any(k in lower_type for k in ("rmf", "ssf", "thaiesg", "pvd")):
             eval_track = AssetEvaluationTrack.TRACK_3_LOCKED_VEHICLE
         elif any(k in lower_type for k in ("fund", "mutual_fund", "gold", "bond", "etf")):
             eval_track = AssetEvaluationTrack.TRACK_2_MACRO_LIQUID
@@ -889,10 +894,11 @@ def evaluate_portfolio_advisory(
             ))
             continue
 
-        # Price age (T2). A provident fund is valued from its statement, not from a market price
+        # Price age (T2). A provident fund is valued from its statement and a cooperative share at what was
+        # paid for it, not from a market price
         h_price_date = _extract(h, "price_as_of")
         is_price_stale = False
-        if "pvd" not in lower_type and not sym.startswith("PVD_"):
+        if "pvd" not in lower_type and not sym.startswith("PVD_") and not is_coop(asset_type):
             price_age_limit = max_price_age_days(asset_type, native_curr)
             is_price_stale, stale_warn = check_stale_portfolio_price(
                 h_price_date, _extract(sidecar, "analysis_date"), price_age_limit)
@@ -996,7 +1002,11 @@ def evaluate_portfolio_advisory(
         # Track 3: Tax Locked Preservation
         if eval_track == AssetEvaluationTrack.TRACK_3_LOCKED_VEHICLE:
             action_code = AdvisoryActionCode.HOLD_LOCKED_VEHICLE
-            rationale = "สินทรัพย์ลดหย่อนภาษี/เงินสำรองเกษียณ — ห้ามสั่งขายเพื่อปรับพอร์ต"
+            rationale = (
+                "หุ้นสหกรณ์ — ถือไว้ ถอนได้ตามระเบียบสหกรณ์"
+                if is_coop(asset_type)
+                else "สินทรัพย์ลดหย่อนภาษี/เงินสำรองเกษียณ — ห้ามสั่งขายเพื่อปรับพอร์ต"
+            )
 
         # Too old a price: no order in either direction, but say so if it already broke a stop level
         elif is_price_stale:
@@ -1390,7 +1400,7 @@ def evaluate_portfolio_advisory(
     # Concentration & Diversification Math (HHI & Effective Holdings Count)
     invested_holdings = [
         h for h in holdings_advisory
-        if not h.asset_type.lower().startswith("cash") and h.current_value_thb > Decimal("0")
+        if _has_market_risk(h.asset_type) and h.current_value_thb > Decimal("0")
     ]
     invested_total_val = sum((h.current_value_thb for h in invested_holdings), Decimal("0"))
 
@@ -1442,7 +1452,7 @@ def evaluate_portfolio_advisory(
     estimated_vol_syms: set[str] = set()
     for idx, h in enumerate(holdings_advisory):
         sym = h.symbol
-        if sym and h.current_value_thb > Decimal("0") and not h.asset_type.lower().startswith("cash"):
+        if sym and h.current_value_thb > Decimal("0") and _has_market_risk(h.asset_type):
             holdings_weights_map[sym] = holdings_weights_map.get(sym, Decimal("0")) + h.current_value_thb
             sig = validated_signals_by_idx.get(idx)
             vol_obs = _extract_positive_decimal(sig, "volatility_pct", quantum="0.0001")

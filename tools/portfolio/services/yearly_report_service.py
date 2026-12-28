@@ -10,9 +10,10 @@ import threading
 from typing import Any, Callable, Optional, Sequence
 
 from core.market_calendar import BANGKOK_TZ
+from core.portfolio.security_identity import is_coop
 from tools.portfolio.domain.calculations import active_trade_rows
 from tools.portfolio.domain.errors import LedgerNotPricedError
-from tools.portfolio.domain.history_rebuild import VALUED_AT, cash_by_day, valued_by_statement
+from tools.portfolio.domain.history_rebuild import VALUED_AT, cash_by_day, symbol_of, valued_by_statement
 from tools.portfolio.domain.trading_summary import money_moves
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.domain.yearly_report import RECENT_DAYS, build_yearly_report
@@ -25,7 +26,7 @@ from tools.portfolio.services.ledger_prices import fetch_ledger_prices, require_
 log = logging.getLogger(__name__)
 
 INDEX_FUND = "SPY"  # stands for the S&P 500: same prices, and it can be bought
-REPORT_FORMAT = 4  # raise it when the figures or their layout change, so saved reports are rebuilt
+REPORT_FORMAT = 5  # raise it when the figures or their layout change, so saved reports are rebuilt
 _NO_END = "9999-12-31"
 _FIRST_RETRY = timedelta(minutes=30)  # doubles after every further failure
 _NEEDS_A_CORRECTION = {"split", "totals"}  # trying again with the same trades fails the same way
@@ -85,18 +86,21 @@ class YearlyReportService:
         """
         pid = validate_portfolio_id(portfolio_id)
         trades = self._trades(pid)
+        coop = [row for row in trades if is_coop(row.get("Asset_Type"))]
+        not_counted = sorted({symbol_of(row) for row in coop})
         unsupported = _unsupported(trades)
         if unsupported:
-            return _answer(None, unsupported)
+            return {**_answer(None, unsupported), "not_counted": not_counted}
         version = self._version(trades)
         self._rebuild_if_due(pid, version)
         refreshing = pid in self._building  # read first: a build that ends now is then asked about once more
         saved, failure = self._load(pid), self._failures.get(pid)
         failed = failure is not None and failure.version == version
         problem = {"reason": failure.reason, "symbols": list(failure.symbols)} if failed else None
-        return self._with_money(pid, _answer(saved, problem, refreshing))
+        answer = {**_answer(saved, problem, refreshing), "not_counted": not_counted}
+        return self._with_money(pid, answer, {str(row["Transaction_ID"]) for row in coop})
 
-    def _with_money(self, pid: str, answer: dict[str, Any]) -> dict[str, Any]:
+    def _with_money(self, pid: str, answer: dict[str, Any], coop_trades: set[str]) -> dict[str, Any]:
         """Dividends and deposits are read fresh: they change without a trade, and no return depends on them."""
         if not answer["years"]:
             return answer
@@ -104,7 +108,9 @@ class YearlyReportService:
         rounds = [*(r for h in state.holdings for r in h.dividend_rounds or []), *state.closed_dividend_rounds]
         # Only a portfolio kept in the transaction store has these on record
         reader = getattr(self._repo, "cash_flow_events_since_reset", None)
-        flows = reader(pid) if callable(reader) else []
+        recorded = reader(pid) if callable(reader) else []
+        # What paid for shares that are not in this report is not either
+        flows = [flow for flow in recorded if flow["payload"].get("trade_id") not in coop_trades]
 
         def within(period: Optional[dict[str, Any]], start: str, end: str) -> Optional[dict[str, Any]]:
             return period and {**period, "money": asdict(money_moves(rounds, flows, start, end, state.fx_rates.get("USDTHB")))}
@@ -174,9 +180,10 @@ class YearlyReportService:
             version = self._version(trades)
             require_ledger_matches_holdings(self._repo, pid, trades)
             valued_on = date.fromisoformat(version.valued_on)
-            prices = fetch_ledger_prices(self._prices, trades, INDEX_FUND, self._store.load_closes(pid))
             cash = cash_by_day(self._snapshots.read_history(pid), trades, date.min, valued_on)
-            report = build_yearly_report(trades, prices.assets, prices.usd_thb, prices.index, valued_on, cash)
+            measured = _with_a_market(trades)
+            prices = fetch_ledger_prices(self._prices, measured, INDEX_FUND, self._store.load_closes(pid))
+            report = build_yearly_report(measured, prices.assets, prices.usd_thb, prices.index, valued_on, cash)
             built_at = self._clock().astimezone(BANGKOK_TZ).isoformat(timespec="seconds")
             saved = json.loads(
                 json.dumps({"format": REPORT_FORMAT, "built_at": built_at, **asdict(version), **asdict(report)}, default=str)
@@ -243,9 +250,14 @@ def _version_of(saved: dict[str, Any]) -> _Version:
     return _Version(saved["valued_on"], saved["ledger"])
 
 
+def _with_a_market(trades: Sequence[dict]) -> list[dict]:
+    """Trades that count in the results: cooperative shares would only pull every return towards zero."""
+    return [row for row in trades if not is_coop(row.get("Asset_Type"))]
+
+
 def _unsupported(trades: Sequence[dict]) -> Optional[dict[str, Any]]:
     """Why a portfolio cannot have yearly results at all, if so."""
-    if not trades:
+    if not _with_a_market(trades):
         return {"reason": "no_trades", "symbols": []}
     statement = valued_by_statement(trades)
     return {"reason": "statement", "symbols": statement} if statement else None

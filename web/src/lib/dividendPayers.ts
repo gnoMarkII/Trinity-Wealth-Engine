@@ -8,5 +8,5 @@ export function dividendPayers(holdings: ActualHoldingDTO[]): string[] {
 
 /** Only exchange-listed assets have a dividend feed, so only they can be waiting for a sync. */
 export function hasDividendFeed(h: ActualHoldingDTO): boolean {
-  return !isPvdHolding(h) && !['Cash', 'Fund', 'Gold', 'Bond'].includes(h.asset_type)
+  return !isPvdHolding(h) && !['Cash', 'Fund', 'Gold', 'Bond', 'Coop'].includes(h.asset_type)
 }

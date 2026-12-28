@@ -5,6 +5,7 @@ import { EditIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
 import type { AllocationTargetDTO, ActualHoldingDTO, ActualPortfolioStateDTO } from '../../../api/types'
 import { westernDay } from '../../../lib/dateFormat'
+import { COOP, COOP_NAME, isCoop } from '../../../lib/coop'
 import { holdingCurrency } from '../../../lib/holdingCurrency'
 import { isPvdHolding, isValidIsoDate } from '../../../lib/pvdPresentation'
 
@@ -37,7 +38,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
   // '' = automatic (derived from cost currency); mirrors backend is_listed_security.
   const initialMarket = holding.market ?? ''
   const [market, setMarket] = useState<string>(initialMarket)
-  const isListedType = !/(cash|fund|gold|bond|pvd|rmf|ssf|thaiesg)/i.test(assetType)
+  const isListedType = !/(cash|fund|gold|bond|pvd|rmf|ssf|thaiesg|coop)/i.test(assetType)
 
   const [loading, setLoading] = useState(false)
   // Manual dividend mode: a hand-set total that sync skips; resuming re-derives it from the rounds.
@@ -171,6 +172,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
             <option value="REIT">อสังหาฯ / REIT</option>
             <option value="Crypto">คริปโต (Crypto)</option>
             <option value="Bond">ตราสารหนี้ (Bond)</option>
+            {(currency === 'THB' || isCoop(assetType)) && <option value={COOP}>{COOP_NAME}</option>}
           </FormSelect>
         </FormField>
 

@@ -247,7 +247,7 @@ def calc_holding_currency(h: Holding) -> str:
 
 
 # Asset types that are not exchange-listed securities (no market dividend feed).
-_UNLISTED_ASSET_KEYWORDS = ("cash", "fund", "gold", "bond", "pvd", "rmf", "ssf", "thaiesg")
+_UNLISTED_ASSET_KEYWORDS = ("cash", "fund", "gold", "bond", "pvd", "rmf", "ssf", "thaiesg", "coop")
 
 
 def is_listed_security(h: Holding) -> bool:
@@ -427,6 +427,18 @@ def recalc_dividends(state: PortfolioState, as_of_date: str) -> None:
     sold = sum((_d(r.net_thb) for r in state.closed_dividend_rounds if r.status == "received"), _ZERO)
     state.summary.total_accumulated_dividend = _q_money_d(held + sold)
     state.summary.passive_income_ytd = compute_passive_income_ytd(state, day)
+
+
+def value_coop_at_last_purchase(h: Holding, rows: list[dict]) -> None:
+    """Price cooperative shares at what the latest purchase paid, or at their cost when none is on record."""
+    bought = [
+        r for r in active_trade_rows(rows)
+        if str(r.get("Symbol") or "").strip().upper() == h.symbol and str(r.get("Action") or "").upper() == "BUY"
+    ]
+    latest = max(bought, key=lambda r: str(r["Timestamp"]), default=None)
+    h.current_price_thb = _d(latest["Price"]) if latest else h.avg_cost_thb
+    h.current_price_usd = None
+    h.price_as_of = str(latest["Timestamp"])[:10] if latest else None
 
 
 def close_holding(state: PortfolioState, symbol: str, keep_dividends: bool = True) -> None:

@@ -347,5 +347,14 @@ describe('PortfolioAdvisory Desk Page', () => {
     expect(screen.getByText(/Strategic Discussion Points/i)).toBeInTheDocument()
     expect(screen.getByText('พิจารณากระจายน้ำหนักไปยัง Real Assets เพิ่มขึ้น 5%')).toBeInTheDocument()
   })
-})
 
+  it('warns when cooperative shares share a bucket with assets that can be sold', async () => {
+    const [stock] = mockAdvisoryData.holdings_advisory
+    const coop = { ...stock!, symbol: 'COOP_DEMO', asset_type: 'Coop', bucket_id: 'safe', bucket_name: 'ถังปลอดภัย' }
+    vi.mocked(api.getPortfolioAdvisory).mockResolvedValue({
+      ...mockAdvisoryData, holdings_advisory: [{ ...stock!, bucket_id: 'safe', bucket_name: 'ถังปลอดภัย' }, coop],
+    })
+    render(<PortfolioAdvisory />)
+    expect(await screen.findByText(/หุ้นสหกรณ์อยู่ถังเดียวกับสินทรัพย์อื่นใน ถังปลอดภัย/)).toBeInTheDocument()
+  })
+})

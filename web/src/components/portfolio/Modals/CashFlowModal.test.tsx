@@ -15,7 +15,7 @@ const holdings = [
 ] as ActualHoldingDTO[]
 
 const entry = (over: Partial<CashFlowItemDTO>): CashFlowItemDTO => ({
-  event_id: 'e1', action: 'deposit', amount: 500, currency: 'THB', date: '2026-12-01', notes: '', history_only: false, can_undo: true, ...over,
+  event_id: 'e1', action: 'deposit', amount: 500, currency: 'THB', date: '2026-12-01', notes: '', history_only: false, can_undo: true, with_trade: false, ...over,
 })
 
 const show = () => {
@@ -129,5 +129,13 @@ describe('CashFlowModal', () => {
     fireEvent.click(screen.getByRole('region', { name: 'ฝาก/ถอนล่าสุด' }).querySelector('button')!)
     fireEvent.click(screen.getByRole('button', { name: 'ยืนยัน' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('เงินสด THB ไม่พอ'))
+  })
+
+  it('sends the deposit of cooperative shares to its trade instead of offering to undo it', async () => {
+    vi.mocked(api.listCashFlows).mockResolvedValue([entry({ history_only: true, can_undo: false, with_trade: true })])
+    show()
+    expect(await screen.findByText('แก้ที่รายการซื้อ')).toBeInTheDocument()
+    expect(screen.getByText('+฿500.00')).not.toHaveClass('line-through')
+    expect(screen.queryByText('ยกเลิกแล้ว')).not.toBeInTheDocument()
   })
 })

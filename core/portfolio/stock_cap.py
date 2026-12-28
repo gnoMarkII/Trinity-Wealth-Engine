@@ -10,7 +10,7 @@ import re
 from typing import Any, Dict, Optional
 
 DEFAULT_SINGLE_STOCK_CAP_PCT = Decimal("15.0")
-_NOT_A_SINGLE_STOCK = ("FUND", "ETF", "GOLD", "BOND", "CASH")
+_NOT_A_SINGLE_STOCK = ("FUND", "ETF", "GOLD", "BOND", "COOP", "CASH")
 _ONE_STOCK = re.compile(r"single[\s-]?stock|หุ้นเดี่ยว|หุ้นเดียว|หุ้นตัวเดียว|หุ้นรายตัว|สินทรัพย์เดี่ยว", re.IGNORECASE)
 _AT_MOST = re.compile(r"เกิน\s*(\d+(?:\.\d+)?)\s*(?:%|เปอร์เซ็นต์)")
 
@@ -21,7 +21,7 @@ class StockCap:
     is_investors_own: bool = False  # False: the system default, because no written rule sets a lower one
 
     def for_asset(self, asset_class: str) -> "StockCap":
-        """The investor's limit is about single stocks, so funds, gold, bonds and cash keep the default."""
+        """The investor's limit is about single stocks, so funds, gold, bonds, cooperative shares and cash keep the default."""
         return DEFAULT_STOCK_CAP if asset_class in _NOT_A_SINGLE_STOCK else self
 
 

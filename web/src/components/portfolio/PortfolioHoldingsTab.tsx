@@ -11,6 +11,7 @@ import type {
 } from '../../api/types'
 import { formatTHB } from '../../utils/formatters'
 import { api } from '../../api/client'
+import { assetTypeLabel, isCoop } from '../../lib/coop'
 import { westernDay } from '../../lib/dateFormat'
 import JournalEntryList from './JournalEntryList'
 import BatchAssignBucketModal from './Modals/BatchAssignBucketModal'
@@ -55,7 +56,7 @@ const NO_TARGETS: AllocationTargetDTO[] = []
 
 type SortField = 'symbol' | 'asset_type' | 'bucket_id' | 'units' | 'market_value_thb' | 'unrealized_pnl_percent' | 'pe_ratio' | 'yield_on_cost'
 
-const NOT_A_COMPANY = new Set(['CASH', 'FUND', 'ETF', 'GOLD', 'BOND', 'CRYPTO'])
+const NOT_A_COMPANY = new Set(['CASH', 'FUND', 'ETF', 'GOLD', 'BOND', 'CRYPTO', 'COOP'])
 
 /** The position review reads company accounts and earnings, which these assets do not have. */
 const isCompany = (h: ActualHoldingDTO) => !NOT_A_COMPANY.has(h.asset_type.toUpperCase())
@@ -714,7 +715,7 @@ export default function PortfolioHoldingsTab({
                               ? 'bg-amber-100/80 border-amber-300 text-amber-900'
                               : 'bg-sky-50 border-sky-100 text-sky-800'
                           }`}>
-                            {h.asset_type}
+                            {assetTypeLabel(h.asset_type)}
                           </span>
                         </div>
                         <div
@@ -726,7 +727,7 @@ export default function PortfolioHoldingsTab({
                               ? 'ARR Paotang Gold 99.99%'
                               : isPvd
                                 ? `BBLAM PVD (${h.pvd_valuation?.sub_fund_code || h.symbol})`
-                                : h.asset_type === 'Cash' ? 'เงินสด' : 'N/A'
+                                : h.asset_type === 'Cash' ? 'เงินสด' : isCoop(h.asset_type) ? 'ใช้ราคาที่ซื้อล่าสุด' : 'N/A'
                           )}
                         </div>
                         <div className="mt-1.5">
@@ -757,7 +758,7 @@ export default function PortfolioHoldingsTab({
                                   return (
                                     <span
                                       className="text-[11px] text-amber-800 bg-amber-100/80 rounded px-1.5 py-0.5 font-medium whitespace-nowrap"
-                                      title={`ประเภทสินทรัพย์ ${h.asset_type} ไม่อยู่ในรายชื่อสินทรัพย์ที่แนะนำสำหรับ Bucket นี้`}
+                                      title={`ประเภทสินทรัพย์ ${assetTypeLabel(h.asset_type)} ไม่อยู่ในรายชื่อสินทรัพย์ที่แนะนำสำหรับ Bucket นี้`}
                                     >
                                       ⚠️ นอกเกณฑ์แนะนำ
                                     </span>

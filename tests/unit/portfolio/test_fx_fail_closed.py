@@ -43,6 +43,9 @@ class _Repo:
             def load_state(self):
                 return repo.state.model_copy(deep=True)
 
+            def read_trade_log_locked(self):
+                return []
+
             def commit(self, state, _change):
                 repo.commits += 1
                 repo.state = state

@@ -301,4 +301,38 @@ describe('TradeModal', () => {
     render(<TradeModal targets={[]} holdings={[]} selectedPortfolioId="default" onClose={vi.fn()} onSuccess={vi.fn()} />)
     expect(document.querySelector('input[type="date"]')).toHaveAttribute('max', todayLocalDateString())
   })
+
+  const showForCoop = (holdings: unknown[] = []) => {
+    vi.mocked(api.executeTrade).mockResolvedValue({} as any)
+    render(<TradeModal targets={[]} holdings={holdings as any} selectedPortfolioId="default" onClose={vi.fn()} onSuccess={vi.fn()} />)
+    fireEvent.change(screen.getByPlaceholderText(/AAPL, PTT/), { target: { value: 'coop_demo' } })
+  }
+
+  it('fixes cooperative shares to baht, suggests 10 baht each and can leave cash alone', async () => {
+    showForCoop()
+    fireEvent.change(screen.getByLabelText('สกุลเงิน'), { target: { value: 'USD' } })
+    fireEvent.change(screen.getByLabelText('ประเภทสินทรัพย์'), { target: { value: 'Coop' } })
+    expect(screen.getByLabelText('สกุลเงิน')).toHaveValue('THB')
+    expect(screen.getByLabelText('สกุลเงิน')).toBeDisabled()
+
+    const [units, price] = screen.getAllByPlaceholderText('0.00')
+    expect(price).toHaveValue(10)
+    fireEvent.change(units!, { target: { value: '150' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'หักจากเงินเดือน / ยอดยกมา' }))
+    fireEvent.click(screen.getByRole('button', { name: /ยืนยันการซื้อ/ }))
+    await waitFor(() => expect(api.executeTrade).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.executeTrade).mock.calls[0]![0]).toMatchObject({
+      symbol: 'COOP_DEMO', asset_type: 'Coop', units: 150, price: 10, currency: 'THB', paid_outside_cash: true,
+    })
+  })
+
+  it('offers to leave cash alone only when buying cooperative shares', () => {
+    showForCoop([{ symbol: 'COOP_DEMO', asset_type: 'Coop', units: 100, avg_cost_thb: 10 }])
+    expect(screen.getByRole('checkbox')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'ขาย (SELL)' }))
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'ซื้อ (BUY)' }))
+    fireEvent.change(screen.getByPlaceholderText(/AAPL, PTT/), { target: { value: 'AAA' } })
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+  })
 })

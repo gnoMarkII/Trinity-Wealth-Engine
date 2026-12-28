@@ -34,6 +34,7 @@ from core.portfolio.look_through_models import (
     FundConstituentSector,
     FundConstituentsDomain,
 )
+from core.portfolio.sector_taxonomy import COOP_SECTOR
 from core.portfolio_advisory.pvd_allocator import (
     build_dividend_warnings,
     compute_nav_risk_metrics,
@@ -828,8 +829,10 @@ class PvdAllocationService:
             fi_ext = Decimal("0")
             gd_ext = Decimal("0")
             for sec_item in lt_report.sector_exposure:
-                ext_sectors[sec_item.sector_name] = sec_item.weight_pct
-                sec_up = sec_item.sector_name.strip().upper()
+                # Cooperative shares keep their value like a deposit; the allocator knows them as fixed income
+                sec_name = "Fixed Income" if sec_item.sector_name == COOP_SECTOR else sec_item.sector_name
+                ext_sectors[sec_name] = ext_sectors.get(sec_name, Decimal("0")) + sec_item.weight_pct
+                sec_up = sec_name.strip().upper()
                 if sec_up in ("GOLD", "COMMODITIES"):
                     gd_ext += sec_item.weight_pct
                 elif sec_up in ("FIXED INCOME", "CASH", "CASH / LIQUIDITY", "BOND", "BONDS"):

@@ -42,6 +42,7 @@ const firstYear = (changes: Partial<YearResultDTO> = {}) =>
 const report = (changes: Partial<YearlyReportDTO> = {}): YearlyReportDTO => ({
   refreshing: false,
   late_navs: [],
+  not_counted: [],
   years: [year(), firstYear()],
   recent: result({ measured_from: '2026-11-24' }),
   since_start: result({ measured_from: '2025-01-06', held_pct: null }),

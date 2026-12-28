@@ -4,6 +4,7 @@ import { TradeIcon } from '../icons/PortfolioIcons'
 import { api } from '../../../api/client'
 import AvailableCash from './AvailableCash'
 import { todayLocalDateString } from '../../../utils/formatters'
+import { COOP, COOP_NAME, isCoop } from '../../../lib/coop'
 import { holdingCurrency } from '../../../lib/holdingCurrency'
 import type { AllocationTargetDTO, ActualPortfolioStateDTO, ActualHoldingDTO } from '../../../api/types'
 
@@ -25,8 +26,10 @@ const ASSET_TYPES: [string, string][] = [
   ['REIT', 'อสังหาฯ / REIT'],
   ['Crypto', 'คริปโต (Crypto)'],
   ['Bond', 'ตราสารหนี้ (Bond)'],
+  [COOP, COOP_NAME],
 ]
 const GOLD_SYMBOL = 'GOLD-99.99'
+const COOP_PRICE = '10'
 const INSUFFICIENT_CASH = /(?:Insufficient cash|เงินสดไม่พอ)/i
 
 /** The currency this kind of asset is usually bought in: what the portfolio already holds of it decides. */
@@ -50,11 +53,14 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
   const [date, setDate] = useState<string>(() => todayLocalDateString())
   const [notes, setNotes] = useState<string>('')
   const [chosenBucket, setChosenBucket] = useState<string>('')
+  const [chosenPaidOutside, setChosenPaidOutside] = useState(false)
 
   // An asset already held keeps its own type, currency and bucket
   const held = holdings?.find((h) => h.asset_type !== 'Cash' && h.symbol.toUpperCase() === symbol.trim().toUpperCase())
   const assetType = held?.asset_type ?? chosenType
-  const currency: Currency = held ? holdingCurrency(held) : chosenCurrency ?? usualCurrency(chosenType, holdings ?? [])
+  const currency: Currency = held ? holdingCurrency(held) : isCoop(chosenType) ? 'THB' : chosenCurrency ?? usualCurrency(chosenType, holdings ?? [])
+  const coop = isCoop(assetType)
+  const paidOutsideCash = coop && action === 'buy' && chosenPaidOutside
   const bucketId = held ? held.bucket_id ?? '' : chosenBucket
   const typeOptions = ASSET_TYPES.some(([value]) => value === assetType)
     ? ASSET_TYPES
@@ -106,6 +112,7 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
         date: date || null,
         notes: notes.trim(),
         bucket_id: bucketId || null,
+        paid_outside_cash: paidOutsideCash,
       },
       selectedPortfolioId
     )
@@ -255,6 +262,8 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
             aria-label="ประเภทสินทรัพย์"
             onChange={(e) => {
               setChosenType(e.target.value)
+              if (isCoop(e.target.value) && !price) setPrice(COOP_PRICE)
+              else if (coop && price === COOP_PRICE) setPrice('')
               // The one gold symbol prices are looked up under
               if (e.target.value === 'Gold' && !symbol.trim()) setSymbol(GOLD_SYMBOL)
               else if (e.target.value !== 'Gold' && symbol === GOLD_SYMBOL) setSymbol('')
@@ -283,10 +292,11 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
         </FormField>
       </div>
 
-      {(held || assetType === 'Gold') && (
+      {(held || coop || assetType === 'Gold') && (
         <p className="-mt-2 text-[11px] text-slate-500">
           {[
             held && 'มีในพอร์ตแล้ว จึงใช้ประเภท Bucket และสกุลเงินเดิม',
+            coop && 'มูลค่าหุ้นสหกรณ์ใช้ราคาที่ซื้อล่าสุด ไม่ดึงราคาตลาด',
             assetType === 'Gold' && 'ทอง 1 หน่วย = 1 ออนซ์ทรอย ราคาเป็น USD',
           ].filter(Boolean).join(' · ')}
         </p>
@@ -322,7 +332,7 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
         <FormField label="สกุลเงิน (Currency)">
           <FormSelect
             value={currency}
-            disabled={!!held}
+            disabled={!!held || coop}
             aria-label="สกุลเงิน"
             onChange={(e) => setChosenCurrency(e.target.value as Currency)}
             className="font-bold"
@@ -332,6 +342,26 @@ export default function TradeModal({ targets, holdings, selectedPortfolioId, onC
           </FormSelect>
         </FormField>
       </div>
+
+      {coop && action === 'buy' && (
+        <div className="space-y-1">
+          <label className="inline-flex cursor-pointer select-none items-center gap-2 text-xs font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              checked={chosenPaidOutside}
+              onChange={(e) => setChosenPaidOutside(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-flow-blue focus:ring-flow-blue"
+            />
+            <span>หักจากเงินเดือน / ยอดยกมา</span>
+          </label>
+          {paidOutsideCash && (
+            <p className="text-[11px] text-slate-500">
+              เงินสดในพอร์ตไม่เปลี่ยน และระบบบันทึกเงินฝากยอดเดียวกันให้
+              {date && date < todayLocalDateString() && ' กราฟมูลค่าพอร์ตของวันที่ผ่านมาจะไม่เปลี่ยนตาม'}
+            </p>
+          )}
+        </div>
+      )}
 
       {action === 'sell' && symbol.trim() && (
         <p

@@ -10,8 +10,11 @@ from dataclasses import dataclass
 import re
 from typing import Literal, Optional
 
-AssetClass = Literal["EQUITY", "REIT", "FUND", "ETF", "GOLD", "BOND", "CASH", "UNKNOWN"]
+AssetClass = Literal["EQUITY", "REIT", "FUND", "ETF", "GOLD", "BOND", "COOP", "CASH", "UNKNOWN"]
 MarketType = Literal["US", "TH", "GLOBAL"]
+
+# Shares of a savings cooperative: worth what was paid for them, never listed, never sold on a market.
+COOP_ASSET_TYPE = "Coop"
 
 # Known Thai REITs / Property Funds
 _THAI_REIT_SYMBOLS = {
@@ -41,6 +44,11 @@ _CURATED_SET_SYMBOLS = {
 _LISTING_SUFFIXES = {".BK": "TH"}
 # Yahoo suffixes of foreign exchanges. Others after a dot are US share classes ("BRK.B").
 _FOREIGN_SUFFIXES = {"HK", "T", "L", "DE", "SS", "SZ", "KS", "KQ", "TW", "NS", "BO", "SW", "PA", "AS"}
+
+
+def is_coop(asset_type: Optional[str]) -> bool:
+    """Whether a holding's or trade's asset type is a savings cooperative's share."""
+    return (asset_type or "").strip().upper() == COOP_ASSET_TYPE.upper()
 
 
 def split_listing_suffix(symbol: Optional[str]) -> tuple[str, Optional[MarketType]]:
@@ -186,10 +194,14 @@ def classify_asset_type(
     asset_type_raw: Optional[str] = None,
     name: Optional[str] = None,
 ) -> AssetClass:
-    """Classify holding or constituent into one of 8 canonical asset classes."""
+    """Classify holding or constituent into one of the canonical asset classes."""
     sym = (symbol or "").strip().upper()
     raw_type = (asset_type_raw or "").strip().upper()
     nm = (name or "").strip().lower()
+
+    # 0. Cooperative shares: only the type tells, their names may look like a stock, a bank or gold
+    if is_coop(asset_type_raw):
+        return "COOP"
 
     # 1. Cash / Liquidity
     if any(k in raw_type for k in ("CASH", "CURRENCY", "DEPOSIT", "MONEY MARKET", "LIQUIDITY")) or sym in ("CASH", "THB", "USD"):

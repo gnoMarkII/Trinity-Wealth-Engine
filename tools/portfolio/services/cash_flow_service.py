@@ -346,7 +346,12 @@ class PortfolioCashFlowService:
                 "notes": e["payload"].get("notes") or "",
                 "history_only": e["flow_kind"] == HISTORY_ONLY_FLOW,
                 "reverses_event_id": e["payload"].get("reverses_event_id"),
-                "can_undo": e["payload"].get("reverses_event_id") is None and e["event_id"] not in undone,
+                "can_undo": (
+                    e["payload"].get("reverses_event_id") is None
+                    and e["event_id"] not in undone
+                    and e["payload"].get("trade_id") is None
+                ),
+                "with_trade": e["payload"].get("trade_id") is not None and e["event_id"] not in undone,
             }
             for e in reversed(events)
         ][:limit]
@@ -359,6 +364,8 @@ class PortfolioCashFlowService:
             raise ValueError("ไม่พบรายการฝาก/ถอนนี้")
         if original["payload"].get("reverses_event_id"):
             raise ValueError("รายการนี้เป็นการยกเลิกอยู่แล้ว จึงยกเลิกซ้ำไม่ได้")
+        if original["payload"].get("trade_id"):
+            raise ValueError("เงินฝากนี้บันทึกคู่กับการซื้อหุ้นสหกรณ์ ให้ยกเลิกที่รายการซื้อในประวัติซื้อขาย")
         _, state = self._manage_cash_flow_internal(
             amount=abs(Decimal(original["amount_native_decimal"])),
             action="withdraw" if original["action"] == "deposit" else "deposit",

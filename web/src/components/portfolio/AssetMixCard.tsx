@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { ActualHoldingDTO, PerformanceSnapshotDTO } from '../../api/types'
+import { COOP, COOP_NAME } from '../../lib/coop'
 import { usePointed } from '../../hooks/usePointed'
 import { useRecordedDays } from '../../hooks/useRecordedDays'
 import { areaPath, type PlotScale, ticksFor } from '../../lib/plotScale'
@@ -22,6 +23,7 @@ const CLASSES = [
   { key: 'Fund', name: 'กองทุน', color: '#8b5cf6' },
   { key: 'Cash', name: 'เงินสด', color: '#0e9384' },
   { key: 'PVD', name: 'กองทุนสำรองเลี้ยงชีพ', color: '#64748b' },
+  { key: COOP, name: COOP_NAME, color: '#be185d' },
 ]
 const OTHER_COLORS = ['#db2777', '#65a30d', '#0f172a']
 const nameOfClass = (key: string): string => CLASSES.find((known) => known.key === key)?.name ?? key

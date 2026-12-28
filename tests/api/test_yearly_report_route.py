@@ -83,6 +83,7 @@ def test_a_portfolio_without_trades_says_so(yearly):
     body = yearly.get("/api/portfolio/actual/yearly", params={"portfolio_id": "empty"}).json()
     assert body == {
         "refreshing": False, "problem": {"reason": "no_trades", "symbols": []}, "built_at": None, "late_navs": [],
+        "not_counted": [],
         "cash_from": None, "recent": None, "years": [], "since_start": None,
     }
 

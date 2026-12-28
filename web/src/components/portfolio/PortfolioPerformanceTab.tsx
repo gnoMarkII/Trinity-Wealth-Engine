@@ -279,6 +279,12 @@ export default function PortfolioPerformanceTab({ portfolioId, active, portfolio
         </>
       )}
 
+      {!!report.not_counted?.length && (
+        <p className="text-xs text-slate-600">
+          ไม่รวมหุ้นสหกรณ์ ({report.not_counted.join(', ')}) ในผลตอบแทน กำไร มูลค่า และเงินฝากของช่วงข้างบน เพราะไม่มีราคาตลาดให้เทียบ
+        </p>
+      )}
+
       <RecordedValues
         portfolioId={portfolioId}
         portfolio={portfolio}

@@ -43,6 +43,7 @@ def execute_trade_endpoint(
             notes=payload.notes,
             bucket_id=payload.bucket_id,
             portfolio_id=portfolio_id,
+            paid_outside_cash=payload.paid_outside_cash,
         )
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
 

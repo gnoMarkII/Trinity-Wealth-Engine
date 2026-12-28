@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { api } from '../api/client'
+import { bucketsMixedWithCoop, isCoop } from '../lib/coop'
 import type {
   PortfolioAdvisoryResponseDTO,
   PortfolioMetaDTO,
@@ -152,6 +153,7 @@ export default function PortfolioAdvisory() {
   const stockCapPct = data.look_through_summary?.single_stock_cap_pct ?? 15
 
   const immediateHoldings = data.holdings_advisory.filter((h) => h.is_immediate_execution)
+  const mixedBuckets = bucketsMixedWithCoop(data.holdings_advisory)
   const conditionalHoldings = data.holdings_advisory.filter(
     (h) => !h.is_immediate_execution && h.action_code === 'ACCUMULATE_ON_DIP'
   )
@@ -318,6 +320,16 @@ export default function PortfolioAdvisory() {
         </div>
       )}
 
+      {mixedBuckets.length > 0 && (
+        <p className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <span>
+            หุ้นสหกรณ์อยู่ถังเดียวกับสินทรัพย์อื่นใน {mixedBuckets.join(', ')} ถ้าถังนี้เกินเป้า ระบบจะแนะนำให้ขายตัวอื่นแทน
+            ควรแยกหุ้นสหกรณ์ไว้ในถังของตัวเอง
+          </span>
+        </p>
+      )}
+
       {/* 3. Dual-Currency Cash Plan & Risk Radar */}
       <div id="advisory-overview" className="scroll-mt-16 grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* NAV & Total Cash Card */}
@@ -407,7 +419,7 @@ export default function PortfolioAdvisory() {
                   ? `${data.risk_radar.effective_holdings_count.toFixed(1)}`
                   : 'N/A'}{' '}
                 <span className="text-[11px] text-slate-500 font-normal">
-                  / {data.holdings_advisory.filter((h) => !h.asset_type.toLowerCase().startsWith('cash')).length} ตัว
+                  / {data.holdings_advisory.filter((h) => !h.asset_type.toLowerCase().startsWith('cash') && !isCoop(h.asset_type)).length} ตัว
                 </span>
               </div>
             </div>

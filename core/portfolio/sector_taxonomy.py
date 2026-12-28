@@ -22,6 +22,9 @@ GICS_SECTORS_EN = [
     "Materials",
 ]
 
+# Not an industry, like cash: cooperative shares have a group of their own
+COOP_SECTOR = "Cooperative Shares"
+
 # Mapping table from raw sector string (Thai or English variations) to (GICS_EN, Thai_Display)
 _SECTOR_TAXONOMY_MAP: list[tuple[list[str], str, str]] = [
     (
@@ -191,6 +194,7 @@ _SECTOR_TAXONOMY_MAP: list[tuple[list[str], str, str]] = [
         "Cash / Liquidity",
         "เงินสดและสภาพคล่อง",
     ),
+    (["หุ้นสหกรณ์", "cooperative shares"], COOP_SECTOR, "หุ้นสหกรณ์"),
 ]
 
 
@@ -219,7 +223,7 @@ def industries_named(text: str) -> Set[str]:
 
 
 def is_industry(sector_name: str) -> bool:
-    """True for a real industry, False for gold, bonds, cash and unknown sectors."""
+    """True for a real industry, False for gold, bonds, cooperative shares, cash and unknown sectors."""
     return sector_name in GICS_SECTORS_EN
 
 

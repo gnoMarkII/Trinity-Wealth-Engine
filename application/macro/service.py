@@ -13,6 +13,7 @@ from application.macro.ports import (
     PortfolioReadPort,
     StrategySnapshotPort,
 )
+from core.portfolio.security_identity import is_coop
 
 
 class MacroApplicationService:
@@ -120,7 +121,7 @@ class PortfolioCalendarApplicationService:
             })
 
         for holding in getattr(state, "holdings", []):
-            if holding.symbol and holding.asset_type != "Cash":
+            if holding.symbol and holding.asset_type != "Cash" and not is_coop(holding.asset_type):
                 add(holding.symbol, "holding", holding_names.get(holding.symbol.strip().upper()), holding)
         for item in getattr(watchlist, "items", []):
             if item.symbol and item.asset_type != "Cash":

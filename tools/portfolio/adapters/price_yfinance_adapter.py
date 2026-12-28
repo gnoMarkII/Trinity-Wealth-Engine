@@ -8,6 +8,7 @@ import yfinance as yf
 from core.data_health import check
 from core.logger import get_logger
 from core.portfolio.price_age import bangkok_day
+from core.portfolio.security_identity import is_coop
 from core.retry import with_retry
 from tools.portfolio.domain.constants import (
     CASH_THB_SYMBOL,
@@ -170,7 +171,7 @@ class PriceYFinanceAdapter(MarketPricePort):
                     if valuation is not None else "Statement NAV unavailable"
                 )
                 continue
-            if h.asset_type in ("Cash", "Fund"):
+            if h.asset_type in ("Cash", "Fund") or is_coop(h.asset_type):
                 continue
             if h.avg_cost_usd is not None:
                 targets.append((h, h.symbol, "USD"))
@@ -233,7 +234,7 @@ class PriceYFinanceAdapter(MarketPricePort):
         results: Dict[str, str] = {}
 
         def _process_one(h: Holding):
-            if h.asset_type in ("Cash", "Fund", "Gold", "PVD") or h.symbol.upper().startswith("PVD_"):
+            if h.asset_type in ("Cash", "Fund", "Gold", "PVD") or is_coop(h.asset_type) or h.symbol.upper().startswith("PVD_"):
                 h.fundamentals_updated_at = now
                 return
             if not force and h.fundamentals_updated_at is not None:

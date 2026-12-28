@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Optional, Dict, List
 
 from core.logger import get_logger
+from core.portfolio.security_identity import is_coop
 from tools.portfolio.domain.constants import _DEC_EPS, _FLOAT_EPS, _MONEY_DP
 from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.domain.ledger_change import LedgerChange
@@ -19,12 +20,14 @@ from tools.portfolio.domain.calculations import (
     compute_realized_pnl_ytd,
     recalc_all,
     validate_reconciliation_invariant,
+    value_coop_at_last_purchase,
 )
 from tools.portfolio.domain.models import MONEY_QUANTUM, quantize_decimal, to_decimal
 from tools.portfolio.domain.validator import validate_not_future, validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.journal_port import TradeJournalPort
 from ._mutation_commit import commit_mutation
+from ._paid_in import paid_in_changes
 
 log = get_logger(__name__)
 
@@ -293,7 +296,7 @@ class PortfolioLedgerService:
             h = _find_holding(state, sym)
             if economic_change and final_units > _FLOAT_EPS:
                 if h is None:
-                    h = Holding(symbol=sym, asset_type="Stock", units=final_units)
+                    h = Holding(symbol=sym, asset_type=target_row.get("Asset_Type") or "Stock", units=final_units)
                     state.holdings.append(h)
                 h.units = final_units
                 h.status = "active"
@@ -305,6 +308,8 @@ class PortfolioLedgerService:
                     h.avg_cost_thb = final_avg
                 if h.dividend_source == "synced":
                     h.dividend_source = None
+                if is_coop(h.asset_type):
+                    value_coop_at_last_purchase(h, new_rows)
             elif economic_change and h:
                 close_holding(state, sym)
 
@@ -315,6 +320,10 @@ class PortfolioLedgerService:
                 state,
                 PortfolioMutation(
                     ledger_change=LedgerChange(kind="replace_all", rows=new_rows, tx_id=tx_id),
+                    durable_events=(
+                        paid_in_changes(self.repo, pid, rows, lambda trade_id: trade_id == tx_id, corrected=target_row)
+                        if economic_change else []
+                    ),
                     system_journal_events=[
                         SystemJournalEvent.from_entry(
                             event_type="transaction_edited",
@@ -524,6 +533,8 @@ class PortfolioLedgerService:
                     h.avg_cost_thb = final_avg
                 if h.dividend_source == "synced":
                     h.dividend_source = None
+                if is_coop(h.asset_type):
+                    value_coop_at_last_purchase(h, final_rows)
             else:
                 if h:
                     # Voiding the only trades means the units, and their dividends, never existed.
@@ -538,6 +549,7 @@ class PortfolioLedgerService:
                 state,
                 PortfolioMutation(
                     ledger_change=LedgerChange(kind="replace_all", rows=final_rows, tx_id=rev_tx_id),
+                    durable_events=paid_in_changes(self.repo, pid, rows, lambda trade_id: trade_id == tx_id),
                     system_journal_events=[
                         SystemJournalEvent.from_entry(
                             event_type="transaction_voided",
