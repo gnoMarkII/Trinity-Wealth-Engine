@@ -43,7 +43,7 @@ from core.arena.events import (
 )
 from core.arena.models import BENCHMARK, Bar, Change, Contestant, Rules, Stock
 from core.arena.rules import WEIGHT_STEP, closing_time, entry_day, fill_day, month_of, next_session, previous_session, sessions_between
-from core.arena.stock_card import Card, shown, wrong_citations, wrong_numbers
+from core.arena.stock_card import Card, Research, shown, wrong_citations, wrong_numbers
 from core.market_calendar import BANGKOK_TZ, NY_TZ
 
 log = logging.getLogger(__name__)
@@ -330,11 +330,17 @@ class EventDesk:
     def _packet(
         self, season: Season, current: Round, batch: EventBatch, work: Preparing, affected: Set[str], shown_stocks: Set[str]
     ) -> Dict[str, Any]:
-        """What everybody sees about this event, fetched once."""
-        research: Dict[str, Any] = {}
-        if affected:
+        """What everybody sees about this event, fetched once. What moves the whole market calls for all of it anew."""
+        today = self._clock().astimezone(BANGKOK_TZ).date()
+        if batch.is_wide:
+            work.on(today).refresh_economy()
+        found: Dict[str, Research] = {}
+        if wanted := sorted(shown_stocks if batch.is_wide else affected):
             try:
-                research = to_keep(self._research.fetch(sorted(affected)))
+                if batch.is_wide:
+                    work.gather(wanted, found)
+                else:
+                    found.update(self._research.fetch(wanted))
             except ResearchUnavailableError:
                 if self._clock() - batch.found_at < WAIT_FOR_DATA:
                     raise
@@ -347,10 +353,10 @@ class EventDesk:
             table = self._prices.fetch(sorted({*shown_stocks, BENCHMARK}), day - NEW_PRICES_FOR)
             since = {s: change for s, bars in table.items() if (change := _since(bars, day)) is not None}
         return {
-            "research": research,
+            "research": to_keep(found),
             "background": {s: self._research.background(s, s in reported) for s in sorted(affected)},
             "since": since,
-            "macro": self._ai.macro(batch.day, season.rules) if batch.is_wide else None,
+            "macro": self._ai.macro(today, season.rules) if batch.is_wide else None,
         }
 
     @staticmethod

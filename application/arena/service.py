@@ -290,7 +290,7 @@ class ArenaService:
         rules = season.rules
         players = self._store.contestants(season.id)
         thinkers = [c for c in players if c.kind == "ai"]
-        if thinkers:
+        if thinkers and work.part("start") is None:
             work.refresh_economy()
         frozen = work.freeze("start", lambda: self._start_of(season, rounds, day, thinkers))
         stocks = [

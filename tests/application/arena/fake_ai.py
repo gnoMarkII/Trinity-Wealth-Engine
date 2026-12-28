@@ -21,6 +21,8 @@ class FakeResearch:
         self.on_refresh = lambda: None
         self.published = {}  # by stock: the reports a source would show now
         self.reports_asked = 0
+        self.roic = D(10)
+        self.macro_days = []
 
     def fetch(self, symbols):
         if self.down:
@@ -28,7 +30,7 @@ class FakeResearch:
         self.asked += symbols
         return {
             s: Research(
-                {"roic_pct": D(10), "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, as_of="2027-01-01"
+                {"roic_pct": self.roic, "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, as_of="2027-01-01"
             )
             for s in symbols if s not in self.missing
         }
@@ -51,6 +53,7 @@ class FakeResearch:
         return {"headlines": [{"date": "2027-01-05", "title": f"{symbol} in the news"}]}
 
     def macro(self, today, max_age):
+        self.macro_days.append(today)
         return MACRO
 
 

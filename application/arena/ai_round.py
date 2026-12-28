@@ -202,7 +202,7 @@ class Preparing:
 
     def refresh_economy(self) -> None:
         """See to it that everybody decides on a report of today. Raises AiNotReadyError when another run is needed."""
-        if self.part("start") is not None or self._research.economy_written_on() == self._clock().astimezone(BANGKOK_TZ).date():
+        if self._research.economy_written_on() == self._clock().astimezone(BANGKOK_TZ).date():
             return
         attempt = next((n for n in range(1, ECONOMY_TRIES + 1) if self.part(f"economy-{n}") is None), None)
         if attempt is None or self._left() <= GIVE_UP_BEFORE:
@@ -217,7 +217,7 @@ class Preparing:
                 raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจไม่สำเร็จ จะลองใหม่") from exc
             log.warning("[ARENA ECONOMY] | %s | going on with the latest", exc)
         if self._clock() - self._started > GO_ON_AFTER_ECONOMY:
-            raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจแล้ว จะเลือกหุ้นต่อในการทำงานครั้งถัดไป")
+            raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจแล้ว จะให้ AI ตัดสินใจต่อในการทำงานครั้งถัดไป")
 
     # --- the steps -------------------------------------------------------------------------------
 
@@ -299,21 +299,25 @@ class Preparing:
         return cards_from(symbols, start.rows, raw)
 
     def _fetch(self, symbols: Sequence[str]) -> Dict[str, Any]:
-        if self._clock() - self._started > START_RESEARCH_FOR:
-            raise AiNotReadyError("กำลังเตรียมรอบ จะดึงข้อมูลหุ้นต่อในการทำงานครั้งถัดไป")
         found: Dict[str, Research] = {}
         try:
-            for i in range(0, len(symbols), FETCH_AT_ONCE):
-                if self._left() <= LAST_CALL_BEFORE:
-                    break
-                self.extend_lease()
-                found.update(self._research.fetch(symbols[i : i + FETCH_AT_ONCE]))
-            if len(symbols) - len(found) > len(symbols) * MOST_MISSING:
-                raise ResearchUnavailableError("ข้อมูลเชิงลึกของหุ้นขาดมากเกินไป")
+            self.gather(symbols, found)
         except ResearchUnavailableError as exc:
             if self._left() > GIVE_UP_BEFORE:
                 raise AiNotReadyError(f"{exc} จะลองใหม่") from exc
         return to_keep(found)
+
+    def gather(self, symbols: Sequence[str], found: Dict[str, Research]) -> None:
+        """Full data of many stocks, added to `found` as it comes. Raises ResearchUnavailableError when too much is missing."""
+        if self._clock() - self._started > START_RESEARCH_FOR:
+            raise AiNotReadyError("จะดึงข้อมูลหุ้นต่อในการทำงานครั้งถัดไป")
+        for i in range(0, len(symbols), FETCH_AT_ONCE):
+            if self._left() <= LAST_CALL_BEFORE:
+                break
+            self.extend_lease()
+            found.update(self._research.fetch(symbols[i : i + FETCH_AT_ONCE]))
+        if len(symbols) - len(found) > len(symbols) * MOST_MISSING:
+            raise ResearchUnavailableError("ข้อมูลเชิงลึกของหุ้นขาดมากเกินไป")
 
     def _notes(
         self, contestants: Sequence[Contestant], start: RoundStart, listed: Mapping[str, Sequence[str]],

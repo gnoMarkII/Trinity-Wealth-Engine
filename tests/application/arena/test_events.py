@@ -6,7 +6,7 @@ import json
 import pytest
 
 from application.arena.books import SeasonBooks
-from application.arena.ports import Report, SeasonConflictError
+from application.arena.ports import Report, ResearchUnavailableError, SeasonConflictError
 from core.arena.models import Bar
 from tests.application.arena.fake_ai import cites
 from tests.application.arena.league import START, thai
@@ -177,6 +177,56 @@ def test_world_news_reaches_everybody_with_what_they_may_buy(holding):
         assert {row[0] for row in data["your_list"]["rows"]} == {*lists[f"ai-{school}"], *(p["symbol"] for p in data["your_portfolio"])}
         assert not {"place", "gain_pct", "excess_pct", "events_pts", "tease"} & set(sent.replace('"', " ").split())
     assert answers(holding)["ai-growth"].status == "kept"  # the number it quotes was announced
+
+
+def test_what_moves_the_market_is_answered_with_new_data(holding):
+    holding.research.written_on = lambda: START
+    seen = []
+    holding.research.on_refresh = lambda: (seen.append(holding.ai.count("event")), setattr(holding.research, "written_on", None))
+    holding.research.asked.clear()
+    holding.research.roic = D("7.7")
+    holding.ai.replace["value", "event"] = [{"changes": [], "why": "ROIC เหลือ 7.7 แต่ยังถือได้"}]
+    holding.service.announce("ข่าวใหญ่ของโลก", "", "")
+    holding.at(WED, 8)
+    assert (holding.research.refreshes, seen, holding.research.macro_days[-1]) == (1, [0], WED)
+    shown = [json.loads(sent) for _, task, sent, _ in holding.ai.calls if task == "event"]
+    everyones = {row[0] for data in shown for row in data["your_list"]["rows"]}
+    assert sorted(holding.research.asked) == sorted(everyones)  # each once, whoever has it on the list
+    column = shown[0]["your_list"]["columns"].index("roic_pct")
+    assert {row[column] for data in shown for row in data["your_list"]["rows"]} == {7.7}
+    holding.at(WED, 9)
+    assert (holding.research.refreshes, len(holding.research.asked)) == (1, len(everyones))
+
+
+def test_an_event_of_one_stock_needs_no_new_report_on_the_economy(holding):
+    holding.research.written_on = lambda: START
+    symbol = only_held_by(holding, "ai-value")
+    report(holding, symbol)
+    holding.research.asked.clear()
+    holding.at(WED, 8)
+    assert (holding.research.refreshes, holding.research.asked) == (0, [symbol])
+
+
+def test_a_market_event_waits_for_new_data_but_not_for_ever(holding):
+    holding.research.written_on = lambda: START
+    holding.research.on_refresh = lambda: (_ for _ in ()).throw(ResearchUnavailableError("no report"))
+    holding.service.announce("ข่าวใหญ่ของโลก", "", "")
+    assert holding.at(WED, 8)["status"] == "preparing"
+    holding.research.down = True
+    assert holding.at(WED, 9)["status"] == "problem"  # the report was given up, now the stocks are missing
+    assert set(answers(holding)) == {"monkey"}
+    holding.at(WED, 10, 30)
+    assert holding.research.refreshes == 2
+    assert {a.status for name, a in answers(holding).items() if name != "monkey"} == {"kept"}
+
+
+def test_an_answer_given_a_day_later_still_sees_the_report_of_that_day(holding):
+    holding.service.announce("ข่าวใหญ่ของโลก", "", "")
+    holding.research.down = True
+    holding.at(WED, 8)
+    holding.research.down = False
+    holding.at(THU, 8)
+    assert holding.research.macro_days[-1] == THU and answers(holding)["ai-value"].status == "kept"
 
 
 def test_numbers_of_the_event_may_be_quoted_next_to_those_of_the_economy(holding):
