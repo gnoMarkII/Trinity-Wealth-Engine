@@ -170,6 +170,20 @@ def test_shortlist_over_the_limit_is_cut_by_the_rules(started):
     assert len(shown(started, "value", "draft")["table"]["rows"]) == 15
 
 
+def test_a_short_shortlist_is_added_to_instead_of_named_again(started):
+    of = lambda *names: [s.symbol for s in STOCKS if s.sector in names]
+    crowded, more = of("Sector 1", "Sector 2"), of("Sector 3", "Sector 4", "Sector 5")
+    started.ai.replace["growth", "shortlist"] = [{"symbols": crowded}, {"symbols": [*more, "GONE", more[0]]}]
+    started.at(START)
+    first, second = [a for a in started.store.answers(1, started.store.rounds(1)[0].fill_on) if (a.contestant_id, a.step) == ("ai-growth", "shortlist")]
+    assert "Missing: at least 7" in first.problems[-1]
+    assert "no more of Sector 1, Sector 2." in first.problems[-1] and "Sector 3 up to 4" in first.problems[-1]
+    assert second.status == "ok"
+    named = second.content["symbols"]
+    assert len(set(named)) == len(named) and "GONE" not in named and set(named) <= {*crowded, *more}
+    assert set(named) & set(crowded) and set(named) & set(more)
+
+
 def test_a_change_of_mind_must_name_the_comment_behind_it(started):
     def changed(school):
         def answer(usual):

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
@@ -103,6 +104,7 @@ class Job:
     data: Mapping[str, Any]
     check: Callable[[Content], List[str]]
     mend: Optional[Callable[[Content], Content]] = None  # used when the last attempt still breaks a rule
+    add_up: Optional[Callable[[Content, Content], Content]] = None  # a correction only adds to the answer before it
 
 
 @dataclass(frozen=True)
@@ -328,11 +330,21 @@ class Preparing:
                 problems.append("same stock twice")
             usable = draft_lists({"": symbols}, sectors, 0, rules)[""]
             if len(usable) < rules.shortlist:
+                taken, there = Counter(sectors[s] for s in usable), Counter(sectors.values())
+                room = {name: min(rules.shortlist_per_sector, n) - taken[name] for name, n in sorted(there.items())}
+                full = [name for name, left in room.items() if left <= 0]
+                still_open = [f"{name} up to {left}" for name, left in room.items() if left > 0]
                 problems.append(
-                    f"only {len(usable)} of the {len(symbols)} stocks can be used with at most {rules.shortlist_per_sector} "
-                    f"of one sector, at least {rules.shortlist} are needed: name more of other sectors"
+                    f"only {len(usable)} of the {len(set(symbols))} stocks can be used, because a list takes at most "
+                    f"{rules.shortlist_per_sector} of one sector. Missing: at least {rules.shortlist - len(usable)}, better "
+                    f"{rules.proposals - len(usable)}. Name no more of {', '.join(full) or 'none'}. Open: {', '.join(still_open)}"
                 )
             return problems
+
+        def add_up(before: Content, more: Content) -> Content:
+            """What was named so far stays. One wrong ticker among the additions does not cost the others."""
+            named = [*before.get("symbols", []), *more.get("symbols", [])]
+            return {"symbols": [s for s in dict.fromkeys(named) if s in sectors]}
 
         jobs = [
             Job(c, "shortlist", "shortlist", {
@@ -340,7 +352,7 @@ class Preparing:
                 "economy": start.macro,
                 "your_portfolio": self._held_view(start.held.get(c.id, {}), set(start.pool)),
                 "table": table,
-            }, check)
+            }, check, add_up=add_up)
             for c in contestants
         ]
         answers = self._ask(jobs, is_needed)
@@ -673,6 +685,8 @@ class Preparing:
                 self._advice[job.contestant.id] = exc.advice
                 return
             content = json.loads(json.dumps(content), parse_float=Decimal, parse_int=Decimal)
+            if job.add_up and before:
+                content = job.add_up(before[-1].content, content)
             problems = job.check(content) if content else ["the answer could not be read"]
             accepted = not problems
             if problems and content and job.mend and len(before) + 1 == ATTEMPTS[job.task]:

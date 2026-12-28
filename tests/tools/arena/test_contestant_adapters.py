@@ -190,6 +190,9 @@ def test_a_correction_shows_the_answer_and_what_was_wrong(llm):
     before = AiAnswer("ai-value", "shortlist", 1, "rejected", datetime(2027, 1, 4), content={"symbols": ["T9"]}, problems=["same stock twice"])
     LlmContestants().ask(SETUP, "value", "shortlist", {}, before)
     assert "T9" in llm.messages[2][1] and "same stock twice" in llm.messages[3][1]
+    assert "additional ones only" in llm.messages[3][1]
+    LlmContestants().ask(SETUP, "value", "draft", {}, before)
+    assert "the whole answer again" in llm.messages[3][1]
 
 
 def test_no_answer_and_an_unreadable_answer_are_different(llm):

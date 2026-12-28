@@ -102,6 +102,13 @@ TASKS: Dict[str, Type[BaseModel]] = {
 }
 
 
+REDO = "Give the whole answer again with every point put right."
+REDO_OF = {
+    "shortlist": "The stocks you named that are in the table are kept. Answer with additional ones only: go through the open "
+    "sectors one by one and take what suits your school best there from the table.",
+}
+
+
 def _as_json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=_plain)
 
@@ -136,7 +143,7 @@ class LlmContestants:
                 ("ai", self._outgoing(rejected.content)),
                 ("human", self._outgoing({
                     "your_answer_was_not_accepted_because": list(rejected.problems),
-                    "do": "Give the whole answer again with every point put right.",
+                    "do": REDO_OF.get(task, REDO),
                 })),
             ]
         # No fallback: another model in the middle of a season would be another contestant.
