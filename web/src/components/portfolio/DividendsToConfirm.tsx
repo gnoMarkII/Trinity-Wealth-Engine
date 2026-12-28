@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { ActualPortfolioStateDTO, DividendRoundDTO } from '../../api/types'
+import { isEstimate } from '../../lib/coop'
 import { westernDay } from '../../lib/dateFormat'
 
 interface Props {
@@ -51,6 +52,7 @@ export default function DividendsToConfirm({ rounds, portfolioId, onSuccess }: P
               <span className="min-w-[150px]">
                 <span className="font-mono font-extrabold text-slate-900">{r.symbol}</span>
                 <span className="ml-2 whitespace-nowrap text-xs text-slate-600">จ่าย {westernDay(r.pay_date ?? '')}</span>
+                {isEstimate(r) && <span className="ml-2 whitespace-nowrap text-xs font-semibold text-amber-900">ยอดประมาณการ ใส่ยอดจริงก่อนกด</span>}
               </span>
               <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-700">
                 <span>{r.currency === 'USD' ? '$' : '฿'}</span>

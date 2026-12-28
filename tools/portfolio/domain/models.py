@@ -117,6 +117,14 @@ def default_allocation_targets() -> List[AllocationTarget]:
     ]
 
 
+class CoopDividendYear(BaseModel):
+    """What the user knows of one accounting year of a cooperative; its dividend is estimated from it."""
+
+    year_end: str
+    rate_percent: float
+    pay_date: str
+
+
 class DividendRound(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -140,6 +148,8 @@ class DividendRound(BaseModel):
     origin: Optional[Literal["synced", "recorded"]] = None
     # Links a recorded round to its IncomeRecord so deleting the income removes the round.
     income_id: Optional[str] = None
+    # Cooperative shares: the year this round is for. While it is "upcoming" its amounts are an estimate.
+    coop_year: Optional[CoopDividendYear] = None
 
 
 class Holding(BaseModel):

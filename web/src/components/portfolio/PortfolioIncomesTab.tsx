@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react'
 import type { ActualHoldingDTO, ActualPortfolioStateDTO, DividendRoundDTO, IncomeRecordDTO, SyncDividendsResponseDTO } from '../../api/types'
 import { api } from '../../api/client'
-import { assetTypeLabel } from '../../lib/coop'
+import { assetTypeLabel, isEstimate } from '../../lib/coop'
 import { dividendPayers, hasDividendFeed } from '../../lib/dividendPayers'
 import { westernDay } from '../../lib/dateFormat'
 import { daysUntil, isDue } from '../../lib/dividendRounds'
@@ -10,6 +10,7 @@ import { formatTHB } from '../../utils/formatters'
 import { CalendarIcon, CloseIcon } from '../ui/AppIcons'
 import { InPlaceDialog } from '../ui/Modal'
 import { IncomeIcon } from './icons/PortfolioIcons'
+import CoopDividendRates from './CoopDividendRates'
 import DividendsToConfirm from './DividendsToConfirm'
 import IncomeModal from './Modals/IncomeModal'
 
@@ -316,6 +317,7 @@ export default function PortfolioIncomesTab({
       )}
 
       <DividendsToConfirm rounds={dueRounds} portfolioId={selectedPortfolioId} onSuccess={onSuccess} />
+      <CoopDividendRates holdings={stockHoldings} portfolioId={selectedPortfolioId} onSuccess={onSuccess} />
 
       {/* SUB-TABS SWITCHER */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3 border-b border-sky-100 pb-2">
@@ -804,6 +806,9 @@ export default function PortfolioIncomesTab({
                           <td className="col-start-1 row-start-1 min-w-0 wide:px-4 wide:py-3.5 font-sans">
                             <div className="font-extrabold text-slate-900 flex snug:flex-col snug:items-start items-center gap-x-2 text-base font-mono">
                               <span>{r.symbol}</span>
+                              {isEstimate(r) && (
+                                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-sans text-xs font-bold text-amber-800">ประมาณการ</span>
+                              )}
                               {r.company_name && (
                                 <span className="text-xs text-slate-500 font-sans font-medium truncate max-w-[160px]">
                                   {r.company_name}
@@ -812,7 +817,7 @@ export default function PortfolioIncomesTab({
                             </div>
                           </td>
 
-                          <td className="col-start-1 row-start-2 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-semibold text-slate-700 text-sm sm:text-base"><span className="wide:hidden font-sans text-xs font-medium text-slate-500">XD </span>{westernDay(r.ex_date)}</td>
+                          <td className="col-start-1 row-start-2 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-semibold text-slate-700 text-sm sm:text-base"><span className="wide:hidden font-sans text-xs font-medium text-slate-500">{r.coop_year ? 'สิ้นปีบัญชี ' : 'XD '}</span>{westernDay(r.ex_date)}{r.coop_year && <span className="hidden wide:block font-sans text-xs font-medium text-slate-500">สิ้นปีบัญชี</span>}</td>
 
                           <td className="col-start-1 row-start-3 whitespace-nowrap wide:px-3 wide:py-3.5 font-mono font-bold text-slate-900 text-sm sm:text-base">
                             <span className="wide:hidden font-sans text-xs font-medium text-slate-500">จ่าย </span>{westernDay(r.pay_date || '—')}

@@ -2047,6 +2047,8 @@ export interface DividendRoundDTO {
   /** 'recorded' = cash the user recorded; kept by sync in place of the matching round. */
   origin?: 'synced' | 'recorded' | null
   income_id?: string | null
+  /** Cooperative shares: the accounting year it is for; an estimate while still 'upcoming'. */
+  coop_year?: { year_end: string; rate_percent: number; pay_date: string } | null
 }
 
 export interface SyncDividendsResponseDTO {

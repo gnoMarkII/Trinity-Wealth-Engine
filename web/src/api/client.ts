@@ -760,6 +760,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  setCoopDividendYear: (symbol: string, yearEnd: string, payload: { rate_percent: number; pay_date: string }, portfolioId: string) =>
+    request<ActualPortfolioStateDTO>(`/api/portfolio/actual/holdings/${encodeURIComponent(symbol)}/coop-dividends/${yearEnd}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  removeCoopDividendYear: (symbol: string, yearEnd: string, portfolioId: string) =>
+    request<ActualPortfolioStateDTO>(`/api/portfolio/actual/holdings/${encodeURIComponent(symbol)}/coop-dividends/${yearEnd}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
+      method: 'DELETE',
+    }),
+
   editIncome: (incomeId: string, payload: EditIncomePayload, portfolioId: string) =>
     request<ActualPortfolioStateDTO>(`/api/portfolio/actual/income/${encodeURIComponent(incomeId)}?portfolio_id=${encodeURIComponent(portfolioId)}`, {
       method: 'PUT',

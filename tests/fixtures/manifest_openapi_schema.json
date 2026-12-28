@@ -3512,6 +3512,90 @@
         ]
       }
     },
+    "/api/portfolio/actual/holdings/{symbol}/coop-dividends/{year_end}": {
+      "delete": {
+        "operationId": "remove_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__delete",
+        "tags": [],
+        "summary": "Remove Coop Dividend Year Endpoint",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "year_end",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Year End"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      },
+      "put": {
+        "operationId": "set_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__put",
+        "tags": [],
+        "summary": "Set Coop Dividend Year Endpoint",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "year_end",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Year End"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/portfolio/actual/holdings/{symbol}/edit": {
       "put": {
         "operationId": "edit_holding_endpoint_api_portfolio_actual_holdings__symbol__edit_put",

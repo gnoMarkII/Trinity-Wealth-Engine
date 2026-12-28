@@ -1,4 +1,5 @@
 import type { ActualPortfolioStateDTO, DividendRoundDTO } from '../api/types'
+import { isEstimate } from './coop'
 import { dividendPayers } from './dividendPayers'
 
 /** Whole days from today to a YYYY-MM-DD date, by the calendar where the user is. */
@@ -11,7 +12,7 @@ export function daysUntil(date: string): number {
 /** Dividends the user has not confirmed yet, those of shares since sold included. */
 export function waitingDividends(state: ActualPortfolioStateDTO | null): DividendRoundDTO[] {
   return [...(state?.holdings ?? []).flatMap((h) => h.dividend_rounds ?? []), ...(state?.closed_dividend_rounds ?? [])]
-    .filter((r) => r.status === 'upcoming')
+    .filter((r) => r.status === 'upcoming' && !(isEstimate(r) && r.net_thb <= 0)) // no share held a full month: nothing to wait for
 }
 
 /** Its pay date has come, so the user can say whether the money arrived. */

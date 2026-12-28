@@ -218,7 +218,7 @@ export default function HoldingCorrectionModal({ portfolioId, holding, targets, 
         </label>
       )}
 
-      <FormField label="ภาษีหัก ณ ที่จ่ายปันผล (%) — เว้นว่าง = ค่าเริ่มต้น THB 10% / USD 15%">
+      <FormField label={`ภาษีหัก ณ ที่จ่ายปันผล (%) — เว้นว่าง = ค่าเริ่มต้น ${isCoop(assetType) ? '0%' : 'THB 10% / USD 15%'}`}>
         <FormInput
           type="number"
           step="any"

@@ -1593,6 +1593,134 @@
         }
       }
     },
+    "/api/portfolio/actual/holdings/{symbol}/coop-dividends/{year_end}": {
+      "put": {
+        "summary": "Set Coop Dividend Year Endpoint",
+        "description": "Enter or change the dividend rate of one accounting year of cooperative shares.",
+        "operationId": "set_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__put",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "year_end",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Year End"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoopDividendYearRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActualPortfolioStateDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Coop Dividend Year Endpoint",
+        "description": "Take back the rate of an accounting year whose dividend has not been received.",
+        "operationId": "remove_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__delete",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Symbol"
+            }
+          },
+          {
+            "name": "year_end",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Year End"
+            }
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "default",
+              "title": "Portfolio Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActualPortfolioStateDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolio/actual/income/{income_id}": {
       "put": {
         "summary": "Edit Income Endpoint",
@@ -19819,6 +19947,51 @@
         ],
         "title": "ContentOptionSchema"
       },
+      "CoopDividendYearDTO": {
+        "properties": {
+          "year_end": {
+            "type": "string",
+            "title": "Year End"
+          },
+          "rate_percent": {
+            "type": "number",
+            "title": "Rate Percent"
+          },
+          "pay_date": {
+            "type": "string",
+            "title": "Pay Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year_end",
+          "rate_percent",
+          "pay_date"
+        ],
+        "title": "CoopDividendYearDTO"
+      },
+      "CoopDividendYearRequestDTO": {
+        "properties": {
+          "rate_percent": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Rate Percent"
+          },
+          "pay_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Pay Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rate_percent",
+          "pay_date"
+        ],
+        "title": "CoopDividendYearRequestDTO",
+        "description": "The dividend rate of one accounting year of cooperative shares."
+      },
       "CorporateActionEventDTO": {
         "properties": {
           "event_type": {
@@ -22456,6 +22629,16 @@
               }
             ],
             "title": "Income Id"
+          },
+          "coop_year": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoopDividendYearDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

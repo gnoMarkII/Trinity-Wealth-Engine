@@ -1,5 +1,5 @@
 """FastAPI Sub-router for Trades, Cash Flows, Incomes, FX Rates, and Holding Edits."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -13,6 +13,7 @@ from api.schemas import (
     CashFlowItemDTO,
     CashFlowRequestDTO,
     ConfirmDividendRequestDTO,
+    CoopDividendYearRequestDTO,
     EditIncomeRequestDTO,
     IncomeRequestDTO,
     EditHoldingRequestDTO,
@@ -124,6 +125,41 @@ def confirm_dividend_endpoint(
             amount=payload.amount,
             already_in_cash=payload.already_in_cash,
             portfolio_id=portfolio_id,
+        )
+        return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
+
+
+@router.put("/api/portfolio/actual/holdings/{symbol}/coop-dividends/{year_end}", response_model=ActualPortfolioStateDTO)
+def set_coop_dividend_year_endpoint(
+    symbol: str,
+    year_end: date,
+    payload: CoopDividendYearRequestDTO,
+    portfolio_id: str = "default",
+    application: PortfolioApplication = Depends(get_portfolio_application),
+) -> ActualPortfolioStateDTO:
+    """Enter or change the dividend rate of one accounting year of cooperative shares."""
+    with handle_portfolio_exceptions():
+        state = application.cash_flow_service.set_coop_dividend_year(
+            symbol=symbol,
+            year_end=year_end.isoformat(),
+            rate_percent=payload.rate_percent,
+            pay_date=payload.pay_date.isoformat(),
+            portfolio_id=portfolio_id,
+        )
+        return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
+
+
+@router.delete("/api/portfolio/actual/holdings/{symbol}/coop-dividends/{year_end}", response_model=ActualPortfolioStateDTO)
+def remove_coop_dividend_year_endpoint(
+    symbol: str,
+    year_end: date,
+    portfolio_id: str = "default",
+    application: PortfolioApplication = Depends(get_portfolio_application),
+) -> ActualPortfolioStateDTO:
+    """Take back the rate of an accounting year whose dividend has not been received."""
+    with handle_portfolio_exceptions():
+        state = application.cash_flow_service.remove_coop_dividend_year(
+            symbol=symbol, year_end=year_end.isoformat(), portfolio_id=portfolio_id
         )
         return ActualPortfolioStateDTO.model_validate(state.model_dump(exclude_none=True))
 

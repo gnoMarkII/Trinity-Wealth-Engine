@@ -6,7 +6,7 @@ import math
 import json
 import re
 import uuid
-from typing import Dict, List, Optional, Literal, Tuple
+from typing import Callable, Dict, List, Optional, Literal, Tuple
 
 from tools.portfolio.domain.constants import (
     _CASH_SYMBOLS,
@@ -44,6 +44,7 @@ from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.journal_port import TradeJournalPort
 from tools.portfolio.ports.dividend_port import DividendHistoryPort
+from . import _coop_dividends as coop_dividends
 from ._mutation_commit import commit_mutation
 
 # Exchange-listed US symbols (BRK.B included); keeps gold and fund codes out of ticker lookups.
@@ -72,6 +73,8 @@ def _require_fx(state: PortfolioState) -> float:
 
 def _reopen_round(rnd: DividendRound) -> None:
     keep = Decimal("1") - Decimal(str(rnd.tax_rate))
+    if rnd.coop_year is not None:
+        rnd.pay_date = rnd.coop_year.pay_date
     rnd.status, rnd.origin, rnd.income_id = "upcoming", "synced", None
     rnd.net_native = float((Decimal(str(rnd.gross_native)) * keep).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
     rnd.net_thb = float((Decimal(str(rnd.gross_thb)) * keep).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
@@ -448,7 +451,11 @@ class PortfolioCashFlowService:
         with self.repo.unit_of_work(pid) as uow:
             state = uow.load_state()
             sold_payer: Optional[Holding] = None
-            if clean_src and _find_holding(state, clean_src) is None:
+            coop_year = None
+            if income_type == "Dividend":
+                iso_year((date or _now_iso())[:10], "income_date")
+                coop_year = coop_dividends.waiting_year(state, clean_src, (date or _now_iso())[:10])
+            if clean_src and coop_year is None and _find_holding(state, clean_src) is None:
                 sold_payer = self._sold_payer(uow.read_trade_log_locked(), clean_src, (date or _now_iso())[:10])
                 if sold_payer is None:
                     raise ValueError(f"ไม่พบสินทรัพย์ '{source_symbol}' ในพอร์ต")
@@ -474,7 +481,12 @@ class PortfolioCashFlowService:
                     recorded_at=today,
                 ),
             ]
-            if income_type == "Dividend":
+            if coop_year is not None:
+                coop_dividends.settle(coop_year, income_id, amount_d, income_date)
+                payer = _find_holding(state, clean_src)
+                if payer is not None and payer.dividend_source != "manual":
+                    resum_holding_dividends(payer)
+            elif income_type == "Dividend":
                 h = sold_payer or _find_holding(state, clean_src)
                 # Net cash actually received: it takes the place of the synced round it settles.
                 new_round = self._recorded_dividend_round(state, h, income_id, amount_d, income_date)
@@ -641,7 +653,7 @@ class PortfolioCashFlowService:
 
             state.income_records = [r for r in state.income_records if r.income_id != clean_id]
 
-            if confirmed:
+            if confirmed or coop_dividends.year_settled_by(state, record.source_symbol, clean_id):
                 self._wait_for_dividend_again(state, clean_id)
             elif record.income_type == "Dividend" and record.source_symbol:
                 h = _find_holding(state, record.source_symbol)
@@ -760,6 +772,55 @@ class PortfolioCashFlowService:
             )
             return state
 
+    def set_coop_dividend_year(
+        self, symbol: str, year_end: str, rate_percent: float, pay_date: str, portfolio_id: str = "default"
+    ) -> PortfolioState:
+        """Enter or change the dividend rate of one accounting year of cooperative shares."""
+        def change(state: PortfolioState, clean_symbol: str, day: date_type) -> str:
+            coop_dividends.set_year(
+                state, clean_symbol, day, Decimal(str(rate_percent)), date_type.fromisoformat(pay_date),
+                date_type.fromisoformat(_now_iso()[:10]),
+            )
+            return f"rate {rate_percent}% | pays {pay_date}"
+
+        return self._change_coop_year(symbol, year_end, change, portfolio_id)
+
+    def remove_coop_dividend_year(self, symbol: str, year_end: str, portfolio_id: str = "default") -> PortfolioState:
+        """Take back an accounting year whose dividend has not been received."""
+        def change(state: PortfolioState, clean_symbol: str, day: date_type) -> str:
+            coop_dividends.remove_year(state, clean_symbol, day)
+            return "removed"
+
+        return self._change_coop_year(symbol, year_end, change, portfolio_id)
+
+    def _change_coop_year(
+        self, symbol: str, year_end: str, change: Callable[[PortfolioState, str, date_type], str], portfolio_id: str
+    ) -> PortfolioState:
+        clean_symbol = (symbol or "").strip().upper()
+        pid = validate_portfolio_id(portfolio_id)
+        with self.repo.unit_of_work(pid) as uow:
+            state = uow.load_state()
+            done = change(state, clean_symbol, date_type.fromisoformat(year_end))
+            # A year may take over a dividend recorded before, which leaves the totals as they are
+            commit_mutation(
+                uow,
+                state,
+                PortfolioMutation(
+                    ledger_change=LedgerChange(kind="unchanged"),
+                    system_journal_events=[
+                        SystemJournalEvent.from_entry(
+                            event_type="coop_dividend_year",
+                            message=f"**[COOP DIVIDEND {clean_symbol}]** year ended {year_end} | {done}",
+                            date_str=None,
+                            metadata={"symbol": clean_symbol, "year_end": year_end},
+                        )
+                    ],
+                ),
+                journal_provider=self.journal_provider,
+                portfolio_id=pid,
+            )
+            return state
+
     @staticmethod
     def _wait_for_dividend_again(state: PortfolioState, income_id: str) -> None:
         """Undo a confirmation: its round goes back to waiting, at the expected net."""
@@ -833,6 +894,13 @@ class PortfolioCashFlowService:
         self, state: PortfolioState, symbol: str, income_id: str, amount_d: Decimal, income_date: str
     ) -> None:
         """Rebuild the round of an edited income, wherever it is: on the holding or among sold shares'."""
+        coop_year = coop_dividends.year_settled_by(state, symbol, income_id)
+        if coop_year is not None:
+            coop_dividends.settle(coop_year, income_id, amount_d, income_date)
+            payer = _find_holding(state, symbol)
+            if payer is not None and payer.dividend_source != "manual":
+                resum_holding_dividends(payer)
+            return
         sold = next((r for r in state.closed_dividend_rounds if r.income_id == income_id), None)
         if sold is None:
             h = _find_holding(state, symbol)
@@ -1063,7 +1131,8 @@ class PortfolioCashFlowService:
         held = {h.symbol.upper() for h in state.holdings}
         market_of = {currency: market for market, currency in MARKET_CURRENCY.items()}
         found = {
-            r.symbol: market_of.get(r.currency) for r in state.closed_dividend_rounds if not is_recorded_dividend(r)
+            r.symbol: market_of.get(r.currency) for r in state.closed_dividend_rounds
+            if not is_recorded_dividend(r) and r.coop_year is None
         }
         for row in active_trade_rows(trade_rows):
             symbol = str(row.get("Symbol") or "").strip().upper()

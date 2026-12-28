@@ -121,7 +121,8 @@ def build_accrued_dividend_context(
                         status="received",
                     )
                 )
-            elif rnd_status == "upcoming" and rnd_pay and rnd_ex:
+            # A cooperative year is the user's estimate, not a declared dividend that is owed
+            elif rnd_status == "upcoming" and rnd_pay and rnd_ex and getattr(rnd, "coop_year", None) is None:
                 if dividend_schedules is None:
                     derived_schedules.append(
                         DividendScheduleEntry(

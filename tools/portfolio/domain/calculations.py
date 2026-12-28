@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Literal, Optional, List, Dict, Tuple, Union
 from core.logger import get_logger
+from core.portfolio.security_identity import is_coop
 from .constants import (
     ALLOCATION_SUM_TOLERANCE_PCT,
     CASH_THB_SYMBOL,
@@ -449,13 +450,18 @@ def close_holding(state: PortfolioState, symbol: str, keep_dividends: bool = Tru
     state.holdings = [h for h in state.holdings if h.symbol != symbol]
 
 
-def resolve_dividend_withholding_rate(holding_override: Any, payout_currency: str) -> Decimal:
-    """Withholding tax rate (0..1) for one dividend: holding override first, else currency default."""
+def resolve_dividend_withholding_rate(holding_override: Any, payout_currency: str, asset_type: str = "") -> Decimal:
+    """Withholding tax rate (0..1) for one dividend: holding override first, else the default.
+
+    The default goes by currency, except that a cooperative takes no tax off its dividends.
+    """
     if holding_override is not None:
         rate = _d(holding_override)
         if _ZERO <= rate <= Decimal("1"):
             return rate
         raise ValueError(f"dividend_withholding_rate must be between 0 and 1 (got {holding_override!r})")
+    if is_coop(asset_type):
+        return _ZERO
     return Decimal(DEFAULT_DIVIDEND_WITHHOLDING_RATES.get(str(payout_currency or "").upper(), "0"))
 
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { ActualHoldingDTO } from '../api/types'
+import type { ActualHoldingDTO, DividendRoundDTO } from '../api/types'
 import { priceDateLabel } from '../components/portfolio/portfolioSummaryHelpers'
-import { assetTypeLabel, bucketsMixedWithCoop } from './coop'
+import { assetTypeLabel, bucketsMixedWithCoop, lacksCurrentYear, nextYearEnd } from './coop'
 import { hasDividendFeed } from './dividendPayers'
 
 const holding = (asset_type: string, price_as_of: string) =>
@@ -23,5 +23,13 @@ describe('cooperative shares', () => {
     const at = (asset_type: string, bucket_id: string | null) => ({ asset_type, bucket_id, bucket_name: null })
     expect(bucketsMixedWithCoop([at('Coop', 'a'), at('Cash', 'a'), at('Stock', 'b'), at('Stock', null), at('Coop', null)])).toEqual([])
     expect(bucketsMixedWithCoop([at('Coop', 'a'), at('Stock', 'a'), at('Fund', 'a')])).toEqual(['a'])
+  })
+
+  it('offer the accounting year after the latest known one, on its last day', () => {
+    const year = (year_end: string) => ({ ex_date: year_end, coop_year: { year_end, rate_percent: 5, pay_date: year_end } }) as DividendRoundDTO
+    expect(nextYearEnd([], '2026-12-28')).toBe('2026-12-31')
+    expect(nextYearEnd([year('2027-02-28')])).toBe('2028-02-29')
+    expect(lacksCurrentYear([year('2026-12-31')], '2026-12-31')).toBe(false)
+    expect(lacksCurrentYear([year('2026-12-31')], '2027-01-01')).toBe(true)
   })
 })

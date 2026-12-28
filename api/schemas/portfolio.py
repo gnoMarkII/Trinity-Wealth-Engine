@@ -7,6 +7,19 @@ from decimal import Decimal
 from tools.portfolio.domain.trade_rows import with_lowercase_copies
 
 
+class CoopDividendYearDTO(BaseModel):
+    year_end: str
+    rate_percent: float
+    pay_date: str
+
+
+class CoopDividendYearRequestDTO(BaseModel):
+    """The dividend rate of one accounting year of cooperative shares."""
+
+    rate_percent: float = Field(gt=0, le=100)
+    pay_date: date
+
+
 class DividendRoundDTO(BaseModel):
     symbol: str
     ex_date: str
@@ -24,6 +37,7 @@ class DividendRoundDTO(BaseModel):
     fx_source: Optional[Literal["native", "historical", "live", "portfolio_current"]] = None
     origin: Optional[Literal["synced", "recorded"]] = None
     income_id: Optional[str] = None
+    coop_year: Optional[CoopDividendYearDTO] = None  # its amounts are an estimate while "upcoming"
 
 
 class PvdHoldingValuationDTO(BaseModel):

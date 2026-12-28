@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
 import type { DividendRoundDTO } from '../../api/types'
+import { isEstimate } from '../../lib/coop'
 import { westernDay } from '../../lib/dateFormat'
 import { daysUntil } from '../../lib/dividendRounds'
 import { daysLabel, economyItems, itemKey, itemTitle, stockItems, upcoming, type CalendarItem } from '../digest/calendarItems'
@@ -31,7 +32,7 @@ function Row({ item }: { item: CalendarItem }) {
 function payDays(rounds: DividendRoundDTO[]) {
   const byDate = new Map<string, string[]>()
   for (const r of rounds) {
-    if (r.pay_date && daysUntil(r.pay_date) >= 0) byDate.set(r.pay_date, [...(byDate.get(r.pay_date) ?? []), r.symbol])
+    if (r.pay_date && daysUntil(r.pay_date) >= 0) byDate.set(r.pay_date, [...(byDate.get(r.pay_date) ?? []), isEstimate(r) ? `${r.symbol} (คาดว่า)` : r.symbol])
   }
   return [...byDate].sort(([a], [b]) => a.localeCompare(b))
 }

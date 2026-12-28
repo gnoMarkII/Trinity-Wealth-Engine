@@ -581,6 +581,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/actual/holdings/{symbol}/coop-dividends/{year_end}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Coop Dividend Year Endpoint
+         * @description Enter or change the dividend rate of one accounting year of cooperative shares.
+         */
+        put: operations["set_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__put"];
+        post?: never;
+        /**
+         * Remove Coop Dividend Year Endpoint
+         * @description Take back the rate of an accounting year whose dividend has not been received.
+         */
+        delete: operations["remove_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/actual/income/{income_id}": {
         parameters: {
             query?: never;
@@ -7888,6 +7912,28 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** CoopDividendYearDTO */
+        CoopDividendYearDTO: {
+            /** Year End */
+            year_end: string;
+            /** Rate Percent */
+            rate_percent: number;
+            /** Pay Date */
+            pay_date: string;
+        };
+        /**
+         * CoopDividendYearRequestDTO
+         * @description The dividend rate of one accounting year of cooperative shares.
+         */
+        CoopDividendYearRequestDTO: {
+            /** Rate Percent */
+            rate_percent: number;
+            /**
+             * Pay Date
+             * Format: date
+             */
+            pay_date: string;
+        };
         /** CorporateActionEventDTO */
         CorporateActionEventDTO: {
             /**
@@ -9052,6 +9098,7 @@ export interface components {
             origin?: ("synced" | "recorded") | null;
             /** Income Id */
             income_id?: string | null;
+            coop_year?: components["schemas"]["CoopDividendYearDTO"] | null;
         };
         /** DualCurrencyCashPlanDTO */
         DualCurrencyCashPlanDTO: {
@@ -20032,6 +20079,78 @@ export interface operations {
                 "application/json": components["schemas"]["ConfirmDividendRequestDTO"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActualPortfolioStateDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__put: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+                year_end: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoopDividendYearRequestDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActualPortfolioStateDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_coop_dividend_year_endpoint_api_portfolio_actual_holdings__symbol__coop_dividends__year_end__delete: {
+        parameters: {
+            query?: {
+                portfolio_id?: string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+                year_end: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
