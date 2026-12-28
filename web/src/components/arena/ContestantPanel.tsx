@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
-import type { ArenaContestantDTO } from '../../api/types'
+import type { ArenaContestantDTO, ArenaStandingDTO } from '../../api/types'
 import { shortDay } from '../../lib/yearlyReport'
 import { SECTORS } from '../screener/screenerLabels'
 import Button from '../ui/Button'
 import Cites from './Cites'
-import { CARD, dollars, lookOf, WHY } from './arenaLabels'
+import { CARD, dollars, lookOf, points, tone, WHY } from './arenaLabels'
 
 const SHOWN = 20
 const NUMBER = 'px-2 py-2 text-right tabular-nums'
@@ -31,8 +31,21 @@ function StockName({ symbol, name, sector, link }: { symbol: string; name: strin
   )
 }
 
+/** What answering events and the debate brought, against the same portfolio without them */
+function Effects({ row }: { row: ArenaStandingDTO }) {
+  if (row.kind !== 'ai' && row.kind !== 'monkey') return null
+  const effect = (value: number | null | undefined, none: string) =>
+    value == null ? none : <strong className={tone(value)}>{points(value, 2)}</strong>
+  return (
+    <p className="mt-2 tabular-nums">
+      ผลจากการปรับตามเหตุการณ์ {effect(row.events_pts, 'ยังไม่เคยปรับ')}
+      {row.kind === 'ai' && <> · ผลจากการถก {effect(row.debate_pts, 'ยังไม่มี')}</>}
+    </p>
+  )
+}
+
 /** What one contestant holds and why. `version` changes when the books have moved. */
-export default function ContestantPanel({ id, version }: { id: string; version: string }) {
+export default function ContestantPanel({ id, version, standing }: { id: string; version: string; standing?: ArenaStandingDTO | undefined }) {
   const [state, setState] = useState<{ key: string; found: ArenaContestantDTO | null } | null>(null)
   const [all, setAll] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -78,6 +91,7 @@ export default function ContestantPanel({ id, version }: { id: string; version: 
           {dollars(value)} · เงินสด {dollars(cash)} · ปันผลสะสม {dollars(dividends)} · ค่าซื้อขาย {dollars(costs)}
         </p>
       </div>
+      {standing && <Effects row={standing} />}
       {aiNote && <p className="mt-2 text-slate-600 dark:text-slate-300">{aiNote}</p>}
       {stop != null && (
         <p className="mt-2 rounded-lg bg-amber-50 dark:bg-amber-400/15 px-3 py-2 font-semibold text-amber-900 dark:text-amber-200">

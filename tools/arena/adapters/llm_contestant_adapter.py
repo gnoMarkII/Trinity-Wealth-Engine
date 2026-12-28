@@ -82,8 +82,21 @@ class _Final(BaseModel):
     changes: List[_Change]
 
 
+class _Adjusted(BaseModel):
+    symbol: str
+    to_weight_pct: float = Field(description="New weight of the whole position; 0 sells all of it")
+    why: str
+    cites: List[_Cite]
+
+
+class _Event(BaseModel):
+    changes: List[_Adjusted] = Field(description="Empty when nothing is changed")
+    why: str
+
+
 TASKS: Dict[str, Type[BaseModel]] = {
     "shortlist": _Shortlist, "notes": _Notes, "draft": _Draft, "comment": _Comments, "final": _Final,
+    "event": _Event,
 }
 
 

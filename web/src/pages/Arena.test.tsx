@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../api/client'
-import type { ArenaContestantDTO, ArenaOverviewDTO, ArenaSeasonDTO, ArenaStandingDTO, ArenaTalkDTO } from '../api/types'
+import type { ArenaContestantDTO, ArenaEventsDTO, ArenaOverviewDTO, ArenaSeasonDTO, ArenaStandingDTO, ArenaTalkDTO } from '../api/types'
 import Arena from './Arena'
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -19,13 +19,15 @@ vi.mock('../api/client', async (importOriginal) => {
       settleArenaStock: vi.fn(),
       getArenaTalk: vi.fn(),
       guessArenaRound: vi.fn(),
+      getArenaEvents: vi.fn(),
+      announceArenaNews: vi.fn(),
     },
   }
 })
 
 const season: ArenaSeasonDTO = {
   id: 1, status: 'active', practice: false, start_cash: 100_000, round_count: 6, rounds_finished: 1, rounds_to_rank: 3,
-  too_early: true, random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30, half_at_pct: 15, cash_at_pct: 25,
+  too_early: true, random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30, unusual_move: 3, market_move_pct: 3, vix_level: 30, stock_answers: 10, stock_turnover_pct: 25, wide_answers: 4, wide_turnover_pct: 25, half_at_pct: 15, cash_at_pct: 25,
   created_at: '2027-01-02T03:00:00Z', last_run_at: '2027-02-03T01:00:00Z', last_error: null,
   booked_to: '2027-02-02', next_round_on: '2027-03-01',
 }
@@ -37,7 +39,7 @@ const row = (id: string, gain: number, changes: Partial<ArenaStandingDTO> = {}):
 })
 
 const empty: ArenaOverviewDTO = {
-  enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' },
+  weather: { storm: false, headline: null }, enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' },
   rounds: [], standings: [], chart: null, halted: [], players: [], rivals: [],
 }
 
@@ -88,6 +90,23 @@ const talk: ArenaTalkDTO = {
   }],
 }
 
+const quiet: ArenaEventsDTO = { can_announce: true, reveal_after: 5, events: [], waiting: [], week: null }
+const eventful: ArenaEventsDTO = {
+  ...quiet,
+  week: { first_day: '2027-02-01', last_day: '2027-02-05', lines: ['AI Value นำสัปดาห์นี้ +2.0%'] },
+  waiting: [{ title: 'ข่าวที่เพิ่งประกาศ', made_at: '2027-02-02T05:00:00Z', too_late: false }],
+  events: [{
+    number: 1, round_number: 2, found_at: '2027-02-02T01:00:00Z', wide: false, missed: false,
+    happenings: [{ kind: 'earnings', day: '2027-02-01', headline: 'TST ประกาศงบ', symbol: 'TST', name: 'Test Inc.', facts: { eps_usd: 1.1, eps_surprise_pct: 10 }, detail: '', link: null, after_pct: -4.2 }],
+    answers: [
+      { id: 'ai-value', name: 'AI Value', status: 'changed', why: 'กำไรดีแต่ราคาแพงแล้ว', fill_on: '2027-02-02', filled: true, worth_pts: 0.31,
+        changes: [{ symbol: 'TST', name: 'Test Inc.', from_pct: 8, to_pct: 0, why: 'ขายทำกำไร', cites: [{ name: 'eps_surprise_pct', value: 10 }] }] },
+      { id: 'ai-growth', name: 'AI Growth', status: 'kept', why: 'ยังโตดี', fill_on: null, filled: false, worth_pts: null, changes: [] },
+      { id: 'monkey', name: 'monkey', status: 'quota', why: '', fill_on: null, filled: false, worth_pts: null, changes: [] },
+    ],
+  }],
+}
+
 const open = (arena: ArenaOverviewDTO) => {
   vi.mocked(api.getArena).mockResolvedValue(arena)
   return render(<MemoryRouter><Arena /></MemoryRouter>)
@@ -98,6 +117,46 @@ describe('Arena', () => {
     vi.resetAllMocks()
     vi.mocked(api.getArenaContestant).mockImplementation(async (id) => contestant(id))
     vi.mocked(api.getArenaTalk).mockResolvedValue(talk)
+    vi.mocked(api.getArenaEvents).mockResolvedValue(quiet)
+  })
+
+  it('shows who did what about an event and how it turned out', async () => {
+    vi.mocked(api.getArenaEvents).mockResolvedValue(eventful)
+    open(withAi)
+    const panel = await screen.findByRole('region', { name: 'เหตุการณ์ระหว่างเดือน' })
+    await within(panel).findByRole('heading', { name: 'TST ประกาศงบ' })
+    expect(panel).toHaveTextContent('ต่างจากคาด 10%')
+    expect(panel).toHaveTextContent('5 วันทำการต่อมา TST −4.2%')
+    const of = (name: string) => within(panel).getByText(name).closest('li')!
+    expect(of('AI Value')).toHaveTextContent('ปรับพอร์ต · +0.31 จุด เทียบกับไม่ปรับ')
+    expect(of('AI Value')).toHaveTextContent('ขาย TST 8.0% → 0.0%')
+    expect(of('AI Growth')).toHaveTextContent('ถือต่อยังโตดี')
+    expect(of('🐒 ลิงปาเป้า')).toHaveTextContent('ใช้สิทธิ์ปรับครบแล้ว')
+    expect(panel).toHaveTextContent('AI Value นำสัปดาห์นี้ +2.0%')
+    expect(panel).toHaveTextContent('ข่าวที่เพิ่งประกาศ รอผู้แข่งตอบ')
+  })
+
+  it('announces news and says why it was refused', async () => {
+    vi.mocked(api.announceArenaNews).mockRejectedValueOnce(new ApiError(409, 'ประกาศเรื่องนี้ไปแล้ว'))
+    open(withAi)
+    const panel = await screen.findByRole('region', { name: 'เหตุการณ์ระหว่างเดือน' })
+    await userEvent.click(await within(panel).findByText('ประกาศข่าวใหญ่ให้ผู้แข่ง'))
+    await userEvent.type(within(panel).getByLabelText('หัวข้อข่าว'), 'ข่าวใหญ่ของโลก')
+    await userEvent.click(within(panel).getByRole('button', { name: 'ประกาศข่าว' }))
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('ประกาศเรื่องนี้ไปแล้ว')
+    vi.mocked(api.announceArenaNews).mockResolvedValue({ title: 'ข่าวใหญ่ของโลก', made_at: '2027-02-02T05:00:00Z' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'ประกาศข่าว' }))
+    expect(await within(panel).findByRole('status')).toHaveTextContent('ประกาศแล้ว')
+    expect(api.announceArenaNews).toHaveBeenLastCalledWith({ title: 'ข่าวใหญ่ของโลก', detail: '', link: '' })
+    expect(api.getArenaEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows what events and the debate brought an AI, and nothing of it for a formula', async () => {
+    open({ ...withAi, standings: [row('ai-value', 5, { kind: 'ai', events_pts: 0.4, debate_pts: null }), row('formula-value', 3)] })
+    expect(await screen.findByText(/ผลจากการปรับตามเหตุการณ์/)).toHaveTextContent('ปรับตามเหตุการณ์ +0.40 จุด · ผลจากการถก ยังไม่มี')
+    await userEvent.click(screen.getByRole('button', { name: /สูตร Value/ }))
+    await screen.findByRole('heading', { name: 'พอร์ตของ สูตร Value' })
+    expect(screen.queryByText(/ผลจากการปรับตามเหตุการณ์/)).not.toBeInTheDocument()
   })
 
   it('plays the debate one speaker at a time and ends with the decision', async () => {
@@ -203,9 +262,9 @@ describe('Arena', () => {
     expect(screen.queryByRole('button', { name: /เริ่ม/ })).not.toBeInTheDocument()
   })
 
-  it('warns when the scheduled job has never run and passes on its last problem', async () => {
+  it('says that the first check is still to come and passes on its last problem', async () => {
     open({ ...playing, season: { ...season, last_run_at: null, last_error: 'ดึงราคาไม่สำเร็จ' } })
-    expect(await screen.findByText(/งานตั้งเวลาของสนามยังไม่เคยทำงาน/)).toBeInTheDocument()
+    expect(await screen.findByText(/ยังไม่ได้ตรวจสนามครั้งแรก/)).toBeInTheDocument()
     expect(screen.getByText('ดึงราคาไม่สำเร็จ')).toBeInTheDocument()
   })
 
@@ -217,13 +276,13 @@ describe('Arena', () => {
     expect(screen.getByRole('table', { name: 'อันดับผู้แข่งและตัวเทียบ' })).toBeInTheDocument()
   })
 
-  it('warns when the scheduled job has stopped coming', async () => {
+  it('warns when the server has stopped looking', async () => {
     const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
     open({ ...playing, season: { ...season, last_run_at: hoursAgo(5) } })
-    expect(await screen.findByText(/งานตั้งเวลาไม่ได้ทำงานตั้งแต่/)).toBeInTheDocument()
+    expect(await screen.findByText(/ระบบไม่ได้ตรวจสนามตั้งแต่/)).toBeInTheDocument()
     vi.mocked(api.getArena).mockResolvedValue({ ...playing, season: { ...season, last_run_at: hoursAgo(1) } })
     await userEvent.click(screen.getByRole('button', { name: 'โหลดใหม่' }))
-    await waitFor(() => expect(screen.queryByText(/งานตั้งเวลาไม่ได้ทำงานตั้งแต่/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/ระบบไม่ได้ตรวจสนามตั้งแต่/)).not.toBeInTheDocument())
   })
 
   it('shows what was chosen before the first day is over', async () => {

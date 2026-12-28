@@ -1,4 +1,5 @@
 import type { Dash } from '../../lib/plotScale'
+import { signedPct } from '../../lib/yearlyReport'
 
 interface Look {
   short: string
@@ -30,11 +31,16 @@ export const lookOf = (id: string): Look => LOOKS[id] ?? { short: id, color: '#6
 
 export const WHY: Record<string, string> = {
   rebalance: 'จัดพอร์ตต้นรอบ',
+  event: 'ปรับตามเหตุการณ์',
   drawdown: 'ขายตามเกณฑ์ขาดทุน',
   settlement: 'ปิดบัญชีตามราคาที่ยืนยัน',
 }
 
 export const dollars = (value: number, digits = 0): string =>
   `$${value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`
+
+/** Percentage points, with their sign */
+export const points = (value: number | null | undefined, digits = 1): string =>
+  value == null ? '–' : signedPct(value, digits).replace('%', ' จุด')
 
 export const tone = (value: number): string => (value < 0 ? 'text-rose-700 dark:text-rose-300' : value > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-700 dark:text-slate-200')

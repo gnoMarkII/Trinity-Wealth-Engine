@@ -7,7 +7,7 @@ const row = (id: string, gain: number, kind: ArenaStandingDTO['kind'] = 'formula
   beats_random_pct: 50, costs: 0, cash_pct: 0, rounds_won: 0, behind_monkey: false,
 })
 const arena = (standings: ArenaStandingDTO[]): ArenaOverviewDTO => ({
-  enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' }, rounds: [], standings, chart: null, halted: [], players: [], rivals: [],
+  enabled: true, weather: { storm: false, headline: null }, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' }, rounds: [], standings, chart: null, halted: [], players: [], rivals: [],
 })
 const book = (holdings: [string, number][], ordered: [string, number][] = []): ArenaContestantDTO => ({
   id: 'monkey', name: 'monkey', kind: 'monkey', value: 1, cash: 0, dividends: 0, costs: 0, stop_level_pct: null, stop_sold_all: false,

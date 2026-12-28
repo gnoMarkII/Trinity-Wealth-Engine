@@ -25,9 +25,12 @@ from typing import Any, Callable, Iterator, List, Mapping, Optional, Dict, Seque
 from application.arena.ports import (
     AiAnswer,
     AiSetup,
+    Announcement,
     ArenaStorePort,
     Booking,
     Decision,
+    EventAnswer,
+    EventBatch,
     LeaseLostError,
     Prediction,
     Round,
@@ -48,8 +51,10 @@ from application.resilience.data_health_service import DataHealthStorePort
 from application.resilience.health_service import DatabaseHealthPort
 from application.roundtable.ports import RoundtableSessionRepoPort
 from application.thesis.ports import ThesisExceptionStorePort
+from core.arena.events import Happening
 from core.arena.models import (
     Bar,
+    Change,
     Contestant,
     Correction,
     DayValue,
@@ -1638,16 +1643,23 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
         with self._connection(write=True) as conn:
             arena_repo_dao.end_lease(conn, season_id, holder)
 
-    def preparation(self, season_id: int, day: date) -> Dict[str, Any]:
+    def preparation(self, season_id: int, day: date, part: Optional[str] = None) -> Dict[str, Any]:
         with self._connection() as conn:
-            found = arena_repo_dao.rows_of_day(conn, "arena_preparations", season_id, day.isoformat())
+            if part is None:
+                found = arena_repo_dao.rows_of_day(conn, "arena_preparations", season_id, day.isoformat())
+            else:
+                found = arena_repo_dao.part_of_day(conn, season_id, day.isoformat(), part)
         return {r["part"]: _exact_json(r["payload_json"]) for r in found}
 
-    def _insert_as_holder(self, season_id: int, holder: str, table: str, row: Sequence[Any]) -> None:
+    def _insert_as_holder(
+        self, season_id: int, holder: str, table: str, row: Sequence[Any], not_booked: Optional[str] = None
+    ) -> None:
         try:
             with self._connection(write=True) as conn:
                 if not arena_repo_dao.has_lease(conn, season_id, holder):
                     raise LeaseLostError("งานอีกชุดกำลังเตรียมรอบนี้อยู่")
+                if not_booked is not None and (arena_repo_dao.last_day(conn, season_id) or "") >= not_booked:
+                    raise LeaseLostError(f"ปิดบัญชีวันที่ {not_booked} ไปแล้ว คำสั่งนี้มาช้าเกินไป")
                 arena_repo_dao.insert(conn, table, season_id, [row])
         except sqlite3.IntegrityError as exc:
             raise LeaseLostError("งานอีกชุดบันทึกขั้นนี้ไปแล้ว") from exc
@@ -1685,6 +1697,78 @@ class SqliteArenaStoreAdapter(_SqliteAdapterBase, ArenaStorePort):
             )
             for r in self._rows("arena_decisions", season_id)
         ]
+
+    def announcements(self, season_id: int) -> List[Announcement]:
+        return [
+            Announcement(r["number"], r["title"], r["detail"], r["link"], datetime.fromisoformat(r["made_at"]))
+            for r in self._rows("arena_announcements", season_id)
+        ]
+
+    def add_announcement(self, season_id: int, title: str, detail: str, link: str, now: datetime) -> Optional[Announcement]:
+        with self._connection(write=True) as conn:
+            if not arena_repo_dao.is_active(conn, season_id):
+                return None
+            number = len(arena_repo_dao.rows(conn, "arena_announcements", season_id)) + 1
+            arena_repo_dao.insert(conn, "arena_announcements", season_id, [(number, title, detail, link, now.isoformat())])
+        return Announcement(number, title, detail, link, now)
+
+    def events(self, season_id: int) -> List[EventBatch]:
+        found = []
+        for r in self._rows("arena_events", season_id):
+            raw = _exact_json(r["payload_json"])
+            found.append(EventBatch(
+                r["number"], r["round_number"], date.fromisoformat(r["day"]), datetime.fromisoformat(r["found_at"]),
+                tuple(
+                    Happening(**{
+                        **h, "day": date.fromisoformat(h["day"]),
+                        "number": None if h["number"] is None else int(h["number"]),
+                        "facts": {name: Decimal(value) for name, value in h["facts"].items()},
+                    })
+                    for h in raw["happenings"]
+                ),
+                raw["missed"],
+            ))
+        return found
+
+    def add_event(self, season_id: int, holder: str, batch: EventBatch) -> None:
+        payload = {
+            "missed": batch.missed,
+            "happenings": [
+                {
+                    "kind": h.kind, "day": h.day.isoformat(), "symbol": h.symbol,
+                    "facts": {name: str(value) for name, value in h.facts.items()},
+                    "title": h.title, "detail": h.detail, "link": h.link, "number": h.number,
+                }
+                for h in batch.happenings
+            ],
+        }
+        self._insert_as_holder(season_id, holder, "arena_events", (
+            batch.number, batch.round_number, batch.day.isoformat(), batch.found_at.isoformat(), _number_json(payload),
+        ))
+
+    def event_answers(self, season_id: int) -> List[EventAnswer]:
+        found = []
+        for r in self._rows("arena_event_answers", season_id):
+            raw = _exact_json(r["payload_json"])
+            found.append(EventAnswer(
+                r["event_number"], r["contestant_id"], r["status"], datetime.fromisoformat(r["answered_at"]),
+                tuple(Change(s, Decimal(before), Decimal(after), why) for s, before, after, why in raw["changes"]),
+                raw["why"], date.fromisoformat(r["fill_on"]) if r["fill_on"] else None, raw["cites"],
+                None if raw["seed"] is None else int(raw["seed"]), raw["model"],
+                tuple(Stock(s["symbol"], s["name"], s["sector"], {}, ()) for s in raw["stocks"]),
+            ))
+        return found
+
+    def add_event_answer(self, season_id: int, holder: str, answer: EventAnswer) -> None:
+        payload = {
+            "changes": [[c.symbol, str(c.from_weight), str(c.to_weight), c.reason] for c in answer.changes],
+            "why": answer.why, "cites": dict(answer.cites), "seed": answer.seed, "model": answer.model,
+            "stocks": [{"symbol": s.symbol, "name": s.name, "sector": s.sector} for s in answer.stocks],
+        }
+        fill_on = answer.fill_on.isoformat() if answer.fill_on else None
+        self._insert_as_holder(season_id, holder, "arena_event_answers", (
+            answer.event_number, answer.contestant_id, answer.status, answer.answered_at.isoformat(), fill_on, _number_json(payload),
+        ), not_booked=fill_on)
 
     def packets(self, season_id: int) -> Dict[int, RoundPacket]:
         def stocks(items: List[Dict[str, Any]]) -> List[Stock]:

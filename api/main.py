@@ -122,6 +122,7 @@ async def _running(app: FastAPI):
     app.state.portfolio_snapshot_worker = None
     app.state.investor_workflow_worker = None
     app.state.notification_outbox_worker = None
+    app.state.arena_worker = None
     if workers_enabled:
         from api.dependencies import (
             get_bucket_planning_service,
@@ -159,7 +160,20 @@ async def _running(app: FastAPI):
         app.state.notification_outbox_worker = NotificationOutboxWorker()
         app.state.notification_outbox_worker.start()
 
+        if schedulers_enabled and config.arena_enabled():
+            from api.dependencies import get_arena_service
+            from api.workers.arena_worker import ArenaWorker
+            from tools.arena.adapters.run_process import ArenaProcess
+
+            arena = ArenaProcess()
+            app.state.arena_worker = ArenaWorker(
+                is_playing=lambda: get_arena_service().is_playing(), run=arena.run, cancel=arena.close
+            )
+            app.state.arena_worker.start()
+
     yield
+    if app.state.arena_worker is not None:
+        await app.state.arena_worker.stop()
     if app.state.notification_outbox_worker is not None:
         await app.state.notification_outbox_worker.stop()
     if app.state.investor_workflow_worker is not None:

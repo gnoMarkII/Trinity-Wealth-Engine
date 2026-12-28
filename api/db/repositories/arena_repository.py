@@ -47,6 +47,9 @@ _COLUMNS: Dict[str, Tuple[str, ...]] = {
     "arena_ai_answers": (
         "day", "contestant_id", "step", "attempt", "status", "answered_at", "model", "content_json", "problems_json",
     ),
+    "arena_announcements": ("number", "title", "detail", "link", "made_at"),
+    "arena_events": ("number", "round_number", "day", "found_at", "payload_json"),
+    "arena_event_answers": ("event_number", "contestant_id", "status", "answered_at", "fill_on", "payload_json"),
     "arena_predictions": ("round_number", "who", "champion", "below_monkey", "made_at"),
     "arena_prices": ("day", "symbol", "open", "close", "dividend", "split"),
     "arena_corrections": ("symbol", "ex_day", "kind", "amount", "booked_on"),
@@ -76,6 +79,12 @@ def rows(conn: sqlite3.Connection, table: str, season_id: int) -> List[sqlite3.R
 def rows_of_day(conn: sqlite3.Connection, table: str, season_id: int, day: str) -> List[sqlite3.Row]:
     return conn.execute(
         f"SELECT {', '.join(_COLUMNS[table])} FROM {table} WHERE season_id = ? AND day = ? ORDER BY rowid", (season_id, day)
+    ).fetchall()
+
+
+def part_of_day(conn: sqlite3.Connection, season_id: int, day: str, part: str) -> List[sqlite3.Row]:
+    return conn.execute(
+        "SELECT part, payload_json FROM arena_preparations WHERE season_id = ? AND day = ? AND part = ?", (season_id, day, part)
     ).fetchall()
 
 

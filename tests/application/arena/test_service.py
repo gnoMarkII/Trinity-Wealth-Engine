@@ -32,7 +32,7 @@ def test_round_opens_once_and_fills_that_evening(running):
 def test_books_a_day_once_and_a_second_run_changes_nothing(running):
     assert running.at(date(2027, 1, 5), 8)["booked"] == ["2027-01-04"]
     before = running.dump()
-    assert running.at(date(2027, 1, 5), 9) == {"status": "ok", "booked": [], "opened_round": None}
+    assert running.at(date(2027, 1, 5), 9) == {"status": "ok", "booked": [], "opened_round": None, "events": []}
     assert running.dump() == before
     spy = running.store.values(1)["spy"][0]
     # 100000 / 1.001 buys 999.000999 at 100; at the close each is worth 101

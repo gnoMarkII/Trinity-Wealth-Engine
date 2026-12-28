@@ -159,6 +159,33 @@
         ]
       }
     },
+    "/api/arena/events": {
+      "get": {
+        "operationId": "get_events_api_arena_events_get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Events",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      },
+      "post": {
+        "operationId": "announce_event_api_arena_events_post",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Announce Event",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "202",
+          "422"
+        ]
+      }
+    },
     "/api/arena/predictions": {
       "post": {
         "operationId": "add_prediction_api_arena_predictions_post",

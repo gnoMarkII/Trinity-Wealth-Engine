@@ -6,16 +6,19 @@ with them; a few companies would have an advantage, and private notes have no pl
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from decimal import Decimal
 import json
 import logging
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from application.arena.packet_builder import macro_view
-from application.arena.ports import ResearchUnavailableError
-from core.arena.stock_card import Research
+from application.arena.ports import Report, ResearchUnavailableError
+from core.arena.stock_card import Research, shown
+from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ
+from tools.market.earnings import fetch_earnings_dates
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 from tools.market.equity_quant_tool import compute_equity_quant_signals
 
@@ -23,6 +26,8 @@ log = logging.getLogger(__name__)
 
 AT_ONCE = 4  # Yahoo refuses more
 SPARSE = 7  # empty values; a company that lacks this many was often answered only in part
+HEADLINES = 5
+HEADLINE_AGE = timedelta(days=5)
 MILLION = Decimal(1_000_000)
 # Values that need the cash flow or the debt of an ordinary company
 NOT_FOR_LENDERS = frozenset({
@@ -159,6 +164,19 @@ def _topics(
     }
 
 
+def _reactions(study: Any) -> Dict[str, Decimal]:
+    """What the stock did in the five sessions after earlier results, from the study the app already has."""
+    stats = study.horizon_stats.get(5) if study is not None else None
+    if stats is None or not stats.sample_size:
+        return {}
+    return {
+        "earlier_reports": Decimal(stats.sample_size),
+        "rose_after_pct": shown(Decimal(str(stats.hit_rate_pct))),
+        "median_after_5_sessions_pct": shown(Decimal(str(stats.median_return_pct))),
+        "worst_after_5_sessions_pct": shown(Decimal(str(stats.worst_return_pct or 0))),
+    }
+
+
 def _gaps(found: Research) -> int:
     return sum(value is None and name not in found.not_used for name, value in found.values.items())
 
@@ -186,10 +204,18 @@ class ArenaResearch:
         rotation: Callable[[], Optional[Mapping[str, Any]]],
         calendar: Callable[[], Optional[Mapping[str, Any]]],
         refresh: Callable[[Callable[[], None]], None] = lambda still_here: None,
+        headlines: Callable[[str], Sequence[Any]] = lambda symbol: (),
+        after_reports: Callable[[str], Any] = lambda symbol: None,
+        talked_about: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
+        results: Callable[[str], Any] = lambda symbol: fetch_earnings_dates(symbol.replace(".", "-"), "America/New_York"),
         signals: Callable[[str], str] = lambda symbol: compute_equity_quant_signals.func(symbol, "US"),  # type: ignore[attr-defined]
     ) -> None:
         self._readers = {"report": report, "rotation": rotation, "calendar": calendar}
         self._refresh = refresh
+        self._headlines = headlines
+        self._after_reports = after_reports
+        self._talked_about = talked_about
+        self._results = results
         self._signals = signals
 
     def fetch(self, symbols: Sequence[str]) -> Dict[str, Research]:
@@ -226,6 +252,53 @@ class ArenaResearch:
 
     def refresh_economy(self, still_here: Callable[[], None]) -> None:
         self._refresh(still_here)
+
+    def reports(self, symbols: Sequence[str], since: date) -> Dict[str, List[Report]]:
+        with ThreadPoolExecutor(AT_ONCE, thread_name_prefix="arena-reports") as pool:
+            answers = list(pool.map(self._results, symbols))
+        if symbols and all(a.status == "failed" for a in answers):
+            raise ResearchUnavailableError("ดึงวันประกาศงบไม่สำเร็จ")
+        found = {}
+        for symbol, answer in zip(symbols, answers):
+            # A date alone may only be planned; the results are out when the source has the figure.
+            out = [
+                Report(date.fromisoformat(row["date_str"]), eps, _num(row["eps_estimate"]))
+                for row in answer.rows
+                if (eps := _num(row["eps_actual"])) is not None and date.fromisoformat(row["date_str"]) >= since
+            ]
+            if out:
+                found[symbol] = sorted(out, key=lambda r: r.day)
+        return found
+
+    def background(self, symbol: str, has_report: bool) -> Dict[str, Any]:
+        parts: Dict[str, Callable[[], Any]] = {"headlines": lambda: self._titles(symbol), "talked_about": lambda: self._mentions(symbol)}
+        if has_report:
+            parts["after_earlier_reports"] = lambda: _reactions(self._after_reports(symbol))
+        found = {}
+        for name, read in parts.items():
+            try:
+                if (value := read()):
+                    found[name] = value
+            except Exception as exc:
+                log.warning("[ARENA RESEARCH] | %s %s | not available: %s", symbol, name, type(exc).__name__)
+        return found
+
+    def _titles(self, symbol: str) -> List[Dict[str, str]]:
+        now = datetime.now(timezone.utc)
+        found = []
+        for item in self._headlines(symbol):
+            try:
+                published = parsedate_to_datetime(item.published_at)
+            except (TypeError, ValueError):
+                continue
+            published = published if published.tzinfo else published.replace(tzinfo=timezone.utc)
+            if now - HEADLINE_AGE <= published <= now and scan_untrusted_text(item.headline).is_safe:
+                found.append((published, item.headline[:200]))
+        return [{"date": when.date().isoformat(), "title": title} for when, title in sorted(found, reverse=True)[:HEADLINES]]
+
+    def _mentions(self, symbol: str) -> Dict[str, Any]:
+        row = next((r for r in self._talked_about() if r.get("symbol") == symbol), None)
+        return {} if row is None else {"rank": row["rank"], "mentions": row["mentions"]}
 
     def macro(self, today: date, max_age: int) -> Dict[str, Any]:
         parts: Dict[str, Optional[Mapping[str, Any]]] = {}

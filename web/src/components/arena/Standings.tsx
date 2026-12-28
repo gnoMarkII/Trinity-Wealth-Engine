@@ -1,6 +1,6 @@
 import type { ArenaStandingDTO } from '../../api/types'
 import { signedPct } from '../../lib/yearlyReport'
-import { dollars, lookOf, tone } from './arenaLabels'
+import { dollars, lookOf, points, tone } from './arenaLabels'
 
 interface Props {
   rows: ArenaStandingDTO[]
@@ -11,8 +11,6 @@ interface Props {
 const NUMBER = 'px-2 py-2.5 text-right tabular-nums'
 const WIDE = 'hidden wide:table-cell'
 const MEDIUM = 'hidden mid:table-cell'
-
-const points = (value: number | null | undefined) => (value == null ? '–' : signedPct(value).replace('%', ' จุด'))
 
 export default function Standings({ rows, selected, onSelect }: Props) {
   return (

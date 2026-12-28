@@ -1,26 +1,30 @@
 import * as THREE from 'three'
 import { Water } from 'three/examples/jsm/objects/Water.js'
-import { painted, seededRandom, TAU } from './cityKit'
+import { painted, scatter, seededRandom, TAU } from './cityKit'
 
-export type CityMood = 'day' | 'dusk' | 'night'
+export type CityMood = 'day' | 'dusk' | 'night' | 'storm'
 
 const COLORS = ['high', 'middle', 'low', 'disc', 'light', 'sea'] as const
-const LEVELS = ['sun', 'fill', 'windows', 'stars', 'clouds', 'reflections', 'bloom', 'beams', 'fog'] as const
+const LEVELS = ['sun', 'fill', 'windows', 'stars', 'clouds', 'reflections', 'bloom', 'beams', 'fog', 'rain'] as const
 
 type Mood = Record<(typeof COLORS)[number], string> & Record<(typeof LEVELS)[number], number> & { from: [number, number, number] }
 
 const MOODS: Record<CityMood, Mood> = {
   day: {
     high: '#2f7fcf', middle: '#9fd0ee', low: '#e6f3f7', disc: '#fff3d6', light: '#fff3df', sea: '#1d7f97', from: [0.55, 0.8, 0.45],
-    sun: 3.4, fill: 0.7, windows: 0.1, stars: 0, clouds: 0.75, reflections: 0.9, bloom: 0.2, beams: 0, fog: 0.0014,
+    sun: 3.4, fill: 0.7, windows: 0.1, stars: 0, clouds: 0.75, reflections: 0.9, bloom: 0.2, beams: 0, fog: 0.0014, rain: 0,
   },
   dusk: {
     high: '#33246b', middle: '#e8697a', low: '#ffb27a', disc: '#ffb065', light: '#ffb078', sea: '#4a3566', from: [-0.84, 0.13, 0.52],
-    sun: 2.7, fill: 0.75, windows: 0.75, stars: 0.35, clouds: 0.2, reflections: 0.8, bloom: 0.45, beams: 0.2, fog: 0.003,
+    sun: 2.7, fill: 0.75, windows: 0.75, stars: 0.35, clouds: 0.2, reflections: 0.8, bloom: 0.45, beams: 0.2, fog: 0.003, rain: 0,
   },
   night: {
     high: '#070a20', middle: '#231b52', low: '#5a3570', disc: '#b9c8ff', light: '#a9b9ff', sea: '#151a3c', from: [0.6, 0.42, -0.6],
-    sun: 0.8, fill: 0.55, windows: 1.3, stars: 1, clouds: 0.12, reflections: 0.5, bloom: 0.45, beams: 1, fog: 0.003,
+    sun: 0.8, fill: 0.55, windows: 1.3, stars: 1, clouds: 0.12, reflections: 0.5, bloom: 0.45, beams: 1, fog: 0.003, rain: 0,
+  },
+  storm: {
+    high: '#12151f', middle: '#39424f', low: '#6a7480', disc: '#5a6470', light: '#b4c2d6', sea: '#1b2a33', from: [0.3, 0.7, -0.5],
+    sun: 0.9, fill: 0.75, windows: 1.1, stars: 0, clouds: 0.95, reflections: 0.5, bloom: 0.4, beams: 0, fog: 0.0065, rain: 1,
   },
 }
 
@@ -88,6 +92,8 @@ export function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, wall
   const stars = addStars(scene, rnd)
   const clouds = addClouds(scene, rnd)
   const beams = addBeams(scene)
+  const rain = addRain(scene, rnd)
+  let flash = 0
 
   const white = new THREE.Color('#fff')
   const target = new THREE.Color()
@@ -101,14 +107,16 @@ export function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, wall
     sun.position.y = Math.max(45, sun.position.y)
     sun.color.copy(colors.light)
     sun.intensity = levels.sun
-    fill.intensity = levels.fill
+    fill.intensity = levels.fill + flash * 1.6
     fill.color.copy(colors.middle).lerp(white, 0.45)
     for (const wall of walls()) wall.emissiveIntensity = levels.windows
     stars.material.opacity = levels.stars
     clouds.material.opacity = levels.clouds
-    clouds.material.color.copy(colors.low).lerp(white, 0.3)
+    clouds.material.color.copy(colors.low).lerp(white, 0.3 + flash * 0.4)
     scene.environmentIntensity = levels.reflections
     beams.material.opacity = levels.beams * 0.07
+    rain.material.opacity = levels.rain * 0.35
+    rain.mesh.visible = levels.rain > 0.02
     beams.group.visible = levels.beams > 0.02
     const water = sea.material.uniforms
     water.sunDirection!.value.copy(now.from).normalize()
@@ -138,6 +146,8 @@ export function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, wall
     animate: (s) => {
       sea.material.uniforms.time!.value = s * 0.45
       clouds.group.rotation.y = s * 0.004
+      rain.fall(s)
+      flash = lightning(s) * now.levels.rain
       beams.group.children.forEach((beam, i) => beam.rotation.set(Math.sin(s * 0.45 + i * 1.7) * 0.38, 0, Math.cos(s * 0.38 + i * 2.1) * 0.38))
     },
     mirror,
@@ -147,6 +157,39 @@ export function buildSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, wall
       pmrem.dispose()
       sun.dispose()
       reflectedSky.children.forEach((mesh) => (mesh as THREE.Mesh).geometry.dispose())
+    },
+  }
+}
+
+const FLASH_EVERY = 11
+
+/** One soft flash now and then. It never flickers, which could harm people with epilepsy. */
+export function lightning(seconds: number): number {
+  const since = seconds % FLASH_EVERY
+  return seconds < FLASH_EVERY ? 0 : since < 0.15 ? since / 0.15 : Math.exp(-(since - 0.15) * 2.5)
+}
+
+function addRain(scene: THREE.Scene, rnd: () => number) {
+  const top = 110
+  const drops = Array.from({ length: 1400 }, () => ({ x: (rnd() - 0.5) * 190, y: rnd() * top, z: (rnd() - 0.5) * 190, speed: 75 + rnd() * 30 }))
+  const material = new THREE.MeshBasicMaterial({ color: '#c8d8ea', transparent: true, depthWrite: false })
+  const place = (copy: THREE.Object3D, i: number, seconds: number) => {
+    const { x, y, z, speed } = drops[i]!
+    copy.position.set(x, top - ((top - y + seconds * speed) % top), z)
+  }
+  const mesh = scatter(scene, new THREE.BoxGeometry(0.05, 2.4, 0.05), material, drops.length, (copy, i) => place(copy, i, 0))
+  const copy = new THREE.Object3D()
+  return {
+    mesh,
+    material,
+    fall: (seconds: number) => {
+      if (!mesh.visible) return
+      drops.forEach((_, i) => {
+        place(copy, i, seconds)
+        copy.updateMatrix()
+        mesh.setMatrixAt(i, copy.matrix)
+      })
+      mesh.instanceMatrix.needsUpdate = true
     },
   }
 }

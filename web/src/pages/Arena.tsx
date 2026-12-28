@@ -9,6 +9,7 @@ import { playersOf } from '../components/arena/city/cityData'
 import ContestantPanel from '../components/arena/ContestantPanel'
 import DebateNight from '../components/arena/DebateNight'
 import type { DebateLine } from '../components/arena/debateLines'
+import EventsPanel from '../components/arena/EventsPanel'
 import GuessCard from '../components/arena/GuessCard'
 import HaltedStocks from '../components/arena/HaltedStocks'
 import Standings from '../components/arena/Standings'
@@ -20,10 +21,10 @@ import Modal from '../components/ui/Modal'
 import { westernDayTime } from '../lib/dateFormat'
 import { longDay, monthName, shortDay, signedPct } from '../lib/yearlyReport'
 
-/** The scheduled job comes every half hour; after this long something is wrong with it. */
+/** The server looks every half hour; after this long something is wrong with it. */
 const QUIET_MS = 3 * 3_600_000
 
-type Tab = 'ranking' | 'chart' | 'debate' | 'guess' | 'rules'
+type Tab = 'ranking' | 'chart' | 'debate' | 'events' | 'guess' | 'rules'
 type Action = 'practice' | 'season' | 'stop'
 type ToastState = { message: string; type: 'success' | 'error' }
 
@@ -38,10 +39,10 @@ function describe(season: ArenaSeasonDTO): string {
 function Notes({ season }: { season: ArenaSeasonDTO }) {
   const notes = []
   if (season.status === 'active' && !season.last_run_at) {
-    notes.push('งานตั้งเวลาของสนามยังไม่เคยทำงาน การแข่งจะเริ่มเมื่อติดตั้งงานนี้แล้ว (scripts/register_arena_task.ps1)')
+    notes.push('ระบบยังไม่ได้ตรวจสนามครั้งแรก ปกติใช้เวลาไม่กี่นาที แล้วกดโหลดใหม่')
   }
   if (season.status === 'active' && season.last_run_at && Date.now() - Date.parse(season.last_run_at) > QUIET_MS) {
-    notes.push(`งานตั้งเวลาไม่ได้ทำงานตั้งแต่ ${westernDayTime(season.last_run_at)} ปกติทำงานทุก 30 นาทีเมื่อเปิดเครื่อง`)
+    notes.push(`ระบบไม่ได้ตรวจสนามตั้งแต่ ${westernDayTime(season.last_run_at)} ถ้าเพิ่งเปิดแอป รอสักครู่แล้วกดโหลดใหม่ ปกติตรวจทุก 30 นาทีเมื่อเปิดแอปอยู่`)
   }
   if (season.status === 'active' && season.last_error) notes.push(season.last_error)
   if (notes.length === 0) return null
@@ -195,12 +196,13 @@ export default function Arena() {
     </div>
   )
   const debate = hasAi && lastRound && <DebateNight key={`${season?.id}|${lastRound.number}`} round={lastRound.number} onSpeak={setLine} />
+  const events = season && lastRound && <EventsPanel key={season.id} version={`${version}|${season.last_run_at}`} />
   const start = (
     <>
       {arena && !arena.enabled && (
         <div className={`${CARD} text-xs text-slate-700 dark:text-slate-200`}>
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">สนามยังปิดอยู่</h2>
-          <p className="mt-1">ตั้ง <code>ARENA_ENABLED=true</code> ในไฟล์ .env แล้วเปิดเซิร์ฟเวอร์ใหม่ จากนั้นติดตั้งงานตั้งเวลาด้วย <code>scripts/register_arena_task.ps1</code></p>
+          <p className="mt-1">ตั้ง <code>ARENA_ENABLED=true</code> ในไฟล์ .env แล้วเปิดเซิร์ฟเวอร์ใหม่</p>
         </div>
       )}
       {arena?.enabled && !isActive && (
@@ -283,6 +285,12 @@ export default function Arena() {
         </li>
       )}
       <li>ทุกคนได้ราคาเปิดวันเดียวกัน เสียค่าซื้อขาย {season.cost_pct.toFixed(2)}% ต่อข้าง ปันผลเข้าเป็นเงินสดก่อนหักภาษี</li>
+      {hasAi && (
+        <li>
+          ระหว่างเดือน AI และลิงปรับพอร์ตได้เมื่อหุ้นที่ถือประกาศงบหรือแกว่งเกิน {season.unusual_move} เท่าของวันปกติ (ไม่เกิน {season.stock_answers} ครั้ง รวม {season.stock_turnover_pct}% ของพอร์ตต่อรอบ)
+          และเมื่อ S&P 500 แกว่งเกิน {season.market_move_pct}% VIX ข้าม {season.vix_level} หรือคุณประกาศข่าวใหญ่ (ไม่เกิน {season.wide_answers} ครั้ง ครั้งละ {season.wide_turnover_pct}%) ได้ราคาเปิดถัดไปหลังตอบเสมอ
+        </li>
+      )}
       <li>ลงจากจุดสูงสุด {season.half_at_pct}% ระบบขายครึ่งหนึ่ง ลงถึง {season.cash_at_pct}% ขายทั้งหมดจนถึงรอบหน้า ตัวเทียบไม่ใช้กฎนี้</li>
       <li>“เทียบ SPY” คือผลตอบแทนที่มากหรือน้อยกว่า SPY เป็นจุดเปอร์เซ็นต์ และเป็นตัวตัดสินอันดับ</li>
       <li>“ชนะพอร์ตสุ่ม” คือชนะกี่เปอร์เซ็นต์ของพอร์ตที่สุ่มหุ้นจากรายชื่อเดียวกัน {season.random_books.toLocaleString()} ชุด ราว 50% แปลว่าไม่ต่างจากโชค</li>
@@ -300,6 +308,7 @@ export default function Arena() {
       { id: 'ranking', name: 'อันดับ' },
       ...(chart ? [{ id: 'chart' as const, name: 'กราฟ' }] : []),
       ...(debate ? [{ id: 'debate' as const, name: 'คืนถก' }] : []),
+      ...(events ? [{ id: 'events' as const, name: 'เหตุการณ์' }] : []),
       ...(canGuess ? [{ id: 'guess' as const, name: 'ทายผล' }] : []),
       ...(rules ? [{ id: 'rules' as const, name: 'กติกา' }] : []),
     ]
@@ -336,14 +345,14 @@ export default function Arena() {
                 </p>
               </>
             ) : (
-              <div role="group" aria-label="รายละเอียดของสนาม" className="flex min-w-0 flex-1 flex-wrap gap-0.5 wide:gap-1">
+              <div role="group" aria-label="รายละเอียดของสนาม" className="flex min-w-0 flex-1 flex-wrap gap-0.5">
                 {tabs.map(({ id, name }) => (
                   <button
                     key={id}
                     type="button"
                     aria-pressed={current === id}
                     onClick={() => openTab(id)}
-                    className={`min-h-9 rounded-xl px-2.5 text-xs font-semibold wide:px-3 ${current === id ? 'bg-white text-slate-900' : 'text-slate-200 hover:bg-white/15'}`}
+                    className={`min-h-9 rounded-xl px-2 text-xs font-semibold beside:px-2.5 ${current === id ? 'bg-white text-slate-900' : 'text-slate-200 hover:bg-white/15'}`}
                   >
                     {name}
                   </button>
@@ -354,7 +363,7 @@ export default function Arena() {
           </div>
           {!folded && (
             <div key={selected ?? current} className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-4 [container-type:inline-size]">
-              {selected ? <ContestantPanel id={selected} version={version} /> : (
+              {selected ? <ContestantPanel id={selected} version={version} standing={chosen} /> : (
                 <>
                   {current === 'ranking' && (
                     <>
@@ -369,6 +378,7 @@ export default function Arena() {
                   )}
                   {current === 'chart' && chart}
                   {current === 'debate' && debate}
+                  {current === 'events' && events}
                   {current === 'guess' && guess}
                   {current === 'rules' && (
                     <section className="text-xs text-slate-200">
@@ -417,7 +427,8 @@ export default function Arena() {
               {records}
             </>
           )}
-          {shown && <div className="[container-type:inline-size]"><ContestantPanel id={shown} version={version} /></div>}
+          {shown && <div className="[container-type:inline-size]"><ContestantPanel id={shown} version={version} standing={arena.standings.find((r) => r.id === shown)} /></div>}
+          {events}
           <details className="rounded-2xl border border-edge bg-white px-4 py-3 text-xs text-slate-700">
             <summary className="cursor-pointer font-semibold text-slate-800">กติกาและวิธีอ่านผล</summary>
             {rules}

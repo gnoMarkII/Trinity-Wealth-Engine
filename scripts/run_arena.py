@@ -1,6 +1,7 @@
 """Do whatever is due in the simulated stock league: book finished sessions, open the month's round.
 
-Made to be run every 30 minutes by the Windows task of register_arena_task.ps1; extra runs change nothing.
+The web server runs this every 30 minutes (api/workers/arena_worker.py). The Windows task of register_arena_task.ps1
+can do so too, for days on which the server is off; extra runs change nothing.
 Exit code: 0 done or nothing to do, 1 something has to be tried again.
 """
 from __future__ import annotations

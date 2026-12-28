@@ -6,7 +6,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
-from core.arena.models import Bar, Contestant, Correction, DayValue, Pick, Rules, Session, Settlement, Stock, Trade
+from core.arena.events import Happening
+from core.arena.models import Bar, Change, Contestant, Correction, DayValue, Pick, Rules, Session, Settlement, Stock, Trade
 from core.arena.stock_card import Research
 
 
@@ -108,6 +109,63 @@ class Prediction:
 
 
 @dataclass(frozen=True)
+class Announcement:
+    """News the user brings to everybody."""
+
+    number: int
+    title: str
+    detail: str
+    link: str
+    made_at: datetime
+
+
+@dataclass(frozen=True)
+class EventBatch:
+    """What was found at one time; everybody it concerns answers all of it at once."""
+
+    number: int
+    round_number: int
+    day: date  # the Thai day under which its data and answers are kept
+    found_at: datetime
+    happenings: Tuple[Happening, ...]
+    missed: bool = False  # found too late to be answered
+
+    @property
+    def is_wide(self) -> bool:
+        return any(h.is_wide for h in self.happenings)
+
+
+@dataclass(frozen=True)
+class EventAnswer:
+    event_number: int
+    contestant_id: str
+    # changed, kept, failed (no valid answer), quota, stopped (sold out by the drawdown rule), missed or
+    # unconcerned (holds none of the stocks)
+    status: str
+    answered_at: datetime
+    changes: Tuple[Change, ...] = ()
+    why: str = ""
+    fill_on: Optional[date] = None  # only with changes
+    cites: Mapping[str, Sequence[Any]] = field(default_factory=dict)  # by stock
+    seed: Optional[int] = None  # of the monkey
+    model: Optional[str] = None
+    stocks: Tuple[Stock, ...] = ()  # bought by the monkey from outside the round's lists
+
+    @property
+    def was_asked(self) -> bool:
+        return self.status in {"changed", "kept", "failed"}
+
+
+@dataclass(frozen=True)
+class Report:
+    """Results a company has published."""
+
+    day: date
+    eps: Decimal
+    expected: Optional[Decimal]
+
+
+@dataclass(frozen=True)
 class RoundPacket:
     """What was frozen when the round opened."""
 
@@ -177,8 +235,8 @@ class ArenaStorePort(Protocol):
 
     def end_lease(self, season_id: int, holder: str) -> None: ...
 
-    def preparation(self, season_id: int, day: date) -> Dict[str, Any]:
-        """Parts frozen for the round of that day, by name."""
+    def preparation(self, season_id: int, day: date, part: Optional[str] = None) -> Dict[str, Any]:
+        """Parts frozen on that day, by name; with `part` only that one is read."""
         ...
 
     def save_preparation(self, season_id: int, holder: str, day: date, part: str, payload: Mapping[str, Any]) -> None:
@@ -194,6 +252,26 @@ class ArenaStorePort(Protocol):
         ...
 
     def decisions(self, season_id: int) -> List[Decision]: ...
+
+    def announcements(self, season_id: int) -> List[Announcement]: ...
+
+    def add_announcement(self, season_id: int, title: str, detail: str, link: str, now: datetime) -> Optional[Announcement]:
+        """None when the season is not active."""
+        ...
+
+    def events(self, season_id: int) -> List[EventBatch]: ...
+
+    def add_event(self, season_id: int, holder: str, batch: EventBatch) -> None:
+        """Raises LeaseLostError."""
+        ...
+
+    def event_answers(self, season_id: int) -> List[EventAnswer]:
+        """In the order of event."""
+        ...
+
+    def add_event_answer(self, season_id: int, holder: str, answer: EventAnswer) -> None:
+        """Raises LeaseLostError, also when the day it fills on has been booked."""
+        ...
 
     def packets(self, season_id: int) -> Dict[int, RoundPacket]:
         """By round number."""
@@ -250,6 +328,14 @@ class ResearchPort(Protocol):
 
         Raises ResearchUnavailableError.
         """
+        ...
+
+    def reports(self, symbols: Sequence[str], since: date) -> Dict[str, List[Report]]:
+        """Results published on or after `since`, once their figures are out. Raises ResearchUnavailableError."""
+        ...
+
+    def background(self, symbol: str, has_report: bool) -> Dict[str, Any]:
+        """Headlines about a stock and, after results, what it did after earlier ones. Empty when nothing is found."""
         ...
 
     def macro(self, today: date, max_age: int) -> Dict[str, Any]:

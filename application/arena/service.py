@@ -1,6 +1,6 @@
 """Runs the league: opens rounds, books finished sessions and reads the standings.
 
-The scheduled job calls `run`; it may be called any number of times. The web only reads, starts and stops.
+The background job calls `run`; it may be called any number of times. The web only reads, starts and stops.
 """
 from __future__ import annotations
 
@@ -13,8 +13,13 @@ from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequ
 
 from application.arena.ai_round import AiRound, Portfolio, Preparing, RoundStart
 from application.arena.ai_talk import cited_values, round_talk
+from application.arena.books import SeasonBooks, held_symbols, order_symbols
+from application.arena.event_desk import EventDesk
+from application.arena.event_view import events_view, headline, last_week, weather
 from application.arena.ports import (
     AiNotReadyError,
+    Announcement,
+    EventBatch,
     ArenaError,
     ArenaPricesPort,
     ArenaStorePort,
@@ -22,6 +27,7 @@ from application.arena.ports import (
     Decision,
     Prediction,
     PricesUnavailableError,
+    ResearchPort,
     Round,
     RoundPacket,
     Season,
@@ -32,7 +38,7 @@ from application.arena.ports import (
 )
 from core.arena import scoring
 from core.arena.debate import borrowed_stocks
-from core.arena.ledger import halted, replay
+from core.arena.ledger import halted
 from core.arena.models import (
     BENCHMARK,
     CONTESTANTS,
@@ -62,6 +68,7 @@ from core.arena.rules import (
     sessions_between,
     violations,
 )
+from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ, NY_TZ, get_last_completed_regular_session, get_nyse_close_time
 
 log = logging.getLogger(__name__)
@@ -74,26 +81,20 @@ NO_ACTION = Bar(open=None, close=Decimal(0))
 BANDS = {"low": Decimal("0.1"), "middle": Decimal("0.5"), "high": Decimal("0.9")}
 
 
-@dataclass(frozen=True)
-class _Books:
-    """All orders of a season, ready to be worked out."""
-
-    contestants: Mapping[str, Tuple[Rebalance, ...]]
-    random: Sequence[Tuple[Rebalance, ...]]
-
-
 class ArenaService:
     def __init__(
         self,
         store: ArenaStorePort,
         prices: ArenaPricesPort,
         stock_list: StockListPort,
+        research: ResearchPort,
         ai: AiRound,
         *,
         enabled: bool,
         rules: Rules = Rules(),
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         new_seed: Callable[[], int] = lambda: secrets.randbelow(2**31),
+        notify: Callable[[str, str], None] = lambda title, text: None,
     ) -> None:
         self._store = store
         self._prices = prices
@@ -103,6 +104,8 @@ class ArenaService:
         self._rules = rules
         self._clock = clock
         self._new_seed = new_seed
+        self._notify = notify
+        self._events = EventDesk(store, prices, research, ai, clock, new_seed, self._tell_events)
 
     # --- what the user does ----------------------------------------------------------------------
 
@@ -123,13 +126,27 @@ class ArenaService:
         season = self._store.latest_season()
         if season is None or season.status != "active":
             raise SeasonConflictError("ไม่มีฤดูกาลที่กำลังแข่ง")
-        if symbol not in self._halted(season):
+        if symbol not in self._halted(SeasonBooks(self._store, season)):
             raise SeasonConflictError(f"{symbol} ไม่ได้อยู่ในรายชื่อที่รอยืนยันราคา")
         now = self._clock()
         settlement = Settlement(symbol, price, source, now, fill_day(now))
         if not self._store.add_settlement(season.id, settlement):
             raise SeasonConflictError(f"ยืนยันราคาของ {symbol} ไปแล้ว")
         return settlement
+
+    def announce(self, title: str, detail: str, link: str) -> Announcement:
+        """News for all contestants. The background job lets them answer it."""
+        season = self._store.latest_season()
+        if season is None or season.status != "active" or not self._store.rounds(season.id):
+            raise SeasonConflictError("ประกาศได้เมื่อผู้แข่งเลือกหุ้นแล้วเท่านั้น")
+        if not scan_untrusted_text(f"{title}\n{detail}").is_safe:
+            raise ValueError("ข้อความนี้มีส่วนที่คล้ายคำสั่งถึง AI ลองเขียนใหม่เป็นข่าวล้วน ๆ")
+        if any(a.title.casefold() == title.casefold() for a in self._store.announcements(season.id)):
+            raise SeasonConflictError("ประกาศเรื่องนี้ไปแล้ว")
+        made = self._store.add_announcement(season.id, title, detail, link, self._clock())
+        if made is None:
+            raise SeasonConflictError("ไม่มีฤดูกาลที่กำลังแข่ง")
+        return made
 
     def predict(self, number: int, champion: str, below_monkey: Optional[str]) -> Prediction:
         """The user's guess about the coming round, or about today's until orders close. It cannot be changed."""
@@ -146,7 +163,11 @@ class ArenaService:
             raise SeasonConflictError("ทายรอบนี้ไปแล้ว แก้คำทายไม่ได้")
         return prediction
 
-    # --- the scheduled job -----------------------------------------------------------------------
+    # --- the background job ----------------------------------------------------------------------
+
+    def is_playing(self) -> bool:
+        season = self._store.latest_season() if self._enabled else None
+        return season is not None and season.status == "active"
 
     def run(self) -> Dict[str, Any]:
         """Do whatever is due. A problem in one part does not keep the other from being done."""
@@ -155,12 +176,15 @@ class ArenaService:
         season = self._store.latest_season()
         if season is None or season.status != "active":
             return {"status": "no_season"}
-        done: Dict[str, Any] = {"status": "ok", "booked": [], "opened_round": None}
+        done: Dict[str, Any] = {"status": "ok", "booked": [], "opened_round": None, "events": []}
         problems = []
-        waiting = None
+        books_in_order = False
+        waiting = []
         started = self._clock()
+        finished = self._rounds_finished(season)
         try:
             done["booked"] = [day.isoformat() for day in self._book_sessions(season)]
+            books_in_order = True
         except ArenaError as exc:
             problems.append(str(exc))
         except Exception:
@@ -169,19 +193,62 @@ class ArenaService:
         try:
             done["opened_round"] = self._open_round(season, started)
         except AiNotReadyError as exc:
-            waiting = str(exc)
+            waiting.append(str(exc))
         except ArenaError as exc:
             problems.append(str(exc))
         except Exception:
             log.exception("[ARENA] | opening a round failed | season %d", season.id)
             problems.append("เปิดรอบไม่สำเร็จ ดูรายละเอียดใน log")
+        if books_in_order:  # answers are limited by what is held
+            try:
+                found = self._events.run(season, started)
+                done["events"] = [headline(h) for batch in found for h in batch.happenings]
+            except AiNotReadyError as exc:
+                waiting.append(str(exc))
+            except ArenaError as exc:
+                problems.append(str(exc))
+            except Exception:
+                log.exception("[ARENA] | events failed | season %d", season.id)
+                problems.append("ตรวจเหตุการณ์ไม่สำเร็จ ดูรายละเอียดใน log")
+            self._tell_results(season, finished, started)
         error = " / ".join(problems) or None
-        self._store.note_run(season.id, self._clock(), " / ".join(filter(None, [error, waiting])) or None)
+        self._store.note_run(season.id, self._clock(), " / ".join(filter(None, [error, *waiting])) or None)
         if error:
             done.update(status="problem", error=error)
         elif waiting:
-            done.update(status="preparing", waiting_for=waiting)
+            done.update(status="preparing", waiting_for=" / ".join(waiting))
         return done
+
+    def _rounds_finished(self, season: Season) -> int:
+        days = sorted(self._store.random_values(season.id))
+        latest = self._store.latest_season()
+        return _finished_rounds(self._store.rounds(season.id), days, season if latest is None else latest)
+
+    def _tell_events(self, found: Sequence[EventBatch]) -> None:
+        """Called once, when they are stored: answering them may fail and be tried again."""
+        if news := [headline(h) for batch in found if not batch.missed for h in batch.happenings]:
+            try:
+                self._notify("สนามแข่งพอร์ต: มีเหตุการณ์", " · ".join(news[:4]))
+            except Exception:
+                log.exception("[ARENA] | the notice of an event was not sent")
+
+    def _tell_results(self, season: Season, finished_before: int, started: datetime) -> None:
+        """A notice when a round has ended, and once a week."""
+        try:
+            finished = self._rounds_finished(season)
+            if finished > finished_before:
+                champion = self.overview()["rounds"][finished - 1]["champion"]
+                name = next((c.name for c in self._store.contestants(season.id) if c.id == champion), None)
+                self._notify(f"สนามแข่งพอร์ต: จบรอบที่ {finished}", f"แชมป์ประจำรอบคือ {name}" if name else "รอบนี้ไม่มีแชมป์เดี่ยว")
+            week = last_week(SeasonBooks(self._store, season))
+            if week is None or self._clock().astimezone(BANGKOK_TZ).date() - week["last_day"] > timedelta(days=3):
+                return
+            if "week" not in self._store.preparation(season.id, week["last_day"], "week"):
+                with self._ai.preparing(season, week["last_day"], started) as work:
+                    work.freeze("week", lambda: {"lines": week["lines"]})
+                self._notify("สนามแข่งพอร์ต: สรุปสัปดาห์", " · ".join(week["lines"]))
+        except Exception:
+            log.exception("[ARENA] | the notice was not sent | season %d", season.id)
 
     # Opening a round ------------------------------------------------------------------------------
 
@@ -297,10 +364,10 @@ class ArenaService:
 
     def _weights_held(self, season: Season, rounds: Sequence[Round], names: Sequence[str]) -> Dict[str, Dict[str, Decimal]]:
         """Share of each stock at the last booked close, rounded down so that holding on is never buying."""
-        books = self._books(season, rounds)
-        wanted = {name: orders for name, orders in books.contestants.items() if name in names}
+        books = SeasonBooks(self._store, season, rounds)
         found = {}
-        for name, book in self._replay_stored(season, replace(books, contestants=wanted, random=())).items():
+        for name in names:
+            book = books.now[name]
             value = book.days[-1].value if book.days else season.rules.start_cash
             weights = {h.symbol: (h.shares * h.price / value).quantize(WEIGHT_STEP, ROUND_DOWN) for h in book.holdings}
             found[name] = {symbol: weight for symbol, weight in weights.items() if weight}
@@ -326,7 +393,8 @@ class ArenaService:
         rounds = self._store.rounds(season.id)
         if not rounds:
             return []
-        old = self._store.sessions(season.id)
+        books = SeasonBooks(self._store, season, rounds)
+        old = books.sessions
         last = old[-1].day if old else None
         end = _last_day(rounds, season.rules)
         due = _due_days(next_session(last) if last else rounds[0].fill_on, end, now)
@@ -334,18 +402,15 @@ class ArenaService:
             self._end_if_over(season, last, end, now)
             return []
 
-        books = self._books(season, rounds)
-        corrections = self._store.corrections(season.id)
-        settlements = self._store.settlements(season.id)
         # Random books draw from the pool, which the equal-weight book holds whole, so it speaks for them.
-        before = self._work_out(replace(books, random=()), old, season.rules, corrections, settlements)
-        stuck = halted(before.values(), season.rules)
-        wanted = {BENCHMARK}
-        for book in before.values():
-            wanted.update(h.symbol for h in book.holdings)
+        before = [*books.now.values(), *books.shadows_now()]
+        stuck = halted(before, season.rules)
+        # A day is priced once and for all, so everything that may ever be asked about it has to be in here.
+        wanted = {BENCHMARK, *held_symbols(before), *order_symbols(books.orders, last), *books.shadow_symbols()}
+        for book in before:
             wanted.update(book.waiting)
-        for orders in (*books.contestants.values(), *books.random):
-            wanted.update(p.symbol for order in orders if last is None or order.fill_on > last for p in order.picks)
+        if last is None or rounds[-1].fill_on > last:
+            wanted.update(p.symbol for orders in books.random_orders for p in orders[-1].picks)
 
         # Nothing is locked while the prices are being fetched.
         fetched = self._prices.fetch(sorted(wanted), min(due) - LOOK_BACK)
@@ -353,20 +418,20 @@ class ArenaService:
         if not new:
             self._end_if_over(season, settled_to, end, now)
             return []
-        corrections = [*corrections, *_late_actions(old, fetched, new[0].day, corrections)]
-        after = self._work_out(books, [*old, *new], season.rules, corrections, settlements)
+        corrections = [*books.corrections, *_late_actions(old, fetched, new[0].day, books.corrections)]
+        sessions = [*old, *new]
+        after = {name: books.work_out(name, sessions, corrections) for name in books.orders}
         self._check_booked_days(season, after)
+        drawn = [books.random_book(orders, sessions, corrections) for orders in books.random_orders]
 
         fresh = {session.day for session in new}
-        first_random = len(books.contestants)
-        results = list(after.values())
         booking = Booking(
             sessions=new,
             corrections=[c for c in corrections if c.booked_on in fresh],
-            values={name: [d for d in after[name].days if d.day in fresh] for name in books.contestants},
-            trades={name: [t for t in after[name].trades if t.day in fresh] for name in books.contestants},
+            values={name: [d for d in book.days if d.day in fresh] for name, book in after.items()},
+            trades={name: [t for t in book.trades if t.day in fresh] for name, book in after.items()},
             random_values={
-                session.day: sorted(book.days[len(old) + i].value for book in results[first_random:])
+                session.day: sorted(book.days[len(old) + i].value for book in drawn)
                 for i, session in enumerate(new)
             },
         )
@@ -379,36 +444,6 @@ class ArenaService:
     def _end_if_over(self, season: Season, settled_to: Optional[date], end: Optional[date], now: datetime) -> None:
         if end is not None and settled_to is not None and settled_to >= end:
             self._store.end_season(season.id, "finished", now)
-
-    def _books(self, season: Season, rounds: Sequence[Round]) -> _Books:
-        fills = {r.number: r.fill_on for r in rounds}
-        contestants: Dict[str, List[Rebalance]] = {c.id: [] for c in self._store.contestants(season.id)}
-        for d in self._store.decisions(season.id):
-            contestants[d.contestant_id].append(Rebalance(fills[d.round_number], d.picks, keep=d.status == "kept"))
-        drawn = [
-            [Rebalance(fills[number], book_picks(symbols, season.rules)) for symbols in packet.random_books]
-            for number, packet in sorted(self._store.packets(season.id).items())
-        ]
-        return _Books({name: tuple(orders) for name, orders in contestants.items()}, list(zip(*drawn)))
-
-    def _work_out(
-        self,
-        books: _Books,
-        sessions: Sequence[Session],
-        rules: Rules,
-        corrections: Sequence[Correction],
-        settlements: Sequence[Settlement],
-    ) -> Dict[str, BookResult]:
-        """Contestants first, in their order, then the random books."""
-        benchmarks = {c.id for c in CONTESTANTS if c.is_benchmark}
-        everyone = {**books.contestants, **{f"random-{i}": orders for i, orders in enumerate(books.random)}}
-        return {
-            name: replay(
-                orders, sessions, rules,
-                drawdown_rule=name not in benchmarks, corrections=corrections, settlements=settlements,
-            )
-            for name, orders in everyone.items()
-        }
 
     def _check_booked_days(self, season: Season, results: Mapping[str, BookResult]) -> None:
         """What was booked before must come out the same, or the books can no longer be trusted."""
@@ -435,6 +470,7 @@ class ArenaService:
             "halted": [],
             "rivals": [],
             "guessing": None,
+            "weather": {"storm": False, "headline": None},
         }
         if season is None:
             return shown
@@ -467,6 +503,13 @@ class ArenaService:
                 "cost_pct": season.rules.cost_rate * 100,
                 "half_at_pct": season.rules.half_at * 100,
                 "cash_at_pct": season.rules.cash_at * 100,
+                "unusual_move": season.rules.unusual_move,
+                "market_move_pct": season.rules.market_move * 100,
+                "vix_level": season.rules.vix_level,
+                "stock_answers": season.rules.stock_answers,
+                "stock_turnover_pct": season.rules.stock_turnover * 100,
+                "wide_answers": season.rules.wide_answers,
+                "wide_turnover_pct": season.rules.wide_turnover * 100,
                 "created_at": season.created_at,
                 "last_run_at": season.last_run_at,
                 "last_error": season.last_error,
@@ -499,10 +542,12 @@ class ArenaService:
             ))))
             for ai, formula in RIVALS if ai in gains and formula in gains
         ]
-        halted_now = self._halted(season)
+        books = SeasonBooks(self._store, season, rounds)
+        halted_now = self._halted(books)
+        shown["weather"] = weather(books, self._store.events(season.id))
         names = self._stocks(season)
         shown.update(
-            standings=self._standings(season, contestants, values, random_values[days[-1]], gains, champions),
+            standings=self._standings(season, contestants, books, values, random_values[days[-1]], gains, champions),
             chart=_chart(days, contestants, values, random_values, season.rules.start_cash),
             halted=[
                 {
@@ -542,6 +587,15 @@ class ArenaService:
             "history": history,
         }
 
+    def events(self) -> Dict[str, Any]:
+        """Every event of the season with what each contestant did, newest first, and the past week."""
+        season = self._store.latest_season()
+        if season is None:
+            return {"can_announce": False, "reveal_after": self._rules.reveal_after, "events": [], "waiting": [], "week": None}
+        return events_view(
+            SeasonBooks(self._store, season), self._store.events(season.id), self._store.announcements(season.id), self._stocks(season)
+        )
+
     def talk(self, number: int) -> Dict[str, Any]:
         """How the AI contestants chose in one round."""
         season = self._store.latest_season()
@@ -556,6 +610,7 @@ class ArenaService:
         self,
         season: Season,
         contestants: Sequence[Contestant],
+        books: SeasonBooks,
         values: Mapping[str, Sequence[Any]],
         random_now: Sequence[Decimal],
         gains: Mapping[str, Sequence[Decimal]],
@@ -565,6 +620,7 @@ class ArenaService:
         trades = self._store.trades(season.id)
         total = {c.id: scoring.gain(values[c.id][-1].value, start) for c in contestants}
         players = [c for c in contestants if not c.is_benchmark]
+        effects = {c.id: books.effects(c.id) if c.kind in {"ai", "monkey"} else (None, None) for c in contestants}
         places = scoring.places({c.id: total[c.id] for c in players})
         rows = [
             {
@@ -581,6 +637,8 @@ class ArenaService:
                 "costs": sum((t.cost for t in trades.get(c.id, [])), Decimal(0)),
                 "cash_pct": values[c.id][-1].cash / values[c.id][-1].value * 100,
                 "rounds_won": sum(winner == c.id for winner in champions.values()),
+                "events_pts": effects[c.id][0],
+                "debate_pts": effects[c.id][1],
                 "behind_monkey": c.id != "monkey" and total[c.id] < total["monkey"],
             }
             for c in contestants
@@ -594,11 +652,17 @@ class ArenaService:
         if season is None or found is None:
             raise LookupError(f"ไม่พบผู้แข่ง {contestant_id}")
         rounds = self._store.rounds(season.id)
-        result = self._result_of(season, rounds, contestant_id)
+        books = SeasonBooks(self._store, season, rounds)
+        result = books.work_out(contestant_id)
         stocks = self._stocks(season)
         decisions = [d for d in self._store.decisions(season.id) if d.contestant_id == contestant_id]
         reasons = {p.symbol: p.reason for d in decisions for p in d.picks}
         cites = cited_values(self._store, season, rounds, contestant_id) if found.kind == "ai" else {}
+        latest = rounds[-1].fill_on if rounds else None
+        for answer, _ in books.adjustments(contestant_id):
+            if latest is not None and answer.fill_on >= latest:  # else chosen anew since
+                reasons.update({c.symbol: c.reason for c in answer.changes})
+                cites.update({s: list(values) for s, values in answer.cites.items()})
         value = result.days[-1].value if result.days else season.rules.start_cash
 
         def about(symbol: str) -> Dict[str, Any]:
@@ -645,30 +709,15 @@ class ArenaService:
             ],
         }
 
-    def _result_of(self, season: Season, rounds: Sequence[Round], contestant_id: str) -> BookResult:
-        books = self._books(season, rounds)
-        one = replace(books, contestants={contestant_id: books.contestants[contestant_id]}, random=())
-        return self._replay_stored(season, one)[contestant_id]
-
-    def _replay_stored(self, season: Season, books: _Books) -> Dict[str, BookResult]:
-        return self._work_out(
-            books,
-            self._store.sessions(season.id),
-            season.rules,
-            self._store.corrections(season.id),
-            self._store.settlements(season.id),
-        )
-
-    def _halted(self, season: Season) -> Dict[str, Any]:
-        books = replace(self._books(season, self._store.rounds(season.id)), random=())
-        return halted(self._replay_stored(season, books).values(), season.rules)
+    def _halted(self, books: SeasonBooks) -> Dict[str, Any]:
+        return halted([*books.now.values(), *books.shadows_now()], books.season.rules)
 
     def _stocks(self, season: Season) -> Dict[str, Stock]:
         return {
             s.symbol: s
             for _, packet in sorted(self._store.packets(season.id).items())
             for s in (*packet.pool, *packet.outside_pool)
-        }
+        } | {s.symbol: s for answer in self._store.event_answers(season.id) for s in answer.stocks}
 
 
 # --- days ----------------------------------------------------------------------------------------

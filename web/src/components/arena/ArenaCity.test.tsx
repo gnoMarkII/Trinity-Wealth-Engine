@@ -16,7 +16,7 @@ const row = (id: string, gain: number, kind: ArenaStandingDTO['kind']): ArenaSta
   beats_random_pct: 50, costs: 0, cash_pct: 0, rounds_won: 0, behind_monkey: false,
 })
 const arena: ArenaOverviewDTO = {
-  enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' }, chart: null, halted: [],
+  weather: { storm: false, headline: null }, enabled: true, season: null, next_start: { practice: '2026-12-28', season: '2027-01-04' }, chart: null, halted: [],
   players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }, { id: 'formula-value', name: 'v', kind: 'formula' }], rivals: [],
   rounds: [{ number: 1, month: '2027-01', fill_on: '2027-01-04', list_as_of: '2027-01-04', champion: null }],
   standings: [row('monkey', 5, 'monkey'), row('formula-value', -2, 'formula'), row('spy', 1, 'benchmark')],
@@ -26,12 +26,12 @@ const monkey: ArenaContestantDTO = {
   holdings: [{ symbol: 'TST', name: 'Test Inc.', sector: null, shares: 1, price: 1, value: 1, weight_pct: 100, missing_sessions: 0, reason: '', cites: [] }],
   ordered: [], trades: [],
 }
-const city = { setData: vi.fn(), select: vi.fn(), setMood: vi.fn(), talk: vi.fn(), zoom: vi.fn(), setCovered: vi.fn(), dispose: vi.fn() }
+const city = { setData: vi.fn(), select: vi.fn(), setMood: vi.fn(), setHeadline: vi.fn(), talk: vi.fn(), zoom: vi.fn(), setCovered: vi.fn(), dispose: vi.fn() }
 const onFail = vi.fn()
 
-function Page({ line = null }: { line?: DebateLine | null }) {
+function Page({ line = null, weather = arena.weather }: { line?: DebateLine | null; weather?: ArenaOverviewDTO['weather'] }) {
   const [selected, setSelected] = useState<string | null>(null)
-  return <ArenaCity arena={arena} version="1" selected={selected} onSelect={setSelected} line={line} header={<h1>สนาม</h1>} compact={false} onFail={onFail}><button type="button" onClick={() => setSelected(null)}>ดูทั้งเมือง</button></ArenaCity>
+  return <ArenaCity arena={{ ...arena, weather }} version="1" selected={selected} onSelect={setSelected} line={line} header={<h1>สนาม</h1>} compact={false} onFail={onFail}><button type="button" onClick={() => setSelected(null)}>ดูทั้งเมือง</button></ArenaCity>
 }
 const events = () => vi.mocked(createCity).mock.calls.at(-1)![1] as CityEvents
 
@@ -69,6 +69,21 @@ describe('ArenaCity', () => {
     rerender(<Page />)
     expect(city.talk).toHaveBeenLastCalledWith([{ id: 'ai-value', color: '#c2263c' }], null)
     expect(city.setMood).toHaveBeenLastCalledWith('dusk')
+  })
+
+  it('storms after a market event until the user picks another sky, and flies the news', async () => {
+    render(<Page weather={{ storm: true, headline: 'ตลาดแกว่งแรง' }} />)
+    expect(await screen.findByRole('button', { name: 'พายุ' })).toHaveAttribute('aria-pressed', 'true')
+    expect(city.setMood).toHaveBeenLastCalledWith('storm')
+    expect(city.setHeadline).toHaveBeenLastCalledWith('ตลาดแกว่งแรง')
+    await userEvent.click(screen.getByRole('button', { name: 'กลางวัน' }))
+    expect(city.setMood).toHaveBeenLastCalledWith('day')
+  })
+
+  it('offers no storm on a quiet day', async () => {
+    render(<Page />)
+    expect(await screen.findByRole('button', { name: 'ยามเย็น' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'พายุ' })).not.toBeInTheDocument()
   })
 
   it('cleans up every city it made', async () => {

@@ -19,6 +19,8 @@ class FakeResearch:
         self.written_on = None  # a function; without it the report is always of today
         self.refreshes = 0
         self.on_refresh = lambda: None
+        self.published = {}  # by stock: the reports a source would show now
+        self.reports_asked = 0
 
     def fetch(self, symbols):
         if self.down:
@@ -38,6 +40,15 @@ class FakeResearch:
         self.refreshes += 1
         still_here()
         self.on_refresh()
+
+    def reports(self, symbols, since):
+        self.reports_asked += 1
+        if self.down:
+            raise ResearchUnavailableError("no data")
+        return {s: found for s in symbols if (found := [r for r in self.published.get(s, []) if r.day >= since])}
+
+    def background(self, symbol, has_report):
+        return {"headlines": [{"date": "2027-01-05", "title": f"{symbol} in the news"}]}
 
     def macro(self, today, max_age):
         return MACRO
@@ -102,6 +113,9 @@ class FakeAi:
         return {"comments": [
             {"symbol": s["symbol"], "stance": "for", "text": f"ความเห็นของ {school}", "cites": cites()[:1]} for s in data["stocks"]
         ]}
+
+    def _event(self, school, data):
+        return {"changes": [], "why": "เหตุผลเดิมยังอยู่"}
 
     def _final(self, school, data):
         return {"keep_draft": True, "picks": [], "favourite": "", "changes": []}

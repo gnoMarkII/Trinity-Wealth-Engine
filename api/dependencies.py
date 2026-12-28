@@ -2285,7 +2285,7 @@ def get_equity_screener_service() -> EquityScreenerService:
 
 
 def get_arena_service() -> ArenaService:
-    """The simulated stock league, for the web page and for its scheduled job."""
+    """The simulated stock league, for the web page and for its background job."""
     from datetime import datetime, timezone
     from uuid import uuid4
 
@@ -2295,6 +2295,8 @@ def get_arena_service() -> ArenaService:
     from tools.arena.adapters.llm_contestant_adapter import LlmContestants
     from tools.arena.adapters.price_adapter import YahooArenaPrices
     from tools.arena.adapters.research_adapter import ArenaResearch
+    from tools.desktop_notice import show_desktop_notice
+    from tools.market.terminal_v2.adapters.rss_news_adapter import RssNewsDiscoveryAdapter
 
     def plain(found: Any) -> Any:
         return found.model_dump(mode="json") if hasattr(found, "model_dump") else found
@@ -2305,12 +2307,17 @@ def get_arena_service() -> ArenaService:
         rotation=lambda: plain(get_sector_rotation_service().latest(timeframe="weekly", tail=1)),
         calendar=lambda: plain(get_economic_calendar_service().get_calendar()),
         refresh=refresh_economy,
+        headlines=lambda symbol: RssNewsDiscoveryAdapter().get_news_candidates(symbol, limit=25).items,
+        after_reports=lambda symbol: get_event_study_service().run_event_study(symbol, "earnings", horizons=[5]),
+        talked_about=lambda: get_stock_buzz_service().current()["stocks"],
     )
     return ArenaService(
         store=store,
         prices=YahooArenaPrices(),
         stock_list=ScreenerStockList(get_equity_screener_service()),
+        research=research,
         ai=AiRound(store, research, LlmContestants(), lambda: datetime.now(timezone.utc), lambda: uuid4().hex),
+        notify=show_desktop_notice,
         enabled=arena_enabled(),
     )
 

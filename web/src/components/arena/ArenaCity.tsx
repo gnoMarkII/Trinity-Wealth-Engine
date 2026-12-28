@@ -14,6 +14,7 @@ const MOODS: { id: CityMood; name: string }[] = [
   { id: 'dusk', name: 'ยามเย็น' },
   { id: 'night', name: 'กลางคืน' },
 ]
+const STORM: (typeof MOODS)[number] = { id: 'storm', name: 'พายุ' }
 const TAG = 'absolute left-0 top-0 whitespace-nowrap rounded-full border border-white/20 bg-slate-950/75 text-white'
 
 /** Nearly solid, so that text stays readable over a bright city */
@@ -53,7 +54,7 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
   const labelsRef = useRef(new Map<string, HTMLElement>())
   const eventsRef = useRef({ onSelect, onFail })
   const [city, setCity] = useState<City | null>(null)
-  const [mood, setMood] = useState<CityMood>('dusk')
+  const [mood, setMood] = useState<CityMood | null>(null)
   const [books, setBooks] = useState<{ version: string; found: Record<string, ArenaContestantDTO> } | null>(null)
   const hasRound = arena.rounds.length > 0
 
@@ -136,8 +137,13 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
     city?.talk(talkers, line?.speaker ?? null)
   }, [city, arena, line])
   // They argue in the evening before the first trade
-  const shownMood = line ? 'night' : mood
+  const { storm, headline } = arena.weather
+  // The market's mood until the user picks another
+  const chosenMood = mood === 'storm' && !storm ? 'dusk' : (mood ?? (storm ? 'storm' : 'dusk'))
+  const shownMood = line ? 'night' : chosenMood
   useEffect(() => city?.setMood(shownMood), [city, shownMood])
+
+  useEffect(() => city?.setHeadline(headline ?? null), [city, headline])
 
   const label = useCallback((key: string) => (element: HTMLElement | null) => {
     if (element) labelsRef.current.set(key, element)
@@ -147,13 +153,13 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
   const controls = city && (
     <div className="pointer-events-auto flex items-center gap-2">
       <div role="group" aria-label="บรรยากาศ" className="flex rounded-full border border-white/20 bg-slate-950/80 p-1">
-        {MOODS.map(({ id, name }) => (
+        {(storm ? [...MOODS, STORM] : MOODS).map(({ id, name }) => (
           <button
             key={id}
             type="button"
-            aria-pressed={mood === id}
+            aria-pressed={chosenMood === id}
             onClick={() => setMood(id)}
-            className={`min-h-8 rounded-full px-3 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${mood === id ? 'bg-white text-slate-900' : 'text-white hover:bg-white/15'}`}
+            className={`min-h-8 rounded-full px-3 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${chosenMood === id ? 'bg-white text-slate-900' : 'text-white hover:bg-white/15'}`}
           >
             {name}
           </button>
@@ -216,6 +222,7 @@ export default function ArenaCity({ arena, version, selected, onSelect, line, he
         <div ref={barRef} className="flex flex-col items-start gap-2 beside:pointer-events-none beside:absolute beside:bottom-3 beside:left-3 beside:right-[23.5rem] wide:right-[27.5rem]">
           {!line && controls}
           <p className={`${GLASS} hidden px-3 py-1.5 text-xs text-slate-200 beside:block`}>
+            {!line && headline && <strong className="block text-white">ข่าวล่าสุด: {headline}</strong>}
             {line ? 'AI ทั้งสี่ส่งร่างพอร์ตแล้วมาถกกันบนเวทีลอยฟ้าเหนือเมือง ก่อนตัดสินใจครั้งสุดท้าย' : caption(model, tower, hasRound)}
           </p>
         </div>

@@ -42,6 +42,18 @@ class Rules:
     alike_before: int = 25
     alike_after: int = 35
     macro_max_age: int = 7  # days, for the report; older ones leave only the raw numbers
+    # Events during the month
+    usual_days: int = 60  # sessions that say how much a stock normally moves against the index
+    unusual_move: Decimal = Decimal("3")  # times the normal move
+    market_move: Decimal = Decimal("0.03")  # of the index in one session
+    vix_level: Decimal = Decimal("30")
+    market_quiet: int = 10  # sessions between two market events
+    event_max_age: int = 3  # sessions; what is found later is only noted as missed
+    stock_answers: int = 10  # a round, for events of single stocks
+    stock_turnover: Decimal = Decimal("0.25")  # of the portfolio, over all of them
+    wide_answers: int = 4  # a round, for events of the market and the world
+    wide_turnover: Decimal = Decimal("0.25")  # each
+    reveal_after: int = 5  # sessions until the page says what an answer was worth
 
     def to_dict(self) -> Dict[str, Any]:
         return {f.name: v if isinstance(v := getattr(self, f.name), int) else str(v) for f in fields(self)}
@@ -122,6 +134,24 @@ class Rebalance:
 
 
 @dataclass(frozen=True)
+class Change:
+    """One stock in an answer to an event. Weights are shares of the whole portfolio."""
+
+    symbol: str
+    from_weight: Decimal  # when it was decided
+    to_weight: Decimal
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class Adjustment:
+    """Trades in single stocks between two rounds, at the first open on or after `fill_on`."""
+
+    fill_on: date
+    changes: Tuple[Change, ...]
+
+
+@dataclass(frozen=True)
 class Correction:
     """A dividend or split the source published after its session had been booked."""
 
@@ -148,7 +178,7 @@ class Trade:
     day: date
     symbol: str
     side: str  # buy or sell
-    reason: str  # rebalance, drawdown or settlement
+    reason: str  # rebalance, event, drawdown or settlement
     shares: Decimal
     price: Decimal
     cost: Decimal
@@ -178,6 +208,7 @@ class BookResult:
     waiting: Tuple[str, ...]  # symbols with an order that has no price yet
     dividends: Decimal
     stop_level: Optional[Decimal] = field(default=None)  # drawdown rule that fired this round
+    selling: Mapping[str, Decimal] = field(default_factory=dict)  # part of each stock the drawdown rule sells next
 
     @property
     def costs(self) -> Decimal:

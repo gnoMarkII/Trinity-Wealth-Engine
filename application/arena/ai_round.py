@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 GIVE_UP_FROM = time(19, 0)
 LAST_CALL = time(19, 50)
 LEASE = timedelta(minutes=15)
-# The Windows task ends a run after 25 minutes, so what may take long is left to the next one.
+# A run is ended after 25 minutes, so what may take long is left to the next one.
 START_STEPS_FOR = timedelta(minutes=15)
 START_RESEARCH_FOR = timedelta(minutes=10)
 STEP_SECONDS = 6 * 60
@@ -55,7 +55,7 @@ AT_ONCE = 4
 ECONOMY_TRIES = 2  # a day; after that the latest report is used, or the numbers alone when it is too old
 GO_ON_AFTER_ECONOMY = timedelta(minutes=5)  # the stock list may need the rest of the run
 # An answer and its corrections. The portfolio rests on all but the notes, so those get more.
-ATTEMPTS = {"shortlist": 4, "notes": 2, "draft": 4, "comment": 4, "final": 4}
+ATTEMPTS = {"shortlist": 4, "notes": 2, "draft": 4, "comment": 4, "final": 4, "event": 3}
 FETCH_AT_ONCE = 8  # stocks between two extensions of the lease
 MOST_MISSING = Decimal("0.25")  # of the stocks; more is the source failing
 
@@ -81,7 +81,7 @@ class Portfolio:
 
 
 @dataclass(frozen=True)
-class _Job:
+class Job:
     contestant: Contestant
     step: str  # name of the answer, once per contestant and day
     task: str  # name of the instructions
@@ -180,8 +180,12 @@ class Preparing:
         if not self._store.take_lease(self._season.id, self.holder, now, now + LEASE):
             raise LeaseLostError("งานอีกชุดกำลังเตรียมรอบนี้อยู่")
 
+    def on(self, day: date) -> "Preparing":
+        """The same run, working with what is kept under another day."""
+        return Preparing(self._store, self._research, self._ai, self._clock, self.holder, self._season, day, self._started)
+
     def part(self, name: str) -> Optional[Dict[str, Any]]:
-        return self._store.preparation(self._season.id, self._day).get(name)
+        return self._store.preparation(self._season.id, self._day, name).get(name)
 
     def freeze(self, name: str, make: Callable[[], Mapping[str, Any]]) -> Dict[str, Any]:
         """The saved part, made now if there is none. Always read back, so every run sees the same."""
@@ -219,7 +223,6 @@ class Preparing:
         """Raises AiNotReadyError when another run is needed."""
         if not contestants:
             return {}
-        rules = self._season.rules
         listed = self._shortlists(contestants, start)
         in_pool = set(start.pool)
         wanted = {s for symbols in listed.values() for s in symbols}
@@ -228,22 +231,25 @@ class Preparing:
         cards = self._cards([*finalists, *sorted(held - in_pool)], start)
         desks = self._notes(contestants, start, listed, [cards[s] for s in finalists], cards, number)
         drafts = self._drafts([d for d in desks if d.cards], start)
+        books = {d.contestant.id: self._to_trade(d, drafts[d.contestant.id].picks) for d in desks if d.contestant.id in drafts}
+        # Kept, because what the debate was worth is the difference to these.
+        self.freeze("drafts", lambda: {c: [[p.symbol, str(p.weight), p.hold] for p in picks] for c, picks in books.items()})
         debated = self._debate([d for d in desks if d.contestant.id in drafts], drafts, start)
         found = {}
         for desk in desks:
-            draft = drafts.get(desk.contestant.id)
-            if draft is None:
+            if desk.contestant.id not in books:
                 found[desk.contestant.id] = Portfolio((), "kept")
                 continue
-            talked = desk.contestant.id in debated
-            picks = debated[desk.contestant.id] if talked else draft.picks
-            sectors = {s: c.sector for s, c in desk.cards.items()}
-            stay = must_not_buy(picks, sectors, desk.buyable, rules)
-            found[desk.contestant.id] = Portfolio(
-                tuple(Pick(p.symbol, p.weight, p.reason, hold=p.symbol in stay) for p in picks),
-                "debated" if talked else "undebated",
-            )
+            if desk.contestant.id in debated:
+                found[desk.contestant.id] = Portfolio(self._to_trade(desk, debated[desk.contestant.id]), "debated")
+            else:
+                found[desk.contestant.id] = Portfolio(books[desk.contestant.id], "undebated")
         return found
+
+    def _to_trade(self, desk: _Desk, picks: Sequence[Pick]) -> Tuple[Pick, ...]:
+        """With a mark on those that may only stay or shrink."""
+        stay = must_not_buy(picks, {s: c.sector for s, c in desk.cards.items()}, desk.buyable, self._season.rules)
+        return tuple(replace(p, hold=p.symbol in stay) for p in picks)
 
     def _shortlists(self, contestants: Sequence[Contestant], start: RoundStart) -> Dict[str, List[str]]:
         rules = self._season.rules
@@ -266,7 +272,7 @@ class Preparing:
             return problems
 
         jobs = [
-            _Job(c, "shortlist", "shortlist", {
+            Job(c, "shortlist", "shortlist", {
                 "wanted": {"stocks": rules.proposals, "own_list": rules.shortlist, "most_of_one_sector": rules.shortlist_per_sector},
                 "economy": start.macro,
                 "your_portfolio": self._held_view(start.held.get(c.id, {}), set(start.pool)),
@@ -288,14 +294,7 @@ class Preparing:
 
     def _cards(self, symbols: Sequence[str], start: RoundStart) -> Dict[str, Card]:
         raw = self.freeze("research", lambda: self._fetch(symbols))
-        cards = {}
-        for symbol in symbols:
-            row, found = start.rows[symbol], raw.get(symbol)
-            research = None if found is None else Research(
-                found["values"], frozenset(found["not_used"]), found["topics"], found["warnings"], found["as_of"]
-            )
-            cards[symbol] = make_card(symbol, row["name"], row["sector"], row["values"], row["flags"], research)
-        return cards
+        return cards_from(symbols, start.rows, raw)
 
     def _fetch(self, symbols: Sequence[str]) -> Dict[str, Any]:
         if self._clock() - self._started > START_RESEARCH_FOR:
@@ -312,13 +311,7 @@ class Preparing:
         except ResearchUnavailableError as exc:
             if self._local_time() < GIVE_UP_FROM:
                 raise AiNotReadyError(f"{exc} จะลองใหม่") from exc
-        return {
-            symbol: {
-                "values": dict(r.values), "not_used": sorted(r.not_used), "topics": {k: dict(v) for k, v in r.topics.items()},
-                "warnings": list(r.warnings), "as_of": r.as_of,
-            }
-            for symbol, r in found.items()
-        }
+        return to_keep(found)
 
     def _notes(
         self, contestants: Sequence[Contestant], start: RoundStart, listed: Mapping[str, Sequence[str]],
@@ -337,7 +330,7 @@ class Preparing:
                 groups[-1] += own
             groups_of[c.id] = groups
             jobs += [
-                _Job(c, f"notes-{i + 1}", "notes", {
+                Job(c, f"notes-{i + 1}", "notes", {
                     "economy": start.macro, "may_open": shares[i],
                     "your_list": [card.symbol for card in group if card.symbol in own_of[c.id]],
                     "cards": [card_view(card) for card in group],
@@ -384,7 +377,7 @@ class Preparing:
 
     def _drafts(self, desks: Sequence[_Desk], start: RoundStart) -> Dict[str, Draft]:
         answers = self._ask([
-            _Job(d.contestant, "draft", "draft", self._desk_view(own, start),
+            Job(d.contestant, "draft", "draft", self._desk_view(own, start),
                  lambda content, own=own: self._check_portfolio(content, own, start.macro),
                  lambda content, own=own: self._within_limits(content, own))
             for d in desks for own in [d.only(d.own)]
@@ -426,7 +419,7 @@ class Preparing:
             for symbol in stocks
         ]
         answers = self._ask([
-            _Job(d.contestant, "comment", "comment", {"economy": start.macro, "stocks": subjects, "opened": {s: d.opened[s] for s in stocks if s in d.opened}},
+            Job(d.contestant, "comment", "comment", {"economy": start.macro, "stocks": subjects, "opened": {s: d.opened[s] for s in stocks if s in d.opened}},
                  lambda content, d=d: _check_comments(content, stocks, d, start.macro))
             for d in desks
         ])
@@ -451,7 +444,7 @@ class Preparing:
                 "your_comments": [s for s in said if s["school"] == mine],
                 "comments": others,
             }
-            jobs.append(_Job(
+            jobs.append(Job(
                 d.contestant, "final", "final", data,
                 lambda content, desk=desk, others=others: self._check_final(content, desk, start.macro, others),
                 lambda content, desk=desk: self._within_limits(content, desk),
@@ -481,7 +474,7 @@ class Preparing:
             if not raw["reason"].strip():
                 problems.append(f"{symbol}: no reason")
             known = desk.known(symbol, macro)
-            problems += [f"{symbol}: {p}" for p in (*wrong_citations(_cited(raw), known, 2), *wrong_numbers(raw["reason"], known))]
+            problems += [f"{symbol}: {p}" for p in (*wrong_citations(cited(raw), known, 2), *wrong_numbers(raw["reason"], known))]
         if content.get("favourite") not in {p.symbol for p in picks}:
             problems.append("favourite must be one of the stocks in the portfolio")
         return problems
@@ -534,7 +527,7 @@ class Preparing:
             found.setdefault((answer.contestant_id, answer.step), []).append(answer)
         return found
 
-    def _ask(self, jobs: Sequence[_Job]) -> Dict[Tuple[str, str], AiAnswer]:
+    def _ask(self, jobs: Sequence[Job]) -> Dict[Tuple[str, str], AiAnswer]:
         """The last answer to every job, asking only for those that are not settled yet."""
         saved = self._saved()
         todo = [job for job in jobs if not _settled(job, saved)]
@@ -556,7 +549,18 @@ class Preparing:
             saved = self._saved()
         return {(job.contestant.id, job.step): saved[job.contestant.id, job.step][-1] for job in jobs}
 
-    def _ask_at_once(self, jobs: Sequence[_Job], saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> None:
+    def ask_when_possible(self, jobs: Sequence[Job]) -> Dict[Tuple[str, str], AiAnswer]:
+        """Like `_ask` without the hours of an opening round: whoever cannot answer now is asked by a later run."""
+        saved = self._saved()
+        todo = [job for job in jobs if not _settled(job, saved)]
+        if todo and self._clock() - self._started <= START_STEPS_FOR:
+            self.extend_lease()
+            log.info("[ARENA AI] | %s | %d to ask", todo[0].step, len(todo))
+            self._ask_at_once(todo, saved)
+            saved = self._saved()
+        return {(j.contestant.id, j.step): saved[j.contestant.id, j.step][-1] for j in jobs if _settled(j, saved)}
+
+    def _ask_at_once(self, jobs: Sequence[Job], saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> None:
         pool = ThreadPoolExecutor(AT_ONCE, thread_name_prefix="arena-ai")
         running = [pool.submit(self._answer, job, list(saved.get((job.contestant.id, job.step), []))) for job in jobs]
         try:
@@ -566,7 +570,7 @@ class Preparing:
         for future in finished:
             future.result()
 
-    def _answer(self, job: _Job, before: List[AiAnswer]) -> None:
+    def _answer(self, job: Job, before: List[AiAnswer]) -> None:
         setup = self._season.ai
         assert setup is not None
         while len(before) < ATTEMPTS[job.task]:
@@ -596,7 +600,28 @@ class Preparing:
         self._store.save_answer(self._season.id, self.holder, self._day, answer)
 
 
-def _settled(job: _Job, saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> bool:
+def to_keep(found: Mapping[str, Research]) -> Dict[str, Any]:
+    return {
+        symbol: {
+            "values": dict(r.values), "not_used": sorted(r.not_used), "topics": {k: dict(v) for k, v in r.topics.items()},
+            "warnings": list(r.warnings), "as_of": r.as_of,
+        }
+        for symbol, r in found.items()
+    }
+
+
+def cards_from(symbols: Sequence[str], rows: Mapping[str, Mapping[str, Any]], raw: Mapping[str, Any]) -> Dict[str, Card]:
+    cards = {}
+    for symbol in symbols:
+        row, found = rows[symbol], raw.get(symbol)
+        research = None if found is None else Research(
+            found["values"], frozenset(found["not_used"]), found["topics"], found["warnings"], found["as_of"]
+        )
+        cards[symbol] = make_card(symbol, row["name"], row["sector"], row["values"], row["flags"], research)
+    return cards
+
+
+def _settled(job: Job, saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> bool:
     answers = saved.get((job.contestant.id, job.step), [])
     return bool(answers) and (answers[-1].status != "rejected" or len(answers) >= ATTEMPTS[job.task])
 
@@ -608,7 +633,7 @@ def read_picks(content: Content) -> Tuple[Pick, ...]:
     )
 
 
-def _cited(raw: Mapping[str, Any]) -> List[Tuple[str, Decimal]]:
+def cited(raw: Mapping[str, Any]) -> List[Tuple[str, Decimal]]:
     return [(c["name"], Decimal(c["value"])) for c in raw["cites"]]
 
 
@@ -633,5 +658,5 @@ def _check_comments(content: Content, stocks: Sequence[str], desk: _Desk, macro:
     for c in comments:
         if c["symbol"] in stocks:
             known = desk.known(c["symbol"], macro)
-            problems += [f"{c['symbol']}: {p}" for p in (*wrong_citations(_cited(c), known, 1), *wrong_numbers(c["text"], known))]
+            problems += [f"{c['symbol']}: {p}" for p in (*wrong_citations(cited(c), known, 1), *wrong_numbers(c["text"], known))]
     return problems

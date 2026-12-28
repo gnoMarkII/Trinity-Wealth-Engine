@@ -15,7 +15,8 @@ from core.arena.models import Bar, Rules, Stock
 from core.market_calendar import BANGKOK_TZ, is_us_trading_day
 from tests.application.arena.fake_ai import FakeAi, FakeResearch
 
-RULES = Rules(random_books=20, pool_per_recipe=20)
+# Made-up prices grow by the calendar day, so a Monday is a jump of 3%
+RULES = Rules(random_books=20, pool_per_recipe=20, market_move=D("0.05"))
 STOCKS = [
     Stock(f"T{i:02}", f"Test {i}", f"Sector {i % 8}", {"quality": i + 1, "value": 60 - i},
           ("quality",) if i < 30 else ("value",))
@@ -48,7 +49,7 @@ class Prices:
             while day <= today:
                 if is_us_trading_day(day):
                     n = (day - START).days
-                    usual = Bar(D(100 + n), D(101 + n))
+                    usual = Bar(D(17), D(17)) if symbol == "^VIX" else Bar(D(100 + n), D(101 + n))
                     if (bar := self.changes.get((symbol, day), usual)) is not None:
                         found.setdefault(symbol, {})[day] = bar
                 day += timedelta(days=1)
@@ -85,12 +86,14 @@ class League:
         self.research.clock = lambda: self.now
         self.seeds = iter(range(1, 1000))
         self.runs = iter(range(1000))
+        self.notices = []
         self.service = self.make()
 
     def make(self, **more):
-        settings = {"enabled": True, "rules": RULES, "clock": lambda: self.now, "new_seed": lambda: next(self.seeds), **more}
+        settings = {"enabled": True, "rules": RULES, "clock": lambda: self.now, "new_seed": lambda: next(self.seeds),
+                    "notify": lambda title, text: self.notices.append((title, text)), **more}
         ai = AiRound(self.store, self.research, self.ai, settings["clock"], lambda: f"run-{next(self.runs)}")
-        return ArenaService(self.store, self.prices, self.stocks, ai, **settings)
+        return ArenaService(self.store, self.prices, self.stocks, self.research, ai, **settings)
 
     def at(self, day, hour=12, minute=0):
         self.now = thai(day, hour, minute)

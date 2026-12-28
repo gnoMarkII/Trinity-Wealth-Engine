@@ -11,7 +11,7 @@ vi.mock('../components/arena/city/cityScene', () => ({ createCity: vi.fn() }))
 vi.mock('../components/arena/city/cityView', () => ({ canDrawCity: () => true, firstView: () => 'city', prefersLessMotion: () => false, rememberView: vi.fn() }))
 vi.mock('../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/client')>()),
-  api: { getArena: vi.fn(), getArenaContestant: vi.fn(), getArenaTalk: vi.fn() },
+  api: { getArena: vi.fn(), getArenaContestant: vi.fn(), getArenaTalk: vi.fn(), getArenaEvents: vi.fn() },
 }))
 
 const row = (id: string, gain: number, kind: ArenaStandingDTO['kind']): ArenaStandingDTO => ({
@@ -19,11 +19,11 @@ const row = (id: string, gain: number, kind: ArenaStandingDTO['kind']): ArenaSta
   beats_random_pct: 50, costs: 0, cash_pct: 0, rounds_won: 0, behind_monkey: false,
 })
 const arena: ArenaOverviewDTO = {
-  enabled: true, next_start: { practice: '2026-12-28', season: '2027-01-04' }, halted: [], rivals: [],
+  weather: { storm: false, headline: null }, enabled: true, next_start: { practice: '2026-12-28', season: '2027-01-04' }, halted: [], rivals: [],
   season: {
     id: 1, status: 'active', practice: true, start_cash: 100_000, round_count: 6, rounds_finished: 0, rounds_to_rank: 3, too_early: true,
     random_books: 1000, picks: 12, per_sector: 3, cost_pct: 0.1, min_picks: 10, max_picks: 15, shortlist: 15, max_borrowed: 3, max_weight_pct: 10, max_sector_pct: 30,
-    half_at_pct: 15, cash_at_pct: 25, created_at: '2027-01-02T03:00:00Z', last_run_at: new Date().toISOString(), last_error: null,
+    unusual_move: 3, market_move_pct: 3, vix_level: 30, stock_answers: 10, stock_turnover_pct: 25, wide_answers: 4, wide_turnover_pct: 25, half_at_pct: 15, cash_at_pct: 25, created_at: '2027-01-02T03:00:00Z', last_run_at: new Date().toISOString(), last_error: null,
   },
   players: [{ id: 'ai-value', name: 'AI Value', kind: 'ai' }, { id: 'monkey', name: 'monkey', kind: 'monkey' }],
   rounds: [{ number: 1, month: '2027-01', fill_on: '2027-01-04', list_as_of: '2027-01-04', champion: null }],
@@ -34,7 +34,7 @@ const book = (id: string): ArenaContestantDTO => ({
   id, name: id, kind: 'ai', value: 1, cash: 0, dividends: 0, costs: 0, stop_level_pct: null, stop_sold_all: false, ordered: [], trades: [],
   holdings: [{ symbol: 'TST', name: 'Test Inc.', sector: null, shares: 1, price: 1, value: 1, weight_pct: 100, missing_sessions: 0, reason: 'เหตุผลทดสอบ', cites: [] }],
 })
-const city = { setData: vi.fn(), select: vi.fn(), setMood: vi.fn(), talk: vi.fn(), zoom: vi.fn(), setCovered: vi.fn(), dispose: vi.fn() }
+const city = { setData: vi.fn(), select: vi.fn(), setMood: vi.fn(), setHeadline: vi.fn(), talk: vi.fn(), zoom: vi.fn(), setCovered: vi.fn(), dispose: vi.fn() }
 
 describe('Arena over the city', () => {
   beforeEach(async () => {
@@ -71,6 +71,12 @@ describe('Arena over the city', () => {
     await userEvent.click(screen.getByRole('button', { name: 'ดูทั้งเมือง' }))
     expect(city.select).toHaveBeenLastCalledWith(null)
     expect(screen.getByRole('table', { name: 'อันดับผู้แข่งและตัวเทียบ' })).toBeInTheDocument()
+  })
+
+  it('has the events in a tab of their own', async () => {
+    vi.mocked(api.getArenaEvents).mockResolvedValue({ can_announce: true, reveal_after: 5, events: [], waiting: [], week: null })
+    await userEvent.click(screen.getByRole('button', { name: 'เหตุการณ์' }))
+    expect(await screen.findByText(/ยังไม่มีเหตุการณ์/)).toBeInTheDocument()
   })
 
   it('ends the debate when another tab is opened', async () => {

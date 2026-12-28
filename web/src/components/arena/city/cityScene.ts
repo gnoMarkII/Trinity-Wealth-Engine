@@ -42,6 +42,8 @@ export interface City {
   /** Puts the AI contestants on the stage above the city; a speaker of null ends their debate */
   talk: (talkers: Talker[], speaker: string | null) => void
   setMood: (mood: CityMood) => void
+  /** The latest event, written on the airship */
+  setHeadline: (text: string | null) => void
   zoom: (closer: boolean) => void
   dispose: () => void
 }
@@ -423,6 +425,10 @@ export function createCity(host: HTMLElement, events: CityEvents, still: boolean
     },
     setMood: (mood) => {
       sky.setMood(mood)
+      wake()
+    },
+    setHeadline: (text) => {
+      ground.setHeadline(text)
       wake()
     },
     zoom: (closer) => {

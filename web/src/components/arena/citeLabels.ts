@@ -20,12 +20,17 @@ const NAMES: Record<string, string> = {
   fed_funds_rate_pct: 'ดอกเบี้ย Fed', cpi_yoy_pct: 'เงินเฟ้อ CPI', core_pce_yoy_pct: 'เงินเฟ้อ Core PCE', unemployment_pct: 'ว่างงาน',
   jobless_claims_weekly: 'ขอสวัสดิการว่างงานรายสัปดาห์', real_gdp_yoy_pct: 'GDP โต', retail_sales_yoy_pct: 'ค้าปลีกโต', consumer_sentiment: 'ความเชื่อมั่นผู้บริโภค',
   treasury_2y_pct: 'พันธบัตร 2 ปี', treasury_10y_pct: 'พันธบัตร 10 ปี', treasury_10y_minus_2y_pts: 'พันธบัตร 10 ปีลบ 2 ปี', real_yield_10y_pct: 'ผลตอบแทนแท้จริง 10 ปี',
+  eps_usd: 'กำไรต่อหุ้น', eps_expected_usd: 'ที่คาดไว้', eps_surprise_pct: 'ต่างจากคาด', move_pct: 'ราคาเปลี่ยน', index_move_pct: 'S&P 500',
+  move_vs_index_pts: 'ต่างจาก S&P 500', normal_move_pts: 'ระยะปกติต่อวัน', times_normal: 'แรงเทียบวันปกติ (เท่า)', vix_close: 'VIX วันนั้น', vix_before: 'VIX วันก่อน', change_since_round_pct: 'ราคาตั้งแต่ต้นรอบ', index_since_round_pct: 'SPY ตั้งแต่ต้นรอบ',
+  weight_pct: 'น้ำหนักในพอร์ต', cash_pct: 'เงินสด', earlier_reports: 'งบครั้งก่อน ๆ ที่นับ', rose_after_pct: 'ขึ้นหลังงบ',
+  median_after_5_sessions_pct: 'ผลกลางหลังงบ 5 วัน', worst_after_5_sessions_pct: 'แย่สุดหลังงบ 5 วัน',
   high_yield_spread_pts: 'ส่วนต่างหุ้นกู้เสี่ยงสูง', vix: 'VIX', dollar_index: 'ดัชนีดอลลาร์', oil_wti_usd: 'น้ำมัน WTI', gold_usd_oz: 'ทองคำต่อออนซ์',
 }
 
 /** A value an AI contestant quoted, such as "statements.revenue_growth_pct_2026", in words. */
 export function citeText({ name, value }: ArenaCiteDTO): string {
-  const bare = name.replace(/^(valuation|statements|estimates|insiders|peers)\./, '')
+  if (name.startsWith('announced_')) return `ตัวเลขในข่าว ${value.toLocaleString('en-US')}`
+  const bare = name.replace(/^((valuation|statements|estimates|insiders|peers)\.|event\d+_)/, '')
   const [, base = bare, year] = /^(.*?)(?:_(\d{4}))?$/.exec(bare) ?? []
   const label = `${NAMES[base] ?? base.replace(/_/g, ' ')}${year ? ` ปี ${year}` : ''}`
   const size = Math.abs(value).toLocaleString('en-US', { maximumFractionDigits: Math.abs(value) < 1 ? 4 : 2 })

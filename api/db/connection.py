@@ -598,6 +598,34 @@ CREATE TABLE IF NOT EXISTS arena_ai_answers (
     problems_json TEXT NOT NULL,
     PRIMARY KEY (season_id, day, contestant_id, step, attempt)
 );
+CREATE TABLE IF NOT EXISTS arena_announcements (
+    season_id INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    link TEXT NOT NULL,
+    made_at TEXT NOT NULL,
+    PRIMARY KEY (season_id, number)
+);
+CREATE TABLE IF NOT EXISTS arena_events (
+    season_id INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    round_number INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    found_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (season_id, number)
+);
+CREATE TABLE IF NOT EXISTS arena_event_answers (
+    season_id INTEGER NOT NULL,
+    event_number INTEGER NOT NULL,
+    contestant_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    answered_at TEXT NOT NULL,
+    fill_on TEXT,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (season_id, event_number, contestant_id)
+);
 CREATE TABLE IF NOT EXISTS arena_predictions (
     season_id INTEGER NOT NULL,
     round_number INTEGER NOT NULL,
@@ -668,6 +696,18 @@ CREATE TRIGGER IF NOT EXISTS arena_decisions_no_update BEFORE UPDATE ON arena_de
 BEGIN SELECT RAISE(ABORT, 'arena_decisions is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS arena_decisions_no_delete BEFORE DELETE ON arena_decisions
 BEGIN SELECT RAISE(ABORT, 'arena_decisions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_announcements_no_update BEFORE UPDATE ON arena_announcements
+BEGIN SELECT RAISE(ABORT, 'arena_announcements is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_announcements_no_delete BEFORE DELETE ON arena_announcements
+BEGIN SELECT RAISE(ABORT, 'arena_announcements is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_events_no_update BEFORE UPDATE ON arena_events
+BEGIN SELECT RAISE(ABORT, 'arena_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_events_no_delete BEFORE DELETE ON arena_events
+BEGIN SELECT RAISE(ABORT, 'arena_events is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_event_answers_no_update BEFORE UPDATE ON arena_event_answers
+BEGIN SELECT RAISE(ABORT, 'arena_event_answers is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS arena_event_answers_no_delete BEFORE DELETE ON arena_event_answers
+BEGIN SELECT RAISE(ABORT, 'arena_event_answers is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS arena_trades_no_update BEFORE UPDATE ON arena_trades
 BEGIN SELECT RAISE(ABORT, 'arena_trades is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS arena_trades_no_delete BEFORE DELETE ON arena_trades

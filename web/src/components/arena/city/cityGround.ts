@@ -10,6 +10,8 @@ const CARS = 220
 export interface CityGround {
   /** Building walls, whose windows light up after dark */
   walls: THREE.MeshStandardMaterial[]
+  /** What the airship carries; null for the name of the arena */
+  setHeadline: (text: string | null) => void
   animate: (seconds: number) => void
 }
 
@@ -26,10 +28,11 @@ export function buildGround(scene: THREE.Scene): CityGround {
   addTrees(scene, rnd)
   const walls = addSkyline(scene, rnd)
   const drive = addTraffic(scene, rnd)
-  const ship = addAirship(scene)
+  const { ship, write } = addAirship(scene)
 
   return {
     walls,
+    setHeadline: write,
     animate: (s) => {
       drive(s)
       wheel.rotation.z = s * 0.14
@@ -190,19 +193,38 @@ function addWheel(scene: THREE.Scene, still: THREE.Group): THREE.Group {
   return wheel
 }
 
-function addAirship(scene: THREE.Scene): THREE.Group {
+/** Splits a headline into at most two lines of about the same length. */
+export function twoLines(text: string): string[] {
+  const words = text.split(' ')
+  if (words.length < 2 || text.length < 14) return [text]
+  const longest = (at: number) => Math.max(words.slice(0, at).join(' ').length, words.slice(at).join(' ').length)
+  let best = 1
+  for (let at = 2; at < words.length; at += 1) if (longest(at) < longest(best)) best = at
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')]
+}
+
+const HEADLINE_LENGTH = 48
+
+function addAirship(scene: THREE.Scene): { ship: THREE.Group; write: (text: string | null) => void } {
   const ship = new THREE.Group()
-  const banner = painted(1024, 256, (ctx) => {
+  const draw = (ctx: CanvasRenderingContext2D, lines: string[]) => {
     ctx.fillStyle = '#fff4e6'
+    ctx.setTransform(2, 0, 0, 2, 0, 0)
     ctx.fillRect(0, 0, 1024, 256)
     ctx.fillStyle = '#ff7a55'
     ctx.fillRect(0, 0, 1024, 34)
     ctx.fillRect(0, 222, 1024, 34)
     ctx.fillStyle = '#2b1d45'
-    ctx.font = "700 72px 'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif"
+    const font = (size: number) => `700 ${size}px 'Plus Jakarta Sans', 'Noto Sans Thai', sans-serif`
+    ctx.font = font(72)
     ctx.textAlign = 'center'
-    for (const x of [256, 768]) ctx.fillText('STOCK ARENA', x, 154)
-  })
+    ctx.textBaseline = 'middle'
+    // More than this bends out of sight at the ends of the hull
+    const size = Math.min(72, 72 * (360 / Math.max(...lines.map((line) => ctx.measureText(line).width))))
+    ctx.font = font(size)
+    for (const x of [256, 768]) lines.forEach((line, i) => ctx.fillText(line, x, 130 + (i - (lines.length - 1) / 2) * size * 1.3))
+  }
+  const banner = painted(2048, 512, (ctx) => draw(ctx, ['STOCK ARENA']))
   const hull = matte('#fff', { map: banner, roughness: 0.45, emissive: '#fff', emissiveMap: banner, emissiveIntensity: 0.25 })
   add(ship, new THREE.SphereGeometry(1, 40, 24), hull).scale.set(9, 3.1, 3.1)
   add(ship, new THREE.CapsuleGeometry(0.7, 2.6, 6, 14), matte('#3a3050'), [0, -3.5, 0], [0, 0, Math.PI / 2])
@@ -210,7 +232,18 @@ function addAirship(scene: THREE.Scene): THREE.Group {
   add(ship, box(2.6, 7, 0.2), fin, [-7.7, 0, 0])
   add(ship, box(2.6, 0.2, 7), fin, [-7.7, 0, 0])
   scene.add(ship)
-  return ship
+  let shown: string | null = null
+  return {
+    ship,
+    write: (text) => {
+      const ctx = (banner.image as HTMLCanvasElement).getContext('2d')
+      if (text === shown || !ctx) return
+      shown = text
+      const short = text && text.length > HEADLINE_LENGTH ? `${text.slice(0, HEADLINE_LENGTH - 1)}…` : text
+      draw(ctx, short ? twoLines(short) : ['STOCK ARENA'])
+      banner.needsUpdate = true
+    },
+  }
 }
 
 function addTraffic(scene: THREE.Scene, rnd: () => number): (seconds: number) => void {

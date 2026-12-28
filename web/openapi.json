@@ -12865,6 +12865,68 @@
         }
       }
     },
+    "/api/arena/events": {
+      "get": {
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Events",
+        "description": "\u0e40\u0e2b\u0e15\u0e38\u0e01\u0e32\u0e23\u0e13\u0e4c\u0e23\u0e30\u0e2b\u0e27\u0e48\u0e32\u0e07\u0e40\u0e14\u0e37\u0e2d\u0e19 \u0e43\u0e04\u0e23\u0e1b\u0e23\u0e31\u0e1a\u0e1e\u0e2d\u0e23\u0e4c\u0e15\u0e2d\u0e22\u0e48\u0e32\u0e07\u0e44\u0e23 \u0e1c\u0e25\u0e17\u0e35\u0e48\u0e15\u0e32\u0e21\u0e21\u0e32 \u0e41\u0e25\u0e30\u0e2a\u0e23\u0e38\u0e1b\u0e2a\u0e31\u0e1b\u0e14\u0e32\u0e2b\u0e4c\u0e25\u0e48\u0e32\u0e2a\u0e38\u0e14",
+        "operationId": "get_events_api_arena_events_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArenaEventsDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "arena"
+        ],
+        "summary": "Announce Event",
+        "description": "\u0e1b\u0e23\u0e30\u0e01\u0e32\u0e28\u0e02\u0e48\u0e32\u0e27\u0e43\u0e2b\u0e49\u0e1c\u0e39\u0e49\u0e41\u0e02\u0e48\u0e07\u0e17\u0e38\u0e01\u0e23\u0e32\u0e22 \u0e07\u0e32\u0e19\u0e40\u0e1a\u0e37\u0e49\u0e2d\u0e07\u0e2b\u0e25\u0e31\u0e07\u0e40\u0e1b\u0e47\u0e19\u0e1c\u0e39\u0e49\u0e43\u0e2b\u0e49\u0e15\u0e2d\u0e1a",
+        "operationId": "announce_event_api_arena_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArenaNewsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArenaNewsDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/arena/predictions": {
       "post": {
         "tags": [
@@ -12913,7 +12975,7 @@
           "arena"
         ],
         "summary": "Start Season",
-        "description": "\u0e40\u0e23\u0e34\u0e48\u0e21\u0e24\u0e14\u0e39\u0e01\u0e32\u0e25 \u0e07\u0e32\u0e19\u0e15\u0e31\u0e49\u0e07\u0e40\u0e27\u0e25\u0e32\u0e40\u0e1b\u0e47\u0e19\u0e1c\u0e39\u0e49\u0e40\u0e1b\u0e34\u0e14\u0e23\u0e2d\u0e1a\u0e41\u0e23\u0e01",
+        "description": "\u0e40\u0e23\u0e34\u0e48\u0e21\u0e24\u0e14\u0e39\u0e01\u0e32\u0e25 \u0e07\u0e32\u0e19\u0e40\u0e1a\u0e37\u0e49\u0e2d\u0e07\u0e2b\u0e25\u0e31\u0e07\u0e40\u0e1b\u0e47\u0e19\u0e1c\u0e39\u0e49\u0e40\u0e1b\u0e34\u0e14\u0e23\u0e2d\u0e1a\u0e41\u0e23\u0e01",
         "operationId": "start_season_api_arena_season_post",
         "requestBody": {
           "content": {
@@ -14818,6 +14880,47 @@
         ],
         "title": "ArenaBecauseDTO"
       },
+      "ArenaChangeDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "from_pct": {
+            "type": "number",
+            "title": "From Pct"
+          },
+          "to_pct": {
+            "type": "number",
+            "title": "To Pct"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          },
+          "cites": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaCiteDTO"
+            },
+            "type": "array",
+            "title": "Cites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "from_pct",
+          "to_pct",
+          "why",
+          "cites"
+        ],
+        "title": "ArenaChangeDTO"
+      },
       "ArenaChartDTO": {
         "properties": {
           "days": {
@@ -15027,6 +15130,178 @@
           "trades"
         ],
         "title": "ArenaContestantDTO"
+      },
+      "ArenaEventAnswerDTO": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "changed",
+              "kept",
+              "failed",
+              "quota",
+              "stopped",
+              "missed"
+            ],
+            "title": "Status"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaChangeDTO"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "fill_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill On"
+          },
+          "filled": {
+            "type": "boolean",
+            "title": "Filled"
+          },
+          "worth_pts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worth Pts",
+            "description": "Points the answer added to the portfolio; null while too early or without a trade"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "why",
+          "changes",
+          "filled"
+        ],
+        "title": "ArenaEventAnswerDTO"
+      },
+      "ArenaEventDTO": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "round_number": {
+            "type": "integer",
+            "title": "Round Number"
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Found At"
+          },
+          "wide": {
+            "type": "boolean",
+            "title": "Wide",
+            "description": "Of the market or the world, so everybody answers"
+          },
+          "missed": {
+            "type": "boolean",
+            "title": "Missed",
+            "description": "Found too late to be answered"
+          },
+          "happenings": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaHappeningDTO"
+            },
+            "type": "array",
+            "title": "Happenings"
+          },
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaEventAnswerDTO"
+            },
+            "type": "array",
+            "title": "Answers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "round_number",
+          "found_at",
+          "wide",
+          "missed",
+          "happenings",
+          "answers"
+        ],
+        "title": "ArenaEventDTO"
+      },
+      "ArenaEventsDTO": {
+        "properties": {
+          "can_announce": {
+            "type": "boolean",
+            "title": "Can Announce"
+          },
+          "reveal_after": {
+            "type": "integer",
+            "title": "Reveal After",
+            "description": "Sessions until an answer is judged"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaEventDTO"
+            },
+            "type": "array",
+            "title": "Events",
+            "description": "Newest first"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaWaitingNewsDTO"
+            },
+            "type": "array",
+            "title": "Waiting",
+            "description": "Announced and not answered yet"
+          },
+          "week": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArenaWeekDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "can_announce",
+          "reveal_after",
+          "events",
+          "waiting"
+        ],
+        "title": "ArenaEventsDTO"
       },
       "ArenaGuessDTO": {
         "properties": {
@@ -15256,6 +15531,95 @@
         ],
         "title": "ArenaHaltedDTO"
       },
+      "ArenaHappeningDTO": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "earnings",
+              "move",
+              "market",
+              "world"
+            ],
+            "title": "Kind"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "headline": {
+            "type": "string",
+            "title": "Headline"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "facts": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Facts"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "What the user wrote about it"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "after_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Pct",
+            "description": "Move of the stock, or of the index, over the sessions after it; null while too early"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "day",
+          "headline",
+          "facts",
+          "detail"
+        ],
+        "title": "ArenaHappeningDTO"
+      },
       "ArenaHoldingDTO": {
         "properties": {
           "symbol": {
@@ -15346,6 +15710,54 @@
           "to_pct"
         ],
         "title": "ArenaMoveDTO"
+      },
+      "ArenaNewsDTO": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Made At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "made_at"
+        ],
+        "title": "ArenaNewsDTO"
+      },
+      "ArenaNewsRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 5,
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Detail",
+            "description": "The contestants see only this text, not the page behind the link",
+            "default": ""
+          },
+          "link": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^(https?://[^\\s<>\\\"]+)?$",
+            "title": "Link",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ArenaNewsRequest"
       },
       "ArenaNextStartDTO": {
         "properties": {
@@ -15490,6 +15902,9 @@
             },
             "type": "array",
             "title": "Halted"
+          },
+          "weather": {
+            "$ref": "#/components/schemas/ArenaWeatherDTO"
           }
         },
         "type": "object",
@@ -15500,7 +15915,8 @@
           "players",
           "rivals",
           "standings",
-          "halted"
+          "halted",
+          "weather"
         ],
         "title": "ArenaOverviewDTO"
       },
@@ -15718,6 +16134,40 @@
             "title": "Cash At Pct",
             "description": "Fall from the peak at which all is sold"
           },
+          "unusual_move": {
+            "type": "number",
+            "title": "Unusual Move",
+            "description": "Times its normal distance from the index at which a stock makes an event"
+          },
+          "market_move_pct": {
+            "type": "number",
+            "title": "Market Move Pct",
+            "description": "Move of the index in one session that makes an event"
+          },
+          "vix_level": {
+            "type": "number",
+            "title": "Vix Level"
+          },
+          "stock_answers": {
+            "type": "integer",
+            "title": "Stock Answers",
+            "description": "Events of single stocks each may answer in a round"
+          },
+          "stock_turnover_pct": {
+            "type": "number",
+            "title": "Stock Turnover Pct",
+            "description": "Part of the portfolio that may be traded over all of them"
+          },
+          "wide_answers": {
+            "type": "integer",
+            "title": "Wide Answers",
+            "description": "Events of the market and the world each may answer in a round"
+          },
+          "wide_turnover_pct": {
+            "type": "number",
+            "title": "Wide Turnover Pct",
+            "description": "Part of the portfolio that may be traded at each"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -15734,7 +16184,7 @@
               }
             ],
             "title": "Last Run At",
-            "description": "Last visit of the scheduled job; null when it has never run"
+            "description": "Last visit of the background job; null when it has never run"
           },
           "last_error": {
             "anyOf": [
@@ -15794,6 +16244,13 @@
           "cost_pct",
           "half_at_pct",
           "cash_at_pct",
+          "unusual_move",
+          "market_move_pct",
+          "vix_level",
+          "stock_answers",
+          "stock_turnover_pct",
+          "wide_answers",
+          "wide_turnover_pct",
           "created_at"
         ],
         "title": "ArenaSeasonDTO"
@@ -15944,6 +16401,30 @@
           "rounds_won": {
             "type": "integer",
             "title": "Rounds Won"
+          },
+          "events_pts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events Pts",
+            "description": "Points gained by answering events, against holding on; null when none was answered with a trade"
+          },
+          "debate_pts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debate Pts",
+            "description": "Points gained by the debate, against the drafts; null without a debate"
           },
           "behind_monkey": {
             "type": "boolean",
@@ -16219,6 +16700,7 @@
             "type": "string",
             "enum": [
               "rebalance",
+              "event",
               "drawdown",
               "settlement"
             ],
@@ -16249,6 +16731,85 @@
           "cost"
         ],
         "title": "ArenaTradeDTO"
+      },
+      "ArenaWaitingNewsDTO": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Made At"
+          },
+          "too_late": {
+            "type": "boolean",
+            "title": "Too Late",
+            "description": "A new round began before it was answered"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "made_at",
+          "too_late"
+        ],
+        "title": "ArenaWaitingNewsDTO"
+      },
+      "ArenaWeatherDTO": {
+        "properties": {
+          "storm": {
+            "type": "boolean",
+            "title": "Storm",
+            "description": "A market event in the last sessions"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline",
+            "description": "Latest event"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storm"
+        ],
+        "title": "ArenaWeatherDTO"
+      },
+      "ArenaWeekDTO": {
+        "properties": {
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "title": "First Day"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Day"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "first_day",
+          "last_day",
+          "lines"
+        ],
+        "title": "ArenaWeekDTO"
       },
       "ArrGoldBatchScanRequestDTO": {
         "properties": {

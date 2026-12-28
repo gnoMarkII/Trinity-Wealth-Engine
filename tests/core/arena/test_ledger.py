@@ -5,7 +5,7 @@ from decimal import Decimal as D
 import pytest
 
 from core.arena.ledger import halted, replay
-from core.arena.models import Bar, Correction, Pick, Rebalance, Rules, Session, Settlement
+from core.arena.models import Adjustment, Bar, Change, Correction, Pick, Rebalance, Rules, Session, Settlement
 
 RULES = Rules(start_cash=D(1000), cost_rate=D("0.01"))
 FREE = Rules(start_cash=D(1000), cost_rate=D(0))
@@ -215,3 +215,63 @@ def test_a_stock_marked_hold_is_never_bought():
     hold = lambda weight: Rebalance(DAYS[1], (Pick("A", D(weight), hold=True),))
     assert len(run([order(0, A=0.1), hold("0.10")], days).trades) == 1  # a normal order would buy after the fall
     assert [t.side for t in run([order(0, A=0.1), hold("0.01")], days).trades] == ["buy", "sell"]
+
+
+# --- answers to events ------------------------------------------------------------------------------
+
+
+def adjust(day, **changes):
+    return Adjustment(DAYS[day], tuple(Change(s, D(str(a)), D(str(b))) for s, (a, b) in changes.items()))
+
+
+def test_an_answer_trades_only_the_stocks_it_names():
+    days = [{"A": bar(10, 10), "B": bar(10, 20)}, {"A": bar(10, 10), "B": bar(20, 20)}]
+    book = run([order(A=0.4, B=0.4)], days, adjustments=[adjust(1, A=(0.4, 0))])
+    # B has doubled to 57% of the portfolio and stays; 40 A at 10 are sold
+    assert [(t.symbol, t.side, t.reason, t.shares) for t in book.trades[2:]] == [("A", "sell", "event", D(40))]
+    assert shares(book) == {"B": D(40)}
+
+
+@pytest.mark.parametrize("opened, change, left", [
+    (4, (0.4, 0.3), 40),  # to sell a part, but the open is already below the new weight: nothing is bought
+    (20, (0.4, 0.5), 40),  # to buy more, but the open is already above it: nothing is sold
+])
+def test_an_answer_never_turns_into_its_opposite_at_the_open(opened, change, left):
+    book = run([order(A=0.4)], [{"A": bar(10, 10)}, {"A": bar(opened, opened)}], adjustments=[adjust(1, A=change)])
+    assert shares(book) == {"A": D(left)}
+
+
+def test_two_answers_for_the_same_open_count_as_one():
+    days = [{"A": bar(10, 10)}] * 2
+    first, second = adjust(1, A=(0.4, 0.2)), adjust(1, A=(0.2, 0.3))
+    assert shares(run([order(A=0.4)], days, adjustments=[first, second])) == {"A": D(30)}
+    back = adjust(1, A=(0.2, 0.4))
+    assert len(run([order(A=0.4)], days, adjustments=[first, back]).trades) == 1
+
+
+def test_a_new_round_replaces_an_answer_for_the_same_open():
+    days = [{"A": bar(10, 10)}] * 2
+    book = run([order(0, A=0.4), order(1, A=0.4)], days, adjustments=[adjust(1, A=(0.4, 0))])
+    assert shares(book) == {"A": D(40)}
+
+
+def test_after_the_loss_limit_only_what_is_sold_can_be_spent():
+    # 100 A fall to 8.4: 840, 16% below the start, so half is sold at the next open and 420 is cash
+    days = [{"A": bar(10, 8.4), "B": bar(10, 10)}, {"A": bar(8.4, 8.4), "B": bar(10, 10)}, {"A": bar(8.4, 8.4), "B": bar(10, 10)}]
+    only_buys = run([order(A=1)], days, adjustments=[adjust(2, B=(0, 0.3))])
+    assert shares(only_buys) == {"A": D(50)}
+    swap = run([order(A=1)], days, adjustments=[adjust(2, A=(0.5, 0.4), B=(0, 0.3))])
+    # A goes to 336, which is 40 shares; the 84 it brings buy 8.4 B and not the 252 that were asked for
+    assert shares(swap) == {"A": D(40), "B": D("8.399999")}  # rounded down
+
+
+def test_an_answer_given_before_the_loss_limit_fired_buys_nothing_afterwards():
+    days = [{"A": bar(10, 8.4), "B": bar(10, 10)}, {"A": bar(8.4, 8.4), "B": bar(10, 10)}]
+    assert shares(run([order(A=1)], days, adjustments=[adjust(1, B=(0, 0.3))])) == {"A": D(50)}
+    sold_out = [{"A": bar(10, 7), "B": bar(10, 10)}, {"A": bar(7, 7), "B": bar(10, 10)}]
+    assert shares(run([order(A=1)], sold_out, adjustments=[adjust(1, B=(0, 0.3))])) == {}
+
+
+def test_what_the_loss_limit_will_sell_is_known_before_the_open():
+    book = run([order(A=1)], [{"A": bar(10, 8.4)}])
+    assert book.selling == {"A": D("0.5")}

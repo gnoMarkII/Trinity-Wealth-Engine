@@ -1,5 +1,5 @@
 """HTTP routes for the simulated stock league."""
-from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response, status
 
 from api.auth import require_session
 from api.dependencies import get_arena_service
@@ -7,8 +7,11 @@ from application.arena.ports import SeasonConflictError
 from application.arena.service import ArenaService
 from schemas.arena_schemas import (
     ArenaContestantDTO,
+    ArenaEventsDTO,
     ArenaGuessedDTO,
     ArenaGuessRequest,
+    ArenaNewsDTO,
+    ArenaNewsRequest,
     ArenaOverviewDTO,
     ArenaSettlementDTO,
     ArenaSettlementRequest,
@@ -18,6 +21,13 @@ from schemas.arena_schemas import (
 )
 
 router = APIRouter(prefix="/api/arena", tags=["arena"], dependencies=[Depends(require_session)])
+
+
+def _wake_worker(request: Request) -> None:
+    """There is none when the league is switched off or left to the Windows task."""
+    worker = getattr(request.app.state, "arena_worker", None)
+    if worker is not None:
+        worker.wake()
 
 
 @router.get("", response_model=ArenaOverviewDTO)
@@ -49,6 +59,27 @@ def get_talk(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/events", response_model=ArenaEventsDTO)
+def get_events(service: ArenaService = Depends(get_arena_service)) -> ArenaEventsDTO:
+    """เหตุการณ์ระหว่างเดือน ใครปรับพอร์ตอย่างไร ผลที่ตามมา และสรุปสัปดาห์ล่าสุด"""
+    return ArenaEventsDTO.model_validate(service.events())
+
+
+@router.post("/events", response_model=ArenaNewsDTO, status_code=status.HTTP_202_ACCEPTED)
+def announce_event(
+    request: ArenaNewsRequest, http: Request, service: ArenaService = Depends(get_arena_service)
+) -> ArenaNewsDTO:
+    """ประกาศข่าวให้ผู้แข่งทุกราย งานเบื้องหลังเป็นผู้ให้ตอบ"""
+    try:
+        made = service.announce(request.title.strip(), request.detail.strip(), request.link)
+    except SeasonConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _wake_worker(http)
+    return ArenaNewsDTO(title=made.title, made_at=made.made_at)
+
+
 @router.post("/predictions", response_model=ArenaGuessedDTO, status_code=status.HTTP_201_CREATED)
 def add_prediction(request: ArenaGuessRequest, service: ArenaService = Depends(get_arena_service)) -> ArenaGuessedDTO:
     """ทายแชมป์ของรอบและคนที่จะแพ้ลิง ทายได้ครั้งเดียวก่อน 20:00 น. ของวันเริ่มรอบ"""
@@ -62,12 +93,15 @@ def add_prediction(request: ArenaGuessRequest, service: ArenaService = Depends(g
 
 
 @router.post("/season", response_model=ArenaStartedDTO, status_code=status.HTTP_202_ACCEPTED)
-def start_season(request: ArenaStartRequest, service: ArenaService = Depends(get_arena_service)) -> ArenaStartedDTO:
-    """เริ่มฤดูกาล งานตั้งเวลาเป็นผู้เปิดรอบแรก"""
+def start_season(
+    request: ArenaStartRequest, http: Request, service: ArenaService = Depends(get_arena_service)
+) -> ArenaStartedDTO:
+    """เริ่มฤดูกาล งานเบื้องหลังเป็นผู้เปิดรอบแรก"""
     try:
         season = service.start_season(request.practice)
     except SeasonConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _wake_worker(http)
     return ArenaStartedDTO(season_id=season.id, practice=season.practice, first_month=season.first_month)
 
 

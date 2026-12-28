@@ -5003,6 +5003,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/arena/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Events
+         * @description เหตุการณ์ระหว่างเดือน ใครปรับพอร์ตอย่างไร ผลที่ตามมา และสรุปสัปดาห์ล่าสุด
+         */
+        get: operations["get_events_api_arena_events_get"];
+        put?: never;
+        /**
+         * Announce Event
+         * @description ประกาศข่าวให้ผู้แข่งทุกราย งานเบื้องหลังเป็นผู้ให้ตอบ
+         */
+        post: operations["announce_event_api_arena_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/arena/predictions": {
         parameters: {
             query?: never;
@@ -5034,7 +5058,7 @@ export interface paths {
         put?: never;
         /**
          * Start Season
-         * @description เริ่มฤดูกาล งานตั้งเวลาเป็นผู้เปิดรอบแรก
+         * @description เริ่มฤดูกาล งานเบื้องหลังเป็นผู้เปิดรอบแรก
          */
         post: operations["start_season_api_arena_season_post"];
         delete?: never;
@@ -5706,6 +5730,21 @@ export interface components {
             /** Why */
             why: string;
         };
+        /** ArenaChangeDTO */
+        ArenaChangeDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** From Pct */
+            from_pct: number;
+            /** To Pct */
+            to_pct: number;
+            /** Why */
+            why: string;
+            /** Cites */
+            cites: components["schemas"]["ArenaCiteDTO"][];
+        };
         /** ArenaChartDTO */
         ArenaChartDTO: {
             /** Days */
@@ -5789,6 +5828,78 @@ export interface components {
              * @description Newest first
              */
             trades: components["schemas"]["ArenaTradeDTO"][];
+        };
+        /** ArenaEventAnswerDTO */
+        ArenaEventAnswerDTO: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "changed" | "kept" | "failed" | "quota" | "stopped" | "missed";
+            /** Why */
+            why: string;
+            /** Changes */
+            changes: components["schemas"]["ArenaChangeDTO"][];
+            /** Fill On */
+            fill_on?: string | null;
+            /** Filled */
+            filled: boolean;
+            /**
+             * Worth Pts
+             * @description Points the answer added to the portfolio; null while too early or without a trade
+             */
+            worth_pts?: number | null;
+        };
+        /** ArenaEventDTO */
+        ArenaEventDTO: {
+            /** Number */
+            number: number;
+            /** Round Number */
+            round_number: number;
+            /**
+             * Found At
+             * Format: date-time
+             */
+            found_at: string;
+            /**
+             * Wide
+             * @description Of the market or the world, so everybody answers
+             */
+            wide: boolean;
+            /**
+             * Missed
+             * @description Found too late to be answered
+             */
+            missed: boolean;
+            /** Happenings */
+            happenings: components["schemas"]["ArenaHappeningDTO"][];
+            /** Answers */
+            answers: components["schemas"]["ArenaEventAnswerDTO"][];
+        };
+        /** ArenaEventsDTO */
+        ArenaEventsDTO: {
+            /** Can Announce */
+            can_announce: boolean;
+            /**
+             * Reveal After
+             * @description Sessions until an answer is judged
+             */
+            reveal_after: number;
+            /**
+             * Events
+             * @description Newest first
+             */
+            events: components["schemas"]["ArenaEventDTO"][];
+            /**
+             * Waiting
+             * @description Announced and not answered yet
+             */
+            waiting: components["schemas"]["ArenaWaitingNewsDTO"][];
+            week?: components["schemas"]["ArenaWeekDTO"] | null;
         };
         /** ArenaGuessDTO */
         ArenaGuessDTO: {
@@ -5879,6 +5990,41 @@ export interface components {
              */
             settling: boolean;
         };
+        /** ArenaHappeningDTO */
+        ArenaHappeningDTO: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "earnings" | "move" | "market" | "world";
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Headline */
+            headline: string;
+            /** Symbol */
+            symbol?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Facts */
+            facts: {
+                [key: string]: number;
+            };
+            /**
+             * Detail
+             * @description What the user wrote about it
+             */
+            detail: string;
+            /** Link */
+            link?: string | null;
+            /**
+             * After Pct
+             * @description Move of the stock, or of the index, over the sessions after it; null while too early
+             */
+            after_pct?: number | null;
+        };
         /** ArenaHoldingDTO */
         ArenaHoldingDTO: {
             /** Symbol */
@@ -5913,6 +6059,32 @@ export interface components {
             from_pct: number;
             /** To Pct */
             to_pct: number;
+        };
+        /** ArenaNewsDTO */
+        ArenaNewsDTO: {
+            /** Title */
+            title: string;
+            /**
+             * Made At
+             * Format: date-time
+             */
+            made_at: string;
+        };
+        /** ArenaNewsRequest */
+        ArenaNewsRequest: {
+            /** Title */
+            title: string;
+            /**
+             * Detail
+             * @description The contestants see only this text, not the page behind the link
+             * @default
+             */
+            detail: string;
+            /**
+             * Link
+             * @default
+             */
+            link: string;
         };
         /** ArenaNextStartDTO */
         ArenaNextStartDTO: {
@@ -5965,6 +6137,7 @@ export interface components {
             chart?: components["schemas"]["ArenaChartDTO"] | null;
             /** Halted */
             halted: components["schemas"]["ArenaHaltedDTO"][];
+            weather: components["schemas"]["ArenaWeatherDTO"];
         };
         /** ArenaPlayerDTO */
         ArenaPlayerDTO: {
@@ -6097,13 +6270,45 @@ export interface components {
              */
             cash_at_pct: number;
             /**
+             * Unusual Move
+             * @description Times its normal distance from the index at which a stock makes an event
+             */
+            unusual_move: number;
+            /**
+             * Market Move Pct
+             * @description Move of the index in one session that makes an event
+             */
+            market_move_pct: number;
+            /** Vix Level */
+            vix_level: number;
+            /**
+             * Stock Answers
+             * @description Events of single stocks each may answer in a round
+             */
+            stock_answers: number;
+            /**
+             * Stock Turnover Pct
+             * @description Part of the portfolio that may be traded over all of them
+             */
+            stock_turnover_pct: number;
+            /**
+             * Wide Answers
+             * @description Events of the market and the world each may answer in a round
+             */
+            wide_answers: number;
+            /**
+             * Wide Turnover Pct
+             * @description Part of the portfolio that may be traded at each
+             */
+            wide_turnover_pct: number;
+            /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /**
              * Last Run At
-             * @description Last visit of the scheduled job; null when it has never run
+             * @description Last visit of the background job; null when it has never run
              */
             last_run_at?: string | null;
             /** Last Error */
@@ -6178,6 +6383,16 @@ export interface components {
             cash_pct: number;
             /** Rounds Won */
             rounds_won: number;
+            /**
+             * Events Pts
+             * @description Points gained by answering events, against holding on; null when none was answered with a trade
+             */
+            events_pts?: number | null;
+            /**
+             * Debate Pts
+             * @description Points gained by the debate, against the drafts; null without a debate
+             */
+            debate_pts?: number | null;
             /** Behind Monkey */
             behind_monkey: boolean;
         };
@@ -6288,13 +6503,56 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "rebalance" | "drawdown" | "settlement";
+            why: "rebalance" | "event" | "drawdown" | "settlement";
             /** Shares */
             shares: number;
             /** Price */
             price: number;
             /** Cost */
             cost: number;
+        };
+        /** ArenaWaitingNewsDTO */
+        ArenaWaitingNewsDTO: {
+            /** Title */
+            title: string;
+            /**
+             * Made At
+             * Format: date-time
+             */
+            made_at: string;
+            /**
+             * Too Late
+             * @description A new round began before it was answered
+             */
+            too_late: boolean;
+        };
+        /** ArenaWeatherDTO */
+        ArenaWeatherDTO: {
+            /**
+             * Storm
+             * @description A market event in the last sessions
+             */
+            storm: boolean;
+            /**
+             * Headline
+             * @description Latest event
+             */
+            headline?: string | null;
+        };
+        /** ArenaWeekDTO */
+        ArenaWeekDTO: {
+            /**
+             * First Day
+             * Format: date
+             */
+            first_day: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            last_day: string;
+            /** Lines */
+            lines: string[];
         };
         /** ArrGoldBatchScanRequestDTO */
         ArrGoldBatchScanRequestDTO: {
@@ -27179,6 +27437,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArenaTalkDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_events_api_arena_events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaEventsDTO"];
+                };
+            };
+        };
+    };
+    announce_event_api_arena_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArenaNewsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaNewsDTO"];
                 };
             };
             /** @description Validation Error */
