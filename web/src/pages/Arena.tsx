@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, ApiError } from '../api/client'
 import type { ArenaOverviewDTO, ArenaReviewDTO, ArenaSeasonDTO } from '../api/types'
 import ArenaChart from '../components/arena/ArenaChart'
@@ -233,6 +234,11 @@ export default function Arena() {
           โหลดใหม่
         </span>
       </Button>
+      {season && (
+        <Link to="/arena/history" className="rounded-xl border border-sky-200/90 bg-white/85 px-4 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:border-sky-300 hover:bg-sky-50/70 dark:border-white/20 dark:bg-white/10 dark:text-slate-100 dark:hover:bg-white/20">
+          ย้อนดูการตัดสินใจ
+        </Link>
+      )}
       {isActive && <Button variant="danger" size="sm" onClick={() => setAction('stop')}>หยุดการแข่ง</Button>}
     </div>
   )

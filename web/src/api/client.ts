@@ -608,6 +608,14 @@ export const api = {
 
   getArenaTalk: (round: number) => request<import('./types').ArenaTalkDTO>(`/api/arena/rounds/${round}/talk`),
 
+  getArenaHistory: () => request<import('./types').ArenaHistoryDTO>('/api/arena/history'),
+
+  getArenaTrail: (season: number, round: number, who: string) =>
+    request<import('./types').ArenaTrailDTO>(`/api/arena/history/${season}/rounds/${round}/${encodeURIComponent(who)}`),
+
+  getArenaStockTrail: (season: number, who: string, symbol: string) =>
+    request<import('./types').ArenaStockTrailDTO>(`/api/arena/history/${season}/stocks/${encodeURIComponent(who)}/${encodeURIComponent(symbol)}`),
+
   getArenaEvents: () => request<import('./types').ArenaEventsDTO>('/api/arena/events'),
 
   getArenaCalendar: (month?: string) =>

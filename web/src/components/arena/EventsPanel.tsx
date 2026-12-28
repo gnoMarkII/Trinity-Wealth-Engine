@@ -91,7 +91,7 @@ function Answer({ answer, revealAfter }: { answer: ArenaEventAnswerDTO; revealAf
   )
 }
 
-function Event({ event, revealAfter }: { event: ArenaEventDTO; revealAfter: number }) {
+export function Event({ event, revealAfter }: { event: ArenaEventDTO; revealAfter: number }) {
   return (
     <li className={CARD}>
       {event.happenings.map((h) => (

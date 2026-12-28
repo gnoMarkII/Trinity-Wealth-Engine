@@ -92,6 +92,9 @@ export default function ContestantPanel({ id, version, standing }: { id: string;
         </p>
       </div>
       {standing && <Effects row={standing} />}
+      {state.found.kind !== 'benchmark' && (
+        <Link to={`/arena/history?who=${id}`} className="mt-2 inline-block font-semibold text-sky-800 underline dark:text-sky-300">ทำไมถึงเลือกแบบนี้</Link>
+      )}
       {state.found.kind === 'formula' && (
         <p className="mt-2 text-slate-600 dark:text-slate-300">
           สูตรนี้ใช้เฉพาะหลักคัดหุ้นรายตัว ผลที่นี่จึงไม่ได้บอกผลของแผนลงทุนทั้งแผน และผลไม่กี่เดือนยังมีโชคปนอยู่มาก จึงไม่ควรปรับสูตรตามผลรายเดือน
