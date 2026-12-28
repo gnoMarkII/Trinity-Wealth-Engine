@@ -103,6 +103,20 @@ def _table(*rows):
                     ("Diluted earnings per share", "9.00", "2.00")], (None, None)),
     ("2025-12-31", [("Twelve Months Ended", "Three Months Ended"), ("December 31, 2025", "December 31, 2025"),
                     ("Diluted earnings per share", "9.00", "2.00")], (None, None)),
+    # Continuing operations come first, under a heading; the EPS of the whole company is the one wanted.
+    ("2025-12-31", [("Three months ended December 31", "Twelve months ended December 31"), ("2025", "2024", "2025", "2024"),
+                    ("Earnings per share from continuing operations",), ("Diluted earnings per share", "1.10", "1.00", "4.10", "4.00"),
+                    ("Basic earnings per share", "1.20", "1.05", "4.20", "4.05"),
+                    ("Net earnings per share",), ("Diluted earnings per share", "1.30", "1.00", "4.30", "4.00"),
+                    ("Basic earnings per share", "1.40", "1.05", "4.40", "4.05")], (1.40, 1.30)),
+    # The same, named on every row.
+    ("2025-12-31", [("Three Months Ended December 31,",), ("2025", "2024"),
+                    ("Earnings per share from continuing operations - basic", "0.50", "1.00"),
+                    ("Loss per share from discontinued operations - basic", "(0.10)", "0.20"),
+                    ("Earnings per share - basic", "0.40", "1.20"),
+                    ("Earnings per share - assuming dilution", "0.39", "1.19")], (0.40, 0.39)),
+    ("2025-12-31", [("Three Months Ended December 31,",), ("2025", "2024"),
+                    ("Diluted earnings per share from continuing operations", "0.50", "1.00")], (None, 0.50)),
 ])
 def test_q4_eps_comes_from_the_right_column(year_end, rows, expected):
     filed = "2026-01-25"
@@ -240,9 +254,9 @@ def test_unreadable_splits_are_reported_and_a_new_split_counts_as_news():
     assert provider.has_new_filings("X", since) is True
 
 
-def _fcf(rows, operating, calculated, filed="2025-10-29", end="2025-09-30"):
+def _fcf(rows, operating, calculated, filed="2025-10-29", end="2025-09-30", continuing=None):
     adjustments, reported, _, explanation, reason = Sec8KSubclient().extract_fcf_reconciliation(
-        [_release(_table(*rows), filed)], end, operating, calculated,
+        [_release(_table(*rows), filed)], end, operating, calculated, continuing_cash_flow=continuing,
     )
     return reported, adjustments, explanation, reason
 
@@ -255,6 +269,40 @@ def test_reported_fcf_is_read_from_the_column_with_the_same_operating_cash_flow(
             ("Free cash flow", "18,953", "5,301", "24,461", "73,552")]
     assert _fcf(rows, 48_414e6, 24_461e6)[:2] == (24_461e6, 0.0)
     assert _fcf(rows, 40_000e6, 20_000e6)[3] == "FCF_RECONCILIATION_FAILED"  # the company states one, for other periods
+
+
+def test_reported_fcf_may_start_from_the_cash_flow_of_continuing_operations():
+    rows = [("Cash flows from operating activities", "2,100", "6,000"), ("Add: gross additions to property", "(300)", "(900)"),
+            ("Less: separation cash expenditures", "(50)", "(150)"), ("Free cash flow", "1,850", "5,250")]
+    assert _fcf(rows, 2_000e6, 1_700e6)[3] == "FCF_RECONCILIATION_FAILED"
+    reported, adjustments, explanation, _ = _fcf(rows, 2_000e6, 1_700e6, continuing=2_100e6)
+    assert (reported, adjustments) == (1_850e6, 150e6)
+    assert "discontinued operations, left out by the company (+100.0M)" in explanation
+
+
+def test_cash_flow_of_continuing_operations_is_counted_per_quarter(monkeypatch):
+    def filing(form, end, filed, column, total, continuing):
+        filing = _filing(form, end, filed, column, 10.0, total)
+        rows = [("NetCashProvidedByUsedInOperatingActivities", total), ("PaymentsToAcquirePropertyPlantAndEquipment", 1.0),
+                ("NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", continuing)]
+        filing.xbrl().statements.cash_flow_statement = lambda: _statement(
+            [{"concept": f"us-gaap_{tag}", f"{end} ({column})": amount} for tag, amount in rows])
+        return filing
+
+    asked = {}
+
+    def read(self, releases, end, operating, calculated, exhibits=None, continuing_cash_flow=None):
+        asked.setdefault(end, []).append((operating, continuing_cash_flow))
+        return None, None, None, None, "FCF_RECONCILIATION_NOT_FOUND"
+
+    monkeypatch.setattr(Sec8KSubclient, "extract_fcf_reconciliation", read)
+    _provider([filing("10-K", "2025-12-31", "2026-02-01", "FY", 50.0, 58.0)], [
+        filing("10-Q", "2025-03-31", "2025-04-20", "Q1", 10.0, 11.0),
+        filing("10-Q", "2025-06-30", "2025-07-20", "YTD", 22.0, 25.0),
+        filing("10-Q", "2025-09-30", "2025-10-20", "YTD", 35.0, 40.0),
+    ]).fetch_statements("X", "X")
+    assert asked == {"2025-12-31": [(50.0, 58.0), (15.0, 18.0)], "2025-03-31": [(10.0, 11.0)],
+                     "2025-06-30": [(12.0, 14.0)], "2025-09-30": [(13.0, 15.0)]}
 
 
 def test_release_without_a_free_cash_flow_amount_is_not_a_failure():

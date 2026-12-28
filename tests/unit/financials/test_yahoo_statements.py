@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from tools.market.financials.adapters import yahoo_currency_source
+from tools.market.financials.adapters import foreign_annual_report, yahoo_currency_source
 from tools.market.financials.adapters.thai_set_provider import ThaiSetFinancialProvider
 from tools.market.financials.domain.models import FinancialCellDTO
 from tools.market.financials.domain.normalizer import match_comparison_values
@@ -123,3 +123,61 @@ def test_older_values_come_from_the_line_with_the_same_known_amount():
         "research_and_development": (-124.7e9, "ifrs-full_Expense"),
         "eps_basic": (23.01, "ifrs-full_BasicEarningsLossPerShare"),
     }
+
+
+def test_eps_yahoo_leaves_out_comes_from_the_annual_reports():
+    asked = []
+
+    def source(ticker, net_incomes):
+        asked.append((ticker, net_incomes))
+        return {"2025-12-31": {"eps_diluted": FinancialCellDTO(value=3.0, source_type="reported")},
+                "2024-12-31": {"eps_diluted": FinancialCellDTO(value=2.0, source_type="reported")}}
+
+    ticker = _ticker(["2025-12-31"], ["2025-12-31", "2024-12-31"])
+    ticker.income_stmt.loc["Net Income"] = [30.0, 20.0]
+    provider = ThaiSetFinancialProvider(market="US", ticker_factory=lambda symbol: ticker, eps_source=source)
+    newest, older = provider.fetch_statements("X", "X").annual[0].periods
+    assert asked == [("X", {"2025-12-31": 30.0, "2024-12-31": 20.0})]
+    assert (newest.items["eps_diluted"].value, older.items["eps_diluted"].value) == (3.0, 2.0)
+    assert newest.items["eps_diluted"].yoy_growth_pct == 50.0
+
+
+def _annual_reports(monkeypatch, reports):
+    """Reports by year; each gives (net income, EPS) for the years it covers."""
+    def report(ticker, period_end):
+        years = reports.get(period_end[:4])
+        if years is None:
+            return None
+        df = pd.DataFrame([
+            {"concept": "ifrs-full_ProfitLossAttributableToOwnersOfParent", "dimension": False,
+             **{f"{y}-12-31 (FY)": net for y, (net, _) in years.items()}},
+            {"concept": "ifrs-full_DilutedEarningsLossPerShare", "dimension": True,  # an American share is five
+             "standard_concept": "EarningsPerShareDiluted",
+             **{f"{y}-12-31 (FY)": eps * 5 for y, (_, eps) in years.items()}},
+            {"concept": "ifrs-full_DilutedEarningsLossPerShare", "standard_concept": "EarningsPerShareDiluted", "dimension": False,
+             **{f"{y}-12-31 (FY)": eps for y, (_, eps) in years.items()}},
+        ])
+        statements = SimpleNamespace(income_statement=lambda: [df])
+        return SimpleNamespace(filing_url=None, xbrl=lambda: SimpleNamespace(statements=statements))
+
+    monkeypatch.setattr(foreign_annual_report, "_annual_report", report)
+    monkeypatch.setattr(foreign_annual_report, "statement_to_dataframe", lambda statement: statement[0])
+
+
+@pytest.mark.parametrize(("older_report", "expected"), [
+    ({2023: (1000.0, 1.0), 2022: (900.0, 0.9)}, {"2025": 3.0, "2024": 2.0, "2023": 1.0, "2022": 0.9}),
+    ({2023: (1000.0, 10.0), 2022: (900.0, 9.0)}, {"2025": 3.0, "2024": 2.0, "2023": 1.0}),  # split ten for one since
+    (None, {"2025": 3.0, "2024": 2.0, "2023": 1.0}),
+])
+def test_annual_eps_joins_two_reports_that_agree(monkeypatch, older_report, expected):
+    newest = {2025: (3000.0, 3.0), 2024: (2000.0, 2.0), 2023: (1000.0, 1.0)}
+    _annual_reports(monkeypatch, {"2025": newest, "2023": older_report})
+    known = {"2025-12-31": 3000.0, "2024-12-31": 2000.0, "2023-12-31": 1000.0, "2022-12-31": 900.0}
+    found = foreign_annual_report.read_annual_eps("X", known)
+    assert {end[:4]: cells["eps_diluted"].value for end, cells in found.items()} == expected
+
+
+def test_annual_eps_needs_the_same_net_income(monkeypatch):
+    _annual_reports(monkeypatch, {"2025": {2025: (3000.0, 3.0), 2024: (2000.0, 2.0)}})
+    found = foreign_annual_report.read_annual_eps("X", {"2025-12-31": 90000.0, "2024-12-31": 2000.0})
+    assert list(found) == ["2024-12-31"]

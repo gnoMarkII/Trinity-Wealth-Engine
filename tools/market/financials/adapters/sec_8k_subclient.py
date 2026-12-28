@@ -68,10 +68,14 @@ def _parse_eps(cell_text: str) -> Optional[float]:
 
 
 def _read_eps_rows(rows: list[Any], column: int) -> tuple[Optional[float], Optional[float]]:
-    """Return GAAP (basic, diluted) EPS from the given value column, skipping share-count rows."""
-    basic: Optional[float] = None
-    diluted: Optional[float] = None
-    counting_shares = False
+    """Return GAAP (basic, diluted) EPS from the given value column, skipping share-count rows.
+
+    A company with discontinued operations also states EPS of continuing operations, usually first;
+    that one is used only when the table has no EPS of the whole company.
+    """
+    whole: dict[str, float] = {}
+    continuing: dict[str, float] = {}
+    counting_shares = continuing_section = False
     for row in rows:
         cells = [t for c in row.find_all(["td", "th"]) if (t := c.get_text(" ").replace("\xa0", " ").strip())]
         if not cells:
@@ -80,17 +84,21 @@ def _read_eps_rows(rows: list[Any], column: int) -> tuple[Optional[float], Optio
         is_share_count = "weighted" in label or "shares used" in label or "outstanding" in label
         if len(cells) == 1:
             counting_shares = is_share_count
+            continuing_section = "continuing operations" in label
             continue
         if counting_shares or is_share_count or "non-gaap" in label:
             continue
         values = [v for cell in cells[1:] if (v := _parse_eps(cell)) is not None]
         if len(values) <= column:
             continue
-        if "diluted" in label and diluted is None:
-            diluted = values[column]
-        elif "basic" in label and basic is None:
-            basic = values[column]
-    return basic, diluted
+        if "discontinued" in label:
+            continue
+        found = continuing if continuing_section or "continuing operations" in label else whole
+        kind = "diluted" if "diluted" in label or "assuming dilution" in label else "basic" if "basic" in label else None
+        if kind:
+            found.setdefault(kind, values[column])
+    chosen = whole or continuing
+    return chosen.get("basic"), chosen.get("diluted")
 
 
 def _parse_amount(cell_text: str) -> Optional[tuple[Decimal, Decimal]]:
@@ -161,7 +169,7 @@ def _add_up(
 
 
 def _read_reconciliation(
-    grid: list[list[str]], operating: Decimal, calculated: Decimal
+    grid: list[list[str]], operating: Decimal, calculated: Decimal, discontinued: Decimal = Decimal(0)
 ) -> tuple[bool, Optional[tuple[Decimal, str]]]:
     """Return (whether the table states a free cash flow, the period's (reported FCF, explanation) if it adds up)."""
     amounts = [_row_label(row).lower() for row in grid if any(_parse_amount(cell) for cell in row[1:])]
@@ -185,6 +193,8 @@ def _read_reconciliation(
         return True, None
     reported, steps = found
     named = [(name, value) for name, value in steps if value and not any(t in name.lower() for t in _CAPEX_LABELS)]
+    if discontinued:
+        named.insert(0, ("operating cash flow of discontinued operations, left out by the company", discontinued))
     rest = reported - calculated - sum((value for _, value in named), Decimal(0))
     if abs(rest) > Decimal(5_000_000):
         named.append(("other differences, such as how the company counts capital expenditure", rest))
@@ -253,8 +263,9 @@ class Sec8KSubclient:
                 exhibit_url, tables = self._load_exhibit(filing, exhibits)
 
                 for t, text_t in tables:
-                    if ("Three Months Ended" not in text_t and "Quarter Ended" not in text_t) or (
-                        "per share" not in text_t.lower() and "diluted" not in text_t.lower()
+                    words = text_t.lower()
+                    if ("three months ended" not in words and "quarter ended" not in words) or (
+                        "per share" not in words and "diluted" not in words
                     ):
                         continue
 
@@ -288,12 +299,15 @@ class Sec8KSubclient:
         operating_cash_flow: Optional[float],
         calculated_fcf: Optional[float],
         exhibits: Optional[ExhibitCache] = None,
+        continuing_cash_flow: Optional[float] = None,
     ) -> tuple[Optional[float], Optional[float], Optional[str], Optional[str], Optional[str]]:
         """Read the company's own free cash flow for a period from its earnings releases.
 
         ``operating_cash_flow`` is the period's figure in the filed statements. The table column with
         the same figure is the right period, whatever its heading says. The table must also add up from
         there to the free cash flow it states. Adjustments are counted from ``calculated_fcf``.
+        ``continuing_cash_flow`` is the filed operating cash flow without discontinued operations, from
+        which some companies start instead.
 
         Returns:
             (adjustments, reported FCF, release URL, explanation of the adjustments, reason when not found)
@@ -303,6 +317,9 @@ class Sec8KSubclient:
         if period_end is None or not operating_cash_flow or calculated_fcf is None:
             return not_found
         operating, calculated = Decimal(str(operating_cash_flow)), Decimal(str(calculated_fcf))
+        starts = [operating]
+        if continuing_cash_flow:
+            starts.append(Decimal(str(continuing_cash_flow)))
         outcome = not_found
 
         # The period's own release first; later ones repeat it as a comparison.
@@ -316,7 +333,11 @@ class Sec8KSubclient:
                     text = table_text.lower()
                     if "free cash flow" not in text or not any(term in text for term in _OCF_LABELS):
                         continue
-                    states_fcf, found = _read_reconciliation(table_to_grid(table), operating, calculated)
+                    grid = table_to_grid(table)
+                    for start in starts:
+                        states_fcf, found = _read_reconciliation(grid, start, calculated, start - operating)
+                        if found is not None:
+                            break
                     if found is None:
                         if states_fcf:
                             outcome = (None, None, exhibit_url, None, "FCF_RECONCILIATION_FAILED")

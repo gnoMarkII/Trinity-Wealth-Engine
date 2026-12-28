@@ -13,7 +13,7 @@ def build_financials_service(
     us_fallback_provider: Optional[FinancialStatementProviderPort] = None,
 ) -> FinancialsService:
     """Build FinancialsService with injected or default concrete adapters."""
-    from tools.market.financials.adapters.foreign_annual_report import read_year_before
+    from tools.market.financials.adapters.foreign_annual_report import read_annual_eps, read_year_before
     from tools.market.financials.adapters.sqlite_cache_adapter import SQLiteCacheAdapter
     from tools.market.financials.adapters.composite_us_provider import CompositeUsFinancialProvider
     from tools.market.financials.adapters.thai_set_provider import ThaiSetFinancialProvider
@@ -25,6 +25,7 @@ def build_financials_service(
         us_provider=us_provider or CompositeUsFinancialProvider(split_source=fetch_splits),
         us_fallback_provider=us_fallback_provider or ThaiSetFinancialProvider(
             market="US", currency_source=fetch_currencies, older_year_source=read_year_before,
+            eps_source=read_annual_eps,
         ),
         th_provider=th_provider or ThaiSetFinancialProvider(currency_source=fetch_currencies),
     )

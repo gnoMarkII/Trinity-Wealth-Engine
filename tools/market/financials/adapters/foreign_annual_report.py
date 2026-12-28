@@ -1,8 +1,9 @@
-"""Oldest year of a foreign company's statements, read from its annual report at the SEC.
+"""What Yahoo leaves out of a foreign company's statements, read from its annual reports at the SEC.
 
 Yahoo gives four full years and a fifth with next to nothing in it. The annual report of the following
-year shows that fifth year too, as its comparison column.
+year shows that fifth year too, as its comparison column. Yahoo gives no earnings per share at all.
 """
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 import logging
 from typing import Any, Optional
@@ -14,9 +15,11 @@ from tools.market.financials.adapters.edgar_subclient import (
     list_recent_filings_only,
     statement_to_dataframe,
 )
+from tools.market.financials.domain.calculations import finite_or_none
 from tools.market.financials.domain.models import FinancialCellDTO, FinancialPeriodDTO
 from tools.market.financials.domain.normalizer import (
     collect_distinct_authoritative_filings,
+    extract_canonical_cell_from_df,
     match_comparison_values,
     select_xbrl_column,
     validate_sec_url,
@@ -80,3 +83,52 @@ def read_year_before(
     except Exception as exc:
         log.warning("Could not read the annual report of %s: %s", ticker, exc)
     return cells
+
+
+def _reported_eps(ticker: str, period_end: str, net_incomes: dict[str, float]) -> dict[str, dict[str, FinancialCellDTO]]:
+    """EPS by period end for the years in one annual report, where its net income is the one Yahoo shows."""
+    filing = _annual_report(ticker, period_end)
+    statement = filing.xbrl().statements.income_statement() if filing is not None else None
+    if not statement:
+        return {}
+    df = statement_to_dataframe(statement)
+    if "dimension" in df.columns:  # such rows give the EPS of an American share instead of an ordinary one
+        df = df[~df["dimension"].fillna(False).astype(bool)]
+    url = validate_sec_url(getattr(filing, "filing_url", None))
+    found: dict[str, dict[str, FinancialCellDTO]] = {}
+    for end, net_income in net_incomes.items():
+        column = select_xbrl_column([str(c) for c in df.columns], end, "income", is_quarterly=False)[0]
+        if not column:
+            continue
+        amounts = [finite_or_none(value) for value in df[column]] if net_income else []
+        if not any(amount is not None and abs(amount - net_income) <= abs(net_income) / 1000 for amount in amounts):
+            continue  # another currency or a restated year
+        cells = {key: extract_canonical_cell_from_df(df, key, column) for key in ("eps_basic", "eps_diluted")}
+        found[end] = {
+            key: FinancialCellDTO(value=value, source_type="reported", source_concept=concept, source_filing_url=url)
+            for key, (value, concept) in cells.items()
+            if value is not None
+        }
+    return found
+
+
+def read_annual_eps(ticker: str, net_incomes: dict[str, float]) -> dict[str, dict[str, FinancialCellDTO]]:
+    """EPS per ordinary share by period end, for the years whose net income is given.
+
+    A report covers three years, so the newest and the third newest cover five and share one. If they
+    disagree on that one, the shares were split in between and the older report is not used.
+    """
+    ends = sorted(net_incomes, reverse=True)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            newest, *older = executor.map(lambda end: _reported_eps(ticker, end, net_incomes), ends[:1] + ends[2:3])
+    except Exception as exc:
+        log.warning("Could not read the EPS of %s from its annual reports: %s", ticker, exc)
+        return {}
+    for report in older:
+        shared = newest.keys() & report.keys()
+        if shared and all(
+            newest[end][key].value == cell.value for end in shared for key, cell in report[end].items() if key in newest[end]
+        ):
+            newest = {**report, **newest}
+    return newest

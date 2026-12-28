@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 # 9: the currency is the one reported in, and revenue is the total of the income statement.
 # 10: total assets and total liabilities are the totals of the balance sheet, for banks and insurers too.
 # 11: net income is the part that belongs to the shareholders, as in EPS.
-FINANCIALS_SCHEMA_VERSION = 12
+# 13: Q4 EPS is that of the whole company, and foreign companies have the EPS of their annual reports.
+FINANCIALS_SCHEMA_VERSION = 13
 
 
 class LineItemMetaDTO(BaseModel):

@@ -31,6 +31,7 @@ from tools.market.financials.domain.models import (
 )
 from tools.market.financials.domain.normalizer import (
     collect_distinct_authoritative_filings,
+    continuing_operating_cash_flow,
     extract_canonical_cell_from_df,
     resolve_sub_line_items,
     select_xbrl_column,
@@ -123,6 +124,15 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
         income_annual_dict: dict[str, FinancialPeriodDTO] = {}
         bs_annual_dict: dict[str, FinancialPeriodDTO] = {}
         cf_annual_dict: dict[str, FinancialPeriodDTO] = {}
+        # Operating cash flow of continuing operations since the start of the year, by (year, quarter); 4 is the full year
+        continuing_ytd: dict[tuple[int, int], Optional[float]] = {}
+
+        def continuing_in_quarter(year: int, quarter: int) -> Optional[float]:
+            to_date = continuing_ytd.get((year, quarter))
+            if quarter == 1 or to_date is None:
+                return to_date
+            before = continuing_ytd.get((year, quarter - 1))
+            return None if before is None else round(to_date - before, 2)
 
         # 1. 10-K Processing (Annual Statements)
         for filing, statements in zip(authoritative_10k, filed):
@@ -243,8 +253,10 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                             )
 
                         # 8-K Exhibit 99.1 Non-GAAP FCF Reconciliation for FY
+                        continuing_ytd[(f_year, 4)] = continuing_operating_cash_flow(df, target_col)
                         adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                            all_8k, end_date, ocf, calc_fcf, exhibits=exhibits
+                            all_8k, end_date, ocf, calc_fcf, exhibits=exhibits,
+                            continuing_cash_flow=continuing_ytd[(f_year, 4)],
                         )
                         if rep_fcf is not None:
                             p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -406,6 +418,7 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
                             val, concept = extract_canonical_cell_from_df(df, meta["key"], target_col)
                             ytd_vals[meta["key"]] = {"value": val, "concept": concept}
                         raw_ytd_cf[(f_year, q_num)] = ytd_vals
+                        continuing_ytd[(f_year, q_num)] = continuing_operating_cash_flow(df, target_col)
             except Exception as e:
                 log.warning("Error extracting 10-Q %s: %s", end_date, e)
 
@@ -489,7 +502,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
             # 8-K Exhibit 99.1 Non-GAAP FCF for Q1-Q3
             adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                all_8k, p_cf.period_end_date, ocf, calc_fcf, exhibits=exhibits
+                all_8k, p_cf.period_end_date, ocf, calc_fcf, exhibits=exhibits,
+                continuing_cash_flow=continuing_in_quarter(f_year, q_num),
             )
             if rep_fcf is not None:
                 p_cf.items["reported_free_cash_flow"] = FinancialCellDTO(
@@ -729,7 +743,8 @@ class CompositeUsFinancialProvider(FinancialStatementProviderPort):
 
                     # 8-K Exhibit 99.1 Non-GAAP FCF for Q4
                     adj_val, rep_fcf, rep_url, adj_expl, unavail_reason = self._sec_8k_client.extract_fcf_reconciliation(
-                        all_8k, p_cf_fy.period_end_date, ocf, calc_fcf, exhibits=exhibits
+                        all_8k, p_cf_fy.period_end_date, ocf, calc_fcf, exhibits=exhibits,
+                        continuing_cash_flow=continuing_in_quarter(f_year, 4),
                     )
                     if rep_fcf is not None:
                         p_q4_cf.items["reported_free_cash_flow"] = FinancialCellDTO(

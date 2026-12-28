@@ -69,6 +69,8 @@ OlderYearSource = Callable[
     [str, dict[str, FinancialPeriodDTO], dict[str, str]], dict[str, dict[str, FinancialCellDTO]]
 ]
 
+EpsSource = Callable[[str, dict[str, float]], dict[str, dict[str, FinancialCellDTO]]]
+
 
 def _has_accounts(kind: str, period: FinancialPeriodDTO) -> bool:
     return any(period.items.get(key, FinancialCellDTO()).value is not None for key in _YEAR_MARKERS[kind])
@@ -119,7 +121,9 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
         ticker_factory: Optional[Callable[[str], Any]] = None,
         currency_source: Optional[Callable[[str], Optional[dict[str, str]]]] = None,
         older_year_source: Optional[OlderYearSource] = None,
+        eps_source: Optional[EpsSource] = None,
     ):
+        self._eps_source = eps_source
         self._older_year_source = older_year_source
         self._market = market
         self._currency_source = currency_source
@@ -285,6 +289,12 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
             complete_oldest_year(
                 ticker, {"income": a_inc_p, "balance_sheet": a_bs_p, "cash_flow": a_cf_p}, self._older_year_source
             )
+
+            if self._eps_source and not any(p.items["eps_diluted"].value for p in a_inc_p):
+                incomes = {p.period_end_date: v for p in a_inc_p if (v := p.items["net_income"].value) is not None}
+                eps = self._eps_source(ticker, incomes) if incomes else {}
+                for period in a_inc_p:
+                    period.items.update(eps.get(period.period_end_date, {}))
 
             def _calc_list_yoy(p_list: list[FinancialPeriodDTO], yoy_offset: int) -> None:
                 for i, curr_p in enumerate(p_list):

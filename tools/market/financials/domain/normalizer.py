@@ -221,6 +221,12 @@ def _company_wide_values(df: pd.DataFrame, col_name: str) -> dict[str, tuple[flo
     return found
 
 
+def continuing_operating_cash_flow(df: pd.DataFrame, col_name: str) -> Optional[float]:
+    """Operating cash flow without discontinued operations, for the few companies that file it separately."""
+    found = _company_wide_values(df, col_name).get("NetCashProvidedByUsedInOperatingActivitiesContinuingOperations")
+    return found[0] if found else None
+
+
 def extract_canonical_cell_from_df(df: pd.DataFrame, canonical_key: str, col_name: str) -> tuple[Optional[float], Optional[str]]:
     """ค้นหาค่าตัวเลขของ canonical key ใน DataFrame โดยอ้างอิงจาก standard_concept หรือ concept synonyms อย่างเข้มงวด"""
     if df.empty or col_name not in df.columns:
