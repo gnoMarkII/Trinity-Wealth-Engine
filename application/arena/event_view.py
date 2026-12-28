@@ -37,9 +37,10 @@ def _after(symbol: str, sessions: Sequence[Session], since: date, count: int) ->
     return grown(symbol, days)
 
 
-def events_view(
-    books: SeasonBooks, events: Sequence[EventBatch], announcements: Sequence[Announcement], stocks: Mapping[str, Stock]
-) -> Dict[str, Any]:
+def event_rows(
+    books: SeasonBooks, events: Sequence[EventBatch], stocks: Mapping[str, Stock], only: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Newest first, with the answers of everybody or of one contestant."""
     names = {c.id: c.name for c in books.contestants}
     order = list(names)
 
@@ -49,7 +50,7 @@ def events_view(
     shown = []
     for e in reversed(events):
         since = fill_day(e.found_at)
-        answers = sorted((a for a in books.answers if a.event_number == e.number), key=lambda a: order.index(a.contestant_id))
+        answers = sorted((a for a in books.answers if a.event_number == e.number and only in (None, a.contestant_id)), key=lambda a: order.index(a.contestant_id))
         shown.append({
             "number": e.number,
             "round_number": e.round_number,
@@ -80,12 +81,18 @@ def events_view(
                 for a in answers if a.status != "unconcerned"
             ],
         })
+    return shown
+
+
+def events_view(
+    books: SeasonBooks, events: Sequence[EventBatch], announcements: Sequence[Announcement], stocks: Mapping[str, Stock]
+) -> Dict[str, Any]:
     heard = {h.number for e in events for h in e.happenings if h.kind == WORLD}
     opened = books.rounds[-1].submitted_at if books.rounds else None
     return {
         "can_announce": books.season.status == "active" and opened is not None,
         "reveal_after": books.season.rules.reveal_after,
-        "events": shown,
+        "events": event_rows(books, events, stocks),
         "waiting": [
             {"title": a.title, "made_at": a.made_at, "too_late": opened is not None and a.made_at < opened}
             for a in announcements if a.number not in heard

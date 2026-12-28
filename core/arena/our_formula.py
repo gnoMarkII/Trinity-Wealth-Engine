@@ -36,16 +36,32 @@ class Facts:
         return cls(**numbers, odd_profit=tuple(raw["odd_profit"]))
 
 
-def may_buy(facts: Optional[Facts], rules: Rules) -> bool:
+@dataclass(frozen=True)
+class Check:
+    name: str
+    passed: bool
+    value: Optional[Decimal] = None  # None when not known, or when the check is not about a number
+    limit: Optional[int] = None
+
+
+def buy_checks(facts: Facts, rules: Rules) -> Tuple[Check, ...]:
+    """Every bar a stock has to pass to be bought."""
     return (
-        facts is not None
-        and not facts.odd_profit
-        and _at_least(facts.quality, rules.buy_quality)
-        and _at_least(facts.value, rules.buy_value)
-        and _at_least(facts.dividend_years, rules.buy_dividend_years)
-        and facts.dividend_yield is not None and facts.dividend_yield > 0
-        and facts.net_income is not None and facts.net_income > 0
+        *(
+            Check(name, value is not None and value >= limit, value, limit) for name, value, limit in (
+                ("quality", facts.quality, rules.buy_quality),
+                ("value", facts.value, rules.buy_value),
+                ("dividend_years", facts.dividend_years, rules.buy_dividend_years),
+            )
+        ),
+        Check("pays_dividend", facts.dividend_yield is not None and facts.dividend_yield > 0, facts.dividend_yield),
+        Check("makes_profit", facts.net_income is not None and facts.net_income > 0, facts.net_income),
+        Check("sound_profit", not facts.odd_profit),
     )
+
+
+def may_buy(facts: Optional[Facts], rules: Rules) -> bool:
+    return facts is not None and all(check.passed for check in buy_checks(facts, rules))
 
 
 def why_sell(facts: Optional[Facts], rules: Rules) -> List[str]:
@@ -128,7 +144,3 @@ def _words(facts: Optional[Facts]) -> str:
         return "ไม่มีข้อมูล" if value is None else f"{value.to_integral_value(ROUND_DOWN)}"
 
     return f"Quality {shown(facts.quality)} · Value {shown(facts.value)} · ปันผลโตต่อเนื่อง {shown(facts.dividend_years)} ปี"
-
-
-def _at_least(value: Optional[Decimal], limit: int) -> bool:
-    return value is not None and value >= limit

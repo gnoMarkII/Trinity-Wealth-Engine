@@ -5117,6 +5117,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/arena/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get History
+         * @description ฤดูกาล รอบ และผู้แข่งที่เปิดดูการตัดสินใจย้อนหลังได้
+         */
+        get: operations["get_history_api_arena_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/arena/history/{season_id}/rounds/{number}/{contestant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision Trail
+         * @description ผู้แข่งหนึ่งรายเลือกพอร์ตของรอบหนึ่งอย่างไร ตั้งแต่ข้อมูลที่เห็นจนถึงผล
+         */
+        get: operations["get_decision_trail_api_arena_history__season_id__rounds__number___contestant_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/arena/history/{season_id}/stocks/{contestant_id}/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stock Trail
+         * @description เรื่องของหุ้นหนึ่งตัวกับผู้แข่งหนึ่งราย ทุกรอบของฤดูกาล
+         */
+        get: operations["get_stock_trail_api_arena_history__season_id__stocks__contestant_id___symbol__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/arena/review": {
         parameters: {
             query?: never;
@@ -5914,6 +5974,16 @@ export interface components {
             /** Payload Hash */
             payload_hash?: string | null;
         };
+        /** ArenaAheadDTO */
+        ArenaAheadDTO: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Title */
+            title: string;
+        };
         /** ArenaBecauseDTO */
         ArenaBecauseDTO: {
             /** Symbol */
@@ -6009,6 +6079,49 @@ export interface components {
                 [key: string]: number[];
             };
         };
+        /** ArenaCheckDTO */
+        ArenaCheckDTO: {
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "quality" | "value" | "dividend_years" | "pays_dividend" | "makes_profit" | "sound_profit";
+            /** Passed */
+            passed: boolean;
+            /**
+             * Value
+             * @description Null when not known, or when the check is not about a number
+             */
+            value?: number | null;
+            /** Limit */
+            limit?: number | null;
+        };
+        /** ArenaCheckedDTO */
+        ArenaCheckedDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "bought" | "kept" | "sold" | "failed" | "sector_full" | "no_room";
+            /**
+             * Checks
+             * @description The bars for buying; empty without data that round
+             */
+            checks: components["schemas"]["ArenaCheckDTO"][];
+            /**
+             * Marks
+             * @description Why the profit is doubtful
+             */
+            marks: string[];
+            /** Why Sold */
+            why_sold: string;
+        };
         /** ArenaCiteDTO */
         ArenaCiteDTO: {
             /** Name */
@@ -6074,6 +6187,58 @@ export interface components {
              */
             trades: components["schemas"]["ArenaTradeDTO"][];
         };
+        /** ArenaDatedValueDTO */
+        ArenaDatedValueDTO: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+        };
+        /** ArenaDebateDTO */
+        ArenaDebateDTO: {
+            /** Said */
+            said: components["schemas"]["ArenaSaidDTO"][];
+            /** Heard */
+            heard: components["schemas"]["ArenaSaidDTO"][];
+            /** Moves */
+            moves: components["schemas"]["ArenaMoveDTO"][];
+            /** Because */
+            because: components["schemas"]["ArenaBecauseDTO"][];
+        };
+        /** ArenaDraftDTO */
+        ArenaDraftDTO: {
+            /** Favourite */
+            favourite: string;
+            /** Tease */
+            tease: string;
+            /** Picks */
+            picks: components["schemas"]["ArenaOrderDTO"][];
+        };
+        /** ArenaEconomyDTO */
+        ArenaEconomyDTO: {
+            /** Numbers */
+            numbers: components["schemas"]["ArenaDatedValueDTO"][];
+            /**
+             * Report On
+             * @description Null when the report was too old to be shown
+             */
+            report_on?: string | null;
+            /** Regimes */
+            regimes: components["schemas"]["ArenaRegimeDTO"][];
+            /** Risks */
+            risks: string[];
+            /** Sectors On */
+            sectors_on?: string | null;
+            /** Sectors */
+            sectors: components["schemas"]["ArenaSectorDTO"][];
+            /** Ahead */
+            ahead: components["schemas"]["ArenaAheadDTO"][];
+        };
         /** ArenaEventAnswerDTO */
         ArenaEventAnswerDTO: {
             /** Id */
@@ -6125,6 +6290,47 @@ export interface components {
             /** Answers */
             answers: components["schemas"]["ArenaEventAnswerDTO"][];
         };
+        /** ArenaEventSeenDTO */
+        ArenaEventSeenDTO: {
+            /** Cash Pct */
+            cash_pct: number;
+            /** May Change Pct */
+            may_change_pct: number;
+            /**
+             * Answers Left
+             * @description With this one
+             */
+            answers_left: number;
+            /** @description Only for an event of the whole market */
+            economy?: components["schemas"]["ArenaEconomyDTO"] | null;
+            /** Stocks */
+            stocks: components["schemas"]["ArenaEventStockDTO"][];
+        };
+        /** ArenaEventStockDTO */
+        ArenaEventStockDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /**
+             * Weight Pct
+             * @description Null when it was not held
+             */
+            weight_pct?: number | null;
+            /** Since Round Pct */
+            since_round_pct?: number | null;
+            data?: components["schemas"]["ArenaSeenDTO"] | null;
+            /** Headlines */
+            headlines: components["schemas"]["ArenaHeadlineDTO"][];
+            talked_about?: components["schemas"]["ArenaTalkedAboutDTO"] | null;
+            /**
+             * Earlier Reports
+             * @description What the stock did after earlier results
+             */
+            earlier_reports: components["schemas"]["ArenaSeenValueDTO"][];
+        };
         /** ArenaEventsDTO */
         ArenaEventsDTO: {
             /** Can Announce */
@@ -6157,6 +6363,13 @@ export interface components {
              * @description Points between the stock and the index over the round
              */
             excess_pct: number;
+        };
+        /** ArenaFormulaDTO */
+        ArenaFormulaDTO: {
+            /** Looked At */
+            looked_at: number;
+            /** Stocks */
+            stocks: components["schemas"]["ArenaCheckedDTO"][];
         };
         /** ArenaGuessDTO */
         ArenaGuessDTO: {
@@ -6311,6 +6524,24 @@ export interface components {
              */
             after_pct?: number | null;
         };
+        /** ArenaHeadlineDTO */
+        ArenaHeadlineDTO: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Title */
+            title: string;
+        };
+        /** ArenaHistoryDTO */
+        ArenaHistoryDTO: {
+            /**
+             * Seasons
+             * @description Newest first
+             */
+            seasons: components["schemas"]["ArenaPastSeasonDTO"][];
+        };
         /** ArenaHoldingDTO */
         ArenaHoldingDTO: {
             /** Symbol */
@@ -6336,6 +6567,23 @@ export interface components {
              * @description Values the reason rests on, checked against the data
              */
             cites: components["schemas"]["ArenaCiteDTO"][];
+        };
+        /** ArenaInstructionDTO */
+        ArenaInstructionDTO: {
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "common" | "school" | "shortlist" | "notes" | "draft" | "comment" | "final" | "event";
+            /** Text */
+            text: string;
+        };
+        /** ArenaInstructionsDTO */
+        ArenaInstructionsDTO: {
+            /** Model */
+            model: string;
+            /** Parts */
+            parts: components["schemas"]["ArenaInstructionDTO"][];
         };
         /** ArenaMedalDTO */
         ArenaMedalDTO: {
@@ -6367,6 +6615,15 @@ export interface components {
             from_pct: number;
             /** To Pct */
             to_pct: number;
+        };
+        /** ArenaNamedDTO */
+        ArenaNamedDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
         };
         /** ArenaNewsDTO */
         ArenaNewsDTO: {
@@ -6414,6 +6671,34 @@ export interface components {
              * @description Until when a start still gives the first of these days
              */
             press_before: string;
+        };
+        /** ArenaNoteDTO */
+        ArenaNoteDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /** Good */
+            good: string;
+            /** Bad */
+            bad: string;
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "want" | "maybe" | "reject";
+            /**
+             * Listed
+             * @description On the contestant's own list
+             */
+            listed: boolean;
+            /**
+             * Opened
+             * @description Topics whose full data it opened
+             */
+            opened: string[];
         };
         /** ArenaOrderDTO */
         ArenaOrderDTO: {
@@ -6468,6 +6753,58 @@ export interface components {
             halted: components["schemas"]["ArenaHaltedDTO"][];
             weather: components["schemas"]["ArenaWeatherDTO"];
         };
+        /** ArenaPastEventDTO */
+        ArenaPastEventDTO: {
+            /** Number */
+            number: number;
+            /**
+             * Found At
+             * Format: date-time
+             */
+            found_at: string;
+            /** Happenings */
+            happenings: components["schemas"]["ArenaHappeningDTO"][];
+            answer: components["schemas"]["ArenaEventAnswerDTO"];
+            /** @description Null when it was not asked */
+            seen?: components["schemas"]["ArenaEventSeenDTO"] | null;
+            /** Rejected */
+            rejected: components["schemas"]["ArenaRejectedDTO"][];
+        };
+        /** ArenaPastRoundDTO */
+        ArenaPastRoundDTO: {
+            /** Number */
+            number: number;
+            /** Month */
+            month: string;
+            /**
+             * Fill On
+             * Format: date
+             */
+            fill_on: string;
+        };
+        /** ArenaPastSeasonDTO */
+        ArenaPastSeasonDTO: {
+            /** Id */
+            id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "finished" | "stopped";
+            /** Practice */
+            practice: boolean;
+            /** First Month */
+            first_month: string;
+            /** Ai Model */
+            ai_model?: string | null;
+            /** Rounds */
+            rounds: components["schemas"]["ArenaPastRoundDTO"][];
+            /**
+             * Contestants
+             * @description Without the benchmarks, which decide nothing
+             */
+            contestants: components["schemas"]["ArenaWhoDTO"][];
+        };
         /** ArenaPlayerDTO */
         ArenaPlayerDTO: {
             /** Id */
@@ -6479,6 +6816,37 @@ export interface components {
              * @enum {string}
              */
             kind: "ai" | "formula" | "monkey" | "benchmark";
+        };
+        /** ArenaRegimeDTO */
+        ArenaRegimeDTO: {
+            /** Name */
+            name: string;
+            /** Pct */
+            pct: number;
+        };
+        /** ArenaRejectedDTO */
+        ArenaRejectedDTO: {
+            /** Step */
+            step: string;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Gave Up
+             * @description The last try; no more were made
+             */
+            gave_up: boolean;
+            /**
+             * Answered At
+             * Format: date-time
+             */
+            answered_at: string;
+            /** Problems */
+            problems: string[];
+            /**
+             * Lines
+             * @description What it had answered
+             */
+            lines: string[];
         };
         /** ArenaReplayBooksDTO */
         ArenaReplayBooksDTO: {
@@ -6492,7 +6860,7 @@ export interface components {
              * @description By contestant, after the first trades of the round
              */
             holdings: {
-                [key: string]: components["schemas"]["ArenaWeightDTO"][];
+                [key: string]: components["schemas"]["schemas__arena_schemas__ArenaWeightDTO__2"][];
             };
         };
         /** ArenaReplayDTO */
@@ -6570,18 +6938,6 @@ export interface components {
              */
             champion?: string | null;
         };
-        /** ArenaRoundResultDTO */
-        ArenaRoundResultDTO: {
-            /** Id */
-            id: string;
-            /** Place */
-            place: number;
-            /** Gain Pct */
-            gain_pct: number;
-            /** Excess Pct */
-            excess_pct: number;
-            origin?: components["schemas"]["ArenaOriginDTO"] | null;
-        };
         /** ArenaRoundReviewDTO */
         ArenaRoundReviewDTO: {
             /** Number */
@@ -6611,13 +6967,29 @@ export interface components {
              * Results
              * @description Best first
              */
-            results: components["schemas"]["ArenaRoundResultDTO"][];
+            results: components["schemas"]["schemas__arena_schemas__ArenaRoundResultDTO__2"][];
             /** Decisions */
             decisions: components["schemas"]["ArenaVerdictDTO"][];
             /** Medals */
             medals: components["schemas"]["ArenaMedalDTO"][];
             /** Favourites */
             favourites: components["schemas"]["ArenaFavouriteDTO"][];
+        };
+        /** ArenaSaidDTO */
+        ArenaSaidDTO: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Stance
+             * @enum {string}
+             */
+            stance: "for" | "against";
+            /** Text */
+            text: string;
+            /** Cites */
+            cites: components["schemas"]["ArenaCiteDTO"][];
+            /** Contestant */
+            contestant: string;
         };
         /** ArenaScreenDTO */
         ArenaScreenDTO: {
@@ -6848,6 +7220,48 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** ArenaSectorDTO */
+        ArenaSectorDTO: {
+            /** Sector */
+            sector: string;
+            /** Stage */
+            stage?: string | null;
+            /** Excess 1M Pts */
+            excess_1m_pts?: number | null;
+            /** Excess 3M Pts */
+            excess_3m_pts?: number | null;
+        };
+        /** ArenaSeenDTO */
+        ArenaSeenDTO: {
+            /**
+             * Full
+             * @description False when only its line in a table was seen
+             */
+            full: boolean;
+            /** As Of */
+            as_of?: string | null;
+            /** Values */
+            values: components["schemas"]["ArenaSeenValueDTO"][];
+            /** Warnings */
+            warnings: string[];
+            /**
+             * Topics
+             * @description Only those it saw
+             */
+            topics: components["schemas"]["ArenaTopicDTO"][];
+        };
+        /** ArenaSeenValueDTO */
+        ArenaSeenValueDTO: {
+            /** Name */
+            name: string;
+            /** Value */
+            value?: number | null;
+            /**
+             * Note
+             * @description Why there is no value
+             */
+            note?: string | null;
+        };
         /** ArenaSettlementDTO */
         ArenaSettlementDTO: {
             /** Symbol */
@@ -6943,6 +7357,62 @@ export interface components {
             /** First Month */
             first_month: string;
         };
+        /** ArenaStockRoundDTO */
+        ArenaStockRoundDTO: {
+            /** Number */
+            number: number;
+            /** Month */
+            month: string;
+            /**
+             * Fill On
+             * Format: date
+             */
+            fill_on: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "debated" | "undebated" | "kept" | "chosen";
+            /** Held Pct */
+            held_pct?: number | null;
+            data?: components["schemas"]["ArenaSeenDTO"] | null;
+            /** Proposed */
+            proposed: boolean;
+            /** Listed */
+            listed: boolean;
+            note?: components["schemas"]["ArenaNoteDTO"] | null;
+            draft?: components["schemas"]["ArenaOrderDTO"] | null;
+            /** Comments */
+            comments: components["schemas"]["ArenaSaidDTO"][];
+            move?: components["schemas"]["ArenaMoveDTO"] | null;
+            /** Because */
+            because: components["schemas"]["ArenaBecauseDTO"][];
+            pick?: components["schemas"]["ArenaOrderDTO"] | null;
+            formula?: components["schemas"]["ArenaCheckedDTO"] | null;
+            /** Events */
+            events: components["schemas"]["ArenaPastEventDTO"][];
+            /** Trades */
+            trades: components["schemas"]["ArenaTradeDTO"][];
+        };
+        /** ArenaStockTrailDTO */
+        ArenaStockTrailDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /** Season Id */
+            season_id: number;
+            contestant: components["schemas"]["ArenaWhoDTO"];
+            /**
+             * Reveal After
+             * @description Sessions until an answer to an event is judged
+             */
+            reveal_after: number;
+            /** Rounds */
+            rounds: components["schemas"]["ArenaStockRoundDTO"][];
+        };
         /** ArenaTalkDTO */
         ArenaTalkDTO: {
             /** Number */
@@ -6981,6 +7451,13 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ArenaTalkedAboutDTO */
+        ArenaTalkedAboutDTO: {
+            /** Rank */
+            rank: number;
+            /** Mentions */
+            mentions: number;
+        };
         /** ArenaTalkerDTO */
         ArenaTalkerDTO: {
             /** Id */
@@ -7010,6 +7487,13 @@ export interface components {
             moves: components["schemas"]["ArenaMoveDTO"][];
             /** Because */
             because: components["schemas"]["ArenaBecauseDTO"][];
+        };
+        /** ArenaTopicDTO */
+        ArenaTopicDTO: {
+            /** Topic */
+            topic: string;
+            /** Values */
+            values: components["schemas"]["ArenaSeenValueDTO"][];
         };
         /** ArenaTradeDTO */
         ArenaTradeDTO: {
@@ -7045,6 +7529,85 @@ export interface components {
             price: number;
             /** Cost */
             cost: number;
+        };
+        /** ArenaTrailDTO */
+        ArenaTrailDTO: {
+            /** Season Id */
+            season_id: number;
+            contestant: components["schemas"]["ArenaWhoDTO"];
+            /** Number */
+            number: number;
+            /** Month */
+            month: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+            /**
+             * Fill On
+             * Format: date
+             */
+            fill_on: string;
+            /**
+             * List As Of
+             * Format: date
+             */
+            list_as_of: string;
+            /**
+             * Reveal After
+             * @description Sessions until an answer to an event is judged
+             */
+            reveal_after: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "debated" | "undebated" | "kept" | "chosen";
+            /**
+             * Seed
+             * @description Of the monkey's draw
+             */
+            seed?: number | null;
+            /**
+             * Held
+             * @description Before the round
+             */
+            held: components["schemas"]["schemas__arena_schemas__ArenaWeightDTO__1"][];
+            /** @description Of an AI, the same all season */
+            instructions?: components["schemas"]["ArenaInstructionsDTO"] | null;
+            economy?: components["schemas"]["ArenaEconomyDTO"] | null;
+            /** Proposed */
+            proposed: components["schemas"]["ArenaNamedDTO"][];
+            /**
+             * Listed
+             * @description Own list, after the contestants took turns
+             */
+            listed: components["schemas"]["ArenaNamedDTO"][];
+            /** Notes */
+            notes: components["schemas"]["ArenaNoteDTO"][];
+            draft?: components["schemas"]["ArenaDraftDTO"] | null;
+            debate?: components["schemas"]["ArenaDebateDTO"] | null;
+            /**
+             * Picks
+             * @description The portfolio it decided on; empty when it kept the old one
+             */
+            picks: components["schemas"]["ArenaOrderDTO"][];
+            formula?: components["schemas"]["ArenaFormulaDTO"] | null;
+            /**
+             * Events
+             * @description Oldest first
+             */
+            events: components["schemas"]["ArenaPastEventDTO"][];
+            /** Trades */
+            trades: components["schemas"]["ArenaTradeDTO"][];
+            /** @description Null before the first session is booked */
+            result?: components["schemas"]["schemas__arena_schemas__ArenaRoundResultDTO__1"] | null;
+            /**
+             * Rejected
+             * @description Answers that broke a rule and did not count
+             */
+            rejected: components["schemas"]["ArenaRejectedDTO"][];
         };
         /** ArenaVerdictDTO */
         ArenaVerdictDTO: {
@@ -7120,12 +7683,17 @@ export interface components {
             /** Lines */
             lines: string[];
         };
-        /** ArenaWeightDTO */
-        ArenaWeightDTO: {
-            /** Symbol */
-            symbol: string;
-            /** Weight Pct */
-            weight_pct: number;
+        /** ArenaWhoDTO */
+        ArenaWhoDTO: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ai" | "formula" | "monkey" | "benchmark";
         };
         /** ArrGoldBatchScanRequestDTO */
         ArrGoldBatchScanRequestDTO: {
@@ -19254,6 +19822,55 @@ export interface components {
             years: components["schemas"]["YearResultDTO"][];
             since_start?: components["schemas"]["PeriodResultDTO"] | null;
         };
+        /** ArenaRoundResultDTO */
+        schemas__arena_schemas__ArenaRoundResultDTO__1: {
+            /** Finished */
+            finished: boolean;
+            /** Gain Pct */
+            gain_pct: number;
+            /** Spy Gain Pct */
+            spy_gain_pct?: number | null;
+            /**
+             * Events Pts
+             * @description Points gained by answering events; null without any
+             */
+            events_pts?: number | null;
+            /**
+             * Debate Pts
+             * @description Points gained by the debate; null without one
+             */
+            debate_pts?: number | null;
+        };
+        /** ArenaRoundResultDTO */
+        schemas__arena_schemas__ArenaRoundResultDTO__2: {
+            /** Id */
+            id: string;
+            /** Place */
+            place: number;
+            /** Gain Pct */
+            gain_pct: number;
+            /** Excess Pct */
+            excess_pct: number;
+            origin?: components["schemas"]["ArenaOriginDTO"] | null;
+        };
+        /** ArenaWeightDTO */
+        schemas__arena_schemas__ArenaWeightDTO__1: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /** Weight Pct */
+            weight_pct: number;
+        };
+        /** ArenaWeightDTO */
+        schemas__arena_schemas__ArenaWeightDTO__2: {
+            /** Symbol */
+            symbol: string;
+            /** Weight Pct */
+            weight_pct: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -28445,6 +29062,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArenaTalkDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_api_arena_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaHistoryDTO"];
+                };
+            };
+        };
+    };
+    get_decision_trail_api_arena_history__season_id__rounds__number___contestant_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season_id: number;
+                number: number;
+                contestant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaTrailDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stock_trail_api_arena_history__season_id__stocks__contestant_id___symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season_id: number;
+                contestant_id: string;
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaStockTrailDTO"];
                 };
             };
             /** @description Validation Error */

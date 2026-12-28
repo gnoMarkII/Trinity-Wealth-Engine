@@ -72,7 +72,7 @@ class FakeAi:
         self._lock = threading.Lock()
 
     def setup(self):
-        return AiSetup("model-a", {"value.md": "text"})
+        return AiSetup("model-a", {f"{name}.md": f"about {name}" for name in ("common", "value", "growth", "draft", "event")})
 
     def ask(self, setup, school, task, data, rejected=None):
         sent = json.dumps(data, ensure_ascii=False, default=float)

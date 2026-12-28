@@ -62,7 +62,7 @@ History = Mapping[str, Mapping[date, Bar]]
 
 
 @dataclass(frozen=True)
-class _Limits:
+class Limits:
     """How much of its turnover and how many answers a contestant has left for this kind of event."""
 
     turnover: Decimal
@@ -210,10 +210,10 @@ class EventDesk:
         newest = max(h.day for h in batch.happenings)
         too_late = batch.missed or sessions_between(newest, latest) > rules.event_max_age
         symbols = [h.symbol for h in batch.happenings if h.symbol]
-        thinking: List[Tuple[Contestant, Standing, _Limits]] = []
+        thinking: List[Tuple[Contestant, Standing, Limits]] = []
         for c in waiting:
             now = standing_of(books, c.id)
-            limits = _left(self._store.events(season.id), books.answers, c.id, batch, rules)
+            limits = limits_left(self._store.events(season.id), books.answers, c.id, batch, rules)
             status = None
             if not batch.is_wide and not any(s in now.weights for s in symbols):
                 status = "unconcerned"
@@ -244,7 +244,7 @@ class EventDesk:
         self._store.add_event_answer(season.id, work.holder, answer)
 
     def _monkey(
-        self, season: Season, current: Round, batch: EventBatch, work: Preparing, books: SeasonBooks, now: Standing, limits: _Limits
+        self, season: Season, current: Round, batch: EventBatch, work: Preparing, books: SeasonBooks, now: Standing, limits: Limits
     ) -> None:
         start = self._store.preparation(season.id, current.fill_on, "start")["start"]
         listed = {s["symbol"]: s for s in start["stocks"]}
@@ -264,7 +264,7 @@ class EventDesk:
 
     def _think(
         self, season: Season, current: Round, batch: EventBatch, work: Preparing, books: SeasonBooks,
-        thinking: Sequence[Tuple[Contestant, Standing, _Limits]],
+        thinking: Sequence[Tuple[Contestant, Standing, Limits]],
     ) -> List[Contestant]:
         """Those who have not answered yet."""
         def part(name: str) -> Dict[str, Any]:
@@ -370,7 +370,7 @@ class EventDesk:
 
     @staticmethod
     def _known(
-        batch: EventBatch, events: Sequence[Happening], cards: Mapping[str, Card], now: Standing, seen: Mapping[str, Any], limits: _Limits
+        batch: EventBatch, events: Sequence[Happening], cards: Mapping[str, Card], now: Standing, seen: Mapping[str, Any], limits: Limits
     ) -> Dict[str, Dict[str, Decimal]]:
         """Every number that may be quoted, by stock; under "" those about no stock in particular."""
         wide: Dict[str, Decimal] = {"cash_pct": shown(now.cash * 100)}
@@ -442,12 +442,20 @@ def _with_moves(fresh: List[Happening], known: Sequence[Happening], moves: Seque
     return result
 
 
-def standing_of(books: SeasonBooks, name: str) -> Standing:
-    """Weights at the last close, as they will be once everything already ordered is traded. Rounded down."""
-    book = books.now[name]
+def standing_of(books: SeasonBooks, name: str, at: Optional[datetime] = None) -> Standing:
+    """Weights at the last close, as they will be once everything already ordered is traded. Rounded down.
+
+    `at` looks back: the same as it was at that time.
+    """
+    adjustments = [(answer, order) for answer, order in books.adjustments(name) if at is None or answer.answered_at < at]
+    if at is None:
+        book = books.now[name]
+    else:
+        last = previous_session(fill_day(at))
+        book = books.work_out(name, [s for s in books.sessions if s.day <= last], adjustments=[order for _, order in adjustments])
     value = book.days[-1].value
     weights = {h.symbol: h.shares * h.price / value * (1 - book.selling.get(h.symbol, Decimal(0))) for h in book.holdings}
-    for _, order in books.adjustments(name):
+    for _, order in adjustments:
         if order.fill_on > book.days[-1].day:
             for c in order.changes:
                 now = weights.get(c.symbol, Decimal(0))
@@ -458,13 +466,13 @@ def standing_of(books: SeasonBooks, name: str) -> Standing:
     )
 
 
-def _left(events: Sequence[EventBatch], answers: Sequence[EventAnswer], name: str, batch: EventBatch, rules: Rules) -> _Limits:
+def limits_left(events: Sequence[EventBatch], answers: Sequence[EventAnswer], name: str, batch: EventBatch, rules: Rules) -> Limits:
     alike = {e.number for e in events if e.round_number == batch.round_number and e.is_wide == batch.is_wide}
     mine = [a for a in answers if a.contestant_id == name and a.event_number in alike and a.was_asked]
     if batch.is_wide:
-        return _Limits(rules.wide_turnover, rules.wide_answers - len(mine))
+        return Limits(rules.wide_turnover, rules.wide_answers - len(mine))
     used = sum((turnover(a.changes) for a in mine), Decimal(0))
-    return _Limits(rules.stock_turnover - used, rules.stock_answers - len(mine))
+    return Limits(rules.stock_turnover - used, rules.stock_answers - len(mine))
 
 
 def _since(bars: Mapping[date, Bar], opened: date) -> Optional[Decimal]:
@@ -507,7 +515,7 @@ def _wrong_reasons(content: Content, known: Mapping[str, Mapping[str, Decimal]],
     return problems
 
 
-def _rules_view(now: Standing, limits: _Limits, wide: bool, rules: Rules) -> Dict[str, Any]:
+def _rules_view(now: Standing, limits: Limits, wide: bool, rules: Rules) -> Dict[str, Any]:
     return {
         "may_change": "any stock of your_portfolio, and buy from your_list" if wide else "only the stocks with may_change",
         "most_in_one_stock_pct": rules.max_weight * 100,

@@ -363,11 +363,7 @@ class Preparing:
                 if answer.status != "ok":
                     continue
                 notes += answer.content["notes"]
-                asked = dict.fromkeys(
-                    (o["symbol"], o["topic"]) for o in answer.content["open"]
-                    if o["symbol"] in here and o["topic"] in here[o["symbol"]].topics
-                )
-                for symbol, topic in list(asked)[: shares[i]]:
+                for symbol, topic in opened_topics(answer.content, here, shares[i]):
                     opened.setdefault(symbol, {}).update(
                         {f"{topic}.{name}": value for name, value in here[symbol].topics[topic].items()}
                     )
@@ -651,6 +647,14 @@ def read_picks(content: Content) -> Tuple[Pick, ...]:
         Pick(raw["symbol"], (raw["weight_pct"] / 100).quantize(WEIGHT_STEP, ROUND_DOWN), raw["reason"])
         for raw in content.get("picks", [])
     )
+
+
+def opened_topics(content: Content, here: Mapping[str, Card], most: int) -> List[Tuple[str, str]]:
+    """Stocks and topics a contestant gets full data of: the first ones it asked for that there are."""
+    asked = dict.fromkeys(
+        (o["symbol"], o["topic"]) for o in content["open"] if o["symbol"] in here and o["topic"] in here[o["symbol"]].topics
+    )
+    return list(asked)[:most]
 
 
 def cited(raw: Mapping[str, Any]) -> List[Tuple[str, Decimal]]:

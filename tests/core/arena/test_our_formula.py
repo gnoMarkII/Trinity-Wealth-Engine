@@ -5,7 +5,7 @@ from decimal import Decimal as D
 import pytest
 
 from core.arena.models import Rules, Stock
-from core.arena.our_formula import Facts, may_buy, our_picks, why_sell
+from core.arena.our_formula import Facts, buy_checks, may_buy, our_picks, why_sell
 from core.arena.rules import violations
 
 RULES = Rules()
@@ -37,6 +37,7 @@ def test_buys_only_what_is_known_to_pass_every_bar(change):
     assert may_buy(AT_THE_BAR, RULES)
     assert not may_buy(replace(AT_THE_BAR, **change), RULES)
     assert not may_buy(None, RULES)
+    assert sum(not c.passed for c in buy_checks(replace(AT_THE_BAR, **change), RULES)) == 1
 
 
 @pytest.mark.parametrize("change, sold", [

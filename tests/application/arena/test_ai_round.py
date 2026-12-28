@@ -51,7 +51,7 @@ def test_everybody_goes_through_every_step_once(running):
 
 def test_models_and_instructions_stay_as_they_were_when_the_season_began(started):
     season = started.store.latest_season()
-    assert (season.ai.model, dict(season.ai.prompts)) == ("model-a", {"value.md": "text"})
+    assert season.ai == started.ai.setup() and season.ai.prompts["value.md"] == "about value"
     started.ai.setup = lambda: pytest.fail("the season has its own")
     started.at(START)
     assert {a.model for a in started.store.answers(1, START)} == {"model-a-001"}

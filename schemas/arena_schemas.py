@@ -517,3 +517,255 @@ class ArenaReviewDTO(BaseModel):
     season: Optional[ArenaSeasonReviewDTO] = None
     replay: ArenaReplayDTO
     hall: List[ArenaHallDTO] = Field(description="Seasons that count, newest first")
+
+
+# --- looking back ----------------------------------------------------------------------------------
+
+
+class ArenaPastRoundDTO(BaseModel):
+    number: int
+    month: str
+    fill_on: date
+
+
+class ArenaWhoDTO(BaseModel):
+    id: str
+    name: str
+    kind: ContestantKind
+
+
+class ArenaPastSeasonDTO(BaseModel):
+    id: int
+    status: SeasonStatus
+    practice: bool
+    first_month: str
+    ai_model: Optional[str] = None
+    rounds: List[ArenaPastRoundDTO]
+    contestants: List[ArenaWhoDTO] = Field(description="Without the benchmarks, which decide nothing")
+
+
+class ArenaHistoryDTO(BaseModel):
+    seasons: List[ArenaPastSeasonDTO] = Field(description="Newest first")
+
+
+class ArenaNamedDTO(BaseModel):
+    symbol: str
+    name: str
+    sector: Optional[str] = None
+
+
+class ArenaWeightDTO(ArenaNamedDTO):
+    weight_pct: float
+
+
+class ArenaDatedValueDTO(BaseModel):
+    name: str
+    value: float
+    day: date
+
+
+class ArenaRegimeDTO(BaseModel):
+    name: str
+    pct: float
+
+
+class ArenaSectorDTO(BaseModel):
+    sector: str
+    stage: Optional[str] = None
+    excess_1m_pts: Optional[float] = None
+    excess_3m_pts: Optional[float] = None
+
+
+class ArenaAheadDTO(BaseModel):
+    day: date
+    title: str
+
+
+class ArenaEconomyDTO(BaseModel):
+    numbers: List[ArenaDatedValueDTO]
+    report_on: Optional[date] = Field(default=None, description="Null when the report was too old to be shown")
+    regimes: List[ArenaRegimeDTO]
+    risks: List[str]
+    sectors_on: Optional[date] = None
+    sectors: List[ArenaSectorDTO]
+    ahead: List[ArenaAheadDTO]
+
+
+class ArenaNoteDTO(ArenaNamedDTO):
+    good: str
+    bad: str
+    view: Literal["want", "maybe", "reject"]
+    listed: bool = Field(description="On the contestant's own list")
+    opened: List[str] = Field(description="Topics whose full data it opened")
+
+
+class ArenaDraftDTO(BaseModel):
+    favourite: str
+    tease: str
+    picks: List[ArenaOrderDTO]
+
+
+class ArenaSaidDTO(ArenaCommentDTO):
+    contestant: str
+
+
+class ArenaDebateDTO(BaseModel):
+    said: List[ArenaSaidDTO]
+    heard: List[ArenaSaidDTO]
+    moves: List[ArenaMoveDTO]
+    because: List[ArenaBecauseDTO]
+
+
+class ArenaCheckDTO(BaseModel):
+    name: Literal["quality", "value", "dividend_years", "pays_dividend", "makes_profit", "sound_profit"]
+    passed: bool
+    value: Optional[float] = Field(default=None, description="Null when not known, or when the check is not about a number")
+    limit: Optional[float] = None
+
+
+class ArenaCheckedDTO(ArenaNamedDTO):
+    outcome: Literal["bought", "kept", "sold", "failed", "sector_full", "no_room"]
+    checks: List[ArenaCheckDTO] = Field(description="The bars for buying; empty without data that round")
+    marks: List[str] = Field(description="Why the profit is doubtful")
+    why_sold: str
+
+
+class ArenaFormulaDTO(BaseModel):
+    looked_at: int
+    stocks: List[ArenaCheckedDTO]
+
+
+class ArenaRejectedDTO(BaseModel):
+    step: str
+    attempt: int
+    gave_up: bool = Field(description="The last try; no more were made")
+    answered_at: datetime
+    problems: List[str]
+    lines: List[str] = Field(description="What it had answered")
+
+
+class ArenaSeenValueDTO(BaseModel):
+    name: str
+    value: Optional[float] = None
+    note: Optional[str] = Field(default=None, description="Why there is no value")
+
+
+class ArenaTopicDTO(BaseModel):
+    topic: str
+    values: List[ArenaSeenValueDTO]
+
+
+class ArenaSeenDTO(BaseModel):
+    full: bool = Field(description="False when only its line in a table was seen")
+    as_of: Optional[date] = None
+    values: List[ArenaSeenValueDTO]
+    warnings: List[str]
+    topics: List[ArenaTopicDTO] = Field(description="Only those it saw")
+
+
+class ArenaHeadlineDTO(BaseModel):
+    day: date
+    title: str
+
+
+class ArenaTalkedAboutDTO(BaseModel):
+    rank: int
+    mentions: int
+
+
+class ArenaEventStockDTO(ArenaNamedDTO):
+    weight_pct: Optional[float] = Field(default=None, description="Null when it was not held")
+    since_round_pct: Optional[float] = None
+    data: Optional[ArenaSeenDTO] = None
+    headlines: List[ArenaHeadlineDTO]
+    talked_about: Optional[ArenaTalkedAboutDTO] = None
+    earlier_reports: List[ArenaSeenValueDTO] = Field(description="What the stock did after earlier results")
+
+
+class ArenaEventSeenDTO(BaseModel):
+    cash_pct: float
+    may_change_pct: float
+    answers_left: int = Field(description="With this one")
+    economy: Optional[ArenaEconomyDTO] = Field(default=None, description="Only for an event of the whole market")
+    stocks: List[ArenaEventStockDTO]
+
+
+class ArenaInstructionDTO(BaseModel):
+    name: Literal["common", "school", "shortlist", "notes", "draft", "comment", "final", "event"]
+    text: str
+
+
+class ArenaInstructionsDTO(BaseModel):
+    model: str
+    parts: List[ArenaInstructionDTO]
+
+
+class ArenaPastEventDTO(BaseModel):
+    number: int
+    found_at: datetime
+    happenings: List[ArenaHappeningDTO]
+    answer: ArenaEventAnswerDTO
+    seen: Optional[ArenaEventSeenDTO] = Field(default=None, description="Null when it was not asked")
+    rejected: List[ArenaRejectedDTO]
+
+
+class ArenaRoundResultDTO(BaseModel):
+    finished: bool
+    gain_pct: float
+    spy_gain_pct: Optional[float] = None
+    events_pts: Optional[float] = Field(default=None, description="Points gained by answering events; null without any")
+    debate_pts: Optional[float] = Field(default=None, description="Points gained by the debate; null without one")
+
+
+class ArenaTrailDTO(BaseModel):
+    season_id: int
+    contestant: ArenaWhoDTO
+    number: int
+    month: str
+    submitted_at: datetime
+    fill_on: date
+    list_as_of: date
+    reveal_after: int = Field(description="Sessions until an answer to an event is judged")
+    status: Literal["debated", "undebated", "kept", "chosen"]
+    seed: Optional[int] = Field(default=None, description="Of the monkey's draw")
+    held: List[ArenaWeightDTO] = Field(description="Before the round")
+    instructions: Optional[ArenaInstructionsDTO] = Field(default=None, description="Of an AI, the same all season")
+    economy: Optional[ArenaEconomyDTO] = None
+    proposed: List[ArenaNamedDTO]
+    listed: List[ArenaNamedDTO] = Field(description="Own list, after the contestants took turns")
+    notes: List[ArenaNoteDTO]
+    draft: Optional[ArenaDraftDTO] = None
+    debate: Optional[ArenaDebateDTO] = None
+    picks: List[ArenaOrderDTO] = Field(description="The portfolio it decided on; empty when it kept the old one")
+    formula: Optional[ArenaFormulaDTO] = None
+    events: List[ArenaPastEventDTO] = Field(description="Oldest first")
+    trades: List[ArenaTradeDTO]
+    result: Optional[ArenaRoundResultDTO] = Field(default=None, description="Null before the first session is booked")
+    rejected: List[ArenaRejectedDTO] = Field(description="Answers that broke a rule and did not count")
+
+
+class ArenaStockRoundDTO(BaseModel):
+    number: int
+    month: str
+    fill_on: date
+    status: Literal["debated", "undebated", "kept", "chosen"]
+    held_pct: Optional[float] = None
+    data: Optional[ArenaSeenDTO] = None
+    proposed: bool
+    listed: bool
+    note: Optional[ArenaNoteDTO] = None
+    draft: Optional[ArenaOrderDTO] = None
+    comments: List[ArenaSaidDTO]
+    move: Optional[ArenaMoveDTO] = None
+    because: List[ArenaBecauseDTO]
+    pick: Optional[ArenaOrderDTO] = None
+    formula: Optional[ArenaCheckedDTO] = None
+    events: List[ArenaPastEventDTO]
+    trades: List[ArenaTradeDTO]
+
+
+class ArenaStockTrailDTO(ArenaNamedDTO):
+    season_id: int
+    contestant: ArenaWhoDTO
+    reveal_after: int = Field(description="Sessions until an answer to an event is judged")
+    rounds: List[ArenaStockRoundDTO]

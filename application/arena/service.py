@@ -17,6 +17,7 @@ from application.arena.books import SeasonBooks, held_symbols, order_symbols
 from application.arena.calendar_view import calendar_view
 from application.arena.event_desk import EventDesk
 from application.arena.event_view import events_view, headline, last_week, weather
+from application.arena.history_view import History, season_list, why_sold
 from application.arena.ports import (
     AiNotReadyError,
     Announcement,
@@ -58,7 +59,7 @@ from core.arena.models import (
     Stock,
     Trade,
 )
-from core.arena.our_formula import Facts, our_picks, why_sell
+from core.arena.our_formula import Facts, our_picks
 from core.arena.pickers import book_picks, build_pool, choose, monkey_guess, random_books
 from core.arena.rules import (
     TIME_TO_PREPARE,
@@ -704,6 +705,26 @@ class ArenaService:
             self._store, season, opened, self._store.contestants(season.id), self._store.decisions(season.id), self._stocks(season)
         )
 
+    def history(self) -> Dict[str, Any]:
+        """Seasons, rounds and contestants that can be looked back at."""
+        return season_list(self._store, self._store.seasons())
+
+    def decision_trail(self, season_id: int, number: int, contestant_id: str) -> Dict[str, Any]:
+        """Why one contestant chose as it did in one round of any season."""
+        season = self._season(season_id)
+        return History(self._store, season, contestant_id, self._stocks(season)).round(number, self._finished_of(season))
+
+    def stock_trail(self, season_id: int, contestant_id: str, symbol: str) -> Dict[str, Any]:
+        """What one contestant thought of one stock and did with it, round by round."""
+        season = self._season(season_id)
+        return History(self._store, season, contestant_id, self._stocks(season)).stock(symbol)
+
+    def _season(self, season_id: int) -> Season:
+        found = next((s for s in self._store.seasons() if s.id == season_id), None)
+        if found is None:
+            raise LookupError(f"ไม่พบฤดูกาล {season_id}")
+        return found
+
     def _standings(
         self,
         season: Season,
@@ -767,7 +788,7 @@ class ArenaService:
             stock = stocks.get(symbol)
             return {"symbol": symbol, "name": stock.name if stock else symbol, "sector": stock.sector if stock else None}
 
-        notes = self._why_sold(season, rounds, decisions) if found.kind == "formula" else {}
+        notes = why_sold(self._store, season, rounds, decisions) if found.kind == "formula" else {}
 
         def note(trade: Trade) -> str:
             if trade.side != "sell" or trade.reason != "rebalance":
@@ -817,17 +838,6 @@ class ArenaService:
                 for t in reversed(result.trades)
             ],
         }
-
-    def _why_sold(self, season: Season, rounds: Sequence[Round], decisions: Sequence[Decision]) -> Dict[Tuple[int, str], str]:
-        """By round and stock, from what the house formula knew when it chose."""
-        found = {}
-        chosen = {d.round_number: d.picks for d in decisions}
-        for opened in rounds:
-            start = self._store.preparation(season.id, opened.fill_on, "start").get("start", {})
-            for symbol, raw in start.get("formula", {}).get("facts", {}).items():
-                found[opened.number, symbol] = " · ".join(why_sell(Facts.from_dict(raw), season.rules))
-            found.update({(opened.number, p.symbol): p.reason for p in chosen.get(opened.number, ()) if p.hold and not p.untouched})
-        return found
 
     def _halted(self, books: SeasonBooks) -> Dict[str, Any]:
         return halted([*books.now.values(), *books.shadows_now()], books.season.rules)

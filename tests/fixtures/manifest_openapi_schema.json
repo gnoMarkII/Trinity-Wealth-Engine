@@ -219,6 +219,113 @@
         ]
       }
     },
+    "/api/arena/history": {
+      "get": {
+        "operationId": "get_history_api_arena_history_get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get History",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
+    "/api/arena/history/{season_id}/rounds/{number}/{contestant_id}": {
+      "get": {
+        "operationId": "get_decision_trail_api_arena_history__season_id__rounds__number___contestant_id__get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Decision Trail",
+        "parameters": [
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Season Id"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Number"
+            }
+          },
+          {
+            "name": "contestant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z\\-]{1,40}$",
+              "title": "Contestant Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/arena/history/{season_id}/stocks/{contestant_id}/{symbol}": {
+      "get": {
+        "operationId": "get_stock_trail_api_arena_history__season_id__stocks__contestant_id___symbol__get",
+        "tags": [
+          "arena"
+        ],
+        "summary": "Get Stock Trail",
+        "parameters": [
+          {
+            "name": "season_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Season Id"
+            }
+          },
+          {
+            "name": "contestant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z\\-]{1,40}$",
+              "title": "Contestant Id"
+            }
+          },
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9.\\-]{1,12}$",
+              "title": "Symbol"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/arena/predictions": {
       "post": {
         "operationId": "add_prediction_api_arena_predictions_post",

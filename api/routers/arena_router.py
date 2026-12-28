@@ -11,6 +11,7 @@ from schemas.arena_schemas import (
     ArenaEventsDTO,
     ArenaGuessedDTO,
     ArenaGuessRequest,
+    ArenaHistoryDTO,
     ArenaNewsDTO,
     ArenaNewsRequest,
     ArenaOverviewDTO,
@@ -19,7 +20,9 @@ from schemas.arena_schemas import (
     ArenaSettlementRequest,
     ArenaStartedDTO,
     ArenaStartRequest,
+    ArenaStockTrailDTO,
     ArenaTalkDTO,
+    ArenaTrailDTO,
 )
 
 router = APIRouter(prefix="/api/arena", tags=["arena"], dependencies=[Depends(require_session)])
@@ -57,6 +60,40 @@ def get_talk(
     """วงถกของผู้แข่ง AI ในรอบหนึ่ง ความเห็น และพอร์ตที่เปลี่ยนหลังถก"""
     try:
         return ArenaTalkDTO.model_validate(service.talk(number))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/history", response_model=ArenaHistoryDTO)
+def get_history(service: ArenaService = Depends(get_arena_service)) -> ArenaHistoryDTO:
+    """ฤดูกาล รอบ และผู้แข่งที่เปิดดูการตัดสินใจย้อนหลังได้"""
+    return ArenaHistoryDTO.model_validate(service.history())
+
+
+@router.get("/history/{season_id}/rounds/{number}/{contestant_id}", response_model=ArenaTrailDTO)
+def get_decision_trail(
+    season_id: int = Path(..., ge=1),
+    number: int = Path(..., ge=1, le=100),
+    contestant_id: str = Path(..., pattern=r"^[a-z\-]{1,40}$"),
+    service: ArenaService = Depends(get_arena_service),
+) -> ArenaTrailDTO:
+    """ผู้แข่งหนึ่งรายเลือกพอร์ตของรอบหนึ่งอย่างไร ตั้งแต่ข้อมูลที่เห็นจนถึงผล"""
+    try:
+        return ArenaTrailDTO.model_validate(service.decision_trail(season_id, number, contestant_id))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/history/{season_id}/stocks/{contestant_id}/{symbol}", response_model=ArenaStockTrailDTO)
+def get_stock_trail(
+    season_id: int = Path(..., ge=1),
+    contestant_id: str = Path(..., pattern=r"^[a-z\-]{1,40}$"),
+    symbol: str = Path(..., pattern=r"^[A-Z0-9.\-]{1,12}$"),
+    service: ArenaService = Depends(get_arena_service),
+) -> ArenaStockTrailDTO:
+    """เรื่องของหุ้นหนึ่งตัวกับผู้แข่งหนึ่งราย ทุกรอบของฤดูกาล"""
+    try:
+        return ArenaStockTrailDTO.model_validate(service.stock_trail(season_id, contestant_id, symbol))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

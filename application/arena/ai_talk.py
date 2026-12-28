@@ -11,7 +11,7 @@ from core.arena.debate import overlap
 from core.arena.models import Contestant, Pick, Stock
 
 
-def _accepted(answers: Sequence[AiAnswer]) -> Dict[str, Dict[str, AiAnswer]]:
+def accepted(answers: Sequence[AiAnswer]) -> Dict[str, Dict[str, AiAnswer]]:
     found: Dict[str, Dict[str, AiAnswer]] = {}
     for answer in answers:
         if answer.status == "ok":
@@ -19,13 +19,17 @@ def _accepted(answers: Sequence[AiAnswer]) -> Dict[str, Dict[str, AiAnswer]]:
     return found
 
 
+def deciding(mine: Mapping[str, AiAnswer]) -> Optional[AiAnswer]:
+    """The answer the portfolio came from."""
+    final = mine.get("final")
+    return final if final and not final.content["keep_draft"] else mine.get("draft")
+
+
 def cited_values(store: ArenaStorePort, season: Season, rounds: Sequence[Round], contestant_id: str) -> Dict[str, List[Any]]:
     """The checked values behind the latest reason for each stock."""
     found: Dict[str, List[Any]] = {}
     for opened in rounds:
-        mine = _accepted(store.answers(season.id, opened.fill_on)).get(contestant_id, {})
-        final = mine.get("final")
-        used = final if final and not final.content["keep_draft"] else mine.get("draft")
+        used = deciding(accepted(store.answers(season.id, opened.fill_on)).get(contestant_id, {}))
         for pick in used.content["picks"] if used else ():
             found[pick["symbol"]] = pick["cites"]
     return found
@@ -34,17 +38,15 @@ def cited_values(store: ArenaStorePort, season: Season, rounds: Sequence[Round],
 def favourites(store: ArenaStorePort, season: Season, opened: Round) -> Dict[str, str]:
     """The stock each AI believed in most when it decided."""
     found = {}
-    for name, mine in _accepted(store.answers(season.id, opened.fill_on)).items():
-        final = mine.get("final")
-        used = final if final and not final.content["keep_draft"] else mine.get("draft")
-        if used:
+    for name, mine in accepted(store.answers(season.id, opened.fill_on)).items():
+        if used := deciding(mine):
             found[name] = used.content["favourite"]
     return found
 
 
 def objections(store: ArenaStorePort, season: Season, opened: Round, decisions: Sequence[Decision]) -> List[Tuple[str, str]]:
     """Who kept at least as much of a stock as in the draft although somebody else spoke against it."""
-    said = _accepted(store.answers(season.id, opened.fill_on))
+    said = accepted(store.answers(season.id, opened.fill_on))
     against = {
         (other, x["symbol"]) for other, steps in said.items() if "comment" in steps
         for x in steps["comment"].content["comments"] if x["stance"] == "against"
@@ -74,7 +76,7 @@ def round_talk(
     store: ArenaStorePort, season: Season, opened: Round, contestants: Sequence[Contestant],
     decisions: Sequence[Decision], stocks: Mapping[str, Stock],
 ) -> Dict[str, Any]:
-    said = _accepted(store.answers(season.id, opened.fill_on))
+    said = accepted(store.answers(season.id, opened.fill_on))
     chosen = {d.contestant_id: d for d in decisions if d.round_number == opened.number}
     school = {c.recipe: c.id for c in contestants if c.kind == "ai"}
     players = []

@@ -185,3 +185,20 @@ def test_the_review_of_a_round_that_is_over(web, league):
     found = web.get("/api/arena/review").json()
     assert [r["month"] for r in found["rounds"]] == ["2027-01"]
     assert len(found["rounds"][0]["results"]) == 6 and len(found["hall"]) == 1
+
+
+def test_looking_back(web, league):
+    assert web.get("/api/arena/history").json() == {"seasons": []}
+    web.post("/api/arena/season", json={"practice": False})
+    league.at(START)
+    league.at(date(2027, 1, 5), 8)
+    [season] = web.get("/api/arena/history").json()["seasons"]
+    assert [r["fill_on"] for r in season["rounds"]] == ["2027-01-04"] and len(season["contestants"]) == 6
+    for who in season["contestants"]:
+        told = web.get(f"/api/arena/history/{season['id']}/rounds/1/{who['id']}").json()
+        assert told["contestant"] == who and told["picks"] and isinstance(told["result"]["gain_pct"], float)
+        symbol = told["picks"][0]["symbol"]
+        shown = web.get(f"/api/arena/history/{season['id']}/stocks/{who['id']}/{symbol}").json()
+        assert shown["symbol"] == symbol and shown["rounds"][0]["pick"] == told["picks"][0] and shown["rounds"][0]["trades"]
+    for missing in ("9/rounds/1/monkey", "1/rounds/2/monkey", "1/rounds/1/spy", "1/stocks/monkey/NOPE"):
+        assert web.get(f"/api/arena/history/{missing}").status_code == 404
