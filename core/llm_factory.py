@@ -79,7 +79,7 @@ def get_llm(
 
     Args:
         provider: "google", "anthropic" หรือ "openrouter"
-        model_name: ชื่อ model เช่น "gemini-3.1-flash-lite-preview", "claude-sonnet-4-6",
+        model_name: ชื่อ model เช่น "gemini-3.1-flash-lite", "claude-sonnet-4-6",
                     "openai/gpt-oss-120b:free"
         temperature: ระดับความสร้างสรรค์ (0.0 = deterministic)
         use_fallback: True = wrap primary ด้วย FALLBACK_MODEL (ข้าม provider ได้)

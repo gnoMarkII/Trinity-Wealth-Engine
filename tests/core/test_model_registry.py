@@ -29,7 +29,7 @@ def test_all_expected_slot_keys_present():
 
 def test_get_model_name_returns_default_when_env_unset(monkeypatch):
     monkeypatch.delenv("EXTRACTOR_MODEL", raising=False)
-    assert get_model_name("extractor") == "gemini-3.1-flash-lite-preview"
+    assert get_model_name("extractor") == "gemini-3.1-flash-lite"
 
 
 def test_get_model_name_returns_override_when_env_set(monkeypatch):
@@ -56,7 +56,7 @@ def test_get_registry_summary_marks_overridden_slot(monkeypatch):
     assert summary["news_triage"]["is_overridden"] is True
     assert summary["news_triage"]["resolved_model"] == "custom-model"
     assert summary["thai_title_translation"]["is_overridden"] is False
-    assert summary["thai_title_translation"]["resolved_model"] == "gemini-3.1-flash-lite-preview"
+    assert summary["thai_title_translation"]["resolved_model"] == "gemini-3.1-flash-lite"
 
 
 def test_registry_summary_entries_have_all_expected_fields():
