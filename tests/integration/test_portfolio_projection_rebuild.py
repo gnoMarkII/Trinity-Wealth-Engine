@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tools.portfolio.domain.calculations import confirm_refresh_fx
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
 from tools.portfolio.adapters.sqlite_mirror_decorator import SqliteMirroredPortfolioRepository
 from tools.portfolio.domain.ledger_change import LedgerChange
@@ -55,8 +56,6 @@ def test_transaction_source_ledger_replay_is_not_markdown_read(tmp_path: Path, m
 
 def test_a_held_back_exchange_rate_survives_a_restart_and_is_then_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import date
-
-    from tools.portfolio.domain.calculations import confirm_refresh_fx
 
     repo, _ = _repo(tmp_path, monkeypatch)
     repo.load_state("default")
