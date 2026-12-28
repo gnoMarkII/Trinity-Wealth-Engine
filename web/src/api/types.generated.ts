@@ -4967,6 +4967,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/net-worth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Net Worth
+         * @description ยอดรวมของทุกพอร์ตจากยอดที่บันทึกไว้ ไม่ดึงราคาใหม่
+         */
+        get: operations["get_net_worth_api_net_worth_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/arena": {
         parameters: {
             query?: never;
@@ -13197,6 +13217,61 @@ export interface components {
              * @default false
              */
             is_stale: boolean;
+        };
+        /** NetWorthAccessDTO */
+        NetWorthAccessDTO: {
+            /**
+             * Access
+             * @enum {string}
+             */
+            access: "now" | "days" | "tied";
+            /** Value Thb */
+            value_thb: number;
+            /** Share Pct */
+            share_pct: number;
+            /** Types */
+            types: components["schemas"]["NetWorthTypeDTO"][];
+        };
+        /** NetWorthDTO */
+        NetWorthDTO: {
+            /** Total Thb */
+            total_thb: number;
+            /** Is Complete */
+            is_complete: boolean;
+            /** Unreadable */
+            unreadable: string[];
+            /** Portfolios */
+            portfolios: components["schemas"]["NetWorthPortfolioDTO"][];
+            /** Access */
+            access: components["schemas"]["NetWorthAccessDTO"][];
+        };
+        /** NetWorthPortfolioDTO */
+        NetWorthPortfolioDTO: {
+            /** Portfolio Id */
+            portfolio_id: string;
+            /** Name */
+            name: string;
+            /** Value Thb */
+            value_thb: number;
+            /** Share Pct */
+            share_pct: number;
+            /** Oldest Day */
+            oldest_day?: string | null;
+            /** Newest Day */
+            newest_day?: string | null;
+            /** From Statement */
+            from_statement: boolean;
+            /** Out Of Date */
+            out_of_date: string[];
+            /** Without Price */
+            without_price: string[];
+        };
+        /** NetWorthTypeDTO */
+        NetWorthTypeDTO: {
+            /** Asset Type */
+            asset_type: string;
+            /** Value Thb */
+            value_thb: number;
         };
         /** NewsCandidateSchema */
         NewsCandidateSchema: {
@@ -27880,6 +27955,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_net_worth_api_net_worth_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
                 };
             };
         };

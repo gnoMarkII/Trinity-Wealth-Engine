@@ -43,6 +43,7 @@ from api.routers.thesis_router import router as thesis_router
 from api.routers.governance_router import router as governance_router
 from api.routers.resilience_router import router as resilience_router
 from api.routers.roundtable_router import router as roundtable_router
+from api.routers.net_worth_router import router as net_worth_router
 from api.routers.screener_router import router as screener_router
 
 WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
@@ -236,6 +237,7 @@ app.include_router(governance_router)
 app.include_router(resilience_router)
 app.include_router(roundtable_router)
 app.include_router(screener_router)
+app.include_router(net_worth_router)
 app.include_router(arena_router)
 
 

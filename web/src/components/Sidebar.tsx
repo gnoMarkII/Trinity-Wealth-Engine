@@ -12,6 +12,7 @@ import {
   LogoutIcon,
   MicStageIcon,
   NewspaperIcon,
+  ScaleIcon,
   SearchIcon,
   SidebarCollapseIcon,
   SidebarExpandIcon,
@@ -70,6 +71,11 @@ const navSections: NavSection[] = [
   {
     title: 'Portfolio & Strategy',
     items: [
+      {
+        to: '/net-worth',
+        label: 'Net Worth',
+        Icon: ScaleIcon,
+      },
       {
         to: '/portfolio',
         label: 'All-Asset Portfolio',

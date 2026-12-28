@@ -204,6 +204,13 @@ def get_portfolio_service() -> PortfolioService:
     return svc
 
 
+def get_net_worth_service():
+    """Adds up every portfolio as saved."""
+    from application.net_worth.service import NetWorthService
+
+    return NetWorthService(portfolios=get_portfolio_service())
+
+
 def get_portfolio_application() -> PortfolioApplication:
     """Dependency provider for granular PortfolioApplication aggregate."""
     return build_portfolio_application()

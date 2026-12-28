@@ -110,6 +110,7 @@ body {
   --section-glow: rgb(13 148 136 / 0.11);
 }
 
+.flow-theme[data-section='net-worth'],
 .flow-theme[data-section='portfolio'] {
   --section-accent: 5 150 105;
   --section-accent-2: 14 165 233;

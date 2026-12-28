@@ -7,6 +7,7 @@ import Layout from './components/Layout'
 // lazy ทุกหน้า — แยก chunk ต่อ route เพื่อไม่ให้โหลดโค้ดเกินจำเป็น
 import Login from './pages/Login'
 const Portfolio = lazy(() => import('./pages/Portfolio'))
+const NetWorth = lazy(() => import('./pages/NetWorth'))
 const PortfolioAdvisory = lazy(() => import('./pages/PortfolioAdvisory'))
 const Macro = lazy(() => import('./pages/Macro'))
 const Equity = lazy(() => import('./pages/Equity'))
@@ -43,6 +44,7 @@ function App() {
                 <Route path="/kanban" element={<Navigate to="/manager?view=kanban" replace />} />
                 <Route path="/digest" element={<DailyDigest />} />
                 <Route path="/portfolio" element={<Portfolio />} />
+                <Route path="/net-worth" element={<NetWorth />} />
                 <Route path="/advisory" element={<PortfolioAdvisory />} />
                 <Route path="/macro" element={<Macro />} />
                 <Route path="/equity" element={<Equity />} />

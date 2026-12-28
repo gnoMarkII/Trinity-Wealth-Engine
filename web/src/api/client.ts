@@ -1,4 +1,5 @@
 import type {
+  NetWorthDTO,
   BucketSimulationDTO,
   GoalSimulationDTO,
   SimulateBucketsRequestDTO,
@@ -759,6 +760,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getNetWorth: () => request<NetWorthDTO>('/api/net-worth'),
 
   setCoopDividendYear: (symbol: string, yearEnd: string, payload: { rate_percent: number; pay_date: string }, portfolioId: string) =>
     request<ActualPortfolioStateDTO>(`/api/portfolio/actual/holdings/${encodeURIComponent(symbol)}/coop-dividends/${yearEnd}?portfolio_id=${encodeURIComponent(portfolioId)}`, {

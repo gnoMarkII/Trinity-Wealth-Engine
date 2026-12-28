@@ -11,6 +11,7 @@ function resolveSectionKey(pathname: string): string {
   if (pathname.startsWith('/roundtable')) return 'roundtable'
   if (pathname.startsWith('/digest')) return 'digest'
   if (pathname.startsWith('/portfolio')) return 'portfolio'
+  if (pathname.startsWith('/net-worth')) return 'net-worth'
   if (pathname.startsWith('/advisory')) return 'advisory'
   if (pathname.startsWith('/macro')) return 'macro'
   if (pathname.startsWith('/equity')) return 'equity'
@@ -26,6 +27,7 @@ const SECTION_LABELS: Record<string, string> = {
   roundtable: 'Guru Roundtable',
   digest: 'Daily Digest',
   portfolio: 'All-Asset Portfolio',
+  'net-worth': 'Net Worth',
   advisory: 'Advisory Desk',
   macro: 'Macroeconomic',
   equity: 'Equity Analysis',

@@ -12882,6 +12882,28 @@
         }
       }
     },
+    "/api/net-worth": {
+      "get": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Get Net Worth",
+        "description": "\u0e22\u0e2d\u0e14\u0e23\u0e27\u0e21\u0e02\u0e2d\u0e07\u0e17\u0e38\u0e01\u0e1e\u0e2d\u0e23\u0e4c\u0e15\u0e08\u0e32\u0e01\u0e22\u0e2d\u0e14\u0e17\u0e35\u0e48\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01\u0e44\u0e27\u0e49 \u0e44\u0e21\u0e48\u0e14\u0e36\u0e07\u0e23\u0e32\u0e04\u0e32\u0e43\u0e2b\u0e21\u0e48",
+        "operationId": "get_net_worth_api_net_worth_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/arena": {
       "get": {
         "tags": [
@@ -32367,6 +32389,175 @@
           "surprise_history"
         ],
         "title": "NasdaqConsensusResponse"
+      },
+      "NetWorthAccessDTO": {
+        "properties": {
+          "access": {
+            "type": "string",
+            "enum": [
+              "now",
+              "days",
+              "tied"
+            ],
+            "title": "Access"
+          },
+          "value_thb": {
+            "type": "number",
+            "title": "Value Thb"
+          },
+          "share_pct": {
+            "type": "number",
+            "title": "Share Pct"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/NetWorthTypeDTO"
+            },
+            "type": "array",
+            "title": "Types"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access",
+          "value_thb",
+          "share_pct",
+          "types"
+        ],
+        "title": "NetWorthAccessDTO"
+      },
+      "NetWorthDTO": {
+        "properties": {
+          "total_thb": {
+            "type": "number",
+            "title": "Total Thb"
+          },
+          "is_complete": {
+            "type": "boolean",
+            "title": "Is Complete"
+          },
+          "unreadable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unreadable"
+          },
+          "portfolios": {
+            "items": {
+              "$ref": "#/components/schemas/NetWorthPortfolioDTO"
+            },
+            "type": "array",
+            "title": "Portfolios"
+          },
+          "access": {
+            "items": {
+              "$ref": "#/components/schemas/NetWorthAccessDTO"
+            },
+            "type": "array",
+            "title": "Access"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_thb",
+          "is_complete",
+          "unreadable",
+          "portfolios",
+          "access"
+        ],
+        "title": "NetWorthDTO"
+      },
+      "NetWorthPortfolioDTO": {
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "title": "Portfolio Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "value_thb": {
+            "type": "number",
+            "title": "Value Thb"
+          },
+          "share_pct": {
+            "type": "number",
+            "title": "Share Pct"
+          },
+          "oldest_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Day"
+          },
+          "newest_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Day"
+          },
+          "from_statement": {
+            "type": "boolean",
+            "title": "From Statement"
+          },
+          "out_of_date": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Out Of Date"
+          },
+          "without_price": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Without Price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio_id",
+          "name",
+          "value_thb",
+          "share_pct",
+          "from_statement",
+          "out_of_date",
+          "without_price"
+        ],
+        "title": "NetWorthPortfolioDTO"
+      },
+      "NetWorthTypeDTO": {
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "title": "Asset Type"
+          },
+          "value_thb": {
+            "type": "number",
+            "title": "Value Thb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_type",
+          "value_thb"
+        ],
+        "title": "NetWorthTypeDTO"
       },
       "NewsCandidateSchema": {
         "properties": {

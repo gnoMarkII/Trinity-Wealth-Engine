@@ -2051,6 +2051,27 @@ export interface DividendRoundDTO {
   coop_year?: { year_end: string; rate_percent: number; pay_date: string } | null
 }
 
+/** Everything owned, over all portfolios, from the figures already saved. */
+export interface NetWorthDTO {
+  total_thb: number
+  is_complete: boolean
+  /** Names of portfolios left out because they could not be read. */
+  unreadable: string[]
+  portfolios: {
+    portfolio_id: string
+    name: string
+    value_thb: number
+    share_pct: number
+    /** Null when its value does not move with a price. */
+    oldest_day: string | null
+    newest_day: string | null
+    from_statement: boolean
+    out_of_date: string[]
+    without_price: string[]
+  }[]
+  access: { access: 'now' | 'days' | 'tied'; value_thb: number; share_pct: number; types: { asset_type: string; value_thb: number }[] }[]
+}
+
 export interface SyncDividendsResponseDTO {
   synced_symbols: number
   total_rounds: number

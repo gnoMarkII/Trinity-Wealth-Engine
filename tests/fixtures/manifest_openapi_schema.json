@@ -2992,6 +2992,20 @@
         ]
       }
     },
+    "/api/net-worth": {
+      "get": {
+        "operationId": "get_net_worth_api_net_worth_get",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Get Net Worth",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      }
+    },
     "/api/notebooklm/available-sources": {
       "get": {
         "operationId": "list_available_sources_api_notebooklm_available_sources_get",
