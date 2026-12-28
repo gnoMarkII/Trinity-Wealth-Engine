@@ -6,21 +6,22 @@ with them; a few companies would have an advantage, and private notes have no pl
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from decimal import Decimal
 import json
 import logging
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from application.arena.packet_builder import macro_view
 from application.arena.ports import Report, ResearchUnavailableError
-from core.arena.stock_card import Research, filled, shown
+from core.arena.stock_card import OF_PAST_YEARS, Research, filled, shown
 from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ
 from tools.market.earnings import fetch_earnings_dates
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
-from tools.market.equity_quant_tool import compute_equity_quant_signals
+from tools.market.equity_quant_tool import _get_info_cached, compute_equity_quant_signals
 
 log = logging.getLogger(__name__)
 
@@ -28,11 +29,13 @@ AT_ONCE = 4  # Yahoo refuses more
 HEADLINES = 5
 HEADLINE_AGE = timedelta(days=5)
 MILLION = Decimal(1_000_000)
+BUSINESS_LENGTH = 900  # characters; what comes later is mostly history and addresses
+PAST_YEARS = 3
 # Values that need the cash flow or the debt of an ordinary company
 NOT_FOR_LENDERS = frozenset({
     "roic_pct", "fcf_yield_pct", "fcf_margin_pct", "cash_flow_to_net_income", "interest_coverage", "net_debt_to_ebitda",
     "solvency_score", "growth_in_price_pct", "current_ratio", "accruals_ratio", "f_score",
-})
+}) | OF_PAST_YEARS
 PLAIN = {
     "value_score": "value_score", "quality_score": "quality_score", "growth_score": "growth_score",
     "momentum_score": "momentum_score", "dividend_score": "dividend_score", "solvency_score": "solvency_score",
@@ -81,6 +84,9 @@ def to_research(signals: Signals) -> Research:
         margin = _num(_part(signals, "gaap_operating_margin").get("value_pct"))
     years = fair.get("historical_financials_3y") or []
     margins = [_num(y.get("ebit_margin_pct")) for y in years]
+    past = [m for m in margins[-PAST_YEARS:] if m is not None]
+    has_past = len(past) == PAST_YEARS
+    gross = [_num(y.get("gross_margin_pct")) for y in years[-PAST_YEARS:]]
     solved = fair.get("solver_status") == "converged"
     values.update(
         price_usd=price,
@@ -96,6 +102,11 @@ def to_research(signals: Signals) -> Research:
         terminal_value_pct=_num(_part(fair, "valuation_sanity_audit").get("terminal_value_pct_of_ev")),
         operating_margin_change_pts=(
             margins[-1] - margins[-2] if len(margins) > 1 and margins[-1] is not None and margins[-2] is not None else None
+        ),
+        operating_margin_low_3y_pct=min(past) if has_past else None,
+        operating_margin_spread_3y_pts=max(past) - min(past) if has_past else None,
+        gross_margin_change_3y_pts=(
+            gross[-1] - gross[0] if len(gross) == PAST_YEARS and gross[-1] is not None and gross[0] is not None else None
         ),
     )
     flags = [str(f) for f in signals.get("data_quality_flags") or []]
@@ -163,6 +174,17 @@ def _topics(
     }
 
 
+def business_of(profile: Mapping[str, Any]) -> Tuple[str, str]:
+    """Industry and what the company does, cut after a whole sentence."""
+    text = " ".join(str(profile.get("longBusinessSummary") or "").split())
+    if len(text) > BUSINESS_LENGTH:
+        head = text[:BUSINESS_LENGTH]
+        end = head.rfind(". ")
+        text = head[: end + 1] if end > 0 else head
+    industry = str(profile.get("industry") or "")
+    return industry, text if scan_untrusted_text(text).is_safe else ""
+
+
 def _reactions(study: Any) -> Dict[str, Decimal]:
     """What the stock did in the five sessions after earlier results, from the study the app already has."""
     stats = study.horizon_stats.get(5) if study is not None else None
@@ -189,6 +211,7 @@ class ArenaResearch:
         after_reports: Callable[[str], Any] = lambda symbol: None,
         talked_about: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
         results: Callable[[str], Any] = lambda symbol: fetch_earnings_dates(symbol.replace(".", "-"), "America/New_York"),
+        profile: Callable[[str], Mapping[str, Any]] = lambda symbol: _get_info_cached(symbol.replace(".", "-")),
         signals: Callable[[str], str] = lambda symbol: compute_equity_quant_signals.func(symbol, "US"),  # type: ignore[attr-defined]
     ) -> None:
         self._readers = {"report": report, "rotation": rotation, "calendar": calendar}
@@ -197,6 +220,7 @@ class ArenaResearch:
         self._after_reports = after_reports
         self._talked_about = talked_about
         self._results = results
+        self._profile = profile
         self._signals = signals
 
     def fetch(self, symbols: Sequence[str]) -> Dict[str, Research]:
@@ -220,7 +244,14 @@ class ArenaResearch:
         except Exception as exc:
             log.warning("[ARENA RESEARCH] | %s | no data: %s", symbol, type(exc).__name__)
             return None
-        return found if found.values.get("price_usd") is not None else None
+        if found.values.get("price_usd") is None:
+            return None
+        try:
+            industry, business = business_of(self._profile(symbol))
+        except Exception as exc:
+            log.warning("[ARENA RESEARCH] | %s | no profile: %s", symbol, type(exc).__name__)
+            return found
+        return replace(found, industry=industry, business=business)
 
     def economy_written_on(self) -> Optional[date]:
         try:

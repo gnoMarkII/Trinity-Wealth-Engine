@@ -2,7 +2,7 @@ from decimal import Decimal as D
 
 from core.arena.debate import Draft, overlap, stocks_to_debate
 from core.arena.models import Pick
-from core.arena.stock_card import CARD_VALUES, NO_DATA, NOT_USED, Research, make_card, wrong_citations, wrong_numbers
+from core.arena.stock_card import CARD_VALUES, NO_DATA, NOT_USED, Research, make_card, wrong_citations, wrong_moat, wrong_numbers
 
 
 def book(**weights):
@@ -77,3 +77,15 @@ def test_numbers_in_a_sentence_must_be_values_of_the_stock():
     assert wrong_numbers("รายได้โต 12% และ P/E 19.4", known) == [
         "12 in the text is not a value of this stock", "19.4 in the text is not a value of this stock",
     ]
+
+
+def test_a_moat_is_judged_only_where_the_business_is_known():
+    values = {"roe_5y_pct": D(20), "operating_margin_low_3y_pct": D(15)}
+    cites = [("roe_5y_pct", D(20)), ("operating_margin_low_3y_pct", D(15))]
+    card = make_card("T1", "Test", "Tech", {}, [], Research(values, business="Sells goods in 40 countries."))
+    assert wrong_moat("wide", ["brand"], "ขายใน 40 ประเทศ และกำไรอย่างน้อย 15%", cites, card) == []
+    assert wrong_moat("unclear", [], "", [], card) == []
+    assert wrong_moat("none", [], "ใครก็ขายได้", cites, card) == []
+    assert wrong_moat("narrow", [], "", cites[:1], card) == ["no moat_why", "moat_from must say where the moat comes from", "moat: quote at least 2 different values"]
+    unknown = make_card("T1", "Test", "Tech", {}, [], Research(values))
+    assert wrong_moat("wide", ["brand"], "x", cites, unknown) and wrong_moat("unclear", [], "", [], unknown) == []

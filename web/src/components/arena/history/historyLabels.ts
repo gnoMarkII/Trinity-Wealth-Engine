@@ -1,4 +1,4 @@
-import type { ArenaCheckDTO, ArenaCheckedDTO, ArenaInstructionsDTO, ArenaNoteDTO } from '../../../api/types'
+import type { ArenaCheckDTO, ArenaCheckedDTO, ArenaInstructionsDTO, ArenaMoatDTO, ArenaNoteDTO } from '../../../api/types'
 import { SECTORS } from '../../screener/screenerLabels'
 import { lookOf } from '../arenaLabels'
 import { citeText } from '../citeLabels'
@@ -7,6 +7,12 @@ export const MUTED = 'text-slate-600'
 export const NOT_KEPT = 'ไม่ได้บันทึกไว้'
 
 export const VIEWS: Record<ArenaNoteDTO['view'], string> = { want: 'อยากได้', maybe: 'อาจจะ', reject: 'ไม่เอา' }
+
+export const MOATS: Record<ArenaMoatDTO['size'], string> = { wide: 'กว้าง', narrow: 'แคบ', none: 'ไม่มี', unclear: 'ยังบอกไม่ได้' }
+
+export const MOAT_FROM: Record<ArenaMoatDTO['sources'][number], string> = {
+  brand: 'แบรนด์', switching: 'ลูกค้าย้ายยาก', network: 'ยิ่งมีคนใช้ยิ่งมีค่า', cost: 'ต้นทุนต่ำกว่า', licence: 'สิทธิบัตรหรือใบอนุญาต',
+}
 
 export const OUTCOMES: Record<ArenaCheckedDTO['outcome'], string> = {
   bought: 'ซื้อใหม่', kept: 'ถือต่อ', sold: 'ขายออก', failed: 'ไม่ผ่านเกณฑ์', sector_full: 'ผ่านเกณฑ์ แต่กลุ่มนี้เต็มแล้ว', no_room: 'ผ่านเกณฑ์ แต่พอร์ตเต็มหรือเงินหมด',
@@ -67,6 +73,11 @@ const schools = (text: string): string => text.replace(/(value|growth|quality|ma
 /** The server words these for the AI that has to correct its answer. What is not known here stays as it is. */
 const PROBLEMS: [RegExp, (...found: string[]) => string][] = [
   [/^only (\d+) of the (\d+) stocks can be used with at most (\d+) of one sector, at least (\d+) are needed.*$/, (usable, all, most, least) => `ใช้ได้ ${usable} จาก ${all} ตัว เพราะรับไม่เกิน ${most} ตัวต่อกลุ่ม แต่ต้องได้อย่างน้อย ${least} ตัว`],
+  [/^only (\d+) of the (\d+) stocks can be used, because a list takes at most (\d+) of one sector\. Missing: at least (\d+).*$/, (usable, all, most, missing) => `ใช้ได้ ${usable} จาก ${all} ตัว เพราะรับไม่เกิน ${most} ตัวต่อกลุ่ม ขาดอีกอย่างน้อย ${missing} ตัว`],
+  [/^(\S+): moat must be unclear.*$/, (symbol) => `${symbol} ตัดสิน moat ทั้งที่ไม่มีคำอธิบายธุรกิจ`],
+  [/^(\S+): no moat_why$/, (symbol) => `${symbol} ไม่ได้ให้เหตุผลเรื่อง moat`],
+  [/^(\S+): moat_from must say.*$/, (symbol) => `${symbol} ไม่ได้บอกว่า moat มาจากอะไร`],
+  [/^(\S+): moat: (.+)$/, (symbol, problem) => `เรื่อง moat: ${problemTexts([`${symbol}: ${problem}`])[0]}`],
   [/^not in the table: (.+)$/, (symbols) => `เสนอหุ้นที่ไม่มีในตาราง: ${symbols}`],
   [/^same stock twice:? ?(.*)$/, (symbols) => `ใส่หุ้นซ้ำ${symbols ? `: ${symbols}` : ''}`],
   [/^no note about (.+)$/, (symbols) => `ไม่ได้เขียนโน้ตของ ${symbols}`],

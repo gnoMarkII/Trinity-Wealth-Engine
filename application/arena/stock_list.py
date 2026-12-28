@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from statistics import median
 import time
-from typing import Any, Callable, Dict, Optional, Protocol
+from typing import Any, Callable, Dict, List, Optional, Protocol
 
 from application.arena.ports import StockList, StockListUnavailableError
 from application.equity.screener_service import ScreenerUnavailableError
@@ -13,6 +14,7 @@ from core.arena.our_formula import ODD_PROFIT, Facts
 from core.arena.stock_card import tidy
 
 WAIT_SECONDS = 15 * 60
+SECTOR_AT_LEAST = 5  # stocks, for a middle that means something
 # Values for the AI contestants: ours, the screener's, and whether the screener keeps it as a fraction.
 METRICS = (
     ("earnings_yield_5y_pct", "earnings_yield_5y", True),
@@ -73,6 +75,23 @@ class ScreenerStockList:
         return after
 
 
+def _compared(rows: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Adds how far the five-year profitability is above the middle of the sector, over every stock of the list."""
+    name = "operating_profitability_5y_pct"
+    sectors: Dict[str, List[Decimal]] = {}
+    for row in rows.values():
+        if row["values"][name] is not None:
+            sectors.setdefault(row["sector"], []).append(row["values"][name])
+    middle = {sector: median(found) for sector, found in sectors.items() if len(found) >= SECTOR_AT_LEAST}
+    return {
+        symbol: {**row, "values": {**row["values"], **tidy({
+            "profitability_5y_vs_sector_pts": row["values"][name] - middle[row["sector"]]
+            if row["values"][name] is not None and row["sector"] in middle else None
+        })}}
+        for symbol, row in rows.items()
+    }
+
+
 def _to_list(snapshot: Dict[str, Any]) -> StockList:
     return StockList(
         as_of=date.fromisoformat(snapshot["as_of"]),
@@ -88,7 +107,7 @@ def _to_list(snapshot: Dict[str, Any]) -> StockList:
             )
             for s in snapshot["stocks"]
         ],
-        rows={s["symbol"]: _row(s) for s in snapshot["stocks"]},
+        rows=_compared({s["symbol"]: _row(s) for s in snapshot["stocks"]}),
         facts={s["symbol"]: _facts(s) for s in snapshot["stocks"]},
     )
 

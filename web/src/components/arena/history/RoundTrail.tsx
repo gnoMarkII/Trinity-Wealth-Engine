@@ -6,7 +6,7 @@ import { points, tone } from '../arenaLabels'
 import { foundText, PARTS, STATES } from '../readyLabels'
 import { about, MUTED, NOT_KEPT, OUTCOMES, TOPICS, VIEWS } from './historyLabels'
 import Events from './Events'
-import { Because, Checks, Comments, More, Portfolio, Rejected, Step, StockButton, Trades, type OpenStock } from './parts'
+import { Because, Checks, Comments, Moat, More, Portfolio, Rejected, Step, StockButton, Trades, type OpenStock } from './parts'
 import { Economy, Instructions } from './Seen'
 
 function Notes({ notes, chosen, onStock }: { notes: ArenaNoteDTO[]; chosen: Set<string>; onStock: OpenStock }) {
@@ -32,6 +32,7 @@ function Notes({ notes, chosen, onStock }: { notes: ArenaNoteDTO[]; chosen: Set<
             </p>
             <p><strong className="text-emerald-700">ข้อดี</strong> {n.good}</p>
             <p><strong className="text-rose-700">ข้อเสีย</strong> {n.bad}</p>
+            {n.moat && <Moat moat={n.moat} />}
             {n.opened.length > 0 && <p className="text-[11px] text-slate-500">เปิดอ่านเพิ่ม: {n.opened.map((t) => TOPICS[t] ?? t).join(', ')}</p>}
           </li>
         ))}

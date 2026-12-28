@@ -54,7 +54,7 @@ from application.arena.readiness import (
 from core.arena.debate import Draft, draft_lists, stocks_to_debate
 from core.arena.models import Contestant, Pick, Rules
 from core.arena.rules import WEIGHT_STEP, cut_to_limits, must_not_buy, violations
-from core.arena.stock_card import Card, Research, filled, make_card, wrong_citations, wrong_numbers
+from core.arena.stock_card import NO_MOAT, Card, Research, filled, make_card, wrong_citations, wrong_moat, wrong_numbers
 from core.market_calendar import BANGKOK_TZ
 
 log = logging.getLogger(__name__)
@@ -436,7 +436,7 @@ class Preparing:
                     "economy": start.macro, "may_open": shares[i],
                     "your_list": [card.symbol for card in group if card.symbol in own_of[c.id]],
                     "cards": [card_view(card) for card in group],
-                }, lambda content, group=group: _check_notes(content, group))
+                }, lambda content, group=group: _check_notes(content, group), lambda content, group=group: _without_wrong_moats(content, group))
                 for i, group in enumerate(groups)
             ]
         answers = self._ask(jobs)
@@ -711,7 +711,7 @@ def to_keep(found: Mapping[str, Research]) -> Dict[str, Any]:
     return {
         symbol: {
             "values": dict(r.values), "not_used": sorted(r.not_used), "topics": {k: dict(v) for k, v in r.topics.items()},
-            "warnings": list(r.warnings), "as_of": r.as_of,
+            "warnings": list(r.warnings), "as_of": r.as_of, "industry": r.industry, "business": r.business,
         }
         for symbol, r in found.items()
     }
@@ -727,7 +727,10 @@ def cards_from(symbols: Sequence[str], rows: Mapping[str, Mapping[str, Any]], ra
 
 
 def _research_from(kept: Mapping[str, Any]) -> Research:
-    return Research(kept["values"], frozenset(kept["not_used"]), kept["topics"], kept["warnings"], kept["as_of"])
+    return Research(
+        kept["values"], frozenset(kept["not_used"]), kept["topics"], kept["warnings"], kept["as_of"],
+        kept.get("industry", ""), kept.get("business", ""),
+    )
 
 
 def _settled(job: Job, saved: Mapping[Tuple[str, str], Sequence[AiAnswer]]) -> bool:
@@ -764,7 +767,23 @@ def _check_notes(content: Content, group: Sequence[Card]) -> List[str]:
         problems.append(f"not among the cards: {', '.join(other)}")
     if len(set(symbols)) != len(symbols):
         problems.append("more than one note about the same stock")
-    return problems
+    cards = {c.symbol: c for c in group}
+    return problems + [f"{n['symbol']}: {p}" for n in content["notes"] if n["symbol"] in cards for p in _moat_problems(n, cards[n["symbol"]])]
+
+
+def _moat_problems(note: Mapping[str, Any], card: Card) -> List[str]:
+    judged = {**NO_MOAT, **note}
+    return wrong_moat(
+        judged["moat"], judged["moat_from"], judged["moat_why"], [(c["name"], Decimal(c["value"])) for c in judged["moat_cites"]], card
+    )
+
+
+def _without_wrong_moats(content: Content, group: Sequence[Card]) -> Content:
+    """A judgement that still rests on nothing is taken out. The notes are worth keeping."""
+    cards = {c.symbol: c for c in group}
+    return {**content, "notes": [
+        {**n, **NO_MOAT} if n["symbol"] in cards and _moat_problems(n, cards[n["symbol"]]) else n for n in content["notes"]
+    ]}
 
 
 def _check_comments(content: Content, stocks: Sequence[str], desk: _Desk, macro: Mapping[str, Any]) -> List[str]:

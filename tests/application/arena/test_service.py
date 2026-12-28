@@ -312,6 +312,18 @@ def test_stock_list_waits_for_a_newer_result():
         ScreenerStockList(Screener(None), slept.append).refresh()
 
 
+def test_profitability_is_compared_with_the_middle_of_the_sector():
+    source = Screener(None)
+    [stock] = source.current()["stocks"]
+    of = lambda sector, *shares: [
+        {**stock, "symbol": f"{sector}{i}", "sector": sector, "metrics": {} if s is None else {"operating_profitability_5y": s}} for i, s in enumerate(shares)
+    ]
+    source.current = lambda: {**Screener(None).current(), "stocks": [*of("A", 0.1, 0.2, 0.3, 0.4, 0.9, None), *of("B", 0.1, 0.5)]}
+    rows = ScreenerStockList(source).latest().rows
+    told = {s: row["values"]["profitability_5y_vs_sector_pts"] for s, row in rows.items()}
+    assert (told["A4"], told["A0"], told["A5"], told["B1"]) == (60, -20, None, None)
+
+
 def test_facts_for_the_house_formula_come_from_the_screener():
     source = Screener(None)
     raw = source.current()

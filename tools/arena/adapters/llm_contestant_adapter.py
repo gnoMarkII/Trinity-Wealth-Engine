@@ -25,11 +25,20 @@ class _Shortlist(BaseModel):
     symbols: List[str] = Field(description="Tickers, best first")
 
 
+class _Cite(BaseModel):
+    name: str = Field(description="Name of the value")
+    value: float = Field(description="Its number, copied exactly")
+
+
 class _Note(BaseModel):
     symbol: str
     for_: str = Field(alias="for")
     against: str
     view: Literal["want", "maybe", "reject"]
+    moat: Literal["wide", "narrow", "none", "unclear"]
+    moat_from: List[Literal["brand", "switching", "network", "cost", "licence"]]
+    moat_why: str
+    moat_cites: List[_Cite]
 
 
 class _Open(BaseModel):
@@ -40,11 +49,6 @@ class _Open(BaseModel):
 class _Notes(BaseModel):
     notes: List[_Note]
     open: List[_Open]
-
-
-class _Cite(BaseModel):
-    name: str = Field(description="Name of the value")
-    value: float = Field(description="Its number, copied exactly")
 
 
 class _Pick(BaseModel):

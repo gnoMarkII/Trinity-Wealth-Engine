@@ -25,7 +25,7 @@ const history: ArenaHistoryDTO = {
 
 const aaa = { symbol: 'AAA', name: 'Test A', sector: 'Technology' }
 const bbb = { symbol: 'BBB', name: 'Test B', sector: 'Energy' }
-const note = { ...aaa, good: 'กำไรโต', bad: 'ราคาแพง', view: 'want' as const, listed: true, opened: ['valuation'] }
+const note = { ...aaa, good: 'กำไรโต', bad: 'ราคาแพง', view: 'want' as const, listed: true, opened: ['valuation'], moat: { size: 'narrow' as const, sources: ['brand' as const, 'cost' as const], why: 'ร้านค้าติดยี่ห้อ', cites: [{ name: 'roe_5y_pct', value: 21 }] } }
 const order = { ...aaa, weight_pct: 8, reason: 'ถูกกว่ามูลค่า', cites: [{ name: 'pe', value: 12 }] }
 const trail: ArenaTrailDTO = {
   season_id: 2, contestant: value, number: 2, month: '2027-02', submitted_at: '2027-02-01T05:00:00Z', fill_on: '2027-02-01', lacking: [{ what: 'calendar', state: 'missing', on: null, have: 0, of: null, names: [], thin: [] }], list_as_of: '2027-02-01',
@@ -44,7 +44,7 @@ const trail: ArenaTrailDTO = {
   rejected: [{ step: 'draft', attempt: 1, gave_up: false, answered_at: '2027-02-01T04:00:00Z', problems: ['AAA: no reason'], lines: ['AAA 8%:'] }],
 }
 
-const seen = { full: true, as_of: '2027-01-29', values: [{ name: 'pe', value: 12, note: null }, { name: 'roic_pct', value: null, note: 'ไม่มีข้อมูล' }], warnings: ['หนี้สูง'], topics: [] }
+const seen = { full: true, as_of: '2027-01-29', industry: 'Test Makers', business: 'Sells test goods.', values: [{ name: 'pe', value: 12, note: null }, { name: 'roic_pct', value: null, note: 'ไม่มีข้อมูล' }], warnings: ['หนี้สูง'], topics: [] }
 const quiet = { held_pct: null, data: null, proposed: false, listed: false, note: null, draft: null, comments: [], move: null, because: [], pick: null, formula: null, events: [], trades: [] }
 const story: ArenaStockTrailDTO = {
   ...aaa, season_id: 2, contestant: value, reveal_after: 5,
@@ -75,6 +75,16 @@ describe('ArenaHistory', () => {
     expect(screen.getByText('คำตอบที่ถูกตีกลับ (1)')).toBeInTheDocument()
     expect(screen.getByText('AAA ไม่ได้ให้เหตุผล')).toBeInTheDocument()
     expect(screen.getByText('+1.5%')).toBeInTheDocument()
+  })
+
+  it('tells what the AI thinks protects a business, and what it was told about it', async () => {
+    const page = show()
+    expect(await screen.findByText(/Moat \(ความเห็นของ AI\)/)).toHaveTextContent('แคบ จากแบรนด์, ต้นทุนต่ำกว่า')
+    expect(screen.getByText(/ROE เฉลี่ย 5 ปี 21%/)).toBeInTheDocument()
+    page.unmount()
+    show('/arena/history?stock=AAA')
+    expect((await screen.findAllByText('ธุรกิจ: Test Makers')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Sells test goods.').length).toBeGreaterThan(0)
   })
 
   it('shows why a stock was turned down', async () => {

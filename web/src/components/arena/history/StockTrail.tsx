@@ -4,7 +4,7 @@ import { CARD } from '../arenaLabels'
 import { MUTED, OUTCOMES, VIEWS } from './historyLabels'
 import Cites from '../Cites'
 import Events from './Events'
-import { Because, Checks, Comments, Step, Trades } from './parts'
+import { Because, Checks, Comments, Moat, Step, Trades } from './parts'
 import { Seen } from './Seen'
 
 function interest({ proposed, listed, held_pct: held }: ArenaStockRoundDTO): string {
@@ -35,6 +35,7 @@ function Round({ round, isAi, revealAfter }: { round: ArenaStockRoundDTO; isAi: 
           <Step title={`โน้ต: ${VIEWS[note.view]}`}>
             <p><strong className="text-emerald-700">ข้อดี</strong> {note.good}</p>
             <p><strong className="text-rose-700">ข้อเสีย</strong> {note.bad}</p>
+            {note.moat && <Moat moat={note.moat} />}
           </Step>
         )}
         {formula && (

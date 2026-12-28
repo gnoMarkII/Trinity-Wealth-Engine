@@ -170,6 +170,22 @@ def test_shortlist_over_the_limit_is_cut_by_the_rules(started):
     assert len(shown(started, "value", "draft")["table"]["rows"]) == 15
 
 
+def test_a_moat_must_rest_on_the_card_or_it_is_taken_out(started):
+    def judged(**changes):
+        return lambda usual: {**usual, "notes": [{**n, **changes} for n in usual["notes"]]}
+
+    invented = judged(moat_why="ขายดีใน 77 ประเทศ")
+    started.ai.replace["quality", "notes"] = [invented] * 8
+    started.at(START)
+    of = [a for a in started.store.answers(1, started.store.rounds(1)[0].fill_on) if a.contestant_id == "ai-quality" and a.step.startswith("notes-")]
+    first, last = [a for a in of if a.attempt == 1], [a for a in of if a.attempt == 2]
+    assert all("77 in the text is not a value" in a.problems[0] for a in first)
+    assert {a.status for a in last} == {"ok"}
+    assert {(n["moat"], n["for"]) for a in last for n in a.content["notes"]} == {("unclear", "good")}
+    card = json.loads(next(c[2] for c in started.ai.calls if c[1] == "notes"))["cards"][0]
+    assert card["industry"] == "Test Makers" and "40 kinds" in card["business"]
+
+
 def test_a_short_shortlist_is_added_to_instead_of_named_again(started):
     of = lambda *names: [s.symbol for s in STOCKS if s.sector in names]
     crowded, more = of("Sector 1", "Sector 2"), of("Sector 3", "Sector 4", "Sector 5")

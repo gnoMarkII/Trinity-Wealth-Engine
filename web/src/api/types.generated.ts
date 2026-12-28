@@ -6637,6 +6637,23 @@ export interface components {
              */
             about?: string | null;
         };
+        /**
+         * ArenaMoatDTO
+         * @description An opinion of the AI about the advantage over competitors, resting on the values it quotes.
+         */
+        ArenaMoatDTO: {
+            /**
+             * Size
+             * @enum {string}
+             */
+            size: "wide" | "narrow" | "none" | "unclear";
+            /** Sources */
+            sources: ("brand" | "switching" | "network" | "cost" | "licence")[];
+            /** Why */
+            why: string;
+            /** Cites */
+            cites: components["schemas"]["ArenaCiteDTO"][];
+        };
         /** ArenaMoveDTO */
         ArenaMoveDTO: {
             /** Symbol */
@@ -6729,6 +6746,8 @@ export interface components {
              * @description Topics whose full data it opened
              */
             opened: string[];
+            /** @description Null in rounds before it was asked for */
+            moat?: components["schemas"]["ArenaMoatDTO"] | null;
         };
         /** ArenaOrderDTO */
         ArenaOrderDTO: {
@@ -7359,6 +7378,13 @@ export interface components {
             full: boolean;
             /** As Of */
             as_of?: string | null;
+            /** Industry */
+            industry?: string | null;
+            /**
+             * Business
+             * @description What the company does, as it was given to the AI
+             */
+            business?: string | null;
             /** Values */
             values: components["schemas"]["ArenaSeenValueDTO"][];
             /** Warnings */

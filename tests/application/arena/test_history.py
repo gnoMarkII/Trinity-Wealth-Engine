@@ -35,6 +35,7 @@ def test_a_round_is_told_from_the_list_to_the_portfolio(running):
     assert len(told["proposed"]) == 25 and symbols(told["listed"]) == running.store.preparation(1, START, "lists")["lists"]["ai-value"]
     assert {n["symbol"] for n in told["notes"] if n["listed"]} == set(symbols(told["listed"]))
     assert {(n["good"], n["bad"], n["view"]) for n in told["notes"]} == {("good", "bad", "maybe")}
+    assert {(n["moat"]["size"], n["moat"]["sources"][0]) for n in told["notes"]} == {("narrow", "brand")}
     assert symbols(told["picks"]) == symbols(told["draft"]["picks"])
     assert all(p["reason"] == "เหตุผลของ value" and [(c["name"], float(c["value"])) for c in p["cites"]] == [("roic_pct", 10), ("beta", 1.1)] for p in told["picks"])
     assert {c["contestant"] for c in told["debate"]["said"]} == {"ai-value"}

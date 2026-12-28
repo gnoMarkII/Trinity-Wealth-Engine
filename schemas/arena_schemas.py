@@ -623,12 +623,22 @@ class ArenaEconomyDTO(BaseModel):
     ahead: List[ArenaAheadDTO]
 
 
+class ArenaMoatDTO(BaseModel):
+    """An opinion of the AI about the advantage over competitors, resting on the values it quotes."""
+
+    size: Literal["wide", "narrow", "none", "unclear"]
+    sources: List[Literal["brand", "switching", "network", "cost", "licence"]]
+    why: str
+    cites: List[ArenaCiteDTO]
+
+
 class ArenaNoteDTO(ArenaNamedDTO):
     good: str
     bad: str
     view: Literal["want", "maybe", "reject"]
     listed: bool = Field(description="On the contestant's own list")
     opened: List[str] = Field(description="Topics whose full data it opened")
+    moat: Optional[ArenaMoatDTO] = Field(default=None, description="Null in rounds before it was asked for")
 
 
 class ArenaDraftDTO(BaseModel):
@@ -690,6 +700,8 @@ class ArenaTopicDTO(BaseModel):
 class ArenaSeenDTO(BaseModel):
     full: bool = Field(description="False when only its line in a table was seen")
     as_of: Optional[date] = None
+    industry: Optional[str] = None
+    business: Optional[str] = Field(default=None, description="What the company does, as it was given to the AI")
     values: List[ArenaSeenValueDTO]
     warnings: List[str]
     topics: List[ArenaTopicDTO] = Field(description="Only those it saw")

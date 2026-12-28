@@ -9,7 +9,7 @@ import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from core.arena.models import Rules
-from core.arena.stock_card import SHORT_VALUES, Card, shown
+from core.arena.stock_card import NO_DATA, SHORT_VALUES, Card, shown
 from core.equity_analytics.canary_guard import scan_untrusted_text
 
 log = logging.getLogger(__name__)
@@ -150,7 +150,8 @@ def topic_shares(topics: int, groups: int) -> List[int]:
 
 def card_view(card: Card) -> Dict[str, Any]:
     return {
-        "symbol": card.symbol, "name": card.name, "sector": card.sector, "data_date": card.as_of,
+        "symbol": card.symbol, "name": card.name, "sector": card.sector, "industry": card.industry or NO_DATA,
+        "business": card.business or NO_DATA, "data_date": card.as_of,
         "values": dict(card.values), "warnings": list(card.warnings), "can_open": list(card.topics),
     }
 

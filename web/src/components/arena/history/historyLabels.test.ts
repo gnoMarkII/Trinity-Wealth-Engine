@@ -4,6 +4,9 @@ import { checkText, problemTexts, stepName } from './historyLabels'
 describe('reasons an answer was rejected', () => {
   it.each([
     ['only 12 of the 15 stocks can be used with at most 4 of one sector, at least 15 are needed: name more of other sectors', 'ใช้ได้ 12 จาก 15 ตัว เพราะรับไม่เกิน 4 ตัวต่อกลุ่ม แต่ต้องได้อย่างน้อย 15 ตัว'],
+    ['only 9 of the 15 stocks can be used, because a list takes at most 4 of one sector. Missing: at least 6, better 16. Name no more of Energy. Open: Utilities up to 4', 'ใช้ได้ 9 จาก 15 ตัว เพราะรับไม่เกิน 4 ตัวต่อกลุ่ม ขาดอีกอย่างน้อย 6 ตัว'],
+    ['AAA: moat: quote at least 2 different values', 'เรื่อง moat: AAA อ้างตัวเลขไม่ครบ 2 ค่า'],
+    ['AAA: moat_from must say where the moat comes from', 'AAA ไม่ได้บอกว่า moat มาจากอะไร'],
     ['no note about AAA, BBB', 'ไม่ได้เขียนโน้ตของ AAA, BBB'],
     ['same stock twice', 'ใส่หุ้นซ้ำ'],
     ['AAA: Financial Services adds up to 40.0000%, limit 30.00%', 'กลุ่มการเงินรวม 40% เกินเพดาน 30%'],

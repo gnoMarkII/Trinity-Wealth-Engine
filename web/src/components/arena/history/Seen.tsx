@@ -49,6 +49,9 @@ export function Values({ values }: { values: ArenaSeenDTO['values'] }) {
 export function Seen({ data }: { data: ArenaSeenDTO }) {
   return (
     <>
+      {(data.industry || data.business) && (
+        <More title={`ธุรกิจ${data.industry ? `: ${data.industry}` : ''}`}><p lang="en" className="break-words">{data.business ?? 'ไม่มีคำอธิบายบริษัท'}</p></More>
+      )}
       {data.warnings.length > 0 && <div><strong>คำเตือน:</strong><ul className="list-disc pl-5">{data.warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       <More title={`ตัวเลขที่เห็น (${data.values.length})`}><Values values={data.values} /></More>
       {data.topics.map((t) => <More key={t.topic} title={`เปิดอ่านเพิ่ม: ${TOPICS[t.topic] ?? t.topic}`}><Values values={t.values} /></More>)}

@@ -166,6 +166,9 @@ class History:
             "notes": [
                 {
                     **self._called(n["symbol"]), "good": n["for"], "bad": n["against"], "view": n["view"],
+                    "moat": {
+                        "size": n["moat"], "sources": n["moat_from"], "why": n["moat_why"], "cites": n["moat_cites"],
+                    } if "moat" in n else None,
                     "listed": n["symbol"] in listed, "opened": [topic for s, topic in looked_into if s == n["symbol"]],
                 }
                 for step, answer in mine.items() if step.startswith("notes-") for n in answer.content["notes"]
@@ -416,7 +419,7 @@ class History:
         if symbol in held.get(self._who.id, {}) or in_pool and (symbol in listed or any(symbol in h for h in held.values())):
             card: Card = cards_from([symbol], start["rows"], kept.get("research", {}))[symbol]
             return {
-                "full": True, "as_of": card.as_of or None, "values": _values(card.values), "warnings": list(card.warnings),
+                "full": True, "industry": card.industry or None, "business": card.business or None, "as_of": card.as_of or None, "values": _values(card.values), "warnings": list(card.warnings),
                 "topics": [{"topic": t, "values": _values(card.topics[t])} for t in topics if t in card.topics],
             }
         if not in_pool:

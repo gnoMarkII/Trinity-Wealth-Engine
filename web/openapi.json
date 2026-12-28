@@ -17291,6 +17291,54 @@
         ],
         "title": "ArenaMedalDTO"
       },
+      "ArenaMoatDTO": {
+        "properties": {
+          "size": {
+            "type": "string",
+            "enum": [
+              "wide",
+              "narrow",
+              "none",
+              "unclear"
+            ],
+            "title": "Size"
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "brand",
+                "switching",
+                "network",
+                "cost",
+                "licence"
+              ]
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why"
+          },
+          "cites": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaCiteDTO"
+            },
+            "type": "array",
+            "title": "Cites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "size",
+          "sources",
+          "why",
+          "cites"
+        ],
+        "title": "ArenaMoatDTO",
+        "description": "An opinion of the AI about the advantage over competitors, resting on the values it quotes."
+      },
       "ArenaMoveDTO": {
         "properties": {
           "symbol": {
@@ -17470,6 +17518,17 @@
             "type": "array",
             "title": "Opened",
             "description": "Topics whose full data it opened"
+          },
+          "moat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArenaMoatDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null in rounds before it was asked for"
           }
         },
         "type": "object",
@@ -18916,6 +18975,29 @@
               }
             ],
             "title": "As Of"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "business": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business",
+            "description": "What the company does, as it was given to the AI"
           },
           "values": {
             "items": {

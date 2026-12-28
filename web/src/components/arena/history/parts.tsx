@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
-import type { ArenaCheckedDTO, ArenaOrderDTO, ArenaRejectedDTO, ArenaSaidDTO, ArenaTradeDTO, ArenaBecauseDTO } from '../../../api/types'
+import type { ArenaCheckedDTO, ArenaMoatDTO, ArenaOrderDTO, ArenaRejectedDTO, ArenaSaidDTO, ArenaTradeDTO, ArenaBecauseDTO } from '../../../api/types'
 import { westernDayTime } from '../../../lib/dateFormat'
 import { shortDay } from '../../../lib/yearlyReport'
 import Cites from '../Cites'
 import { dollars, lookOf, WHY } from '../arenaLabels'
-import { about, checkText, MUTED, problemTexts, stepName } from './historyLabels'
+import { about, checkText, MOAT_FROM, MOATS, MUTED, problemTexts, stepName } from './historyLabels'
 
 /** One step on the way to a decision */
 export function Step({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) {
@@ -35,6 +35,17 @@ export function StockButton({ symbol, onStock }: { symbol: string; onStock?: Ope
     <button type="button" onClick={() => onStock(symbol)} title={`ดูเรื่องของ ${symbol}`} className="py-0.5 font-bold text-sky-800 underline decoration-sky-300 underline-offset-2 hover:decoration-sky-800">
       {symbol}
     </button>
+  )
+}
+
+/** What the AI believes keeps competitors away */
+export function Moat({ moat }: { moat: ArenaMoatDTO }) {
+  const from = moat.sources.map((s) => MOAT_FROM[s]).join(', ')
+  return (
+    <div>
+      <p><strong className="text-sky-800">Moat (ความเห็นของ AI): {MOATS[moat.size]}{from && ` จาก${from}`}</strong> {moat.why}</p>
+      <Cites cites={moat.cites} />
+    </div>
   )
 }
 

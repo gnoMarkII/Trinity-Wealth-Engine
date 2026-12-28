@@ -18,6 +18,9 @@ CARD_VALUES: Tuple[str, ...] = (
     "fcf_yield_pct", "fcf_margin_pct", "cash_flow_to_net_income", "interest_coverage", "net_debt_to_ebitda",
     "fair_value_upside_pct", "growth_in_price_pct", "analyst_upside_pct", "pe_vs_peers_pct",
     "eps_estimate_change_30d_pct", "insider_net_buying_usd_m", "price_vs_200d_avg_pct", "beta",
+    # What an advantage over competitors would show in: high and steady for years, and above the rest of the sector
+    "roe_5y_pct", "operating_profitability_5y_pct", "profitability_5y_vs_sector_pts",
+    "operating_margin_low_3y_pct", "operating_margin_spread_3y_pts", "gross_margin_change_3y_pts",
 )
 # Enough to choose from; the notes and the opened topics hold the rest.
 SHORT_VALUES: Tuple[str, ...] = (
@@ -29,6 +32,8 @@ SHORT_VALUES: Tuple[str, ...] = (
 LARGEST_RATIO = {"interest_coverage": Decimal(1000), "cash_flow_to_net_income": Decimal(100)}
 
 Value = Optional[Decimal]
+# Need three years of accounts, so a young company has none of them
+OF_PAST_YEARS = frozenset({"operating_margin_low_3y_pct", "operating_margin_spread_3y_pts", "gross_margin_change_3y_pts"})
 SPARSE = 7  # empty values; a company that lacks this many was often answered only in part
 
 
@@ -41,10 +46,12 @@ class Research:
     topics: Mapping[str, Mapping[str, Value]] = field(default_factory=dict)
     warnings: Sequence[str] = ()
     as_of: str = ""
+    industry: str = ""
+    business: str = ""  # what the company does, in its own words
 
     @property
     def is_sparse(self) -> bool:
-        return sum(value is None and name not in self.not_used for name, value in self.values.items()) >= SPARSE
+        return not self.business or sum(value is None and name not in self.not_used | OF_PAST_YEARS for name, value in self.values.items()) >= SPARSE
 
 
 def filled(first: Research, second: Research) -> Research:
@@ -59,6 +66,8 @@ def filled(first: Research, second: Research) -> Research:
         topics={t: max(first.topics[t], second.topics.get(t, {}), key=size) for t in first.topics},
         warnings=list(dict.fromkeys([*first.warnings, *second.warnings])),
         as_of=first.as_of or second.as_of,
+        industry=first.industry or second.industry,
+        business=first.business or second.business,
     )
 
 
@@ -116,6 +125,8 @@ class Card:
     values: Mapping[str, Any]  # Decimal, or why there is none
     warnings: Sequence[str]
     topics: Mapping[str, Mapping[str, Decimal]]
+    industry: str = ""
+    business: str = ""
 
     def numbers(self) -> Dict[str, Decimal]:
         found = {name: v for name, v in self.values.items() if isinstance(v, Decimal)}
@@ -142,7 +153,9 @@ def make_card(
         for topic in TOPICS
         if (numbers := {k: v for k, v in tidy(research.topics.get(topic, {})).items() if v is not None})
     }
-    return Card(symbol, name, sector, research.as_of, values, tuple(dict.fromkeys(warnings)), topics)
+    return Card(
+        symbol, name, sector, research.as_of, values, tuple(dict.fromkeys(warnings)), topics, research.industry, research.business
+    )
 
 
 def _without_topic(name: str) -> str:
@@ -176,15 +189,36 @@ _NOT_A_CLAIM = re.compile(r"S&P\s*500|\b\d+-?[A-Z]+\b|\b(?:19|20)\d\d\b(?![.,]\d
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
-def wrong_numbers(text: str, known: Mapping[str, Decimal]) -> List[str]:
-    """Numbers in a sentence that are none of the values shown, rounded or not. The sentence gives the direction in
-    words, so the sign is left out."""
-    sizes = [abs(v) for v in known.values()]
+def _written(text: str) -> List[str]:
+    return _NUMBER.findall(_NOT_A_CLAIM.sub(" ", text))
+
+
+def wrong_numbers(text: str, known: Mapping[str, Decimal], source: str = "") -> List[str]:
+    """Numbers in a sentence that are none of the values shown, rounded or not, nor written in the `source`. The
+    sentence gives the direction in words, so the sign is left out."""
+    sizes = [*(abs(v) for v in known.values()), *(Decimal(n.replace(",", "")) for n in _written(source))]
     found = []
-    for written in _NUMBER.findall(_NOT_A_CLAIM.sub(" ", text)):
+    for written in _written(text):
         number = Decimal(written.replace(",", ""))
         step = Decimal(1).scaleb(-len(written.partition(".")[2]))
         # Half a step either way: a last digit of 5 may have been rounded up or down
         if not any(abs(size - number) <= step / 2 for size in sizes):
             found.append(f"{written} in the text is not a value of this stock")
     return found
+
+
+NO_MOAT = {"moat": "unclear", "moat_from": [], "moat_why": "", "moat_cites": []}
+
+
+def wrong_moat(size: str, sources: Sequence[str], why: str, cited: Sequence[Tuple[str, Decimal]], card: Card) -> List[str]:
+    """What is wrong with a judgement on the advantage of a company over its competitors. It is an opinion, but it
+    has to say where the advantage comes from and rest on values of the card."""
+    if size == "unclear":
+        return []
+    if not card.business:
+        return ["moat must be unclear, because nothing is known about the business"]
+    known = card.numbers()
+    found = [] if why.strip() else ["no moat_why"]
+    if size != "none" and not sources:
+        found.append("moat_from must say where the moat comes from")
+    return [*found, *(f"moat: {p}" for p in (*wrong_citations(cited, known, 2), *wrong_numbers(why, known, card.business)))]

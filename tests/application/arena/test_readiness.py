@@ -150,8 +150,8 @@ def test_gaps_are_fetched_once_more_and_then_only_told(started):
 
     def fetch(symbols):
         asked.append(list(symbols))
-        thin = Research({**dict.fromkeys(CARD_VALUES), "roic_pct": D(10), "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}})
-        full = Research(dict.fromkeys(CARD_VALUES, D(2)))
+        thin = Research({**dict.fromkeys(CARD_VALUES), "roic_pct": D(10), "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, business="x")
+        full = Research(dict.fromkeys(CARD_VALUES, D(2)), business="x")
         found = {**usual(symbols), **{s: thin for s in symbols if s in {"T05", "T06"}}}
         return {**found, "T05": full} if symbols == ["T05", "T06"] else found
 

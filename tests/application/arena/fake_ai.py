@@ -5,7 +5,7 @@ import threading
 
 from application.arena.packet_builder import MACRO_SERIES, SECTOR_OF_FUND
 from application.arena.ports import AiSetup, AiUnavailableError, ResearchUnavailableError
-from core.arena.stock_card import Research
+from core.arena.stock_card import NO_DATA, NO_MOAT, Research
 
 SCHOOLS = ("value", "growth", "quality", "macro")
 MACRO = {
@@ -39,7 +39,8 @@ class FakeResearch:
         self.asked += symbols
         return {
             s: Research(
-                {"roic_pct": self.roic, "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, as_of="2027-01-01"
+                {"roic_pct": self.roic, "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, as_of="2027-01-01",
+                industry="Test Makers", business=f"{s} sells 40 kinds of test goods to shops.",
             )
             for s in symbols if s not in self.missing
         }
@@ -71,6 +72,12 @@ class FakeResearch:
 
 def cites():
     return [{"name": "roic_pct", "value": 10}, {"name": "beta", "value": 1.1}]
+
+
+def moat(card):
+    if card["business"] == NO_DATA:
+        return NO_MOAT
+    return {"moat": "narrow", "moat_from": ["brand"], "moat_why": "ร้านค้าเลือกของ 40 แบบจากยี่ห้อนี้", "moat_cites": cites()}
 
 
 class FakeAi:
@@ -110,7 +117,7 @@ class FakeAi:
 
     def _notes(self, school, data):
         return {
-            "notes": [{"symbol": c["symbol"], "for": "good", "against": "bad", "view": "maybe"} for c in data["cards"]],
+            "notes": [{"symbol": c["symbol"], "for": "good", "against": "bad", "view": "maybe", **moat(c)} for c in data["cards"]],
             "open": [{"symbol": c["symbol"], "topic": "valuation"} for c in data["cards"]],
         }
 
