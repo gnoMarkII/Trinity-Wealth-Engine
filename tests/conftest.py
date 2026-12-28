@@ -220,14 +220,36 @@ def _bind_test_knowledge_note_writer():
         reset_note_writer_provider(token)
 
 
-def _reset_portfolio_modules(tmp_vault, monkeypatch):
-    """Reset and reimport all tools.portfolio.* submodules, and patch vault paths."""
-    from types import SimpleNamespace
-    import sys
+_replaced_portfolio_modules = {}  # what the running test set aside, by name
 
-    for mod_name in list(sys.modules):
-        if mod_name == "tools.portfolio" or mod_name.startswith("tools.portfolio.") or mod_name.startswith("tools.portfolio_tools"):
-            del sys.modules[mod_name]
+
+def _take_portfolio_modules():
+    names = [n for n in sys.modules if n == "tools.portfolio" or n.startswith(("tools.portfolio.", "tools.portfolio_tools"))]
+    return {name: sys.modules.pop(name) for name in names}
+
+
+@pytest.fixture(autouse=True)
+def _put_portfolio_modules_back():
+    """Test files hold on to the modules they imported while pytest collected them. If a test left its fresh copies
+    behind, patching by dotted name in a later test would reach the copies and not what that test calls."""
+    yield
+    if not _replaced_portfolio_modules:
+        return
+    _take_portfolio_modules()
+    sys.modules.update(_replaced_portfolio_modules)
+    for name, module in _replaced_portfolio_modules.items():
+        parent, _, child = name.rpartition(".")
+        setattr(sys.modules[parent], child, module)
+    _replaced_portfolio_modules.clear()
+
+
+def _reset_portfolio_modules(tmp_vault, monkeypatch):
+    """Reimport all tools.portfolio.* submodules for this test only, and patch vault paths."""
+    from types import SimpleNamespace
+
+    taken = _take_portfolio_modules()
+    if not _replaced_portfolio_modules:
+        _replaced_portfolio_modules.update(taken)
 
     vpath = Path(tmp_vault).resolve()
     monkeypatch.setenv("OBSIDIAN_VAULT_PATH", str(vpath))
