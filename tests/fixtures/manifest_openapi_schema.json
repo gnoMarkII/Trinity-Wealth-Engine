@@ -3006,6 +3006,162 @@
         ]
       }
     },
+    "/api/net-worth/items": {
+      "post": {
+        "operationId": "add_item_api_net_worth_items_post",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Add Item",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/net-worth/items/{item_id}": {
+      "delete": {
+        "operationId": "delete_item_api_net_worth_items__item_id__delete",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Delete Item",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      },
+      "put": {
+        "operationId": "describe_item_api_net_worth_items__item_id__put",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Describe Item",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/net-worth/items/{item_id}/amounts/{day}": {
+      "delete": {
+        "operationId": "remove_amount_api_net_worth_items__item_id__amounts__day__delete",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Remove Amount",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      },
+      "put": {
+        "operationId": "set_amount_api_net_worth_items__item_id__amounts__day__put",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Set Amount",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/net-worth/items/{item_id}/closed": {
+      "put": {
+        "operationId": "close_item_api_net_worth_items__item_id__closed_put",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Close Item",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/notebooklm/available-sources": {
       "get": {
         "operationId": "list_available_sources_api_notebooklm_available_sources_get",

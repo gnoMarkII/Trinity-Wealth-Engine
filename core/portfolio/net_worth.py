@@ -13,6 +13,15 @@ from core.portfolio.security_identity import is_coop
 Access = Literal["now", "days", "tied"]
 ACCESS_ORDER: tuple[Access, ...] = ("now", "days", "tied")
 
+# What a typed-in asset is, and how soon it can be used
+ASSET_CATEGORIES: dict[str, Access] = {
+    "bank": "now", "deposit": "tied", "home": "tied", "car": "tied", "other_asset": "tied",
+}
+DEBT_CATEGORIES = ("home_loan", "car_loan", "card", "coop_loan", "other_debt")
+ItemKind = Literal["asset", "debt"]
+# A typed-in amount is worth a new look after three months
+TYPED_IN_DAYS = 92
+
 # A provident fund sends a statement twice a year
 STATEMENT_DAYS = 183
 _TIED = ("pvd", "rmf", "ssf", "thaiesg")
@@ -35,6 +44,34 @@ class OwnedPortfolio:
     portfolio_id: str
     name: str
     assets: Sequence[OwnedAsset]
+
+
+@dataclass(frozen=True)
+class DatedAmount:
+    day: date
+    amount_thb: Decimal
+
+
+@dataclass(frozen=True)
+class NetWorthItem:
+    """Something owned or owed outside the portfolios; a debt's amount is what is still to be paid."""
+
+    item_id: str
+    kind: ItemKind
+    name: str
+    category: str
+    amounts: Sequence[DatedAmount]  # oldest first, never empty
+    closed_on: Optional[date] = None
+
+    @property
+    def latest(self) -> DatedAmount:
+        return self.amounts[-1]
+
+
+@dataclass(frozen=True)
+class ItemLine:
+    item: NetWorthItem
+    out_of_date: bool
 
 
 @dataclass(frozen=True)
@@ -67,11 +104,18 @@ class AccessGroup:
 
 @dataclass(frozen=True)
 class NetWorth:
-    total_thb: Decimal
+    # Shares are of everything owned, before debts
+    assets_thb: Decimal
+    debts_thb: Decimal
+    items: list[ItemLine]
     portfolios: list[PortfolioLine]
     access: list[AccessGroup]
     # Names of portfolios that could not be read: the total is short of them
     unreadable: list[str] = field(default_factory=list)
+
+    @property
+    def net_thb(self) -> Decimal:
+        return self.assets_thb - self.debts_thb
 
     @property
     def is_complete(self) -> bool:
@@ -79,6 +123,8 @@ class NetWorth:
 
 
 def access_of(asset_type: str) -> Access:
+    if asset_type in ASSET_CATEGORIES:
+        return ASSET_CATEGORIES[asset_type]
     kind = asset_type.strip().lower()
     if kind == "cash":
         return "now"
@@ -131,13 +177,25 @@ def _access_group(access: Access, assets: Iterable[OwnedAsset], total: Decimal) 
     return AccessGroup(access=access, value_thb=value, share_pct=_share(value, total), types=types)
 
 
-def add_up(portfolios: Sequence[OwnedPortfolio], today: date, unreadable: Sequence[str] = ()) -> NetWorth:
-    """Add every asset of every portfolio; portfolios come back largest first."""
-    assets = [asset for portfolio in portfolios for asset in portfolio.assets]
+def add_up(
+    portfolios: Sequence[OwnedPortfolio],
+    today: date,
+    unreadable: Sequence[str] = (),
+    items: Sequence[NetWorthItem] = (),
+) -> NetWorth:
+    """Add everything owned and take off what is owed. Largest first; closed items come back but do not count."""
+    counted = [item for item in items if item.closed_on is None]
+    typed_in = [OwnedAsset(i.name, i.category, i.latest.amount_thb) for i in counted if i.kind == "asset"]
+    assets = [asset for portfolio in portfolios for asset in portfolio.assets] + typed_in
     total = sum((a.value_thb for a in assets), _ZERO)
     lines = [_portfolio_line(p, total, today) for p in portfolios]
     return NetWorth(
-        total_thb=total,
+        assets_thb=total,
+        debts_thb=sum((i.latest.amount_thb for i in counted if i.kind == "debt"), _ZERO),
+        items=[
+            ItemLine(i, i.closed_on is None and (today - i.latest.day).days > TYPED_IN_DAYS)
+            for i in sorted(items, key=lambda item: -item.latest.amount_thb)
+        ],
         portfolios=sorted(lines, key=lambda line: -line.value_thb),
         access=[_access_group(access, assets, total) for access in ACCESS_ORDER],
         unreadable=list(unreadable),

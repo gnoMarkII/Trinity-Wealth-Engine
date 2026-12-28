@@ -2051,9 +2051,23 @@ export interface DividendRoundDTO {
   coop_year?: { year_end: string; rate_percent: number; pay_date: string } | null
 }
 
-/** Everything owned, over all portfolios, from the figures already saved. */
+/** An asset or a debt typed in by the user; the last amount counts. */
+export interface NetWorthItemDTO {
+  item_id: string
+  kind: 'asset' | 'debt'
+  name: string
+  category: string
+  amounts: { day: string; amount_thb: number }[]
+  closed_on: string | null
+  out_of_date: boolean
+}
+
+/** Everything owned less what is owed, from the figures already saved. Shares are of everything owned. */
 export interface NetWorthDTO {
-  total_thb: number
+  net_thb: number
+  assets_thb: number
+  debts_thb: number
+  items: NetWorthItemDTO[]
   is_complete: boolean
   /** Names of portfolios left out because they could not be read. */
   unreadable: string[]

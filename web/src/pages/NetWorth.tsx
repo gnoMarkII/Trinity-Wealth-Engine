@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { NetWorthDTO } from '../api/types'
+import ItemList from '../components/netWorth/ItemList'
+import { typeName } from '../components/netWorth/names'
 import Button from '../components/ui/Button'
-import { assetTypeLabel } from '../lib/coop'
 import { westernDay } from '../lib/dateFormat'
 import { formatTHB } from '../utils/formatters'
 
@@ -13,9 +14,6 @@ const ACCESS = {
   now: { name: 'ใช้ได้ทันที', color: 'bg-emerald-600' },
   days: { name: 'ขายได้ในไม่กี่วัน', color: 'bg-sky-500' },
   tied: { name: 'ติดเงื่อนไข', color: 'bg-slate-500' },
-}
-const TYPE_NAMES: Record<string, string> = {
-  Cash: 'เงินสด', Stock: 'หุ้น', Fund: 'กองทุน', Gold: 'ทอง', Bond: 'ตราสารหนี้', PVD: 'กองทุนสำรองเลี้ยงชีพ',
 }
 const CARD = 'rounded-2xl border border-edge bg-panel p-4 shadow-sm sm:p-5'
 
@@ -44,28 +42,34 @@ export default function NetWorth() {
           โหลดยอดรวมไม่สำเร็จ
           <Button onClick={load}>ลองใหม่</Button>
         </div>
-      ) : data ? <Totals data={data} /> : <p role="status" className="text-sm text-slate-600">กำลังรวมยอด...</p>}
+      ) : data ? <Totals data={data} onChange={setData} /> : <p role="status" className="text-sm text-slate-600">กำลังรวมยอด...</p>}
     </div>
   )
 }
 
-function Totals({ data }: { data: NetWorthDTO }) {
+function Totals({ data, onChange }: { data: NetWorthDTO; onChange: (worth: NetWorthDTO) => void }) {
   const missing = data.portfolios.flatMap((p) => p.without_price)
   const groups = data.access.filter((g) => g.value_thb > 0)
   return (
     <>
       <section className={CARD}>
-        <h2 className="text-sm font-semibold text-slate-600">{data.is_complete ? 'รวมทุกพอร์ต' : 'รวมเท่าที่รู้ (ยังไม่ครบ)'}</h2>
-        <p className="mt-1 font-mono text-3xl font-extrabold text-slate-900 sm:text-4xl">{formatTHB(data.total_thb)}</p>
+        <h2 className="text-sm font-semibold text-slate-600">{data.is_complete ? 'ยอดสุทธิ' : 'ยอดสุทธิเท่าที่รู้ (ยังไม่ครบ)'}</h2>
+        <p className="mt-1 font-mono text-3xl font-extrabold text-slate-900 sm:text-4xl">{formatTHB(data.net_thb)}</p>
+        <p className="mt-2 flex flex-wrap gap-x-6 text-sm text-slate-700">
+          <span>ทรัพย์สิน <span className="font-mono font-semibold">{formatTHB(data.assets_thb)}</span></span>
+          <span>หนี้สิน <span className="font-mono font-semibold">{formatTHB(data.debts_thb)}</span></span>
+        </p>
         {!data.is_complete && (
           <div role="alert" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             {data.unreadable.length > 0 && <p>อ่านไม่ได้: {data.unreadable.join(', ')}</p>}
             {missing.length > 0 && <p>ยังไม่มีราคา: {missing.join(', ')}</p>}
           </div>
         )}
-        <p className="mt-2 text-xs text-slate-600">
-          นับเฉพาะพอร์ตในระบบ ยังไม่รวมบัญชีธนาคารอื่น บ้าน รถ และยังไม่ได้หักหนี้สิน
-        </p>
+        {data.items.length === 0 && (
+          <p className="mt-2 text-xs text-slate-600">
+            ตอนนี้นับแค่พอร์ตในระบบ ใส่ทรัพย์สินอื่นและหนี้สินด้านล่างเพื่อให้ยอดครบ
+          </p>
+        )}
       </section>
 
       {groups.length > 0 && (
@@ -84,7 +88,7 @@ function Totals({ data }: { data: NetWorthDTO }) {
                 <p className="font-mono text-lg font-bold text-slate-900">{formatTHB(g.value_thb)}</p>
                 {g.types.map((t) => (
                   <p key={t.asset_type} className="flex justify-between gap-3 text-xs text-slate-600">
-                    <span>{TYPE_NAMES[t.asset_type] ?? assetTypeLabel(t.asset_type)}</span>
+                    <span>{typeName(t.asset_type)}</span>
                     <span className="font-mono">{formatTHB(t.value_thb)}</span>
                   </p>
                 ))}
@@ -95,7 +99,7 @@ function Totals({ data }: { data: NetWorthDTO }) {
       )}
 
       <section className={CARD} aria-labelledby="where-title">
-        <h2 id="where-title" className="text-base font-bold text-slate-900">อยู่ที่ไหนบ้าง</h2>
+        <h2 id="where-title" className="text-base font-bold text-slate-900">พอร์ต</h2>
         <ul className="mt-2 divide-y divide-edge">
           {data.portfolios.map((p) => (
             <li key={p.portfolio_id} className="flex items-start justify-between gap-4 py-3">
@@ -118,6 +122,9 @@ function Totals({ data }: { data: NetWorthDTO }) {
           ))}
         </ul>
       </section>
+
+      <ItemList kind="asset" items={data.items} onChange={onChange} />
+      <ItemList kind="debt" items={data.items} onChange={onChange} />
     </>
   )
 }

@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
-import type { NetWorthDTO } from '../api/types'
+import type { NetWorthDTO, NetWorthItemDTO } from '../api/types'
 import NetWorth from './NetWorth'
 
 const line = (over: Partial<NetWorthDTO['portfolios'][number]>) => ({
@@ -10,7 +10,7 @@ const line = (over: Partial<NetWorthDTO['portfolios'][number]>) => ({
   from_statement: false, out_of_date: [], without_price: [], ...over,
 })
 const DATA: NetWorthDTO = {
-  total_thb: 1000, is_complete: true, unreadable: [],
+  net_thb: 1000, assets_thb: 1000, debts_thb: 0, items: [], is_complete: true, unreadable: [],
   portfolios: [
     line({}),
     line({ portfolio_id: 'pvd', name: 'กองทุน', value_thb: 300, share_pct: 30, oldest_day: '2026-06-30', newest_day: '2026-06-30', from_statement: true }),
@@ -32,8 +32,8 @@ describe('NetWorth', () => {
 
   it('shows the total, how soon it can be used and where it is', async () => {
     open(DATA)
-    expect(await screen.findByText('฿1,000.00')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'รวมทุกพอร์ต' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'ยอดสุทธิ' })).toBeInTheDocument()
+    expect(screen.getAllByText('฿1,000.00')).toHaveLength(2) // net and assets: nothing is owed
     expect(screen.queryByText(/ใช้ได้ทันที/)).not.toBeInTheDocument() // nothing there
     expect(screen.getByText('ติดเงื่อนไข 40.0%').closest('li')).toHaveTextContent('หุ้นสหกรณ์฿100.00')
     expect(screen.getByRole('link', { name: 'กองทุน' })).toHaveAttribute('href', '/portfolio?portfolio_id=pvd')
@@ -44,7 +44,7 @@ describe('NetWorth', () => {
 
   it('says so when the total is short of something or figures are old', async () => {
     open({ ...DATA, is_complete: false, unreadable: ['พอร์ตเสีย'], portfolios: [line({ without_price: ['AAA'], out_of_date: ['BBB'] })] })
-    expect(await screen.findByRole('heading', { name: 'รวมเท่าที่รู้ (ยังไม่ครบ)' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'ยอดสุทธิเท่าที่รู้ (ยังไม่ครบ)' })).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('อ่านไม่ได้: พอร์ตเสียยังไม่มีราคา: AAA')
     expect(screen.getByText('ราคาเก่าแล้ว: BBB')).toBeInTheDocument()
   })
@@ -53,6 +53,62 @@ describe('NetWorth', () => {
     vi.spyOn(api, 'getNetWorth').mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce(DATA)
     render(<MemoryRouter><NetWorth /></MemoryRouter>)
     fireEvent.click(await screen.findByRole('button', { name: 'ลองใหม่' }))
-    expect(await screen.findByText('฿1,000.00')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'ยอดสุทธิ' })).toBeInTheDocument()
+  })
+
+  const item = (over: Partial<NetWorthItemDTO> = {}): NetWorthItemDTO => ({
+    item_id: 'i1', kind: 'debt', name: 'Demo loan', category: 'car_loan', closed_on: null, out_of_date: true,
+    amounts: [{ day: '2026-08-01', amount_thb: 300 }, { day: '2026-09-01', amount_thb: 250 }], ...over,
+  })
+
+  it('adds an asset and shows the new totals', async () => {
+    const add = vi.spyOn(api, 'addNetWorthItem').mockResolvedValue({ ...DATA, net_thb: 1500, items: [item({ kind: 'asset', name: 'Demo bank' })] })
+    open(DATA)
+    fireEvent.click(await screen.findByRole('button', { name: 'เพิ่มทรัพย์สิน' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('ชื่อ'), { target: { value: 'Demo bank' } })
+    fireEvent.change(dialog.getByLabelText('มูลค่า (บาท)'), { target: { value: '500.5' } })
+    fireEvent.change(dialog.getByLabelText('ยอด ณ วันที่'), { target: { value: '2026-12-01' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'บันทึก' }))
+    expect(await screen.findByText('฿1,500.00')).toBeInTheDocument()
+    expect(add).toHaveBeenCalledWith({ kind: 'asset', name: 'Demo bank', category: 'bank', amount_thb: 500.5, day: '2026-12-01' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('updates what is still owed and keeps the form open when it is refused', async () => {
+    const set = vi.spyOn(api, 'setNetWorthAmount').mockRejectedValue(new Error('วันที่ต้องไม่อยู่ในอนาคต'))
+    open({ ...DATA, items: [item()] })
+    const debts = within(await screen.findByRole('region', { name: 'หนี้สิน' }))
+    expect(debts.getByText('ยอดเก่ากว่า 3 เดือน')).toBeInTheDocument()
+    fireEvent.click(debts.getByRole('button', { name: 'อัปเดตยอด Demo loan' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('ยอดหนี้คงเหลือ (บาท)'), { target: { value: '200' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'บันทึก' }))
+    expect(await dialog.findByText('วันที่ต้องไม่อยู่ในอนาคต')).toBeInTheDocument()
+    expect(set).toHaveBeenCalledWith('i1', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), 200)
+  })
+
+  it('asks before an amount or an item is deleted', async () => {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    const removeAmount = vi.spyOn(api, 'removeNetWorthAmount').mockResolvedValue({ ...DATA, items: [item()] })
+    const removeItem = vi.spyOn(api, 'deleteNetWorthItem').mockResolvedValue(DATA)
+    open({ ...DATA, items: [item()] })
+    fireEvent.click(await screen.findByRole('button', { name: 'ลบทั้งรายการ', hidden: true }))
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(removeItem).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'ลบยอดวันที่ 1 ส.ค. 2026', hidden: true }))
+    await waitFor(() => expect(removeAmount).toHaveBeenCalledWith('i1', '2026-08-01'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ลบทั้งรายการ', hidden: true })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'ลบทั้งรายการ', hidden: true }))
+    await waitFor(() => expect(removeItem).toHaveBeenCalledWith('i1'))
+  })
+
+  it('keeps closed items apart and can open them again', async () => {
+    const reopen = vi.spyOn(api, 'closeNetWorthItem').mockResolvedValue(DATA)
+    open({ ...DATA, items: [item({ closed_on: '2026-10-01', out_of_date: false })] })
+    expect(await screen.findByText('ปิดแล้ว 1 รายการ')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'อัปเดตยอด Demo loan', hidden: true })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'เปิดใหม่', hidden: true }))
+    await waitFor(() => expect(reopen).toHaveBeenCalledWith('i1', null))
   })
 })

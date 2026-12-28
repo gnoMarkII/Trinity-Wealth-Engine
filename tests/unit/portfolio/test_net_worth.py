@@ -5,8 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from application.net_worth.service import NetWorthService
-from core.portfolio.net_worth import OwnedAsset, OwnedPortfolio, access_of, add_up, is_out_of_date
+from api.db.adapters import SqliteNetWorthItemsAdapter
+from application.net_worth.service import ItemNotFoundError, NetWorthService
+from core.portfolio.net_worth import (
+    DatedAmount,
+    NetWorthItem,
+    OwnedAsset,
+    OwnedPortfolio,
+    access_of,
+    add_up,
+    is_out_of_date,
+)
 from tools.portfolio.domain.models import Holding, PortfolioState, PvdHoldingValuation
 
 TODAY = date(2026, 12, 28)
@@ -19,6 +28,7 @@ def asset(symbol="AAA", kind="Stock", value="100", currency="THB", day=TODAY, ha
 @pytest.mark.parametrize("kind, access", [
     ("Cash", "now"), ("Stock", "days"), ("Fund", "days"), ("Gold", "days"),
     ("PVD", "tied"), ("Coop", "tied"), ("Fund-RMF", "tied"), ("ThaiESG", "tied"),
+    ("bank", "now"), ("deposit", "tied"), ("home", "tied"), ("car", "tied"), ("other_asset", "tied"),
 ])
 def test_how_soon_each_kind_can_be_used(kind, access):
     assert access_of(kind) == access
@@ -40,8 +50,8 @@ def test_the_total_is_the_sum_of_every_line_whichever_way_it_is_split():
         OwnedPortfolio("big", "Big", [asset(value="200.20"), asset("BBB", "Fund", "0.30", day=date(2026, 12, 24)),
                                       asset("C", "Coop", "99.40", day=date(2024, 2, 20))]),
     ], TODAY)
-    assert worth.total_thb == Decimal("400.00") == sum(p.value_thb for p in worth.portfolios)
-    assert worth.total_thb == sum(g.value_thb for g in worth.access) == sum(t.value_thb for g in worth.access for t in g.types)
+    assert worth.assets_thb == Decimal("400.00") == sum(p.value_thb for p in worth.portfolios)
+    assert worth.assets_thb == sum(g.value_thb for g in worth.access) == sum(t.value_thb for g in worth.access for t in g.types)
     big, small = worth.portfolios
     assert (big.portfolio_id, big.share_pct, small.share_pct) == ("big", Decimal("75.0"), Decimal("25.0"))
     # The day the cooperative shares were bought says nothing about how old the figure is
@@ -51,10 +61,10 @@ def test_the_total_is_the_sum_of_every_line_whichever_way_it_is_split():
 
 def test_nothing_owned_is_zero_and_not_an_error():
     worth = add_up([], TODAY)
-    assert (worth.total_thb, worth.is_complete, [g.share_pct for g in worth.access]) == (0, True, [0, 0, 0])
+    assert (worth.assets_thb, worth.is_complete, [g.share_pct for g in worth.access]) == (0, True, [0, 0, 0])
 
 
-def _service(states):
+def _service(states, items=None):
     def read(refresh_prices, portfolio_id):
         assert refresh_prices is False
         if isinstance(states[portfolio_id], Exception):
@@ -62,7 +72,7 @@ def _service(states):
         return states[portfolio_id]
 
     metas = [SimpleNamespace(id=pid, name=pid.upper()) for pid in states]
-    return NetWorthService(SimpleNamespace(list_portfolios=lambda: metas, get_structured_portfolio_state=read), lambda: TODAY)
+    return NetWorthService(SimpleNamespace(list_portfolios=lambda: metas, get_structured_portfolio_state=read), items or SimpleNamespace(items=list), lambda: TODAY)
 
 
 def _state(*holdings):
@@ -89,4 +99,90 @@ def test_saved_holdings_are_read_with_the_day_each_figure_is_of():
 def test_a_portfolio_that_cannot_be_read_is_named_and_the_rest_still_adds_up():
     worth = _service({"ok": _state(Holding(symbol="CASH_THB", asset_type="Cash", units=10, market_value_thb=10)),
                       "bad": RuntimeError("damaged")}).get()
-    assert (worth.total_thb, worth.unreadable, worth.is_complete) == (10, ["BAD"], False)
+    assert (worth.assets_thb, worth.unreadable, worth.is_complete) == (10, ["BAD"], False)
+
+
+def _item(kind, category, *amounts, closed_on=None, name=None):
+    dated = tuple(DatedAmount(day, Decimal(amount)) for day, amount in amounts)
+    return NetWorthItem(category, kind, name or category, category, dated, closed_on)
+
+
+def test_debts_come_off_and_closed_items_do_not_count():
+    worth = add_up([OwnedPortfolio("p", "P", [asset(value="300")])], TODAY, items=[
+        _item("asset", "bank", (date(2026, 1, 1), "999"), (date(2026, 12, 1), "100")),
+        _item("debt", "home_loan", (date(2026, 9, 27), "1000")),
+        _item("asset", "car", (date(2026, 1, 1), "500"), closed_on=date(2026, 6, 1)),
+    ])
+    assert (worth.assets_thb, worth.debts_thb, worth.net_thb) == (400, 1000, -600)
+    now, days, tied = worth.access
+    assert (now.value_thb, now.types[0].asset_type, days.share_pct, tied.value_thb) == (100, "bank", Decimal("75.0"), 0)
+    # Three months after its day an open amount wants a new look; a closed one never does
+    assert [(line.item.category, line.out_of_date) for line in worth.items] == [
+        ("home_loan", False), ("car", False), ("bank", False),
+    ]
+    older = add_up([], TODAY, items=[_item("debt", "card", (date(2026, 9, 26), "1"))])
+    assert older.items[0].out_of_date
+
+
+@pytest.fixture
+def desk(tmp_path):
+    return _service({}, SqliteNetWorthItemsAdapter(db_path=str(tmp_path / "state.sqlite")))
+
+
+def _only(worth):
+    (line,) = worth.items
+    return line.item
+
+
+def test_an_item_keeps_the_amount_of_every_day(desk):
+    item_id = _only(desk.add_item("asset", "  Demo   bank ", "bank", Decimal("100.005"), date(2026, 11, 1))).item_id
+    desk.set_amount(item_id, TODAY, Decimal("250"))
+    desk.set_amount(item_id, date(2026, 10, 1), Decimal("80"))  # an older one, entered late
+    worth = desk.set_amount(item_id, TODAY, Decimal("240.50"))  # corrects the same day
+    assert _only(worth).name == "Demo bank"
+    assert [(a.day.month, str(a.amount_thb)) for a in _only(worth).amounts] == [(10, "80.00"), (11, "100.01"), (12, "240.50")]
+    assert worth.net_thb == Decimal("240.50")
+
+    worth = desk.remove_amount(item_id, TODAY)
+    assert worth.net_thb == Decimal("100.01")
+    desk.remove_amount(item_id, date(2026, 10, 1))
+    with pytest.raises(ValueError, match="เหลือยอดเดียว"):
+        desk.remove_amount(item_id, date(2026, 11, 1))
+    with pytest.raises(ItemNotFoundError):
+        desk.remove_amount(item_id, date(2026, 10, 1))
+
+
+def test_an_item_is_closed_opened_again_and_deleted(desk):
+    item_id = _only(desk.add_item("debt", "Demo loan", "car_loan", Decimal("500"), date(2026, 12, 1))).item_id
+    with pytest.raises(ValueError, match="ไม่ก่อน"):
+        desk.set_closed(item_id, date(2026, 11, 30))
+    assert desk.set_closed(item_id, date(2026, 12, 20)).debts_thb == 0
+    with pytest.raises(ValueError, match="ปิดแล้ว"):
+        desk.set_amount(item_id, TODAY, Decimal("1"))
+    # Its name is free for another while it is closed, so opening it again has to wait
+    other = desk.add_item("debt", "demo LOAN", "card", Decimal("9"), TODAY)
+    with pytest.raises(ValueError, match="อยู่แล้ว"):
+        desk.set_closed(item_id, None)
+    desk.delete_item(next(line.item.item_id for line in other.items if line.item.category == "card"))
+    assert desk.set_closed(item_id, None).debts_thb == 500
+    assert _only(desk.describe_item(item_id, "Demo loan", "other_debt")).category == "other_debt"
+    assert desk.delete_item(item_id).items == []
+
+
+@pytest.mark.parametrize("change", [
+    {"name": " "}, {"name": "x" * 81}, {"name": "TAKEN"}, {"amount_thb": Decimal("-1")}, {"amount_thb": Decimal("NaN")},
+    {"day": date(2026, 12, 29)}, {"category": "card"}, {"category": "yacht"},
+])
+def test_what_cannot_be_right_is_refused_and_nothing_is_saved(desk, change):
+    desk.add_item("asset", "Taken", "bank", Decimal("1"), TODAY)
+    entry = {"kind": "asset", "name": "New", "category": "bank", "amount_thb": Decimal("5"), "day": TODAY, **change}
+    with pytest.raises(ValueError):
+        desk.add_item(**entry)
+    assert _only(desk.get()).name == "Taken"
+
+
+def test_an_unknown_item_is_not_found(desk):
+    for change in (lambda: desk.set_amount("x", TODAY, Decimal("1")), lambda: desk.describe_item("x", "A", "bank"),
+                   lambda: desk.set_closed("x", None), lambda: desk.delete_item("x")):
+        with pytest.raises(ItemNotFoundError):
+            change()

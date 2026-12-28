@@ -513,6 +513,21 @@ CREATE TABLE IF NOT EXISTS roundtable_guru_profiles (
     updated_at REAL NOT NULL
 );
 
+-- Assets and debts typed in by the user. Amounts are text so that no digit is lost.
+CREATE TABLE IF NOT EXISTS net_worth_items (
+    item_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('asset', 'debt')),
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    closed_on TEXT
+);
+CREATE TABLE IF NOT EXISTS net_worth_amounts (
+    item_id TEXT NOT NULL REFERENCES net_worth_items(item_id),
+    day TEXT NOT NULL,
+    amount_thb TEXT NOT NULL,
+    PRIMARY KEY (item_id, day)
+);
+
 -- Simulated stock league. Money, shares and prices are text so that no digit is lost.
 CREATE TABLE IF NOT EXISTS arena_seasons (
     season_id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1,28 +1,62 @@
-"""GET /api/net-worth. All data is made up."""
+"""The net worth routes. All data is made up."""
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
+import pytest
+
+from api.db.adapters import SqliteNetWorthItemsAdapter
 from api.dependencies import get_net_worth_service
 from api.main import app
-from core.portfolio.net_worth import OwnedAsset, OwnedPortfolio, add_up
+from application.net_worth.service import NetWorthService
+
+STATE = SimpleNamespace(holdings=[SimpleNamespace(
+    symbol="AAA", asset_type="Stock", market_value_thb=Decimal("74.50"), status="active", units=1, price_as_of="2026-12-28",
+    pvd_valuation=None, current_price_usd=None, avg_cost_usd=None, valuation_status=None,
+)])
 
 
-class _Service:
-    def get(self):
-        held = [OwnedAsset("CASH_THB", "Cash", Decimal("25.50")), OwnedAsset("AAA", "Stock", Decimal("74.50"), valued_on=date(2026, 12, 28))]
-        return add_up([OwnedPortfolio("p1", "One", held)], date(2026, 12, 28), ["Two"])
+@pytest.fixture
+def served(tmp_path, authed_client):
+    portfolios = SimpleNamespace(
+        list_portfolios=lambda: [SimpleNamespace(id="p1", name="One")],
+        get_structured_portfolio_state=lambda refresh_prices, portfolio_id: STATE,
+    )
+    items = SqliteNetWorthItemsAdapter(db_path=str(tmp_path / "net_worth.sqlite"))
+    app.dependency_overrides[get_net_worth_service] = lambda: NetWorthService(portfolios, items, lambda: date(2026, 12, 28))
+    yield authed_client
+    app.dependency_overrides.pop(get_net_worth_service)
 
 
 def test_it_needs_a_session(client):
     assert client.get("/api/net-worth").status_code == 401
+    assert client.delete("/api/net-worth/items/x").status_code == 401
 
 
-def test_the_total_is_served(authed_client):
-    app.dependency_overrides[get_net_worth_service] = _Service
-    try:
-        body = authed_client.get("/api/net-worth").json()
-    finally:
-        app.dependency_overrides.pop(get_net_worth_service)
-    assert (body["total_thb"], body["is_complete"], body["unreadable"]) == (100.0, False, ["Two"])
-    assert body["portfolios"][0]["oldest_day"] == "2026-12-28"
+def test_assets_and_debts_are_typed_in_changed_and_closed(served):
+    body = served.get("/api/net-worth").json()
+    assert (body["net_thb"], body["items"], body["portfolios"][0]["newest_day"]) == (74.5, [], "2026-12-28")
+
+    served.post("/api/net-worth/items", json={"kind": "asset", "name": "Bank", "category": "bank", "amount_thb": 25.5, "day": "2026-12-01"})
+    r = served.post("/api/net-worth/items", json={"kind": "debt", "name": "Loan", "category": "car_loan", "amount_thb": 40, "day": "2026-12-01"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["assets_thb"], body["debts_thb"], body["net_thb"]) == (100.0, 40.0, 60.0)
     assert [(g["access"], g["share_pct"]) for g in body["access"]] == [("now", 25.5), ("days", 74.5), ("tied", 0.0)]
+
+    loan = f"/api/net-worth/items/{body['items'][0]['item_id']}"
+    body = served.put(f"{loan}/amounts/2026-12-28", json={"amount_thb": 30}).json()
+    assert body["items"][0]["amounts"] == [{"day": "2026-12-01", "amount_thb": 40.0}, {"day": "2026-12-28", "amount_thb": 30.0}]
+    assert served.put(loan, json={"name": "Car loan", "category": "car_loan"}).json()["items"][0]["name"] == "Car loan"
+    assert served.delete(f"{loan}/amounts/2026-12-28").json()["net_thb"] == 60.0
+    body = served.put(f"{loan}/closed", json={"closed_on": "2026-12-28"}).json()
+    assert (body["net_thb"], body["items"][0]["closed_on"]) == (100.0, "2026-12-28")
+    assert len(served.delete(loan).json()["items"]) == 1
+
+
+def test_wrong_entries_and_unknown_items_are_refused(served):
+    entry = {"kind": "asset", "name": "Bank", "category": "bank", "amount_thb": 1, "day": "2026-12-01"}
+    for wrong in ({"amount_thb": -1}, {"day": "2026-12-29"}, {"category": "card"}, {"category": "yacht"}, {"kind": "gift"}):
+        assert served.post("/api/net-worth/items", json={**entry, **wrong}).status_code == 422, wrong
+    assert served.put("/api/net-worth/items/x/amounts/2026-12-01", json={"amount_thb": 1}).status_code == 404
+    assert served.put("/api/net-worth/items/x/closed", json={}).status_code == 422

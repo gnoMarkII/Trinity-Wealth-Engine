@@ -4976,12 +4976,82 @@ export interface paths {
         };
         /**
          * Get Net Worth
-         * @description ยอดรวมของทุกพอร์ตจากยอดที่บันทึกไว้ ไม่ดึงราคาใหม่
+         * @description ยอดรวมของทุกพอร์ตกับรายการที่กรอกเอง จากยอดที่บันทึกไว้ ไม่ดึงราคาใหม่
          */
         get: operations["get_net_worth_api_net_worth_get"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/net-worth/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Item */
+        post: operations["add_item_api_net_worth_items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/net-worth/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Describe Item */
+        put: operations["describe_item_api_net_worth_items__item_id__put"];
+        post?: never;
+        /** Delete Item */
+        delete: operations["delete_item_api_net_worth_items__item_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/net-worth/items/{item_id}/closed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Close Item */
+        put: operations["close_item_api_net_worth_items__item_id__closed_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/net-worth/items/{item_id}/amounts/{day}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Amount */
+        put: operations["set_amount_api_net_worth_items__item_id__amounts__day__put"];
+        post?: never;
+        /** Remove Amount */
+        delete: operations["remove_amount_api_net_worth_items__item_id__amounts__day__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5574,6 +5644,28 @@ export interface components {
              * @default []
              */
             items: components["schemas"]["ActualWatchlistItemDTO"][];
+        };
+        /** AddNetWorthItemDTO */
+        AddNetWorthItemDTO: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "asset" | "debt";
+            /** Name */
+            name: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "bank" | "deposit" | "home" | "car" | "other_asset" | "home_loan" | "car_loan" | "card" | "coop_loan" | "other_debt";
+            /** Amount Thb */
+            amount_thb: number | string;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
         };
         /** AdvanceQuestionRequest */
         AdvanceQuestionRequest: {
@@ -7798,6 +7890,14 @@ export interface components {
              */
             prompt_version: string;
         };
+        /**
+         * CloseNetWorthItemDTO
+         * @description ``closed_on`` null opens the item again.
+         */
+        CloseNetWorthItemDTO: {
+            /** Closed On */
+            closed_on: string | null;
+        };
         /** CommodityVolSnapshotSchema */
         CommodityVolSnapshotSchema: {
             /**
@@ -8638,6 +8738,16 @@ export interface components {
              * @default false
              */
             is_challenged: boolean;
+        };
+        /** DescribeNetWorthItemDTO */
+        DescribeNetWorthItemDTO: {
+            /** Name */
+            name: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "bank" | "deposit" | "home" | "car" | "other_asset" | "home_loan" | "car_loan" | "card" | "coop_loan" | "other_debt";
         };
         /** DigestCandidatesResponseDTO */
         DigestCandidatesResponseDTO: {
@@ -13232,10 +13342,24 @@ export interface components {
             /** Types */
             types: components["schemas"]["NetWorthTypeDTO"][];
         };
+        /** NetWorthAmountDTO */
+        NetWorthAmountDTO: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Amount Thb */
+            amount_thb: number;
+        };
         /** NetWorthDTO */
         NetWorthDTO: {
-            /** Total Thb */
-            total_thb: number;
+            /** Net Thb */
+            net_thb: number;
+            /** Assets Thb */
+            assets_thb: number;
+            /** Debts Thb */
+            debts_thb: number;
             /** Is Complete */
             is_complete: boolean;
             /** Unreadable */
@@ -13244,6 +13368,36 @@ export interface components {
             portfolios: components["schemas"]["NetWorthPortfolioDTO"][];
             /** Access */
             access: components["schemas"]["NetWorthAccessDTO"][];
+            /** Items */
+            items: components["schemas"]["NetWorthItemDTO"][];
+        };
+        /** NetWorthItemAmountDTO */
+        NetWorthItemAmountDTO: {
+            /** Amount Thb */
+            amount_thb: number | string;
+        };
+        /**
+         * NetWorthItemDTO
+         * @description An asset or a debt typed in by the user.
+         */
+        NetWorthItemDTO: {
+            /** Item Id */
+            item_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "asset" | "debt";
+            /** Name */
+            name: string;
+            /** Category */
+            category: string;
+            /** Amounts */
+            amounts: components["schemas"]["NetWorthAmountDTO"][];
+            /** Closed On */
+            closed_on?: string | null;
+            /** Out Of Date */
+            out_of_date: boolean;
         };
         /** NetWorthPortfolioDTO */
         NetWorthPortfolioDTO: {
@@ -27975,6 +28129,208 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+        };
+    };
+    add_item_api_net_worth_items_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddNetWorthItemDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    describe_item_api_net_worth_items__item_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DescribeNetWorthItemDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_item_api_net_worth_items__item_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_item_api_net_worth_items__item_id__closed_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseNetWorthItemDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_amount_api_net_worth_items__item_id__amounts__day__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetWorthItemAmountDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_amount_api_net_worth_items__item_id__amounts__day__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

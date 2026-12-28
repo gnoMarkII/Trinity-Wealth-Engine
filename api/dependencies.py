@@ -206,9 +206,10 @@ def get_portfolio_service() -> PortfolioService:
 
 def get_net_worth_service():
     """Adds up every portfolio as saved."""
+    from api.db.adapters import SqliteNetWorthItemsAdapter
     from application.net_worth.service import NetWorthService
 
-    return NetWorthService(portfolios=get_portfolio_service())
+    return NetWorthService(portfolios=get_portfolio_service(), items=SqliteNetWorthItemsAdapter())
 
 
 def get_portfolio_application() -> PortfolioApplication:

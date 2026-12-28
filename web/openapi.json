@@ -12888,7 +12888,7 @@
           "net-worth"
         ],
         "summary": "Get Net Worth",
-        "description": "\u0e22\u0e2d\u0e14\u0e23\u0e27\u0e21\u0e02\u0e2d\u0e07\u0e17\u0e38\u0e01\u0e1e\u0e2d\u0e23\u0e4c\u0e15\u0e08\u0e32\u0e01\u0e22\u0e2d\u0e14\u0e17\u0e35\u0e48\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01\u0e44\u0e27\u0e49 \u0e44\u0e21\u0e48\u0e14\u0e36\u0e07\u0e23\u0e32\u0e04\u0e32\u0e43\u0e2b\u0e21\u0e48",
+        "description": "\u0e22\u0e2d\u0e14\u0e23\u0e27\u0e21\u0e02\u0e2d\u0e07\u0e17\u0e38\u0e01\u0e1e\u0e2d\u0e23\u0e4c\u0e15\u0e01\u0e31\u0e1a\u0e23\u0e32\u0e22\u0e01\u0e32\u0e23\u0e17\u0e35\u0e48\u0e01\u0e23\u0e2d\u0e01\u0e40\u0e2d\u0e07 \u0e08\u0e32\u0e01\u0e22\u0e2d\u0e14\u0e17\u0e35\u0e48\u0e1a\u0e31\u0e19\u0e17\u0e36\u0e01\u0e44\u0e27\u0e49 \u0e44\u0e21\u0e48\u0e14\u0e36\u0e07\u0e23\u0e32\u0e04\u0e32\u0e43\u0e2b\u0e21\u0e48",
         "operationId": "get_net_worth_api_net_worth_get",
         "responses": {
           "200": {
@@ -12897,6 +12897,303 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/net-worth/items": {
+      "post": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Add Item",
+        "operationId": "add_item_api_net_worth_items_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddNetWorthItemDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/net-worth/items/{item_id}": {
+      "put": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Describe Item",
+        "operationId": "describe_item_api_net_worth_items__item_id__put",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescribeNetWorthItemDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Delete Item",
+        "operationId": "delete_item_api_net_worth_items__item_id__delete",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/net-worth/items/{item_id}/closed": {
+      "put": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Close Item",
+        "operationId": "close_item_api_net_worth_items__item_id__closed_put",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseNetWorthItemDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/net-worth/items/{item_id}/amounts/{day}": {
+      "put": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Set Amount",
+        "operationId": "set_amount_api_net_worth_items__item_id__amounts__day__put",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetWorthItemAmountDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Remove Amount",
+        "operationId": "remove_amount_api_net_worth_items__item_id__amounts__day__delete",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -14450,6 +14747,65 @@
         },
         "type": "object",
         "title": "ActualWatchlistStateDTO"
+      },
+      "AddNetWorthItemDTO": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "debt"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "bank",
+              "deposit",
+              "home",
+              "car",
+              "other_asset",
+              "home_loan",
+              "car_loan",
+              "card",
+              "coop_loan",
+              "other_debt"
+            ],
+            "title": "Category"
+          },
+          "amount_thb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Amount Thb"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "category",
+          "amount_thb",
+          "day"
+        ],
+        "title": "AddNetWorthItemDTO"
       },
       "AdvanceQuestionRequest": {
         "properties": {
@@ -19653,6 +20009,28 @@
         ],
         "title": "ClarificationRequest"
       },
+      "CloseNetWorthItemDTO": {
+        "properties": {
+          "closed_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "closed_on"
+        ],
+        "title": "CloseNetWorthItemDTO",
+        "description": "``closed_on`` null opens the item again."
+      },
       "CommodityVolSnapshotSchema": {
         "properties": {
           "index_symbol": {
@@ -21621,6 +21999,36 @@
           "pillar"
         ],
         "title": "DebatePillarStatusDTO"
+      },
+      "DescribeNetWorthItemDTO": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "bank",
+              "deposit",
+              "home",
+              "car",
+              "other_asset",
+              "home_loan",
+              "car_loan",
+              "card",
+              "coop_loan",
+              "other_debt"
+            ],
+            "title": "Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "category"
+        ],
+        "title": "DescribeNetWorthItemDTO"
       },
       "DigestCandidatesResponseDTO": {
         "properties": {
@@ -32426,11 +32834,38 @@
         ],
         "title": "NetWorthAccessDTO"
       },
+      "NetWorthAmountDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "amount_thb": {
+            "type": "number",
+            "title": "Amount Thb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "amount_thb"
+        ],
+        "title": "NetWorthAmountDTO"
+      },
       "NetWorthDTO": {
         "properties": {
-          "total_thb": {
+          "net_thb": {
             "type": "number",
-            "title": "Total Thb"
+            "title": "Net Thb"
+          },
+          "assets_thb": {
+            "type": "number",
+            "title": "Assets Thb"
+          },
+          "debts_thb": {
+            "type": "number",
+            "title": "Debts Thb"
           },
           "is_complete": {
             "type": "boolean",
@@ -32456,17 +32891,107 @@
             },
             "type": "array",
             "title": "Access"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NetWorthItemDTO"
+            },
+            "type": "array",
+            "title": "Items"
           }
         },
         "type": "object",
         "required": [
-          "total_thb",
+          "net_thb",
+          "assets_thb",
+          "debts_thb",
           "is_complete",
           "unreadable",
           "portfolios",
-          "access"
+          "access",
+          "items"
         ],
         "title": "NetWorthDTO"
+      },
+      "NetWorthItemAmountDTO": {
+        "properties": {
+          "amount_thb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Amount Thb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount_thb"
+        ],
+        "title": "NetWorthItemAmountDTO"
+      },
+      "NetWorthItemDTO": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "debt"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "amounts": {
+            "items": {
+              "$ref": "#/components/schemas/NetWorthAmountDTO"
+            },
+            "type": "array",
+            "title": "Amounts"
+          },
+          "closed_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed On"
+          },
+          "out_of_date": {
+            "type": "boolean",
+            "title": "Out Of Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "kind",
+          "name",
+          "category",
+          "amounts",
+          "out_of_date"
+        ],
+        "title": "NetWorthItemDTO",
+        "description": "An asset or a debt typed in by the user."
       },
       "NetWorthPortfolioDTO": {
         "properties": {

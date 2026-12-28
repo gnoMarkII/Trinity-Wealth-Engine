@@ -47,6 +47,7 @@ from application.macro.notebooklm_export_ports import (
     MacroExportRepositoryPort,
 )
 from application.manager.ports import AdvisorSessionRepoPort, PMReviewSignoffRepoPort
+from application.net_worth.ports import NetWorthItemsPort
 from application.resilience.data_health_service import DataHealthStorePort
 from application.resilience.health_service import DatabaseHealthPort
 from application.roundtable.ports import RoundtableSessionRepoPort
@@ -66,6 +67,7 @@ from core.arena.models import (
     Trade,
 )
 from core.data_health.state import Report, SourceState
+from core.portfolio.net_worth import DatedAmount, NetWorthItem
 from core.roundtable.models import RoundtableSession, RoundtableTurn
 from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
 import api.db.repositories.advisor_chat_repository as advisor_chat_repo_dao
@@ -73,6 +75,7 @@ import api.db.repositories.arena_repository as arena_repo_dao
 import api.db.repositories.data_health_repository as data_health_repo_dao
 import api.db.repositories.equity_export_repository as equity_export_repo_dao
 import api.db.repositories.macro_export_repository as macro_export_repo_dao
+import api.db.repositories.net_worth_repository as net_worth_repo_dao
 import api.db.repositories.roundtable_repository as roundtable_repo_dao
 import tools.thesis.thesis_sqlite_dao as thesis_sqlite_dao
 
@@ -1498,6 +1501,52 @@ class SqliteDataHealthAdapter(_SqliteAdapterBase, DataHealthStorePort):
             for row in data_health_repo_dao.load_daily(conn, since.isoformat()):
                 out.setdefault(row["dataset"], {}).setdefault(row["day"], {})[row["outcome"]] = row["times"]
         return out
+
+
+class SqliteNetWorthItemsAdapter(_SqliteAdapterBase, NetWorthItemsPort):
+    """Assets and debts typed in by the user. Each call is one transaction."""
+
+    def items(self) -> List[NetWorthItem]:
+        amounts: Dict[str, List[DatedAmount]] = {}
+        with self._connection() as conn:
+            for row in net_worth_repo_dao.amounts(conn):
+                amount = DatedAmount(date.fromisoformat(row["day"]), Decimal(row["amount_thb"]))
+                amounts.setdefault(row["item_id"], []).append(amount)
+            rows = net_worth_repo_dao.items(conn)
+        return [
+            NetWorthItem(
+                item_id=r["item_id"], kind=r["kind"], name=r["name"], category=r["category"],
+                amounts=tuple(amounts[r["item_id"]]),
+                closed_on=date.fromisoformat(r["closed_on"]) if r["closed_on"] else None,
+            )
+            for r in rows if r["item_id"] in amounts  # one added between the two reads waits for the next
+        ]
+
+    def add(self, item: NetWorthItem) -> None:
+        with self._connection(write=True) as conn:
+            net_worth_repo_dao.insert_item(conn, item.item_id, item.kind, item.name, item.category)
+            for amount in item.amounts:
+                net_worth_repo_dao.put_amount(conn, item.item_id, amount.day.isoformat(), str(amount.amount_thb))
+
+    def describe(self, item_id: str, name: str, category: str) -> None:
+        with self._connection(write=True) as conn:
+            net_worth_repo_dao.describe(conn, item_id, name, category)
+
+    def set_amount(self, item_id: str, day: date, amount_thb: Decimal) -> None:
+        with self._connection(write=True) as conn:
+            net_worth_repo_dao.put_amount(conn, item_id, day.isoformat(), str(amount_thb))
+
+    def remove_amount(self, item_id: str, day: date) -> None:
+        with self._connection(write=True) as conn:
+            net_worth_repo_dao.delete_amount(conn, item_id, day.isoformat())
+
+    def set_closed(self, item_id: str, day: Optional[date]) -> None:
+        with self._connection(write=True) as conn:
+            net_worth_repo_dao.set_closed(conn, item_id, day.isoformat() if day else None)
+
+    def delete(self, item_id: str) -> None:
+        with self._connection(write=True) as conn:
+            net_worth_repo_dao.delete_item(conn, item_id)
 
 
 def _prediction_row(p: Prediction) -> Sequence[Any]:

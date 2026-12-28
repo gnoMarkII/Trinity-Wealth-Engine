@@ -1,8 +1,9 @@
 """Wire format of the net worth page."""
 from datetime import date
+from decimal import Decimal
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class NetWorthPortfolioDTO(BaseModel):
@@ -36,11 +37,62 @@ class NetWorthAccessDTO(BaseModel):
     types: List[NetWorthTypeDTO]
 
 
+class NetWorthAmountDTO(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    day: date
+    amount_thb: float
+
+
+class NetWorthItemDTO(BaseModel):
+    """An asset or a debt typed in by the user."""
+
+    item_id: str
+    kind: Literal["asset", "debt"]
+    name: str
+    category: str
+    # Oldest first; the last one counts
+    amounts: List[NetWorthAmountDTO]
+    closed_on: Optional[date] = None
+    out_of_date: bool
+
+
 class NetWorthDTO(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    total_thb: float
+    net_thb: float
+    assets_thb: float
+    debts_thb: float
     is_complete: bool
     unreadable: List[str]
     portfolios: List[NetWorthPortfolioDTO]
     access: List[NetWorthAccessDTO]
+    items: List[NetWorthItemDTO]
+
+
+AssetOrDebtCategory = Literal[
+    "bank", "deposit", "home", "car", "other_asset", "home_loan", "car_loan", "card", "coop_loan", "other_debt"
+]
+
+
+class AddNetWorthItemDTO(BaseModel):
+    kind: Literal["asset", "debt"]
+    name: str
+    category: AssetOrDebtCategory
+    amount_thb: Decimal = Field(ge=0)
+    day: date
+
+
+class DescribeNetWorthItemDTO(BaseModel):
+    name: str
+    category: AssetOrDebtCategory
+
+
+class NetWorthItemAmountDTO(BaseModel):
+    amount_thb: Decimal = Field(ge=0)
+
+
+class CloseNetWorthItemDTO(BaseModel):
+    """``closed_on`` null opens the item again."""
+
+    closed_on: Optional[date]
