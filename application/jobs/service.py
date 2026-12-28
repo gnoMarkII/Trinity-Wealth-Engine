@@ -65,12 +65,10 @@ class JobApplicationService:
         self,
         job_id: str,
         resume_value_json: str,
-        token_uses: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         self._repo.claim_job_resume(
             job_id=job_id,
             resume_value_json=resume_value_json,
-            token_uses=token_uses,
         )
 
     def cancel_approval(

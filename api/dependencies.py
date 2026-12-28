@@ -3180,7 +3180,6 @@ def get_manager_chat_service(request: Request = None):
         flow_map = {
             "news_youtube": "news_youtube",
             "news_funnel": "news_funnel",
-            "youtube_pitch": "youtube_pitch",
             "notebooklm": "notebooklm",
         }
         flow = flow_map.get(r_type, "manager")
@@ -3190,8 +3189,6 @@ def get_manager_chat_service(request: Request = None):
             instruction = "ดึงและสรุปข่าวเศรษฐกิจ/YouTube ล่าสุด"
         elif flow == "news_funnel":
             instruction = "คัดกรองข่าวสำคัญเข้า News Funnel"
-        elif flow == "youtube_pitch":
-            instruction = "สร้างหัวข้อ YouTube Pitch จากประเด็นตลาดล่าสุด"
         elif flow == "notebooklm":
             instruction = "สร้าง Podcast สรุปภาพรวมการลงทุนด้วย NotebookLM"
         else:
@@ -3927,36 +3924,11 @@ def get_system_health_service(data_health=Depends(get_data_health_service)):
     )
 
 
-class _ProvenanceTokenVerifierAdapter:
-    """Adapter bridging tools.content.provenance_enrichment into HitlApprovalService."""
-
-    def verify(
-        self,
-        token: str,
-        *,
-        expected_job_id: str,
-        expected_thread_id: str,
-        expected_pitch_id: str,
-        expected_revision: int,
-        expected_issue_codes: list[str],
-    ) -> Any:
-        from tools.content.provenance_enrichment import verify_eligibility_token
-
-        return verify_eligibility_token(
-            token,
-            expected_job_id=expected_job_id,
-            expected_thread_id=expected_thread_id,
-            expected_pitch_id=expected_pitch_id,
-            expected_revision=expected_revision,
-            expected_issue_codes=expected_issue_codes,
-        )
-
-
 def get_hitl_approval_service():
     """Dependency provider for HitlApprovalService."""
     from application.agents.hitl_service import HitlApprovalService
 
-    return HitlApprovalService(token_verifier=_ProvenanceTokenVerifierAdapter())
+    return HitlApprovalService()
 
 
 def get_arr_gold_sync_service(

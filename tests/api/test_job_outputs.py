@@ -65,10 +65,10 @@ def test_append_manager_summary_skips_specialized_flows(tmp_path, monkeypatch):
     monkeypatch.setattr("agents.research_swarm_flow.generate_manager_summary", fake_summary)
     db_path = str(tmp_path / "state.sqlite")
     conn = state_db.get_connection(db_path)
-    state_db.create_job(conn, "job-summary-2", "thread-2", None, "key-2", "original task", flow="youtube_pitch", status="running")
+    state_db.create_job(conn, "job-summary-2", "thread-2", None, "key-2", "original task", flow="news_funnel", status="running")
     state_db.append_job_log(conn, "job-summary-2", "generate_pitch", "pitch results", role="reply")
 
-    _append_manager_summary(conn, "job-summary-2", "original task", flow="youtube_pitch")
+    _append_manager_summary(conn, "job-summary-2", "original task", flow="news_funnel")
 
     logs = state_db.get_job_reply_logs(conn, "job-summary-2")
     conn.close()

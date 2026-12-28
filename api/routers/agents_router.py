@@ -13,13 +13,9 @@ from fastapi.responses import StreamingResponse
 
 from api.auth import require_session
 from api.dependencies import get_hitl_approval_service, get_job_service, get_kanban_service
-from api.schemas import ActiveAgentStatusDTO, JobOutputsDTO, JobStatusDTO, SpecialistOutputDTO, UnverifiedDraftSelection
+from api.schemas import ActiveAgentStatusDTO, JobOutputsDTO, JobStatusDTO, SpecialistOutputDTO
 from api.schemas.agents import DispatchRequest, ResumeRequest
-from application.agents.hitl_service import (
-    HitlApprovalConflictError,
-    HitlApprovalService,
-    HitlApprovalValidationError,
-)
+from application.agents.hitl_service import HitlApprovalService
 from application.jobs.service import JobApplicationService
 from application.kanban.service import KanbanApplicationService
 
@@ -160,34 +156,21 @@ def resume_job(
             raise HTTPException(status_code=404, detail="job not found")
         return _status_to_dto(status)
 
-    try:
-        resume_value, token_uses = hitl_service.prepare_resume(
-            job_id=job_id,
-            job=job,
-            action=payload.action,
-            approved_news_links=payload.approved_news_links,
-            approved_youtube_links=payload.approved_youtube_links,
-            approved_event_ids=payload.approved_event_ids,
-            approved_pitch_ids=payload.approved_pitch_ids,
-            unverified_draft_selections=payload.unverified_draft_selections,
-            pitch_presentation_styles=payload.pitch_presentation_styles,
-        )
-    except HitlApprovalConflictError as exc:
-        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    except HitlApprovalValidationError as exc:
-        raise HTTPException(status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    resume_value = hitl_service.prepare_resume(
+        job=job,
+        action=payload.action,
+        approved_news_links=payload.approved_news_links,
+        approved_youtube_links=payload.approved_youtube_links,
+        approved_event_ids=payload.approved_event_ids,
+    )
 
     try:
-        job_service.claim_resume(
-            job_id,
-            json.dumps(resume_value, ensure_ascii=False),
-            token_uses=token_uses,
-        )
+        job_service.claim_resume(job_id, json.dumps(resume_value, ensure_ascii=False))
     except ValueError as exc:
         detail = str(exc)
         status_code = (
             http_status.HTTP_409_CONFLICT
-            if detail in {"approval_already_claimed", "eligibility_token_already_used"}
+            if detail == "approval_already_claimed"
             else http_status.HTTP_422_UNPROCESSABLE_CONTENT
         )
         raise HTTPException(status_code=status_code, detail=detail) from exc

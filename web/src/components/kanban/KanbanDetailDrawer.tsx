@@ -12,7 +12,6 @@ import LiveTerminal from '../LiveTerminal'
 import ApprovalPanel from '../ApprovalPanel'
 import NewsFunnelPromptViewer from './NewsFunnelPromptViewer'
 import NotebookLMCardDetail from './NotebookLMCardDetail'
-import YoutubePitchDateControls from './YoutubePitchDateControls'
 import EquityStockControls from './EquityStockControls'
 import { FLOW_TAG, isDiscordSupportedFlow } from '../../lib/flows'
 import { columnForStatus, type TerminalStatus } from '../../lib/agentStatus'
@@ -177,16 +176,13 @@ export default function KanbanDetailDrawer({
     approvedNewsLinks: string[],
     approvedYoutubeLinks: string[],
     approvedEventIds?: string[],
-    approvedPitchIds?: string[],
-    action: 'approve' | 'refresh_sources' | 'reject' = 'approve',
-    unverifiedDraftSelections?: import('../../api/types').UnverifiedDraftSelection[],
-    pitchPresentationStyles?: Record<string, string>
+    action: 'approve' | 'reject' = 'approve',
   ) {
     if (!card?.job_id) return
     setApproving(true)
     setError(null)
     try {
-      await api.resumeJob(card.job_id, approvedNewsLinks, approvedYoutubeLinks, approvedEventIds, approvedPitchIds, action, unverifiedDraftSelections, pitchPresentationStyles)
+      await api.resumeJob(card.job_id, approvedNewsLinks, approvedYoutubeLinks, approvedEventIds, action)
       setApprovalPayload(null)
       onCardTransition()
       if (action !== 'reject') {
@@ -395,20 +391,6 @@ export default function KanbanDetailDrawer({
                           />
                         </button>
                       </div>
-                    )}
-                    {card.flow === 'youtube_pitch' && (
-                      <YoutubePitchDateControls
-                        prompt={card.prompt || ''}
-                        onChange={async (newPrompt) => {
-                          try {
-                            await api.updateKanbanCard(card.card_id, card.title, newPrompt, card.flow, card.scope)
-                            onCardTransition()
-                          } catch (e) {
-                            setError(e instanceof ApiError ? e.message : 'อัปเดตเวลาไม่สำเร็จ')
-                          }
-                        }}
-                        className="mt-3.5"
-                      />
                     )}
                     {(card.flow === 'manager' || card.flow === 'equity_narrative' || card.flow === 'equity_quant') &&
                       (card.title.includes('วิเคราะห์หุ้น') || (card.prompt && card.prompt.startsWith('วิเคราะห์หุ้น'))) && (

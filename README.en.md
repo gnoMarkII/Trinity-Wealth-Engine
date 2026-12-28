@@ -141,7 +141,6 @@ Copy-Item .env.example .env
 | `FRED_API_KEY` | Your FRED key |
 | `WEBUI_PASSWORD` | The password you will use to sign in |
 | `SESSION_SECRET_KEY` | Random text, at least 32 characters |
-| `UNVERIFIED_DRAFT_SIGNING_KEY` | Different random text, at least 32 characters |
 
 Run this once for each random value:
 

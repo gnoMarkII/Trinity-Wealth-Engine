@@ -325,15 +325,6 @@
       "expires_on": "2027-09-30"
     },
     {
-      "source": "tools/content/briefing_artifacts.py",
-      "profile": "published_plus_companion",
-      "owner": "content-adapter",
-      "reason": "Markdown is committed by ArtifactWriter; quality JSON is declared companion",
-      "target_pattern": "30_Knowledge_Base/NotebookLM_Sources/**",
-      "test_id": "test_notebooklm_vault_migration",
-      "expires_on": "2027-09-30"
-    },
-    {
       "source": "tools/content/earnings_call/adapters/obsidian_adapter.py",
       "profile": "published",
       "owner": "content-adapter",
@@ -763,15 +754,6 @@
       "reason": "atomic research export manifest JSON outside canonical notes",
       "target_pattern": "data/notebooklm/**",
       "test_id": "test_macro_notebooklm_bundle",
-      "expires_on": "2027-09-30"
-    },
-    {
-      "source": "tools/content/parking_lot_outbox.py",
-      "profile": "external_runtime",
-      "owner": "content-adapter",
-      "reason": "durable parking-lot outbox queue persisted under data runtime",
-      "target_pattern": "data/parking_lot_outbox/**",
-      "test_id": "test_vault_write_boundaries",
       "expires_on": "2027-09-30"
     },
     {

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { NewsFunnelApprovalPayload, NewsYoutubeApprovalPayload, YoutubePitchApprovalPayload } from '../api/types'
+import type { NewsFunnelApprovalPayload, NewsYoutubeApprovalPayload } from '../api/types'
 import ApprovalPanel from './ApprovalPanel'
 
 function makePayload(overrides: Partial<NewsYoutubeApprovalPayload> = {}): NewsYoutubeApprovalPayload {
@@ -92,65 +92,13 @@ describe('ApprovalPanel', () => {
     expect(onApprove).toHaveBeenCalledWith([], [], ['ev-1'])
   })
 
-  it('แสดงรายการ YouTube Pitch และส่ง approvedPitchIds เมื่ออนุมัติ พร้อมแสดง mode, lead และ analogy', async () => {
-    const pitchPayload: YoutubePitchApprovalPayload = {
-      type: 'youtube_pitch_approval',
-      pitches: [
-        {
-          pitch_id: 'pitch-101',
-          working_titles: ['คลิปวิเคราะห์ Fed', 'ทำไมดอกเบี้ยคงที่'],
-          target_audience: 'นักลงทุนทั่วไป',
-          core_hook: 'เศรษฐกิจกำลังเปลี่ยนทิศ',
-          key_questions_to_answer: ['Fed จะลดดอกเบี้ยเมื่อไหร่?'],
-          research_hypotheses: [],
-          source_event_ids: ['ev-1'],
-          source_links: ['https://example.com/1'],
-          source_titles: ['ข่าว Fed'],
-          recommended_format: 'Deep Dive 15 นาที',
-          estimated_impact: 'High',
-          investigation_mode: 'macro',
-          counter_intuitive_lead: 'ดอกเบี้ยคงที่แต่ตลาดหุ้นพุ่ง',
-          analogy_generator: 'เหมือนพายุสงบก่อนจะพัดแรง',
-          thumbnail_concept: 'ภาพกราฟตลาดหุ้นพุ่งขึ้นแต่กระเป๋าเงินโล่ง',
-          audience_takeaway: 'เก็บเงินสดสำรอง 6 เดือนก่อนตัดสินใจลงทุนเพิ่ม',
-          source_readiness: 'ready',
-        },
-      ],
-    }
+  it('การ์ดเก่าของ YouTube Pitch ปิดได้อย่างเดียว', async () => {
     const onApprove = vi.fn()
-    render(<ApprovalPanel payload={pitchPayload} onApprove={onApprove} />)
+    render(<ApprovalPanel payload={{ type: 'youtube_pitch_approval' }} onApprove={onApprove} />)
 
-    expect(screen.getByText('คลิปวิเคราะห์ Fed')).toBeInTheDocument()
-    expect(screen.getByText('🎯 Core Thesis:')).toBeInTheDocument()
-    expect(screen.getByText('🔍 Mode: macro')).toBeInTheDocument()
-
-    expect(screen.getByText('⚡ Counter-Intuitive Lead:')).toBeInTheDocument()
-    expect(screen.getByText('💡 Analogy Generator:')).toBeInTheDocument()
-    expect(screen.getByText('🖼️ Thumbnail Concept:')).toBeInTheDocument()
-    expect(screen.getByText('🎁 Audience Takeaway:')).toBeInTheDocument()
-
-    await userEvent.click(screen.getByRole('checkbox'))
-    const approveBtn = screen.getByRole('button', { name: /อนุมัติและสร้าง Briefing Book \(ปกติ 1, Draft 0 รายการ\)/ })
-    await userEvent.click(approveBtn)
-
-    expect(onApprove).toHaveBeenCalledWith([], [], [], ['pitch-101'], 'approve', [], {})
-  })
-
-  it('ไม่อนุญาตให้เลือก Pitch ที่ provenance ยังไม่พร้อม', async () => {
-    const pitchPayload: YoutubePitchApprovalPayload = {
-      type: 'youtube_pitch_approval',
-      pitches: [{
-        pitch_id: 'blocked-1', working_titles: ['One', 'Two', 'Three'], target_audience: 'Investor',
-        core_hook: 'Hook', key_questions_to_answer: ['Q1'], research_hypotheses: [],
-        source_event_ids: ['ev-1'], source_links: ['https://example.test'], source_titles: ['Source'],
-        recommended_format: '15m', estimated_impact: 'High', source_readiness: 'blocked',
-        source_readiness_issues: ['ไม่พบวันเผยแพร่จากหน้าแหล่งข้อมูล'],
-      }],
-    }
-    render(<ApprovalPanel payload={pitchPayload} onApprove={() => {}} />)
-
-    expect(screen.getByText('Source readiness: blocked')).toBeInTheDocument()
-    expect(screen.getByRole('checkbox')).toBeDisabled()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'ปิดรายการนี้' }))
+    expect(onApprove).toHaveBeenCalledWith([], [], undefined, 'reject')
   })
 
   it('เรียงลำดับหัวข้อคลิป YouTube ตามวันที่ (ล่าสุด/เก่าสุด/ช่อง) เมื่อรออนุมัติ', async () => {

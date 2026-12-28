@@ -10357,7 +10357,7 @@ export interface components {
         FinancialStatementsDTO: {
             /**
              * Schema Version
-             * @default 12
+             * @default 13
              */
             schema_version: number;
             /** Ticker */
@@ -15621,23 +15621,12 @@ export interface components {
             approved_youtube_links: string[];
             /** Approved Event Ids */
             approved_event_ids?: string[] | null;
-            /** Approved Pitch Ids */
-            approved_pitch_ids?: string[] | null;
-            /** Unverified Draft Selections */
-            unverified_draft_selections?: components["schemas"]["UnverifiedDraftSelection"][] | null;
-            /**
-             * Pitch Presentation Styles
-             * @default {}
-             */
-            pitch_presentation_styles: {
-                [key: string]: string;
-            };
             /**
              * Action
              * @default approve
              * @enum {string}
              */
-            action: "approve" | "refresh_sources" | "reject";
+            action: "approve" | "reject";
         };
         /** ReturnMetric */
         ReturnMetric: {
@@ -16918,23 +16907,6 @@ export interface components {
              */
             content_preview: string;
         };
-        /** SourceOverrideAck */
-        SourceOverrideAck: {
-            /**
-             * Acknowledged
-             * @constant
-             */
-            acknowledged: true;
-            /**
-             * Policy Version
-             * @constant
-             */
-            policy_version: "unverified-draft-v1";
-            /** Eligibility Token */
-            eligibility_token: string;
-            /** Reason */
-            reason?: string | null;
-        };
         /** SpecialistOutputDTO */
         SpecialistOutputDTO: {
             /** Node Name */
@@ -18071,12 +18043,6 @@ export interface components {
              * @default false
              */
             is_crowded: boolean;
-        };
-        /** UnverifiedDraftSelection */
-        UnverifiedDraftSelection: {
-            /** Pitch Id */
-            pitch_id: string;
-            ack: components["schemas"]["SourceOverrideAck"];
         };
         /** UpdateAxisDraftRequest */
         UpdateAxisDraftRequest: {

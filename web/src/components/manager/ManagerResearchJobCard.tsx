@@ -214,7 +214,7 @@ export default function ManagerResearchJobCard({
     setActionBusy(true)
     setActionError(null)
     try {
-      await api.resumeJob(jobId, [], [], undefined, undefined, 'approve')
+      await api.resumeJob(jobId, [], [], undefined, 'approve')
       setInterruptPayload(null)
       setLiveStatus('queued')
       onJobActionComplete?.()
@@ -230,7 +230,7 @@ export default function ManagerResearchJobCard({
     setActionBusy(true)
     setActionError(null)
     try {
-      await api.resumeJob(jobId, [], [], undefined, undefined, 'reject')
+      await api.resumeJob(jobId, [], [], undefined, 'reject')
       setInterruptPayload(null)
       setErrorMessage('ยกเลิกโดยผู้ใช้ก่อนเริ่มรัน')
       setLiveStatus('cancelled')

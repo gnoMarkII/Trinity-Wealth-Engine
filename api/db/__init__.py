@@ -34,7 +34,6 @@ from api.db.repositories.job_repository import (
 from api.db.repositories.kanban_repository import (
     list_kanban_cards,
     create_kanban_card,
-    create_parking_lot_cards,
     update_kanban_card,
     set_kanban_card_source,
     toggle_kanban_card_discord,
@@ -112,7 +111,6 @@ __all__ = [
     "get_job_log_count",
     "list_kanban_cards",
     "create_kanban_card",
-    "create_parking_lot_cards",
     "update_kanban_card",
     "set_kanban_card_source",
     "toggle_kanban_card_discord",

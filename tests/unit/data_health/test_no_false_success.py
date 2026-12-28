@@ -41,16 +41,6 @@ def test_a_blocked_transcript_is_a_failure(monkeypatch, notes, error, expected):
     assert short(notes, "digest.videos") == expected
 
 
-@pytest.mark.parametrize("payload", [{"chart": {"error": "x"}}, {"chart": {"result": []}}])
-def test_a_chart_without_data_is_a_failure(monkeypatch, notes, payload):
-    from tools.macro import macro_autopsy
-
-    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
-    monkeypatch.setattr(macro_autopsy.requests, "get", lambda *a, **k: response)
-    assert macro_autopsy._fetch_yahoo_chart_series({"series_id": "^VIX"}) is None
-    assert short(notes, "macro.markets") == [("failed", "no entries")]
-
-
 def test_no_price_history_does_not_prove_the_splits_were_read(monkeypatch, notes):
     from tools.market.financials.adapters import yahoo_split_source
 

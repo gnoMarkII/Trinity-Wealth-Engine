@@ -1,12 +1,10 @@
 import { useState } from 'react'
-import { AlertTriangleIcon, BulbIcon, CheckSmallIcon, CloseIcon } from './ui/AppIcons'
-import { InPlaceDialog } from './ui/Modal'
+import { AlertTriangleIcon, CheckSmallIcon, CloseIcon } from './ui/AppIcons'
 import type {
   ApprovalPayload,
   NewsFunnelApprovalPayload,
   NewsYoutubeApprovalPayload,
   PreRunApprovalPayload,
-  YoutubePitchApprovalPayload,
 } from '../api/types'
 
 interface Props {
@@ -15,10 +13,7 @@ interface Props {
     approvedNewsLinks: string[],
     approvedYoutubeLinks: string[],
     approvedEventIds?: string[],
-    approvedPitchIds?: string[],
-    action?: 'approve' | 'refresh_sources' | 'reject',
-    unverifiedDraftSelections?: import('../api/types').UnverifiedDraftSelection[],
-    pitchPresentationStyles?: Record<string, string>
+    action?: 'approve' | 'reject',
   ) => void
   submitting?: boolean
 }
@@ -31,7 +26,7 @@ export default function ApprovalPanel({ payload, onApprove, submitting }: Props)
     return <NewsFunnelApprovalView payload={payload} onApprove={onApprove} submitting={submitting} />
   }
   if (payload.type === 'youtube_pitch_approval') {
-    return <YoutubePitchApprovalView payload={payload} onApprove={onApprove} submitting={submitting} />
+    return <RetiredApprovalView onApprove={onApprove} submitting={submitting} />
   }
   return <NewsYoutubeApprovalView payload={payload} onApprove={onApprove} submitting={submitting} />
 }
@@ -83,7 +78,7 @@ function PreRunApprovalView({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => onApprove([], [], undefined, undefined, 'approve')}
+          onClick={() => onApprove([], [], undefined, 'approve')}
           disabled={submitting}
           aria-label={submitting ? 'กำลังดำเนินการ...' : '✅ ยอมรับและเริ่มรัน'}
           className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-50"
@@ -93,7 +88,7 @@ function PreRunApprovalView({
         </button>
         <button
           type="button"
-          onClick={() => onApprove([], [], undefined, undefined, 'reject')}
+          onClick={() => onApprove([], [], undefined, 'reject')}
           disabled={submitting}
           className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-50"
         >
@@ -464,363 +459,19 @@ function NewsYoutubeApprovalView({
   )
 }
 
-function YoutubePitchApprovalView({
-  payload,
-  onApprove,
-  submitting,
-}: {
-  payload: YoutubePitchApprovalPayload
-  onApprove: Props['onApprove']
-  submitting?: boolean
-}) {
-  const [selectedPitchIds, setSelectedPitchIds] = useState<Set<string>>(new Set())
-  const [draftSelections, setDraftSelections] = useState<import('../api/types').UnverifiedDraftSelection[]>([])
-  const [draftModalTarget, setDraftModalTarget] = useState<(typeof payload.pitches)[0] | null>(null)
-  const [draftAcknowledge, setDraftAcknowledge] = useState(false)
-  const [pitchStyles, setPitchStyles] = useState<Record<string, string>>({})
-
-  const pitches = payload.pitches || []
-  const selectablePitches = pitches.filter((pitch) => pitch.source_readiness === 'ready')
-
-  function canApprove(pitch: (typeof pitches)[number]) {
-    return pitch.source_readiness === 'ready'
-  }
-
-  function toggle(id: string) {
-    const pitch = pitches.find((item) => item.pitch_id === id)
-    if (!pitch || !canApprove(pitch)) return
-    const next = new Set(selectedPitchIds)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    setSelectedPitchIds(next)
-  }
-
-  function toggleAll() {
-    if (selectedPitchIds.size === selectablePitches.length && selectablePitches.length > 0) {
-      setSelectedPitchIds(new Set())
-    } else {
-      setSelectedPitchIds(new Set(selectablePitches.map((p) => p.pitch_id)))
-    }
-  }
-
-  function openDraftModal(pitch: (typeof pitches)[number]) {
-    setDraftModalTarget(pitch)
-    setDraftAcknowledge(false)
-  }
-
-  function confirmDraft() {
-    if (!draftModalTarget || !draftAcknowledge || !draftModalTarget.unverified_draft_eligibility_token) return
-    setDraftSelections((prev) => [
-      ...prev.filter(d => d.pitch_id !== draftModalTarget.pitch_id),
-      {
-        pitch_id: draftModalTarget.pitch_id,
-        ack: {
-          acknowledged: true,
-          policy_version: 'unverified-draft-v1',
-          eligibility_token: draftModalTarget.unverified_draft_eligibility_token!
-        }
-      }
-    ])
-    setDraftModalTarget(null)
-  }
-
-  function removeDraft(pitch_id: string) {
-    setDraftSelections((prev) => prev.filter(d => d.pitch_id !== pitch_id))
-  }
-
-  const allSelected = selectablePitches.length > 0 && selectedPitchIds.size === selectablePitches.length
-
+/** การ์ดเก่าของงาน YouTube Pitch ที่เลิกใช้แล้ว: ทำต่อไม่ได้ ปิดได้อย่างเดียว */
+function RetiredApprovalView({ onApprove, submitting }: Omit<Props, 'payload'>) {
   return (
-    <div className="space-y-4 rounded-xl border border-sky-200 bg-sky-50/50 p-4 shadow-sm shadow-black/5 relative">
-      {draftModalTarget && (
-        <InPlaceDialog
-          titleId="approval-unverified-draft-title"
-          onClose={() => setDraftModalTarget(null)}
-          backdropClassName="absolute inset-0 bg-slate-900/50 backdrop-blur-sm"
-          panelClassName="w-full max-w-md rounded-xl bg-white p-5 shadow-lg"
-        >
-          <h4 id="approval-unverified-draft-title" className="flex items-center gap-2 text-lg font-bold text-red-700">
-            <AlertTriangleIcon className="h-5 w-5 shrink-0" />
-            <span>สร้าง Unverified Draft?</span>
-          </h4>
-            <p className="mt-2 text-sm text-slate-600">
-              การสร้าง Draft สำหรับหัวข้อ <strong>{draftModalTarget.working_titles[0]}</strong> จะข้ามขั้นตอนตรวจสอบแหล่งข่าว โดยพบปัญหาดังนี้:
-            </p>
-            {draftModalTarget.source_readiness_issues && draftModalTarget.source_readiness_issues.length > 0 && (
-              <ul className="mt-2 list-inside list-disc text-sm text-red-600 font-medium">
-                {draftModalTarget.source_readiness_issues.map((issue, idx) => (
-                  <li key={idx}>{issue}</li>
-                ))}
-              </ul>
-            )}
-            <p className="mt-2 text-sm text-slate-600">
-              ทำให้ Briefing Book ที่ได้อาจมีข้อมูลที่ไม่สามารถตรวจสอบความถูกต้องได้
-            </p>
-            <label className="mt-4 flex cursor-pointer items-start gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-900 border border-red-200">
-              <input
-                type="checkbox"
-                checked={draftAcknowledge}
-                onChange={(e) => setDraftAcknowledge(e.target.checked)}
-                className="mt-0.5 accent-red-600"
-              />
-              <span>ข้าพเจ้ารับทราบความเสี่ยง และยืนยันให้สร้าง Unverified Draft</span>
-            </label>
-            <div className="mt-5 flex justify-end gap-3">
-              <button
-                onClick={() => setDraftModalTarget(null)}
-                className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100"
-              >
-                ยกเลิก
-              </button>
-              <button
-                onClick={confirmDraft}
-                disabled={!draftAcknowledge}
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
-              >
-                ยืนยันการสร้าง Draft
-              </button>
-            </div>
-        </InPlaceDialog>
-      )}
-
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-flow-cyan" />
-          <h3 className="text-sm font-semibold text-sky-900">รอการอนุมัติ — เลือกไอเดียคลิป YouTube ที่ต้องการสร้าง Research-Grade Briefing Book</h3>
-        </div>
-        {pitches.length > 0 && (
-          <button
-            type="button"
-            onClick={toggleAll}
-            className="text-xs font-medium text-sky-700 hover:underline"
-          >
-            {allSelected ? 'ยกเลิกทั้งหมด' : 'เลือกทั้งหมด'}
-          </button>
-        )}
-      </div>
-
-      {(payload.source_refresh_attempts ?? 0) < 1 && pitches.length > 0 && selectablePitches.length < pitches.length && (
-        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-          <p className="font-semibold">มีบางหัวข้อที่ข้อมูลแหล่งข่าวไม่พร้อม</p>
-          <p className="mt-1">คุณสามารถสร้าง Unverified Draft หากหัวข้อนั้นมีสิทธิ์ (ปุ่มแดงในรายการ) หรือค้นหาแหล่งข่าวใหม่ได้อีก {1 - (payload.source_refresh_attempts ?? 0)} ครั้ง</p>
-          <button
-            type="button"
-            onClick={() => onApprove([], [], [], [], 'refresh_sources')}
-            disabled={submitting}
-            className="mt-2 rounded-md bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 disabled:opacity-50"
-          >
-            ค้นหาแหล่งข่าวใหม่
-          </button>
-        </div>
-      )}
-
-      {pitches.length > 0 ? (
-        <ul className="space-y-3">
-          {pitches.map((p) => {
-            const approved = canApprove(p)
-            return (
-            <li key={p.pitch_id}>
-              <label className={`relative flex items-start gap-3 rounded-xl border border-edge bg-panel p-3.5 text-xs text-slate-700 transition-colors ${approved ? 'cursor-pointer hover:border-sky-300' : 'cursor-not-allowed border-red-200 bg-red-50/40'}`}>
-                <input
-                  type="checkbox"
-                  checked={selectedPitchIds.has(p.pitch_id)}
-                  onChange={() => toggle(p.pitch_id)}
-                  disabled={!approved}
-                  className="mt-1 accent-sky-500"
-                />
-                <div className="flex-1 space-y-2 pr-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {p.investigation_mode && (
-                      <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 border border-blue-200/60 uppercase">
-                        🔍 Mode: {p.investigation_mode}
-                      </span>
-                    )}
-                    {p.recommended_format && (
-                      <span className="rounded bg-flow-cyan/10 px-2 py-0.5 text-[11px] font-semibold text-sky-800 border border-sky-200/60">
-                        🎬 {p.recommended_format}
-                      </span>
-                    )}
-                    {p.target_audience && (
-                      <span className="rounded bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-blue-800 border border-sky-200/60">
-                        👥 {p.target_audience}
-                      </span>
-                    )}
-                    {p.estimated_impact && (
-                      <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 border border-amber-200/60">
-                        ⚡ Impact: {p.estimated_impact}
-                      </span>
-                    )}
-                    <div className="flex items-center gap-1.5 ml-auto">
-                      <span className="text-[11px] font-medium text-slate-500">Style:</span>
-                      <select
-                        value={pitchStyles[p.pitch_id] || p.presentation_style || 'narrative'}
-                        onChange={(e) => setPitchStyles(prev => ({ ...prev, [p.pitch_id]: e.target.value }))}
-                        onClick={(e) => e.stopPropagation()}
-                        className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-sm hover:border-sky-300 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                      >
-                        <option value="narrative">บทบรรยาย (Narrative)</option>
-                        <option value="interview_qa">สัมภาษณ์ (Interview Q&A)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">🎯 ตัวเลือก Working Titles:</p>
-                    <ul className="list-inside list-disc space-y-0.5 font-semibold text-slate-900">
-                      {(p.working_titles || []).map((title, idx) => (
-                        <li key={idx} className="text-sm">{title}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  {(p.primary_anchor_title || p.primary_anchor_event_id) && (
-                    <div className="rounded-lg bg-blue-50/70 p-2 border border-blue-200/60 text-blue-950">
-                      <span className="font-semibold text-blue-800">📌 Primary Anchor:</span> {p.primary_anchor_title || p.primary_anchor_event_id}
-                    </div>
-                  )}
-
-                  {(p.core_thesis || p.core_hook) && (
-                    <div className="rounded-lg bg-surface/70 p-2 border border-edge/60">
-                      <span className="font-semibold text-slate-800">🎯 Core Thesis:</span> {p.core_thesis || p.core_hook}
-                    </div>
-                  )}
-
-                  {(p.parking_lot_ideas?.length ?? 0) > 0 && (
-                    <div className="rounded-lg bg-sky-50/70 p-2 border border-sky-200/60 text-blue-950">
-                      <span className="font-semibold text-blue-800">📦 Parking Lot ({p.parking_lot_ideas?.length} ideas):</span>
-                      <ul className="list-disc list-inside mt-1 space-y-0.5 text-xs text-blue-900">
-                        {p.parking_lot_ideas?.map((idea, idx) => (
-                          <li key={idx}>{idea}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-
-                  {p.counter_intuitive_lead && (
-                    <div className="rounded-lg bg-red-50/70 p-2 border border-red-200/60 text-red-950">
-                      <span className="font-semibold text-red-800">⚡ Counter-Intuitive Lead:</span> {p.counter_intuitive_lead}
-                    </div>
-                  )}
-
-                  {p.analogy_generator && (
-                    <div className="rounded-lg bg-amber-50/70 p-2 border border-amber-200/60 text-amber-950">
-                      <span className="font-semibold text-amber-800">💡 Analogy Generator:</span> {p.analogy_generator}
-                    </div>
-                  )}
-
-                  {p.thumbnail_concept && (
-                    <div className="rounded-lg bg-sky-50/70 p-2 border border-sky-200/60 text-sky-950">
-                      <span className="font-semibold text-sky-800">🖼️ Thumbnail Concept:</span> {p.thumbnail_concept}
-                    </div>
-                  )}
-
-                  {p.audience_takeaway && (
-                    <div className="rounded-lg bg-emerald-50/70 p-2 border border-emerald-200/60 text-emerald-950">
-                      <span className="font-semibold text-emerald-800">🎁 Audience Takeaway:</span> {p.audience_takeaway}
-                    </div>
-                  )}
-
-                  {p.source_readiness && (
-                    <div className={`rounded-lg border p-2 ${p.source_readiness === 'ready' ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900' : p.source_readiness === 'unknown' ? 'border-amber-200 bg-amber-50/70 text-amber-900' : 'border-red-200 bg-red-50/70 text-red-900'}`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold">Source readiness: {p.source_readiness === 'unknown' ? 'สถานะไม่ชัดเจน (Unknown)' : p.source_readiness}</span>
-                        {p.unverified_draft_eligibility_token && !approved && (
-                          <div className="flex gap-2">
-                            {draftSelections.some(d => d.pitch_id === p.pitch_id) ? (
-                              <button
-                                type="button"
-                                onClick={(e) => { e.preventDefault(); removeDraft(p.pitch_id); }}
-                                className="rounded bg-red-100 px-2 py-1 text-[11px] font-bold text-red-700 hover:bg-red-200"
-                              >
-                                ยกเลิก Draft
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={(e) => { e.preventDefault(); openDraftModal(p); }}
-                                className="rounded bg-red-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-red-700 shadow-sm"
-                              >
-                                สร้าง Unverified Draft
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      {draftSelections.some(d => d.pitch_id === p.pitch_id) && (
-                        <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-red-600 bg-red-100 p-1.5 rounded">
-                          <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
-                          <span>รออนุมัติสร้างเป็น Unverified Draft</span>
-                        </p>
-                      )}
-                      {p.source_readiness_issues && p.source_readiness_issues.length > 0 && (
-                        <ul className="mt-1 list-inside list-disc space-y-0.5">
-                          {p.source_readiness_issues.map((issue, idx) => <li key={idx}>{issue}</li>)}
-                        </ul>
-                      )}
-                      {p.source_readiness === 'unknown' && (
-                        <p className="mt-1 text-xs text-amber-700">ไม่สามารถระบุได้ว่าแหล่งข่าวพร้อมหรือไม่ กรุณาตรวจสอบด้วยตนเองก่อนดำเนินการต่อ หรือเลือกสร้างเป็น Unverified Draft หากทำได้</p>
-                      )}
-                    </div>
-                  )}
-
-                  {(p.key_questions_to_answer?.length > 0 || p.research_hypotheses?.length > 0) && (
-                    <details className="mt-1 text-xs text-slate-600">
-                      <summary className="cursor-pointer font-medium text-sky-700 hover:underline">
-                        ดู Key Questions & Research Hypotheses ({((p.key_questions_to_answer?.length || 0) + (p.research_hypotheses?.length || 0))} รายการ)
-                      </summary>
-                      <div className="mt-2 space-y-2 pl-2 border-l-2 border-sky-200">
-                        {p.key_questions_to_answer?.length > 0 && (
-                          <div>
-                            <p className="font-semibold text-slate-700">❓ Key Questions to Answer:</p>
-                            <ul className="list-inside list-disc space-y-0.5 text-slate-600">
-                              {p.key_questions_to_answer.map((q, idx) => (
-                                <li key={idx}>{q}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                        {p.research_hypotheses?.length > 0 && (
-                          <div>
-                            <p className="flex items-center gap-1 font-semibold text-slate-700">
-                              <BulbIcon className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                              <span>Research Hypotheses:</span>
-                            </p>
-                            <ul className="list-inside list-disc space-y-0.5 text-slate-600">
-                              {p.research_hypotheses.map((h, idx) => (
-                                <li key={idx}>{h}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    </details>
-                  )}
-                </div>
-              </label>
-            </li>
-            )
-          })}
-        </ul>
-      ) : (
-        <p className="text-xs text-slate-500">ไม่มีไอเดียคลิป YouTube รออนุมัติ</p>
-      )}
-
-      {(selectablePitches.length > 0 || draftSelections.length > 0) && (
-        <button
-          onClick={() => onApprove([], [], [], Array.from(selectedPitchIds), 'approve', draftSelections, pitchStyles)}
-          disabled={submitting}
-          className={`rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors disabled:opacity-50 ${
-            (selectedPitchIds.size === 0 && draftSelections.length === 0) ? 'bg-slate-600 hover:bg-slate-700' : 'bg-sky-500 hover:bg-sky-600'
-          }`}
-        >
-          {submitting
-            ? 'กำลังส่ง...'
-            : (selectedPitchIds.size === 0 && draftSelections.length === 0)
-              ? 'ข้ามรอบนี้ (0 รายการ) — ไม่สร้าง Briefing Book'
-              : `อนุมัติและสร้าง Briefing Book (ปกติ ${selectedPitchIds.size}, Draft ${draftSelections.length} รายการ)`}
-        </button>
-      )}
+    <div className="space-y-3 rounded-xl border border-edge bg-surface p-4">
+      <p className="text-sm text-slate-600">งาน YouTube Pitch เลิกใช้แล้ว รายการนี้ทำต่อไม่ได้</p>
+      <button
+        type="button"
+        disabled={submitting}
+        onClick={() => onApprove([], [], undefined, 'reject')}
+        className="rounded-lg border border-edge px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+      >
+        ปิดรายการนี้
+      </button>
     </div>
   )
 }

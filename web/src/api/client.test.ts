@@ -94,7 +94,7 @@ describe('api client', () => {
     })
 
     const fetchMock2 = mockFetchOnce({ jsonBody: { job_id: 'j2', status: 'error' } })
-    await api.resumeJob('j2', [], [], undefined, undefined, 'reject')
+    await api.resumeJob('j2', [], [], undefined, 'reject')
     const [, init2] = fetchMock2.mock.calls[0] as [string, RequestInit]
     expect(JSON.parse(init2.body as string)).toMatchObject({ action: 'reject' })
   })
@@ -106,18 +106,15 @@ describe('api client', () => {
     expect(url).toBe('/api/macro/indicators/obs%2Fweird%20id/series?range=3m')
   })
 
-  it('resumeJob ส่ง approved_pitch_ids ได้ถูกต้อง', async () => {
+  it('resumeJob ส่งรายการที่อนุมัติได้ถูกต้อง', async () => {
     const fetchMock = mockFetchOnce({ jsonBody: { job_id: 'j1', status: 'running' } })
-    await api.resumeJob('j1', [], [], [], ['pitch-abc'])
+    await api.resumeJob('j1', [], [], ['ev-1'])
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/agents/jobs/j1/resume')
     expect(JSON.parse(init.body as string)).toEqual({
       approved_news_links: [],
       approved_youtube_links: [],
-      approved_event_ids: [],
-      approved_pitch_ids: ['pitch-abc'],
-      unverified_draft_selections: undefined,
-      pitch_presentation_styles: {},
+      approved_event_ids: ['ev-1'],
       action: 'approve',
     })
   })

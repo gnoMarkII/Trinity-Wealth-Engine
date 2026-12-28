@@ -70,7 +70,6 @@ _EXPLICIT_RUN_CUES: tuple[str, ...] = (
     "equity_intel",
     "news_youtube",
     "news_funnel",
-    "youtube_pitch",
     "สร้างการ์ด",
     "ตั้งการ์ด",
     "อัพเดท macro",

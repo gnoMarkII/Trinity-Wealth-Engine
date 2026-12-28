@@ -47,17 +47,6 @@ CREATE TABLE IF NOT EXISTS data_health_daily (
     PRIMARY KEY (dataset, day, outcome)
 );
 
-CREATE TABLE IF NOT EXISTS used_eligibility_tokens (
-    token_hash TEXT PRIMARY KEY,
-    jti TEXT NOT NULL UNIQUE,
-    job_id TEXT NOT NULL,
-    thread_id TEXT NOT NULL,
-    pitch_id TEXT NOT NULL,
-    approval_revision INTEGER NOT NULL,
-    used_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_used_eligibility_tokens_job ON used_eligibility_tokens(job_id);
-
 CREATE TABLE IF NOT EXISTS kanban_cards (
     card_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

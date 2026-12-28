@@ -232,7 +232,7 @@ describe('ManagerAdvisor Page', () => {
 
     await waitFor(() => {
       expect(api.getJobStatus).toHaveBeenCalledWith('job-ap-99')
-      expect(api.resumeJob).toHaveBeenCalledWith('job-ap-99', [], [], undefined, undefined, 'approve')
+      expect(api.resumeJob).toHaveBeenCalledWith('job-ap-99', [], [], undefined, 'approve')
     })
   })
 

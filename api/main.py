@@ -66,19 +66,12 @@ async def lifespan(app: FastAPI):
 @asynccontextmanager
 async def _running(app: FastAPI):
     from api import config
-    from api.db.bootstrap import configure_content_outbox_sync
     if not config.get_webui_password():
         raise RuntimeError("WEBUI_PASSWORD must be set in environment variables.")
 
     session_secret = config.get_session_secret()
     if not session_secret or len(session_secret) < 32:
         raise RuntimeError("SESSION_SECRET_KEY must be set and at least 32 characters long for security.")
-
-    draft_key = config.get_unverified_draft_signing_key()
-    if not draft_key or len(draft_key) < 32:
-        raise RuntimeError("UNVERIFIED_DRAFT_SIGNING_KEY must be set and at least 32 characters long to sign tokens securely.")
-
-    configure_content_outbox_sync()
 
     with closing(get_connection()) as conn:
         init_schema(conn)
@@ -93,7 +86,7 @@ async def _running(app: FastAPI):
     # ของคิวหนึ่งไปกวาดงานอีก flow เข้าคิวตัวเอง (list_jobs_by_status ไม่ filter ตาม flow เอง)
     app.state.job_queue = jobs.JobQueue(
         run_fn=jobs.default_run_fn,
-        flows={"manager", "news_youtube", "news_funnel", "youtube_pitch", "equity_refresh"},
+        flows={"manager", "news_youtube", "news_funnel", "equity_refresh"},
     )
 
     app.state.notebooklm_job_queue = jobs.JobQueue(

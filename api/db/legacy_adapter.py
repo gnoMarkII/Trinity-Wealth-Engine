@@ -45,10 +45,9 @@ class LegacyStateStoreAdapter:
         conn: sqlite3.Connection,
         job_id: str,
         resume_value_json: str,
-        token_uses: Optional[list[dict[str, Any]]] = None,
     ) -> None:
         _legacy_state_db().claim_job_resume(
-            conn, job_id, resume_value_json, token_uses=token_uses
+            conn, job_id=job_id, resume_value_json=resume_value_json
         )
 
     def get_job_reply_logs(self, conn: sqlite3.Connection, job_id: str):

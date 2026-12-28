@@ -26,8 +26,6 @@ const DEFAULT_TEMPLATES: QuickTemplate[] = [
   EQUITY_NEWS_QUICK_TEMPLATE,
   { label: 'ดึงข่าวล่าสุด', instruction: 'ดึงข่าวเศรษฐกิจและการลงทุนล่าสุด สรุปประเด็นสำคัญ', flow: 'news_youtube', scope: 'news' },
   { label: 'ดึงสรุปคลิป YouTube', instruction: 'ดึงสรุปคลิป YouTube ช่องการลงทุนที่ติดตามไว้ล่าสุด', flow: 'news_youtube', scope: 'youtube' },
-  { label: 'หาไอเดียทำคลิป (ย้อนหลัง 3 วัน)', instruction: 'หาไอเดียทำคลิป YouTube เชิงลึก [lookback_days=3]', flow: 'youtube_pitch', scope: 'both' },
-  { label: 'หาไอเดียทำคลิป (กำหนดช่วงวัน)', instruction: 'หาไอเดียทำคลิป YouTube [from_date=2026-07-01, to_date=2026-07-15]', flow: 'youtube_pitch', scope: 'both' },
   NOTEBOOKLM_QUICK_TEMPLATE,
 ]
 
@@ -38,8 +36,9 @@ export function loadQuickTemplates(): QuickTemplate[] {
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return DEFAULT_TEMPLATES
 
-    let updated = [...parsed]
-    let hasChanged = false
+    // แม่แบบ YouTube Pitch ที่เคยบันทึกไว้ในเบราว์เซอร์ใช้ไม่ได้แล้ว
+    const updated = parsed.filter((t) => t?.flow !== 'youtube_pitch')
+    let hasChanged = updated.length !== parsed.length
 
     if (!updated.some((t) => t?.flow === 'notebooklm')) {
       updated.push(NOTEBOOKLM_QUICK_TEMPLATE)

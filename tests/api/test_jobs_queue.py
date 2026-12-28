@@ -139,7 +139,7 @@ def test_reenqueue_pending_requeues_stale_queued_job(tmp_path):
 
 def test_reenqueue_pending_with_flows_filter_ignores_other_flows_running_job(tmp_path):
     """queue ที่แชร์ DB กับ queue อื่น (เช่น notebooklm_job_queue กับคิวหลัก) ต้องไม่ไปแตะงาน
-    flow อื่นตอน reenqueue_pending — ไม่งั้นจะ mark งาน manager/youtube_pitch ที่กำลังรันอยู่จริง
+    flow อื่นตอน reenqueue_pending — ไม่งั้นจะ mark งาน manager/news_funnel ที่กำลังรันอยู่จริง
     เป็น error ผิดๆ เพียงเพราะ queue คนละตัวมาสแกนเจอ (เกิดจาก list_jobs_by_status ไม่ filter flow)
     """
     db_path = str(tmp_path / "state.sqlite")
@@ -244,7 +244,7 @@ def test_job_queue_preserves_done_with_errors_terminal_status(tmp_path):
             conn.close()
 
     queue = JobQueue(run_fn=_partial_run, db_path=db_path)
-    job_id = queue.dispatch("สร้าง briefing", card_id="card-1", flow="youtube_pitch")
+    job_id = queue.dispatch("สร้าง briefing", card_id="card-1", flow="news_funnel")
     asyncio.run(queue._run_job(job_id))
 
     conn = state_db.get_connection(db_path)
@@ -264,7 +264,7 @@ def test_job_queue_persists_terminal_error_notification(tmp_path):
         raise ValueError("macro provider remained stale after forced refresh")
 
     queue = JobQueue(run_fn=_failing_run, db_path=db_path)
-    job_id = queue.dispatch("create briefing", card_id="card-1", flow="youtube_pitch")
+    job_id = queue.dispatch("create briefing", card_id="card-1", flow="news_funnel")
     asyncio.run(queue._run_job(job_id))
 
     conn = state_db.get_connection(db_path)

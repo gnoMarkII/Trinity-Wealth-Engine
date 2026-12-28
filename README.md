@@ -141,7 +141,6 @@ Copy-Item .env.example .env
 | `FRED_API_KEY` | คีย์ของ FRED |
 | `WEBUI_PASSWORD` | รหัสผ่านที่จะใช้เข้าเว็บ |
 | `SESSION_SECRET_KEY` | ข้อความสุ่ม อย่างน้อย 32 ตัวอักษร |
-| `UNVERIFIED_DRAFT_SIGNING_KEY` | ข้อความสุ่มอีกชุดที่ไม่ซ้ำกัน อย่างน้อย 32 ตัวอักษร |
 
 รันคำสั่งนี้หนึ่งครั้งต่อข้อความสุ่มหนึ่งชุด:
 

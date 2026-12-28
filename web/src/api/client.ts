@@ -482,10 +482,7 @@ export const api = {
     approvedNewsLinks: string[] = [],
     approvedYoutubeLinks: string[] = [],
     approvedEventIds?: string[],
-    approvedPitchIds?: string[],
-    action: 'approve' | 'refresh_sources' | 'reject' = 'approve',
-    unverifiedDraftSelections?: import('./types').UnverifiedDraftSelection[],
-    pitchPresentationStyles?: Record<string, string>
+    action: 'approve' | 'reject' = 'approve',
   ) =>
     request<JobStatusDTO>(`/api/agents/jobs/${jobId}/resume`, {
       method: 'POST',
@@ -493,9 +490,6 @@ export const api = {
         approved_news_links: approvedNewsLinks,
         approved_youtube_links: approvedYoutubeLinks,
         approved_event_ids: approvedEventIds,
-        approved_pitch_ids: approvedPitchIds,
-        unverified_draft_selections: unverifiedDraftSelections,
-        pitch_presentation_styles: pitchPresentationStyles || {},
         action,
       }),
     }),

@@ -466,55 +466,9 @@ export interface NewsFunnelApprovalPayload {
   candidates: NewsFunnelCandidate[]
 }
 
-export interface YoutubePitchItemDTO {
-  pitch_id: string
-  working_titles: string[]
-  target_audience: string
-  core_thesis?: string
-  core_hook?: string
-  primary_anchor_event_id?: string
-  primary_anchor_title?: string
-  parking_lot_ideas?: string[]
-  key_questions_to_answer: string[]
-  research_hypotheses: string[]
-  source_event_ids: string[]
-  source_links: string[]
-  source_titles: string[]
-  recommended_format: string
-  estimated_impact: string
-  presentation_style?: string
-  investigation_mode?: 'stock' | 'macro' | 'mixed'
-  counter_intuitive_lead?: string
-  analogy_generator?: string
-  thumbnail_concept?: string
-  audience_takeaway?: string
-  source_readiness?: 'ready' | 'needs_refresh' | 'blocked' | 'unknown'
-  source_readiness_issues?: string[]
-  unverified_draft_issue_codes?: string[]
-  unverified_draft_eligible?: boolean
-  unverified_draft_eligibility_token?: string
-}
-
-
-export interface SourceOverrideAck {
-  acknowledged: true
-  policy_version: 'unverified-draft-v1'
-  eligibility_token: string
-  reason?: string
-}
-
-export interface UnverifiedDraftSelection {
-  pitch_id: string
-  ack: SourceOverrideAck
-}
-
-
-export interface YoutubePitchApprovalPayload {
+/** งานที่เลิกใช้แล้ว แต่ยังมีรายการเก่าค้างในฐานข้อมูล */
+export interface RetiredApprovalPayload {
   type: 'youtube_pitch_approval'
-  pitches: YoutubePitchItemDTO[]
-  instruction?: string
-  approval_revision?: number
-  source_refresh_attempts?: number
 }
 
 export interface PreRunApprovalPayload {
@@ -531,7 +485,7 @@ export type ApprovalPayload =
   | PreRunApprovalPayload
   | NewsYoutubeApprovalPayload
   | NewsFunnelApprovalPayload
-  | YoutubePitchApprovalPayload
+  | RetiredApprovalPayload
 
 export interface JobStatusDTO {
   job_id: string

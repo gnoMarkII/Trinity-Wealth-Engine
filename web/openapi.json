@@ -25836,7 +25836,7 @@
           "schema_version": {
             "type": "integer",
             "title": "Schema Version",
-            "default": 12
+            "default": 13
           },
           "ticker": {
             "type": "string",
@@ -38171,47 +38171,10 @@
             ],
             "title": "Approved Event Ids"
           },
-          "approved_pitch_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Approved Pitch Ids"
-          },
-          "unverified_draft_selections": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/UnverifiedDraftSelection"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unverified Draft Selections"
-          },
-          "pitch_presentation_styles": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Pitch Presentation Styles",
-            "default": {}
-          },
           "action": {
             "type": "string",
             "enum": [
               "approve",
-              "refresh_sources",
               "reject"
             ],
             "title": "Action",
@@ -41518,42 +41481,6 @@
         ],
         "title": "SkillManifestDTO"
       },
-      "SourceOverrideAck": {
-        "properties": {
-          "acknowledged": {
-            "type": "boolean",
-            "const": true,
-            "title": "Acknowledged"
-          },
-          "policy_version": {
-            "type": "string",
-            "const": "unverified-draft-v1",
-            "title": "Policy Version"
-          },
-          "eligibility_token": {
-            "type": "string",
-            "title": "Eligibility Token"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "type": "object",
-        "required": [
-          "acknowledged",
-          "policy_version",
-          "eligibility_token"
-        ],
-        "title": "SourceOverrideAck"
-      },
       "SpecialistOutputDTO": {
         "properties": {
           "node_name": {
@@ -44525,23 +44452,6 @@
           "funds_pct"
         ],
         "title": "TrueSectorExposureDTO"
-      },
-      "UnverifiedDraftSelection": {
-        "properties": {
-          "pitch_id": {
-            "type": "string",
-            "title": "Pitch Id"
-          },
-          "ack": {
-            "$ref": "#/components/schemas/SourceOverrideAck"
-          }
-        },
-        "type": "object",
-        "required": [
-          "pitch_id",
-          "ack"
-        ],
-        "title": "UnverifiedDraftSelection"
       },
       "UpdateAxisDraftRequest": {
         "properties": {

@@ -169,9 +169,8 @@ def run_job_workflow(
             graph = build_news_funnel_graph(checkpointer=checkpointer)
             fresh_inputs = {}
         elif flow == "youtube_pitch":
-            from agents.youtube_pitch_flow import build_youtube_pitch_graph
-            graph = build_youtube_pitch_graph(checkpointer=checkpointer)
-            fresh_inputs = {"instruction": safe_instruction}
+            # Removed 2026-12-28; old cards and jobs are still in the database.
+            raise ValueError("งาน YouTube Pitch ถูกยกเลิกแล้ว")
         else:
             from agents.research_swarm_flow import build_graph
             graph = build_graph(checkpointer=checkpointer, stock_cap=stock_cap)
@@ -221,20 +220,6 @@ def run_job_workflow(
                             if "LLM_UNAVAILABLE" in synth_out.get("narrative_analysis", "") or synth_out.get("narrative_status") == "unavailable":
                                 terminal_status = "done_with_warnings"
                                 terminal_error = "Numbers refreshed; narrative unavailable"
-                    if flow == "youtube_pitch":
-                        for node_name in ("synthesize_notebooklm", "persist_parking_lot"):
-                            node_update = event.get(node_name)
-                            if not isinstance(node_update, dict):
-                                continue
-                            status = node_update.get("synthesis_status")
-                            if status == "done_with_errors":
-                                failures = node_update.get("synthesis_failures") or []
-                                terminal_status = "done_with_errors"
-                                terminal_error = "\n".join(str(item) for item in failures) or "Some approved pitches failed"
-                            elif status == "done_with_warnings" and terminal_status != "done_with_errors":
-                                warnings = node_update.get("synthesis_warnings") or []
-                                terminal_status = "done_with_warnings"
-                                terminal_error = "\n".join(str(item) for item in warnings) or "Completed with warnings (Unverified Drafts or Parking Lot partial notices)"
             if terminal_status != "error":
                 _append_manager_summary(state, job_id, safe_instruction, flow)
 

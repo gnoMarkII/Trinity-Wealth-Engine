@@ -37,6 +37,16 @@ describe('quickTemplateStorage', () => {
     expect(loadQuickTemplates()).toEqual(custom)
   })
 
+  it('แม่แบบ YouTube Pitch ที่เคยบันทึกไว้หายไป แม่แบบอื่นอยู่ครบ', () => {
+    saveQuickTemplates([
+      { label: 'หาไอเดียทำคลิป', instruction: 'หาไอเดีย', flow: 'youtube_pitch', scope: 'both' },
+      { label: 'ของฉัน', instruction: 'คำสั่ง', flow: 'manager', scope: 'both' },
+    ])
+    const labels = loadQuickTemplates().map((t) => t.label)
+    expect(labels).toContain('ของฉัน')
+    expect(labels).not.toContain('หาไอเดียทำคลิป')
+  })
+
   it('default templates มีปุ่มลัด NotebookLM Audio และ Equity & News', () => {
     const templates = loadQuickTemplates()
     const notebooklm = templates.find((t) => t.flow === 'notebooklm')

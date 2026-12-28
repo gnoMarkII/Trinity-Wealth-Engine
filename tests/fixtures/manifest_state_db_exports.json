@@ -159,12 +159,6 @@
           "kind": "KEYWORD_ONLY",
           "default": "<EMPTY>",
           "annotation": "str"
-        },
-        {
-          "name": "token_uses",
-          "kind": "KEYWORD_ONLY",
-          "default": null,
-          "annotation": "list[dict[str, str | int]] | None"
         }
       ],
       "return_annotation": "None",
@@ -303,31 +297,6 @@
         }
       ],
       "return_annotation": "None",
-      "docstring": null
-    },
-    "create_parking_lot_cards_atomic": {
-      "name": "create_parking_lot_cards_atomic",
-      "parameters": [
-        {
-          "name": "ideas",
-          "kind": "POSITIONAL_OR_KEYWORD",
-          "default": "<EMPTY>",
-          "annotation": "list"
-        },
-        {
-          "name": "source_pitch_id",
-          "kind": "POSITIONAL_OR_KEYWORD",
-          "default": "<EMPTY>",
-          "annotation": "str"
-        },
-        {
-          "name": "db_path",
-          "kind": "POSITIONAL_OR_KEYWORD",
-          "default": null,
-          "annotation": "str | None"
-        }
-      ],
-      "return_annotation": "int",
       "docstring": null
     },
     "delete_kanban_card": {

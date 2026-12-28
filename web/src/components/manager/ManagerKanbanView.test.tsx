@@ -163,13 +163,13 @@ describe('ManagerKanbanView Component', () => {
 
     await waitFor(() => {
       expect(api.getJobStatus).toHaveBeenCalledWith('job-ap-1')
-      expect(api.resumeJob).toHaveBeenCalledWith('job-ap-1', [], [], undefined, undefined, 'approve')
+      expect(api.resumeJob).toHaveBeenCalledWith('job-ap-1', [], [], undefined, 'approve')
     })
 
     fireEvent.click(screen.getByRole('button', { name: '❌ ยกเลิก' }))
 
     await waitFor(() => {
-      expect(api.resumeJob).toHaveBeenCalledWith('job-ap-1', [], [], undefined, undefined, 'reject')
+      expect(api.resumeJob).toHaveBeenCalledWith('job-ap-1', [], [], undefined, 'reject')
     })
   })
 
@@ -231,12 +231,12 @@ describe('ManagerKanbanView Component', () => {
     expect(api.resumeJob).not.toHaveBeenCalled()
   })
 
-  it('does NOT auto-resume non-news_funnel flows like youtube_pitch', async () => {
+  it('does NOT auto-resume non-news_funnel flows like news_youtube', async () => {
     const card = {
       card_id: 'card-yp-1',
-      title: 'YouTube Pitch Card',
-      prompt: '### YouTube Pitch',
-      flow: 'youtube_pitch',
+      title: 'News YouTube Card',
+      prompt: '### News YouTube',
+      flow: 'news_youtube',
       scope: 'both',
       column_name: 'backlog',
       display_seq: 2,
@@ -253,7 +253,7 @@ describe('ManagerKanbanView Component', () => {
       status: 'running',
       card_id: 'card-yp-1',
       error_message: null,
-      current_node: 'pitch_gen',
+      current_node: 'news_fetch',
       interrupt_payload: null,
       log_count: 0,
       created_at: 1700000000,
@@ -268,7 +268,7 @@ describe('ManagerKanbanView Component', () => {
     render(<ManagerKanbanView layoutMode="wide" />)
 
     await waitFor(() => {
-      expect(screen.getByText('YouTube Pitch Card')).toBeInTheDocument()
+      expect(screen.getByText('News YouTube Card')).toBeInTheDocument()
     })
 
     // Direct play on board
@@ -287,7 +287,7 @@ describe('ManagerKanbanView Component', () => {
       expect(api.moveKanbanCard).toHaveBeenCalledWith('card-yp-1', 'approval')
     })
 
-    // Must NOT auto-resume youtube_pitch flow
+    // Must NOT auto-resume news_youtube flow
     expect(api.getJobStatus).not.toHaveBeenCalled()
     expect(api.resumeJob).not.toHaveBeenCalled()
   })

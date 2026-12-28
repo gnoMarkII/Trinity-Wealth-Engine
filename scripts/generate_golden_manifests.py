@@ -21,7 +21,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 os.environ.setdefault("WEBUI_PASSWORD", "test-password-for-manifest")
 os.environ.setdefault("SESSION_SECRET_KEY", "test-session-secret-key-32-chars-long!!")
-os.environ.setdefault("UNVERIFIED_DRAFT_SIGNING_KEY", "test-draft-signing-key-32-chars-long!!")
 
 FIXTURES_DIR = PROJECT_ROOT / "tests" / "fixtures"
 FIXTURES_DIR.mkdir(parents=True, exist_ok=True)

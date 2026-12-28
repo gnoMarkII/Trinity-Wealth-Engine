@@ -397,7 +397,6 @@ def test_job_entrypoint_has_one_workflow_owner():
             or imported in {
             "agents.news_youtube_flow",
             "agents.news_funnel_flow",
-            "agents.youtube_pitch_flow",
         }
     ]
     assert not forbidden, "api/jobs.py still owns graph execution: " + ", ".join(forbidden)
@@ -453,19 +452,6 @@ def test_canonical_router_packages_do_not_import_compatibility_modules():
             if imported.startswith("api.compatibility") or imported.startswith("api.routes_"):
                 violations.append(f"{rel}:{lineno} imports '{imported}'")
     assert not violations, "Canonical router packages import compatibility modules:\n" + "\n".join(violations)
-
-
-def test_state_db_does_not_register_content_outbox_at_import_time():
-    """The compatibility facade must remain inert until the composition root wires ports."""
-    path = PROJECT_ROOT / "api" / "state_db.py"
-    imports = _get_imports(path)
-    forbidden = [
-        imported
-        for _, imported in imports
-        if imported == "tools.content.parking_lot_outbox"
-        or imported.startswith("tools.content.parking_lot_outbox.")
-    ]
-    assert not forbidden, "state_db.py performs import-time outbox wiring: " + ", ".join(forbidden)
 
 
 def test_legacy_state_adapter_has_explicit_operations():

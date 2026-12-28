@@ -10,8 +10,6 @@ import pandas as pd
 import pytest
 
 from core.equity_analytics.currency_basis import resolve_currency_basis
-from tools.content.briefing_evidence import build_briefing_evidence
-from tools.content.youtube_pitcher import _financial_snapshot_reference
 from tools.market import financial_autopsy, peer_valuation
 from tools.market.asset_resolver import AssetClass, ResolvedAsset
 from tools.market.fundamentals_currency import normalize_fundamentals
@@ -54,16 +52,6 @@ def test_report_labels_accounts_and_market_value_apart(monkeypatch, symbol, mark
     assert [snap.revenue_formatted, snap.net_income_formatted, snap.fcf_formatted, snap.total_debt_formatted] == [
         f"{v}.00 {accounts}" for v in ("1,000", "200", "250", "500")
     ]
-
-
-@pytest.mark.parametrize(("symbol", "market", "trading", "claimed", "accounts"), STOCKS)
-def test_video_evidence_uses_the_currency_of_the_accounts(monkeypatch, symbol, market, trading, claimed, accounts):
-    ref = _financial_snapshot_reference(_autopsy(monkeypatch, symbol, market, trading, claimed, {END: accounts}))
-    assert (ref.revenue, ref.market_cap) == (f"1,000.00 {accounts}", f"5,000.00 {trading}")
-    pitch = SimpleNamespace(pitch_id="p", investigation_mode="stock", source_event_ids=[], primary_anchor_event_id="")
-    bundle = build_briefing_evidence(pitch=pitch, matched_sources=[], macro_snapshot=None, financial_snapshots=[ref])
-    units = {e.unit for e in bundle.evidence_items if e.metric_name.startswith(symbol) and "Payout" not in e.metric_name}
-    assert units == {accounts}
 
 
 def test_unconfirmed_currency_is_not_guessed(monkeypatch):

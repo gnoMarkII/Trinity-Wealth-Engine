@@ -2,10 +2,10 @@
 env var ที่เลือก model ทั้งใน agents/ (orchestration) และ tools/ (extraction/generation)
 
 ใช้ get_model_name() ได้เฉพาะ slot ที่เรียก get_llm() ตรงๆ (agent layer ทั้งหมด + extractor)
-ห้ามใช้กับ slot ที่ผ่าน invoke_structured_llm (youtube_pitch, news_triage,
+ห้ามใช้กับ slot ที่ผ่าน invoke_structured_llm (news_triage,
 thai_title_translation) เพราะ invoke_structured_llm รับ model_env เป็น "ชื่อ env var"
 ไม่ใช่ "ชื่อ model ที่ resolve แล้ว" — ให้ดึง REGISTRY[key].env_var / REGISTRY[key].default
-ไปส่งตรงๆ แทนสำหรับ 3 slot นั้น
+ไปส่งตรงๆ แทนสำหรับ 2 slot นั้น
 """
 from dataclasses import dataclass
 import os
@@ -36,7 +36,6 @@ REGISTRY: dict[str, ModelSlot] = {
     "sandbox_reasoning":     ModelSlot("SANDBOX_REASONING_MODEL",     "gemini-3.1-pro-preview",        "Hermes Sandbox deep reasoning advisor model", "agent"),
     # --- Tool Layer ---
     "extractor":              ModelSlot("EXTRACTOR_MODEL",              "gemini-3.1-flash-lite-preview", "Article/PDF/YouTube content extraction", "tool"),
-    "youtube_pitch":           ModelSlot("YOUTUBE_PITCH_MODEL",          "gemini-3.1-flash-lite-preview", "YouTube Pitch generation + Briefing Book", "tool"),
     "news_triage":             ModelSlot("NEWS_FUNNEL_TRIAGE_MODEL",     "gemini-3.1-flash-lite-preview", "News impact scoring (batch triage)", "tool"),
     "thai_title_translation":  ModelSlot("NEWS_FUNNEL_SYNTHESIS_MODEL",  "gemini-3.1-flash-lite-preview", "Thai title translation for news", "tool"),
     "news_funnel":             ModelSlot("NEWS_FUNNEL_MODEL",            "gemini-3.1-flash-lite-preview", "News Funnel structured synthesis default", "tool"),

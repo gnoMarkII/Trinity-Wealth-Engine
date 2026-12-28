@@ -153,7 +153,7 @@ describe('KanbanDetailDrawer', () => {
 
     // Should call resumeJob automatically with pre-selected event_ids ['ev-1', 'ev-2']
     await waitFor(() => {
-      expect(api.resumeJob).toHaveBeenCalledWith('job-1', [], [], ['ev-1', 'ev-2'], undefined, 'approve', undefined, undefined)
+      expect(api.resumeJob).toHaveBeenCalledWith('job-1', [], [], ['ev-1', 'ev-2'], 'approve')
     })
 
     // ApprovalPanel header should NOT be rendered
@@ -235,7 +235,7 @@ describe('KanbanDetailDrawer', () => {
     })
   })
 
-  it('does not render Discord toggle for flows without Discord integration (e.g. manager, youtube_pitch)', () => {
+  it('does not render Discord toggle for flows without Discord integration (e.g. manager)', () => {
     const card = {
       card_id: 'card-mgr-1',
       title: 'Macro Strategy Analysis',
@@ -347,10 +347,7 @@ describe('KanbanDetailDrawer', () => {
         [],
         [],
         undefined,
-        undefined,
-        'approve',
-        undefined,
-        undefined
+        'approve'
       )
     })
   })

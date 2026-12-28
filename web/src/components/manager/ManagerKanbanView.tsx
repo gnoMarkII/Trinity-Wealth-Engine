@@ -449,7 +449,7 @@ export default function ManagerKanbanView({
         setSelectedCardId(card.card_id)
         return
       }
-      await api.resumeJob(card.job_id, [], [], undefined, undefined, 'approve')
+      await api.resumeJob(card.job_id, [], [], undefined, 'approve')
       setActiveDispatches((prev) => ({
         ...prev,
         [card.card_id]: { jobId: card.job_id!, dispatchedAt: Date.now() },
@@ -470,7 +470,7 @@ export default function ManagerKanbanView({
     setDispatching(true)
     setError(null)
     try {
-      await api.resumeJob(card.job_id, [], [], undefined, undefined, 'reject')
+      await api.resumeJob(card.job_id, [], [], undefined, 'reject')
       removeActiveDispatch(card.card_id)
       await refresh()
     } catch (e) {

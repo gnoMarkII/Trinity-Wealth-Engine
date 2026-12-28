@@ -300,16 +300,6 @@ export const DEFAULT_FAVORITE_PROMPTS: FavoritePromptItem[] = [
     isPinned: false,
   },
   {
-    id: 'workflow-youtube-pitch',
-    title: '🎬 [สั่งรัน] หาไอเดียและสร้างโครงเรื่องทำคลิป YouTube (Pitch)',
-    dimensionBadge: 'YouTube Pitch Idea',
-    prompt:
-      'ช่วยสั่งรันงานวิเคราะห์และสร้างหัวข้อพิทช์เนื้อหา YouTube เชิงลึก (youtube_pitch) จากข่าวและภาวะตลาดล่าสุด',
-    category: 'workflows',
-    contextRefs: ['@Macro', '@Digest'],
-    isPinned: false,
-  },
-  {
     id: 'workflow-search-vault',
     title: '📚 ค้นหาบันทึกความรู้และบทเรียนการลงทุนใน Obsidian Vault',
     dimensionBadge: 'Obsidian Vault Search',

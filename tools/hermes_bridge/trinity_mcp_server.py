@@ -560,7 +560,6 @@ def trigger_deep_research_job(research_type: str = "macro_intel", ticker: str = 
             - 'equity_intel' (วิเคราะห์หุ้นรายตัวเชิงลึก 4 ขั้นตอน เช่น NVDA, AAPL, INTC)
             - 'news_youtube' (ดึงและวิเคราะห์ข่าวสารและคลิปวิดีโอ YouTube ล่าสุด)
             - 'news_funnel' (คัดกรองข่าวและเหตุการณ์สำคัญเข้าสู่ News Funnel)
-            - 'youtube_pitch' (วิเคราะห์และสร้างหัวข้อพิทช์เนื้อหา YouTube)
             - 'notebooklm' (สร้างสรุปเสียง Podcast ผ่าน NotebookLM Audio)
         ticker: สัญลักษณ์หุ้น (เช่น 'NVDA', 'AAPL', 'INTC') หากไม่ใช่การวิเคราะห์หุ้นรายตัว ให้ระบุเป็น ''
 
@@ -575,9 +574,7 @@ def trigger_deep_research_job(research_type: str = "macro_intel", ticker: str = 
             target_desc = f"หุ้น {clean_ticker}" if clean_ticker else (
                 "ดึงข่าว/YouTube" if r_type == "news_youtube" else (
                     "News Funnel" if r_type == "news_funnel" else (
-                        "YouTube Pitch" if r_type == "youtube_pitch" else (
-                            "Podcast NotebookLM" if r_type == "notebooklm" else "ภาพรวมเศรษฐกิจมหภาค (Macro Strategy)"
-                        )
+                        "Podcast NotebookLM" if r_type == "notebooklm" else "ภาพรวมเศรษฐกิจมหภาค (Macro Strategy)"
                     )
                 )
             )

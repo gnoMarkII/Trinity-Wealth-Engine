@@ -414,7 +414,7 @@ export default function ManagerAdvisor() {
         openCardInspector(card, 'summary')
         return
       }
-      await api.resumeJob(card.job_id, [], [], undefined, undefined, 'approve')
+      await api.resumeJob(card.job_id, [], [], undefined, 'approve')
       setKanbanRefreshTrigger((prev) => prev + 1)
     } catch {
       openCardInspector(card, 'summary')

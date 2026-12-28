@@ -87,18 +87,3 @@ def test_a_name_the_source_does_not_know_is_not_an_outage():
     finally:
         set_sink(None)
     assert [n.outcome for n in noted] == [Outcome.EMPTY, Outcome.FAILED]
-
-
-def test_an_article_reports_its_site_never_its_address(monkeypatch):
-    from tools.content import provenance_enrichment as pages
-
-    noted = []
-    monkeypatch.setattr(pages, "_CACHE", {})
-    monkeypatch.setattr(pages, "_safe_fetch", lambda url, timeout: ("<html></html>", url))
-    monkeypatch.setattr(pages, "_is_public_web_url", lambda url: False)
-    set_sink(noted.append)
-    try:
-        pages.refresh_url_provenance("https://news.example/story?token=secret")
-    finally:
-        set_sink(None)
-    assert [(n.dataset, n.item) for n in noted] == [("digest.articles", "NEWS.EXAMPLE")]

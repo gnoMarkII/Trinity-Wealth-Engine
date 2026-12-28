@@ -21,7 +21,6 @@ class JobRepositoryPort(Protocol):
         self,
         job_id: str,
         resume_value_json: str,
-        token_uses: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         ...
 

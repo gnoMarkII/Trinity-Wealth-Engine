@@ -103,41 +103,6 @@ def upsert_open_card(conn: sqlite3.Connection, card: Dict[str, object]) -> sqlit
     return result
 
 
-def create_parking_lot_cards(
-    conn: sqlite3.Connection,
-    ideas: list[str],
-    source_pitch_id: str,
-) -> int:
-    """Insert parking-lot cards on a caller-owned transaction connection.
-
-    This raw DAO deliberately owns no transaction lifecycle.  The
-    compatibility facade or a higher-level unit of work decides when to begin,
-    commit, or roll back the operation.
-    """
-    if not ideas:
-        return 0
-
-    now = time.time()
-    created_count = 0
-    cur_seq = conn.execute("SELECT COALESCE(MAX(display_seq), 0) FROM kanban_cards").fetchone()[0]
-    for raw_idea in ideas[:5]:
-        norm = unicodedata.normalize("NFC", str(raw_idea)).strip()
-        norm = re.sub(r"\s+", " ", norm)
-        if not norm:
-            continue
-        card_id = f"parking:{hashlib.sha256(norm.casefold().encode('utf-8')).hexdigest()}"
-        prompt = f"ไอเดียต่อยอดจาก YouTube Pitch ({source_pitch_id}): {norm}"
-        cur = conn.execute(
-            "INSERT OR IGNORE INTO kanban_cards (card_id, title, column_name, job_id, flow, display_seq, prompt, scope, is_verified, created_at, updated_at) "
-            "VALUES (?, ?, 'backlog', NULL, 'youtube_pitch', ?, ?, 'both', 1, ?, ?)",
-            (card_id, norm, cur_seq + 1, prompt, now, now),
-        )
-        if cur.rowcount > 0:
-            cur_seq += 1
-            created_count += 1
-    return created_count
-
-
 def update_kanban_card(
     conn: sqlite3.Connection,
     card_id: str,

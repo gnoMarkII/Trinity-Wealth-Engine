@@ -235,14 +235,12 @@ class SqliteJobRepositoryAdapter(_SqliteAdapterBase, JobRepositoryPort):
         self,
         job_id: str,
         resume_value_json: str,
-        token_uses: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         with self._connection(write=True) as conn:
             job_repo_dao.claim_job_resume(
                 conn=conn,
                 job_id=job_id,
                 resume_value_json=resume_value_json,
-                token_uses=token_uses,
             )
 
     def get_latest_job_log_node(self, job_id: str) -> Optional[str]:

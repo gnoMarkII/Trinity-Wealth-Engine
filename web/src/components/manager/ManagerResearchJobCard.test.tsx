@@ -95,7 +95,7 @@ describe('ManagerResearchJobCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /✅ ยอมรับและเริ่มรัน/ }))
 
     await waitFor(() => {
-      expect(api.resumeJob).toHaveBeenCalledWith('job_intc_pre', [], [], undefined, undefined, 'approve')
+      expect(api.resumeJob).toHaveBeenCalledWith('job_intc_pre', [], [], undefined, 'approve')
     })
   })
 
@@ -141,7 +141,7 @@ describe('ManagerResearchJobCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /❌ ยกเลิก/ }))
 
     await waitFor(() => {
-      expect(api.resumeJob).toHaveBeenCalledWith('job_intc_rej', [], [], undefined, undefined, 'reject')
+      expect(api.resumeJob).toHaveBeenCalledWith('job_intc_rej', [], [], undefined, 'reject')
       expect(screen.getByText(/ยกเลิกคำขอรันงานแล้ว/)).toBeInTheDocument()
     })
   })

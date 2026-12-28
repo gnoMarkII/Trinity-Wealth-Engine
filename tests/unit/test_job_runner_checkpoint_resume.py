@@ -139,3 +139,11 @@ def test_research_failure_is_error_and_does_not_generate_success_summary(tmp_pat
     run_job_workflow(state=repository, job_id="failed-equity", thread_id="failed-thread", instruction="Analyze NVDA")
     repository.update_job_status.assert_called_once_with("failed-equity", "error", error_message=failure)
     summary.assert_not_called()
+
+
+def test_a_job_of_the_removed_youtube_pitch_does_not_run_macro_research(tmp_path, monkeypatch):
+    from agents.job_runner import run_job_workflow
+
+    monkeypatch.setenv("CHECKPOINT_DB_PATH", str(tmp_path / "checkpoints.sqlite"))
+    with pytest.raises(ValueError, match="YouTube Pitch"):
+        run_job_workflow(state=None, job_id="j", thread_id="t", instruction="old card", flow="youtube_pitch")

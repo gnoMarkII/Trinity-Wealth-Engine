@@ -17,9 +17,9 @@ describe('favoritePromptsStorage', () => {
     vi.restoreAllMocks()
   })
 
-  it('loads default 28 prompts covering 4 categories when storage is empty', () => {
+  it('loads default 27 prompts covering 4 categories when storage is empty', () => {
     const prompts = loadFavoritePrompts()
-    expect(prompts.length).toBe(28)
+    expect(prompts.length).toBe(27)
 
     const macroPrompts = prompts.filter((p) => p.category === 'macro')
     const equityPrompts = prompts.filter((p) => p.category === 'equity')
@@ -29,7 +29,7 @@ describe('favoritePromptsStorage', () => {
     expect(macroPrompts.length).toBe(8)
     expect(equityPrompts.length).toBe(9)
     expect(portfolioPrompts.length).toBe(6)
-    expect(workflowPrompts.length).toBe(5)
+    expect(workflowPrompts.length).toBe(4)
 
     // Check pinned items default
     const pinned = prompts.filter((p) => p.isPinned)
@@ -85,7 +85,7 @@ describe('favoritePromptsStorage', () => {
       dimensionBadge: 'Custom Dimension',
     })
 
-    expect(custom.length).toBe(29)
+    expect(custom.length).toBe(28)
     const created = custom.find((p) => p.title === 'Custom Prompt Test')!
     expect(created).toBeDefined()
     expect(created.isCustom).toBe(true)
@@ -107,7 +107,7 @@ describe('favoritePromptsStorage', () => {
 
     // Delete
     const deletedList = deleteFavoritePrompt(created.id)
-    expect(deletedList.length).toBe(28)
+    expect(deletedList.length).toBe(27)
     expect(deletedList.find((p) => p.id === created.id)).toBeUndefined()
   })
 

@@ -83,13 +83,11 @@ def claim_job_resume(
     *,
     job_id: str,
     resume_value_json: str,
-    token_uses: list[dict[str, str | int]] | None = None,
 ) -> None:
     _job_repo.claim_job_resume(
         conn=conn,
         job_id=job_id,
         resume_value_json=resume_value_json,
-        token_uses=token_uses,
     )
     conn.commit()
 
@@ -214,29 +212,6 @@ def create_kanban_card(
         is_verified=is_verified,
     )
     conn.commit()
-
-
-def create_parking_lot_cards_atomic(
-    ideas: list[str],
-    source_pitch_id: str,
-    db_path: str | None = None,
-) -> int:
-    # The compatibility facade owns the historical standalone transaction;
-    # the inner DAO only executes SQL on this connection.
-    with closing(get_connection(db_path)) as conn:
-        conn.isolation_level = None
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            created = _kanban_repo.create_parking_lot_cards(
-                conn=conn,
-                ideas=ideas,
-                source_pitch_id=source_pitch_id,
-            )
-            conn.execute("COMMIT")
-            return created
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
 
 
 def update_kanban_card(
@@ -478,7 +453,6 @@ __all__ = [
     "get_job_log_count",
     "list_kanban_cards",
     "create_kanban_card",
-    "create_parking_lot_cards_atomic",
     "update_kanban_card",
     "set_kanban_card_source",
     "toggle_kanban_card_discord",

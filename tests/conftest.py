@@ -6,7 +6,6 @@ from pathlib import Path
 # Disable LangSmith tracing globally during tests to avoid Rate Limit Errors
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 os.environ["APP_SECRET_KEY"] = "test-secret-key-123456789"
-os.environ["UNVERIFIED_DRAFT_SIGNING_KEY"] = "test-secret-key-123456789-with-enough-entropy-for-tests"
 os.environ["WEBUI_PASSWORD"] = "test-password"
 os.environ["SESSION_SECRET_KEY"] = "test-secret-key-123456789-with-enough-entropy"
 
