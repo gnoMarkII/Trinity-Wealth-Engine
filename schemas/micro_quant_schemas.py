@@ -525,6 +525,8 @@ class QuantSignals(BaseModel):
     # Growth
     revenue_growth_yoy_pct: Optional[float] = None
     net_income_growth_yoy_pct: Optional[float] = None
+    recent_revenue_growth_yoy_pct: Optional[float] = None  # latest quarters against the same ones a year before
+    recent_net_income_growth_yoy_pct: Optional[float] = None
     growth_score: Optional[float] = None
     # Dividend
     dividend_yield_pct: Optional[float] = None

@@ -14,7 +14,8 @@ TOPICS = ("valuation", "statements", "estimates", "insiders", "peers")
 CARD_VALUES: Tuple[str, ...] = (
     "price_usd", "pe", "earnings_yield_5y_pct", "dividend_yield_pct", "momentum_12_1_pct",
     "value_score", "quality_score", "growth_score", "momentum_score", "dividend_score", "solvency_score",
-    "revenue_growth_pct", "net_income_growth_pct", "operating_margin_pct", "roic_pct", "roe_pct",
+    "revenue_growth_pct", "net_income_growth_pct", "recent_revenue_growth_pct", "recent_net_income_growth_pct",
+    "operating_margin_pct", "roic_pct", "roe_pct",
     "fcf_yield_pct", "fcf_margin_pct", "cash_flow_to_net_income", "interest_coverage", "net_debt_to_ebitda",
     "fair_value_upside_pct", "growth_in_price_pct", "analyst_upside_pct", "pe_vs_peers_pct",
     "eps_estimate_change_30d_pct", "insider_net_buying_usd_m", "price_vs_200d_avg_pct", "beta",
@@ -24,7 +25,7 @@ CARD_VALUES: Tuple[str, ...] = (
 )
 # Enough to choose from; the notes and the opened topics hold the rest.
 SHORT_VALUES: Tuple[str, ...] = (
-    "pe", "revenue_growth_pct", "net_income_growth_pct", "operating_margin_pct", "roic_pct", "fcf_yield_pct",
+    "pe", "revenue_growth_pct", "net_income_growth_pct", "recent_revenue_growth_pct", "operating_margin_pct", "roic_pct", "fcf_yield_pct",
     "net_debt_to_ebitda", "fair_value_upside_pct", "analyst_upside_pct", "eps_estimate_change_30d_pct",
     "momentum_12_1_pct", "beta",
 )
@@ -34,6 +35,8 @@ LARGEST_RATIO = {"interest_coverage": Decimal(1000), "cash_flow_to_net_income": 
 Value = Optional[Decimal]
 # Need three years of accounts, so a young company has none of them
 OF_PAST_YEARS = frozenset({"operating_margin_low_3y_pct", "operating_margin_spread_3y_pts", "gross_margin_change_3y_pts"})
+# Many companies report too few quarters for them, so without them a company is not sparse
+OF_QUARTERS = frozenset({"recent_revenue_growth_pct", "recent_net_income_growth_pct"})
 SPARSE = 7  # empty values; a company that lacks this many was often answered only in part
 
 
@@ -54,7 +57,7 @@ class Research:
 
     @property
     def is_sparse(self) -> bool:
-        return not self.business or sum(value is None and name not in self.not_used | OF_PAST_YEARS for name, value in self.values.items()) >= SPARSE
+        return not self.business or sum(value is None and name not in self.not_used | OF_PAST_YEARS | OF_QUARTERS for name, value in self.values.items()) >= SPARSE
 
 
 def filled(first: Research, second: Research) -> Research:
@@ -114,6 +117,8 @@ _CHECKS = (
     ("insider_net_buying_usd_m", _under("-20", "ผู้บริหารขายหุ้นสุทธิเกิน 20 ล้านดอลลาร์ใน 90 วัน")),
     ("short_interest_pct", _over("15", "มีคนขายชอร์ตเกิน 15% ของหุ้นที่ซื้อขายได้")),
     ("terminal_value_pct", _over("85", "มูลค่าที่ประเมินพึ่งพาอนาคตไกลเกิน 85%")),
+    ("fair_value_upside_pct", _over("100", "มูลค่าที่ประเมินสูงกว่าราคาเกินเท่าตัว มักเป็นเพราะแบบจำลองไม่เข้ากับบริษัทนี้ อย่าใช้เป็นเหตุผลหลัก")),
+    ("fair_value_upside_pct", _under("-70", "มูลค่าที่ประเมินต่ำกว่าราคาเกิน 70% มักเป็นเพราะแบบจำลองไม่เข้ากับบริษัทนี้ อย่าใช้เป็นเหตุผลหลัก")),
     ("share_count_change_pct", _over("5", "จำนวนหุ้นเพิ่มเกิน 5% จากปีก่อน")),
 )
 

@@ -27,6 +27,13 @@ def test_card_warns_about_values_it_does_not_show():
     assert len(card.warnings) == 4
 
 
+def test_a_fair_value_far_from_the_price_comes_with_a_warning():
+    def warned(upside):
+        return len(make_card("T1", "Test", "Tech", {}, [], Research({"fair_value_upside_pct": D(upside)})).warnings)
+
+    assert [warned(u) for u in (-100, -70, 20, 100, 1318)] == [1, 0, 0, 0, 1]
+
+
 def test_warnings_leave_out_values_that_mean_nothing_for_a_bank():
     found = Research({"fcf_margin_pct": D(-5)}, frozenset({"fcf_margin_pct"}))
     assert make_card("B", "Bank", "Banks", {}, [], found).warnings == ()

@@ -32,6 +32,14 @@ def test_atomic_market_snapshot_synced():
     assert flags == []
 
 
+def test_all_share_classes_count():
+    """A company with two classes was valued on one of them, which doubled its value per share."""
+    dates = pd.bdate_range(end=pd.Timestamp.now(tz="UTC").normalize() - pd.offsets.BDay(1), periods=10)
+    df = pd.DataFrame({"Close": [50.0] * 10}, index=dates)
+    snapshot, _ = create_atomic_market_snapshot("T01", df, {"currentPrice": 50.0, "sharesOutstanding": 100, "impliedSharesOutstanding": 210}, market="US")
+    assert (snapshot.shares_outstanding, snapshot.market_cap) == (210, 10500)
+
+
 def test_atomic_market_snapshot_quote_ohlcv_mismatch_negative_regression():
     """Negative regression fixture: Live quote $166.00 vs OHLCV close $172.78.
     Must flag quote_ohlcv_mismatch:market_data and strictly bind analysis_price to $172.78.

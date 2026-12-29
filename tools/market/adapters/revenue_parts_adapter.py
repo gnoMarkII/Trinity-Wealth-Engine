@@ -22,6 +22,7 @@ FORMS = ["10-K", "20-F", "40-F"]
 REVENUE = frozenset({
     "Revenues", "Revenue", "RevenueFromContractWithCustomerExcludingAssessedTax",
     "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenueFromContractsWithCustomers", "RevenuesNetOfInterestExpense",
+    "RegulatedAndUnregulatedOperatingRevenue",
 })
 # The net profit under another name, when nothing was given up during the year
 CONTINUING = "IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest"
@@ -31,11 +32,15 @@ KIND_OF_AXIS = {
     "ProductOrServiceAxis": "product", "ProductsAndServicesAxis": "product",
     "StatementGeographicalAxis": "place", "GeographicalAreasAxis": "place",
 }
+MOST_ABOVE = Decimal("1.05")
+SEGMENT_INTEREST = "InterestRevenueExpenseNet"  # the net interest of a bank's segments, under another name
+OWN_BUSINESS = "OperatingSegmentsMember"  # on figures of the segments before sales among them are taken off
 OLDEST = timedelta(days=550)  # since the end of the year reported on
 LABEL_LENGTH = 60
 AT_ONCE = 3  # processes; reading is computation, so threads would not help
 WAIT_SECONDS = 180
 OWN_NAME_ROLES = ("http://www.xbrl.org/2003/role/terseLabel", "http://www.xbrl.org/2003/role/label")
+_THE_REST = re.compile(r"\bcorporate and other\b|\ball others?\b", re.IGNORECASE)
 NO_LABELS = frozenset({"Total", "Other"})  # say nothing away from the lines around them
 KEPT_SECONDS = 7 * 24 * 3600
 
@@ -51,8 +56,10 @@ def _label(raw: Any, member: str, not_a_name: AbstractSet[str], own_name: str = 
     if member == "US":
         return "United States"  # some reports label it by its use elsewhere, such as in the taxes
     label = re.sub(r"\s*\[Member\]|\s+Segment$", "", str(raw or ""), flags=re.IGNORECASE).strip()
-    if not label or str(raw) in not_a_name:
-        if own_name:
+    # Now and then a report puts the name of the remainder on the tag of a real business
+    is_of_the_rest = _THE_REST.search(label) and not re.search("Corporate|Other", member)
+    if not label or str(raw) in not_a_name or is_of_the_rest:
+        if own_name and not is_of_the_rest:
             return _label(own_name, member, frozenset())
         # Without a name anywhere the tag is taken apart
         label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", re.sub(r"(Segment)?Member$", "", member))
@@ -72,7 +79,7 @@ def facts_of(rows: Sequence[Mapping[str, Any]], today: date) -> Tuple[List[Reven
     usable: List[Tuple[Dict[str, str], str, Mapping[str, Any]]] = []  # what it is about, whom the label names, the figure
     for r in latest:
         axes = {_bare(k): _bare(v) for k, v in r["axes"].items()}
-        if axes.get("ConsolidationItemsAxis") == "OperatingSegmentsMember":
+        if axes.get("ConsolidationItemsAxis") == OWN_BUSINESS:
             del axes["ConsolidationItemsAxis"]
         about = {KIND_OF_AXIS[a]: member for a, member in axes.items() if a in KIND_OF_AXIS}
         if len(about) == len(axes):
@@ -172,14 +179,27 @@ def _read_flow(symbol: str, report: Any, table: Any) -> Optional[IncomeFlow]:
 
 
 def _bank_revenue(report: Any, table: Any) -> List[RevenueFact]:
-    """That of the whole company, because many banks give only their fees the name of a revenue."""
-    found: Dict[str, Dict[str, Decimal]] = {}
-    for row in table[table["concept"].astype(str).map(_bare).isin(BANK_REVENUE)].to_dict("records"):
+    """That of the whole company and of its segments, because many banks give only their fees the name of a revenue."""
+    found: Dict[str, Dict[str, Dict[str, Decimal]]] = {}  # by last day and segment; "" is the whole company
+    for row in table[table["concept"].astype(str).map(_bare).isin((*BANK_REVENUE, SEGMENT_INTEREST))].to_dict("records"):
         start, end = str(row["period_start"])[:10], str(row["period_end"])[:10]
-        if 340 < _days(start, end) < 380 and not report.contexts[row["context_ref"]].dimensions:
-            found.setdefault(end, {})[_bare(row["concept"])] = Decimal(str(row["numeric_value"]))
-    latest = found[max(found)] if found else {}
-    return [RevenueFact({}, "", sum(latest.values(), Decimal(0)))] if len(latest) == len(BANK_REVENUE) else []
+        axes = {_bare(k): str(v) for k, v in (report.contexts[row["context_ref"]].dimensions or {}).items()}
+        if _bare(axes.get("ConsolidationItemsAxis")) == OWN_BUSINESS:
+            del axes["ConsolidationItemsAxis"]
+        if 340 < _days(start, end) < 380 and all(KIND_OF_AXIS.get(a) == "segment" for a in axes) and len(axes) < 2:
+            of_one = found.setdefault(end, {}).setdefault(next(iter(axes.values()), ""), {})
+            tag = _bare(row["concept"])
+            of_one[BANK_REVENUE[0] if tag == SEGMENT_INTEREST else tag] = Decimal(str(row["numeric_value"]))
+    latest = {member: sum(of_one.values(), Decimal(0)) for member, of_one in found[max(found)].items() if len(of_one) == len(BANK_REVENUE)} if found else {}
+    if "" not in latest:
+        return []
+    whole = latest.pop("")
+    # What the treasury costs is often a negative segment. A small one is spread over the others, so that shares end at 100
+    earned = sum((amount for amount in latest.values() if amount > 0), Decimal(0))
+    scale = whole / earned if whole < earned <= whole * MOST_ABOVE else Decimal(1)
+    return [RevenueFact({}, "", whole), *(
+        RevenueFact({"segment": _bare(m)}, _label("", _bare(m), frozenset(), _own_name(report, m)), amount * scale) for m, amount in latest.items()
+    )]
 
 
 def _own_name(report: Any, member: Any) -> str:
@@ -187,6 +207,18 @@ def _own_name(report: Any, member: Any) -> str:
     element = report.element_catalog.get(str(member).replace(":", "_"))
     labels = element.labels if element is not None else {}
     return next((str(labels[role]) for role in OWN_NAME_ROLES if labels.get(role)), "")
+
+
+def _facts_that_add_up(rows: Sequence[Mapping[str, Any]], today: date) -> Tuple[List[RevenueFact], str]:
+    """Sales among the segments can keep them from adding up. Many reports also give the sales to customers alone."""
+    def has_segments(facts: Sequence[RevenueFact]) -> bool:
+        return any(name.startswith("segment_pct.") for name in revenue_parts(facts))
+
+    everything = facts_of(rows, today)
+    if has_segments(everything[0]):
+        return everything
+    outside = facts_of([r for r in rows if OWN_BUSINESS not in map(_bare, r["axes"].values())], today)
+    return outside if has_segments(outside[0]) else everything
 
 
 def read_report(symbol: str) -> YearlyReport:
@@ -210,7 +242,7 @@ def read_report(symbol: str) -> YearlyReport:
     for row in table.to_dict("records"):
         axes = dict(report.contexts[row["context_ref"]].dimensions or {})
         rows.append({**row, "value": row["numeric_value"], "axes": axes, "names": {m: _own_name(report, m) for m in axes.values()}})
-    facts, end = facts_of(rows, date.today())
+    facts, end = _facts_that_add_up(rows, date.today())
     if not any(_bare(row["concept"]) in TOTAL_REVENUE | {"RevenuesNetOfInterestExpense"} and not row["axes"] for row in rows):
         facts += bank_revenue
     parts = revenue_parts(facts)

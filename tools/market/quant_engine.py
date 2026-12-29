@@ -506,7 +506,8 @@ def create_atomic_market_snapshot(
                     flags.append("stale_ohlcv:target_eod_missing")
 
     quote_price = info.get("currentPrice") or info.get("regularMarketPrice")
-    shares_out = info.get("sharesOutstanding")
+    # The plain count is that of one share class; companies with several, such as GOOGL, have up to twice as many
+    shares_out = info.get("impliedSharesOutstanding") or info.get("sharesOutstanding")
 
     if latest_ohlcv_close is None or latest_ohlcv_close <= 0.0:
         if quote_price is not None and float(quote_price) > 0.0:

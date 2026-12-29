@@ -54,6 +54,22 @@ def test_the_companys_own_name_comes_before_the_tag():
     assert [f.label for f in facts[1:]] == ["Shops & Web", "Bob's Club US", "Other Goods", "Other Places", "No Name", "Printed name"]
 
 
+def test_sales_among_the_segments_are_left_out_when_the_report_gives_both():
+    own = {"ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"}
+    facts, _ = revenue_parts_adapter._facts_that_add_up([
+        row(1000), row(1200, **own),
+        row(905, "Gas", StatementBusinessSegmentsAxis="x:GasMember"), row(95, "Pipes", StatementBusinessSegmentsAxis="x:PipesMember"),
+        row(910, "Gas", StatementBusinessSegmentsAxis="x:GasMember", **own), row(320, "Pipes", StatementBusinessSegmentsAxis="x:PipesMember", **own),
+    ], TODAY)
+    assert revenue_parts(facts) == {"segment_pct.Gas": D("90.5"), "segment_pct.Pipes": D("9.5")}
+
+
+def test_the_name_of_the_remainder_is_not_put_on_a_real_business():
+    wrong = {**row(700, "Corporate And Other Member", StatementBusinessSegmentsAxis="x:ElectricMember"), "names": {"x:ElectricMember": "Corporate And Other Member"}}
+    rest = row(300, "Corporate and other", StatementBusinessSegmentsAxis="x:CorporateAndOtherMember")
+    assert [f.label for f in facts_of([row(1000), wrong, rest], TODAY)[0]][1:] == ["Electric", "Corporate and other"]
+
+
 def test_an_old_report_is_not_used():
     assert facts_of([row(1000, start="2023-12-31", end="2024-12-29")], TODAY) == ([], "")
     assert facts_of([], TODAY) == ([], "")
@@ -167,6 +183,34 @@ def test_the_fees_of_a_bank_are_not_its_whole_revenue():
     fees = [RevenueFact({}, "", D(120)), RevenueFact({"product": "a"}, "Cards", D(80)), RevenueFact({"product": "b"}, "Trusts", D(40))]
     assert revenue_parts(fees) and not revenue_parts([*fees, *whole])
     assert revenue_parts_adapter._bank_revenue(report, pd.DataFrame(rows[:1])) == []
+
+
+@pytest.mark.parametrize("treasury, shares", [(-40.0, {"segment_pct.Shops": 75, "segment_pct.Firms": 25}), (-400.0, {})])
+def test_a_small_loss_of_the_treasury_does_not_cost_the_split(treasury, shares):
+    axis = "us-gaap:StatementBusinessSegmentsAxis"
+    whole = 1000 + treasury
+    amounts = {"": whole, "t:ShopsMember": 750.0, "t:FirmsMember": 250.0, "t:TreasuryMember": treasury}
+    rows = [
+        {"concept": f"us-gaap:{tag}", "numeric_value": value, "period_start": "2025-12-29", "period_end": "2026-12-27", "context_ref": member}
+        for member, amount in amounts.items() for tag, value in (("InterestIncomeExpenseNet", amount), ("NoninterestIncome", 0.0))
+    ]
+    report = SimpleNamespace(contexts={m: SimpleNamespace(dimensions={axis: m} if m else {}) for m in amounts}, element_catalog={})
+    assert revenue_parts(revenue_parts_adapter._bank_revenue(report, pd.DataFrame(rows))) == shares
+
+
+def test_the_segments_of_a_bank_have_interest_and_fees():
+    axis = "us-gaap:StatementBusinessSegmentsAxis"
+    contexts = {
+        "all": {}, "shops": {axis: "t:ShopsMember"}, "firms": {axis: "t:FirmsMember", "srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"},
+        "half": {axis: "t:HalfMember"}, "twice": {axis: "t:ShopsMember", "srt:ProductOrServiceAxis": "t:CardsMember"},
+    }
+    amounts = {"all": (600.0, 400.0), "shops": (450.0, 250.0), "firms": (150.0, 150.0), "half": (5.0,), "twice": (1.0, 1.0)}
+    rows = [
+        {"concept": f"us-gaap:{tag}", "numeric_value": value, "period_start": "2025-12-29", "period_end": "2026-12-27", "context_ref": context}
+        for context, both in amounts.items() for tag, value in zip(("InterestIncomeExpenseNet", "NoninterestIncome"), both)
+    ]
+    report = SimpleNamespace(contexts={k: SimpleNamespace(dimensions=v) for k, v in contexts.items()}, element_catalog={})
+    assert revenue_parts(revenue_parts_adapter._bank_revenue(report, pd.DataFrame(rows))) == {"segment_pct.Shops": 70, "segment_pct.Firms": 30}
 
 
 def test_the_contestants_see_only_where_the_revenue_comes_from():

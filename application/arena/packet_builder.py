@@ -20,6 +20,7 @@ MACRO_SERIES = {
     "obs_country_macro_snapshot_fedfunds": ("fed_funds_rate_pct", 75),
     "obs_country_macro_snapshot_cpiaucsl": ("cpi_yoy_pct", 75),
     "obs_country_macro_snapshot_pcepilfe": ("core_pce_yoy_pct", 105),
+    "obs_country_macro_snapshot_ppiaco": ("producer_prices_yoy_pct", 75),
     "obs_country_macro_snapshot_unrate": ("unemployment_pct", 75),
     "obs_country_macro_snapshot_icsa": ("jobless_claims_weekly", 21),
     "obs_country_macro_snapshot_gdpc1": ("real_gdp_yoy_pct", 220),

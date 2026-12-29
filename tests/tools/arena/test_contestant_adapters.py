@@ -77,6 +77,12 @@ def test_three_years_of_margins_show_how_steady_they_are():
     assert of(20, None, 18) == [None, None, -2]
 
 
+def test_growth_of_the_latest_quarters_is_kept_apart_from_that_of_the_year():
+    values = to_research({**SIGNALS, "revenue_growth_yoy_pct": -3.4, "recent_revenue_growth_yoy_pct": 42.7}).values
+    assert (values["revenue_growth_pct"], values["recent_revenue_growth_pct"]) == (D("-3.4"), D("42.7"))
+    assert values["recent_net_income_growth_pct"] is None
+
+
 def test_only_named_fields_pass():
     found = to_research(SIGNALS)
     assert "PRIVATE-NOTE" not in repr(found) and "77.7" not in repr(found)

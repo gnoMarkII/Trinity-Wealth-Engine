@@ -44,6 +44,7 @@ PLAIN = {
     "value_score": "value_score", "quality_score": "quality_score", "growth_score": "growth_score",
     "momentum_score": "momentum_score", "dividend_score": "dividend_score", "solvency_score": "solvency_score",
     "revenue_growth_pct": "revenue_growth_yoy_pct", "net_income_growth_pct": "net_income_growth_yoy_pct",
+    "recent_revenue_growth_pct": "recent_revenue_growth_yoy_pct", "recent_net_income_growth_pct": "recent_net_income_growth_yoy_pct",
     "roic_pct": "roic_pct", "fcf_yield_pct": "fcf_yield_pct", "fcf_margin_pct": "fcf_margin_pct",
     "cash_flow_to_net_income": "ocf_to_net_income", "interest_coverage": "interest_coverage",
     "net_debt_to_ebitda": "net_debt_ebitda", "current_ratio": "current_ratio", "payout_ratio_pct": "payout_ratio_pct",
