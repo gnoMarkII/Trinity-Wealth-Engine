@@ -14,9 +14,9 @@ const PROFILE: CompanyProfileDTO = {
 }
 const FLOW: NonNullable<CompanyProfileDTO['income_flow']> = {
   currency: 'USD', year_end: '2026-12-31', revenue: 1e9, revenue_change_pct: 12, split_fits: true,
-  stages: [{ kind: 'net', amount: 1e8, change_pct: null, items: [{ kind: 'cost', label: 'Costs', amount: -9e8, change_pct: 3 }] }],
+  stages: [{ kind: 'net', amount: 1e8, change_pct: null, margin_pct: 10, items: [{ kind: 'cost', label: 'Costs', amount: -9e8, change_pct: 3 }] }],
 }
-const LOSS = { ...FLOW, stages: [{ kind: 'net' as const, amount: -1e8, change_pct: null, items: [{ kind: 'cost' as const, label: 'Costs', amount: -1.1e9, change_pct: 3 }] }] }
+const LOSS = { ...FLOW, stages: [{ kind: 'net' as const, amount: -1e8, change_pct: null, margin_pct: -10, items: [{ kind: 'cost' as const, label: 'Costs', amount: -1.1e9, change_pct: 3 }] }] }
 const wide = (width: number) => vi.stubGlobal('ResizeObserver', class {
   tell: (entries: unknown[]) => void
   constructor(tell: (entries: unknown[]) => void) { this.tell = tell }
@@ -66,6 +66,7 @@ describe('CompanyProfileCard', () => {
     const loss = render(<CompanyProfileCard ticker="T01" />)
     expect(await screen.findByText('ปีนี้ขาดทุน ค่าใช้จ่ายมากกว่ารายได้')).toBeInTheDocument()
     expect(screen.getByText('ขาดทุนสุทธิ')).toBeInTheDocument()
+    expect(screen.getByText('สุทธิ −10.0%')).toBeInTheDocument()
     expect(loss.container.querySelector('svg')).toBeNull()
   })
 

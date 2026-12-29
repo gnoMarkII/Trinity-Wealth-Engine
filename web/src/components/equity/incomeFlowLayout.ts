@@ -1,4 +1,5 @@
 import type { CompanyProfileDTO } from '../../api/types'
+import { nameInThai } from './incomeFlowNames'
 
 export type Flow = NonNullable<CompanyProfileDTO['income_flow']>
 export type FlowStage = Flow['stages'][number]
@@ -22,7 +23,7 @@ export const stageName = (s: FlowStage) => STAGES[s.kind][s.amount < 0 ? 1 : 0]
 export function itemName(item: FlowItem): string {
   if (item.kind === 'tax' && item.amount > 0) return 'ภาษีที่ได้คืน'
   if (item.kind === 'other' && item.amount < 0) return 'รายจ่ายอื่นนอกธุรกิจหลัก'
-  return item.kind ? ITEMS[item.kind] : item.label || ITEMS.rest
+  return item.kind ? ITEMS[item.kind] : nameInThai(item.label, item.amount > 0) ?? (item.label || ITEMS.rest)
 }
 
 export function money(value: number, currency: string): string {
@@ -30,6 +31,9 @@ export function money(value: number, currency: string): string {
   const [by, unit] = size >= 1e12 ? [1e12, 'T'] : size >= 1e9 ? [1e9, 'B'] : [1e6, 'M']
   return `${value < 0 ? '−' : ''}${SIGNS[currency] ?? `${currency} `}${(size / by).toFixed(1)}${unit}`
 }
+const MARGINS: Record<FlowStage['kind'], string> = { gross: 'ขั้นต้น', operating: 'ดำเนินงาน', pretax: 'ก่อนภาษี', net: 'สุทธิ' }
+export const margins = (flow: Flow) =>
+  flow.stages.map((s) => `${MARGINS[s.kind]} ${s.margin_pct < 0 ? '−' : ''}${Math.abs(s.margin_pct).toFixed(1)}%`).join(' · ')
 export const change = (pct: number | null | undefined) => (pct == null ? '' : `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(0)}%`)
 
 const total = (items: FlowItem[]) => items.reduce((sum, i) => sum + i.amount, 0)

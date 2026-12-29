@@ -3,7 +3,8 @@ import { api } from '../../api/client'
 import type { CompanyProfileDTO } from '../../api/types'
 import { longDay } from '../../lib/yearlyReport'
 import { FlowList, FlowPicture } from './IncomeFlow'
-import { canBeDrawn, NARROWEST } from './incomeFlowLayout'
+import { canBeDrawn, margins, NARROWEST } from './incomeFlowLayout'
+import { partName } from './incomeFlowNames'
 
 type Kind = CompanyProfileDTO['revenue_parts'][number]['kind']
 const KINDS: { key: Kind; label: string }[] = [
@@ -36,7 +37,7 @@ function Revenue({ profile }: { profile: CompanyProfileDTO }) {
   const kind = kinds.find((k) => k.key === chosen) ?? kinds.find((k) => isClear(k.key)) ?? kinds[0]
   const flow = profile.income_flow
   if (!kind && !flow) return null
-  const parts = kind ? profile.revenue_parts.filter((p) => p.kind === kind.key) : []
+  const parts = kind ? profile.revenue_parts.filter((p) => p.kind === kind.key).map((p) => ({ ...p, name: p.name && partName(p.name) })) : []
   const isPossible = Boolean(flow && canBeDrawn(flow))
   const isDrawn = isPossible && width >= NARROWEST
   const title = flow ? 'เงินมาจากไหน ไปไหน' : 'รายได้มาจากไหน'
@@ -68,6 +69,7 @@ function Revenue({ profile }: { profile: CompanyProfileDTO }) {
           <span className="text-xs text-slate-600">แบ่งตาม{kind.label}</span>
         )}
       </div>
+      {flow && <p className="mt-1 text-xs text-slate-600">กำไรต่อรายได้: <span className="font-semibold tabular-nums text-slate-900">{margins(flow)}</span></p>}
       {flow && !isPossible && <p className="mt-2 text-sm text-slate-700">{flow.stages.at(-1)!.amount < 0 ? 'ปีนี้ขาดทุน ค่าใช้จ่ายมากกว่ารายได้' : 'รายได้อย่างเดียวไม่พอค่าใช้จ่ายบางช่วง ต้องดูรายได้ก้อนอื่นช่วย'}</p>}
       {flow && isDrawn && (
         <div className="mt-3"><FlowPicture flow={flow} parts={flow.split_fits ? parts : []} width={width} /></div>

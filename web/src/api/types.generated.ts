@@ -12803,6 +12803,11 @@ export interface components {
              * @description The stage before it, or the revenue, plus all items
              */
             amount: number;
+            /**
+             * Margin Pct
+             * @description Of the revenue
+             */
+            margin_pct: number;
             /** Change Pct */
             change_pct?: number | null;
             /** Items */

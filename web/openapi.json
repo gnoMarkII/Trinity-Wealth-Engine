@@ -31927,6 +31927,11 @@
             "title": "Amount",
             "description": "The stage before it, or the revenue, plus all items"
           },
+          "margin_pct": {
+            "type": "number",
+            "title": "Margin Pct",
+            "description": "Of the revenue"
+          },
           "change_pct": {
             "anyOf": [
               {
@@ -31950,6 +31955,7 @@
         "required": [
           "kind",
           "amount",
+          "margin_pct",
           "items"
         ],
         "title": "IncomeFlowStageDTO"

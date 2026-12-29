@@ -9,7 +9,7 @@ FOUND = {
     "revenue_parts": [{"kind": "place", "name": None, "percent": "12.5"}], "checked_at": "2027-01-04T00:00:00+00:00",
     "income_flow": {
         "currency": "USD", "year_end": "2026-12-31", "revenue": "1000", "revenue_change_pct": None, "split_fits": True,
-        "stages": [{"kind": "net", "amount": "100.5", "change_pct": "2.5", "items": [{"kind": None, "label": "Freight", "amount": "-899.5", "change_pct": None}]}],
+        "stages": [{"kind": "net", "amount": "100.5", "change_pct": "2.5", "margin_pct": "10.1", "items": [{"kind": None, "label": "Freight", "amount": "-899.5", "change_pct": None}]}],
     },
     "ask_again_at": "x",
 }
@@ -34,4 +34,5 @@ def test_company_profile_route():
         app.dependency_overrides.pop(require_session)
     assert body["revenue_parts"] == [{"kind": "place", "name": None, "percent": 12.5}]
     assert body["income_flow"]["stages"][0]["items"] == [{"kind": None, "label": "Freight", "amount": -899.5, "change_pct": None}]
+    assert body["income_flow"]["stages"][0]["margin_pct"] == 10.1
     assert body["revenue_year"] is None and "summary_of" not in body

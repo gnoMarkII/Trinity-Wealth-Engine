@@ -245,6 +245,7 @@ class IncomeFlowItemDTO(BaseModel):
 class IncomeFlowStageDTO(BaseModel):
     kind: Literal["gross", "operating", "pretax", "net"]
     amount: float = Field(description="The stage before it, or the revenue, plus all items")
+    margin_pct: float = Field(description="Of the revenue")
     change_pct: Optional[float] = None
     items: list[IncomeFlowItemDTO]
 

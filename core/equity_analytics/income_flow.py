@@ -166,6 +166,10 @@ def _flow(path: Tuple[Line, ...], currency: str, year_end: str) -> Optional[Inco
     return IncomeFlow(currency, year_end, revenue.amount, _change(revenue.amount, revenue.before), tuple(stages))
 
 
+def margin_pct(profit: Decimal, revenue: Decimal) -> Decimal:
+    return (profit / revenue * 100).quantize(Decimal("0.1"))
+
+
 def _is_told(kind: str, stages: Sequence[FlowStage]) -> bool:
     known = {stage.kind for stage in stages}
     return kind in known or kind == "pretax" and "operating" in known

@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
 
 from application.equity.ports import AssetResolverPort
 from application.equity.validation import validate_ticker
-from core.equity_analytics.income_flow import YearlyReport
+from core.equity_analytics.income_flow import YearlyReport, margin_pct
 from core.equity_analytics.revenue_parts import REST
 from core.portfolio.security_identity import resolve_market
 
@@ -68,6 +68,12 @@ def _flow(report: YearlyReport) -> Optional[Dict[str, Any]]:
     }
 
 
+def _with_margins(flow: Mapping[str, Any]) -> Dict[str, Any]:
+    """Worked out on the way out, so profiles already kept have them too."""
+    revenue = Decimal(flow["revenue"])
+    return {**flow, "stages": [{**s, "margin_pct": str(margin_pct(Decimal(s["amount"]), revenue))} for s in flow["stages"]]}
+
+
 class CompanyProfileService:
     def __init__(
         self, resolver: AssetResolverPort, source: CompanyProfileSourcePort, store: CompanyProfileStorePort,
@@ -96,7 +102,8 @@ class CompanyProfileService:
             if kept is None or "income_flow" not in kept or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
                 kept = self._ask(symbol, market, kept or {})
                 self._store.save(symbol, kept)
-        return {**kept, "ticker": clean}
+        flow = kept["income_flow"]
+        return {**kept, "ticker": clean, "income_flow": flow and _with_margins(flow)}
 
     def _ask(self, symbol: str, market: str, before: Mapping[str, Any]) -> Dict[str, Any]:
         """What a source does not answer stays as it was."""

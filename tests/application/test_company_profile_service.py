@@ -56,7 +56,8 @@ def test_a_profile_is_read_once_and_kept(desk):
 def test_the_flow_says_whether_the_parts_are_of_the_same_revenue(desk):
     flow = desk.get("T01")["income_flow"]
     assert (flow["revenue"], flow["revenue_change_pct"], flow["split_fits"]) == ("1000", "5.5", True)
-    assert flow["stages"] == [{"kind": "net", "amount": "100", "change_pct": None, "items": [{"kind": "cost", "label": "Costs", "amount": "-900", "change_pct": "3"}]}]
+    assert flow["stages"] == [{"kind": "net", "amount": "100", "change_pct": None, "margin_pct": "10.0", "items": [{"kind": "cost", "label": "Costs", "amount": "-900", "change_pct": "3"}]}]
+    assert "margin_pct" not in desk.store["T01"]["income_flow"]["stages"][0]
     desk.source.split = D(980)
     assert desk.get("T03")["income_flow"]["split_fits"] is False
 
