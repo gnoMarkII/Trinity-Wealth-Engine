@@ -5790,6 +5790,11 @@ export interface components {
             /** High Years */
             high_years: number;
             /**
+             * High Years Without Goodwill
+             * @description The same count without the price paid for other companies; not part of the level
+             */
+            high_years_without_goodwill: number;
+            /**
              * Is Falling
              * @description The last three years are far below those before them
              */
@@ -20243,6 +20248,11 @@ export interface components {
         YearlyReturnDTO: {
             /** End */
             end: string;
+            /**
+             * Fiscal Year
+             * @description As the company calls it
+             */
+            fiscal_year: number;
             /**
              * Return Pct
              * @description Operating profit on assets less current liabilities, before tax

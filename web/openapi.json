@@ -15085,6 +15085,11 @@
             "type": "integer",
             "title": "High Years"
           },
+          "high_years_without_goodwill": {
+            "type": "integer",
+            "title": "High Years Without Goodwill",
+            "description": "The same count without the price paid for other companies; not part of the level"
+          },
           "is_falling": {
             "type": "boolean",
             "title": "Is Falling",
@@ -15139,6 +15144,7 @@
           "level",
           "high_pct",
           "high_years",
+          "high_years_without_goodwill",
           "is_falling",
           "years"
         ],
@@ -50610,6 +50616,11 @@
             "type": "string",
             "title": "End"
           },
+          "fiscal_year": {
+            "type": "integer",
+            "title": "Fiscal Year",
+            "description": "As the company calls it"
+          },
           "return_pct": {
             "type": "number",
             "title": "Return Pct",
@@ -50619,6 +50630,7 @@
         "type": "object",
         "required": [
           "end",
+          "fiscal_year",
           "return_pct"
         ],
         "title": "YearlyReturnDTO"

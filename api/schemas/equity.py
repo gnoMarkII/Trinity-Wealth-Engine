@@ -261,6 +261,7 @@ class IncomeFlowDTO(BaseModel):
 
 class YearlyReturnDTO(BaseModel):
     end: str
+    fiscal_year: int = Field(description="As the company calls it")
     return_pct: float = Field(description="Operating profit on assets less current liabilities, before tax")
 
 
@@ -268,6 +269,7 @@ class AdvantageDTO(BaseModel):
     level: Literal["clear", "some", "not_seen", "few_years", "no_measure"] = Field(description="How often the return was high")
     high_pct: float = Field(description="The least that counts as a high return")
     high_years: int
+    high_years_without_goodwill: int = Field(description="The same count without the price paid for other companies; not part of the level")
     is_falling: bool = Field(description="The last three years are far below those before them")
     years: list[YearlyReturnDTO] = Field(description="Oldest first; the latest can be a year behind for companies abroad")
     margin_middle_pct: Optional[float] = Field(default=None, description="Operating margin")

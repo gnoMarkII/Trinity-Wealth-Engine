@@ -74,11 +74,17 @@ def test_a_profile_from_before_there_was_a_part_is_read_again(desk, part):
     assert desk.get("T01")[part] and desk.source.asked.count("summary") == 1
 
 
+def test_a_past_from_before_goodwill_was_known_is_read_again(desk):
+    desk.get("T01")
+    del desk.store["T01"]["advantage"]["high_years_without_goodwill"]
+    assert desk.get("T01")["advantage"]["high_years_without_goodwill"] == 10 and desk.source.asked.count("accounts") == 2
+
+
 def test_the_past_is_graded_and_the_rank_is_always_the_latest(desk):
     past = desk.get("T01")["advantage"]
-    assert past.pop("years") == [{"end": f"{y}-12-31", "return_pct": "20.0"} for y in range(2017, 2027)]
+    assert past.pop("years") == [{"end": f"{y}-12-31", "fiscal_year": y, "return_pct": "20.0"} for y in range(2017, 2027)]
     assert past == {
-        "level": "clear", "high_pct": "15", "high_years": 10, "is_falling": False, "margin_middle_pct": "25.0", "margin_lowest_pct": "25.0",
+        "level": "clear", "high_pct": "15", "high_years": 10, "high_years_without_goodwill": 10, "is_falling": False, "margin_middle_pct": "25.0", "margin_lowest_pct": "25.0",
         "sector_percentile": 91.5,
     }
     assert "sector_percentile" not in desk.store["T01"]["advantage"]

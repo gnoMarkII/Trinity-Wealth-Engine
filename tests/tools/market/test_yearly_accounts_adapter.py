@@ -25,8 +25,50 @@ def test_full_years_from_yearly_reports():
     quarter = {**_entry(2026, 60), "start": "2026-10-01"}
     facts = _facts(**_balance(), OperatingIncomeLoss=[_entry(2025, 150), quarter, _entry(2026, 200), _entry(2026, 9, form="10-Q")], Revenues=[_entry(2026, 800)])
     assert accounts_of(facts) == [
-        YearOfAccounts(date(2025, 12, 31), D(150), D(1100), D(100), None), YearOfAccounts(date(2026, 12, 31), D(200), D(1100), D(100), D(800)),
+        YearOfAccounts(date(2025, 12, 31), D(150), D(1100), D(100), None, None, 2025),
+        YearOfAccounts(date(2026, 12, 31), D(200), D(1100), D(100), D(800), None, 2026),
     ]
+
+
+def test_goodwill_is_read():
+    assert [a.goodwill for a in accounts_of(_facts(**_balance(), Goodwill=[_entry(2026, 300, start=False)]))] == [None, 300]
+
+
+YEARS = range(2020, 2027)
+BEFORE_TAX = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+
+
+def _every(amount):
+    return [_entry(y, amount) for y in YEARS]
+
+
+def test_a_missing_profit_is_what_is_left_of_the_gross_when_the_rest_adds_up():
+    lines = {"GrossProfit": _every(500), "SellingGeneralAndAdministrativeExpense": _every(300), BEFORE_TAX: _every(215), "InterestPaidNet": _every(9)}
+    beside = {"InterestIncomeExpenseNonoperatingNet": _every(-5), "OtherNonoperatingIncomeExpense": _every(20)}
+    assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines, **beside))} == {200}
+    # Without the other items there may be a cost that is not known, such as research
+    assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines))} == {224}
+
+
+def test_interest_paid_stands_in_only_for_enough_years():
+    lines = {BEFORE_TAX: _every(100), "InterestPaidNet": _every(9)}
+    assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines))} == {109}
+    assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines, OperatingIncomeLoss=_every(130)))} == {130}
+    lines["InterestPaidNet"] = lines["InterestPaidNet"][1:]
+    assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines))} == {None}
+
+
+@pytest.mark.parametrize("ends, names, expected", [
+    (["2025-01-31", "2026-01-31"], [2024, 2025], [2024, 2025]),
+    (["2025-01-31", "2026-01-31"], [2025, 2026], [2025, 2026]),
+    (["2024-01-31", "2025-01-31", "2026-01-31"], [2024, 2025, 2025], [2024, 2025, 2026]),  # one is wrong
+    (["2026-01-02", "2026-12-31"], [2026, 2026], [2025, 2026]),
+    (["2025-06-30", "2026-06-30"], [2025, 2025], [2025, 2026]),
+])
+def test_a_year_has_the_name_from_the_reports(ends, names, expected):
+    entries = [{"end": e, "val": 1100, "form": "10-K", "filed": f"{e[:4]}-12-31", "accn": e, "fy": n} for e, n in zip(ends, names)]
+    entries.append({**entries[0], "accn": ends[-1], "fy": names[-1], "filed": entries[-1]["filed"]})  # given again a year later
+    assert [a.fiscal_year for a in accounts_of(_facts(Assets=entries))] == expected
 
 
 def test_a_later_report_corrects_a_year_whatever_the_order():
@@ -36,8 +78,7 @@ def test_a_later_report_corrects_a_year_whatever_the_order():
 
 
 def test_profit_before_interest_stands_in_for_all_years_or_none():
-    before_tax = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
-    facts = _facts(**_balance(), OperatingIncomeLoss=[_entry(2025, 500)], InterestExpense=[_entry(2025, 10)], InterestExpenseNonoperating=[_entry(2026, 20)], **{before_tax: [_entry(2025, 100), _entry(2026, 100)]})
+    facts = _facts(**_balance(), OperatingIncomeLoss=[_entry(2025, 500)], InterestExpense=[_entry(2025, 10)], InterestExpenseNonoperating=[_entry(2026, 20)], **{BEFORE_TAX: [_entry(2025, 100), _entry(2026, 100)]})
     assert [a.operating_profit for a in accounts_of(facts)] == [110, 120]
     facts["OperatingIncomeLoss"]["units"]["USD"].append(_entry(2026, 600))
     assert [a.operating_profit for a in accounts_of(facts)] == [500, 600]

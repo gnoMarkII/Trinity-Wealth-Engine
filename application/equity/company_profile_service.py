@@ -81,9 +81,17 @@ def _advantage(accounts: Sequence[YearOfAccounts], today: date) -> Optional[Dict
     margins = found.middle_and_lowest_margin()
     return {
         "level": found.level, "high_pct": str(HIGH), "high_years": found.high_years, "is_falling": found.is_falling,
-        "years": [{"end": y.end.isoformat(), "return_pct": str(y.return_pct)} for y in found.years],
+        "high_years_without_goodwill": found.high_years_without_goodwill,
+        "years": [{"end": y.end.isoformat(), "fiscal_year": y.fiscal_year, "return_pct": str(y.return_pct)} for y in found.years],
         "margin_middle_pct": str(margins[0]) if margins else None, "margin_lowest_pct": str(margins[1]) if margins else None,
     }
+
+
+def _has_all_parts(kept: Mapping[str, Any]) -> bool:
+    """False for a profile kept before one of the parts existed, which has to be read again."""
+    if not {"income_flow", "advantage"} <= kept.keys():
+        return False
+    return kept["advantage"] is None or "high_years_without_goodwill" in kept["advantage"]
 
 
 def _with_margins(flow: Mapping[str, Any]) -> Dict[str, Any]:
@@ -118,8 +126,7 @@ class CompanyProfileService:
         # A page opened twice asks the sources once
         with lock:
             kept = self._store.load(symbol)
-            # Profiles kept before these parts existed are read again
-            if kept is None or not {"income_flow", "advantage"} <= kept.keys() or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
+            if kept is None or not _has_all_parts(kept) or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
                 kept = self._ask(symbol, market, kept or {})
                 self._store.save(symbol, kept)
         flow, past = kept["income_flow"], kept["advantage"]

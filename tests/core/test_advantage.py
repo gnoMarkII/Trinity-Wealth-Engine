@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 
@@ -79,3 +80,18 @@ def test_margins_need_every_year():
     assert advantage(years, TODAY).middle_and_lowest_margin() == (D("20.0"), D("5.0"))
     years[3] = YearOfAccounts(years[3].end, D(200), D(1100), D(100))
     assert advantage(years, TODAY).middle_and_lowest_margin() is None
+
+
+def test_goodwill_is_counted_beside_the_level_and_never_in_it():
+    bought = [replace(a, goodwill=D(500)) for a in _years(*[8] * 7, 7, -1, 20)]
+    found = advantage(bought, TODAY)
+    assert (found.level, found.high_years, found.high_years_without_goodwill) == ("not_seen", 1, 8)
+    all_bought = [replace(a, goodwill=D(1200)) for a in _years(*[1] * 9, -1)]
+    assert advantage(all_bought, TODAY).high_years_without_goodwill == 9  # a loss is no return, whatever was paid
+    assert advantage(_years(*[20] * 10), TODAY).high_years_without_goodwill == 10
+
+
+def test_a_year_has_the_name_the_company_gives_it():
+    years = _years(*[20] * 10)
+    years[-1] = replace(years[-1], fiscal_year=2025)
+    assert [y.fiscal_year for y in advantage(years, TODAY).years[-2:]] == [2025, 2025]

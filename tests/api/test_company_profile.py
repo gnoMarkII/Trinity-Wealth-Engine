@@ -12,7 +12,7 @@ FOUND = {
         "stages": [{"kind": "net", "amount": "100.5", "change_pct": "2.5", "margin_pct": "10.1", "items": [{"kind": None, "label": "Freight", "amount": "-899.5", "change_pct": None}]}],
     },
     "advantage": {
-        "level": "some", "high_pct": "15", "high_years": 5, "is_falling": True, "years": [{"end": "2026-12-31", "return_pct": "-4.5"}],
+        "level": "some", "high_pct": "15", "high_years": 5, "high_years_without_goodwill": 6, "is_falling": True, "years": [{"end": "2027-01-31", "fiscal_year": 2026, "return_pct": "-4.5"}],
         "margin_middle_pct": None, "margin_lowest_pct": None, "sector_percentile": 91.5,
     },
     "ask_again_at": "x",
@@ -39,5 +39,5 @@ def test_company_profile_route():
     assert body["revenue_parts"] == [{"kind": "place", "name": None, "percent": 12.5}]
     assert body["income_flow"]["stages"][0]["items"] == [{"kind": None, "label": "Freight", "amount": -899.5, "change_pct": None}]
     assert body["income_flow"]["stages"][0]["margin_pct"] == 10.1
-    assert (body["advantage"]["years"][0]["return_pct"], body["advantage"]["high_pct"]) == (-4.5, 15)
+    assert (body["advantage"]["years"][0]["return_pct"], body["advantage"]["high_pct"], body["advantage"]["years"][0]["fiscal_year"]) == (-4.5, 15, 2026)
     assert body["revenue_year"] is None and "summary_of" not in body

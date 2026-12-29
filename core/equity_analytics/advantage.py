@@ -33,11 +33,14 @@ class YearOfAccounts:
     assets: Decimal
     current_liabilities: Optional[Decimal]
     revenue: Optional[Decimal] = None
+    goodwill: Optional[Decimal] = None  # paid for other companies above the value of what they own
+    fiscal_year: Optional[int] = None  # as the company calls it, where that is not the year of `end`
 
 
 @dataclass(frozen=True)
 class YearlyReturn:
     end: date
+    fiscal_year: int
     return_pct: Decimal
     margin_pct: Optional[Decimal]
 
@@ -48,6 +51,8 @@ class Advantage:
     years: Tuple[YearlyReturn, ...] = ()  # oldest first
     high_years: int = 0  # with a return of at least HIGH
     is_falling: bool = False
+    # The same count for the business alone. Shown beside the level and never part of it: the money was really spent.
+    high_years_without_goodwill: int = 0
 
     def middle_and_lowest_margin(self) -> Optional[Tuple[Decimal, Decimal]]:
         margins = [y.margin_pct for y in self.years if y.margin_pct is not None]
@@ -61,14 +66,15 @@ def advantage(accounts: Sequence[YearOfAccounts], today: date) -> Advantage:
     if rows[-1].current_liabilities is None or all(a.operating_profit is None for a in rows):
         return Advantage("no_measure")
     rows = [a for a in rows if (rows[-1].end - a.end).days < MOST_YEARS * 365.25 - 180]
-    returns, years = [], []
+    returns, years, alone = [], [], 0
     for a in rows:
         capital = a.assets - a.current_liabilities if a.current_liabilities is not None else Decimal(0)
         if a.operating_profit is None or capital <= 0:
             continue
         returns.append(a.operating_profit / capital * 100)
         margin = (a.operating_profit / a.revenue * 100).quantize(_TENTH) if a.revenue and a.revenue > 0 else None
-        years.append(YearlyReturn(a.end, returns[-1].quantize(_TENTH), margin))
+        alone += a.operating_profit > 0 and a.operating_profit * 100 >= HIGH * (capital - (a.goodwill or 0))
+        years.append(YearlyReturn(a.end, a.fiscal_year or a.end.year, returns[-1].quantize(_TENTH), margin))
     if len(returns) < FEWEST_YEARS or years[-1].end != rows[-1].end:
         return Advantage("few_years", tuple(years))
     high, good = (sum(r >= least for r in returns) for least in (HIGH, GOOD))
@@ -79,4 +85,4 @@ def advantage(accounts: Sequence[YearOfAccounts], today: date) -> Advantage:
     else:
         level = "not_seen"
     before, now = median(returns[:-RECENT]), median(returns[-RECENT:])
-    return Advantage(level, tuple(years), high, before > 0 and before - now > WORSE_BY and now < before * WORSE_SHARE)
+    return Advantage(level, tuple(years), high, before > 0 and before - now > WORSE_BY and now < before * WORSE_SHARE, alone)

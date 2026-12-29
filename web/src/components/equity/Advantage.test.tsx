@@ -6,8 +6,8 @@ import { Advantage } from './Advantage'
 type Past = NonNullable<CompanyProfileDTO['advantage']>
 const RETURNS = [20, 16, 15, 14.6, -4.4, 31]
 const PAST: Past = {
-  level: 'clear', high_pct: 15, high_years: 4, is_falling: false, margin_middle_pct: 26.4, margin_lowest_pct: -2.1, sector_percentile: 96.97,
-  years: RETURNS.map((return_pct, i) => ({ end: `${2021 + i}-12-31`, return_pct })),
+  level: 'clear', high_pct: 15, high_years: 4, high_years_without_goodwill: 4, is_falling: false, margin_middle_pct: 26.4, margin_lowest_pct: -2.1, sector_percentile: 96.97,
+  years: RETURNS.map((return_pct, i) => ({ end: `${2022 + i}-01-31`, fiscal_year: 2021 + i, return_pct })),
 }
 const show = (more: Partial<Past> = {}) => render(<Advantage past={{ ...PAST, ...more }} />).container
 
@@ -15,19 +15,23 @@ describe('Advantage', () => {
   it('gives a level with the years behind it and up to when they go', () => {
     const box = show()
     expect(screen.getByText('เห็นชัดในตัวเลข')).toHaveClass('text-emerald-800')
-    expect(box).toHaveTextContent('ถึง 15% ใน 4 จาก 6 ปี · เส้นประคือ 15% · ข้อมูลถึงปีบัญชี 31 ธ.ค. 2026')
+    expect(box).toHaveTextContent('ถึง 15% ใน 4 จาก 6 ปี · เส้นประคือ 15% · ข้อมูลถึงปีบัญชี 2026 (สิ้นสุด 31 ม.ค. 2027)')
     expect(within(screen.getByRole('list', { name: 'ผลตอบแทนต่อเงินทุนรายปี' })).getAllByRole('listitem').map((l) => l.textContent)).toEqual([
       '20%2021', '16%2022', '15%2023', '14.6%2024', '−4%2025', '31%2026',
     ])
     expect(box).toHaveTextContent('ปีกลาง ๆ 26.4% ปีที่ต่ำสุด −2.1%')
     expect(box).toHaveTextContent('ดีกว่า 97% ของหุ้นสหรัฐฯ')
     expect(box).not.toHaveTextContent('ลดลงมาก')
+    expect(box).toHaveTextContent('22 จาก 34 บริษัท')
+    expect(box).not.toHaveTextContent('ค่าความนิยม')
   })
 
   it('does not call a low return a lack of advantage, and tells of a fall', () => {
-    const box = show({ level: 'not_seen', is_falling: true, sector_percentile: null, margin_middle_pct: null, margin_lowest_pct: null })
+    const box = show({ level: 'not_seen', high_years_without_goodwill: 6, is_falling: true, sector_percentile: null, margin_middle_pct: null, margin_lowest_pct: null })
     expect(screen.getByText('ไม่เห็นในตัวเลข')).not.toHaveClass('text-emerald-800')
     expect(box).toHaveTextContent('ไม่ได้แปลว่าไม่มี')
+    expect(box).toHaveTextContent('ถ้าไม่นับค่าความนิยมจากการซื้อกิจการ จะถึง 15% ใน 6 จาก 6 ปี (ไม่มีผลต่อระดับ)')
+    expect(box).toHaveTextContent('15 จาก 79 บริษัท')
     expect(box).toHaveTextContent('3 ปีล่าสุดลดลงมาก')
     expect(box).not.toHaveTextContent('ในกลุ่มเดียวกัน')
     expect(box).not.toHaveTextContent('ปีที่ต่ำสุด')

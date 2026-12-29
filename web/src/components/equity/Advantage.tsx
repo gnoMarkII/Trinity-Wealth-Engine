@@ -6,6 +6,9 @@ type Past = NonNullable<CompanyProfileDTO['advantage']>
 const LEVELS: Record<Past['level'], string> = {
   clear: 'เห็นชัดในตัวเลข', some: 'เห็นบ้างในตัวเลข', not_seen: 'ไม่เห็นในตัวเลข', few_years: 'ข้อมูลไม่พอ', no_measure: 'วิธีนี้ใช้ไม่ได้',
 }
+/** Of the companies that had the level by the end of 2019, how many had a high return in 2021-2025. Measured on
+ * 2026-12-29 with 300 random US stocks, 136 of which could be followed; measure again when the rule changes. */
+const HELD = { clear: [22, 34], some: [7, 23], not_seen: [15, 79] } as const
 const HEIGHT = 72 // of the bars, in pixels
 const percent = (value: number, digits = 0) => `${value < 0 && Number(value.toFixed(digits)) !== 0 ? '−' : ''}${Math.abs(value).toFixed(digits)}%`
 
@@ -34,7 +37,7 @@ function Bars({ past }: { past: Past }) {
                   {percent(y.return_pct, digits)}
                 </span>
               </div>
-              <span className="block text-[11px] text-slate-600">{y.end.slice(0, 4)}</span>
+              <span className="block text-[11px] text-slate-600">{y.fiscal_year}</span>
             </li>
           )
         })}
@@ -46,8 +49,8 @@ function Bars({ past }: { past: Past }) {
 
 /** What the past says about an advantage over competitors. A level and never a score, because there is no agreed way to count it. */
 export function Advantage({ past }: { past: Past }) {
-  const isGraded = past.level === 'clear' || past.level === 'some' || past.level === 'not_seen'
   const last = past.years.at(-1)
+  const held = past.level === 'few_years' || past.level === 'no_measure' ? null : HELD[past.level]
   return (
     <section aria-labelledby="advantage-title" className="mt-5 border-t border-edge/70 pt-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -58,11 +61,11 @@ export function Advantage({ past }: { past: Past }) {
       </div>
       {past.level === 'few_years' && <p className="mt-2 text-sm text-slate-700">มีงบรายปีที่ใช้ได้ไม่ถึง 7 ปี จึงยังบอกไม่ได้ว่าทำได้ดีต่อเนื่องไหม</p>}
       {past.level === 'no_measure' && <p className="mt-2 text-sm text-slate-700">งบของบริษัทนี้ไม่มีรายการที่ต้องใช้คำนวณ ซึ่งพบบ่อยในธนาคารและประกัน</p>}
-      {isGraded && last && (
+      {held && last && (
         <>
           <p className="mt-2 text-sm text-slate-800">
             ผลตอบแทนต่อเงินทุนถึง {percent(past.high_pct)} ใน <strong>{past.high_years} จาก {past.years.length} ปี</strong>
-            <span className="text-xs text-slate-600"> · เส้นประคือ {percent(past.high_pct)} · ข้อมูลถึงปีบัญชี {longDay(last.end)}</span>
+            <span className="text-xs text-slate-600"> · เส้นประคือ {percent(past.high_pct)} · ข้อมูลถึงปีบัญชี {last.fiscal_year} (สิ้นสุด {longDay(last.end)})</span>
           </p>
           {past.is_falling && <p className="mt-1 text-sm font-semibold text-amber-800">3 ปีล่าสุดลดลงมากจากช่วงก่อนหน้า</p>}
           <Bars past={past} />
@@ -71,8 +74,15 @@ export function Advantage({ past }: { past: Past }) {
               <li>กำไรดำเนินงานต่อรายได้ ปีกลาง ๆ {percent(past.margin_middle_pct, 1)} ปีที่ต่ำสุด {percent(past.margin_lowest_pct, 1)}</li>
             )}
             {past.sector_percentile != null && <li>ทำกำไรจากสินทรัพย์ได้ดีกว่า {percent(past.sector_percentile)} ของหุ้นสหรัฐฯ ในกลุ่มเดียวกัน (เฉลี่ย 5 ปี)</li>}
+            {past.high_years_without_goodwill > past.high_years && (
+              <li>ถ้าไม่นับค่าความนิยมจากการซื้อกิจการ จะถึง {percent(past.high_pct)} ใน {past.high_years_without_goodwill} จาก {past.years.length} ปี (ไม่มีผลต่อระดับ)</li>
+            )}
             {past.level === 'not_seen' && <li>ไม่ได้แปลว่าไม่มี บริษัทที่ลงทุนหนักหรือซื้อกิจการมากอาจยังไม่เห็นผลในตัวเลข</li>}
           </ul>
+          <p className="mt-2 text-sm text-slate-700">
+            ทดสอบย้อนหลัง: หุ้นที่ได้ระดับนี้ตอนสิ้นปี 2019 ทำได้ถึง {percent(past.high_pct)} ในปี 2021–2025 (ค่ากลาง) <strong>{held[0]} จาก {held[1]} บริษัท</strong>
+            <span className="text-xs text-slate-600"> · นับเฉพาะบริษัทที่ยังอยู่ในตลาด</span>
+          </p>
           <p className="mt-2 text-xs text-slate-600">
             ผลตอบแทนต่อเงินทุน = กำไรดำเนินงาน ÷ (สินทรัพย์ − หนี้สินหมุนเวียน) ก่อนภาษี · อดีตไม่ได้รับประกันอนาคต และไม่ได้ใช้ในคะแนนหุ้นหรือคำแนะนำ
           </p>
