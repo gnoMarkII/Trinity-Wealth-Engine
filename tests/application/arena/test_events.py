@@ -302,6 +302,29 @@ def test_two_events_for_the_same_open_see_each_other(holding):
     assert symbol not in {p["symbol"] for p in second["your_portfolio"]}
 
 
+def test_a_stock_bought_in_an_event_keeps_that_reason_and_one_only_trimmed_its_old_one(holding):
+    first = {p.symbol: p.reason for d in holding.store.decisions(1) if d.contestant_id == "ai-value" for p in d.picks}
+    sold, trimmed = list(first)[:2]
+    listed = {}
+
+    def swap(usual):
+        data = next(json.loads(sent) for s, t, sent, _ in reversed(holding.ai.calls) if (s, t) == ("value", "event"))
+        new = next(row[0] for row in data["your_list"]["rows"] if row[0] not in first)
+        listed["new"] = new
+        change = lambda symbol, to, why: {"symbol": symbol, "to_weight_pct": to, "why": why, "cites": cites()}
+        return {"changes": [change(sold, 0, "ขายทิ้ง"), change(trimmed, 5, "ลดลง"), change(new, 5, "ถูกลงมาก")], "why": "สลับตัว"}
+
+    holding.ai.replace["value", "event"] = [swap]
+    holding.service.announce("ข่าวใหญ่ของโลก", "", "")
+    holding.at(WED, 8)
+    assert answers(holding)["ai-value"].status == "changed"
+    holding.at(FRI, 8)
+    told = books(holding).bought("ai-value")
+    assert (told[trimmed]["bought_because"], told[trimmed]["decided_on"]) == (first[trimmed], "2027-01-04")
+    assert (told[listed["new"]]["bought_because"], told[listed["new"]]["decided_on"]) == ("ถูกลงมาก", "2027-01-06")
+    assert told[listed["new"]]["change_since_pct"] is not None
+
+
 def test_nothing_is_asked_when_the_next_open_belongs_to_a_new_round(holding):
     last = date(2027, 1, 29)  # Friday, the last session of January
     holding.at(last, 8)

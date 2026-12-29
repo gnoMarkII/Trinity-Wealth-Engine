@@ -93,3 +93,9 @@ def test_a_moat_is_judged_only_where_the_business_is_known():
     assert wrong_moat("wide", ["switching"], "Office 365 ทำรายได้ 31%", [*cites, ("product_pct.Office 365", D("30.7"))], parts) == []
     unknown = make_card("T1", "Test", "Tech", {}, [], Research(values))
     assert wrong_moat("wide", ["brand"], "x", cites, unknown) and wrong_moat("unclear", [], "", [], unknown) == []
+
+
+def test_a_sentence_may_repeat_a_warning_and_the_day_of_the_results():
+    card = make_card("AAA", "Test A", "Energy", {"beta": D("1.1")}, ["ผู้บริหารขายหุ้นเกิน 20 ล้านดอลลาร์"], None, "2027-01-28")
+    assert wrong_numbers("ขายเกิน 20 ล้าน และประกาศงบวันที่ 28 มกราคม 2027", card.numbers()) == []
+    assert wrong_numbers("ขายเกิน 30 ล้าน", card.numbers()) == ["30 in the text is not a value of this stock"]

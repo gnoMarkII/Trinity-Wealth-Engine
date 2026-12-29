@@ -35,6 +35,7 @@ function Round({ round, isAi, revealAfter }: { round: ArenaStockRoundDTO; isAi: 
           <Step title={`โน้ต: ${VIEWS[note.view]}`}>
             <p><strong className="text-emerald-700">ข้อดี</strong> {note.good}</p>
             <p><strong className="text-rose-700">ข้อเสีย</strong> {note.bad}</p>
+            {note.news && <p><strong>ข่าวและงบที่จะออก</strong> {note.news}</p>}
             {note.moat && <Moat moat={note.moat} />}
           </Step>
         )}

@@ -6583,6 +6583,26 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ArenaHeldDTO */
+        ArenaHeldDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /** Weight Pct */
+            weight_pct: number;
+            /**
+             * Bought Because
+             * @description As the AI was reminded of it
+             */
+            bought_because?: string | null;
+            /** Decided On */
+            decided_on?: string | null;
+            /** Change Since Pct */
+            change_since_pct?: number | null;
+        };
         /** ArenaHistoryDTO */
         ArenaHistoryDTO: {
             /**
@@ -6750,6 +6770,11 @@ export interface components {
             good: string;
             /** Bad */
             bad: string;
+            /**
+             * News
+             * @description What headlines and results to come change; null when nothing, or before it was asked for
+             */
+            news?: string | null;
             /**
              * View
              * @enum {string}
@@ -7017,7 +7042,7 @@ export interface components {
              * @description By contestant, after the first trades of the round
              */
             holdings: {
-                [key: string]: components["schemas"]["schemas__arena_schemas__ArenaWeightDTO__2"][];
+                [key: string]: components["schemas"]["ArenaWeightDTO"][];
             };
         };
         /** ArenaReplayDTO */
@@ -7446,6 +7471,16 @@ export interface components {
              * @description Only those it saw
              */
             topics: components["schemas"]["ArenaTopicDTO"][];
+            /**
+             * Next Earnings
+             * @description Expected day of the next results
+             */
+            next_earnings?: string | null;
+            /**
+             * Headlines
+             * @description Null when they were not shown or could not be read
+             */
+            headlines?: components["schemas"]["ArenaHeadlineDTO"][] | null;
         };
         /** ArenaSeenValueDTO */
         ArenaSeenValueDTO: {
@@ -7774,7 +7809,7 @@ export interface components {
              * Held
              * @description Before the round
              */
-            held: components["schemas"]["schemas__arena_schemas__ArenaWeightDTO__1"][];
+            held: components["schemas"]["ArenaHeldDTO"][];
             /** @description Of an AI, the same all season */
             instructions?: components["schemas"]["ArenaInstructionsDTO"] | null;
             economy?: components["schemas"]["ArenaEconomyDTO"] | null;
@@ -7888,6 +7923,13 @@ export interface components {
             last_day: string;
             /** Lines */
             lines: string[];
+        };
+        /** ArenaWeightDTO */
+        ArenaWeightDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Weight Pct */
+            weight_pct: number;
         };
         /** ArenaWhoDTO */
         ArenaWhoDTO: {
@@ -20107,24 +20149,6 @@ export interface components {
             /** Excess Pct */
             excess_pct: number;
             origin?: components["schemas"]["ArenaOriginDTO"] | null;
-        };
-        /** ArenaWeightDTO */
-        schemas__arena_schemas__ArenaWeightDTO__1: {
-            /** Symbol */
-            symbol: string;
-            /** Name */
-            name: string;
-            /** Sector */
-            sector?: string | null;
-            /** Weight Pct */
-            weight_pct: number;
-        };
-        /** ArenaWeightDTO */
-        schemas__arena_schemas__ArenaWeightDTO__2: {
-            /** Symbol */
-            symbol: string;
-            /** Weight Pct */
-            weight_pct: number;
         };
     };
     responses: never;

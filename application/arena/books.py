@@ -9,14 +9,16 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from functools import cached_property
+from math import prod
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from application.arena.ports import ArenaStorePort, EventAnswer, EventBatch, Round, Season
 from application.arena.readiness import WITHOUT, event_lacking
 from core.arena.ledger import replay
-from core.arena.models import Adjustment, BookResult, Correction, Pick, Rebalance, Session
+from core.arena.models import Adjustment, Bar, BookResult, Correction, Pick, Rebalance, Session
 from core.arena.pickers import book_picks
 from core.arena.rules import next_session
+from core.arena.stock_card import shown
 
 HUNDRED = Decimal(100)
 
@@ -81,6 +83,24 @@ class SeasonBooks:
         return replay(
             orders, sessions, self.season.rules, drawdown_rule=True, corrections=corrections, settlements=self.settlements,
         )
+
+    def bought(self, name: str) -> Dict[str, Dict[str, Any]]:
+        """Of every stock: why it was last chosen, when that was traded, and what the price has done since."""
+        fills = {r.number: r.fill_on for r in self.rounds}
+        why = [(fills[d.round_number], p.symbol, p.reason) for d in self.decisions if d.contestant_id == name for p in d.picks]
+        # An event that only trims or adds to a stock leaves the reason for holding it as it was
+        why += [
+            (order.fill_on, c.symbol, c.reason) for _, order in self.adjustments(name) for c in order.changes
+            if not c.from_weight and c.to_weight
+        ]
+        found = {}
+        for day, symbol, reason in sorted(why):
+            change = change_since({s.day: s.bars[symbol] for s in self.sessions if symbol in s.bars}, day)
+            late = [c.amount for c in self.corrections if (c.symbol, c.kind) == (symbol, "split") and c.ex_day > day]
+            if change is not None and late:
+                change = shown((prod(late) * (change / 100 + 1) - 1) * 100)
+            found[symbol] = {"bought_because": reason, "decided_on": day.isoformat(), "change_since_pct": change}
+        return found
 
     # --- shadows ---------------------------------------------------------------------------------
 
@@ -193,6 +213,18 @@ class SeasonBooks:
         with_it = self.work_out(name, sessions).days
         base = next((d.value for d in reversed(with_it) if d.day < answer.fill_on), self.season.rules.start_cash)
         return (with_it[-1].value - self.work_out(name, sessions, adjustments=without).days[-1].value) / base * HUNDRED
+
+
+def change_since(bars: Mapping[date, Bar], opened: date) -> Optional[Decimal]:
+    """Gain in percent, dividends included, from the open at which it was bought."""
+    days = [d for d in sorted(bars) if d >= opened]
+    if not days or bars[days[0]].open is None:
+        return None
+    first = bars[days[0]]
+    grown = first.close / first.open
+    for before, day in zip(days, days[1:]):
+        grown *= (bars[day].close + bars[day].dividend) * bars[day].split / bars[before].close
+    return shown((grown - 1) * 100)
 
 
 def held_symbols(books: Iterable[BookResult]) -> Set[str]:

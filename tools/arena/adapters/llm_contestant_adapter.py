@@ -34,6 +34,7 @@ class _Note(BaseModel):
     symbol: str
     for_: str = Field(alias="for")
     against: str
+    news: str
     view: Literal["want", "maybe", "reject"]
     moat: Literal["wide", "narrow", "none", "unclear"]
     moat_from: List[Literal["brand", "switching", "network", "cost", "licence"]]

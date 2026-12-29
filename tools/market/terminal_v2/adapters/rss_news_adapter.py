@@ -113,6 +113,24 @@ class RssNewsDiscoveryAdapter(TickerNewsPort):
             max_stale_seconds=NEWS_MAX_STALE_SECONDS,
         )
 
+    def company_news(self, symbol: str, limit: int = 20) -> List[NewsCandidate]:
+        """What Yahoo files under a US stock, else the search results. Raises when neither can be read."""
+        sym = symbol.strip().upper()
+
+        def load() -> List[NewsCandidate]:
+            url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={sym.replace('.', '-')}&region=US&lang=en-US"
+            text, _ = self._fetch_url(url, sym)
+            if items := self._parse_candidates(text, sym, default_source="Yahoo Finance RSS", source_type="yahoo_finance_rss"):
+                return items
+            found = self.get_news_candidates(sym, limit)
+            if found.status != "ok":
+                raise RuntimeError(f"news of {sym}: {found.status}")
+            return list(found.items)
+
+        return self._cache.get_or_set(
+            key=f"news:company:{sym}:{limit}", loader=load, ttl_seconds=NEWS_TTL_SECONDS, max_stale_seconds=NEWS_MAX_STALE_SECONDS,
+        )[:limit]
+
     def _build_feed_urls(self, symbol: str) -> List[Tuple[str, str]]:
         clean_sym = bare_symbol(symbol)
         is_th = resolve_market(symbol) == "TH"

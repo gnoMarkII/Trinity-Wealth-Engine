@@ -50,6 +50,7 @@ class Research:
     business: str = ""  # what the company does, in its own words
     revenue_parts: Mapping[str, Decimal] = field(default_factory=dict)  # percent of the revenue of the last full year
     revenue_year: str = ""  # its last day
+    headlines: Optional[Sequence[Mapping[str, str]]] = None  # date and title, latest first; None when they could not be read
 
     @property
     def is_sparse(self) -> bool:
@@ -72,6 +73,7 @@ def filled(first: Research, second: Research) -> Research:
         business=first.business or second.business,
         revenue_parts=first.revenue_parts or second.revenue_parts,
         revenue_year=first.revenue_year or second.revenue_year,
+        headlines=second.headlines if first.headlines is None else first.headlines,
     )
 
 
@@ -133,15 +135,24 @@ class Card:
     business: str = ""
     revenue_parts: Mapping[str, Decimal] = field(default_factory=dict)
     revenue_year: str = ""
+    headlines: Optional[Sequence[Mapping[str, str]]] = None
+    next_earnings: str = ""  # expected day of the next results
 
     def numbers(self) -> Dict[str, Decimal]:
         found = {name: v for name, v in self.values.items() if isinstance(v, Decimal)}
+        if self.next_earnings:  # so that the day may be written in a sentence
+            _, month, day = self.next_earnings.split("-")
+            found.update({"next_earnings.month": Decimal(month), "next_earnings.day": Decimal(day)})
         # The table shows how many there are, so it may be quoted like any other value
+        # A sentence may repeat what a warning says, such as "sold more than 20 million"
+        said = _written(" ".join(self.warnings))
+        found.update({f"in_warnings.{i}": Decimal(n.replace(",", "")) for i, n in enumerate(said, 1)})
         return {**found, **self.revenue_parts, "warnings": Decimal(len(self.warnings))}
 
 
 def make_card(
-    symbol: str, name: str, sector: str, screened: Mapping[str, Value], flags: Sequence[str], found: Optional[Research]
+    symbol: str, name: str, sector: str, screened: Mapping[str, Value], flags: Sequence[str], found: Optional[Research],
+    next_earnings: str = "",
 ) -> Card:
     """`screened` comes from the stock list; without `found` it is all there is."""
     research = found or Research({})
@@ -162,6 +173,7 @@ def make_card(
     return Card(
         symbol, name, sector, research.as_of, values, tuple(dict.fromkeys(warnings)), topics, research.industry, research.business,
         {name: shown(share) for name, share in research.revenue_parts.items()}, research.revenue_year,
+        research.headlines, next_earnings,
     )
 
 

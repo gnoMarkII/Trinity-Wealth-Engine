@@ -25,11 +25,11 @@ const history: ArenaHistoryDTO = {
 
 const aaa = { symbol: 'AAA', name: 'Test A', sector: 'Technology' }
 const bbb = { symbol: 'BBB', name: 'Test B', sector: 'Energy' }
-const note = { ...aaa, good: 'กำไรโต', bad: 'ราคาแพง', view: 'want' as const, listed: true, opened: ['valuation'], moat: { size: 'narrow' as const, sources: ['brand' as const, 'cost' as const], why: 'ร้านค้าติดยี่ห้อ', cites: [{ name: 'roe_5y_pct', value: 21 }, { name: 'segment_pct.Test shops', value: 70 }] } }
+const note = { ...aaa, good: 'กำไรโต', bad: 'ราคาแพง', news: 'กำลังซื้อคู่แข่ง', view: 'want' as const, listed: true, opened: ['valuation'], moat: { size: 'narrow' as const, sources: ['brand' as const, 'cost' as const], why: 'ร้านค้าติดยี่ห้อ', cites: [{ name: 'roe_5y_pct', value: 21 }, { name: 'segment_pct.Test shops', value: 70 }] } }
 const order = { ...aaa, weight_pct: 8, reason: 'ถูกกว่ามูลค่า', cites: [{ name: 'pe', value: 12 }] }
 const trail: ArenaTrailDTO = {
   season_id: 2, contestant: value, number: 2, month: '2027-02', submitted_at: '2027-02-01T05:00:00Z', fill_on: '2027-02-01', lacking: [{ what: 'calendar', state: 'missing', on: null, have: 0, of: null, names: [], thin: [] }], list_as_of: '2027-02-01',
-  reveal_after: 5, status: 'debated', seed: null, held: [{ ...bbb, weight_pct: 9 }],
+  reveal_after: 5, status: 'debated', seed: null, held: [{ ...bbb, weight_pct: 9, bought_because: 'ปันผลมั่นคง', decided_on: '2027-01-04', change_since_pct: -3.5 }],
   economy: { numbers: [{ name: 'vix', value: 17.4, day: '2027-01-29' }], report_on: '2027-01-31', regimes: [{ name: 'Reflation', pct: 50 }], risks: [], sectors_on: null, sectors: [], ahead: [] },
   proposed: [aaa, bbb], listed: [aaa],
   notes: [note, { ...bbb, good: 'ปันผลดี', bad: 'หนี้สูง', view: 'reject', listed: false, opened: [] }],
@@ -45,7 +45,7 @@ const trail: ArenaTrailDTO = {
   rejected: [{ step: 'draft', attempt: 1, gave_up: false, answered_at: '2027-02-01T04:00:00Z', problems: ['AAA: no reason'], lines: ['AAA 8%:'] }],
 }
 
-const seen = { full: true, as_of: '2027-01-29', industry: 'Test Makers', business: 'Sells test goods.', revenue_year: '2026-12-31', revenue_parts: [{ name: 'segment_pct.Test shops', value: 70, note: null }, { name: 'segment_pct.other or not split', value: 30, note: null }, { name: 'place_pct.United States', value: 100, note: null }], values: [{ name: 'pe', value: 12, note: null }, { name: 'roic_pct', value: null, note: 'ไม่มีข้อมูล' }], warnings: ['หนี้สูง'], topics: [] }
+const seen = { full: true, as_of: '2027-01-29', industry: 'Test Makers', business: 'Sells test goods.', revenue_year: '2026-12-31', revenue_parts: [{ name: 'segment_pct.Test shops', value: 70, note: null }, { name: 'segment_pct.other or not split', value: 30, note: null }, { name: 'place_pct.United States', value: 100, note: null }], values: [{ name: 'pe', value: 12, note: null }, { name: 'roic_pct', value: null, note: 'ไม่มีข้อมูล' }], warnings: ['หนี้สูง'], topics: [], next_earnings: '2027-02-18', headlines: [{ day: '2027-01-28', title: 'Test Inc. buys a rival' }] }
 const quiet = { held_pct: null, data: null, proposed: false, listed: false, note: null, draft: null, comments: [], move: null, because: [], replies: [], pick: null, formula: null, events: [], trades: [] }
 const story: ArenaStockTrailDTO = {
   ...aaa, season_id: 2, contestant: value, reveal_after: 5,
@@ -73,6 +73,8 @@ describe('ArenaHistory', () => {
       'สิ่งที่เห็นตอนนั้น', 'หุ้นที่สนใจ', 'ชั่งข้อดีข้อเสีย', 'ร่างพอร์ตก่อนถก', 'คืนถก', 'พอร์ตจริง', 'ระหว่างเดือน', 'ผลถึงตอนนี้',
     ])
     expect(screen.getByText(/เปลี่ยนเพราะความเห็นของ/)).toHaveTextContent('AI Macro: เชื่อเรื่องน้ำมัน')
+    expect(screen.getByText('เหตุผลเดิม: ปันผลมั่นคง').closest('li')).toHaveTextContent('BBB 9.0% เลือกเมื่อ 4 ม.ค. 2027 · ตั้งแต่นั้น −3.5%')
+    expect(screen.getByText(/กำลังซื้อคู่แข่ง/)).toHaveTextContent('ข่าวและงบที่จะออก กำลังซื้อคู่แข่ง')
     expect(screen.getByText(/ตอบข้อค้านของ/)).toHaveTextContent('AAA ตอบข้อค้านของ AI Macro ยังถือตามเดิมหนี้ลดลงแล้ว')
     expect(screen.getByText('คำตอบที่ถูกตีกลับ (1)')).toBeInTheDocument()
     expect(screen.getByText('AAA ไม่ได้ให้เหตุผล')).toBeInTheDocument()

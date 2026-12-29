@@ -10,6 +10,7 @@ import pytest
 from application.arena.ports import AiUnavailableError, ResearchUnavailableError
 from core.arena.debate import borrowed_stocks, draft_lists
 from core.arena.models import CONTESTANTS, Pick
+from core.arena.stock_card import NO_DATA
 from core.arena.rules import cut_to_limits, violations
 from tests.application.arena.fake_ai import SCHOOLS
 from tests.application.arena.league import RULES, START, STOCKS, League
@@ -450,6 +451,46 @@ def test_a_stock_that_left_the_list_may_be_held_but_not_bought_and_stays_private
     assert [t for t in running.store.trades(1)["ai-value"] if t.symbol == gone and t.day == FEBRUARY][0].side == "sell"
 
 
+def test_month_two_brings_back_why_a_stock_was_bought_and_what_it_did_since(running):
+    running.at(date(2027, 1, 5), 8)
+    old = {p.symbol: p.reason for p in picks_of(running, "ai-value")}
+    symbol = next(iter(old))
+    quoting = lambda usual: {**usual, "picks": [
+        {**usual["picks"][0], "symbol": symbol, "reason": "ขึ้นมาแล้ว 26%", "cites": [
+            {"name": "change_since_pct", "value": 26}, {"name": "beta", "value": 1.1},
+        ]},
+        *[p for p in usual["picks"][1:] if p["symbol"] != symbol],
+    ], "favourite": symbol}
+    running.ai.replace["value", "draft"] = [quoting]
+    calls = len(running.ai.calls)
+    running.at(FEBRUARY)
+    for task in ("shortlist", "draft", "final"):
+        told = {p["symbol"]: p for p in shown(running, "value", task)["your_portfolio"]}
+        assert told.keys() == old.keys()
+        # From the open of 4 January, 100, to the close of 29 January, 126
+        assert all((p["bought_because"], p["decided_on"], p["change_since_pct"]) == (old[s], "2027-01-04", 26) for s, p in told.items())
+    assert running.store.decisions(1) and running.ai.replace["value", "draft"] == []
+    assert next(p for p in picks_of(running, "ai-value", 2) if p.symbol == symbol).reason == "ขึ้นมาแล้ว 26%"
+    asked = [sent for school, task, sent, _ in running.ai.calls[calls:] if (school, task) == ("growth", "draft")]
+    assert not any("เหตุผลของ value" in sent for sent in asked)
+
+
+def test_results_to_come_and_headlines_stand_on_the_cards(started):
+    ahead = {s.symbol for i, s in enumerate(STOCKS) if i % 2}
+    started.stocks.earnings = {s.symbol: "2027-01-28" if s.symbol in ahead else "2027-01-02" for s in STOCKS}
+    started.research.missing = {"T05"}
+    started.at(START, 18)
+    cards = {}
+    for _, task, sent, _ in started.ai.calls:
+        if task == "notes":
+            cards.update({c["symbol"]: c for c in json.loads(sent)["cards"]})
+    assert ahead & cards.keys() and cards.keys() - ahead and "T05" in cards
+    assert all(c["next_earnings"] == ("2027-01-28" if s in ahead else NO_DATA) for s, c in cards.items())
+    assert all(c["headlines"] == ([{"date": "2026-12-30", "title": f"{s} buys a maker of test goods"}] if s != "T05" else NO_DATA) for s, c in cards.items())
+    table = shown(started, "value", "draft")["table"]
+    assert table["columns"][-1] == "next_earnings" and all(row[-1] in ("2027-01-28", NO_DATA) for row in table["rows"])
+
+
 def test_only_one_run_prepares_at_a_time(started):
     inner = {}
     def second_run(school, task):
@@ -479,3 +520,12 @@ def test_an_answer_of_yesterday_is_not_used_today(started):
     assert started.at(date(2027, 1, 5), 8)["opened_round"] == 1
     assert started.ai.count("shortlist") == asked + 4
     assert started.store.rounds(1)[0].fill_on == date(2027, 1, 5)
+
+
+def test_a_note_that_passes_over_the_headlines_is_asked_for_again(started):
+    silent = lambda usual: {**usual, "notes": [{**n, "news": " "} for n in usual["notes"]]}
+    started.ai.replace["value", "notes"] = [silent]
+    started.at(START)
+    [wrong] = [a for a in started.store.answers(1, START) if a.status == "rejected"]
+    assert wrong.step.startswith("notes") and all("no news" in p for p in wrong.problems)
+    assert {n["news"] for n in shown(started, "value", "draft")["your_notes"]} == {"ซื้อกิจการเพิ่ม"}

@@ -11,5 +11,6 @@ First "replies": "must_answer" holds what others said against stocks of your dra
 Then the portfolio:
 - If no reply is "convinced" and no comment makes you want another stock, keep the draft: "keep_draft" true, "picks" and "changes" empty, "favourite" as before.
 - Else set "keep_draft" false and give the whole new portfolio in "picks", also the stocks that stay the same, under the same "rules" as the draft: number of stocks (count them, fewer is refused, so a stock sold may need another in its place), most in one stock, most in one sector (at 10% a stock no more than 3 of the same sector), at most 100 in total, a reason and at least 2 exact values in "cites" for each.
+- "bought_because" and "next_earnings" mean what they meant for the draft, and a reason says the same things as there.
 - "table" is your own list plus the stocks in "may_borrow", which others proposed and spoke about. Hold at most "most" stocks of others, those in "already" from earlier months included. Take one over and only when a comment convinced you: each needs its own entry in "changes".
 - "changes": stocks you changed because of what another school said, except those already answered in "replies": "symbol" and "school" of that comment, copied from "comments", and "why" in one Thai sentence. Never name your own school. Leave out changes with another cause.

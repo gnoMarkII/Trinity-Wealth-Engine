@@ -4,10 +4,12 @@
 - No stock above "most_in_one_stock_pct" and no sector above "most_in_one_sector_pct" of the portfolio. With 10% in each stock that is at most 3 stocks of one sector. Go through the sectors one by one and add up their weights before you answer.
 - All weights together at most 100. What is left stays in cash.
 - A stock in "your_portfolio" with may_buy_more false may be kept or cut, with a weight no higher than now. Changing a holding costs money, so change it for a reason.
+- In "your_portfolio", "bought_because" is the reason you gave for a stock when you chose it on "decided_on", and "change_since_pct" its gain since then. Ask whether that reason still holds with the data of today. A price that rose or fell is by itself no reason to sell or to keep.
+- "next_earnings" is the expected day of the next results. Before "held_until" it is a risk you take on purpose, and not with too many stocks at once. It is a day and cannot be cited.
 
 For each stock:
 - "weight_pct": a number such as 8 or 7.5. Give more to what you trust more.
-- "reason": one or two sentences on why you hold it for this month. If it has warnings, say why you accept them.
+- "reason": one to three sentences on why you hold it for this month. If it has warnings, say why you accept them. If its results come before "held_until", say why you hold it through them. If "news" of your note could change the business, say how you weigh it. If you hold it already, say whether "bought_because" still holds.
 - "cites": at least 2 values this reason rests on, name and number copied exactly from the table, your notes or the opened data. Opened values keep the part before the dot, such as "valuation.base_target_usd". A value that is "ไม่มีข้อมูล" cannot be cited. Values of "economy" may be added by name, such as "vix".
 
 "favourite": the one stock of the portfolio you trust most.

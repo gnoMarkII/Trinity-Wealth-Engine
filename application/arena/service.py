@@ -341,7 +341,7 @@ class ArenaService:
         pool = build_pool(stocks, rules)
         number = len(rounds) + 1
         held = {c: {s: Decimal(w) for s, w in weights.items()} for c, weights in frozen["held"].items()}
-        start = RoundStart([s.symbol for s in pool], frozen["rows"], held, frozen["borrowed"], int(frozen["seed"]), frozen["macro"])
+        start = RoundStart([s.symbol for s in pool], frozen["rows"], held, frozen["borrowed"], int(frozen["seed"]), frozen["macro"], frozen["bought"])
         portfolios = work.portfolios(thinkers, start, number)
         known = {**self._stocks(season), **{s.symbol: s for s in stocks}}
         ours = self._our_picks(frozen["formula"], pool, known, rules)
@@ -415,7 +415,8 @@ class ArenaService:
             raise StockListUnavailableError("รายชื่อหุ้นจาก Screener มีไม่พอเปิดรอบ")
         held = self._weights_held(season, rounds, [c.id for c in thinkers]) if thinkers else {}
         known = {**self._stocks(season), **{s.symbol: s for s in stock_list.stocks}}
-        our_book = SeasonBooks(self._store, season, rounds).now[OURS]
+        books = SeasonBooks(self._store, season, rounds)
+        our_book = books.now[OURS]
         our_held = self._weights_held(season, rounds, [OURS])[OURS]
         rows: Dict[str, Any] = {}
         for symbol in {s.symbol for s in pool}.union(*(w.keys() for w in held.values())) if thinkers else ():
@@ -431,6 +432,7 @@ class ArenaService:
             ],
             "rows": rows,
             "held": {c: {s: str(w) for s, w in weights.items()} for c, weights in held.items()},
+            "bought": {c: {s: told for s, told in books.bought(c).items() if s in weights} for c, weights in held.items()},
             "borrowed": self._borrowed(season, rounds, [c.id for c in thinkers]),
             "seed": self._new_seed(),
             "macro": macro,

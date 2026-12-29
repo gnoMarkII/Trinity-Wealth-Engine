@@ -32,6 +32,7 @@ function Notes({ notes, chosen, onStock }: { notes: ArenaNoteDTO[]; chosen: Set<
             </p>
             <p><strong className="text-emerald-700">ข้อดี</strong> {n.good}</p>
             <p><strong className="text-rose-700">ข้อเสีย</strong> {n.bad}</p>
+            {n.news && <p><strong>ข่าวและงบที่จะออก</strong> {n.news}</p>}
             {n.moat && <Moat moat={n.moat} />}
             {n.opened.length > 0 && <p className="text-[11px] text-slate-500">เปิดอ่านเพิ่ม: {n.opened.map((t) => TOPICS[t] ?? t).join(', ')}</p>}
           </li>
@@ -116,7 +117,15 @@ export default function RoundTrail({ trail, onStock }: { trail: ArenaTrailDTO; o
         {isAi && !economy && <p>ข้อมูลเศรษฐกิจ: {NOT_KEPT}</p>}
         {trail.held.length > 0 && (
           <More title={`พอร์ตก่อนเริ่มรอบ (${trail.held.length} ตัว)`}>
-            <ul className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">{trail.held.map((h) => <li key={h.symbol}><StockButton symbol={h.symbol} onStock={onStock} /> {h.weight_pct.toFixed(1)}%</li>)}</ul>
+            <ul className="space-y-1.5 tabular-nums">
+              {trail.held.map((h) => (
+                <li key={h.symbol}>
+                  <StockButton symbol={h.symbol} onStock={onStock} /> {h.weight_pct.toFixed(1)}%
+                  {h.decided_on && <span className={MUTED}> เลือกเมื่อ {longDay(h.decided_on)}{h.change_since_pct != null && ` · ตั้งแต่นั้น ${signedPct(h.change_since_pct)}`}</span>}
+                  {h.bought_because && <span className="block">เหตุผลเดิม: {h.bought_because}</span>}
+                </li>
+              ))}
+            </ul>
           </More>
         )}
       </Step>

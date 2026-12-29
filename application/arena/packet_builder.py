@@ -148,19 +148,23 @@ def topic_shares(topics: int, groups: int) -> List[int]:
     return [topics // groups + (i < topics % groups) for i in range(groups)]
 
 
-def card_view(card: Card) -> Dict[str, Any]:
-    return {
+def card_view(card: Card, with_headlines: bool = True) -> Dict[str, Any]:
+    view = {
         "symbol": card.symbol, "name": card.name, "sector": card.sector, "industry": card.industry or NO_DATA,
         "business": card.business or NO_DATA,
         "revenue_parts": {"year_until": card.revenue_year, **card.revenue_parts} if card.revenue_parts else NO_DATA, "data_date": card.as_of,
         "values": dict(card.values), "warnings": list(card.warnings), "can_open": list(card.topics),
+        "next_earnings": card.next_earnings or NO_DATA,
     }
+    if with_headlines:
+        view["headlines"] = NO_DATA if card.headlines is None else [dict(h) for h in card.headlines]
+    return view
 
 
 def short_table(cards: Sequence[Card]) -> Dict[str, Any]:
     return {
-        "columns": ["symbol", "sector", *SHORT_VALUES, "warnings"],
-        "rows": [[c.symbol, c.sector, *(c.values[v] for v in SHORT_VALUES), len(c.warnings)] for c in cards],
+        "columns": ["symbol", "sector", *SHORT_VALUES, "warnings", "next_earnings"],
+        "rows": [[c.symbol, c.sector, *(c.values[v] for v in SHORT_VALUES), len(c.warnings), c.next_earnings or NO_DATA] for c in cards],
     }
 
 

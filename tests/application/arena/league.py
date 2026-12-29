@@ -70,11 +70,15 @@ class Stocks:
         self.refreshes = 0
         self.without = set()
         self.facts = dict(FACTS)
+        self.earnings = {}  # by stock
 
     def latest(self):
         listed = [s for s in STOCKS if s.symbol not in self.without]
         facts = {s.symbol: self.facts[s.symbol] for s in listed}
-        return StockList(self.built.date(), self.built, "us-test", listed, facts=facts)
+        return StockList(self.built.date(), self.built, "us-test", listed, facts=facts, rows={
+            s.symbol: {"name": s.name, "sector": s.sector, "values": {}, "flags": [], "next_earnings": self.earnings.get(s.symbol)}
+            for s in listed
+        })
 
     def refresh(self):
         self.refreshes += 1

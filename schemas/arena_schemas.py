@@ -645,6 +645,7 @@ class ArenaMoatDTO(BaseModel):
 class ArenaNoteDTO(ArenaNamedDTO):
     good: str
     bad: str
+    news: Optional[str] = Field(default=None, description="What headlines and results to come change; null when nothing, or before it was asked for")
     view: Literal["want", "maybe", "reject"]
     listed: bool = Field(description="On the contestant's own list")
     opened: List[str] = Field(description="Topics whose full data it opened")
@@ -708,6 +709,11 @@ class ArenaTopicDTO(BaseModel):
     values: List[ArenaSeenValueDTO]
 
 
+class ArenaHeadlineDTO(BaseModel):
+    day: date
+    title: str
+
+
 class ArenaSeenDTO(BaseModel):
     full: bool = Field(description="False when only its line in a table was seen")
     as_of: Optional[date] = None
@@ -718,11 +724,8 @@ class ArenaSeenDTO(BaseModel):
     values: List[ArenaSeenValueDTO]
     warnings: List[str]
     topics: List[ArenaTopicDTO] = Field(description="Only those it saw")
-
-
-class ArenaHeadlineDTO(BaseModel):
-    day: date
-    title: str
+    next_earnings: Optional[date] = Field(default=None, description="Expected day of the next results")
+    headlines: Optional[List[ArenaHeadlineDTO]] = Field(default=None, description="Null when they were not shown or could not be read")
 
 
 class ArenaTalkedAboutDTO(BaseModel):
@@ -776,6 +779,12 @@ class ArenaRoundResultDTO(BaseModel):
     debate_pts: Optional[float] = Field(default=None, description="Points gained by the debate; null without one")
 
 
+class ArenaHeldDTO(ArenaWeightDTO):
+    bought_because: Optional[str] = Field(default=None, description="As the AI was reminded of it")
+    decided_on: Optional[date] = None
+    change_since_pct: Optional[float] = None
+
+
 class ArenaTrailDTO(BaseModel):
     season_id: int
     contestant: ArenaWhoDTO
@@ -787,7 +796,7 @@ class ArenaTrailDTO(BaseModel):
     reveal_after: int = Field(description="Sessions until an answer to an event is judged")
     status: Literal["debated", "undebated", "kept", "chosen"]
     seed: Optional[int] = Field(default=None, description="Of the monkey's draw")
-    held: List[ArenaWeightDTO] = Field(description="Before the round")
+    held: List[ArenaHeldDTO] = Field(description="Before the round")
     instructions: Optional[ArenaInstructionsDTO] = Field(default=None, description="Of an AI, the same all season")
     economy: Optional[ArenaEconomyDTO] = None
     proposed: List[ArenaNamedDTO]

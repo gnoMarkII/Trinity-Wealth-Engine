@@ -8,7 +8,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 import json
@@ -89,6 +89,7 @@ class RoundStart:
     borrowed: Mapping[str, Sequence[str]]  # what each still holds that others had proposed
     seed: int
     macro: Mapping[str, Any]
+    bought: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(default_factory=dict)  # by contestant and stock: why, when, and what came of it
 
 
 @dataclass(frozen=True)
@@ -120,10 +121,13 @@ class _Desk:
     held: Mapping[str, Decimal]
     notes: Sequence[Mapping[str, Any]]
     opened: Mapping[str, Mapping[str, Decimal]]  # by stock; names start with the topic
+    bought: Mapping[str, Mapping[str, Any]]  # what it holds: why, when, and what came of it
 
     def known(self, symbol: str, macro: Mapping[str, Any]) -> Dict[str, Decimal]:
         numbers = {name: item["value"] for name, item in macro["numbers"].items()}
-        return {**numbers, **self.cards[symbol].numbers(), **self.opened.get(symbol, {})}
+        change = self.bought.get(symbol, {}).get("change_since_pct")
+        since = {} if change is None else {"change_since_pct": change}
+        return {**numbers, **self.cards[symbol].numbers(), **self.opened.get(symbol, {}), **since}
 
     def only(self, symbols: Set[str]) -> "_Desk":
         """The same desk with nothing on it about other stocks."""
@@ -351,7 +355,7 @@ class Preparing:
             Job(c, "shortlist", "shortlist", {
                 "wanted": {"stocks": rules.proposals, "own_list": rules.shortlist, "most_of_one_sector": rules.shortlist_per_sector},
                 "economy": start.macro,
-                "your_portfolio": self._held_view(start.held.get(c.id, {}), set(start.pool)),
+                "your_portfolio": self._held_view(start.held.get(c.id, {}), set(start.pool), start.bought.get(c.id, {})),
                 "table": table,
             }, check, add_up=add_up)
             for c in contestants
@@ -370,7 +374,7 @@ class Preparing:
 
     def _cards(self, symbols: Sequence[str], start: RoundStart) -> Dict[str, Card]:
         raw = self.freeze("research", lambda: self._fetch(symbols))
-        return cards_from(symbols, start.rows, raw)
+        return cards_from(symbols, start.rows, raw, self._day)
 
     def _fetch(self, symbols: Sequence[str]) -> Dict[str, Any]:
         """Raises AiNotReadyError while something is missing and there is time. What has come is kept for the next run."""
@@ -460,7 +464,7 @@ class Preparing:
             buyable = {s for s in seen if s in set(start.pool)}
             desks.append(_Desk(
                 c, seen, buyable, own_of[c.id], set(start.borrowed.get(c.id, ())) - set(listed[c.id]),
-                start.held.get(c.id, {}), notes, opened,
+                start.held.get(c.id, {}), notes, opened, start.bought.get(c.id, {}),
             ))
         return desks
 
@@ -468,7 +472,7 @@ class Preparing:
         return {
             "rules": rules_view(self._season.rules),
             "economy": start.macro,
-            "your_portfolio": self._held_view(desk.held, desk.buyable),
+            "your_portfolio": self._held_view(desk.held, desk.buyable, desk.bought),
             "your_notes": list(desk.notes),
             "opened": desk.opened,
             "table": short_table(list(desk.cards.values())),
@@ -622,9 +626,11 @@ class Preparing:
         return self._closes - self._clock()
 
     @staticmethod
-    def _held_view(held: Mapping[str, Decimal], buyable: Set[str]) -> List[Dict[str, Any]]:
+    def _held_view(
+        held: Mapping[str, Decimal], buyable: Set[str], bought: Mapping[str, Mapping[str, Any]]
+    ) -> List[Dict[str, Any]]:
         return [
-            {"symbol": s, "weight_pct": w * 100, "may_buy_more": s in buyable} for s, w in sorted(held.items())
+            {"symbol": s, "weight_pct": w * 100, "may_buy_more": s in buyable, **bought.get(s, {})} for s, w in sorted(held.items())
         ]
 
     def _saved(self) -> Dict[Tuple[str, str], List[AiAnswer]]:
@@ -720,17 +726,24 @@ def to_keep(found: Mapping[str, Research]) -> Dict[str, Any]:
             "values": dict(r.values), "not_used": sorted(r.not_used), "topics": {k: dict(v) for k, v in r.topics.items()},
             "warnings": list(r.warnings), "as_of": r.as_of, "industry": r.industry, "business": r.business,
             "revenue_parts": dict(r.revenue_parts), "revenue_year": r.revenue_year,
+            "headlines": None if r.headlines is None else [dict(h) for h in r.headlines],
         }
         for symbol, r in found.items()
     }
 
 
-def cards_from(symbols: Sequence[str], rows: Mapping[str, Mapping[str, Any]], raw: Mapping[str, Any]) -> Dict[str, Card]:
+def cards_from(
+    symbols: Sequence[str], rows: Mapping[str, Mapping[str, Any]], raw: Mapping[str, Any], day: date
+) -> Dict[str, Card]:
+    """As they are on `day`: results expected before it are no longer to come."""
     cards = {}
     for symbol in symbols:
         row, found = rows[symbol], raw.get(symbol)
         research = None if found is None else _research_from(found)
-        cards[symbol] = make_card(symbol, row["name"], row["sector"], row["values"], row["flags"], research)
+        expected = row["next_earnings"] or ""
+        cards[symbol] = make_card(
+            symbol, row["name"], row["sector"], row["values"], row["flags"], research, expected if expected >= day.isoformat() else "",
+        )
     return cards
 
 
@@ -738,6 +751,7 @@ def _research_from(kept: Mapping[str, Any]) -> Research:
     return Research(
         kept["values"], frozenset(kept["not_used"]), kept["topics"], kept["warnings"], kept["as_of"],
         kept.get("industry", ""), kept.get("business", ""), kept.get("revenue_parts", {}), kept.get("revenue_year", ""),
+        kept.get("headlines"),
     )
 
 
@@ -776,6 +790,10 @@ def _check_notes(content: Content, group: Sequence[Card]) -> List[str]:
     if len(set(symbols)) != len(symbols):
         problems.append("more than one note about the same stock")
     cards = {c.symbol: c for c in group}
+    problems += [
+        f"{n['symbol']}: no news, though its card has headlines" for n in content["notes"]
+        if n["symbol"] in cards and cards[n["symbol"]].headlines and not n["news"].strip()
+    ]
     return problems + [f"{n['symbol']}: {p}" for n in content["notes"] if n["symbol"] in cards for p in _moat_problems(n, cards[n["symbol"]])]
 
 

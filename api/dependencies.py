@@ -2341,7 +2341,7 @@ def get_arena_service() -> ArenaService:
         rotation=lambda: plain(get_sector_rotation_service().latest(timeframe="weekly", tail=1)),
         calendar=lambda: plain(get_economic_calendar_service().get_calendar()),
         refresh=refresh_economy,
-        headlines=lambda symbol: RssNewsDiscoveryAdapter().get_news_candidates(symbol, limit=25).items,
+        headlines=RssNewsDiscoveryAdapter().company_news,
         after_reports=lambda symbol: get_event_study_service().run_event_study(symbol, "earnings", horizons=[5]),
         talked_about=lambda: get_stock_buzz_service().current()["stocks"],
         revenue=get_revenue_parts().of,

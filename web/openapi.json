@@ -17160,6 +17160,75 @@
         ],
         "title": "ArenaHeadlineDTO"
       },
+      "ArenaHeldDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "weight_pct": {
+            "type": "number",
+            "title": "Weight Pct"
+          },
+          "bought_because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bought Because",
+            "description": "As the AI was reminded of it"
+          },
+          "decided_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided On"
+          },
+          "change_since_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Since Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "weight_pct"
+        ],
+        "title": "ArenaHeldDTO"
+      },
       "ArenaHistoryDTO": {
         "properties": {
           "seasons": {
@@ -17546,6 +17615,18 @@
           "bad": {
             "type": "string",
             "title": "Bad"
+          },
+          "news": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "News",
+            "description": "What headlines and results to come change; null when nothing, or before it was asked for"
           },
           "view": {
             "type": "string",
@@ -18202,7 +18283,7 @@
           "holdings": {
             "additionalProperties": {
               "items": {
-                "$ref": "#/components/schemas/schemas__arena_schemas__ArenaWeightDTO__2"
+                "$ref": "#/components/schemas/ArenaWeightDTO"
               },
               "type": "array"
             },
@@ -19131,6 +19212,34 @@
             "type": "array",
             "title": "Topics",
             "description": "Only those it saw"
+          },
+          "next_earnings": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Earnings",
+            "description": "Expected day of the next results"
+          },
+          "headlines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArenaHeadlineDTO"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headlines",
+            "description": "Null when they were not shown or could not be read"
           }
         },
         "type": "object",
@@ -19977,7 +20086,7 @@
           },
           "held": {
             "items": {
-              "$ref": "#/components/schemas/schemas__arena_schemas__ArenaWeightDTO__1"
+              "$ref": "#/components/schemas/ArenaHeldDTO"
             },
             "type": "array",
             "title": "Held",
@@ -20276,6 +20385,24 @@
           "lines"
         ],
         "title": "ArenaWeekDTO"
+      },
+      "ArenaWeightDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "weight_pct": {
+            "type": "number",
+            "title": "Weight Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "weight_pct"
+        ],
+        "title": "ArenaWeightDTO"
       },
       "ArenaWhoDTO": {
         "properties": {
@@ -50256,58 +50383,6 @@
           "excess_pct"
         ],
         "title": "ArenaRoundResultDTO"
-      },
-      "schemas__arena_schemas__ArenaWeightDTO__1": {
-        "properties": {
-          "symbol": {
-            "type": "string",
-            "title": "Symbol"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "sector": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sector"
-          },
-          "weight_pct": {
-            "type": "number",
-            "title": "Weight Pct"
-          }
-        },
-        "type": "object",
-        "required": [
-          "symbol",
-          "name",
-          "weight_pct"
-        ],
-        "title": "ArenaWeightDTO"
-      },
-      "schemas__arena_schemas__ArenaWeightDTO__2": {
-        "properties": {
-          "symbol": {
-            "type": "string",
-            "title": "Symbol"
-          },
-          "weight_pct": {
-            "type": "number",
-            "title": "Weight Pct"
-          }
-        },
-        "type": "object",
-        "required": [
-          "symbol",
-          "weight_pct"
-        ],
-        "title": "ArenaWeightDTO"
       }
     }
   }

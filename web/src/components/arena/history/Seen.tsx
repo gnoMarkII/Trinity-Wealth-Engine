@@ -46,6 +46,15 @@ export function Values({ values }: { values: ArenaSeenDTO['values'] }) {
   )
 }
 
+function Headlines({ headlines }: { headlines: ArenaEventStockDTO['headlines'] }) {
+  return (
+    <div>
+      <strong>หัวข้อข่าวที่เห็น:</strong>
+      <ul className="list-disc pl-5">{headlines.map((h) => <li key={`${h.day}${h.title}`} className="break-words">{shortDay(h.day)} {h.title}</li>)}</ul>
+    </div>
+  )
+}
+
 export function Seen({ data }: { data: ArenaSeenDTO }) {
   return (
     <>
@@ -72,6 +81,8 @@ export function Seen({ data }: { data: ArenaSeenDTO }) {
           </div>
         </More>
       )}
+      {data.next_earnings && <p><strong>คาดว่าประกาศงบครั้งถัดไป:</strong> {longDay(data.next_earnings)}</p>}
+      {data.headlines && data.headlines.length > 0 && <Headlines headlines={data.headlines} />}
       {data.warnings.length > 0 && <div><strong>คำเตือน:</strong><ul className="list-disc pl-5">{data.warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       <More title={`ตัวเลขที่เห็น (${data.values.length})`}><Values values={data.values} /></More>
       {data.topics.map((t) => <More key={t.topic} title={`เปิดอ่านเพิ่ม: ${TOPICS[t.topic] ?? t.topic}`}><Values values={t.values} /></More>)}
@@ -90,7 +101,7 @@ function EventStock({ stock }: { stock: ArenaEventStockDTO }) {
     <More title={`${stock.symbol} · ${line}`}>
       <div className="space-y-2 pl-3">
         {headlines.length > 0 && (
-          <div><strong>หัวข้อข่าวที่เห็น:</strong><ul className="list-disc pl-5">{headlines.map((h) => <li key={`${h.day}${h.title}`} className="break-words">{shortDay(h.day)} {h.title}</li>)}</ul></div>
+          <Headlines headlines={headlines} />
         )}
         {talk && <p>ถูกพูดถึงในโซเชียลเป็นอันดับ {talk.rank} ({talk.mentions.toLocaleString('en-US')} ครั้ง)</p>}
         {earlier.length > 0 && <div><strong>หลังประกาศงบครั้งก่อน ๆ:</strong><Values values={earlier} /></div>}

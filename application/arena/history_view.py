@@ -128,7 +128,10 @@ class History:
         told: Dict[str, Any] = {
             "status": decision.status,
             "seed": decision.seed,
-            "held": [{**self._called(s), "weight_pct": Decimal(w) * HUNDRED} for s, w in sorted(held.items())],
+            "held": [
+                {**self._called(s), "weight_pct": Decimal(w) * HUNDRED, **start.get("bought", {}).get(self._who.id, {}).get(s, {})}
+                for s, w in sorted(held.items())
+            ],
             "instructions": None, "economy": None, "proposed": [], "listed": [], "notes": [], "draft": None, "debate": None,
             "lacking": lacking(kept),
             "picks": [
@@ -153,7 +156,7 @@ class History:
         # A list that broke a rule to the end was still drawn from.
         proposed = next((a.content.get("symbols", []) for a in reversed(answers) if a.step == "shortlist"), [])
         listed = kept.get("lists", {}).get(self._who.id, [])
-        looked_into = self._opened(kept, answers, mine)
+        looked_into = self._opened(opened, kept, answers, mine)
         players = round_talk(
             self._store, self._season, opened, self._books.contestants, self._books.decisions, self._stocks
         )["players"]
@@ -165,7 +168,7 @@ class History:
             "listed": [self._called(s) for s in listed],
             "notes": [
                 {
-                    **self._called(n["symbol"]), "good": n["for"], "bad": n["against"], "view": n["view"],
+                    **self._called(n["symbol"]), "good": n["for"], "bad": n["against"], "news": n.get("news") or None, "view": n["view"],
                     "moat": {
                         "size": n["moat"], "sources": n["moat_from"], "why": n["moat_why"], "cites": n["moat_cites"],
                     } if "moat" in n else None,
@@ -205,7 +208,7 @@ class History:
         }
 
     def _opened(
-        self, kept: Mapping[str, Any], answers: Sequence[AiAnswer], mine: Mapping[str, AiAnswer]
+        self, opened: Round, kept: Mapping[str, Any], answers: Sequence[AiAnswer], mine: Mapping[str, AiAnswer]
     ) -> List[Tuple[str, str]]:
         """Stocks and topics whose full data was opened, by the same limit as then."""
         steps = sorted({a.step for a in answers if a.step.startswith("notes-")}, key=lambda s: int(s.split("-")[1]))
@@ -214,7 +217,7 @@ class History:
         for step, most in zip(steps, shares):
             if step in mine and "research" in kept:
                 content = mine[step].content
-                cards = cards_from([n["symbol"] for n in content["notes"]], kept["start"]["rows"], kept["research"])
+                cards = cards_from([n["symbol"] for n in content["notes"]], kept["start"]["rows"], kept["research"], opened.fill_on)
                 found += opened_topics(content, cards, most)
         return found
 
@@ -288,7 +291,7 @@ class History:
         rows = kept["start"]["rows"]
         about = {h.symbol for h in batch.happenings if h.symbol}
         listed = set(kept.get("lists", {}).get(self._who.id, [])) if batch.is_wide else set()
-        cards = cards_from(sorted((listed | now.weights.keys()) & rows.keys()), rows, {**kept.get("research", {}), **seen["research"]})
+        cards = cards_from(sorted((listed | now.weights.keys()) & rows.keys()), rows, {**kept.get("research", {}), **seen["research"]}, batch.day)
 
         def data(symbol: str) -> Optional[Dict[str, Any]]:
             card = cards.get(symbol)
@@ -419,11 +422,13 @@ class History:
         listed = {s for symbols in kept.get("lists", {}).values() for s in symbols}
         # A stock that left the list is known to its holder only.
         if symbol in held.get(self._who.id, {}) or in_pool and (symbol in listed or any(symbol in h for h in held.values())):
-            card: Card = cards_from([symbol], start["rows"], kept.get("research", {}))[symbol]
+            card: Card = cards_from([symbol], start["rows"], kept.get("research", {}), opened.fill_on)[symbol]
             return {
                 "full": True, "industry": card.industry or None, "business": card.business or None,
                 "revenue_year": card.revenue_year or None, "revenue_parts": _values(card.revenue_parts), "as_of": card.as_of or None, "values": _values(card.values), "warnings": list(card.warnings),
                 "topics": [{"topic": t, "values": _values(card.topics[t])} for t in topics if t in card.topics],
+                "next_earnings": card.next_earnings or None,
+                "headlines": None if card.headlines is None else [{"day": h["date"], "title": h["title"]} for h in card.headlines],
             }
         if not in_pool:
             return None

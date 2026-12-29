@@ -13,7 +13,7 @@ import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from application.arena.ai_round import AiRound, Content, Job, Preparing, cards_from, cited, to_keep
-from application.arena.books import SeasonBooks
+from application.arena.books import SeasonBooks, change_since
 from application.arena.packet_builder import card_view, short_table, shuffled
 from application.arena.ports import (
     ArenaPricesPort,
@@ -284,7 +284,7 @@ class EventDesk:
         )
         self._note_lacking(batch, work, seen.get("lacking", []), is_final=True)
         # Data of the round, replaced by what was fetched for this event
-        cards = cards_from(sorted(everyones), rows, {**part("research"), **seen["research"]})
+        cards = cards_from(sorted(everyones), rows, {**part("research"), **seen["research"]}, batch.day)
         jobs, checked = [], {}
         for c, now, limits in thinking:
             mine = {s: cards[s] for s in own[c.id]}
@@ -293,7 +293,7 @@ class EventDesk:
             events = _with_own_names([h for h in batch.happenings if h.symbol is None or h.symbol in now.weights])
             known = self._known(batch, events, mine, now, seen, limits)
             sectors = {**{s: "" for s in now.weights}, **{s: card.sector for s, card in mine.items()}}
-            reasons = {p.symbol: p.reason for d in books.decisions if d.contestant_id == c.id for p in d.picks}
+            bought = books.bought(c.id)
             data = {
                 "rules": _rules_view(now, limits, batch.is_wide, season.rules),
                 "events": [_event_view(h, seen["background"].get(h.symbol or "", {})) for h in events],
@@ -301,11 +301,12 @@ class EventDesk:
                 "your_portfolio": [
                     {
                         "symbol": s, "sector": sectors[s], "weight_pct": w * 100, "may_change": s in allowed, "may_buy_more": s in buyable,
-                        "change_since_round_pct": seen["since"].get(s), "bought_because": reasons.get(s, ""),
+                        "change_since_round_pct": seen["since"].get(s), "bought_because": bought.get(s, {}).get("bought_because", ""),
                     }
                     for s, w in sorted(now.weights.items())
                 ],
-                "cards": [{**card_view(mine[s]), "opened": mine[s].topics} for s in sorted(affected & mine.keys())],
+                # The headlines stand with the events
+                "cards": [{**card_view(mine[s], with_headlines=False), "opened": mine[s].topics} for s in sorted(affected & mine.keys())],
                 "your_list": _list_view(mine, seen["since"], int(start["seed"])) if batch.is_wide else None,
             }
 
@@ -365,7 +366,7 @@ class EventDesk:
         if shown_stocks:
             day = current.fill_on
             table = self._prices.fetch(sorted({*shown_stocks, BENCHMARK}), day - NEW_PRICES_FOR)
-            since = {s: change for s, bars in table.items() if (change := _since(bars, day)) is not None}
+            since = {s: change for s, bars in table.items() if (change := change_since(bars, day)) is not None}
         macro = self._ai.macro(today, season.rules) if batch.is_wide else None
         checked = [stocks_item(wanted, [s for s in wanted if s not in found], [])] if wanted else []
         return {
@@ -492,18 +493,6 @@ def limits_left(events: Sequence[EventBatch], answers: Sequence[EventAnswer], na
         return Limits(rules.wide_turnover, rules.wide_answers - len(mine))
     used = sum((turnover(a.changes) for a in mine), Decimal(0))
     return Limits(rules.stock_turnover - used, rules.stock_answers - len(mine))
-
-
-def _since(bars: Mapping[date, Bar], opened: date) -> Optional[Decimal]:
-    """Gain in percent from the open at which the round was bought."""
-    days = [d for d in sorted(bars) if d >= opened]
-    if not days or bars[days[0]].open is None:
-        return None
-    first = bars[days[0]]
-    grown = first.close / first.open
-    for before, day in zip(days, days[1:]):
-        grown *= (bars[day].close + bars[day].dividend) * bars[day].split / bars[before].close
-    return shown((grown - 1) * 100)
 
 
 def _changes(content: Content, now: Standing) -> List[Change]:

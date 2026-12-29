@@ -714,3 +714,24 @@ def test_rss_news_discovery_empty_or_degraded():
     snap = adapter.get_news_candidates("UNKNOWN", limit=10)
     assert snap.query_symbol == "UNKNOWN"
     assert len(snap.items) == 0
+
+
+def test_company_news_come_from_yahoo_and_else_from_the_search(monkeypatch):
+    feed = "<rss><channel><item><title>{}</title><link>https://example.com/{}</link></item></channel></rss>"
+    asked = []
+
+    def answers(yahoo, google):
+        def fetch(self, url, symbol):
+            asked.append(url)
+            return yahoo if "yahoo" in url else google
+        return fetch
+
+    good, down = (feed.format("Test news", 1), "ok"), ("", "feed_unavailable")
+    news = lambda: [n.headline for n in RssNewsDiscoveryAdapter().company_news("TST.B")]
+    monkeypatch.setattr(RssNewsDiscoveryAdapter, "_fetch_url", answers(good, down))
+    assert news() == ["Test news"] and len(asked) == 1 and "s=TST-B&" in asked[0]
+    monkeypatch.setattr(RssNewsDiscoveryAdapter, "_fetch_url", answers(down, good))
+    assert news() == ["Test news"]
+    monkeypatch.setattr(RssNewsDiscoveryAdapter, "_fetch_url", answers(down, down))
+    with pytest.raises(RuntimeError, match="feed_unavailable"):
+        news()

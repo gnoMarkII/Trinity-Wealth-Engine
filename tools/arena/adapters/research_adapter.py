@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from application.arena.packet_builder import macro_view
 from application.arena.ports import Report, ResearchUnavailableError
 from core.arena.stock_card import OF_PAST_YEARS, Research, filled, shown
+from core.arena.headlines import worth_reading
 from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ
 from tools.market.adapters.company_profile_adapter import business_of
@@ -29,6 +30,8 @@ log = logging.getLogger(__name__)
 AT_ONCE = 4  # Yahoo refuses more
 HEADLINES = 5
 HEADLINE_AGE = timedelta(days=5)
+CARD_HEADLINES = 3
+CARD_HEADLINE_AGE = timedelta(days=30)  # since about the last choice
 MILLION = Decimal(1_000_000)
 BUSINESS_LENGTH = 900  # characters; what comes later is mostly history and addresses
 PAST_YEARS = 3
@@ -249,10 +252,14 @@ class ArenaResearch:
             return None
         try:
             industry, business = business_of(self._profile(symbol), BUSINESS_LENGTH)
+            found = replace(found, industry=industry, business=business)
         except Exception as exc:
             log.warning("[ARENA RESEARCH] | %s | no profile: %s", symbol, type(exc).__name__)
+        try:
+            return replace(found, headlines=self._titles(symbol, CARD_HEADLINE_AGE, CARD_HEADLINES))
+        except Exception as exc:
+            log.warning("[ARENA RESEARCH] | %s | no headlines: %s", symbol, type(exc).__name__)
             return found
-        return replace(found, industry=industry, business=business)
 
     def economy_written_on(self) -> Optional[date]:
         try:
@@ -284,7 +291,7 @@ class ArenaResearch:
         return found
 
     def background(self, symbol: str, has_report: bool) -> Dict[str, Any]:
-        parts: Dict[str, Callable[[], Any]] = {"headlines": lambda: self._titles(symbol), "talked_about": lambda: self._mentions(symbol)}
+        parts: Dict[str, Callable[[], Any]] = {"headlines": lambda: self._titles(symbol, HEADLINE_AGE, HEADLINES), "talked_about": lambda: self._mentions(symbol)}
         if has_report:
             parts["after_earlier_reports"] = lambda: _reactions(self._after_reports(symbol))
         found = {}
@@ -296,7 +303,7 @@ class ArenaResearch:
                 log.warning("[ARENA RESEARCH] | %s %s | not available: %s", symbol, name, type(exc).__name__)
         return found
 
-    def _titles(self, symbol: str) -> List[Dict[str, str]]:
+    def _titles(self, symbol: str, oldest: timedelta, most: int) -> List[Dict[str, str]]:
         now = datetime.now(timezone.utc)
         found = []
         for item in self._headlines(symbol):
@@ -305,9 +312,16 @@ class ArenaResearch:
             except (TypeError, ValueError):
                 continue
             published = published if published.tzinfo else published.replace(tzinfo=timezone.utc)
-            if now - HEADLINE_AGE <= published <= now and scan_untrusted_text(item.headline).is_safe:
-                found.append((published, item.headline[:200]))
-        return [{"date": when.date().isoformat(), "title": title} for when, title in sorted(found, reverse=True)[:HEADLINES]]
+            if now - oldest <= published <= now and scan_untrusted_text(item.headline).is_safe:
+                found.append((published.date(), item.headline[:200]))
+        return [{"date": day.isoformat(), "title": title} for day, title in worth_reading(found, symbol, self._name(symbol), most)]
+
+    def _name(self, symbol: str) -> str:
+        try:
+            profile = self._profile(symbol)
+        except Exception:
+            return ""
+        return str(profile.get("longName") or profile.get("shortName") or "")
 
     def _mentions(self, symbol: str) -> Dict[str, Any]:
         row = next((r for r in self._talked_about() if r.get("symbol") == symbol), None)

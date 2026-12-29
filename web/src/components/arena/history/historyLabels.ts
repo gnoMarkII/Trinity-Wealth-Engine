@@ -75,6 +75,7 @@ const PROBLEMS: [RegExp, (...found: string[]) => string][] = [
   [/^only (\d+) of the (\d+) stocks can be used with at most (\d+) of one sector, at least (\d+) are needed.*$/, (usable, all, most, least) => `ใช้ได้ ${usable} จาก ${all} ตัว เพราะรับไม่เกิน ${most} ตัวต่อกลุ่ม แต่ต้องได้อย่างน้อย ${least} ตัว`],
   [/^only (\d+) of the (\d+) stocks can be used, because a list takes at most (\d+) of one sector\. Missing: at least (\d+).*$/, (usable, all, most, missing) => `ใช้ได้ ${usable} จาก ${all} ตัว เพราะรับไม่เกิน ${most} ตัวต่อกลุ่ม ขาดอีกอย่างน้อย ${missing} ตัว`],
   [/^(\S+): moat must be unclear.*$/, (symbol) => `${symbol} ตัดสิน moat ทั้งที่ไม่มีคำอธิบายธุรกิจ`],
+  [/^(\S+): no news, though.*$/, (symbol) => `${symbol} มีข่าวแต่ไม่ได้เขียนถึง`],
   [/^(\S+): no moat_why$/, (symbol) => `${symbol} ไม่ได้ให้เหตุผลเรื่อง moat`],
   [/^(\S+): moat_from must say.*$/, (symbol) => `${symbol} ไม่ได้บอกว่า moat มาจากอะไร`],
   [/^(\S+): moat: (.+)$/, (symbol, problem) => `เรื่อง moat: ${problemTexts([`${symbol}: ${problem}`])[0]}`],
