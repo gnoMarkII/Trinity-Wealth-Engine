@@ -42,6 +42,7 @@ REGISTRY: dict[str, ModelSlot] = {
     "earnings_call_summarizer": ModelSlot("EARNINGS_CALL_MODEL",          "gemini-3.1-flash-lite", "Earnings Call Transcript Summarizer", "tool"),
     "promise_extractor":        ModelSlot("PROMISE_EXTRACTOR_MODEL",       "gemini-3.1-flash-lite", "Promise Check earnings commitment extractor", "tool"),
     "company_summary":          ModelSlot("COMPANY_SUMMARY_MODEL",         "gemini-3.5-flash-lite", "Short Thai summary of what a company does", "tool"),
+    "company_advantage":        ModelSlot("COMPANY_ADVANTAGE_MODEL",       "gemini-3.5-flash-lite", "Opinion on where a company's advantage comes from", "tool"),
     "investor_essence":         ModelSlot("INVESTOR_ESSENCE_MODEL",        "gemini-3.5-flash-lite",              "Investor Essence adaptive interview, axis, and bucket synthesis", "tool"),
     "roundtable_tts":           ModelSlot("ROUNDTABLE_TTS_MODEL",          "gemini-3.8-flash-lite-tts",  "Gemini TTS voice synthesis for Roundtable turns", "tool"),
     # --- Core / Resilience ---

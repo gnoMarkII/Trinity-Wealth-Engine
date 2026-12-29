@@ -37,6 +37,9 @@ class CompanyProfileSourcePort(Protocol):
     def in_thai(self, business: str) -> str:
         """A short summary, empty when it cannot be trusted. Raises when the model does not answer."""
 
+    def opinion(self, business: str) -> Tuple[List[str], str]:
+        """Where an advantage may come from, and why; both empty when it is unclear. Raises when the model does not answer."""
+
 
 class CompanyProfileStorePort(Protocol):
     def load(self, symbol: str) -> Optional[Dict[str, Any]]: ...
@@ -89,7 +92,7 @@ def _advantage(accounts: Sequence[YearOfAccounts], today: date) -> Optional[Dict
 
 def _has_all_parts(kept: Mapping[str, Any]) -> bool:
     """False for a profile kept before one of the parts existed, which has to be read again."""
-    if not {"income_flow", "advantage"} <= kept.keys():
+    if not {"income_flow", "advantage", "opinion"} <= kept.keys():
         return False
     return kept["advantage"] is None or "high_years_without_goodwill" in kept["advantage"]
 
@@ -132,14 +135,16 @@ class CompanyProfileService:
         flow, past = kept["income_flow"], kept["advantage"]
         return {
             **kept, "ticker": clean, "income_flow": flow and _with_margins(flow),
-            "advantage": past and {**past, "sector_percentile": self._sector_rank(symbol)},
+            "advantage": past and {**past, "sector_percentile": self._sector_rank(symbol), "opinion": kept["opinion"]},
         }
 
     def _ask(self, symbol: str, market: str, before: Mapping[str, Any]) -> Dict[str, Any]:
         """What a source does not answer stays as it was."""
+        if before and not _has_all_parts(before):
+            before = {**before, "advantage": None}  # may be of an older form
         found: Dict[str, Any] = {
             "industry": "", "business": "", "summary_th": "", "summary_of": "", "revenue_year": "", "revenue_parts": [], "income_flow": None,
-            "advantage": None, **before,
+            "advantage": None, "opinion": None, **before,
         }
         missing: List[str] = []
         with ThreadPoolExecutor(2, thread_name_prefix="company-reports") as pool:
@@ -165,8 +170,25 @@ class CompanyProfileService:
                 except Exception as exc:
                     log.warning("[COMPANY PROFILE] | %s | accounts not read: %s", symbol, type(exc).__name__)
                     missing.append("advantage")
+        found["opinion"] = self._opinion(found, missing)
         now = self._clock()
         return {**found, "missing": missing, "checked_at": now.isoformat(), "ask_again_at": (now + (TRY_AGAIN if missing else KEPT)).isoformat()}
+
+    def _opinion(self, found: Mapping[str, Any], missing: List[str]) -> Optional[Dict[str, Any]]:
+        """Asked for once a year, and only for a company with a level to set it against."""
+        past, before = found["advantage"], found["opinion"]
+        if not past or past["level"] in ("few_years", "no_measure") or not found["business"]:
+            return None
+        year_end = past["years"][-1]["end"]
+        if before and before["of"] == year_end:
+            return before
+        try:
+            origins, reason = self._source.opinion(str(found["business"]))
+        except Exception as exc:
+            log.warning("[COMPANY PROFILE] | no opinion: %s", type(exc).__name__)
+            missing.append("opinion")
+            return before
+        return {"of": year_end, "origins": origins, "reason_th": reason}
 
     def _summary(self, found: Mapping[str, Any], missing: List[str]) -> Dict[str, str]:
         """Written once for each text of the company."""

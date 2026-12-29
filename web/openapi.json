@@ -15137,6 +15137,17 @@
             ],
             "title": "Sector Percentile",
             "description": "Of operating profit on assets over five years, among US stocks"
+          },
+          "opinion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdvantageOpinionDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of an AI that read only the company's own description; it never changes the level"
           }
         },
         "type": "object",
@@ -15149,6 +15160,36 @@
           "years"
         ],
         "title": "AdvantageDTO"
+      },
+      "AdvantageOpinionDTO": {
+        "properties": {
+          "origins": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "brand",
+                "switching",
+                "network",
+                "cost",
+                "licence"
+              ]
+            },
+            "type": "array",
+            "title": "Origins",
+            "description": "Empty when it is unclear"
+          },
+          "reason_th": {
+            "type": "string",
+            "title": "Reason Th",
+            "description": "Empty together with the origins"
+          }
+        },
+        "type": "object",
+        "required": [
+          "origins",
+          "reason_th"
+        ],
+        "title": "AdvantageOpinionDTO"
       },
       "AdvisorChatMessageDTO": {
         "properties": {
@@ -22559,7 +22600,8 @@
                 "business",
                 "summary",
                 "revenue",
-                "advantage"
+                "advantage",
+                "opinion"
               ]
             },
             "type": "array",

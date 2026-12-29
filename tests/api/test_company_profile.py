@@ -13,7 +13,7 @@ FOUND = {
     },
     "advantage": {
         "level": "some", "high_pct": "15", "high_years": 5, "high_years_without_goodwill": 6, "is_falling": True, "years": [{"end": "2027-01-31", "fiscal_year": 2026, "return_pct": "-4.5"}],
-        "margin_middle_pct": None, "margin_lowest_pct": None, "sector_percentile": 91.5,
+        "margin_middle_pct": None, "margin_lowest_pct": None, "sector_percentile": 91.5, "opinion": {"of": "x", "origins": ["cost"], "reason_th": "ถูกกว่า"},
     },
     "ask_again_at": "x",
 }
@@ -40,4 +40,5 @@ def test_company_profile_route():
     assert body["income_flow"]["stages"][0]["items"] == [{"kind": None, "label": "Freight", "amount": -899.5, "change_pct": None}]
     assert body["income_flow"]["stages"][0]["margin_pct"] == 10.1
     assert (body["advantage"]["years"][0]["return_pct"], body["advantage"]["high_pct"], body["advantage"]["years"][0]["fiscal_year"]) == (-4.5, 15, 2026)
+    assert body["advantage"]["opinion"] == {"origins": ["cost"], "reason_th": "ถูกกว่า"}
     assert body["revenue_year"] is None and "summary_of" not in body

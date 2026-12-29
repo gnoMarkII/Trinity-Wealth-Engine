@@ -37,6 +37,26 @@ describe('Advantage', () => {
     expect(box).not.toHaveTextContent('ปีที่ต่ำสุด')
   })
 
+  it('sets the figures against the opinion of the AI and labels it', () => {
+    const opinion = { origins: ['brand', 'cost'] as const, reason_th: 'ชื่อที่ลูกค้าไว้ใจ' }
+    const box = show({ opinion: { ...opinion, origins: [...opinion.origins] } })
+    const said = screen.getByRole('region', { name: /ความเห็นของ AI/ })
+    expect(said).toHaveTextContent('แบรนด์ · ต้นทุนต่ำกว่าชื่อที่ลูกค้าไว้ใจตัวเลขไปทางเดียวกัน: ผลตอบแทนถึง 15% ใน 4 จาก 6 ปี และกำไรดำเนินงานต่อรายได้ปีกลาง ๆ 26.4%')
+    expect(said).toHaveTextContent('ไม่มีผลต่อระดับ')
+    expect(box).toHaveTextContent('เห็นชัดในตัวเลข')
+  })
+
+  it.each([['some', 'ยืนยันได้บางส่วน'], ['not_seen', 'ยังไม่ยืนยัน']] as const)('does not claim support at the level %s', (level, words) => {
+    show({ level, opinion: { origins: ['network'], reason_th: 'ผู้ใช้เยอะ' } })
+    expect(screen.getByRole('region', { name: /ความเห็นของ AI/ })).toHaveTextContent(words)
+  })
+
+  it('does not read an unclear opinion as no advantage, and shows none when there is none', () => {
+    show({ opinion: { origins: [], reason_th: '' } })
+    expect(screen.getByRole('region', { name: /ความเห็นของ AI/ })).toHaveTextContent('ไม่ได้แปลว่าไม่มี')
+    expect(show().textContent).not.toContain('ความเห็นของ AI')
+  })
+
   it.each([['few_years', 'ไม่ถึง 7 ปี'], ['no_measure', 'ธนาคารและประกัน']] as const)('says why there is no level: %s', (level, reason) => {
     const box = show({ level })
     expect(box).toHaveTextContent(reason)

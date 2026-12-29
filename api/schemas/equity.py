@@ -265,6 +265,11 @@ class YearlyReturnDTO(BaseModel):
     return_pct: float = Field(description="Operating profit on assets less current liabilities, before tax")
 
 
+class AdvantageOpinionDTO(BaseModel):
+    origins: list[Literal["brand", "switching", "network", "cost", "licence"]] = Field(description="Empty when it is unclear")
+    reason_th: str = Field(description="Empty together with the origins")
+
+
 class AdvantageDTO(BaseModel):
     level: Literal["clear", "some", "not_seen", "few_years", "no_measure"] = Field(description="How often the return was high")
     high_pct: float = Field(description="The least that counts as a high return")
@@ -275,6 +280,7 @@ class AdvantageDTO(BaseModel):
     margin_middle_pct: Optional[float] = Field(default=None, description="Operating margin")
     margin_lowest_pct: Optional[float] = None
     sector_percentile: Optional[float] = Field(default=None, description="Of operating profit on assets over five years, among US stocks")
+    opinion: Optional[AdvantageOpinionDTO] = Field(default=None, description="Of an AI that read only the company's own description; it never changes the level")
 
 
 class CompanyProfileDTO(BaseModel):
@@ -286,7 +292,7 @@ class CompanyProfileDTO(BaseModel):
     revenue_parts: list[RevenuePartDTO] = Field(description="Each kind is a view of the same revenue")
     income_flow: Optional[IncomeFlowDTO] = Field(default=None, description="From revenue to net profit; null when the report does not add up")
     advantage: Optional[AdvantageDTO] = Field(default=None, description="What past figures say; never part of a score or advice")
-    missing: list[Literal["business", "summary", "revenue", "advantage"]] = Field(description="Sources that did not answer")
+    missing: list[Literal["business", "summary", "revenue", "advantage", "opinion"]] = Field(description="Sources that did not answer")
     checked_at: str
 
 

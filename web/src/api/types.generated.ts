@@ -5816,6 +5816,21 @@ export interface components {
              * @description Of operating profit on assets over five years, among US stocks
              */
             sector_percentile?: number | null;
+            /** @description Of an AI that read only the company's own description; it never changes the level */
+            opinion?: components["schemas"]["AdvantageOpinionDTO"] | null;
+        };
+        /** AdvantageOpinionDTO */
+        AdvantageOpinionDTO: {
+            /**
+             * Origins
+             * @description Empty when it is unclear
+             */
+            origins: ("brand" | "switching" | "network" | "cost" | "licence")[];
+            /**
+             * Reason Th
+             * @description Empty together with the origins
+             */
+            reason_th: string;
         };
         /** AdvisorChatMessageDTO */
         AdvisorChatMessageDTO: {
@@ -8894,7 +8909,7 @@ export interface components {
              * Missing
              * @description Sources that did not answer
              */
-            missing: ("business" | "summary" | "revenue" | "advantage")[];
+            missing: ("business" | "summary" | "revenue" | "advantage" | "opinion")[];
             /** Checked At */
             checked_at: string;
         };
