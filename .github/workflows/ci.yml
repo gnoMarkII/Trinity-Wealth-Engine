@@ -1,17 +1,25 @@
-# CI — quality gates ของ Web UI ทั้งสองฝั่ง
-# ฝั่ง Python pipeline (agents/core/tools) มี test หนักที่บางส่วนต้องใช้ API key จริง
-# จึงรันเฉพาะ tests/api (Web UI backend) ที่ isolate ด้วย fake run_fn แล้วเท่านั้น
+# ทุกครั้งที่ push ไม่ว่า branch ไหน จะตรวจครบชุดเดียวกัน จึงรู้ผลก่อนรวมเข้า main
+# เทสต์ Python แบ่งไฟล์เป็นส่วนเท่าๆ กันแล้วรันพร้อมกัน ไฟล์เทสต์ใหม่ถูกรวมเข้ามาเอง ไม่ต้องแก้ไฟล์นี้
 name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# push ใหม่บน branch เดิมหยุดรอบเก่าที่ยังไม่เสร็จ ยกเว้น main ที่ทุก commit ต้องมีผล
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: true
 
 jobs:
   private-data:
     name: No private data or secrets in the files
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/check_private_data.py --all
@@ -19,6 +27,7 @@ jobs:
   web:
     name: Web UI (lint + typecheck + test + build)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -35,28 +44,36 @@ jobs:
       # build รวม tsc -b (typecheck ทั้ง src + tests) แล้วค่อย vite build
       - run: npm run build
 
-  api:
-    name: API backend (pytest tests/api)
+  python:
+    name: Python tests (${{ matrix.part }} of 6)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run pytest tests/api -q
+      - name: Run this part of the test files
+        run: >-
+          git ls-files 'tests/test_*.py' 'tests/**/test_*.py' | sort -u
+          | awk 'NR % 6 == ${{ matrix.part }} % 6'
+          | xargs uv run pytest -q --no-cov --tb=short --durations=10
 
-  architecture:
-    name: Vault architecture and write-boundary contracts
+  contracts:
+    name: Vault write-boundary scans
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: uv run pytest tests/architecture -q
-      - run: uv run pytest tests/application/knowledge tests/tools/archivist/test_vault_r8_*.py tests/tools/archivist/test_runtime_layout_r9.py tests/tools/archivist/test_runtime_migration_r9.py tests/tools/archivist/test_recovery_bundle_r9.py tests/api/test_knowledge_writes_r8.py tests/integration/test_portfolio_projection_rebuild.py -q --no-cov
       - run: mkdir -p scratch/vault-r8 scratch/vault-r9
       - run: uv run python scripts/scan_vault_writers_r8.py --root . --fail-on unresolved,review,expired > scratch/vault-r8/ci-writer-inventory.json
       - run: uv run python scripts/scan_vault_writers_r9.py --root . --fail-on unresolved,review,expired,broad_allowlist > scratch/vault-r9/ci-writer-inventory.json
