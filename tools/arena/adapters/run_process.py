@@ -5,7 +5,9 @@ Working out the random books keeps a processor busy, which would slow every page
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -34,6 +36,7 @@ class ArenaProcess:
             process = self._process = subprocess.Popen(  # noqa: S603 - a fixed script of this project
                 self._command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                start_new_session=True,  # a group that _end can stop as one; Windows has no such thing and ignores it
             )
         try:
             code = process.wait(self._most_seconds)
@@ -55,12 +58,17 @@ class ArenaProcess:
 
 
 def _end(process: subprocess.Popen[bytes]) -> None:
+    """Ends it with the scripts it has started; kill() alone would leave those running."""
     if sys.platform == "win32":
-        # With the scripts it has started; kill() would leave those running
         subprocess.run(  # noqa: S603, S607
             ["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
+    elif process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # it ended by itself just now
     if process.poll() is None:
         process.kill()
     process.wait()
