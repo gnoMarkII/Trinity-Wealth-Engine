@@ -54,6 +54,8 @@ def test_interest_paid_stands_in_only_for_enough_years():
     lines = {BEFORE_TAX: _every(100), "InterestPaidNet": _every(9)}
     assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines))} == {109}
     assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines, OperatingIncomeLoss=_every(130)))} == {130}
+    assert all(a.is_estimate for a in accounts_of(_facts(**_balance(YEARS), **lines)))
+    assert not any(a.is_estimate for a in accounts_of(_facts(**_balance(YEARS), **lines, OperatingIncomeLoss=_every(130))))
     lines["InterestPaidNet"] = lines["InterestPaidNet"][1:]
     assert {a.operating_profit for a in accounts_of(_facts(**_balance(YEARS), **lines))} == {None}
 
@@ -104,7 +106,7 @@ def test_two_ends_of_one_year_count_once():
 
 
 def test_a_year_without_a_profit_is_still_told():
-    assert [a.operating_profit for a in accounts_of(_facts(**_balance()))] == [None, None]
+    assert [(a.operating_profit, a.is_estimate) for a in accounts_of(_facts(**_balance()))] == [(None, False), (None, False)]
 
 
 def test_nothing_is_made_of_nothing():

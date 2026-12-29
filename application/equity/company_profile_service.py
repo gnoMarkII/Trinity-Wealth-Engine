@@ -84,7 +84,7 @@ def _advantage(accounts: Sequence[YearOfAccounts], today: date) -> Optional[Dict
     margins = found.middle_and_lowest_margin()
     return {
         "level": found.level, "high_pct": str(HIGH), "high_years": found.high_years, "is_falling": found.is_falling,
-        "high_years_without_goodwill": found.high_years_without_goodwill,
+        "high_years_without_goodwill": found.high_years_without_goodwill, "is_estimate": found.is_estimate,
         "years": [{"end": y.end.isoformat(), "fiscal_year": y.fiscal_year, "return_pct": str(y.return_pct)} for y in found.years],
         "margin_middle_pct": str(margins[0]) if margins else None, "margin_lowest_pct": str(margins[1]) if margins else None,
     }
@@ -94,7 +94,7 @@ def _has_all_parts(kept: Mapping[str, Any]) -> bool:
     """False for a profile kept before one of the parts existed, which has to be read again."""
     if not {"income_flow", "advantage", "opinion"} <= kept.keys():
         return False
-    return kept["advantage"] is None or "high_years_without_goodwill" in kept["advantage"]
+    return kept["advantage"] is None or {"high_years_without_goodwill", "is_estimate"} <= kept["advantage"].keys()
 
 
 def _with_margins(flow: Mapping[str, Any]) -> Dict[str, Any]:

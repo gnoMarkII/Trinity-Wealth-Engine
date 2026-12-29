@@ -91,6 +91,12 @@ def test_goodwill_is_counted_beside_the_level_and_never_in_it():
     assert advantage(_years(*[20] * 10), TODAY).high_years_without_goodwill == 10
 
 
+def test_a_worked_out_profit_is_told_and_changes_nothing_else():
+    years = _years(*[20] * 10)
+    found = advantage([*years[:-1], replace(years[-1], is_estimate=True)], TODAY)
+    assert found.is_estimate and replace(found, is_estimate=False) == advantage(years, TODAY)
+
+
 def test_a_year_has_the_name_the_company_gives_it():
     years = _years(*[20] * 10)
     years[-1] = replace(years[-1], fiscal_year=2025)

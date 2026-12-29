@@ -35,6 +35,7 @@ class YearOfAccounts:
     revenue: Optional[Decimal] = None
     goodwill: Optional[Decimal] = None  # paid for other companies above the value of what they own
     fiscal_year: Optional[int] = None  # as the company calls it, where that is not the year of `end`
+    is_estimate: bool = False  # the operating profit, worked out from other lines because the company does not report it
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class Advantage:
     is_falling: bool = False
     # The same count for the business alone. Shown beside the level and never part of it: the money was really spent.
     high_years_without_goodwill: int = 0
+    is_estimate: bool = False  # rests on an operating profit that the company did not report itself
 
     def middle_and_lowest_margin(self) -> Optional[Tuple[Decimal, Decimal]]:
         margins = [y.margin_pct for y in self.years if y.margin_pct is not None]
@@ -85,4 +87,4 @@ def advantage(accounts: Sequence[YearOfAccounts], today: date) -> Advantage:
     else:
         level = "not_seen"
     before, now = median(returns[:-RECENT]), median(returns[-RECENT:])
-    return Advantage(level, tuple(years), high, before > 0 and before - now > WORSE_BY and now < before * WORSE_SHARE, alone)
+    return Advantage(level, tuple(years), high, before > 0 and before - now > WORSE_BY and now < before * WORSE_SHARE, alone, any(a.is_estimate for a in rows))

@@ -95,6 +95,7 @@ export function Advantage({ past }: { past: Past }) {
             <span className="text-xs text-slate-600"> · เส้นประคือ {percent(past.high_pct)} · ข้อมูลถึงปีบัญชี {last.fiscal_year} (สิ้นสุด {longDay(last.end)})</span>
           </p>
           {past.is_falling && <p className="mt-1 text-sm font-semibold text-amber-800">3 ปีล่าสุดลดลงมากจากช่วงก่อนหน้า</p>}
+          {past.is_estimate && <p className="mt-1 text-sm text-slate-700">ใช้กำไรดำเนินงานโดยประมาณ เพราะบริษัทไม่ได้รายงานตัวเลขนี้ครบทุกปี</p>}
           <Bars past={past} />
           <ul className="mt-3 space-y-1 text-sm text-slate-700">
             {past.margin_middle_pct != null && past.margin_lowest_pct != null && (

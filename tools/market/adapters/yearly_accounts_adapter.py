@@ -103,7 +103,7 @@ def accounts_of(facts: Facts) -> List[YearOfAccounts]:
     currency = _currency(facts)
     assets = _yearly(facts, "Assets", currency)
     newest = sorted(assets)[-10:]
-    profit = _first(facts, PROFIT, currency)
+    reported = profit = _first(facts, PROFIT, currency)
     before_interest = _before_interest(facts, BEFORE_TAX, INTEREST, currency)
     # One way for all years, because a change of the way would look like a change of the profit
     if sum(end in before_interest for end in newest) > sum(end in profit for end in newest):
@@ -120,7 +120,7 @@ def accounts_of(facts: Facts) -> List[YearOfAccounts]:
     years = [
         YearOfAccounts(
             end, profit.get(end), assets[end], current.get(end), max((r[end] for r in revenues if end in r), default=None),
-            goodwill.get(end), _fiscal_year(end, named_by_its_start),
+            goodwill.get(end), _fiscal_year(end, named_by_its_start), profit is not reported and end in profit,
         )
         for end in sorted(assets)
     ]

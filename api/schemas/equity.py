@@ -276,6 +276,7 @@ class AdvantageDTO(BaseModel):
     high_years: int
     high_years_without_goodwill: int = Field(description="The same count without the price paid for other companies; not part of the level")
     is_falling: bool = Field(description="The last three years are far below those before them")
+    is_estimate: bool = Field(description="The company does not report an operating profit every year, so it was worked out from other lines")
     years: list[YearlyReturnDTO] = Field(description="Oldest first; the latest can be a year behind for companies abroad")
     margin_middle_pct: Optional[float] = Field(default=None, description="Operating margin")
     margin_lowest_pct: Optional[float] = None

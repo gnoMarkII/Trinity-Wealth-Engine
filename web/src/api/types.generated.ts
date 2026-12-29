@@ -5800,6 +5800,11 @@ export interface components {
              */
             is_falling: boolean;
             /**
+             * Is Estimate
+             * @description The company does not report an operating profit every year, so it was worked out from other lines
+             */
+            is_estimate: boolean;
+            /**
              * Years
              * @description Oldest first; the latest can be a year behind for companies abroad
              */

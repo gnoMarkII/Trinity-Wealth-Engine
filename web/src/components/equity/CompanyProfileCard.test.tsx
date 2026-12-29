@@ -87,7 +87,7 @@ describe('CompanyProfileCard', () => {
 
   it('shows the years when they are known and says when they could not be read', async () => {
     const years = [{ end: '2026-12-31', fiscal_year: 2026, return_pct: 20 }]
-    answer({ advantage: { level: 'clear', high_pct: 15, high_years: 1, high_years_without_goodwill: 1, is_falling: false, years } })
+    answer({ advantage: { level: 'clear', high_pct: 15, high_years: 1, high_years_without_goodwill: 1, is_estimate: false, is_falling: false, years } })
     const { unmount } = render(<CompanyProfileCard ticker="T01" />)
     expect(await screen.findByRole('heading', { name: 'ความได้เปรียบในการแข่งขัน' })).toBeInTheDocument()
     unmount()

@@ -12,7 +12,7 @@ FOUND = {
         "stages": [{"kind": "net", "amount": "100.5", "change_pct": "2.5", "margin_pct": "10.1", "items": [{"kind": None, "label": "Freight", "amount": "-899.5", "change_pct": None}]}],
     },
     "advantage": {
-        "level": "some", "high_pct": "15", "high_years": 5, "high_years_without_goodwill": 6, "is_falling": True, "years": [{"end": "2027-01-31", "fiscal_year": 2026, "return_pct": "-4.5"}],
+        "level": "some", "high_pct": "15", "high_years": 5, "high_years_without_goodwill": 6, "is_estimate": True, "is_falling": True, "years": [{"end": "2027-01-31", "fiscal_year": 2026, "return_pct": "-4.5"}],
         "margin_middle_pct": None, "margin_lowest_pct": None, "sector_percentile": 91.5, "opinion": {"of": "x", "origins": ["cost"], "reason_th": "ถูกกว่า"},
     },
     "ask_again_at": "x",

@@ -15095,6 +15095,11 @@
             "title": "Is Falling",
             "description": "The last three years are far below those before them"
           },
+          "is_estimate": {
+            "type": "boolean",
+            "title": "Is Estimate",
+            "description": "The company does not report an operating profit every year, so it was worked out from other lines"
+          },
           "years": {
             "items": {
               "$ref": "#/components/schemas/YearlyReturnDTO"
@@ -15157,6 +15162,7 @@
           "high_years",
           "high_years_without_goodwill",
           "is_falling",
+          "is_estimate",
           "years"
         ],
         "title": "AdvantageDTO"

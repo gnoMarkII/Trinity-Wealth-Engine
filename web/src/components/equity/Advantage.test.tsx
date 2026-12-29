@@ -6,7 +6,7 @@ import { Advantage } from './Advantage'
 type Past = NonNullable<CompanyProfileDTO['advantage']>
 const RETURNS = [20, 16, 15, 14.6, -4.4, 31]
 const PAST: Past = {
-  level: 'clear', high_pct: 15, high_years: 4, high_years_without_goodwill: 4, is_falling: false, margin_middle_pct: 26.4, margin_lowest_pct: -2.1, sector_percentile: 96.97,
+  level: 'clear', high_pct: 15, high_years: 4, high_years_without_goodwill: 4, is_estimate: false, is_falling: false, margin_middle_pct: 26.4, margin_lowest_pct: -2.1, sector_percentile: 96.97,
   years: RETURNS.map((return_pct, i) => ({ end: `${2022 + i}-01-31`, fiscal_year: 2021 + i, return_pct })),
 }
 const show = (more: Partial<Past> = {}) => render(<Advantage past={{ ...PAST, ...more }} />).container
@@ -24,6 +24,8 @@ describe('Advantage', () => {
     expect(box).not.toHaveTextContent('ลดลงมาก')
     expect(box).toHaveTextContent('22 จาก 34 บริษัท')
     expect(box).not.toHaveTextContent('ค่าความนิยม')
+    expect(box).not.toHaveTextContent('โดยประมาณ')
+    expect(show({ is_estimate: true })).toHaveTextContent('ใช้กำไรดำเนินงานโดยประมาณ')
   })
 
   it('does not call a low return a lack of advantage, and tells of a fall', () => {
