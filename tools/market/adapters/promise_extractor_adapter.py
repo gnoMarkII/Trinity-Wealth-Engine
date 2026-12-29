@@ -46,7 +46,7 @@ class PromiseExtractorAdapter:
     def _get_llm_client(self):
         model_name = get_model_name(self._slot_key)
         provider = detect_provider(model_name)
-        return get_llm(provider=provider, model_name=model_name).with_retry(
+        return get_llm(provider=provider, model_name=model_name, task=self._slot_key).with_retry(
             retry_if_exception_type=(
                 httpx.TimeoutException,
                 httpx.ConnectError,

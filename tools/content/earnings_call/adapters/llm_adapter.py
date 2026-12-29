@@ -23,7 +23,7 @@ EARNINGS_CALL_SYSTEM_PROMPT = _get_earnings_call_system_prompt()
 def _get_earnings_call_llm(model_name: str):
     """Cache LLM client + retry wrapper per model_name."""
     provider = detect_provider(model_name)
-    return get_llm(provider=provider, model_name=model_name).with_retry(
+    return get_llm(provider=provider, model_name=model_name, task="earnings_call_summarizer").with_retry(
         retry_if_exception_type=(
             httpx.TimeoutException,
             httpx.ConnectError,

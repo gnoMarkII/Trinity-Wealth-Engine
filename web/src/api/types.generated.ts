@@ -2921,6 +2921,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/health/ai-costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ai Costs
+         * @description ค่า AI โดยประมาณของหนึ่งเดือน แยกตามงาน รุ่น และวัน (ค่าเริ่มต้นคือเดือนนี้ตามเวลาไทย)
+         */
+        get: operations["get_ai_costs_api_health_ai_costs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/health/ai-costs/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ai Budget
+         * @description ใช้งบค่า AI ของเดือนนี้ไปเท่าไร สำหรับคำเตือนในเมนู
+         */
+        get: operations["get_ai_budget_api_health_ai_costs_budget_get"];
+        /**
+         * Set Ai Budget
+         * @description ตั้งงบค่า AI ต่อเดือนเป็นดอลลาร์ หรือส่ง null เพื่อยกเลิก เป็นการเตือนเท่านั้น ไม่หยุด AI
+         */
+        put: operations["set_ai_budget_api_health_ai_costs_budget_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health/harness-telemetry": {
         parameters: {
             query?: never;
@@ -5877,6 +5921,69 @@ export interface components {
             updated_at: string;
             /** Message Count */
             message_count: number;
+        };
+        /** AiBudgetDTO */
+        AiBudgetDTO: {
+            /** Usd */
+            usd: number | null;
+            /** Spent Usd */
+            spent_usd: number;
+            /** Used Pct */
+            used_pct: number | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "none" | "ok" | "near" | "over";
+        };
+        /** AiCostLineDTO */
+        AiCostLineDTO: {
+            /** Name */
+            name: string;
+            /** Calls */
+            calls: number;
+            /** Unpriced Calls */
+            unpriced_calls: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Cost */
+            cost: number;
+            /** Real */
+            real: number;
+            /** Trial */
+            trial: number;
+        };
+        /**
+         * AiCostsDTO
+         * @description Amounts are US dollars and estimates, not the bill.
+         */
+        AiCostsDTO: {
+            /** Month */
+            month: string;
+            /** This Month */
+            this_month: string;
+            /** Months */
+            months: string[];
+            total: components["schemas"]["AiCostLineDTO"];
+            /** By Task */
+            by_task: components["schemas"]["AiCostLineDTO"][];
+            /** By Model */
+            by_model: components["schemas"]["AiCostLineDTO"][];
+            /** By Day */
+            by_day: components["schemas"]["AiCostLineDTO"][];
+            /** Unreadable Lines */
+            unreadable_lines: number;
+            /** Counted Since */
+            counted_since: string | null;
+            budget: components["schemas"]["AiBudgetDTO"] | null;
+            /** Thb Per Usd */
+            thb_per_usd: number | null;
+            /** Prices Checked On */
+            prices_checked_on: string;
+            /** Prices Are Old */
+            prices_are_old: boolean;
         };
         /** AiFundSignalDTO */
         AiFundSignalDTO: {
@@ -18154,6 +18261,11 @@ export interface components {
             /** Qa History */
             qa_history?: components["schemas"]["QAItemSchema"][];
         };
+        /** SetAiBudgetDTO */
+        SetAiBudgetDTO: {
+            /** Usd */
+            usd: number | string | null;
+        };
         /** SimulateBucketsRequestDTO */
         SimulateBucketsRequestDTO: {
             /** Shares */
@@ -25755,6 +25867,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataProblemCountDTO"];
+                };
+            };
+        };
+    };
+    get_ai_costs_api_health_ai_costs_get: {
+        parameters: {
+            query?: {
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiCostsDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ai_budget_api_health_ai_costs_budget_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiBudgetDTO"];
+                };
+            };
+        };
+    };
+    set_ai_budget_api_health_ai_costs_budget_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAiBudgetDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiBudgetDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -111,7 +111,7 @@ class LlmInvestorEssenceAdapter(
             return self._llm
         model_name = get_model_name("investor_essence")
         provider = detect_provider(model_name)
-        return get_llm(provider, model_name, temperature=temperature)
+        return get_llm(provider, model_name, temperature=temperature, task="investor_essence")
 
     def _invoke_and_parse(self, system_prompt: str, user_prompt: str) -> Dict[str, Any]:
         last_exc: Optional[Exception] = None

@@ -6,6 +6,7 @@ import os
 import time
 from typing import TYPE_CHECKING, Any, Optional
 
+from core.ai_usage.tasks import OTHER, task_of_env
 from core.logger import get_logger
 from core.model_registry import REGISTRY, get_model_name
 
@@ -41,11 +42,12 @@ def detect_provider(model_name: str) -> str:
     return "google"
 
 
-def _build_primary(provider: str, model_name: str, temperature: float, max_output_tokens: Optional[int] = None) -> BaseChatModel:
+def _build_primary(provider: str, model_name: str, temperature: float, max_output_tokens: Optional[int] = None, task: str = OTHER) -> BaseChatModel:
     model_name = model_name.strip()
+    from core.ai_usage.model_calls import NoteModelUse
     from core.data_health.model_calls import NoteModelHealth
 
-    callbacks = [NoteModelHealth(model_name)]
+    callbacks = [NoteModelHealth(model_name), NoteModelUse(model_name, task)]
     if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -74,6 +76,7 @@ def get_llm(
     temperature: float = 0.0,
     use_fallback: bool = False,
     max_output_tokens: Optional[int] = None,
+    task: str = OTHER,
 ) -> BaseChatModel | RunnableWithFallbacks:
     """สร้าง LLM instance ตาม provider — เลือก wrap ด้วย cross-provider fallback ได้
 
@@ -86,12 +89,13 @@ def get_llm(
                       ใช้กับ .invoke()/.stream() ตรงๆ
                       สำหรับ with_structured_output ให้สร้าง fallback chain เองภายนอก
         max_output_tokens: จำนวน token สูงสุดในการตอบกลับ (ใช้สำหรับควบคุม token length / ป้องกัน JSON truncate)
+        task: งานที่ใช้รวมค่า AI เป็น key ใน core.ai_usage.tasks.LABELS
     """
-    primary = _build_primary(provider, model_name, temperature, max_output_tokens=max_output_tokens)
+    primary = _build_primary(provider, model_name, temperature, max_output_tokens=max_output_tokens, task=task)
 
     if use_fallback and model_name != FALLBACK_MODEL:
         fallback_provider = detect_provider(FALLBACK_MODEL)
-        fallback = _build_primary(fallback_provider, FALLBACK_MODEL, temperature, max_output_tokens=max_output_tokens)
+        fallback = _build_primary(fallback_provider, FALLBACK_MODEL, temperature, max_output_tokens=max_output_tokens, task=task)
         return primary.with_fallbacks([fallback])
 
     return primary
@@ -110,7 +114,10 @@ def get_chat_model(
         env_var_or_model if ("/" in env_var_or_model or "gemini" in env_var_or_model or "claude" in env_var_or_model) else resolved_default,
     )
     provider = detect_provider(model_name)
-    return get_llm(provider=provider, model_name=model_name, temperature=temperature, max_output_tokens=max_output_tokens)
+    return get_llm(
+        provider=provider, model_name=model_name, temperature=temperature, max_output_tokens=max_output_tokens,
+        task=task_of_env(env_var_or_model),
+    )
 
 
 def invoke_structured_llm(
@@ -121,6 +128,7 @@ def invoke_structured_llm(
     max_output_tokens: Optional[int] = None,
     default_model: Optional[str] = None,
     provider: Optional[str] = None,
+    task: Optional[str] = None,
     **kwargs: Any,
 ) -> Any:
     """Helper สำหรับสร้างและเรียกใช้ structured LLM ด้วย schema ที่กำหนด
@@ -133,13 +141,17 @@ def invoke_structured_llm(
         max_output_tokens: จำนวน token สูงสุดในการตอบกลับ
         default_model: ค่าเริ่มต้นของ model หากไม่ได้ตั้งใน env var
         provider: "google", "anthropic", "openrouter" หรือ None เพื่อ auto-detect จากชื่อ model
+        task: งานที่ใช้รวมค่า AI (ค่าเริ่มต้นคือ slot ของ model_env)
     """
     resolved_default = default_model or REGISTRY["extractor"].default
     model_name = os.getenv(model_env, resolved_default)
     resolved_provider = provider or detect_provider(model_name)
     call_purpose = purpose or getattr(schema, "__name__", str(schema))
     log.info("LLM Call | purpose=%s | provider=%s | model=%s | max_tokens=%s", call_purpose, resolved_provider, model_name, max_output_tokens)
-    llm = get_llm(provider=resolved_provider, model_name=model_name, max_output_tokens=max_output_tokens)
+    llm = get_llm(
+        provider=resolved_provider, model_name=model_name, max_output_tokens=max_output_tokens,
+        task=task or task_of_env(model_env),
+    )
     structured_llm = llm.with_structured_output(schema)
     from core.security import redact_for_egress
     safe_prompt, _ = redact_for_egress("\n".join(prompt_lines))

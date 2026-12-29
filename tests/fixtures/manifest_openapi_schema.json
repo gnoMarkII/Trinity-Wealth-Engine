@@ -1392,6 +1392,66 @@
         ]
       }
     },
+    "/api/health/ai-costs": {
+      "get": {
+        "operationId": "get_ai_costs_api_health_ai_costs_get",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Get Ai Costs",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20\\d{2}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/health/ai-costs/budget": {
+      "get": {
+        "operationId": "get_ai_budget_api_health_ai_costs_budget_get",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Get Ai Budget",
+        "parameters": [],
+        "has_request_body": false,
+        "responses": [
+          "200"
+        ]
+      },
+      "put": {
+        "operationId": "set_ai_budget_api_health_ai_costs_budget_put",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Set Ai Budget",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/health/components": {
       "get": {
         "operationId": "get_component_health_api_health_components_get",

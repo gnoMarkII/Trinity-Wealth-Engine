@@ -3946,6 +3946,21 @@ def get_data_health_service(request: Request):
     return DataHealthService(SqliteDataHealthAdapter())
 
 
+def get_ai_cost_service(portfolios: PortfolioService = Depends(get_portfolio_service)):
+    """AI costs from the monthly notes, in baht at the rate last saved with the portfolio."""
+    from decimal import Decimal
+
+    from api.db.adapters import SqliteAiBudgetAdapter
+    from application.resilience.ai_cost_service import AiCostService
+    from tools.telemetry.ai_costs import AiCostLog
+
+    def thb_per_usd() -> Optional[Decimal]:
+        rate = portfolios.get_structured_portfolio_state(refresh_prices=False).fx_rates.get("USDTHB")
+        return None if rate is None else Decimal(str(rate))
+
+    return AiCostService(AiCostLog(), SqliteAiBudgetAdapter(), thb_per_usd)
+
+
 def get_system_health_service(data_health=Depends(get_data_health_service)):
     """Composition root provider for SystemHealthService (database, LLM, telemetry ports)."""
     from api.db.adapters import SqliteDatabaseHealthAdapter

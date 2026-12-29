@@ -7873,6 +7873,119 @@
         }
       }
     },
+    "/api/health/ai-costs": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Get Ai Costs",
+        "description": "\u0e04\u0e48\u0e32 AI \u0e42\u0e14\u0e22\u0e1b\u0e23\u0e30\u0e21\u0e32\u0e13\u0e02\u0e2d\u0e07\u0e2b\u0e19\u0e36\u0e48\u0e07\u0e40\u0e14\u0e37\u0e2d\u0e19 \u0e41\u0e22\u0e01\u0e15\u0e32\u0e21\u0e07\u0e32\u0e19 \u0e23\u0e38\u0e48\u0e19 \u0e41\u0e25\u0e30\u0e27\u0e31\u0e19 (\u0e04\u0e48\u0e32\u0e40\u0e23\u0e34\u0e48\u0e21\u0e15\u0e49\u0e19\u0e04\u0e37\u0e2d\u0e40\u0e14\u0e37\u0e2d\u0e19\u0e19\u0e35\u0e49\u0e15\u0e32\u0e21\u0e40\u0e27\u0e25\u0e32\u0e44\u0e17\u0e22)",
+        "operationId": "get_ai_costs_api_health_ai_costs_get",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20\\d{2}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiCostsDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health/ai-costs/budget": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Get Ai Budget",
+        "description": "\u0e43\u0e0a\u0e49\u0e07\u0e1a\u0e04\u0e48\u0e32 AI \u0e02\u0e2d\u0e07\u0e40\u0e14\u0e37\u0e2d\u0e19\u0e19\u0e35\u0e49\u0e44\u0e1b\u0e40\u0e17\u0e48\u0e32\u0e44\u0e23 \u0e2a\u0e33\u0e2b\u0e23\u0e31\u0e1a\u0e04\u0e33\u0e40\u0e15\u0e37\u0e2d\u0e19\u0e43\u0e19\u0e40\u0e21\u0e19\u0e39",
+        "operationId": "get_ai_budget_api_health_ai_costs_budget_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiBudgetDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Set Ai Budget",
+        "description": "\u0e15\u0e31\u0e49\u0e07\u0e07\u0e1a\u0e04\u0e48\u0e32 AI \u0e15\u0e48\u0e2d\u0e40\u0e14\u0e37\u0e2d\u0e19\u0e40\u0e1b\u0e47\u0e19\u0e14\u0e2d\u0e25\u0e25\u0e32\u0e23\u0e4c \u0e2b\u0e23\u0e37\u0e2d\u0e2a\u0e48\u0e07 null \u0e40\u0e1e\u0e37\u0e48\u0e2d\u0e22\u0e01\u0e40\u0e25\u0e34\u0e01 \u0e40\u0e1b\u0e47\u0e19\u0e01\u0e32\u0e23\u0e40\u0e15\u0e37\u0e2d\u0e19\u0e40\u0e17\u0e48\u0e32\u0e19\u0e31\u0e49\u0e19 \u0e44\u0e21\u0e48\u0e2b\u0e22\u0e38\u0e14 AI",
+        "operationId": "set_ai_budget_api_health_ai_costs_budget_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAiBudgetDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiBudgetDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health/harness-telemetry": {
       "get": {
         "tags": [
@@ -15293,6 +15406,207 @@
           "message_count"
         ],
         "title": "AdvisorSessionDTO"
+      },
+      "AiBudgetDTO": {
+        "properties": {
+          "usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd"
+          },
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "used_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Pct"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "none",
+              "ok",
+              "near",
+              "over"
+            ],
+            "title": "Level"
+          }
+        },
+        "type": "object",
+        "required": [
+          "usd",
+          "spent_usd",
+          "used_pct",
+          "level"
+        ],
+        "title": "AiBudgetDTO"
+      },
+      "AiCostLineDTO": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "calls": {
+            "type": "integer",
+            "title": "Calls"
+          },
+          "unpriced_calls": {
+            "type": "integer",
+            "title": "Unpriced Calls"
+          },
+          "tokens_in": {
+            "type": "integer",
+            "title": "Tokens In"
+          },
+          "tokens_out": {
+            "type": "integer",
+            "title": "Tokens Out"
+          },
+          "cost": {
+            "type": "number",
+            "title": "Cost"
+          },
+          "real": {
+            "type": "number",
+            "title": "Real"
+          },
+          "trial": {
+            "type": "number",
+            "title": "Trial"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "calls",
+          "unpriced_calls",
+          "tokens_in",
+          "tokens_out",
+          "cost",
+          "real",
+          "trial"
+        ],
+        "title": "AiCostLineDTO"
+      },
+      "AiCostsDTO": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "this_month": {
+            "type": "string",
+            "title": "This Month"
+          },
+          "months": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Months"
+          },
+          "total": {
+            "$ref": "#/components/schemas/AiCostLineDTO"
+          },
+          "by_task": {
+            "items": {
+              "$ref": "#/components/schemas/AiCostLineDTO"
+            },
+            "type": "array",
+            "title": "By Task"
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/AiCostLineDTO"
+            },
+            "type": "array",
+            "title": "By Model"
+          },
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/AiCostLineDTO"
+            },
+            "type": "array",
+            "title": "By Day"
+          },
+          "unreadable_lines": {
+            "type": "integer",
+            "title": "Unreadable Lines"
+          },
+          "counted_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Since"
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiBudgetDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thb_per_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thb Per Usd"
+          },
+          "prices_checked_on": {
+            "type": "string",
+            "title": "Prices Checked On"
+          },
+          "prices_are_old": {
+            "type": "boolean",
+            "title": "Prices Are Old"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "this_month",
+          "months",
+          "total",
+          "by_task",
+          "by_model",
+          "by_day",
+          "unreadable_lines",
+          "counted_since",
+          "budget",
+          "thb_per_usd",
+          "prices_checked_on",
+          "prices_are_old"
+        ],
+        "title": "AiCostsDTO",
+        "description": "Amounts are US dollars and estimates, not the bill."
       },
       "AiFundSignalDTO": {
         "properties": {
@@ -44928,6 +45242,32 @@
           "is_complete"
         ],
         "title": "SessionResponse"
+      },
+      "SetAiBudgetDTO": {
+        "properties": {
+          "usd": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,6}|(?=[\\d.]{1,9}0*$)\\d{0,6}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "usd"
+        ],
+        "title": "SetAiBudgetDTO"
       },
       "SimulateBucketsRequestDTO": {
         "properties": {

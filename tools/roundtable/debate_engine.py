@@ -807,6 +807,7 @@ class GeminiRoundtableEngine(RoundtableDebateEnginePort):
             temperature=temp,
             use_fallback=True,
             max_output_tokens=max_output_tokens,
+            task="roundtable",
         )
 
     def _load_shared_system_prompt(self) -> str:

@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS data_health_daily (
     PRIMARY KEY (dataset, day, outcome)
 );
 
+CREATE TABLE IF NOT EXISTS ai_budget (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    usd TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS kanban_cards (
     card_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

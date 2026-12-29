@@ -189,6 +189,7 @@ def recommend_holding_buckets(
             model_env="BUCKET_AUTO_ASSIGN_MODEL",
             prompt_lines=[prompt],
             purpose="bucket_auto_assign",
+            task="bucket_assign",
             default_model=get_model_name("extractor"),
             provider="google",
         )

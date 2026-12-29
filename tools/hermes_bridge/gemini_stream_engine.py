@@ -178,7 +178,7 @@ def run_readonly_subagents_sync(
         context = task.get("context", "")
         task_id = task.get("id", "sub")
         try:
-            llm = get_llm(provider=provider, model_name=model_name, temperature=0.1)
+            llm = get_llm(provider=provider, model_name=model_name, temperature=0.1, task="sandbox_default")
             bound = llm.bind_tools(read_only_tools)
             msgs: list[Any] = [
                 SystemMessage(
@@ -663,10 +663,10 @@ class GeminiStreamEngine:
             primary_model, aux_model, temp, max_tool_turns = self._resolve_models()
             provider = detect_provider(primary_model)
             try:
-                llm = get_llm(provider=provider, model_name=primary_model, temperature=temp)
+                llm = get_llm(provider=provider, model_name=primary_model, temperature=temp, task="sandbox_default")
             except Exception as exc:
                 log.warning("Primary model %s init failed (%s), falling back to %s", primary_model, exc, aux_model)
-                llm = get_llm(provider=detect_provider(aux_model), model_name=aux_model, temperature=temp)
+                llm = get_llm(provider=detect_provider(aux_model), model_name=aux_model, temperature=temp, task="sandbox_default")
 
             llm_with_tools = llm.bind_tools(self._tools)
 

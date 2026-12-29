@@ -21,7 +21,7 @@ def _get_extractor_llm():
     """Cache LLM + retry wrapper — สร้างครั้งเดียวต่อ process"""
     extractor_model = get_model_name("extractor")
     provider = detect_provider(extractor_model)
-    return get_llm(provider=provider, model_name=extractor_model).with_retry(
+    return get_llm(provider=provider, model_name=extractor_model, task="extractor").with_retry(
         retry_if_exception_type=(
             httpx.TimeoutException,
             httpx.ConnectError,

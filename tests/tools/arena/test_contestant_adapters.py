@@ -225,7 +225,7 @@ def test_the_season_model_is_asked_without_a_stand_in(llm, monkeypatch):
     data = {"values": {"revenue_usd_m": D("1234567890123")}, "mail": "someone@example.com"}
     assert LlmContestants().ask(SETUP, "value", "shortlist", data) == ({"symbols": ["T1"]}, "model-real")
     (args, options), = llm.asked
-    assert args[1] == "gemini-season" and options == {"temperature": 0.0}
+    assert args[1] == "gemini-season" and options == {"temperature": 0.0, "task": "arena"}
     (_, system), (_, sent) = llm.messages
     assert system == "<common>\n\n<value>\n\n<shortlist>"
     assert "1234567890123" in sent and "someone@example.com" not in sent

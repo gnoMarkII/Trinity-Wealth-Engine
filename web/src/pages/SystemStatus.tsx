@@ -1,23 +1,26 @@
 import { useRef, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import AiCostPanel from '../components/system/AiCostPanel'
 import AiQualityPanel from '../components/system/AiQualityPanel'
 import DataSourcesPanel from '../components/system/DataSourcesPanel'
 
 const TABS = [
-  { id: 'data', label: 'แหล่งข้อมูล' },
-  { id: 'ai', label: 'คุณภาพงาน AI' },
+  { id: 'data', label: 'แหล่งข้อมูล', Panel: DataSourcesPanel },
+  { id: 'ai', label: 'คุณภาพงาน AI', Panel: AiQualityPanel },
+  { id: 'cost', label: 'ค่า AI', Panel: AiCostPanel },
 ] as const
 
 export default function SystemStatus() {
   const [params, setParams] = useSearchParams()
-  const active = params.get('tab') === 'ai' ? 1 : 0
+  const active = Math.max(0, TABS.findIndex(({ id }) => id === params.get('tab')))
+  const { id: activeId, Panel } = TABS[active] ?? TABS[0]
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
 
-  const select = (index: number) => setParams(index === 1 ? { tab: 'ai' } : {}, { replace: true })
+  const select = (index: number) => setParams(index > 0 ? { tab: TABS[index]?.id ?? '' } : {}, { replace: true })
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
-    const other = 1 - active // two tabs, so both arrows lead to the other one
+    const other = (active + (event.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length
     select(other)
     tabs.current[other]?.focus()
   }
@@ -38,7 +41,7 @@ export default function SystemStatus() {
             tabIndex={active === index ? 0 : -1}
             onClick={() => select(index)}
             onKeyDown={onKeyDown}
-            className={`rounded-lg px-4 py-2 text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
+            className={`rounded-lg px-3 py-2 text-sm sm:px-4 font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
               active === index ? 'bg-white text-flow-blue shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -46,8 +49,8 @@ export default function SystemStatus() {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id="system-panel" aria-labelledby={`system-tab-${TABS[active].id}`}>
-        {active === 1 ? <AiQualityPanel /> : <DataSourcesPanel />}
+      <div role="tabpanel" id="system-panel" aria-labelledby={`system-tab-${activeId}`}>
+        <Panel />
       </div>
     </div>
   )

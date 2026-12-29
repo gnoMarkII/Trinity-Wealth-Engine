@@ -169,7 +169,7 @@ class LlmContestants:
             ]
         # No fallback: another model in the middle of a season would be another contestant.
         try:
-            llm = get_llm(detect_provider(setup.model), setup.model, temperature=0.0)
+            llm = get_llm(detect_provider(setup.model), setup.model, temperature=0.0, task="arena")
             reply = llm.with_structured_output(TASKS[task], include_raw=True).invoke(messages)
         except Exception as exc:
             code, _ = classify_llm_exception(exc)

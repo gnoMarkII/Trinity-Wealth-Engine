@@ -393,7 +393,7 @@ class MacroAcceptanceOrchestrator:
             from core.llm_factory import detect_provider, get_llm
             from core.model_registry import get_model_name
             model_name = get_model_name("manager")
-            model = get_llm(detect_provider(model_name), model_name)
+            model = get_llm(detect_provider(model_name), model_name, task="manager")
             resp = model.invoke("test ping")
             model_ok = bool(resp and resp.content)
             

@@ -76,7 +76,7 @@ def _ask(skill: str, times: int, **data: str) -> Iterator[str]:
     """Answers of the model that has the name of the skill, all asked for at once when there are several."""
     prompt, _ = redact_for_egress(get_harness(skill).get_skill_text("SKILL.md", **data))
     model = get_model_name(skill)
-    llm = get_llm(detect_provider(model), model, temperature=0.0, max_output_tokens=LONGEST_ANSWER)
+    llm = get_llm(detect_provider(model), model, temperature=0.0, max_output_tokens=LONGEST_ANSWER, task=skill)
     for reply in llm.batch([prompt] * times):
         content = reply.content
         if isinstance(content, list):

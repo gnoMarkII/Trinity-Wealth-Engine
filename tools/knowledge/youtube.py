@@ -15,6 +15,7 @@ from youtube_transcript_api import (
     YouTubeTranscriptApi,
 )
 
+from core.ai_usage.recorder import note_google_answer
 from core.data_health import Outcome, check, reason_of, report
 from core.logger import get_logger
 from core.model_registry import get_model_name
@@ -305,6 +306,7 @@ def _extract_via_gemini_url_direct(url: str, video_id: str) -> str:
                 "temperature": 0.0,
             },
         )
+    note_google_answer(response, model_name, "extractor")
     return str(response.text).strip()
 
 

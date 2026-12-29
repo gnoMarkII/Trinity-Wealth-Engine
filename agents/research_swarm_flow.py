@@ -103,6 +103,7 @@ def generate_manager_summary(instruction: str, deliverables: list[tuple[str, str
             model_name=manager_model,
             temperature=0.2,
             use_fallback=True,
+            task="manager",
         )
         harness = get_harness("research_swarm_supervisor")
         safe_messages = sanitize_messages_for_llm(
@@ -400,38 +401,38 @@ def _has_entity_frontmatter(text: str) -> bool:
 
 
 @lru_cache(maxsize=8)
-def _get_cached_llm(provider: str, model_name: str, use_fallback: bool = True):
-    return get_llm(provider=provider, model_name=model_name, use_fallback=use_fallback)
+def _get_cached_llm(provider: str, model_name: str, task: str, use_fallback: bool = True):
+    return get_llm(provider=provider, model_name=model_name, use_fallback=use_fallback, task=task)
 
 
 def _get_archivist_graph(instruction: str | None = None):
     model_name = get_model_name("archivist")
-    llm = _get_cached_llm(detect_provider(model_name), model_name, True)
+    llm = _get_cached_llm(detect_provider(model_name), model_name, "archivist")
     return create_archivist(llm, instruction=instruction)
 
 
 def _get_macro_quant_graph(instruction: str | None = None):
     model_name = get_model_name("macro_quant")
-    llm = _get_cached_llm(detect_provider(model_name), model_name, True)
+    llm = _get_cached_llm(detect_provider(model_name), model_name, "macro_quant")
     return create_macro_quant(llm, instruction=instruction)
 
 
 @lru_cache(maxsize=1)
 def _get_macro_economist_graph():
     model_name = get_model_name("economist")
-    return create_macro_economist(get_llm(provider=detect_provider(model_name), model_name=model_name, use_fallback=True))
+    return create_macro_economist(get_llm(provider=detect_provider(model_name), model_name=model_name, use_fallback=True, task="economist"))
 
 
 def _get_equity_quant_graph(instruction: str | None = None):
     model_name = get_model_name("equity_quant")
-    llm = _get_cached_llm(detect_provider(model_name), model_name, True)
+    llm = _get_cached_llm(detect_provider(model_name), model_name, "equity_quant")
     return create_equity_quant(llm, instruction=instruction)
 
 
 @lru_cache(maxsize=1)
 def _get_equity_narrative_graph():
     model_name = get_model_name("equity_narrative")
-    return create_equity_narrative(get_llm(provider=detect_provider(model_name), model_name=model_name, use_fallback=True))
+    return create_equity_narrative(get_llm(provider=detect_provider(model_name), model_name=model_name, use_fallback=True, task="equity_narrative"))
 
 
 def extract_worker_reply(messages: list, *, preferred_tool_name: str | None = None) -> str:
@@ -755,7 +756,7 @@ def build_graph(
         try:
             allocator_model = get_model_name("allocator")
             provider = detect_provider(allocator_model)
-            model = get_llm(provider=provider, model_name=allocator_model, use_fallback=True)
+            model = get_llm(provider=provider, model_name=allocator_model, use_fallback=True, task="allocator")
 
             (
                 allocator_quant_data,
@@ -1062,7 +1063,7 @@ def build_graph(
         try:
             eq_synth_model = get_model_name("equity_synthesizer")
             provider = detect_provider(eq_synth_model)
-            model = get_llm(provider=provider, model_name=eq_synth_model, use_fallback=True)
+            model = get_llm(provider=provider, model_name=eq_synth_model, use_fallback=True, task="equity_synthesizer")
 
             quant_data = state.get("equity_quant_score", {}) or {}
             narrative_data = state.get("equity_narrative_context", {}) or {}

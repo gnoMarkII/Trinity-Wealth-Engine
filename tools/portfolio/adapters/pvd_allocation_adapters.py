@@ -235,6 +235,7 @@ class PvdAiSignalAnalystAdapter:
             model_env=slot.env_var,
             prompt_lines=prompt_lines,
             purpose="pvd_ai_signal_analysis",
+            task="pvd_signals",
             default_model=slot.default,
             max_output_tokens=6000,
         )

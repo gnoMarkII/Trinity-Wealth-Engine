@@ -1,6 +1,8 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
+import type { AiBudgetDTO } from '../api/types'
+import { useAiBudgetWarning } from '../hooks/useAiBudget'
 import { useDataProblemCount } from '../hooks/useDataProblemCount'
 import {
   ActivityPulseIcon,
@@ -139,6 +141,7 @@ interface SidebarContentProps {
   isCollapsed: boolean
   isMobile?: boolean
   problemCount: number
+  aiBudget: AiBudgetDTO | null
   onToggleCollapse?: () => void
   onCloseMobile?: () => void
   onLogout: () => void
@@ -148,6 +151,7 @@ function SidebarContent({
   isCollapsed,
   isMobile = false,
   problemCount,
+  aiBudget,
   onToggleCollapse,
   onCloseMobile,
   onLogout,
@@ -224,11 +228,16 @@ function SidebarContent({
               {section.items.map((item) => {
                 const { Icon } = item
                 const problems = item.to === DATA_STATUS_PATH ? problemCount : 0
-                const name = problems > 0 ? `${item.label} มีแหล่งข้อมูลที่ต้องดู ${problems} แหล่ง` : item.label
+                const budget = item.to === DATA_STATUS_PATH ? aiBudget : null
+                const name = [
+                  item.label,
+                  problems > 0 && `มีแหล่งข้อมูลที่ต้องดู ${problems} แหล่ง`,
+                  budget && `ค่า AI ใช้ไป ${budget.used_pct}% ของงบ`,
+                ].filter(Boolean).join(' ')
                 return (
                   <NavLink
                     key={item.to}
-                    to={item.to}
+                    to={budget && problems === 0 ? `${item.to}?tab=cost` : item.to}
                     title={name}
                     aria-label={name}
                     onClick={() => isMobile && onCloseMobile?.()}
@@ -274,6 +283,15 @@ function SidebarContent({
                             {item.badge}
                           </span>
                         )}
+                        {budget && (
+                          <span
+                            className={`rounded-full px-1.5 text-[11px] font-bold leading-[18px] ${
+                              budget.level === 'over' ? 'bg-rose-600 text-white' : 'bg-amber-300 text-amber-950'
+                            } ${isCollapsed ? 'absolute -bottom-1 left-1/2 -translate-x-1/2' : 'ml-auto mr-1 shrink-0'}`}
+                          >
+                            {isCollapsed ? `${budget.used_pct}%` : `AI ${budget.used_pct}%`}
+                          </span>
+                        )}
                         {problems > 0 && (
                           <span
                             className={`rounded-full bg-rose-600 px-1.5 text-[11px] font-bold leading-[18px] text-white ${
@@ -317,6 +335,7 @@ function SidebarContent({
 export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   const { logout } = useAuth()
   const problemCount = useDataProblemCount()
+  const aiBudget = useAiBudgetWarning()
   const [isCollapsed, setIsCollapsed] = useState<boolean>(loadCollapsedState)
 
   useEffect(() => {
@@ -353,6 +372,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
         <SidebarContent
           isCollapsed={isCollapsed}
           problemCount={problemCount}
+          aiBudget={aiBudget}
           onToggleCollapse={toggleCollapse}
           onLogout={() => logout()}
         />
@@ -371,6 +391,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
               isCollapsed={false}
               isMobile
               problemCount={problemCount}
+              aiBudget={aiBudget}
               onCloseMobile={onCloseMobile}
               onLogout={() => logout()}
             />

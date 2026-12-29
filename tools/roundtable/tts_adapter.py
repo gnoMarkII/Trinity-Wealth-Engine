@@ -30,6 +30,7 @@ import weakref
 import google.genai as genai
 from google.genai import types
 
+from core.ai_usage.recorder import note_google_answer
 from core.data_health import check
 from application.roundtable.ports import AudioSynthesisResult, RoundtableTTSPort
 from core.model_registry import get_model_name
@@ -537,6 +538,7 @@ class GeminiTTSAdapter(RoundtableTTSPort):
                     ),
                 ),
             )
+        note_google_answer(response, model_name, "roundtable_tts")
         candidates = getattr(response, "candidates", None) or []
         for cand in candidates:
             content = getattr(cand, "content", None)

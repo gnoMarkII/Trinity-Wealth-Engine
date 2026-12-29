@@ -21,6 +21,7 @@ os.environ["CHECKPOINT_DB_PATH"] = str(_GLOBAL_TEST_TEMP / "checkpoints.sqlite")
 os.environ["NEWS_FUNNEL_STORE_PATH"] = str(_GLOBAL_TEST_TEMP / "news_funnel_state.json")
 os.environ["FINNOMENA_CACHE_DIR"] = str(_GLOBAL_TEST_TEMP / "finnomena_cache")
 os.environ["TELEMETRY_EVENTS_PATH"] = str(_GLOBAL_TEST_TEMP / "probe_events.jsonl")
+os.environ["AI_USAGE_DIR"] = str(_GLOBAL_TEST_TEMP / "ai_usage")
 os.environ["AUDIT_STATE_DIR"] = str(_GLOBAL_TEST_TEMP / "audit_state")
 # Errors that tests provoke must not look like real failures in logs/system.log.
 os.environ["SYSTEM_LOG_DIR"] = str(_GLOBAL_TEST_TEMP / "logs")
@@ -57,7 +58,8 @@ def _snapshot_protected_dirs():
     for d_name in ("memories", "data", "review"):
         # Resolving the folder once instead of each of its ~28,000 files saves most of the time.
         for folder, subfolders, files in os.walk(Path(d_name).resolve()):
-            subfolders[:] = [s for s in subfolders if s not in (".obsidian", "cache")]
+            # ai_usage grows whenever a scheduled program asks an AI; tests write theirs to AI_USAGE_DIR.
+            subfolders[:] = [s for s in subfolders if s not in (".obsidian", "cache", "ai_usage")]
             for name in files:
                 path = os.path.join(folder, name)
                 if path in _EXTERNALLY_WRITTEN:

@@ -48,6 +48,7 @@ from application.macro.notebooklm_export_ports import (
 )
 from application.manager.ports import AdvisorSessionRepoPort, PMReviewSignoffRepoPort
 from application.net_worth.ports import NetWorthItemsPort
+from application.resilience.ai_cost_service import AiBudgetPort
 from application.resilience.data_health_service import DataHealthStorePort
 from application.resilience.health_service import DatabaseHealthPort
 from application.roundtable.ports import RoundtableSessionRepoPort
@@ -72,6 +73,7 @@ from core.roundtable.models import RoundtableSession, RoundtableTurn
 from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
 import api.db.repositories.advisor_chat_repository as advisor_chat_repo_dao
 import api.db.repositories.arena_repository as arena_repo_dao
+import api.db.repositories.ai_budget_repository as ai_budget_repo_dao
 import api.db.repositories.data_health_repository as data_health_repo_dao
 import api.db.repositories.equity_export_repository as equity_export_repo_dao
 import api.db.repositories.macro_export_repository as macro_export_repo_dao
@@ -1501,6 +1503,19 @@ class SqliteDataHealthAdapter(_SqliteAdapterBase, DataHealthStorePort):
             for row in data_health_repo_dao.load_daily(conn, since.isoformat()):
                 out.setdefault(row["dataset"], {}).setdefault(row["day"], {})[row["outcome"]] = row["times"]
         return out
+
+
+class SqliteAiBudgetAdapter(_SqliteAdapterBase, AiBudgetPort):
+    """The most the user wants to spend on AI in a month, in US dollars."""
+
+    def load(self) -> Optional[Decimal]:
+        with self._connection() as conn:
+            usd = ai_budget_repo_dao.load(conn)
+        return Decimal(usd) if usd is not None else None
+
+    def save(self, usd: Optional[Decimal]) -> None:
+        with self._connection(write=True) as conn:
+            ai_budget_repo_dao.save(conn, None if usd is None else str(usd))
 
 
 class SqliteNetWorthItemsAdapter(_SqliteAdapterBase, NetWorthItemsPort):
