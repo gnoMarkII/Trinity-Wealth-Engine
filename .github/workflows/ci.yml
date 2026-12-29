@@ -46,23 +46,23 @@ jobs:
       - run: npm run build
 
   python:
-    name: Python tests (${{ matrix.part }} of 8)
+    name: Python tests (${{ matrix.part }} of 10)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
+          enable-cache: false  # ดึง cache ช้าเท่ากับโหลดใหม่
       - run: uv sync --frozen
       - name: Run this part of the test files
         run: >-
           git ls-files 'tests/test_*.py' 'tests/**/test_*.py' | sort -u
-          | awk 'NR % 8 == ${{ matrix.part }} % 8'
+          | awk 'NR % 10 == ${{ matrix.part }} % 10'
           | xargs uv run pytest -q --no-cov -m "not integration" --tb=short --durations=10
 
   contracts:
