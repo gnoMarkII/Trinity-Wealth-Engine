@@ -85,6 +85,18 @@ describe('CompanyProfileCard', () => {
     expect(screen.queryByRole('list', { name: 'สัดส่วนรายได้' })).not.toBeInTheDocument()
   })
 
+  it('shows the years when they are known and says when they could not be read', async () => {
+    const years = [{ end: '2026-12-31', return_pct: 20 }]
+    answer({ advantage: { level: 'clear', high_pct: 15, high_years: 1, is_falling: false, years } })
+    const { unmount } = render(<CompanyProfileCard ticker="T01" />)
+    expect(await screen.findByRole('heading', { name: 'ความได้เปรียบในการแข่งขัน' })).toBeInTheDocument()
+    unmount()
+    answer({ missing: ['advantage'] })
+    render(<CompanyProfileCard ticker="T01" />)
+    expect(await screen.findByText('ยังดึงงบย้อนหลังจาก SEC ไม่ได้')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'ความได้เปรียบในการแข่งขัน' })).toBeNull()
+  })
+
   it('starts with names that a reader can understand', async () => {
     answer({ revenue_parts: [{ kind: 'segment', name: 'TBU', percent: 100 }, { kind: 'product', name: 'Test goods', percent: 100 }] })
     render(<CompanyProfileCard ticker="T01" />)

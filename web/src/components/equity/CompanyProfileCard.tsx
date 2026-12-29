@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { CompanyProfileDTO } from '../../api/types'
 import { longDay } from '../../lib/yearlyReport'
+import { Advantage } from './Advantage'
 import { FlowList, FlowPicture } from './IncomeFlow'
 import { canBeDrawn, margins, NARROWEST } from './incomeFlowLayout'
 import { partName } from './incomeFlowNames'
@@ -95,7 +96,7 @@ function Revenue({ profile }: { profile: CompanyProfileDTO }) {
   )
 }
 
-/** What the company does, where its revenue comes from and what is left of it. It loads on its own, because the first time takes seconds. */
+/** What the company does, where its revenue comes from, what is left of it and how well it did over the years. It loads on its own, because the first time takes seconds. */
 export function CompanyProfileCard({ ticker }: { ticker: string }) {
   const [answer, setAnswer] = useState<{ ticker: string; profile: CompanyProfileDTO | null } | null>(null)
 
@@ -112,13 +113,14 @@ export function CompanyProfileCard({ ticker }: { ticker: string }) {
   const hasText = Boolean(profile?.summary_th || profile?.business)
   const hasRevenue = Boolean(profile?.revenue_parts.length || profile?.income_flow)
   // A fund or an unknown ticker has nothing to tell
-  if (profile && !hasText && !hasRevenue && profile.missing.length === 0) return null
+  const past = profile?.advantage
+  if (profile && !hasText && !hasRevenue && !past && profile.missing.length === 0) return null
 
   return (
     <section aria-labelledby="company-profile-title" className="rounded-2xl border border-edge/90 bg-surface/80 p-5 shadow-sm">
       <h3 id="company-profile-title" className="text-base font-bold text-slate-900">บริษัทนี้ทำอะไร</h3>
       {!now && <p role="status" className="mt-2 text-sm text-slate-600">กำลังอ่านข้อมูลบริษัท ครั้งแรกใช้เวลาหลายวินาที</p>}
-      {now && !hasText && !hasRevenue && <p className="mt-2 text-sm text-slate-600">ดึงข้อมูลบริษัทไม่ได้ในตอนนี้ ลองเปิดหน้านี้ใหม่ในอีก 10 นาที</p>}
+      {now && !hasText && !hasRevenue && !past && <p className="mt-2 text-sm text-slate-600">ดึงข้อมูลบริษัทไม่ได้ในตอนนี้ ลองเปิดหน้านี้ใหม่ในอีก 10 นาที</p>}
       {profile && (hasText || hasRevenue) && (
         <div className={`mt-2 grid gap-x-10 gap-y-5 ${hasText && hasRevenue && !profile.income_flow ? 'xl:grid-cols-2' : ''}`}>
           {hasText && (
@@ -139,6 +141,8 @@ export function CompanyProfileCard({ ticker }: { ticker: string }) {
           {!hasRevenue && profile.missing.includes('revenue') && <p className="text-xs text-slate-600">ยังดึงที่มาของรายได้จาก SEC ไม่ได้</p>}
         </div>
       )}
+      {past && <Advantage past={past} />}
+      {profile && (hasText || hasRevenue) && profile.missing.includes('advantage') && !past && <p className="mt-4 text-xs text-slate-600">ยังดึงงบย้อนหลังจาก SEC ไม่ได้</p>}
     </section>
   )
 }

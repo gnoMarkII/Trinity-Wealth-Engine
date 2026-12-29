@@ -242,6 +242,17 @@ def test_map_scores_equal_the_recipe_scores_and_cover_stocks_a_rule_keeps_out(wo
     assert world.service.get_ranking("value")["stocks"][0]["quality_score"] is None
 
 
+def test_sector_rank_is_known_for_companies_but_not_for_banks(world):
+    assert world.service.sector_rank("A") is None  # nothing built yet
+    world.service.start_refresh()
+    world.run()
+    first, second = world.store.saved[-1]["stocks"][:2]
+    first["percentiles"]["operating_profitability_5y"] = second["percentiles"]["operating_profitability_5y"] = 91.5
+    second["is_financial"] = True
+    assert world.service.sector_rank(first["symbol"]) == 91.5
+    assert world.service.sector_rank(second["symbol"]) is None and world.service.sector_rank("OTHER") is None
+
+
 def refresh_later(world, days):
     world.clock.now += timedelta(days=days)
     world.service.start_refresh()

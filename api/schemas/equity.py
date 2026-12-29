@@ -259,6 +259,22 @@ class IncomeFlowDTO(BaseModel):
     stages: list[IncomeFlowStageDTO]
 
 
+class YearlyReturnDTO(BaseModel):
+    end: str
+    return_pct: float = Field(description="Operating profit on assets less current liabilities, before tax")
+
+
+class AdvantageDTO(BaseModel):
+    level: Literal["clear", "some", "not_seen", "few_years", "no_measure"] = Field(description="How often the return was high")
+    high_pct: float = Field(description="The least that counts as a high return")
+    high_years: int
+    is_falling: bool = Field(description="The last three years are far below those before them")
+    years: list[YearlyReturnDTO] = Field(description="Oldest first; the latest can be a year behind for companies abroad")
+    margin_middle_pct: Optional[float] = Field(default=None, description="Operating margin")
+    margin_lowest_pct: Optional[float] = None
+    sector_percentile: Optional[float] = Field(default=None, description="Of operating profit on assets over five years, among US stocks")
+
+
 class CompanyProfileDTO(BaseModel):
     ticker: str
     industry: str
@@ -267,7 +283,8 @@ class CompanyProfileDTO(BaseModel):
     revenue_year: Optional[str] = Field(default=None, description="Last day (YYYY-MM-DD) of the year the parts are of")
     revenue_parts: list[RevenuePartDTO] = Field(description="Each kind is a view of the same revenue")
     income_flow: Optional[IncomeFlowDTO] = Field(default=None, description="From revenue to net profit; null when the report does not add up")
-    missing: list[Literal["business", "summary", "revenue"]] = Field(description="Sources that did not answer")
+    advantage: Optional[AdvantageDTO] = Field(default=None, description="What past figures say; never part of a score or advice")
+    missing: list[Literal["business", "summary", "revenue", "advantage"]] = Field(description="Sources that did not answer")
     checked_at: str
 
 

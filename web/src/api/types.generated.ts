@@ -5774,6 +5774,44 @@ export interface components {
              */
             prompt_version: string;
         };
+        /** AdvantageDTO */
+        AdvantageDTO: {
+            /**
+             * Level
+             * @description How often the return was high
+             * @enum {string}
+             */
+            level: "clear" | "some" | "not_seen" | "few_years" | "no_measure";
+            /**
+             * High Pct
+             * @description The least that counts as a high return
+             */
+            high_pct: number;
+            /** High Years */
+            high_years: number;
+            /**
+             * Is Falling
+             * @description The last three years are far below those before them
+             */
+            is_falling: boolean;
+            /**
+             * Years
+             * @description Oldest first; the latest can be a year behind for companies abroad
+             */
+            years: components["schemas"]["YearlyReturnDTO"][];
+            /**
+             * Margin Middle Pct
+             * @description Operating margin
+             */
+            margin_middle_pct?: number | null;
+            /** Margin Lowest Pct */
+            margin_lowest_pct?: number | null;
+            /**
+             * Sector Percentile
+             * @description Of operating profit on assets over five years, among US stocks
+             */
+            sector_percentile?: number | null;
+        };
         /** AdvisorChatMessageDTO */
         AdvisorChatMessageDTO: {
             /** Id */
@@ -8845,11 +8883,13 @@ export interface components {
             revenue_parts: components["schemas"]["RevenuePartDTO"][];
             /** @description From revenue to net profit; null when the report does not add up */
             income_flow?: components["schemas"]["IncomeFlowDTO"] | null;
+            /** @description What past figures say; never part of a score or advice */
+            advantage?: components["schemas"]["AdvantageDTO"] | null;
             /**
              * Missing
              * @description Sources that did not answer
              */
-            missing: ("business" | "summary" | "revenue")[];
+            missing: ("business" | "summary" | "revenue" | "advantage")[];
             /** Checked At */
             checked_at: string;
         };
@@ -20198,6 +20238,16 @@ export interface components {
             /** Years */
             years: components["schemas"]["YearResultDTO"][];
             since_start?: components["schemas"]["PeriodResultDTO"] | null;
+        };
+        /** YearlyReturnDTO */
+        YearlyReturnDTO: {
+            /** End */
+            end: string;
+            /**
+             * Return Pct
+             * @description Operating profit on assets less current liabilities, before tax
+             */
+            return_pct: number;
         };
         /** ArenaRoundResultDTO */
         schemas__arena_schemas__ArenaRoundResultDTO__1: {

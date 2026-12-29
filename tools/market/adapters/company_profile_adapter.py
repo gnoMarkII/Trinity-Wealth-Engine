@@ -8,6 +8,7 @@ import re
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 from core.equity_analytics.canary_guard import scan_untrusted_text
+from core.equity_analytics.advantage import YearOfAccounts
 from core.equity_analytics.income_flow import YearlyReport
 from core.llm_factory import detect_provider, get_llm
 from core.model_registry import get_model_name
@@ -68,10 +69,12 @@ class CompanyProfileSource:
         self,
         profile: Callable[[str], Mapping[str, Any]],
         reports: Callable[[Sequence[str]], Mapping[str, YearlyReport]],
+        accounts: Callable[[str], Sequence[YearOfAccounts]],
         in_thai: Callable[[str], str] = ask_in_thai,
     ) -> None:
         self._profile = profile
         self._reports = reports
+        self.accounts = accounts
         self.in_thai = in_thai
 
     def business(self, provider_symbol: str) -> Tuple[str, str]:

@@ -1,16 +1,18 @@
-"""What a company does, where its revenue comes from and what becomes of it, kept so that a page opens at once."""
+"""What a company does, where its revenue comes from, what becomes of it and how well it did over the years, kept so
+that a page opens at once."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 import hashlib
 import logging
 import threading
-from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from application.equity.ports import AssetResolverPort
 from application.equity.validation import validate_ticker
+from core.equity_analytics.advantage import HIGH, YearOfAccounts, advantage
 from core.equity_analytics.income_flow import YearlyReport, margin_pct
 from core.equity_analytics.revenue_parts import REST
 from core.portfolio.security_identity import resolve_market
@@ -28,6 +30,9 @@ class CompanyProfileSourcePort(Protocol):
 
     def report(self, symbol: str) -> YearlyReport:
         """Raises when the source does not answer."""
+
+    def accounts(self, symbol: str) -> Sequence[YearOfAccounts]:
+        """Of all years that are known. Raises when the source does not answer."""
 
     def in_thai(self, business: str) -> str:
         """A short summary, empty when it cannot be trusted. Raises when the model does not answer."""
@@ -68,6 +73,19 @@ def _flow(report: YearlyReport) -> Optional[Dict[str, Any]]:
     }
 
 
+def _advantage(accounts: Sequence[YearOfAccounts], today: date) -> Optional[Dict[str, Any]]:
+    """Nothing for a company without any accounts, such as a fund."""
+    if not accounts:
+        return None
+    found = advantage(accounts, today)
+    margins = found.middle_and_lowest_margin()
+    return {
+        "level": found.level, "high_pct": str(HIGH), "high_years": found.high_years, "is_falling": found.is_falling,
+        "years": [{"end": y.end.isoformat(), "return_pct": str(y.return_pct)} for y in found.years],
+        "margin_middle_pct": str(margins[0]) if margins else None, "margin_lowest_pct": str(margins[1]) if margins else None,
+    }
+
+
 def _with_margins(flow: Mapping[str, Any]) -> Dict[str, Any]:
     """Worked out on the way out, so profiles already kept have them too."""
     revenue = Decimal(flow["revenue"])
@@ -77,12 +95,14 @@ def _with_margins(flow: Mapping[str, Any]) -> Dict[str, Any]:
 class CompanyProfileService:
     def __init__(
         self, resolver: AssetResolverPort, source: CompanyProfileSourcePort, store: CompanyProfileStorePort,
-        clock: Callable[[], datetime],
+        clock: Callable[[], datetime], sector_rank: Callable[[str], Optional[float]] = lambda symbol: None,
     ) -> None:
+        """`sector_rank` is the percent of its sector that a stock beats in profit on its assets, where that is known."""
         self._resolver = resolver
         self._source = source
         self._store = store
         self._clock = clock
+        self._sector_rank = sector_rank
         self._guard = threading.Lock()
         self._locks: Dict[str, threading.Lock] = {}
 
@@ -98,22 +118,27 @@ class CompanyProfileService:
         # A page opened twice asks the sources once
         with lock:
             kept = self._store.load(symbol)
-            # Profiles kept before there was a flow are read again
-            if kept is None or "income_flow" not in kept or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
+            # Profiles kept before these parts existed are read again
+            if kept is None or not {"income_flow", "advantage"} <= kept.keys() or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
                 kept = self._ask(symbol, market, kept or {})
                 self._store.save(symbol, kept)
-        flow = kept["income_flow"]
-        return {**kept, "ticker": clean, "income_flow": flow and _with_margins(flow)}
+        flow, past = kept["income_flow"], kept["advantage"]
+        return {
+            **kept, "ticker": clean, "income_flow": flow and _with_margins(flow),
+            "advantage": past and {**past, "sector_percentile": self._sector_rank(symbol)},
+        }
 
     def _ask(self, symbol: str, market: str, before: Mapping[str, Any]) -> Dict[str, Any]:
         """What a source does not answer stays as it was."""
         found: Dict[str, Any] = {
-            "industry": "", "business": "", "summary_th": "", "summary_of": "", "revenue_year": "", "revenue_parts": [], "income_flow": None, **before,
+            "industry": "", "business": "", "summary_th": "", "summary_of": "", "revenue_year": "", "revenue_parts": [], "income_flow": None,
+            "advantage": None, **before,
         }
         missing: List[str] = []
-        with ThreadPoolExecutor(1, thread_name_prefix="company-revenue") as pool:
+        with ThreadPoolExecutor(2, thread_name_prefix="company-reports") as pool:
             # Only companies that report to the SEC say this in a form that can be read
             report = pool.submit(self._source.report, symbol) if market == "US" else None
+            accounts = pool.submit(self._source.accounts, symbol) if market == "US" else None
             try:
                 found["industry"], found["business"] = self._source.business(symbol)
                 found.update(self._summary(found, missing))
@@ -127,6 +152,12 @@ class CompanyProfileService:
                 except Exception as exc:
                     log.warning("[COMPANY PROFILE] | %s | revenue not read: %s", symbol, type(exc).__name__)
                     missing.append("revenue")
+            if accounts is not None:
+                try:
+                    found["advantage"] = _advantage(accounts.result(), self._clock().date())
+                except Exception as exc:
+                    log.warning("[COMPANY PROFILE] | %s | accounts not read: %s", symbol, type(exc).__name__)
+                    missing.append("advantage")
         now = self._clock()
         return {**found, "missing": missing, "checked_at": now.isoformat(), "ask_again_at": (now + (TRY_AGAIN if missing else KEPT)).isoformat()}
 

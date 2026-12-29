@@ -29,7 +29,7 @@ def test_the_description_reaches_the_model_as_data(monkeypatch):
 
 
 def test_source_passes_on_what_the_readers_say():
-    source = CompanyProfileSource(lambda s: {"industry": "Tools", "longBusinessSummary": BUSINESS}, lambda s: {s[0]: YearlyReport({}, "")}, str)
+    source = CompanyProfileSource(lambda s: {"industry": "Tools", "longBusinessSummary": BUSINESS}, lambda s: {s[0]: YearlyReport({}, "")}, lambda s: [s], str)
     assert source.business("T01") == ("Tools", BUSINESS) and source.report("T01") == YearlyReport({}, "")
 
 

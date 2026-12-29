@@ -118,6 +118,12 @@ class EquityScreenerService:
                 found[symbol] = stock
         return found
 
+    def sector_rank(self, symbol: str) -> Optional[float]:
+        """Percent of its sector with a lower operating profit on assets over five years. None for a bank or insurer,
+        which is ranked by another profit."""
+        stock = self.find([symbol]).get(symbol)
+        return None if stock is None or stock["is_financial"] else stock["percentiles"].get("operating_profitability_5y")
+
     def stocks(self) -> List[Dict[str, Any]]:
         """Every stock of the latest result, ranked by a recipe or not."""
         snapshot = self._latest()

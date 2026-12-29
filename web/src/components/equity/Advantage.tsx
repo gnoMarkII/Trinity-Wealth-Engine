@@ -1,0 +1,83 @@
+import type { CompanyProfileDTO } from '../../api/types'
+import { longDay } from '../../lib/yearlyReport'
+
+type Past = NonNullable<CompanyProfileDTO['advantage']>
+
+const LEVELS: Record<Past['level'], string> = {
+  clear: 'เห็นชัดในตัวเลข', some: 'เห็นบ้างในตัวเลข', not_seen: 'ไม่เห็นในตัวเลข', few_years: 'ข้อมูลไม่พอ', no_measure: 'วิธีนี้ใช้ไม่ได้',
+}
+const HEIGHT = 72 // of the bars, in pixels
+const percent = (value: number, digits = 0) => `${value < 0 && Number(value.toFixed(digits)) !== 0 ? '−' : ''}${Math.abs(value).toFixed(digits)}%`
+
+/** One bar for each year against the line of a high return. */
+function Bars({ past }: { past: Past }) {
+  const top = Math.max(past.high_pct * 1.5, ...past.years.map((y) => y.return_pct))
+  const bottom = Math.min(0, ...past.years.map((y) => y.return_pct))
+  const px = (value: number) => (value / (top - bottom)) * HEIGHT
+  const zero = px(-bottom) // above the lower edge
+  return (
+    <div className="relative mt-4 max-w-2xl">
+      <ul aria-label="ผลตอบแทนต่อเงินทุนรายปี" className="flex gap-1 sm:gap-2">
+        {past.years.map((y) => {
+          // 14.6 must not read as the 15 it did not reach
+          const digits = y.return_pct < past.high_pct && Math.round(y.return_pct) >= past.high_pct ? 1 : 0
+          const size = Math.max(1.5, Math.abs(px(y.return_pct)))
+          return (
+            <li key={y.end} className="min-w-0 flex-1 text-center tabular-nums">
+              <div className="relative" style={{ height: HEIGHT + 32 }}>
+                <span
+                  aria-hidden="true"
+                  className={`absolute inset-x-0 mx-auto max-w-10 rounded-sm ${y.return_pct < 0 ? 'bg-rose-500' : y.return_pct >= past.high_pct ? 'bg-emerald-600' : 'bg-slate-400'}`}
+                  style={{ height: size, bottom: 16 + (y.return_pct < 0 ? zero - size : zero) }}
+                />
+                <span className="absolute inset-x-0 z-10 text-[11px] text-slate-900 [text-shadow:0_0_3px_white,0_0_3px_white,0_0_3px_white]" style={{ bottom: 16 + (y.return_pct < 0 ? zero - size - 16 : zero + size) }}>
+                  {percent(y.return_pct, digits)}
+                </span>
+              </div>
+              <span className="block text-[11px] text-slate-600">{y.end.slice(0, 4)}</span>
+            </li>
+          )
+        })}
+      </ul>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-500" style={{ top: 16 + HEIGHT - zero - px(past.high_pct) }} />
+    </div>
+  )
+}
+
+/** What the past says about an advantage over competitors. A level and never a score, because there is no agreed way to count it. */
+export function Advantage({ past }: { past: Past }) {
+  const isGraded = past.level === 'clear' || past.level === 'some' || past.level === 'not_seen'
+  const last = past.years.at(-1)
+  return (
+    <section aria-labelledby="advantage-title" className="mt-5 border-t border-edge/70 pt-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h4 id="advantage-title" className="text-sm font-bold text-slate-900">ความได้เปรียบในการแข่งขัน</h4>
+        <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${past.level === 'clear' ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-slate-50 text-slate-700'}`}>
+          {LEVELS[past.level]}
+        </span>
+      </div>
+      {past.level === 'few_years' && <p className="mt-2 text-sm text-slate-700">มีงบรายปีที่ใช้ได้ไม่ถึง 7 ปี จึงยังบอกไม่ได้ว่าทำได้ดีต่อเนื่องไหม</p>}
+      {past.level === 'no_measure' && <p className="mt-2 text-sm text-slate-700">งบของบริษัทนี้ไม่มีรายการที่ต้องใช้คำนวณ ซึ่งพบบ่อยในธนาคารและประกัน</p>}
+      {isGraded && last && (
+        <>
+          <p className="mt-2 text-sm text-slate-800">
+            ผลตอบแทนต่อเงินทุนถึง {percent(past.high_pct)} ใน <strong>{past.high_years} จาก {past.years.length} ปี</strong>
+            <span className="text-xs text-slate-600"> · เส้นประคือ {percent(past.high_pct)} · ข้อมูลถึงปีบัญชี {longDay(last.end)}</span>
+          </p>
+          {past.is_falling && <p className="mt-1 text-sm font-semibold text-amber-800">3 ปีล่าสุดลดลงมากจากช่วงก่อนหน้า</p>}
+          <Bars past={past} />
+          <ul className="mt-3 space-y-1 text-sm text-slate-700">
+            {past.margin_middle_pct != null && past.margin_lowest_pct != null && (
+              <li>กำไรดำเนินงานต่อรายได้ ปีกลาง ๆ {percent(past.margin_middle_pct, 1)} ปีที่ต่ำสุด {percent(past.margin_lowest_pct, 1)}</li>
+            )}
+            {past.sector_percentile != null && <li>ทำกำไรจากสินทรัพย์ได้ดีกว่า {percent(past.sector_percentile)} ของหุ้นสหรัฐฯ ในกลุ่มเดียวกัน (เฉลี่ย 5 ปี)</li>}
+            {past.level === 'not_seen' && <li>ไม่ได้แปลว่าไม่มี บริษัทที่ลงทุนหนักหรือซื้อกิจการมากอาจยังไม่เห็นผลในตัวเลข</li>}
+          </ul>
+          <p className="mt-2 text-xs text-slate-600">
+            ผลตอบแทนต่อเงินทุน = กำไรดำเนินงาน ÷ (สินทรัพย์ − หนี้สินหมุนเวียน) ก่อนภาษี · อดีตไม่ได้รับประกันอนาคต และไม่ได้ใช้ในคะแนนหุ้นหรือคำแนะนำ
+          </p>
+        </>
+      )}
+    </section>
+  )
+}

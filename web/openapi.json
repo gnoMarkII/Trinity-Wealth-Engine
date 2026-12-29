@@ -15062,6 +15062,88 @@
         "type": "object",
         "title": "AdvanceQuestionRequest"
       },
+      "AdvantageDTO": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "clear",
+              "some",
+              "not_seen",
+              "few_years",
+              "no_measure"
+            ],
+            "title": "Level",
+            "description": "How often the return was high"
+          },
+          "high_pct": {
+            "type": "number",
+            "title": "High Pct",
+            "description": "The least that counts as a high return"
+          },
+          "high_years": {
+            "type": "integer",
+            "title": "High Years"
+          },
+          "is_falling": {
+            "type": "boolean",
+            "title": "Is Falling",
+            "description": "The last three years are far below those before them"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/YearlyReturnDTO"
+            },
+            "type": "array",
+            "title": "Years",
+            "description": "Oldest first; the latest can be a year behind for companies abroad"
+          },
+          "margin_middle_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Middle Pct",
+            "description": "Operating margin"
+          },
+          "margin_lowest_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin Lowest Pct"
+          },
+          "sector_percentile": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector Percentile",
+            "description": "Of operating profit on assets over five years, among US stocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "level",
+          "high_pct",
+          "high_years",
+          "is_falling",
+          "years"
+        ],
+        "title": "AdvantageDTO"
+      },
       "AdvisorChatMessageDTO": {
         "properties": {
           "id": {
@@ -22453,13 +22535,25 @@
             ],
             "description": "From revenue to net profit; null when the report does not add up"
           },
+          "advantage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdvantageDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What past figures say; never part of a score or advice"
+          },
           "missing": {
             "items": {
               "type": "string",
               "enum": [
                 "business",
                 "summary",
-                "revenue"
+                "revenue",
+                "advantage"
               ]
             },
             "type": "array",
@@ -50509,6 +50603,25 @@
           "years"
         ],
         "title": "YearlyReportDTO"
+      },
+      "YearlyReturnDTO": {
+        "properties": {
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "return_pct": {
+            "type": "number",
+            "title": "Return Pct",
+            "description": "Operating profit on assets less current liabilities, before tax"
+          }
+        },
+        "type": "object",
+        "required": [
+          "end",
+          "return_pct"
+        ],
+        "title": "YearlyReturnDTO"
       },
       "schemas__arena_schemas__ArenaRoundResultDTO__1": {
         "properties": {

@@ -1,10 +1,11 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from types import SimpleNamespace
 
 import pytest
 
 from application.equity.company_profile_service import KEPT, TRY_AGAIN, CompanyProfileService
+from core.equity_analytics.advantage import YearOfAccounts
 from core.equity_analytics.income_flow import FlowItem, FlowStage, IncomeFlow, YearlyReport
 
 FLOW = IncomeFlow("USD", "2026-12-31", D(1000), D("5.5"), (FlowStage("net", D(100), None, (FlowItem("cost", "Costs", D(-900), D(3)),)),))
@@ -13,6 +14,7 @@ FLOW = IncomeFlow("USD", "2026-12-31", D(1000), D("5.5"), (FlowStage("net", D(10
 class Source:
     def __init__(self):
         self.asked, self.down, self.text, self.split = [], set(), "Sells test goods.", D(1000)
+        self.years = [YearOfAccounts(date(y, 12, 31), D(200), D(1100), D(100), D(800)) for y in range(2017, 2027)]
 
     def _answer(self, name, value):
         self.asked.append(name)
@@ -27,6 +29,9 @@ class Source:
         parts = {"segment_pct.Shops": D("70.5"), "segment_pct.other or not split": D("29.5")}
         return self._answer("revenue", YearlyReport(parts, "2026-12-31", FLOW, self.split))
 
+    def accounts(self, symbol):
+        return self._answer("accounts", self.years)
+
     def in_thai(self, text):
         return self._answer("summary", f"ขายของทดสอบ {len(text)}")
 
@@ -40,7 +45,7 @@ def desk():
     now, source = [datetime(2027, 1, 4, tzinfo=timezone.utc)], Source()
     resolver = SimpleNamespace(resolve=lambda t: SimpleNamespace(provider_symbol="T02.BK", market="TH") if t == "T02" else SimpleNamespace(provider_symbol=t, market="US"))
     store = Store()
-    return SimpleNamespace(source=source, now=now, store=store, get=CompanyProfileService(resolver, source, store, lambda: now[0]).get)
+    return SimpleNamespace(source=source, now=now, store=store, get=CompanyProfileService(resolver, source, store, lambda: now[0], {"T01": 91.5}.get).get)
 
 
 def test_a_profile_is_read_once_and_kept(desk):
@@ -50,7 +55,7 @@ def test_a_profile_is_read_once_and_kept(desk):
         {"kind": "segment", "name": "Shops", "percent": "70.5"}, {"kind": "segment", "name": None, "percent": "29.5"},
     ]
     desk.get("T01")
-    assert sorted(desk.source.asked) == ["business", "revenue", "summary"]
+    assert sorted(desk.source.asked) == ["accounts", "business", "revenue", "summary"]
 
 
 def test_the_flow_says_whether_the_parts_are_of_the_same_revenue(desk):
@@ -62,10 +67,29 @@ def test_the_flow_says_whether_the_parts_are_of_the_same_revenue(desk):
     assert desk.get("T03")["income_flow"]["split_fits"] is False
 
 
-def test_a_profile_from_before_there_was_a_flow_is_read_again(desk):
+@pytest.mark.parametrize("part", ["income_flow", "advantage"])
+def test_a_profile_from_before_there_was_a_part_is_read_again(desk, part):
     desk.get("T01")
-    del desk.store["T01"]["income_flow"]
-    assert desk.get("T01")["income_flow"] and desk.source.asked.count("summary") == 1
+    del desk.store["T01"][part]
+    assert desk.get("T01")[part] and desk.source.asked.count("summary") == 1
+
+
+def test_the_past_is_graded_and_the_rank_is_always_the_latest(desk):
+    past = desk.get("T01")["advantage"]
+    assert past.pop("years") == [{"end": f"{y}-12-31", "return_pct": "20.0"} for y in range(2017, 2027)]
+    assert past == {
+        "level": "clear", "high_pct": "15", "high_years": 10, "is_falling": False, "margin_middle_pct": "25.0", "margin_lowest_pct": "25.0",
+        "sector_percentile": 91.5,
+    }
+    assert "sector_percentile" not in desk.store["T01"]["advantage"]
+    assert desk.get("T03")["advantage"]["sector_percentile"] is None
+
+
+def test_without_accounts_there_is_nothing_to_grade(desk):
+    desk.source.years = []
+    found = desk.get("T01")
+    assert found["advantage"] is None and found["missing"] == []
+    assert desk.get("T02")["advantage"] is None and desk.source.asked.count("accounts") == 1  # not in Thailand
 
 
 def test_the_summary_is_written_again_only_for_a_new_text(desk):
@@ -80,10 +104,10 @@ def test_the_summary_is_written_again_only_for_a_new_text(desk):
 
 def test_a_source_that_is_down_leaves_what_was_known_and_is_asked_again_soon(desk):
     desk.get("T01")
-    desk.source.down = {"business", "revenue"}
+    desk.source.down = {"business", "revenue", "accounts"}
     desk.now[0] += KEPT + timedelta(seconds=1)
     found = desk.get("T01")
-    assert found["missing"] == ["business", "revenue"] and found["revenue_parts"] and found["business"]
+    assert found["missing"] == ["business", "revenue", "advantage"] and found["revenue_parts"] and found["advantage"] and found["business"]
     desk.source.down = set()
     desk.now[0] += TRY_AGAIN
     assert desk.get("T01")["missing"] == []

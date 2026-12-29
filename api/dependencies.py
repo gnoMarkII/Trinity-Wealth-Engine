@@ -2283,14 +2283,16 @@ def get_company_profile_service() -> CompanyProfileService:
     from datetime import datetime, timezone
 
     from tools.market.adapters.company_profile_adapter import CompanyProfileSource, FileCompanyProfileStore
+    from tools.market.adapters.yearly_accounts_adapter import YearlyAccounts
     from tools.market.equity_quant_tool import _get_info_cached
 
     return CompanyProfileService(
         resolver=MarketAssetResolverAdapter(),
-        source=CompanyProfileSource(_get_info_cached, get_revenue_parts().reports),
+        source=CompanyProfileSource(_get_info_cached, get_revenue_parts().reports, YearlyAccounts().of),
         # Can be fetched again, so backups skip it
         store=FileCompanyProfileStore(Path(__file__).resolve().parents[1] / "data" / "cache" / "company_profiles"),
         clock=lambda: datetime.now(timezone.utc),
+        sector_rank=lambda symbol: get_equity_screener_service().sector_rank(symbol),
     )
 
 
