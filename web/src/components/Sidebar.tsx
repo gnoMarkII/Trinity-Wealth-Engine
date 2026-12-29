@@ -28,7 +28,6 @@ interface NavItem {
   label: string
   Icon: ComponentType<AppIconProps>
   isFlagship?: boolean
-  badge?: string
 }
 
 interface NavSection {
@@ -61,7 +60,6 @@ const navSections: NavSection[] = [
         to: '/roundtable',
         label: 'Guru Roundtable',
         Icon: MicStageIcon,
-        badge: 'Voice',
       },
       {
         to: '/digest',
@@ -278,11 +276,6 @@ function SidebarContent({
                           {!isCollapsed && <span className="truncate">{item.label}</span>}
                         </div>
 
-                        {!isCollapsed && item.badge && (
-                          <span className="rounded-md border border-sky-200 bg-sky-50/90 px-2 py-0.5 text-[11px] font-bold text-sky-700">
-                            {item.badge}
-                          </span>
-                        )}
                         {budget && (
                           <span
                             className={`rounded-full px-1.5 text-[11px] font-bold leading-[18px] ${
