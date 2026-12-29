@@ -75,6 +75,14 @@ def cites():
     return [{"name": "roic_pct", "value": 10}, {"name": "beta", "value": 1.1}]
 
 
+def replies(data, convinced=()):
+    """To every objection; `convinced` holds the stocks given in for."""
+    return [
+        {"symbol": a["symbol"], "school": a["school"], "text": "คำตอบ", "cites": cites()[:1], "convinced": a["symbol"] in convinced}
+        for a in data["must_answer"]
+    ]
+
+
 def moat(card):
     if card["business"] == NO_DATA:
         return NO_MOAT
@@ -141,4 +149,4 @@ class FakeAi:
         return {"changes": [], "why": "เหตุผลเดิมยังอยู่"}
 
     def _final(self, school, data):
-        return {"keep_draft": True, "picks": [], "favourite": "", "changes": []}
+        return {"replies": replies(data), "keep_draft": True, "picks": [], "favourite": "", "changes": []}

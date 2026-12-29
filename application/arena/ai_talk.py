@@ -107,6 +107,10 @@ def round_talk(
             "comments": [
                 {k: said_[k] for k in ("symbol", "stance", "text", "cites")} for said_ in mine["comment"].content["comments"]
             ] if "comment" in mine else [],
+            "replies": [
+                {"contestant": school[r["school"]], **{k: r[k] for k in ("symbol", "convinced", "text", "cites")}}
+                for r in final.get("replies", []) if (school.get(r["school"]), r["symbol"]) in heard
+            ] if final else [],
             "moves": _moves(before, decision.picks) if debated else [],
             "because": [
                 {"symbol": x["symbol"], "contestant": school[x["school"]], "why": x["why"]}

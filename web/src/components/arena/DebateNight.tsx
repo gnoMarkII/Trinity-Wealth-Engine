@@ -92,7 +92,7 @@ export default function DebateNight({ round, onSpeak }: { round: number; onSpeak
           </p>
           <details className="mt-3">
             <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-100">อ่านทั้งหมด</summary>
-            <ol className="mt-2 space-y-3">{lines.map((l) => <li key={`${l.speaker}${l.symbol}`}><Line line={l} /></li>)}</ol>
+            <ol className="mt-2 space-y-3">{lines.map((l, i) => <li key={i}><Line line={l} /></li>)}</ol>
           </details>
         </div>
       )}

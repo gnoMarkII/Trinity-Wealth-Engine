@@ -310,6 +310,15 @@ class ArenaBecauseDTO(BaseModel):
     why: str
 
 
+class ArenaReplyDTO(BaseModel):
+    """What the holder of a stock said to somebody who spoke against it."""
+    symbol: str
+    contestant: str = Field(description="Whose objection is answered")
+    convinced: bool = Field(description="Then the stock was reduced or sold")
+    text: str
+    cites: List[ArenaCiteDTO]
+
+
 class ArenaTalkerDTO(BaseModel):
     id: str
     name: str
@@ -320,6 +329,7 @@ class ArenaTalkerDTO(BaseModel):
     comments: List[ArenaCommentDTO]
     moves: List[ArenaMoveDTO] = Field(description="Weights that differ between draft and final portfolio")
     because: List[ArenaBecauseDTO]
+    replies: List[ArenaReplyDTO]
 
 
 class ArenaTalkStockDTO(BaseModel):
@@ -656,6 +666,7 @@ class ArenaDebateDTO(BaseModel):
     heard: List[ArenaSaidDTO]
     moves: List[ArenaMoveDTO]
     because: List[ArenaBecauseDTO]
+    replies: List[ArenaReplyDTO]
 
 
 class ArenaCheckDTO(BaseModel):
@@ -807,6 +818,7 @@ class ArenaStockRoundDTO(BaseModel):
     comments: List[ArenaSaidDTO]
     move: Optional[ArenaMoveDTO] = None
     because: List[ArenaBecauseDTO]
+    replies: List[ArenaReplyDTO]
     pick: Optional[ArenaOrderDTO] = None
     formula: Optional[ArenaCheckedDTO] = None
     events: List[ArenaPastEventDTO]

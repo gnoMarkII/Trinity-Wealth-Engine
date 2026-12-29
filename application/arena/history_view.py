@@ -186,6 +186,7 @@ class History:
                 "heard": [{"contestant": p["id"], **c} for p in players if p is not me for c in p["comments"]],
                 "moves": me["moves"],
                 "because": me["because"],
+                "replies": me["replies"],
             } if "comment" in mine else None,
         }
 
@@ -391,6 +392,7 @@ class History:
             "comments": some([*debate.get("said", []), *debate.get("heard", [])]),
             "move": one(debate.get("moves", [])),
             "because": some(debate.get("because", [])),
+            "replies": some(debate.get("replies", [])),
             "pick": one(told["picks"]),
             "formula": one(told["formula"]["stocks"]) if told["formula"] else None,
             "events": [
@@ -458,6 +460,7 @@ def _in_words(content: Mapping[str, Any]) -> List[str]:
     lines += [f"{n['symbol']} ({n['view']}): + {n['for']} / - {n['against']}" for n in content.get("notes", [])]
     lines += [f"{p['symbol']} {p['weight_pct'].normalize():f}%: {p['reason']}" for p in content.get("picks", [])]
     lines += [f"{c['symbol']} ({c['stance']}): {c['text']}" for c in content.get("comments", [])]
+    lines += [f"{r['symbol']} ({r['school']}, {'yes' if r['convinced'] else 'no'}): {r['text']}" for r in content.get("replies", [])]
     for c in content.get("changes", []):
         about = f" -> {c['to_weight_pct'].normalize():f}%" if "to_weight_pct" in c else f" ({c['school']})"
         lines.append(f"{c['symbol']}{about}: {c['why']}")

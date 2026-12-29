@@ -407,7 +407,7 @@ def test_a_change_after_the_debate_is_measured_against_the_draft(league):
         draft, comment = data["your_draft"], data["comments"][0]
         gone["symbol"] = draft[0]["symbol"]
         return {
-            "keep_draft": False, "favourite": draft[1]["symbol"],
+            "replies": [], "keep_draft": False, "favourite": draft[1]["symbol"],
             "picks": [{"symbol": p["symbol"], "weight_pct": p["weight_pct"], "reason": "ถือต่อ", "cites": cites()} for p in draft[1:]],
             "changes": [{"school": comment["school"], "symbol": comment["symbol"], "why": "เห็นด้วย"}],
         }

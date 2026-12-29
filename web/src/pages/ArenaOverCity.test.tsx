@@ -46,7 +46,7 @@ describe('Arena over the city', () => {
     vi.mocked(api.getArenaContestant).mockImplementation(async (id) => book(id))
     vi.mocked(api.getArenaTalk).mockResolvedValue({
       number: 1, month: '2027-01', stocks: [{ symbol: 'TST', name: 'Test Inc.' }], overlap_before_pct: null, overlap_after_pct: null, too_alike: false, economy_report_on: null,
-      players: [{ id: 'ai-value', name: 'AI Value', status: 'debated', model: 'm', favourite: 'TST', tease: '', moves: [], because: [], comments: [{ symbol: 'TST', stance: 'for', text: 'หนี้ต่ำ', cites: [] }] }],
+      players: [{ id: 'ai-value', name: 'AI Value', status: 'debated', model: 'm', favourite: 'TST', tease: '', moves: [], because: [], replies: [], comments: [{ symbol: 'TST', stance: 'for', text: 'หนี้ต่ำ', cites: [] }] }],
     })
     vi.mocked(api.getArenaReview).mockResolvedValue(nothing)
     render(<MemoryRouter><Arena /></MemoryRouter>)

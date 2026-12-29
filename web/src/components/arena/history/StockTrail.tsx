@@ -4,7 +4,7 @@ import { CARD } from '../arenaLabels'
 import { MUTED, OUTCOMES, VIEWS } from './historyLabels'
 import Cites from '../Cites'
 import Events from './Events'
-import { Because, Checks, Comments, Moat, Step, Trades } from './parts'
+import { Because, Checks, Comments, Moat, Replies, Step, Trades } from './parts'
 import { Seen } from './Seen'
 
 function interest({ proposed, listed, held_pct: held }: ArenaStockRoundDTO): string {
@@ -44,8 +44,9 @@ function Round({ round, isAi, revealAfter }: { round: ArenaStockRoundDTO; isAi: 
         {draft && <Step title={`ร่างก่อนถก ${draft.weight_pct.toFixed(1)}%`}><p>{draft.reason}</p><Cites cites={draft.cites} /></Step>}
         {(round.comments.length > 0 || move || round.because.length > 0) && (
           <Step title="ในวงถก" note={move ? `น้ำหนักเปลี่ยน ${move.from_pct.toFixed(1)}% → ${move.to_pct.toFixed(1)}%` : 'น้ำหนักไม่เปลี่ยน'}>
+            {round.replies.length > 0 && <Replies replies={round.replies} />}
             {round.because.length > 0 && <Because changes={round.because} />}
-            {move && round.because.length === 0 && <p className={MUTED}>AI ไม่ได้บอกเหตุผลเฉพาะของหุ้นนี้</p>}
+            {move && round.because.length === 0 && !round.replies.some((r) => r.convinced) && <p className={MUTED}>AI ไม่ได้บอกเหตุผลเฉพาะของหุ้นนี้</p>}
             {round.comments.length > 0 && <Comments comments={round.comments} />}
           </Step>
         )}

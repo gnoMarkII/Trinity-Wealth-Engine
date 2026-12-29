@@ -81,7 +81,16 @@ class _Change(BaseModel):
     why: str
 
 
+class _Reply(BaseModel):
+    symbol: str
+    school: str = Field(description="Who made the objection")
+    text: str
+    cites: List[_Cite]
+    convinced: bool
+
+
 class _Final(BaseModel):
+    replies: List[_Reply] = Field(description="One to each of must_answer")
     keep_draft: bool
     picks: List[_Pick]
     favourite: str

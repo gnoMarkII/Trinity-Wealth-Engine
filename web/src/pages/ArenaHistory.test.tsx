@@ -38,6 +38,7 @@ const trail: ArenaTrailDTO = {
     said: [{ contestant: 'ai-value', symbol: 'AAA', stance: 'for', text: 'ยังถูก', cites: [] }],
     heard: [{ contestant: 'ai-macro', symbol: 'BBB', stance: 'against', text: 'น้ำมันลง', cites: [] }],
     moves: [{ symbol: 'BBB', from_pct: 8, to_pct: 0 }], because: [{ symbol: 'BBB', contestant: 'ai-macro', why: 'เชื่อเรื่องน้ำมัน' }],
+    replies: [{ symbol: 'AAA', contestant: 'ai-macro', convinced: false, text: 'หนี้ลดลงแล้ว', cites: [] }],
   },
   picks: [order], formula: null, events: [], trades: [],
   result: { finished: false, gain_pct: 1.5, spy_gain_pct: 0.5, events_pts: null, debate_pts: 0.25 },
@@ -45,7 +46,7 @@ const trail: ArenaTrailDTO = {
 }
 
 const seen = { full: true, as_of: '2027-01-29', industry: 'Test Makers', business: 'Sells test goods.', revenue_year: '2026-12-31', revenue_parts: [{ name: 'segment_pct.Test shops', value: 70, note: null }, { name: 'segment_pct.other or not split', value: 30, note: null }, { name: 'place_pct.United States', value: 100, note: null }], values: [{ name: 'pe', value: 12, note: null }, { name: 'roic_pct', value: null, note: 'ไม่มีข้อมูล' }], warnings: ['หนี้สูง'], topics: [] }
-const quiet = { held_pct: null, data: null, proposed: false, listed: false, note: null, draft: null, comments: [], move: null, because: [], pick: null, formula: null, events: [], trades: [] }
+const quiet = { held_pct: null, data: null, proposed: false, listed: false, note: null, draft: null, comments: [], move: null, because: [], replies: [], pick: null, formula: null, events: [], trades: [] }
 const story: ArenaStockTrailDTO = {
   ...aaa, season_id: 2, contestant: value, reveal_after: 5,
   rounds: [
@@ -72,6 +73,7 @@ describe('ArenaHistory', () => {
       'สิ่งที่เห็นตอนนั้น', 'หุ้นที่สนใจ', 'ชั่งข้อดีข้อเสีย', 'ร่างพอร์ตก่อนถก', 'คืนถก', 'พอร์ตจริง', 'ระหว่างเดือน', 'ผลถึงตอนนี้',
     ])
     expect(screen.getByText(/เปลี่ยนเพราะความเห็นของ/)).toHaveTextContent('AI Macro: เชื่อเรื่องน้ำมัน')
+    expect(screen.getByText(/ตอบข้อค้านของ/)).toHaveTextContent('AAA ตอบข้อค้านของ AI Macro ยังถือตามเดิมหนี้ลดลงแล้ว')
     expect(screen.getByText('คำตอบที่ถูกตีกลับ (1)')).toBeInTheDocument()
     expect(screen.getByText('AAA ไม่ได้ให้เหตุผล')).toBeInTheDocument()
     expect(screen.getByText('+1.5%')).toBeInTheDocument()

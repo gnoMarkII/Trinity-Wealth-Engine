@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { ArenaCheckedDTO, ArenaMoatDTO, ArenaOrderDTO, ArenaRejectedDTO, ArenaSaidDTO, ArenaTradeDTO, ArenaBecauseDTO } from '../../../api/types'
+import type { ArenaCheckedDTO, ArenaMoatDTO, ArenaOrderDTO, ArenaRejectedDTO, ArenaReplyDTO, ArenaSaidDTO, ArenaTradeDTO, ArenaBecauseDTO } from '../../../api/types'
 import { westernDayTime } from '../../../lib/dateFormat'
 import { shortDay } from '../../../lib/yearlyReport'
 import Cites from '../Cites'
@@ -97,6 +97,23 @@ export function Comments({ comments, onStock }: { comments: ArenaSaidDTO[]; onSt
           <span className={`font-semibold ${c.stance === 'for' ? 'text-emerald-700' : 'text-rose-700'}`}>{c.stance === 'for' ? 'น่าถือ' : 'ไม่น่าถือ'}</span>
           <span className="block">{c.text}</span>
           <Cites cites={c.cites} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** What the holder of a stock answered to those who spoke against it */
+export function Replies({ replies, onStock }: { replies: ArenaReplyDTO[]; onStock?: OpenStock }) {
+  return (
+    <ul className="space-y-2">
+      {replies.map((r) => (
+        <li key={`${r.contestant}${r.symbol}`}>
+          {onStock && <><StockButton symbol={r.symbol} onStock={onStock} />{' '}</>}
+          ตอบข้อค้านของ <strong style={{ color: lookOf(r.contestant).ink }}>{lookOf(r.contestant).short}</strong>{' '}
+          <span className={`font-semibold ${r.convinced ? 'text-rose-700' : 'text-emerald-700'}`}>{r.convinced ? 'รับฟังและลดหุ้น' : 'ยังถือตามเดิม'}</span>
+          <span className="block">{r.text}</span>
+          <Cites cites={r.cites} />
         </li>
       ))}
     </ul>

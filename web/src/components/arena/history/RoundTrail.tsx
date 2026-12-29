@@ -6,7 +6,7 @@ import { points, tone } from '../arenaLabels'
 import { foundText, PARTS, STATES } from '../readyLabels'
 import { about, MUTED, NOT_KEPT, OUTCOMES, TOPICS, VIEWS } from './historyLabels'
 import Events from './Events'
-import { Because, Checks, Comments, Moat, More, Portfolio, Rejected, Step, StockButton, Trades, type OpenStock } from './parts'
+import { Because, Checks, Comments, Moat, More, Portfolio, Rejected, Replies, Step, StockButton, Trades, type OpenStock } from './parts'
 import { Economy, Instructions } from './Seen'
 
 function Notes({ notes, chosen, onStock }: { notes: ArenaNoteDTO[]; chosen: Set<string>; onStock: OpenStock }) {
@@ -143,6 +143,7 @@ export default function RoundTrail({ trail, onStock }: { trail: ArenaTrailDTO; o
           >
             {debate && (
               <>
+                {debate.replies.length > 0 && <Replies replies={debate.replies} onStock={onStock} />}
                 {debate.because.length > 0 && <Because changes={debate.because} onStock={onStock} />}
                 {debate.moves.length > 0 && (
                   <ul className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">

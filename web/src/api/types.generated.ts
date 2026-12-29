@@ -6246,6 +6246,8 @@ export interface components {
             moves: components["schemas"]["ArenaMoveDTO"][];
             /** Because */
             because: components["schemas"]["ArenaBecauseDTO"][];
+            /** Replies */
+            replies: components["schemas"]["ArenaReplyDTO"][];
         };
         /** ArenaDraftDTO */
         ArenaDraftDTO: {
@@ -7037,6 +7039,28 @@ export interface components {
             /** Storm */
             storm: boolean;
         };
+        /**
+         * ArenaReplyDTO
+         * @description What the holder of a stock said to somebody who spoke against it.
+         */
+        ArenaReplyDTO: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Contestant
+             * @description Whose objection is answered
+             */
+            contestant: string;
+            /**
+             * Convinced
+             * @description Then the stock was reduced or sold
+             */
+            convinced: boolean;
+            /** Text */
+            text: string;
+            /** Cites */
+            cites: components["schemas"]["ArenaCiteDTO"][];
+        };
         /** ArenaReviewDTO */
         ArenaReviewDTO: {
             /**
@@ -7560,6 +7584,8 @@ export interface components {
             move?: components["schemas"]["ArenaMoveDTO"] | null;
             /** Because */
             because: components["schemas"]["ArenaBecauseDTO"][];
+            /** Replies */
+            replies: components["schemas"]["ArenaReplyDTO"][];
             pick?: components["schemas"]["ArenaOrderDTO"] | null;
             formula?: components["schemas"]["ArenaCheckedDTO"] | null;
             /** Events */
@@ -7660,6 +7686,8 @@ export interface components {
             moves: components["schemas"]["ArenaMoveDTO"][];
             /** Because */
             because: components["schemas"]["ArenaBecauseDTO"][];
+            /** Replies */
+            replies: components["schemas"]["ArenaReplyDTO"][];
         };
         /** ArenaTopicDTO */
         ArenaTopicDTO: {

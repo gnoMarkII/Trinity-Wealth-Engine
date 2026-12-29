@@ -87,6 +87,7 @@ const talk: ArenaTalkDTO = {
     id: 'ai-value', name: 'AI Value', status: 'debated', model: 'm', favourite: 'TST', tease: 'ลิงยังอ่านงบได้ดีกว่า',
     comments: [{ symbol: 'TST', stance: 'against', text: 'หนี้สูงเกินไป', cites: [{ name: 'net_debt_to_ebitda', value: 7.2 }] }],
     moves: [{ symbol: 'TST', from_pct: 8, to_pct: 0 }], because: [{ symbol: 'TST', contestant: 'ai-macro', why: 'ดอกเบี้ยยังสูง' }],
+    replies: [{ symbol: 'TST', contestant: 'ai-macro', convinced: true, text: 'จริง หนี้สูงกว่าที่คิด', cites: [] }],
   }],
 }
 
@@ -243,6 +244,8 @@ describe('Arena', () => {
     const now = () => debate.querySelector('[aria-live]')!
     expect(now()).toHaveTextContent('AI Value · TST · ไม่น่าถือ')
     expect(now()).toHaveTextContent('หนี้สุทธิต่อ EBITDA 7.2')
+    await userEvent.click(within(debate).getByRole('button', { name: 'ถัดไป' }))
+    expect(now()).toHaveTextContent('ตอบ AI Macro: จริง หนี้สูงกว่าที่คิด')
     await userEvent.click(within(debate).getByRole('button', { name: 'ถัดไป' }))
     expect(now()).toHaveTextContent('ปรับพอร์ตหลังถก: TST 8% → 0%')
     expect(now()).toHaveTextContent('TST เปลี่ยนเพราะ AI Macro: ดอกเบี้ยยังสูง')

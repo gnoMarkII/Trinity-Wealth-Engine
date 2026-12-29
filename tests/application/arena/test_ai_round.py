@@ -207,13 +207,73 @@ def test_a_change_of_mind_must_name_the_comment_behind_it(started):
             data = json.loads(next(c[2] for c in reversed(started.ai.calls) if c[:2] == ("quality", "final")))
             book = started.ai._book("quality", data, weight=7)
             said = data["comments"][0]
-            return {"keep_draft": False, **book, "changes": [{"school": school or said["school"], "symbol": said["symbol"], "why": "x"}]}
+            return {"replies": [], "keep_draft": False, **book, "changes": [{"school": school or said["school"], "symbol": said["symbol"], "why": "x"}]}
         return answer
     started.ai.replace["quality", "final"] = [changed("quality"), changed(None)]
     started.at(START)
     assert statuses(started)["ai-quality"] == "debated"
     assert {p.weight for p in picks_of(started, "ai-quality")} == {D("0.07")}
     assert started.ai.count("final", "quality") == 2
+
+
+def objecting(league, picks=lambda book, symbol: None, **reply):
+    """Macro speaks against all; value answers the first objection to its draft with `reply`, the others as usual."""
+    league.ai.replace["macro", "comment"] = [
+        lambda usual: {"comments": [{**c, "stance": "against", "text": "ค่า 10 แย่"} for c in usual["comments"]]}
+    ]
+
+    def answer(usual):
+        first, *rest = usual["replies"]
+        data = json.loads(next(c[2] for c in reversed(league.ai.calls) if c[:2] == ("value", "final")))
+        changed = picks(league.ai._book("value", data)["picks"], first["symbol"])
+        book = {"keep_draft": False, "picks": changed, "favourite": changed[-1]["symbol"]} if changed else {}
+        return {**usual, **book, "replies": [{**first, **reply}, *rest]}
+    return answer
+
+
+def lighter(book, symbol):
+    return [{**p, "weight_pct": 5 if p["symbol"] == symbol else p["weight_pct"]} for p in book]
+
+
+def finals(league):
+    return [a for a in league.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-value", "final")]
+
+
+def test_holders_answer_everybody_who_spoke_against_their_stock(started):
+    started.ai.replace["value", "final"] = [objecting(started, text="ค่า 10 ยังพอ และถือ 8% เท่าเดิม")]
+    started.at(START)
+    data = shown(started, "value", "final")
+    drafted = {p["symbol"] for p in data["your_draft"]}
+    against = [(c["symbol"], c["school"]) for c in data["comments"] if c["stance"] == "against" and c["symbol"] in drafted]
+    assert against and [(a["symbol"], a["school"]) for a in data["must_answer"]] == against
+    assert shown(started, "macro", "final")["must_answer"] == []
+    [answer] = finals(started)
+    assert answer.status == "ok" and answer.content["keep_draft"]
+    talker = started.service.talk(1)["players"][0]
+    assert talker["moves"] == [] and [(r["symbol"], r["contestant"]) for r in talker["replies"]] == [(s, "ai-macro") for s, _ in against]
+
+
+def test_who_is_convinced_holds_less_of_the_stock(started):
+    started.ai.replace["value", "final"] = [objecting(started, lighter, convinced=True)]
+    started.at(START)
+    assert [a.status for a in finals(started)] == ["ok"]
+    [move] = started.service.talk(1)["players"][0]["moves"]
+    assert (move["from_pct"], move["to_pct"]) == (8, 5)
+
+
+@pytest.mark.parametrize("reply, said", [
+    ({"school": "growth"}, "replies must answer each of must_answer once: macro on "),
+    ({"convinced": True}, "convinced by macro, so it must weigh less than the 8% of the draft"),
+    ({"cites": []}, "quote at least 1 different values"),
+    ({"text": "โต 77%"}, "77 in the text is not a value of this stock"),
+    ({"text": " "}, "no reason"),
+])
+def test_a_reply_that_says_nothing_or_is_not_followed_is_refused(started, reply, said):
+    started.ai.replace["value", "final"] = [objecting(started, **reply)]
+    started.at(START)
+    refused, second = finals(started)
+    assert (refused.status, second.status) == ("rejected", "ok")
+    assert any(said in p for p in refused.problems)
 
 
 def test_a_draft_is_made_from_the_own_list_only(started):
@@ -237,7 +297,7 @@ def borrowing(league, school, count, explain):
         said = {c["symbol"]: c["school"] for c in data["comments"]}
         named = taken if explain else [next(s for s in said if s not in taken)]
         return {
-            "keep_draft": False, "picks": picks, "favourite": picks[-1]["symbol"],
+            "replies": [], "keep_draft": False, "picks": picks, "favourite": picks[-1]["symbol"],
             "changes": [{"symbol": s, "school": said[s], "why": "เห็นด้วย"} for s in named],
         }
     return answer

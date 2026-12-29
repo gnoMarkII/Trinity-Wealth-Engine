@@ -51,6 +51,7 @@ from application.arena.readiness import (
     stamp,
     stocks_item,
 )
+from application.arena.replies import convinced, objections_to, wrong_replies
 from core.arena.debate import Draft, draft_lists, stocks_to_debate
 from core.arena.models import Contestant, Pick, Rules
 from core.arena.rules import WEIGHT_STEP, cut_to_limits, must_not_buy, violations
@@ -522,7 +523,7 @@ class Preparing:
             for d in desks
         ])
         said = [
-            {"school": schools[d.contestant.id], "symbol": c["symbol"], "stance": c["stance"], "text": c["text"]}
+            {"school": schools[d.contestant.id], **{k: c[k] for k in ("symbol", "stance", "text", "cites")}}
             for d in desks if answers[d.contestant.id, "comment"].status == "ok"
             for c in answers[d.contestant.id, "comment"].content["comments"]
         ]
@@ -535,16 +536,20 @@ class Preparing:
             draft = drafts[d.contestant.id]
             may_borrow = {s["symbol"] for s in others} & d.buyable - d.own
             desk = d.only(d.own | may_borrow)
+            asked = objections_to(draft.picks, others)
             data = {
                 **self._desk_view(desk, start),
                 "may_borrow": {"most": self._season.rules.max_borrowed, "already": sorted(d.borrowed), "stocks": sorted(may_borrow)},
                 "your_draft": [{"symbol": p.symbol, "weight_pct": p.weight * 100, "reason": p.reason} for p in draft.picks],
                 "your_comments": [s for s in said if s["school"] == mine],
                 "comments": others,
+                "must_answer": asked,
             }
             jobs.append(Job(
                 d.contestant, "final", "final", data,
-                lambda content, desk=desk, others=others: self._check_final(content, desk, start.macro, others),
+                lambda content, desk=desk, others=others, draft=draft, asked=asked: self._check_final(
+                    content, desk, start.macro, others, draft.picks, asked
+                ),
                 lambda content, desk=desk: self._within_limits(content, desk),
             ))
         finals = self._ask(jobs)
@@ -584,13 +589,15 @@ class Preparing:
         return {**content, "picks": [{**raw, "weight_pct": p.weight * 100} for raw, p in zip(content.get("picks", []), cut)]}
 
     def _check_final(
-        self, content: Content, desk: _Desk, macro: Mapping[str, Any], others: Sequence[Mapping[str, Any]]
+        self, content: Content, desk: _Desk, macro: Mapping[str, Any], others: Sequence[Mapping[str, Any]],
+        draft: Sequence[Pick], asked: Sequence[Mapping[str, Any]],
     ) -> List[str]:
         if not content:
             return ["the answer could not be read"]
+        problems = wrong_replies(content, asked, draft, lambda symbol: desk.known(symbol, macro))
         if content["keep_draft"]:
-            return []
-        problems = self._check_portfolio(content, desk, macro)
+            return problems
+        problems += self._check_portfolio(content, desk, macro)
         for change in content["changes"]:
             if change["symbol"] in desk.cards:
                 known = desk.known(change["symbol"], macro)
@@ -603,7 +610,7 @@ class Preparing:
             problems.append(f"{len(with_old)} stocks of others ({', '.join(with_old)}), at most {most}")
         if unexplained := [s for s in borrowed if s not in explained]:
             problems.append(f"taken from may_borrow without naming in changes whose comment on it convinced you: {', '.join(unexplained)}")
-        if not explained:
+        if not explained and not convinced(content):
             comments = ", ".join(f"{school} on {symbol}" for school, symbol in sorted(said))
             problems.append(f"changes must name at least one comment by another school that changed your mind: {comments}")
         return problems

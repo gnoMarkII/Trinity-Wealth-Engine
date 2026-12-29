@@ -109,6 +109,8 @@ const PROBLEMS: [RegExp, (...found: string[]) => string][] = [
   [/^why is empty$/, () => 'ไม่ได้ให้เหตุผลรวม'],
   [/^(\d+) stocks of others \((.+)\), at most (\d+)$/, (count, symbols, most) => `รับหุ้นของรายอื่น ${count} ตัว (${symbols}) เกิน ${most} ตัว`],
   [/^taken from may_borrow without naming.*: (.+)$/, (symbols) => `รับหุ้นของรายอื่นโดยไม่บอกว่าเชื่อใคร: ${symbols}`],
+  [/^replies must answer each of must_answer once: (.+)$/, (asked) => `ต้องตอบข้อค้านให้ครบข้อละครั้ง: ${schools(asked)}`],
+  [/^(\S+): convinced by (\w+), so it must weigh less than the (\S+)% of the draft$/, (symbol, school, weight) => `${symbol} บอกว่าเชื่อ ${lookOf(`ai-${school}`).short} แต่ไม่ได้ลดจาก ${percent(weight)}`],
   [/^changes must name at least one comment.*: (.+)$/, (comments) => `เปลี่ยนพอร์ตโดยไม่บอกว่าเชื่อความเห็นไหน จากที่มี ${schools(comments)}`],
 ]
 

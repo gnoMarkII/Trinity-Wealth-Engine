@@ -14,6 +14,8 @@ describe('reasons an answer was rejected', () => {
     ['AAA: roic_pct is 12.5, not 20', 'AAA อ้าง ROIC เป็น 20 แต่ข้อมูลจริงคือ 12.5'],
     ['AAA: 85 in the text is not a value of this stock', 'AAA เขียนเลข 85 ซึ่งไม่มีในข้อมูล'],
     ['changes must name at least one comment by another school that changed your mind: growth on AAA, macro on BRK.B', 'เปลี่ยนพอร์ตโดยไม่บอกว่าเชื่อความเห็นไหน จากที่มี AI Growth เรื่อง AAA, AI Macro เรื่อง BRK.B'],
+    ['replies must answer each of must_answer once: macro on AAA, value on BRK.B', 'ต้องตอบข้อค้านให้ครบข้อละครั้ง: AI Macro เรื่อง AAA, AI Value เรื่อง BRK.B'],
+    ['AAA: convinced by macro, so it must weigh less than the 10% of the draft', 'AAA บอกว่าเชื่อ AI Macro แต่ไม่ได้ลดจาก 10%'],
     ['buys 12.5% but only 3% is free, sales in this answer included', 'ซื้อ 12.5% แต่มีเงินเหลือ 3% รวมที่ขายในคำตอบนี้แล้ว'],
   ])('%s', (problem, text) => expect(problemTexts([problem])).toEqual([text]))
 

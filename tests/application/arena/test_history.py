@@ -82,7 +82,7 @@ def test_a_stock_of_the_table_that_nobody_proposed(league):
 def test_what_the_debate_changed_is_told_for_the_stock(league):
     def swap(usual):
         [gone, *rest] = league.last
-        return {"keep_draft": False, "picks": rest, "favourite": rest[0]["symbol"],
+        return {"replies": [], "keep_draft": False, "picks": rest, "favourite": rest[0]["symbol"],
                 "changes": [{"school": "growth", "symbol": gone["symbol"], "why": "หนี้สูงกว่าที่คิด"}]}
 
     real = league.ai._draft

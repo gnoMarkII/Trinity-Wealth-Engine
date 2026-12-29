@@ -16247,6 +16247,13 @@
             },
             "type": "array",
             "title": "Because"
+          },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReplyDTO"
+            },
+            "type": "array",
+            "title": "Replies"
           }
         },
         "type": "object",
@@ -16254,7 +16261,8 @@
           "said",
           "heard",
           "moves",
-          "because"
+          "because",
+          "replies"
         ],
         "title": "ArenaDebateDTO"
       },
@@ -18258,6 +18266,45 @@
         ],
         "title": "ArenaReplayEventDTO"
       },
+      "ArenaReplyDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "contestant": {
+            "type": "string",
+            "title": "Contestant",
+            "description": "Whose objection is answered"
+          },
+          "convinced": {
+            "type": "boolean",
+            "title": "Convinced",
+            "description": "Then the stock was reduced or sold"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "cites": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaCiteDTO"
+            },
+            "type": "array",
+            "title": "Cites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "contestant",
+          "convinced",
+          "text",
+          "cites"
+        ],
+        "title": "ArenaReplyDTO",
+        "description": "What the holder of a stock said to somebody who spoke against it."
+      },
       "ArenaReviewDTO": {
         "properties": {
           "rounds": {
@@ -19454,6 +19501,13 @@
             "type": "array",
             "title": "Because"
           },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReplyDTO"
+            },
+            "type": "array",
+            "title": "Replies"
+          },
           "pick": {
             "anyOf": [
               {
@@ -19499,6 +19553,7 @@
           "listed",
           "comments",
           "because",
+          "replies",
           "events",
           "trades"
         ],
@@ -19743,6 +19798,13 @@
             },
             "type": "array",
             "title": "Because"
+          },
+          "replies": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaReplyDTO"
+            },
+            "type": "array",
+            "title": "Replies"
           }
         },
         "type": "object",
@@ -19752,7 +19814,8 @@
           "status",
           "comments",
           "moves",
-          "because"
+          "because",
+          "replies"
         ],
         "title": "ArenaTalkerDTO"
       },

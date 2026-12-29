@@ -63,7 +63,7 @@ def test_the_debate_of_a_round(web, league):
         draft = league.ai._draft("growth", swap.data)
         gone = draft["favourite"]
         draft["picks"] = [p for p in draft["picks"] if p["symbol"] != gone]
-        return {"keep_draft": False, "picks": draft["picks"], "favourite": draft["picks"][0]["symbol"],
+        return {"replies": [], "keep_draft": False, "picks": draft["picks"], "favourite": draft["picks"][0]["symbol"],
                 "changes": [{"school": "value", "symbol": gone, "why": "หนี้สูงกว่าที่คิด"},
                             {"school": "growth", "symbol": gone, "why": "ความเห็นของตัวเอง"}]}
 
