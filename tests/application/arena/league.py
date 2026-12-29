@@ -54,7 +54,7 @@ class Prices:
             day = since
             while day <= today:
                 if is_us_trading_day(day):
-                    n = (day - START).days
+                    n = max((day - START).days, -60)  # flat before that, a price is never below zero
                     usual = Bar(D(17), D(17)) if symbol == "^VIX" else Bar(D(100 + n), D(101 + n))
                     if (bar := self.changes.get((symbol, day), usual)) is not None:
                         found.setdefault(symbol, {})[day] = bar

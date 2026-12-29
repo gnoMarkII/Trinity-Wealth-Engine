@@ -61,6 +61,7 @@ from core.market_calendar import BANGKOK_TZ
 log = logging.getLogger(__name__)
 
 # Before orders close. Until the first, a provider that is down is waited for; after the second nothing new is asked.
+NO_ANSWER = "answers"  # the trouble that contestants have not answered
 GIVE_UP_BEFORE = timedelta(hours=1)
 LAST_CALL_BEFORE = timedelta(minutes=10)
 LEASE = timedelta(minutes=15)
@@ -250,7 +251,7 @@ class Preparing:
             self._research.refresh_economy(self.extend_lease)
         except ResearchUnavailableError as exc:
             if attempt < ECONOMY_TRIES and not is_asked:
-                raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจไม่สำเร็จ จะลองใหม่") from exc
+                raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจไม่สำเร็จ จะลองใหม่", "economy") from exc
             log.warning("[ARENA ECONOMY] | %s | going on with the latest", exc)
         if self._clock() - self._started > GO_ON_AFTER_ECONOMY:
             raise AiNotReadyError("อัปเดตรายงานเศรษฐกิจแล้ว จะให้ AI ตัดสินใจต่อในการทำงานครั้งถัดไป")
@@ -302,7 +303,7 @@ class Preparing:
         desks = self._notes(contestants, start, listed, [cards[s] for s in finalists], cards, number)
         drafts = self._drafts([d for d in desks if d.cards], start, is_first)
         if is_first and (without := [c.name for c in contestants if c.id not in drafts]):
-            raise AiNotReadyError(f"{', '.join(without)} ยังเลือกหุ้นไม่ได้ จะเปิดรอบแรกในวันทำการถัดไป")
+            raise AiNotReadyError(f"{', '.join(without)} ยังเลือกหุ้นไม่ได้ จะเปิดรอบแรกในวันทำการถัดไป", "postponed")
         books = {d.contestant.id: self._to_trade(d, drafts[d.contestant.id].picks) for d in desks if d.contestant.id in drafts}
         # Kept, because what the debate was worth is the difference to these.
         self.freeze("drafts", lambda: {c: [[p.symbol, str(p.weight), p.hold] for p in picks] for c, picks in books.items()})
@@ -407,7 +408,7 @@ class Preparing:
         self.check(STOCKS, [stocks_item(symbols, missing, thin)])
         kept = self._store.parts_named(self._season.id, self._day, GO_ON)
         if len(missing) > len(symbols) * MOST_MISSING and self._left() > GIVE_UP_BEFORE and GO_ON + STOCKS not in kept:
-            raise AiNotReadyError("ข้อมูลเชิงลึกของหุ้นขาดมากเกินไป จะลองใหม่") from failure
+            raise AiNotReadyError("ข้อมูลเชิงลึกของหุ้นขาดมากเกินไป จะลองใหม่", "stocks") from failure
         return to_keep(found)
 
     def gather(self, symbols: Sequence[str], found: Dict[str, Research]) -> None:
@@ -671,7 +672,7 @@ class Preparing:
                 saved = self._saved()
                 todo = [job for job in todo if not _settled(job, saved)]
             if todo and (is_needed or self._left() > GIVE_UP_BEFORE):
-                raise AiNotReadyError(self.no_answer_from([job.contestant for job in todo]))
+                raise AiNotReadyError(self.no_answer_from([job.contestant for job in todo]), NO_ANSWER)
             for job in todo:
                 attempt = len(saved.get((job.contestant.id, job.step), [])) + 1
                 self._save(AiAnswer(job.contestant.id, job.step, attempt, "gave_up", self._clock()))

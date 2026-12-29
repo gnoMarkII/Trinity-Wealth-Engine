@@ -168,3 +168,19 @@ def test_the_server_starts_it_only_when_the_league_is_on(monkeypatch, tmp_path, 
     with TestClient(api_main.app):
         pass
     assert events == (["start arena", "stop arena"] if enabled else [])
+
+
+def test_the_reminder_is_asked_for_without_a_season_and_its_failure_stops_nothing():
+    work, asked = Work(), []
+    work.playing = False
+
+    def remind():
+        asked.append(1)
+        raise OSError("no screen")
+
+    worker = ArenaWorker(lambda: work.playing, work.run, work.hold.set, 0.02, 0.02, 0.0, remind)
+    worker.start()
+    until(lambda: len(asked) >= 2)
+    work.playing = True
+    until(lambda: work.runs >= 1)
+    asyncio.run(worker.stop())

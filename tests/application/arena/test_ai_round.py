@@ -9,7 +9,7 @@ import pytest
 
 from application.arena.ports import AiUnavailableError, ResearchUnavailableError
 from core.arena.debate import borrowed_stocks, draft_lists
-from core.arena.models import CONTESTANTS, Pick
+from core.arena.models import CONTESTANTS, Bar, Pick
 from core.arena.stock_card import NO_DATA
 from core.arena.rules import cut_to_limits, violations
 from tests.application.arena.fake_ai import SCHOOLS
@@ -34,6 +34,28 @@ def lists_of(league, day=START):
 def shown(league, school, task):
     """What it was given the last time."""
     return json.loads(next(c[2] for c in reversed(league.ai.calls) if c[:2] == (school, task)))
+
+
+def test_momentum_comes_from_real_prices_and_is_the_same_in_the_table_and_on_the_card(league):
+    def bars(symbol, since):
+        # doubles until a month ago, pays 2 along the way, is split in two and then falls by half
+        return {
+            START - timedelta(days=370): Bar(D(100), D(100)), START - timedelta(days=200): Bar(D(148), D(148), D(2)),
+            START - timedelta(days=100): Bar(D(75), D(75), D(0), D(2)), START - timedelta(days=35): Bar(D(100), D(100)),
+            START - timedelta(days=4): Bar(D(50), D(50)),
+        }
+
+    usual = league.prices.fetch
+    league.prices.fetch = lambda symbols, since: {**usual(symbols, since), "T00": bars("T00", since), "T01": {START - timedelta(days=9): Bar(D(5), D(5))}}
+    league.service.start_season(practice=False)
+    league.at(START)
+    table = shown(league, "value", "shortlist")["table"]
+    at = table["columns"].index("momentum_12_1_pct")
+    found = {row[0]: row[at] for row in table["rows"]}
+    assert found["T00"] == pytest.approx(102.7)  # 1.5 x 150/148 x 100/75 - 1
+    assert found["T01"] is None  # too young, and the list of this test has no estimate
+    card = next(c for _, task, sent, _ in league.ai.calls if task == "notes" for c in json.loads(sent)["cards"] if c["symbol"] == "T00")
+    assert card["values"]["momentum_12_1_pct"] == found["T00"]
 
 
 @pytest.fixture

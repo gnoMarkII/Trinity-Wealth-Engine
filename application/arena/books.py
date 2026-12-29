@@ -6,7 +6,7 @@ bought what an AI wanted before the debate.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from functools import cached_property
 from math import prod
@@ -21,6 +21,7 @@ from core.arena.rules import next_session
 from core.arena.stock_card import shown
 
 HUNDRED = Decimal(100)
+YEAR_BACK, MONTH_BACK = timedelta(days=365), timedelta(days=30)
 
 
 class SeasonBooks:
@@ -221,10 +222,24 @@ def change_since(bars: Mapping[date, Bar], opened: date) -> Optional[Decimal]:
     if not days or bars[days[0]].open is None:
         return None
     first = bars[days[0]]
-    grown = first.close / first.open
+    return shown((first.close / first.open * _growth(bars, days) - 1) * 100)
+
+
+def _growth(bars: Mapping[date, Bar], days: Sequence[date]) -> Decimal:
+    grown = Decimal(1)
     for before, day in zip(days, days[1:]):
         grown *= (bars[day].close + bars[day].dividend) * bars[day].split / bars[before].close
-    return shown((grown - 1) * 100)
+    return grown
+
+
+def momentum(bars: Mapping[date, Bar]) -> Optional[Decimal]:
+    """Gain in percent, dividends included, from a year before the last session to a month before it."""
+    if not bars:
+        return None
+    last = max(bars)
+    days = [d for d in sorted(bars) if d <= last - MONTH_BACK]
+    earlier = [d for d in days if d <= last - YEAR_BACK]
+    return shown((_growth(bars, days[len(earlier) - 1 :]) - 1) * 100) if earlier else None
 
 
 def held_symbols(books: Iterable[BookResult]) -> Set[str]:

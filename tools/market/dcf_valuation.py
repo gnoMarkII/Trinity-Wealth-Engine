@@ -1993,40 +1993,6 @@ def compute_institutional_reverse_dcf(
         raw_implied_g = ((tv_exit_undisc * wacc_dec - last_proj_fcf) / (tv_exit_undisc + last_proj_fcf)) * 100.0
         implied_g_from_exit = round(raw_implied_g, 2)
 
-    # 3Y Historical Baseline Setup
-    if historical_financials:
-        historical_financials_to_use = list(historical_financials)
-    else:
-        current_year = datetime.now().year
-        hist_growth = (forecast_revenue_growth_pct / 100.0) if forecast_revenue_growth_pct else 0.08
-        rev_0 = base_revenue
-        rev_minus_1 = rev_0 / (1.0 + hist_growth) if (1.0 + hist_growth) > 0 else rev_0
-        rev_minus_2 = rev_minus_1 / (1.0 + hist_growth) if (1.0 + hist_growth) > 0 else rev_minus_1
-        y0 = current_year - 1
-        historical_financials_to_use = [
-            HistoricalFinancialItem(
-                fiscal_year=f'{y0 - 2}A',
-                revenue=round(rev_minus_2, 2),
-                revenue_growth_pct=round(hist_growth * 100.0, 2),
-                ebit=round(rev_minus_2 * (base_ebit_margin_pct / 100.0), 2),
-                ebit_margin_pct=round(base_ebit_margin_pct, 2),
-            ),
-            HistoricalFinancialItem(
-                fiscal_year=f'{y0 - 1}A',
-                revenue=round(rev_minus_1, 2),
-                revenue_growth_pct=round(hist_growth * 100.0, 2),
-                ebit=round(rev_minus_1 * (base_ebit_margin_pct / 100.0), 2),
-                ebit_margin_pct=round(base_ebit_margin_pct, 2),
-            ),
-            HistoricalFinancialItem(
-                fiscal_year=f'{y0}A',
-                revenue=round(rev_0, 2),
-                revenue_growth_pct=round(hist_growth * 100.0, 2),
-                ebit=round(rev_0 * (base_ebit_margin_pct / 100.0), 2),
-                ebit_margin_pct=round(base_ebit_margin_pct, 2),
-            ),
-        ]
-
     def _calc_reverse_dcf_tp(w_d: float, g_d: float) -> float:
         if w_d <= (g_d + 0.005):
             return 0.0
@@ -2106,7 +2072,7 @@ def compute_institutional_reverse_dcf(
         sens_summary.macro_yield_shock_100bps_delta = round(tp_yield_100 - base_macro_tp, 2)
 
     result = ReverseDCFResult(
-        historical_financials_3y=historical_financials_to_use,
+        historical_financials_3y=list(historical_financials or []),  # empty when the accounts could not be read
         explicit_forecast_5y=projections,
         explicit_forecast_5y_scenarios=explicit_forecast_5y_scenarios,
         sum_pv_5y_fcf=round(sum_pv_fcf, 2),

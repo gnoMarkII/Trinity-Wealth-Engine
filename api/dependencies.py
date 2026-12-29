@@ -68,6 +68,7 @@ from application.equity.service import (
 from application.equity.company_profile_service import CompanyProfileService
 from application.equity.query_service import EquityResearchQueryService
 from application.arena.ai_round import AiRound
+from application.arena.notices import StartReminder
 from application.arena.service import ArenaService
 from application.arena.stock_list import ScreenerStockList
 from application.equity.screener_follow_up import ScreenerFollowUpService
@@ -2329,9 +2330,9 @@ def get_arena_service() -> ArenaService:
     from api.db.adapters import SqliteArenaStoreAdapter
     from tools.arena.adapters.economy_refresh import refresh_economy
     from tools.arena.adapters.llm_contestant_adapter import LlmContestants
+    from tools.desktop_notice import show_desktop_notice
     from tools.arena.adapters.price_adapter import YahooArenaPrices
     from tools.arena.adapters.research_adapter import ArenaResearch
-    from tools.desktop_notice import show_desktop_notice
     from tools.market.terminal_v2.adapters.rss_news_adapter import RssNewsDiscoveryAdapter
 
     def plain(found: Any) -> Any:
@@ -2357,6 +2358,15 @@ def get_arena_service() -> ArenaService:
         notify=show_desktop_notice,
         enabled=arena_enabled(),
     )
+
+
+def make_arena_start_reminder() -> StartReminder:
+    from datetime import datetime, timezone
+
+    from api.db.adapters import SqliteArenaStoreAdapter
+    from tools.desktop_notice import show_desktop_notice
+
+    return StartReminder(SqliteArenaStoreAdapter(), show_desktop_notice, lambda: datetime.now(timezone.utc))
 
 
 @lru_cache(maxsize=1)

@@ -158,3 +158,13 @@ def test_missing_fx_blocks_price_based_valuation_but_keeps_pe(patched):
     assert d["reverse_dcf_result"]["status"] == "unavailable"
     assert d["reverse_dcf_result"]["target_price_12m"] is None
     assert d["value_score"] is not None  # P/E is currency-consistent
+
+
+def test_a_company_without_accounts_still_gets_its_newest_quarter(patched):
+    asset, _ = _autopsy()
+    m = "tools.market.equity_quant_tool."
+    patched.setattr(m + "get_financial_autopsy", lambda *a, **k: FinancialAutopsyFetchResult(asset=asset, status="unavailable", snapshot=None))
+    patched.setattr(m + "_yf_info", lambda *a, **k: {**_INFO, "mostRecentQuarter": 1790726400, "revenueGrowth": 0.68})
+    signals = json.loads(compute_equity_quant_signals.invoke({"ticker": "TSM", "market": "US"}))
+    assert signals["recent_revenue_growth_yoy_pct"] == 68.0
+    assert signals["revenue_growth_yoy_pct"] is None

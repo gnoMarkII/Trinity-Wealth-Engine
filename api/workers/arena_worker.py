@@ -20,6 +20,7 @@ class ArenaWorker:
         check_interval_seconds: float = 1800.0,
         retry_seconds: float = 600.0,
         first_after_seconds: float = 10.0,
+        remind: Callable[[], None] = lambda: None,
     ) -> None:
         self._is_playing = is_playing
         self._run = run
@@ -27,6 +28,7 @@ class ArenaWorker:
         self._interval = check_interval_seconds
         self._retry = retry_seconds
         self._first_after = first_after_seconds
+        self._remind = remind
         self._woken = threading.Event()
         self._stopping = False
         self._thread: Optional[threading.Thread] = None
@@ -59,6 +61,10 @@ class ArenaWorker:
             self._woken.clear()
             if self._stopping:
                 return
+            try:
+                self._remind()
+            except Exception:
+                log.exception("[ARENA] | the reminder was not sent")
             try:
                 done = self._run() if self._is_playing() else True
             except Exception:

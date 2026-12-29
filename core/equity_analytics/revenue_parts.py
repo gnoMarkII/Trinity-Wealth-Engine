@@ -41,7 +41,11 @@ def revenue_parts(facts: Sequence[RevenueFact]) -> Dict[str, Decimal]:
         if not parts or (amounts in seen and kind != "place"):
             continue
         seen.append(amounts)
-        ranked = sorted(parts, key=lambda p: (-p[1], p[0]))
+        # Long names are cut, and two that begin alike become one name: they count as one part
+        by_name: Dict[str, Decimal] = {}
+        for name, amount in parts:
+            by_name[name] = by_name.get(name, Decimal(0)) + amount
+        ranked = sorted(by_name.items(), key=lambda p: (-p[1], p[0]))
         shares = [(name, amount / total * 100) for name, amount in ranked[:LARGEST]]
         rest = 100 - sum(share for _, share in shares)
         if rest >= Decimal("0.5"):

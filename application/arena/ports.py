@@ -43,6 +43,10 @@ class AiUnavailableError(ArenaError):
 class AiNotReadyError(ArenaError):
     """The contestants that use AI need another run before the round can open."""
 
+    def __init__(self, message: str, trouble: str = "") -> None:
+        super().__init__(message)
+        self.trouble = trouble  # what went wrong, in a word; empty when the work only goes on in the next run
+
 
 class LeaseLostError(AiNotReadyError):
     """Another run has taken over."""

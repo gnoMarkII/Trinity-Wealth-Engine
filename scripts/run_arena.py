@@ -31,6 +31,21 @@ def _append_run_log(record: dict[str, object]) -> None:
         stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+def _has_crashed_today() -> bool:
+    """Whether the last line of the log tells of a crash of today, which has been told already."""
+    try:
+        last = json.loads((PROJECT_ROOT / "logs" / "arena.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        return last["status"] == "crashed" and datetime.fromisoformat(last["started_at"]).astimezone().date() == datetime.now().date()
+    except (OSError, ValueError, IndexError, KeyError):
+        return False
+
+
+def _tell_of_crash(name: str) -> None:
+    from tools.desktop_notice import show_desktop_notice
+
+    show_desktop_notice("สนามแข่งพอร์ต: งานเบื้องหลังหยุดกลางคัน", f"{name} | จะลองใหม่เอง ถ้ายังไม่หายให้ดู logs/arena.jsonl")
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -62,9 +77,12 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
+        is_new = not _has_crashed_today()
         # Without a console this line is the only trace of a run that could not even start.
         _append_run_log({
             "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "status": "crashed", "error": type(exc).__name__,
         })
+        if is_new:
+            _tell_of_crash(type(exc).__name__)
         raise

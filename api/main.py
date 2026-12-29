@@ -155,13 +155,14 @@ async def _running(app: FastAPI):
         app.state.notification_outbox_worker.start()
 
         if schedulers_enabled and config.arena_enabled():
-            from api.dependencies import get_arena_service
+            from api.dependencies import get_arena_service, make_arena_start_reminder
             from api.workers.arena_worker import ArenaWorker
             from tools.arena.adapters.run_process import ArenaProcess
 
             arena = ArenaProcess()
             app.state.arena_worker = ArenaWorker(
-                is_playing=lambda: get_arena_service().is_playing(), run=arena.run, cancel=arena.close
+                is_playing=lambda: get_arena_service().is_playing(), run=arena.run, cancel=arena.close,
+                remind=make_arena_start_reminder(),
             )
             app.state.arena_worker.start()
 

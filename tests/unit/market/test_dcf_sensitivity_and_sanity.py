@@ -298,9 +298,8 @@ def test_institutional_dcf_validation_criteria(mock_macro_registry):
     assert result.target_price_exit_multiple_12m > 0.0
     assert result.exit_multiple_used == 25.0  # Technology benchmark
 
-    # 4. 3Y Historical Baseline Present
-    assert len(result.historical_financials_3y) == 3
-    assert result.historical_financials_3y[0].fiscal_year.endswith("A")
+    # 4. Without accounts there is no history, and none is made up
+    assert result.historical_financials_3y == []
 
 
 def test_damodaran_synthetic_credit_rating_engine():

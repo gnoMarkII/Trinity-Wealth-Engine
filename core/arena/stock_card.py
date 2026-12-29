@@ -61,10 +61,13 @@ class Research:
 
 
 def filled(first: Research, second: Research) -> Research:
-    """The first answer with its gaps closed from the second."""
+    """The fuller of two answers with its gaps closed from the other. Without the accounts a source falls back on rough
+    figures, so what the thinner answer says must not stand where the fuller one has a value."""
     def size(numbers: Mapping[str, Value]) -> int:
         return sum(v is not None for v in numbers.values())
 
+    if size(second.values) > size(first.values):
+        first, second = second, first
     return Research(
         values={name: second.values.get(name) if value is None else value for name, value in first.values.items()},
         # A bank is only told from another company when its accounts were read
@@ -170,6 +173,8 @@ def make_card(
     warnings = [*oddities(usable), *flags, *research.warnings]
     if found is None:
         warnings.append("ดึงข้อมูลเชิงลึกไม่ได้ มีแค่ตัวเลขจาก Screener")
+    elif isinstance(values["fair_value_upside_pct"], Decimal) and not research.not_used and not research.topics.get("statements"):
+        warnings.append("อ่านงบย้อนหลังไม่ได้ มูลค่าที่ประเมินและเงินสดอิสระจึงเป็นค่าคร่าวๆ")
     topics = {
         topic: numbers
         for topic in TOPICS

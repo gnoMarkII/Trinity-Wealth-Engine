@@ -39,7 +39,7 @@ def test_complete_data_holds_nothing_up(started):
     assert started.at(START)["opened_round"] == 1
     kept = started.store.parts_named(1, START, "ready-")
     assert list(kept) == ["ready-check-start-1", "ready-check-stocks-1"] and not any(p["holds"] for p in kept.values())
-    assert ready(started) is None and started.notices == []
+    assert ready(started) is None and [t for t, _ in started.notices] == ["สนามแข่งพอร์ต: เปิดรอบที่ 1 แล้ว"]
 
 
 def test_the_round_waits_before_anybody_is_asked_and_says_so_once(started):
@@ -150,8 +150,8 @@ def test_gaps_are_fetched_once_more_and_then_only_told(started):
 
     def fetch(symbols):
         asked.append(list(symbols))
-        thin = Research({**dict.fromkeys(CARD_VALUES), "roic_pct": D(10), "beta": D("1.1")}, topics={"valuation": {"base_target_usd": D(123)}}, business="x")
-        full = Research(dict.fromkeys(CARD_VALUES, D(2)), business="x")
+        thin = Research({**dict.fromkeys(CARD_VALUES), "roic_pct": D(10), "beta": D("1.1"), "pe": D(9)}, topics={"valuation": {"base_target_usd": D(123)}}, business="x")
+        full = Research({**dict.fromkeys(CARD_VALUES, D(2)), "roic_pct": D(10), "beta": None}, business="x")
         found = {**usual(symbols), **{s: thin for s in symbols if s in {"T05", "T06"}}}
         return {**found, "T05": full} if symbols == ["T05", "T06"] else found
 
@@ -161,7 +161,7 @@ def test_gaps_are_fetched_once_more_and_then_only_told(started):
     check = started.store.parts_named(1, START, "ready-check-stocks")["ready-check-stocks-1"]
     assert (check["items"][0]["state"], check["items"][0]["thin"]) == ("ready", ["T06"])
     kept = started.store.preparation(1, START, "research")["research"]["T05"]["values"]
-    assert (kept["roic_pct"], kept["pe"]) == (D(10), D(2))  # what came first stays, the gaps are filled
+    assert (kept["pe"], kept["beta"]) == (D(2), D("1.1"))  # the fuller answer counts, its gaps come from the other
 
 
 def test_without_a_usable_list_there_is_no_going_on(started):

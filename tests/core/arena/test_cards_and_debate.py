@@ -1,6 +1,8 @@
 from dataclasses import replace
 from decimal import Decimal as D
 
+import pytest
+
 from core.arena.debate import Draft, overlap, stocks_to_debate
 from core.arena.models import Pick
 from core.arena.stock_card import CARD_VALUES, NO_DATA, NOT_USED, Research, make_card, wrong_citations, wrong_moat, wrong_numbers
@@ -27,9 +29,15 @@ def test_card_warns_about_values_it_does_not_show():
     assert len(card.warnings) == 4
 
 
+@pytest.mark.parametrize("statements, is_lender, warned", [({}, False, True), ({"revenue_usd_m_2025": D(9)}, False, False), ({}, True, False)])
+def test_a_fair_value_without_accounts_comes_with_a_warning(statements, is_lender, warned):
+    found = Research({"fair_value_upside_pct": D(12)}, not_used=frozenset({"roic_pct"} if is_lender else ()), topics={"statements": statements})
+    assert ("อ่านงบย้อนหลังไม่ได้ มูลค่าที่ประเมินและเงินสดอิสระจึงเป็นค่าคร่าวๆ" in make_card("T01", "Test", "Tech", {}, [], found).warnings) is warned
+
+
 def test_a_fair_value_far_from_the_price_comes_with_a_warning():
     def warned(upside):
-        return len(make_card("T1", "Test", "Tech", {}, [], Research({"fair_value_upside_pct": D(upside)})).warnings)
+        return len(make_card("T1", "Test", "Tech", {}, [], Research({"fair_value_upside_pct": D(upside)}, topics={"statements": {"revenue_usd_m_2025": D(9)}})).warnings)
 
     assert [warned(u) for u in (-100, -70, 20, 100, 1318)] == [1, 0, 0, 0, 1]
 

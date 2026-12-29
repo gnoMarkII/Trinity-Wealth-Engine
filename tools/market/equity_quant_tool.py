@@ -8,7 +8,7 @@ import math
 import os
 import time
 from decimal import Decimal, InvalidOperation
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
 from langchain_core.tools import tool
@@ -154,6 +154,23 @@ def _to_dec(value: Optional[float]) -> Optional[Decimal]:
     return d if d.is_finite() else None
 
 
+def _newest_quarter_growth(info: dict, from_accounts: Optional[dict]) -> Optional[dict]:
+    """Growth of the latest quarters. Yahoo's quarterly accounts can be a quarter behind its own summary, or have
+    gaps; then the growth of the one newest quarter comes from the summary."""
+    newest, revenue, income = (info.get(k) for k in ("mostRecentQuarter", "revenueGrowth", "earningsQuarterlyGrowth"))
+    if not newest or revenue is None:
+        return from_accounts
+    ended = datetime.fromtimestamp(newest, timezone.utc).date()
+    if from_accounts and (ended - date.fromisoformat(from_accounts["period_end"])).days <= 20:
+        return from_accounts
+    return {
+        "revenue_growth_yoy_pct": round(revenue * 100, 2),
+        "net_income_growth_yoy_pct": None if income is None else round(income * 100, 2),
+        "quarters": 1,
+        "period_end": ended.isoformat(),
+    }
+
+
 def _ma_cross_label(ma50: Optional[float], ma200: Optional[float]) -> Optional[str]:
     if ma50 is None or ma200 is None:
         return None
@@ -294,7 +311,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         growth_rates, growth_flags = compute_growth_rates(autopsy.periods if autopsy else [])
         # Score on the freshest exact YoY: latest 2-4 quarters vs the same quarters a year earlier
         # when Yahoo has them (it rarely has the 8 quarters a full TTM-vs-TTM needs); else annual.
-        recent_growth = getattr(autopsy, "trailing_quarters_growth", None) if autopsy else None
+        recent_growth = _newest_quarter_growth(info, getattr(autopsy, "trailing_quarters_growth", None) if autopsy else None)
         use_recent_growth = False
         if isinstance(recent_growth, dict) and recent_growth.get("revenue_growth_yoy_pct") is not None:
             if (recent_growth.get("quarters") or 0) >= 2:
@@ -303,7 +320,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 # One quarter is noisy: only worth it when the annual figure is over ~6 months stale.
                 try:
                     recent_end = datetime.strptime(str(recent_growth.get("period_end"))[:10], "%Y-%m-%d")
-                    if autopsy.periods and autopsy.periods[0].fiscal_period_end:
+                    if autopsy and autopsy.periods and autopsy.periods[0].fiscal_period_end:
                         annual_end = datetime.strptime(str(autopsy.periods[0].fiscal_period_end)[:10], "%Y-%m-%d")
                         use_recent_growth = (recent_end - annual_end).days > 180
                     else:

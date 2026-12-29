@@ -115,7 +115,7 @@ def test_a_half_answer_is_asked_for_once_more_and_filled():
         "net_debt_ebitda", "current_ratio", "payout_ratio_pct", "upside_pct", "pe_vs_peer_avg_pct", "eps_estimate_change_30d_pct",
         "quality_score", "growth_score", "momentum_score", "dividend_score", "solvency_score",
     )}}
-    answers = {"HALF": [{**SIGNALS, "roic_pct": 18.5}, {**full, "roic_pct": 1}], "FULL": [full], "LATE": ["Error", full]}
+    answers = {"HALF": [{**SIGNALS, "roic_pct": 18.5}, {**full, "roic_pct": 1, "beta": None}], "FULL": [full], "LATE": ["Error", full]}
     asked = []
 
     def signals(symbol):
@@ -124,7 +124,8 @@ def test_a_half_answer_is_asked_for_once_more_and_filled():
 
     found = ArenaResearch(dict, dict, dict, signals=signals, profile=PROFILE).fetch(["HALF", "FULL", "LATE"])
     assert sorted(asked) == ["FULL", "HALF", "HALF", "LATE", "LATE"]
-    assert (found["HALF"].values["roic_pct"], found["HALF"].values["current_ratio"]) == (D("18.5"), 5)
+    assert (found["HALF"].values["roic_pct"], found["HALF"].values["current_ratio"]) == (1, 5)  # not the rough figure of the half answer
+    assert found["HALF"].values["beta"] == D(str(SIGNALS["beta"]))
     assert found["LATE"].values["current_ratio"] == 5
 
 

@@ -11,13 +11,14 @@ import logging
 import secrets
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-from application.arena.ai_round import AiRound, Portfolio, Preparing, RoundStart
+from application.arena.ai_round import NO_ANSWER, AiRound, Portfolio, Preparing, RoundStart
 from application.arena.ai_talk import cited_values, round_talk
-from application.arena.books import SeasonBooks, held_symbols, order_symbols
+from application.arena.books import SeasonBooks, held_symbols, momentum, order_symbols
 from application.arena.calendar_view import calendar_view
 from application.arena.event_desk import EventDesk
 from application.arena.event_view import events_view, headline, last_week, weather
 from application.arena.history_view import History, season_list, why_sold
+from application.arena.notices import TITLE, opened_in_words, tell_troubles
 from application.arena.ports import (
     AiNotReadyError,
     Announcement,
@@ -97,6 +98,7 @@ log = logging.getLogger(__name__)
 SETTLE_TIME = timedelta(hours=1)  # closing prices are final by then
 WAIT_FOR_PRICES = timedelta(hours=12)  # after the close, before a missing price counts as missing
 MOST_MISSING = Decimal("0.10")  # more than this is the source failing, not the stocks
+MOMENTUM_PRICES = timedelta(days=385)  # a year before the last session, and a little more
 LOOK_BACK = timedelta(days=21)  # for dividends and splits published late
 NO_ACTION = Bar(open=None, close=Decimal(0))
 BANDS = {"low": Decimal("0.1"), "middle": Decimal("0.5"), "high": Decimal("0.9")}
@@ -217,6 +219,7 @@ class ArenaService:
         problems = []
         books_in_order = False
         waiting: List[str] = []
+        troubles: Dict[str, str] = {}
         held = ""  # the page tells more about it than a line could, so it is not noted
         started = self._clock()
         finished = self._rounds_finished(season)
@@ -230,29 +233,37 @@ class ArenaService:
             problems.append("ปิดบัญชีไม่สำเร็จ ดูรายละเอียดใน log")
         try:
             done["opened_round"] = self._open_round(season, started, books_in_order)
+            if done["opened_round"] is not None:
+                self._tell_opened(season, done["opened_round"])
         except DataNotReadyError as exc:
             held = str(exc)
             if exc.is_new:
                 self._tell("สนามแข่งพอร์ต: ข้อมูลยังไม่ครบ", "เปิดหน้าสนามเพื่อดึงใหม่หรือให้ไปต่อ")
         except AiNotReadyError as exc:
             waiting.append(str(exc))
+            troubles.update({exc.trouble: str(exc)} if exc.trouble else {})
         except ArenaError as exc:
             problems.append(str(exc))
         except Exception:
             log.exception("[ARENA] | opening a round failed | season %d", season.id)
             problems.append("เปิดรอบไม่สำเร็จ ดูรายละเอียดใน log")
         if books_in_order:  # answers are limited by what is held
+            silent: List[str] = []
             try:
-                found = self._events.run(season, started, waiting)
+                found = self._events.run(season, started, silent)
                 done["events"] = [headline(h) for batch in found for h in batch.happenings]
             except AiNotReadyError as exc:
                 waiting.append(str(exc))
+                troubles.update({exc.trouble: str(exc)} if exc.trouble else {})
             except ArenaError as exc:
                 problems.append(str(exc))
             except Exception:
                 log.exception("[ARENA] | events failed | season %d", season.id)
                 problems.append("ตรวจเหตุการณ์ไม่สำเร็จ ดูรายละเอียดใน log")
+            waiting += silent
+            troubles.update({NO_ANSWER: said for said in silent})
             self._tell_results(season, finished, started)
+        self._tell_troubles(season, {**troubles, **{p: p for p in problems}})
         error = " / ".join(problems) or None
         self._store.note_run(season.id, self._clock(), " / ".join(filter(None, [error, *waiting])) or None)
         if error:
@@ -273,6 +284,21 @@ class ArenaService:
         about = " · ".join(headline(h) for h in batch.happenings[:2])
         then = "กำลังลองดึงใหม่ ไม่เกิน 2 ชั่วโมง" if is_trying else "AI ตอบด้วยข้อมูลเท่าที่มี"
         self._tell("สนามแข่งพอร์ต: ข้อมูลของเหตุการณ์ไม่ครบ", f"{about} | ขาด {in_words(items)} | {then}")
+
+    def _tell_opened(self, season: Season, number: int) -> None:
+        try:
+            opened = next(r for r in self._store.rounds(season.id) if r.number == number)
+            decisions = [d for d in self._store.decisions(season.id) if d.round_number == number]
+            text = opened_in_words(opened.fill_on, self._store.contestants(season.id), decisions)
+            self._notify(f"{TITLE}เปิดรอบที่ {number} แล้ว", text)
+        except Exception:
+            log.exception("[ARENA] | the notice was not sent | round %d", number)
+
+    def _tell_troubles(self, season: Season, troubles: Mapping[str, str]) -> None:
+        try:
+            tell_troubles(self._store, season, self._clock(), troubles, self._notify)
+        except Exception:
+            log.exception("[ARENA] | the notice was not sent | season %d", season.id)
 
     def _tell(self, title: str, text: str) -> None:
         try:
@@ -423,6 +449,9 @@ class ArenaService:
             rows[symbol] = stock_list.rows.get(symbol) or {
                 "name": known[symbol].name, "sector": known[symbol].sector, "values": {}, "flags": [], "next_earnings": None,
             }
+        if rows:
+            work.extend_lease()
+            rows = self._with_momentum(rows, day)
         return {
             "as_of": stock_list.as_of.isoformat(),
             "recipe_version": stock_list.recipe_version,
@@ -444,6 +473,18 @@ class ArenaService:
                     for symbol in sorted({s.symbol for s in pool} | our_held.keys()) if symbol in stock_list.facts
                 },
             },
+        }
+
+    def _with_momentum(self, rows: Mapping[str, Mapping[str, Any]], day: date) -> Dict[str, Any]:
+        """The stock list only estimates the gain without the last month. That is good enough to rank by, not to quote."""
+        try:
+            prices = self._prices.fetch(sorted(rows), day - MOMENTUM_PRICES)
+        except PricesUnavailableError as exc:
+            log.warning("[ARENA ROUND] | momentum stays an estimate | %s", exc)
+            return dict(rows)
+        exact = {s: found for s in rows if (found := momentum(prices.get(s, {}))) is not None}
+        return {
+            s: {**row, "values": {**row["values"], "momentum_12_1_pct": exact[s]}} if s in exact else row for s, row in rows.items()
         }
 
     def _borrowed(self, season: Season, rounds: Sequence[Round], names: Sequence[str]) -> Dict[str, List[str]]:

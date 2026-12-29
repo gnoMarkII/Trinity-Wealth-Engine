@@ -46,3 +46,11 @@ def test_the_same_split_is_shown_once_and_one_business_is_said_so():
 def test_only_the_largest_are_named():
     found = revenue_parts(facts(product={f"P{i}": 100 for i in range(10)}))
     assert len(found) == 7 and found["product_pct.other or not split"] == 40
+
+
+def test_two_parts_of_the_same_name_count_as_one():
+    facts = [RevenueFact({}, "", D(1000))] + [
+        RevenueFact({"product": member}, label, D(amount))
+        for member, label, amount in (("A", "Long name", 300), ("B", "Long name", 200), ("C", "Shoes", 500))
+    ]
+    assert revenue_parts(facts) == {"product_pct.Long name": 50, "product_pct.Shoes": 50}
