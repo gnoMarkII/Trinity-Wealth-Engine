@@ -2287,7 +2287,7 @@ def get_company_profile_service() -> CompanyProfileService:
 
     return CompanyProfileService(
         resolver=MarketAssetResolverAdapter(),
-        source=CompanyProfileSource(_get_info_cached, get_revenue_parts().of),
+        source=CompanyProfileSource(_get_info_cached, get_revenue_parts().reports),
         # Can be fetched again, so backups skip it
         store=FileCompanyProfileStore(Path(__file__).resolve().parents[1] / "data" / "cache" / "company_profiles"),
         clock=lambda: datetime.now(timezone.utc),

@@ -22442,6 +22442,17 @@
             "title": "Revenue Parts",
             "description": "Each kind is a view of the same revenue"
           },
+          "income_flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IncomeFlowDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From revenue to net profit; null when the report does not add up"
+          },
           "missing": {
             "items": {
               "type": "string",
@@ -31794,6 +31805,154 @@
           "median_return_pct"
         ],
         "title": "HorizonStatsDTO"
+      },
+      "IncomeFlowDTO": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "year_end": {
+            "type": "string",
+            "title": "Year End"
+          },
+          "revenue": {
+            "type": "number",
+            "title": "Revenue"
+          },
+          "revenue_change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Change Pct"
+          },
+          "split_fits": {
+            "type": "boolean",
+            "title": "Split Fits",
+            "description": "Whether revenue_parts are parts of this revenue"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/IncomeFlowStageDTO"
+            },
+            "type": "array",
+            "title": "Stages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "year_end",
+          "revenue",
+          "split_fits",
+          "stages"
+        ],
+        "title": "IncomeFlowDTO"
+      },
+      "IncomeFlowItemDTO": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cost",
+                  "research",
+                  "selling_admin",
+                  "selling",
+                  "admin",
+                  "depreciation",
+                  "tax",
+                  "interest",
+                  "minority",
+                  "other",
+                  "interest_income",
+                  "rest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "Null for a line known only by the label the company gave it"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount",
+            "description": "Negative when it is taken away"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "amount"
+        ],
+        "title": "IncomeFlowItemDTO"
+      },
+      "IncomeFlowStageDTO": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "gross",
+              "operating",
+              "pretax",
+              "net"
+            ],
+            "title": "Kind"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount",
+            "description": "The stage before it, or the revenue, plus all items"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IncomeFlowItemDTO"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "amount",
+          "items"
+        ],
+        "title": "IncomeFlowStageDTO"
       },
       "IncomeRecordDTO": {
         "properties": {

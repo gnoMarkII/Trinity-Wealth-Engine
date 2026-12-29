@@ -233,6 +233,31 @@ class RevenuePartDTO(BaseModel):
     percent: float
 
 
+class IncomeFlowItemDTO(BaseModel):
+    kind: Optional[Literal[
+        "cost", "research", "selling_admin", "selling", "admin", "depreciation", "tax", "interest", "minority", "other", "interest_income", "rest",
+    ]] = Field(default=None, description="Null for a line known only by the label the company gave it")
+    label: str
+    amount: float = Field(description="Negative when it is taken away")
+    change_pct: Optional[float] = None
+
+
+class IncomeFlowStageDTO(BaseModel):
+    kind: Literal["gross", "operating", "pretax", "net"]
+    amount: float = Field(description="The stage before it, or the revenue, plus all items")
+    change_pct: Optional[float] = None
+    items: list[IncomeFlowItemDTO]
+
+
+class IncomeFlowDTO(BaseModel):
+    currency: str
+    year_end: str
+    revenue: float
+    revenue_change_pct: Optional[float] = None
+    split_fits: bool = Field(description="Whether revenue_parts are parts of this revenue")
+    stages: list[IncomeFlowStageDTO]
+
+
 class CompanyProfileDTO(BaseModel):
     ticker: str
     industry: str
@@ -240,6 +265,7 @@ class CompanyProfileDTO(BaseModel):
     business: str = Field(description="The company's own description, in English")
     revenue_year: Optional[str] = Field(default=None, description="Last day (YYYY-MM-DD) of the year the parts are of")
     revenue_parts: list[RevenuePartDTO] = Field(description="Each kind is a view of the same revenue")
+    income_flow: Optional[IncomeFlowDTO] = Field(default=None, description="From revenue to net profit; null when the report does not add up")
     missing: list[Literal["business", "summary", "revenue"]] = Field(description="Sources that did not answer")
     checked_at: str
 

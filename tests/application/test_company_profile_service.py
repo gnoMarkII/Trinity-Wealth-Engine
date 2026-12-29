@@ -5,11 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 from application.equity.company_profile_service import KEPT, TRY_AGAIN, CompanyProfileService
+from core.equity_analytics.income_flow import FlowItem, FlowStage, IncomeFlow, YearlyReport
+
+FLOW = IncomeFlow("USD", "2026-12-31", D(1000), D("5.5"), (FlowStage("net", D(100), None, (FlowItem("cost", "Costs", D(-900), D(3)),)),))
 
 
 class Source:
     def __init__(self):
-        self.asked, self.down, self.text = [], set(), "Sells test goods."
+        self.asked, self.down, self.text, self.split = [], set(), "Sells test goods.", D(1000)
 
     def _answer(self, name, value):
         self.asked.append(name)
@@ -20,8 +23,9 @@ class Source:
     def business(self, symbol):
         return self._answer("business", ("Test Makers", self.text))
 
-    def revenue(self, symbol):
-        return self._answer("revenue", ({"segment_pct.Shops": D("70.5"), "segment_pct.other or not split": D("29.5")}, "2026-12-31"))
+    def report(self, symbol):
+        parts = {"segment_pct.Shops": D("70.5"), "segment_pct.other or not split": D("29.5")}
+        return self._answer("revenue", YearlyReport(parts, "2026-12-31", FLOW, self.split))
 
     def in_thai(self, text):
         return self._answer("summary", f"ขายของทดสอบ {len(text)}")
@@ -35,7 +39,8 @@ class Store(dict):
 def desk():
     now, source = [datetime(2027, 1, 4, tzinfo=timezone.utc)], Source()
     resolver = SimpleNamespace(resolve=lambda t: SimpleNamespace(provider_symbol="T02.BK", market="TH") if t == "T02" else SimpleNamespace(provider_symbol=t, market="US"))
-    return SimpleNamespace(source=source, now=now, get=CompanyProfileService(resolver, source, Store(), lambda: now[0]).get)
+    store = Store()
+    return SimpleNamespace(source=source, now=now, store=store, get=CompanyProfileService(resolver, source, store, lambda: now[0]).get)
 
 
 def test_a_profile_is_read_once_and_kept(desk):
@@ -46,6 +51,20 @@ def test_a_profile_is_read_once_and_kept(desk):
     ]
     desk.get("T01")
     assert sorted(desk.source.asked) == ["business", "revenue", "summary"]
+
+
+def test_the_flow_says_whether_the_parts_are_of_the_same_revenue(desk):
+    flow = desk.get("T01")["income_flow"]
+    assert (flow["revenue"], flow["revenue_change_pct"], flow["split_fits"]) == ("1000", "5.5", True)
+    assert flow["stages"] == [{"kind": "net", "amount": "100", "change_pct": None, "items": [{"kind": "cost", "label": "Costs", "amount": "-900", "change_pct": "3"}]}]
+    desk.source.split = D(980)
+    assert desk.get("T03")["income_flow"]["split_fits"] is False
+
+
+def test_a_profile_from_before_there_was_a_flow_is_read_again(desk):
+    desk.get("T01")
+    del desk.store["T01"]["income_flow"]
+    assert desk.get("T01")["income_flow"] and desk.source.asked.count("summary") == 1
 
 
 def test_the_summary_is_written_again_only_for_a_new_text(desk):
@@ -79,7 +98,7 @@ def test_without_the_ai_the_text_of_the_company_is_still_there(desk):
 
 
 def test_a_thai_company_is_not_looked_for_at_the_sec(desk):
-    assert desk.get("T02")["revenue_parts"] == [] and "revenue" not in desk.source.asked
+    assert desk.get("T02")["revenue_parts"] == [] and desk.get("T02")["income_flow"] is None and "revenue" not in desk.source.asked
 
 
 def test_a_ticker_that_is_a_path_is_refused(desk):

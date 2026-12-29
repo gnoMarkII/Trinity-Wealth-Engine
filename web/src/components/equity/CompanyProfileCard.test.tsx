@@ -12,10 +12,21 @@ const PROFILE: CompanyProfileDTO = {
   ],
   missing: [], checked_at: '2027-01-04T00:00:00+00:00',
 }
+const FLOW: NonNullable<CompanyProfileDTO['income_flow']> = {
+  currency: 'USD', year_end: '2026-12-31', revenue: 1e9, revenue_change_pct: 12, split_fits: true,
+  stages: [{ kind: 'net', amount: 1e8, change_pct: null, items: [{ kind: 'cost', label: 'Costs', amount: -9e8, change_pct: 3 }] }],
+}
+const LOSS = { ...FLOW, stages: [{ kind: 'net' as const, amount: -1e8, change_pct: null, items: [{ kind: 'cost' as const, label: 'Costs', amount: -1.1e9, change_pct: 3 }] }] }
+const wide = (width: number) => vi.stubGlobal('ResizeObserver', class {
+  tell: (entries: unknown[]) => void
+  constructor(tell: (entries: unknown[]) => void) { this.tell = tell }
+  observe() { this.tell([{ contentRect: { width } }]) }
+  disconnect() {}
+})
 const answer = (more: Partial<CompanyProfileDTO> = {}) => vi.spyOn(api, 'getCompanyProfile').mockResolvedValue({ ...PROFILE, ...more })
 
 describe('CompanyProfileCard', () => {
-  beforeEach(() => vi.restoreAllMocks())
+  beforeEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   it('tells what the company does and where its revenue comes from', async () => {
     answer()
@@ -29,6 +40,48 @@ describe('CompanyProfileCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'พื้นที่' }))
     expect(screen.getByText('Testland')).toBeInTheDocument()
     expect(screen.queryByText('Shops')).not.toBeInTheDocument()
+  })
+
+  it('draws the way from revenue to profit, with the same figures as a list', async () => {
+    wide(900)
+    answer({ income_flow: FLOW })
+    const { container } = render(<CompanyProfileCard ticker="T01" />)
+    const list = await screen.findByRole('list', { name: 'จากรายได้ถึงกำไร' })
+    expect(list).toHaveTextContent('รายได้+12%$1.0Bต้นทุนขาย+3%−$900.0Mกำไรสุทธิ$100.0M')
+    await waitFor(() => expect(list.parentElement).toHaveClass('sr-only'))
+    expect(container.querySelector('svg')).toHaveTextContent('Shops')
+    await userEvent.click(screen.getByRole('button', { name: 'พื้นที่' }))
+    expect(container.querySelector('svg')).toHaveTextContent('Testland')
+  })
+
+  it('shows only the list on a phone and in a year with a loss', async () => {
+    wide(340)
+    answer({ income_flow: FLOW })
+    const { container, unmount } = render(<CompanyProfileCard ticker="T01" />)
+    expect((await screen.findByRole('list', { name: 'จากรายได้ถึงกำไร' })).parentElement).not.toHaveClass('sr-only')
+    expect(container.querySelector('svg')).toBeNull()
+    unmount()
+    wide(900)
+    answer({ income_flow: LOSS })
+    const loss = render(<CompanyProfileCard ticker="T01" />)
+    expect(await screen.findByText('ปีนี้ขาดทุน ค่าใช้จ่ายมากกว่ารายได้')).toBeInTheDocument()
+    expect(screen.getByText('ขาดทุนสุทธิ')).toBeInTheDocument()
+    expect(loss.container.querySelector('svg')).toBeNull()
+  })
+
+  it('keeps apart a split of another revenue, and works without any split', async () => {
+    wide(900)
+    answer({ income_flow: { ...FLOW, split_fits: false } })
+    const { container, unmount } = render(<CompanyProfileCard ticker="T01" />)
+    expect(await screen.findByText(/จึงแสดงแยกจากกัน/)).toBeInTheDocument()
+    await waitFor(() => expect(container.querySelector('svg')).toBeInTheDocument())
+    expect(container.querySelector('svg')).not.toHaveTextContent('Shops')
+    expect(screen.getByRole('list', { name: 'สัดส่วนรายได้' })).not.toHaveClass('sr-only')
+    unmount()
+    answer({ income_flow: FLOW, revenue_parts: [] })
+    render(<CompanyProfileCard ticker="T01" />)
+    expect(await screen.findByRole('list', { name: 'จากรายได้ถึงกำไร' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'สัดส่วนรายได้' })).not.toBeInTheDocument()
   })
 
   it('starts with names that a reader can understand', async () => {

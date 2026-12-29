@@ -1,4 +1,4 @@
-"""What a company does and where its revenue comes from, kept so that a page opens at once."""
+"""What a company does, where its revenue comes from and what becomes of it, kept so that a page opens at once."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -11,12 +11,14 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
 
 from application.equity.ports import AssetResolverPort
 from application.equity.validation import validate_ticker
+from core.equity_analytics.income_flow import YearlyReport
 from core.equity_analytics.revenue_parts import REST
 from core.portfolio.security_identity import resolve_market
 
 log = logging.getLogger(__name__)
 
 KEPT = timedelta(days=7)
+SPLIT_GAP = Decimal("0.01")  # of revenue, between the total and what the company splits
 TRY_AGAIN = timedelta(minutes=10)  # when a source did not answer
 
 
@@ -24,8 +26,8 @@ class CompanyProfileSourcePort(Protocol):
     def business(self, provider_symbol: str) -> Tuple[str, str]:
         """Industry and the company's own description. Raises when the source does not answer."""
 
-    def revenue(self, symbol: str) -> Tuple[Mapping[str, Decimal], str]:
-        """Percent by name, and the last day of that year. Raises when the source does not answer."""
+    def report(self, symbol: str) -> YearlyReport:
+        """Raises when the source does not answer."""
 
     def in_thai(self, business: str) -> str:
         """A short summary, empty when it cannot be trusted. Raises when the model does not answer."""
@@ -43,6 +45,27 @@ def _parts(shares: Mapping[str, Decimal]) -> List[Dict[str, Any]]:
         kind, _, part = name.partition("_pct.")
         found.append({"kind": kind, "name": None if part == REST else part, "percent": str(share)})
     return found
+
+
+def _flow(report: YearlyReport) -> Optional[Dict[str, Any]]:
+    flow = report.flow
+    if flow is None:
+        return None
+
+    def text(value: Optional[Decimal]) -> Optional[str]:
+        return None if value is None else str(value)
+
+    return {
+        "currency": flow.currency, "year_end": flow.year_end, "revenue": str(flow.revenue), "revenue_change_pct": text(flow.revenue_change_pct),
+        "split_fits": report.parts_of is not None and abs(report.parts_of - flow.revenue) <= flow.revenue * SPLIT_GAP,
+        "stages": [
+            {
+                "kind": stage.kind, "amount": str(stage.amount), "change_pct": text(stage.change_pct),
+                "items": [{"kind": i.kind, "label": i.label, "amount": str(i.amount), "change_pct": text(i.change_pct)} for i in stage.items],
+            }
+            for stage in flow.stages
+        ],
+    }
 
 
 class CompanyProfileService:
@@ -69,7 +92,8 @@ class CompanyProfileService:
         # A page opened twice asks the sources once
         with lock:
             kept = self._store.load(symbol)
-            if kept is None or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
+            # Profiles kept before there was a flow are read again
+            if kept is None or "income_flow" not in kept or datetime.fromisoformat(kept["ask_again_at"]) <= self._clock():
                 kept = self._ask(symbol, market, kept or {})
                 self._store.save(symbol, kept)
         return {**kept, "ticker": clean}
@@ -77,22 +101,22 @@ class CompanyProfileService:
     def _ask(self, symbol: str, market: str, before: Mapping[str, Any]) -> Dict[str, Any]:
         """What a source does not answer stays as it was."""
         found: Dict[str, Any] = {
-            "industry": "", "business": "", "summary_th": "", "summary_of": "", "revenue_year": "", "revenue_parts": [], **before,
+            "industry": "", "business": "", "summary_th": "", "summary_of": "", "revenue_year": "", "revenue_parts": [], "income_flow": None, **before,
         }
         missing: List[str] = []
         with ThreadPoolExecutor(1, thread_name_prefix="company-revenue") as pool:
             # Only companies that report to the SEC say this in a form that can be read
-            revenue = pool.submit(self._source.revenue, symbol) if market == "US" else None
+            report = pool.submit(self._source.report, symbol) if market == "US" else None
             try:
                 found["industry"], found["business"] = self._source.business(symbol)
                 found.update(self._summary(found, missing))
             except Exception as exc:
                 log.warning("[COMPANY PROFILE] | %s | business not read: %s", symbol, type(exc).__name__)
                 missing.append("business")
-            if revenue is not None:
+            if report is not None:
                 try:
-                    shares, found["revenue_year"] = revenue.result()
-                    found["revenue_parts"] = _parts(shares)
+                    told = report.result()
+                    found.update(revenue_year=told.year_end, revenue_parts=_parts(told.parts), income_flow=_flow(told))
                 except Exception as exc:
                     log.warning("[COMPANY PROFILE] | %s | revenue not read: %s", symbol, type(exc).__name__)
                     missing.append("revenue")

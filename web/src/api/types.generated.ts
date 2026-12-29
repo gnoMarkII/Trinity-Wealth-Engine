@@ -8843,6 +8843,8 @@ export interface components {
              * @description Each kind is a view of the same revenue
              */
             revenue_parts: components["schemas"]["RevenuePartDTO"][];
+            /** @description From revenue to net profit; null when the report does not add up */
+            income_flow?: components["schemas"]["IncomeFlowDTO"] | null;
             /**
              * Missing
              * @description Sources that did not answer
@@ -12753,6 +12755,58 @@ export interface components {
              * @default 0
              */
             loss_count: number;
+        };
+        /** IncomeFlowDTO */
+        IncomeFlowDTO: {
+            /** Currency */
+            currency: string;
+            /** Year End */
+            year_end: string;
+            /** Revenue */
+            revenue: number;
+            /** Revenue Change Pct */
+            revenue_change_pct?: number | null;
+            /**
+             * Split Fits
+             * @description Whether revenue_parts are parts of this revenue
+             */
+            split_fits: boolean;
+            /** Stages */
+            stages: components["schemas"]["IncomeFlowStageDTO"][];
+        };
+        /** IncomeFlowItemDTO */
+        IncomeFlowItemDTO: {
+            /**
+             * Kind
+             * @description Null for a line known only by the label the company gave it
+             */
+            kind?: ("cost" | "research" | "selling_admin" | "selling" | "admin" | "depreciation" | "tax" | "interest" | "minority" | "other" | "interest_income" | "rest") | null;
+            /** Label */
+            label: string;
+            /**
+             * Amount
+             * @description Negative when it is taken away
+             */
+            amount: number;
+            /** Change Pct */
+            change_pct?: number | null;
+        };
+        /** IncomeFlowStageDTO */
+        IncomeFlowStageDTO: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "gross" | "operating" | "pretax" | "net";
+            /**
+             * Amount
+             * @description The stage before it, or the revenue, plus all items
+             */
+            amount: number;
+            /** Change Pct */
+            change_pct?: number | null;
+            /** Items */
+            items: components["schemas"]["IncomeFlowItemDTO"][];
         };
         /** IncomeRecordDTO */
         IncomeRecordDTO: {

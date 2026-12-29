@@ -2,12 +2,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal as D
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 from core.equity_analytics.revenue_parts import revenue_parts
 from tools.market.adapters import revenue_parts_adapter
-from tools.market.adapters.revenue_parts_adapter import RevenueParts, facts_of
+from tools.market.adapters.revenue_parts_adapter import RevenueParts, YearlyReport, facts_of, flow_of
 
 TODAY = date(2027, 1, 4)
 
@@ -52,7 +53,7 @@ def test_answers_are_kept_and_failures_are_not(monkeypatch):
         asked.append(symbol)
         if symbol == "BAD":
             raise TimeoutError
-        return ({"segment_pct.A": D(100)}, "2026-12-27")
+        return YearlyReport({"segment_pct.A": D(100)}, "2026-12-27")
 
     parts = RevenueParts(read, lambda: ThreadPoolExecutor(1), lambda: now[0])
     assert set(parts.of(["A", "BAD"])) == {"A"} and set(parts.of(["A", "BAD"])) == {"A"}
@@ -66,7 +67,7 @@ def test_answers_are_kept_and_failures_are_not(monkeypatch):
 def test_a_report_that_takes_too_long_is_left_out(monkeypatch):
     monkeypatch.setattr(revenue_parts_adapter, "WAIT_SECONDS", 0.2)
     let_go = threading.Event()
-    parts = RevenueParts(lambda s: let_go.wait(20) and ({}, "") if s == "SLOW" else ({}, ""), lambda: ThreadPoolExecutor(2))
+    parts = RevenueParts(lambda s: let_go.wait(20) and YearlyReport({}, "") if s == "SLOW" else YearlyReport({}, ""), lambda: ThreadPoolExecutor(2))
     found = parts.of(["SLOW", "FAST"])
     let_go.set()
     assert set(found) == {"FAST"}
@@ -75,4 +76,57 @@ def test_a_report_that_takes_too_long_is_left_out(monkeypatch):
 def test_without_an_identity_nothing_is_asked(monkeypatch):
     monkeypatch.delenv("SEC_EDGAR_USER_AGENT", raising=False)
     with pytest.raises(RuntimeError):
-        revenue_parts_adapter.read_parts("T01")
+        revenue_parts_adapter.read_report("T01")
+
+
+class Tree:
+    """As the reader of the reports gives it: ids with an underscore, and one parentless line for each tree."""
+
+    def __init__(self, **children):
+        weights = {c.lstrip("_"): -1.0 if c.startswith("_") else 1.0 for some in children.values() for c in some}
+        names = [*children, *(c for c in weights if c not in children)]
+        self.all_nodes = {
+            f"us-gaap_{n}": SimpleNamespace(children=[f"us-gaap_{c.lstrip('_')}" for c in children.get(n, [])], weight=weights.get(n, 1.0))
+            for n in names
+        }
+
+
+STATEMENT = Tree(
+    EarningsPerShareBasic=["PerShare"], NetIncomeLoss=["OperatingIncomeLoss", "_IncomeTaxExpenseBenefit"],
+    OperatingIncomeLoss=["Revenues", "_CostOfRevenue", "_Freight"],
+)
+
+
+def figures(end="2026-12-27", start="2025-12-29", currency="USD", times=1, **values):
+    return [{"tag": t, "label": f"{t} [Member]", "value": v * times, "currency": currency, "period_start": start, "period_end": end} for t, v in values.items()]
+
+
+YEAR = {"NetIncomeLoss": 240.0, "OperatingIncomeLoss": 300.0, "Revenues": 1000.0, "CostOfRevenue": 500.0, "Freight": 200.0, "IncomeTaxExpenseBenefit": 60.0}
+
+
+def test_the_flow_is_of_the_latest_full_year_in_the_currency_of_the_report():
+    rows = [
+        *figures(currency="EUR", **YEAR), *figures(currency="USD", times=2, Revenues=1000.0),
+        *figures(end="2025-12-28", start="2024-12-30", currency="EUR", times=0.5, **YEAR), *figures(start="2026-09-28", currency="EUR", times=9, **YEAR),
+    ]
+    found = flow_of(rows, [STATEMENT], TODAY)
+    assert (found.currency, found.year_end, found.revenue, found.revenue_change_pct) == ("EUR", "2026-12-27", 1000, 100)
+    assert [(s.kind, s.amount, [(i.kind, i.label, i.amount) for i in s.items]) for s in found.stages] == [
+        ("operating", 300, [("cost", "CostOfRevenue", -500), (None, "Freight", -200)]), ("net", 240, [("tax", "IncomeTaxExpenseBenefit", -60)]),
+    ]
+    assert flow_of(rows, [STATEMENT], date(2029, 1, 1)) is None
+    assert flow_of([], [STATEMENT], TODAY) is None
+
+
+def test_the_contestants_see_only_where_the_revenue_comes_from():
+    """The answer they get must not change while a season runs."""
+    told = YearlyReport({"segment_pct.A": D(100)}, "2026-12-27", flow_of(figures(**YEAR), [STATEMENT], TODAY), D(1000))
+    parts = RevenueParts(lambda s: told, lambda: ThreadPoolExecutor(1))
+    assert parts.of(["A"]) == {"A": ({"segment_pct.A": D(100)}, "2026-12-27")}
+    assert parts.reports(["A"])["A"].flow.revenue == 1000
+
+
+def test_a_flow_that_cannot_be_read_costs_nothing_else():
+    broken = SimpleNamespace(contexts={}, calculation_trees=None)
+    table = SimpleNamespace(to_dict=lambda how: [{"context_ref": "gone"}])
+    assert revenue_parts_adapter._read_flow("T01", broken, table) is None

@@ -1,3 +1,4 @@
+from core.equity_analytics.income_flow import YearlyReport
 from core.prompt_harness import get_harness
 from tools.market.adapters import company_profile_adapter as adapter
 from tools.market.adapters.company_profile_adapter import CompanyProfileSource, FileCompanyProfileStore, checked_summary
@@ -28,8 +29,8 @@ def test_the_description_reaches_the_model_as_data(monkeypatch):
 
 
 def test_source_passes_on_what_the_readers_say():
-    source = CompanyProfileSource(lambda s: {"industry": "Tools", "longBusinessSummary": BUSINESS}, lambda s: {s[0]: ({}, "")}, str)
-    assert source.business("T01") == ("Tools", BUSINESS) and source.revenue("T01") == ({}, "")
+    source = CompanyProfileSource(lambda s: {"industry": "Tools", "longBusinessSummary": BUSINESS}, lambda s: {s[0]: YearlyReport({}, "")}, str)
+    assert source.business("T01") == ("Tools", BUSINESS) and source.report("T01") == YearlyReport({}, "")
 
 
 def test_profiles_are_kept_in_files(tmp_path):

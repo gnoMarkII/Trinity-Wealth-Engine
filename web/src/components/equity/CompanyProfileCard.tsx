@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { CompanyProfileDTO } from '../../api/types'
 import { longDay } from '../../lib/yearlyReport'
+import { FlowList, FlowPicture } from './IncomeFlow'
+import { canBeDrawn, NARROWEST } from './incomeFlowLayout'
 
 type Kind = CompanyProfileDTO['revenue_parts'][number]['kind']
 const KINDS: { key: Kind; label: string }[] = [
@@ -10,19 +12,41 @@ const KINDS: { key: Kind; label: string }[] = [
   { key: 'place', label: 'พื้นที่' },
 ]
 
+const WIDEST = 1120
+
+/** The list of stocks beside it can be open or closed, so the width of the window says little. */
+function useWidth() {
+  const ref = useRef<HTMLElement>(null)
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    if (!ref.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry?.contentRect.width ?? 0)))
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [])
+  return { ref, width: Math.min(width, WIDEST) }
+}
+
 function Revenue({ profile }: { profile: CompanyProfileDTO }) {
   const [chosen, setChosen] = useState<Kind | null>(null)
+  const { ref, width } = useWidth()
   const kinds = KINDS.filter(({ key }) => profile.revenue_parts.some((p) => p.kind === key))
   // Names such as CMBU say nothing to a reader, so a view with real names comes first
   const isClear = (key: Kind) => profile.revenue_parts.some((p) => p.kind === key && p.name && !/^[A-Z&]{2,5}$/.test(p.name))
   const kind = kinds.find((k) => k.key === chosen) ?? kinds.find((k) => isClear(k.key)) ?? kinds[0]
-  if (!kind) return null
+  const flow = profile.income_flow
+  if (!kind && !flow) return null
+  const parts = kind ? profile.revenue_parts.filter((p) => p.kind === kind.key) : []
+  const isPossible = Boolean(flow && canBeDrawn(flow))
+  const isDrawn = isPossible && width >= NARROWEST
+  const title = flow ? 'เงินมาจากไหน ไปไหน' : 'รายได้มาจากไหน'
+  const year = flow?.year_end ?? profile.revenue_year
   return (
-    <section aria-label="รายได้มาจากไหน">
+    <section ref={ref} aria-label={title} className="relative">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h4 className="text-sm font-bold text-slate-900">
-          รายได้มาจากไหน
-          {profile.revenue_year && <span className="ml-2 text-xs font-normal text-slate-600">ปีบัญชีถึง {longDay(profile.revenue_year)}</span>}
+          {title}
+          {year && <span className="ml-2 text-xs font-normal text-slate-600">ปีบัญชีถึง {longDay(year)}{flow && ' · +/−% คือเทียบปีก่อน'}</span>}
         </h4>
         {kinds.length > 1 ? (
           <div role="group" aria-label="แบ่งรายได้ตาม" className="flex rounded-xl border border-edge bg-surface-2 p-1">
@@ -30,22 +54,28 @@ function Revenue({ profile }: { profile: CompanyProfileDTO }) {
               <button
                 key={key}
                 type="button"
-                aria-pressed={key === kind.key}
+                aria-pressed={key === kind?.key}
                 onClick={() => setChosen(key)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-section-accent/45 ${
-                  key === kind.key ? 'bg-panel text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  key === kind?.key ? 'bg-panel text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {label}
               </button>
             ))}
           </div>
-        ) : (
+        ) : kind && (
           <span className="text-xs text-slate-600">แบ่งตาม{kind.label}</span>
         )}
       </div>
-      <ul className="mt-3 space-y-2.5">
-        {profile.revenue_parts.filter((p) => p.kind === kind.key).map((p) => (
+      {flow && !isPossible && <p className="mt-2 text-sm text-slate-700">{flow.stages.at(-1)!.amount < 0 ? 'ปีนี้ขาดทุน ค่าใช้จ่ายมากกว่ารายได้' : 'รายได้อย่างเดียวไม่พอค่าใช้จ่ายบางช่วง ต้องดูรายได้ก้อนอื่นช่วย'}</p>}
+      {flow && isDrawn && (
+        <div className="mt-3"><FlowPicture flow={flow} parts={flow.split_fits ? parts : []} width={width} /></div>
+      )}
+      {flow && isPossible && !flow.split_fits && parts.length > 0 && <p className="mt-3 text-xs text-slate-600">บริษัทแยกที่มาของรายได้จากยอดอีกแบบที่ไม่เท่ากับรายได้รวม จึงแสดงแยกจากกัน</p>}
+      <div className={`mt-3 grid gap-x-10 gap-y-5 ${flow && !isDrawn && parts.length && width >= NARROWEST ? 'grid-cols-2' : ''}`}>
+      {parts.length > 0 && <ul aria-label="สัดส่วนรายได้" className={`space-y-2.5 ${isDrawn && flow?.split_fits ? 'sr-only' : ''}`}>
+        {parts.map((p) => (
           <li key={p.name ?? ''} className="text-sm">
             <div className="flex items-baseline justify-between gap-4">
               <span className={`min-w-0 break-words ${p.name ? 'text-slate-800' : 'text-slate-600'}`}>{p.name ?? 'อื่น ๆ หรือไม่ได้แยกไว้'}</span>
@@ -56,12 +86,14 @@ function Revenue({ profile }: { profile: CompanyProfileDTO }) {
             </div>
           </li>
         ))}
-      </ul>
+      </ul>}
+      {flow && <div className={isDrawn ? 'sr-only' : undefined}><FlowList flow={flow} /></div>}
+      </div>
     </section>
   )
 }
 
-/** What the company does and where its revenue comes from. It loads on its own, because the first time takes seconds. */
+/** What the company does, where its revenue comes from and what is left of it. It loads on its own, because the first time takes seconds. */
 export function CompanyProfileCard({ ticker }: { ticker: string }) {
   const [answer, setAnswer] = useState<{ ticker: string; profile: CompanyProfileDTO | null } | null>(null)
 
@@ -76,7 +108,7 @@ export function CompanyProfileCard({ ticker }: { ticker: string }) {
   const now = answer?.ticker === ticker ? answer : null
   const profile = now?.profile
   const hasText = Boolean(profile?.summary_th || profile?.business)
-  const hasRevenue = Boolean(profile?.revenue_parts.length)
+  const hasRevenue = Boolean(profile?.revenue_parts.length || profile?.income_flow)
   // A fund or an unknown ticker has nothing to tell
   if (profile && !hasText && !hasRevenue && profile.missing.length === 0) return null
 
@@ -86,7 +118,7 @@ export function CompanyProfileCard({ ticker }: { ticker: string }) {
       {!now && <p role="status" className="mt-2 text-sm text-slate-600">กำลังอ่านข้อมูลบริษัท ครั้งแรกใช้เวลาหลายวินาที</p>}
       {now && !hasText && !hasRevenue && <p className="mt-2 text-sm text-slate-600">ดึงข้อมูลบริษัทไม่ได้ในตอนนี้ ลองเปิดหน้านี้ใหม่ในอีก 10 นาที</p>}
       {profile && (hasText || hasRevenue) && (
-        <div className={`mt-2 grid gap-x-10 gap-y-5 ${hasText && hasRevenue ? 'xl:grid-cols-2' : ''}`}>
+        <div className={`mt-2 grid gap-x-10 gap-y-5 ${hasText && hasRevenue && !profile.income_flow ? 'xl:grid-cols-2' : ''}`}>
           {hasText && (
             <div className="space-y-2 text-sm leading-relaxed text-slate-800">
               {profile.industry && <p className="text-xs font-semibold text-slate-600">{profile.industry}</p>}

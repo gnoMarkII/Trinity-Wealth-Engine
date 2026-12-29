@@ -1,7 +1,6 @@
 """Reads what a company does, has it told in Thai, and keeps the answers in files."""
 from __future__ import annotations
 
-from decimal import Decimal
 import json
 import logging
 from pathlib import Path
@@ -9,6 +8,7 @@ import re
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 from core.equity_analytics.canary_guard import scan_untrusted_text
+from core.equity_analytics.income_flow import YearlyReport
 from core.llm_factory import detect_provider, get_llm
 from core.model_registry import get_model_name
 from core.prompt_harness import get_harness
@@ -67,18 +67,18 @@ class CompanyProfileSource:
     def __init__(
         self,
         profile: Callable[[str], Mapping[str, Any]],
-        revenue: Callable[[Sequence[str]], Mapping[str, Tuple[Mapping[str, Decimal], str]]],
+        reports: Callable[[Sequence[str]], Mapping[str, YearlyReport]],
         in_thai: Callable[[str], str] = ask_in_thai,
     ) -> None:
         self._profile = profile
-        self._revenue = revenue
+        self._reports = reports
         self.in_thai = in_thai
 
     def business(self, provider_symbol: str) -> Tuple[str, str]:
         return business_of(self._profile(provider_symbol))
 
-    def revenue(self, symbol: str) -> Tuple[Mapping[str, Decimal], str]:
-        return self._revenue([symbol])[symbol]
+    def report(self, symbol: str) -> YearlyReport:
+        return self._reports([symbol])[symbol]
 
 
 class FileCompanyProfileStore:
