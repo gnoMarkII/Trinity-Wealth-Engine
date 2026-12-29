@@ -184,3 +184,4 @@ def test_the_reminder_is_asked_for_without_a_season_and_its_failure_stops_nothin
     work.playing = True
     until(lambda: work.runs >= 1)
     asyncio.run(worker.stop())
+    assert work.at_once == 0

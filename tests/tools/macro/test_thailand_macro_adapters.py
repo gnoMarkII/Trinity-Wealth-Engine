@@ -1,4 +1,7 @@
 """Tests for MOF Thailand Public Debt and SEC Thailand Industry Adapters."""
+from dataclasses import asdict
+import json
+
 import pytest
 from tools.market.terminal_v2.adapters.mof_th_adapter import (
     parse_public_debt_csv,
@@ -136,7 +139,8 @@ def test_sec_waf_rejection_raises_provider_error():
     assert "WAF" in str(exc_info.value) or "rejected" in str(exc_info.value).lower()
 
 
-def test_thai_yield_curve_and_policy_rate_observables():
+def test_thai_yield_curve_and_policy_rate_observables(monkeypatch, tmp_path):
+    from tools.macro.adapters import thai_hard_data_adapter
     from tools.macro.adapters.thai_hard_data_adapter import ThaiHardDataAdapter, ThaiHardDataRecord
 
     # 1. Matching dates: 10Y 3.0% and 2Y 2.5% on 2026-09-30 -> spread 50.0 bps (TH-AC14)
@@ -229,6 +233,9 @@ def test_thai_yield_curve_and_policy_rate_observables():
     assert "ThaiBMA" in spread_blocked_obs.stale_reason
 
     # 4. Default loaded records from ThaiBMA sync -> verified
+    synced = tmp_path / "official_hard_data.json"
+    synced.write_text(json.dumps({"records": {k: asdict(r) for k, r in records_matching.items()}}), encoding="utf-8")
+    monkeypatch.setattr(thai_hard_data_adapter, "DEFAULT_HARD_DATA_PATH", synced)
     adapter_default = ThaiHardDataAdapter()
     as_of = adapter_default.get_thai_yield_curve_status()["10Y"].observed_at
     obs_default = adapter_default.as_observables(as_of_date=as_of)

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import time
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -480,7 +481,7 @@ def test_seed_skill_scripts_pass_ast_and_compute_decimal(tmp_path: Path):
         "tolerance_pct": "5.0",
     })
     proc = subprocess.run(
-        [str(Path(".venv/Scripts/python.exe")), str(reb_script)],
+        [sys.executable, str(reb_script)],
         capture_output=True,
         text=True,
         check=True,

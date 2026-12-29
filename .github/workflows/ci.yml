@@ -1,4 +1,5 @@
 # ทุกครั้งที่ push ไม่ว่า branch ไหน จะตรวจครบชุดเดียวกัน จึงรู้ผลก่อนรวมเข้า main
+# ยกเว้นเทสต์ที่ติดเครื่องหมาย integration ซึ่งเรียกบริการภายนอกจริง ผลจึงขึ้นกับบริการนั้น ให้รันในเครื่อง
 # เทสต์ Python แบ่งไฟล์เป็นส่วนเท่าๆ กันแล้วรันพร้อมกัน ไฟล์เทสต์ใหม่ถูกรวมเข้ามาเอง ไม่ต้องแก้ไฟล์นี้
 name: CI
 
@@ -21,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: python3 scripts/check_private_data.py --all
 
   web:
@@ -32,8 +33,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -45,34 +46,34 @@ jobs:
       - run: npm run build
 
   python:
-    name: Python tests (${{ matrix.part }} of 6)
+    name: Python tests (${{ matrix.part }} of 8)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - run: uv sync --frozen
       - name: Run this part of the test files
         run: >-
           git ls-files 'tests/test_*.py' 'tests/**/test_*.py' | sort -u
-          | awk 'NR % 6 == ${{ matrix.part }} % 6'
-          | xargs uv run pytest -q --no-cov --tb=short --durations=10
+          | awk 'NR % 8 == ${{ matrix.part }} % 8'
+          | xargs uv run pytest -q --no-cov -m "not integration" --tb=short --durations=10
 
   contracts:
     name: Vault write-boundary scans
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
+          enable-cache: false
       - run: uv sync --frozen
       - run: mkdir -p scratch/vault-r8 scratch/vault-r9
       - run: uv run python scripts/scan_vault_writers_r8.py --root . --fail-on unresolved,review,expired > scratch/vault-r8/ci-writer-inventory.json
