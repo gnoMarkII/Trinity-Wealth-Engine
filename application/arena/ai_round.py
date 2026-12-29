@@ -54,7 +54,7 @@ from application.arena.readiness import (
 from application.arena.replies import convinced, objections_to, wrong_replies
 from core.arena.debate import Draft, draft_lists, stocks_to_debate
 from core.arena.models import Contestant, Pick, Rules
-from core.arena.rules import WEIGHT_STEP, cut_to_limits, must_not_buy, violations
+from core.arena.rules import WEIGHT_STEP, cut_to_limits, first_session, month_after, month_of, must_not_buy, violations
 from core.arena.stock_card import NO_MOAT, Card, Research, filled, make_card, wrong_citations, wrong_moat, wrong_numbers
 from core.market_calendar import BANGKOK_TZ
 
@@ -72,6 +72,7 @@ AT_ONCE = 4
 ECONOMY_TRIES = 2  # a day; after that the latest report is used, or the numbers alone when it is too old
 GO_ON_AFTER_ECONOMY = timedelta(minutes=5)  # the stock list may need the rest of the run
 # An answer and its corrections. The portfolio rests on all but the notes, so those get more.
+RESULTS_WORD = "ประกาศงบ"  # stands in the reason for a stock held through its results
 ATTEMPTS = {"shortlist": 4, "notes": 2, "draft": 4, "comment": 4, "final": 4, "event": 3}
 FETCH_AT_ONCE = 8  # stocks between two extensions of the lease
 MOST_MISSING = Decimal("0.25")  # of the stocks; more is the source failing
@@ -107,6 +108,7 @@ class Job:
     check: Callable[[Content], List[str]]
     mend: Optional[Callable[[Content], Content]] = None  # used when the last attempt still breaks a rule
     add_up: Optional[Callable[[Content, Content], Content]] = None  # a correction only adds to the answer before it
+    wish: Optional[Callable[[Content], List[str]]] = None  # asked for while tries are left, never a reason to lose the answer
 
 
 @dataclass(frozen=True)
@@ -441,7 +443,8 @@ class Preparing:
                     "economy": start.macro, "may_open": shares[i],
                     "your_list": [card.symbol for card in group if card.symbol in own_of[c.id]],
                     "cards": [card_view(card) for card in group],
-                }, lambda content, group=group: _check_notes(content, group), lambda content, group=group: _without_wrong_moats(content, group))
+                }, lambda content, group=group: _check_notes(content, group), lambda content, group=group: _without_wrong_moats(content, group),
+                    wish=lambda content, group=group: _silent_on_news(content, group))
                 for i, group in enumerate(groups)
             ]
         answers = self._ask(jobs)
@@ -476,13 +479,20 @@ class Preparing:
             "your_notes": list(desk.notes),
             "opened": desk.opened,
             "table": short_table(list(desk.cards.values())),
+            "results_before_held_until": self._results_ahead(desk),
         }
+
+    def _results_ahead(self, desk: _Desk) -> Dict[str, str]:
+        """Stocks whose results are expected while this round holds them, with the day."""
+        sold_from = first_session(month_after(month_of(self._day))).isoformat()
+        return {s: c.next_earnings for s, c in sorted(desk.cards.items()) if c.next_earnings and c.next_earnings < sold_from}
 
     def _drafts(self, desks: Sequence[_Desk], start: RoundStart, is_needed: bool) -> Dict[str, Draft]:
         answers = self._ask([
             Job(d.contestant, "draft", "draft", self._desk_view(own, start),
                  lambda content, own=own: self._check_portfolio(content, own, start.macro),
-                 lambda content, own=own: self._within_limits(content, own))
+                 lambda content, own=own: self._within_limits(content, own),
+                 wish=lambda content, own=own: self._silent_on_results(content, own))
             for d in desks for own in [d.only(d.own)]
         ], is_needed)
         found = {}
@@ -555,6 +565,7 @@ class Preparing:
                     content, desk, start.macro, others, draft.picks, asked
                 ),
                 lambda content, desk=desk: self._within_limits(content, desk),
+                wish=lambda content, desk=desk: self._silent_on_results(content, desk),
             ))
         finals = self._ask(jobs)
         return {
@@ -585,6 +596,13 @@ class Preparing:
         if content.get("favourite") not in {p.symbol for p in picks}:
             problems.append("favourite must be one of the stocks in the portfolio")
         return problems
+
+    def _silent_on_results(self, content: Content, desk: _Desk) -> List[str]:
+        ahead = self._results_ahead(desk)
+        return [
+            f"{p['symbol']}: results come on {ahead[p['symbol']]}, before held_until. Say in \"reason\" why you hold it through them, with the word {RESULTS_WORD}"
+            for p in content.get("picks", []) if p["symbol"] in ahead and RESULTS_WORD not in p["reason"]
+        ]
 
     def _within_limits(self, content: Content, desk: _Desk) -> Content:
         """The models add up badly. Once they had their tries, code cuts weights above a limit, nothing else."""
@@ -707,6 +725,14 @@ class Preparing:
                 if accepted := not job.check(mended):
                     log.info("[ARENA AI] | %s %s | weights cut to the limits", job.contestant.id, job.step)
                     content = mended
+            is_last = len(before) + 1 == ATTEMPTS[job.task]
+            if job.wish and is_last and not accepted:
+                # An earlier answer that only left a wish open is better than none
+                if earlier := next((b.content for b in reversed(before) if b.content and not job.check(b.content)), None):
+                    content, problems, accepted = earlier, [], True
+            if content and job.wish and (wishes := job.wish(content)):
+                problems = [*problems, *wishes]
+                accepted = accepted and is_last
             answer = AiAnswer(
                 job.contestant.id, job.step, len(before) + 1, "ok" if accepted else "rejected",
                 self._clock(), model, content, problems,
@@ -790,11 +816,12 @@ def _check_notes(content: Content, group: Sequence[Card]) -> List[str]:
     if len(set(symbols)) != len(symbols):
         problems.append("more than one note about the same stock")
     cards = {c.symbol: c for c in group}
-    problems += [
-        f"{n['symbol']}: no news, though its card has headlines" for n in content["notes"]
-        if n["symbol"] in cards and cards[n["symbol"]].headlines and not n["news"].strip()
-    ]
     return problems + [f"{n['symbol']}: {p}" for n in content["notes"] if n["symbol"] in cards for p in _moat_problems(n, cards[n["symbol"]])]
+
+
+def _silent_on_news(content: Content, group: Sequence[Card]) -> List[str]:
+    with_news = {c.symbol for c in group if c.headlines}
+    return [f"{n['symbol']}: no news, though its card has headlines" for n in content["notes"] if n["symbol"] in with_news and not n["news"].strip()]
 
 
 def _moat_problems(note: Mapping[str, Any], card: Card) -> List[str]:

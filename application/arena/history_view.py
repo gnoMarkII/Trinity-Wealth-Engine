@@ -273,6 +273,10 @@ class History:
                 "number": row["number"], "found_at": row["found_at"], "happenings": happenings, "answer": row["answers"][0],
                 "lacking": row["lacking"], "data_pending": row["data_pending"],
                 "seen": self._seen_at_event(opened, kept, batch) if asked else None,
+                "touched": [
+                    {**self._called(t["symbol"]), "effect": t["effect"], "how": t["how"]}
+                    for a in asked if a.status == "ok" for t in a.content.get("touched", []) if t["effect"] != "none"
+                ],
                 "rejected": self._rejected(asked),
             })
         return found
@@ -400,7 +404,7 @@ class History:
             "formula": one(told["formula"]["stocks"]) if told["formula"] else None,
             "events": [
                 {
-                    **e, "happenings": about_it or e["happenings"],
+                    **e, "happenings": about_it or e["happenings"], "touched": some(e["touched"]),
                     "seen": {**e["seen"], "stocks": some(e["seen"]["stocks"])} if e["seen"] else None,
                 } for e in told["events"]
                 if (about_it := some(e["happenings"])) or one(e["answer"]["changes"]) is not None

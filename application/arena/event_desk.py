@@ -44,7 +44,7 @@ from core.arena.events import (
 )
 from core.arena.models import BENCHMARK, Bar, Change, Contestant, Rules, Stock
 from core.arena.rules import WEIGHT_STEP, closing_time, entry_day, fill_day, month_of, next_session, previous_session, sessions_between
-from core.arena.stock_card import Card, Research, shown, wrong_citations, wrong_numbers
+from core.arena.stock_card import NO_DATA, Card, Research, shown, wrong_citations, wrong_numbers
 from core.market_calendar import BANGKOK_TZ, NY_TZ
 
 log = logging.getLogger(__name__)
@@ -302,6 +302,7 @@ class EventDesk:
                     {
                         "symbol": s, "sector": sectors[s], "weight_pct": w * 100, "may_change": s in allowed, "may_buy_more": s in buyable,
                         "change_since_round_pct": seen["since"].get(s), "bought_because": bought.get(s, {}).get("bought_because", ""),
+                        **(_business_view(mine[s]) if batch.is_wide and s in mine else {}),
                     }
                     for s, w in sorted(now.weights.items())
                 ],
@@ -322,7 +323,8 @@ class EventDesk:
                     {**raw, "to_weight_pct": fit[raw["symbol"]].to_weight * 100} for raw in content["changes"] if raw["symbol"] in fit
                 ]}
 
-            jobs.append(Job(c, f"event-{batch.number}", "event", data, check, mend))
+            wish = (lambda content, now=now: _passed_over(content, now)) if batch.is_wide else None
+            jobs.append(Job(c, f"event-{batch.number}", "event", data, check, mend, wish=wish))
             checked[c.id] = now
         answers = work.ask_when_possible(jobs)
         silent = []
@@ -521,6 +523,20 @@ def _wrong_reasons(content: Content, known: Mapping[str, Mapping[str, Decimal]],
         numbers = known[symbol]
         problems += [f"{symbol}: {p}" for p in (*wrong_citations(cited(raw), numbers, 2), *wrong_numbers(raw["why"], {**numbers, **targets}))]
     return problems
+
+
+def _passed_over(content: Content, now: Standing) -> List[str]:
+    """Holdings an answer to news about the whole market says nothing about."""
+    if (touched := content.get("touched")) is None:
+        return []
+    told = {t["symbol"] for t in touched if t["effect"] == "none" or t["how"].strip()}
+    left_out = sorted(s for s in now.weights if s not in told)
+    return [f"touched must say what the news does to each stock you hold, missing: {', '.join(left_out)}"] if left_out else []
+
+
+def _business_view(card: Card) -> Dict[str, Any]:
+    """What news about the world can touch. An event of one stock comes with its whole card instead."""
+    return {"industry": card.industry or NO_DATA, "revenue_parts": dict(card.revenue_parts) or NO_DATA}
 
 
 def _rules_view(now: Standing, limits: Limits, wide: bool, rules: Rules) -> Dict[str, Any]:

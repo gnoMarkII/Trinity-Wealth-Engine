@@ -529,3 +529,29 @@ def test_a_note_that_passes_over_the_headlines_is_asked_for_again(started):
     [wrong] = [a for a in started.store.answers(1, START) if a.status == "rejected"]
     assert wrong.step.startswith("notes") and all("no news" in p for p in wrong.problems)
     assert {n["news"] for n in shown(started, "value", "draft")["your_notes"]} == {"ซื้อกิจการเพิ่ม"}
+
+
+def through_results(usual):
+    return {**usual, "picks": [{**p, "reason": "ถือข้ามวันประกาศงบเพราะกำไรมั่นคง"} for p in usual["picks"]]}
+
+
+def test_a_stock_held_through_its_results_needs_a_word_about_them(started):
+    started.stocks.earnings = {s.symbol: "2027-01-28" for s in STOCKS[::2]} | {s.symbol: "2027-02-01" for s in STOCKS[1::2]}
+    started.ai.replace = {(school, "draft"): [lambda usual: usual, through_results] for school in SCHOOLS}
+    started.at(START)
+    ahead = shown(started, "value", "draft")["results_before_held_until"]
+    assert ahead and set(ahead.values()) == {"2027-01-28"}  # on 1 February it is sold at the open
+    tries = [a for a in started.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-value", "draft")]
+    assert [a.status for a in tries] == ["rejected", "ok"]
+    assert {p.split(":")[0] for p in tries[0].problems} == ahead.keys() & {p["symbol"] for p in tries[0].content["picks"]}
+
+
+def test_a_portfolio_is_not_lost_over_a_missing_word(started):
+    started.stocks.earnings = {s.symbol: "2027-01-28" for s in STOCKS}
+    broken = lambda usual: {**usual, "favourite": "NONE"}
+    started.ai.replace["growth", "draft"] = [lambda usual: usual, broken, broken, broken]
+    started.at(START)
+    drafts = {c: [a for a in started.store.answers(1, START) if (a.contestant_id, a.step) == (c, "draft")] for c in AI}
+    assert all([a.status for a in tries] == ["rejected"] * 3 + ["ok"] for tries in drafts.values())
+    assert drafts["ai-growth"][-1].content == drafts["ai-growth"][0].content
+    assert set(statuses(started).values()) == {"debated"}

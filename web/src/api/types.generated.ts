@@ -6866,6 +6866,11 @@ export interface components {
             answer: components["schemas"]["ArenaEventAnswerDTO"];
             /** @description Null when it was not asked */
             seen?: components["schemas"]["ArenaEventSeenDTO"] | null;
+            /**
+             * Touched
+             * @description What it said world or market news does to stocks it held; those not touched are left out
+             */
+            touched: components["schemas"]["ArenaTouchedDTO"][];
             /** Rejected */
             rejected: components["schemas"]["ArenaRejectedDTO"][];
         };
@@ -7730,6 +7735,22 @@ export interface components {
             topic: string;
             /** Values */
             values: components["schemas"]["ArenaSeenValueDTO"][];
+        };
+        /** ArenaTouchedDTO */
+        ArenaTouchedDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Name */
+            name: string;
+            /** Sector */
+            sector?: string | null;
+            /**
+             * Effect
+             * @enum {string}
+             */
+            effect: "worse" | "better";
+            /** How */
+            how: string;
         };
         /** ArenaTradeDTO */
         ArenaTradeDTO: {

@@ -17,6 +17,8 @@ describe('reasons an answer was rejected', () => {
     ['replies must answer each of must_answer once: macro on AAA, value on BRK.B', 'ต้องตอบข้อค้านให้ครบข้อละครั้ง: AI Macro เรื่อง AAA, AI Value เรื่อง BRK.B'],
     ['AAA: convinced by macro, so it must weigh less than the 10% of the draft', 'AAA บอกว่าเชื่อ AI Macro แต่ไม่ได้ลดจาก 10%'],
     ['buys 12.5% but only 3% is free, sales in this answer included', 'ซื้อ 12.5% แต่มีเงินเหลือ 3% รวมที่ขายในคำตอบนี้แล้ว'],
+    ['AAA: results come on 2027-01-28, before held_until. Say in "reason" why', 'AAA จะประกาศงบในรอบนี้ แต่ไม่ได้บอกว่าทำไมถึงถือข้าม'],
+    ['AAA: no news, though its card has headlines', 'AAA มีข่าวแต่ไม่ได้เขียนถึง'],
   ])('%s', (problem, text) => expect(problemTexts([problem])).toEqual([text]))
 
   it('says a sector limit once and keeps what it does not know', () => {

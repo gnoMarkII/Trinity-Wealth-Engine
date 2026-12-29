@@ -181,6 +181,21 @@ def test_world_news_reaches_everybody_with_what_they_may_buy(holding):
     assert answers(holding)["ai-growth"].status == "kept"  # the number it quotes was announced
 
 
+def test_news_of_the_world_is_weighed_for_every_stock_held(holding):
+    holding.service.announce("ธนาคารกลางลดดอกเบี้ย", "", "")
+    first = held_by(holding, "ai-value")[0]
+    silent = lambda usual: {**usual, "touched": usual["touched"][1:]}
+    worse = lambda usual: {**usual, "touched": [{"symbol": first, "effect": "worse", "how": "ขายได้น้อยลง"}, *(t for t in usual["touched"] if t["symbol"] != first)]}
+    holding.ai.replace["value", "event"] = [silent, worse]
+    holding.at(WED, 8)
+    data = next(json.loads(sent) for s, t, sent, _ in holding.ai.calls if (s, t) == ("value", "event"))
+    assert all("industry" in p and "revenue_parts" in p for p in data["your_portfolio"])
+    assert holding.ai.count("event", "value") == 2 and answers(holding)["ai-value"].status == "kept"
+    [event] = holding.service.decision_trail(1, 1, "ai-value")["events"]
+    assert [(t["symbol"], t["effect"], t["how"]) for t in event["touched"]] == [(first, "worse", "ขายได้น้อยลง")]
+    assert "touched" in event["rejected"][0]["problems"][0]
+
+
 def test_what_moves_the_market_is_answered_with_new_data(holding):
     holding.research.written_on = lambda: START
     seen = []

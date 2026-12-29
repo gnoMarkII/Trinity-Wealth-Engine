@@ -147,7 +147,8 @@ class FakeAi:
         ]}
 
     def _event(self, school, data):
-        return {"changes": [], "why": "เหตุผลเดิมยังอยู่"}
+        touched = [{"symbol": p["symbol"], "effect": "none", "how": ""} for p in data["your_portfolio"]]
+        return {"touched": touched, "changes": [], "why": "เหตุผลเดิมยังอยู่"}
 
     def _final(self, school, data):
         return {"replies": replies(data), "keep_draft": True, "picks": [], "favourite": "", "changes": []}

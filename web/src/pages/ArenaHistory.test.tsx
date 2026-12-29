@@ -160,7 +160,7 @@ describe('ArenaHistory', () => {
 
   it('shows what an AI had before it when it answered an event, and its instructions', async () => {
     const event: ArenaPastEventDTO = {
-      number: 1, found_at: '2027-02-05T01:00:00Z', rejected: [],
+      number: 1, found_at: '2027-02-05T01:00:00Z', rejected: [], touched: [{ ...aaa, effect: 'worse', how: 'ขายได้น้อยลง' }],
       lacking: [], data_pending: false, happenings: [{ kind: 'earnings', day: '2027-02-04', headline: 'AAA ประกาศงบ', symbol: 'AAA', name: 'Test A', facts: {}, detail: '', link: null, after_pct: null }],
       answer: { id: 'ai-value', name: 'AI Value', status: 'kept', why: 'เหตุผลเดิมยังอยู่', fill_on: null, filled: false, worth_pts: null, changes: [] },
       seen: {
@@ -177,6 +177,7 @@ describe('ArenaHistory', () => {
     await userEvent.click(await screen.findByText('ข้อมูลที่เห็นตอนตอบ'))
     expect(screen.getByText('เงินสด 4.0% · ปรับพอร์ตได้ไม่เกิน 20.0% · ตอบได้ 2 ครั้งรวมครั้งนี้')).toBeInTheDocument()
     expect(screen.getByText('AAA · ถือ 8.0% · ตั้งแต่ต้นรอบ −3.2%')).toBeInTheDocument()
+    expect(screen.getByText(/ขายได้น้อยลง/)).toHaveTextContent('AAA แย่ลง ขายได้น้อยลง')
     expect(screen.getByText(/Made-up headline/)).toBeInTheDocument()
     expect(screen.getByText('ขึ้นหลังงบ 60%')).toBeInTheDocument()
     expect(screen.getByText('แนวคิดของรายนี้')).toBeInTheDocument()

@@ -17892,6 +17892,14 @@
             ],
             "description": "Null when it was not asked"
           },
+          "touched": {
+            "items": {
+              "$ref": "#/components/schemas/ArenaTouchedDTO"
+            },
+            "type": "array",
+            "title": "Touched",
+            "description": "What it said world or market news does to stocks it held; those not touched are left out"
+          },
           "rejected": {
             "items": {
               "$ref": "#/components/schemas/ArenaRejectedDTO"
@@ -17908,6 +17916,7 @@
           "lacking",
           "data_pending",
           "answer",
+          "touched",
           "rejected"
         ],
         "title": "ArenaPastEventDTO"
@@ -19948,6 +19957,49 @@
           "values"
         ],
         "title": "ArenaTopicDTO"
+      },
+      "ArenaTouchedDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "worse",
+              "better"
+            ],
+            "title": "Effect"
+          },
+          "how": {
+            "type": "string",
+            "title": "How"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "effect",
+          "how"
+        ],
+        "title": "ArenaTouchedDTO"
       },
       "ArenaTradeDTO": {
         "properties": {

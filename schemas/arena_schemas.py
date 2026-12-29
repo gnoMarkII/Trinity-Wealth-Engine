@@ -760,6 +760,11 @@ class ArenaInstructionsDTO(BaseModel):
     parts: List[ArenaInstructionDTO]
 
 
+class ArenaTouchedDTO(ArenaNamedDTO):
+    effect: Literal["worse", "better"]
+    how: str
+
+
 class ArenaPastEventDTO(BaseModel):
     number: int
     found_at: datetime
@@ -768,6 +773,7 @@ class ArenaPastEventDTO(BaseModel):
     data_pending: bool
     answer: ArenaEventAnswerDTO
     seen: Optional[ArenaEventSeenDTO] = Field(default=None, description="Null when it was not asked")
+    touched: List[ArenaTouchedDTO] = Field(description="What it said world or market news does to stocks it held; those not touched are left out")
     rejected: List[ArenaRejectedDTO]
 
 

@@ -105,7 +105,14 @@ class _Adjusted(BaseModel):
     cites: List[_Cite]
 
 
+class _Touched(BaseModel):
+    symbol: str
+    effect: Literal["worse", "better", "none"]
+    how: str
+
+
 class _Event(BaseModel):
+    touched: List[_Touched]  # first, so that it is thought about before anything is decided
     changes: List[_Adjusted] = Field(description="Empty when nothing is changed")
     why: str
 
