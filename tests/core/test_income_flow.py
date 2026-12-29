@@ -19,8 +19,8 @@ def statement(costs=None, operating=300, other=20, tax=70, net=250):
     return line("NetIncomeLoss", net, line(PRETAX, 320, line("OperatingIncomeLoss", operating, line("Revenues", 1000, before=800), costs), line("Other", other)), less("IncomeTaxExpenseBenefit", tax), before=200)
 
 
-def flow(*trees, revenue=1000, owners=()):
-    found = income_flow(trees, D(revenue), "USD", "2026-12-31", owners)
+def flow(*trees, revenue=1000, own_profit=None):
+    found = income_flow(trees, D(revenue), "USD", "2026-12-31", own_profit)
     if found:
         amount = found.revenue
         for stage in found.stages:
@@ -86,10 +86,50 @@ def test_a_cost_that_was_an_income_has_no_percentage():
 
 def test_the_share_of_others_in_the_subsidiaries_is_taken_out():
     whole = line("ProfitLoss", 250, *statement().parts)
-    owners = [line("NetIncomeLoss", 240), line("NetIncomeLossAttributableToNoncontrollingInterest", 10)]
-    found = flow(whole, owners=owners)
-    assert found.stages[-1].amount == 240 and ("minority", -10) in seen(found)["net"]
-    assert flow(whole, owners=[owners[0], line("NetIncomeLossAttributableToNoncontrollingInterest", 3)]).stages[-1].amount == 250
+    for tag in ("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent"):
+        found = flow(whole, own_profit=line(tag, 210, before=150))
+        assert (found.stages[-1].amount, found.stages[-1].change_pct) == (210, 40) and ("minority", -40) in seen(found)["net"]
+    # The others can also bear a loss, and leave more to the shareholders
+    found = flow(whole, own_profit=line("NetIncomeLoss", 290))
+    assert found.stages[-1].amount == 290 and ("minority", 40) in seen(found)["net"]
+    assert flow(whole).stages[-1].amount == flow(whole, own_profit=line("NetIncomeLoss", 250)).stages[-1].amount == 250
+
+
+def bank(*more, fees=400):
+    interest = line("InterestIncomeExpenseAfterProvision", 550, line("InterestIncomeExpenseNet", 600, before=500), less("Provision", 50))
+    pretax = line(PRETAX, 550 + fees - 650, interest, line("NoninterestIncome", fees, *more, before=300), less("NoninterestExpense", 650))
+    return line("NetIncomeLoss", fees - 160, pretax, less("IncomeTaxExpenseBenefit", 60))
+
+
+def test_the_revenue_of_a_bank_is_its_interest_and_its_fees():
+    for tree, tagged in ((bank(), 0), (bank(line("RevenueFromContractWithCustomerExcludingAssessedTax", 120)), 120)):
+        found = flow(tree, revenue=tagged)
+        assert (found.revenue, found.revenue_change_pct) == (1000, 25)
+        assert seen(found) == {"pretax": [("NoninterestExpense", -650), ("Provision", -50)], "net": [("tax", -60)]}
+    # Its own name for the revenue counts first
+    own = line("NetIncomeLoss", 240, line(PRETAX, 300, line("Revenues", 950, line("InterestIncomeExpenseNet", 600), line("NoninterestIncome", 400)), less("NoninterestExpense", 650)), less("IncomeTaxExpenseBenefit", 60))
+    assert flow(own, revenue=950).revenue == 950
+
+
+def test_sales_without_a_line_for_all_of_them_are_added_up():
+    operating = line(
+        "ProfitLossFromOperatingActivities", 330, line("RevenueFromSaleOfGoods", 600, before=500), line("RevenueFromRenderingOfServices", 400, before=300),
+        line("RevenueFromInterest", 30), less("CostOfSales", 700),
+    )
+    found = flow(line("ProfitLoss", 330, operating), revenue=0)
+    assert (found.revenue, found.revenue_change_pct, found.stages[-1].amount) == (1000, 25, 330)
+    assert ("RevenueFromInterest", 30) in seen(found)["operating"]
+
+
+def test_contracts_can_be_a_little_more_than_the_revenue_but_a_part_is_not_all_of_it():
+    assert flow(statement(), revenue=1020).revenue == 1000
+    assert flow(statement(), revenue=1200) is None
+
+
+def test_a_note_that_splits_the_profit_by_country_is_not_the_statement():
+    whole = statement()
+    note = line(PRETAX, 320, line("Domestic", 200), line("Foreign", 120))
+    assert flow(line("NetIncomeLoss", 250, line(PRETAX, 320), less("IncomeTaxExpenseBenefit", 70)), note, whole.parts[0]).revenue == 1000
 
 
 def test_only_the_largest_lines_are_named():

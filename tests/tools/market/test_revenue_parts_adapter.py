@@ -4,9 +4,10 @@ from decimal import Decimal as D
 import threading
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
-from core.equity_analytics.revenue_parts import revenue_parts
+from core.equity_analytics.revenue_parts import RevenueFact, revenue_parts
 from tools.market.adapters import revenue_parts_adapter
 from tools.market.adapters.revenue_parts_adapter import RevenueParts, YearlyReport, facts_of, flow_of
 
@@ -38,6 +39,19 @@ def test_a_label_that_names_nobody_is_replaced_by_the_tag():
         row(1000, "U.S. federal", StatementGeographicalAxis="country:US"),
     ], TODAY)
     assert [f.label for f in facts[1:]] == ["North America", "Rest Of World", "Test Goods", "Repairs", "United States"]
+
+
+def test_the_companys_own_name_comes_before_the_tag():
+    def segment(value, member, name):
+        return {**row(value, "Operating Segments", StatementBusinessSegmentsAxis=member), "names": {member: name}}
+
+    facts, _ = facts_of([
+        row(1000), segment(500, "x:ShopsandWebSegmentMember", "Shops & Web"), segment(200, "x:BobsClubUSMember", "Bob's\xa0Club U.S. [Member]"),
+        segment(150, "x:OtherGoodsMember", "Other"), segment(100, "x:OtherPlacesMember", "Other"), segment(50, "x:NoNameMember", ""),
+        {**row(600, "Printed name", ProductOrServiceAxis="x:GoodsMember"), "names": {"x:GoodsMember": "Another name"}},
+    ], TODAY)
+    # Two members of one name would become one part
+    assert [f.label for f in facts[1:]] == ["Shops & Web", "Bob's Club US", "Other Goods", "Other Places", "No Name", "Printed name"]
 
 
 def test_an_old_report_is_not_used():
@@ -116,6 +130,43 @@ def test_the_flow_is_of_the_latest_full_year_in_the_currency_of_the_report():
     ]
     assert flow_of(rows, [STATEMENT], date(2029, 1, 1)) is None
     assert flow_of([], [STATEMENT], TODAY) is None
+
+
+def test_the_net_profit_is_that_of_the_shareholders_abroad_too():
+    tree = Tree(ProfitLoss=["ProfitLossFromOperatingActivities", "_IncomeTaxExpenseContinuingOperations"], ProfitLossFromOperatingActivities=["Revenue", "_CostOfSales"])
+    year = {"ProfitLoss": 240.0, "ProfitLossFromOperatingActivities": 300.0, "Revenue": 1000.0, "CostOfSales": 700.0, "IncomeTaxExpenseContinuingOperations": 60.0}
+    net = flow_of(figures(**year, ProfitLossAttributableToOwnersOfParent=180.0), [tree], TODAY).stages[-1]
+    assert (net.amount, [(i.kind, i.amount) for i in net.items]) == (180, [("tax", -60), ("minority", -60)])
+    # Some give only the share of the others
+    assert flow_of(figures(**year, ProfitLossAttributableToNoncontrollingInterests=60.0), [tree], TODAY).stages[-1] == net
+
+
+def test_a_statement_that_ends_before_the_tax_is_led_to_the_net_profit():
+    tree = Tree(ProfitLossBeforeTax=["Revenue", "_CostOfSales"])
+    year = {"ProfitLossBeforeTax": 300.0, "Revenue": 1000.0, "CostOfSales": 700.0, "IncomeTaxExpenseContinuingOperations": 60.0}
+    assert flow_of(figures(**year, ProfitLoss=240.0), [tree], TODAY).stages[-1].amount == 240
+    assert flow_of(figures(**year, ProfitLoss=500.0), [tree], TODAY) is None  # something else is in it
+
+
+def test_a_profit_from_what_goes_on_is_the_net_profit_only_when_nothing_was_given_up():
+    name = "IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest"
+    tree = Tree(**{name: ["Revenues", "_CostOfRevenue"]})
+    year = {name: 300.0, "Revenues": 1000.0, "CostOfRevenue": 700.0}
+    assert flow_of(figures(**year, ProfitLoss=300.0), [tree], TODAY).stages[-1].amount == 300
+    assert flow_of(figures(**year, ProfitLoss=100.0), [tree], TODAY) is None
+
+
+def test_the_fees_of_a_bank_are_not_its_whole_revenue():
+    rows = [
+        {"concept": f"us-gaap:{tag}", "numeric_value": value, "period_start": "2025-12-29", "period_end": "2026-12-27", "context_ref": context}
+        for tag, value, context in (("InterestIncomeExpenseNet", 600.0, "all"), ("NoninterestIncome", 400.0, "all"), ("NoninterestIncome", 90.0, "one"))
+    ]
+    report = SimpleNamespace(contexts={"all": SimpleNamespace(dimensions={}), "one": SimpleNamespace(dimensions={"a": "b"})})
+    whole = revenue_parts_adapter._bank_revenue(report, pd.DataFrame(rows))
+    assert [f.amount for f in whole] == [1000]
+    fees = [RevenueFact({}, "", D(120)), RevenueFact({"product": "a"}, "Cards", D(80)), RevenueFact({"product": "b"}, "Trusts", D(40))]
+    assert revenue_parts(fees) and not revenue_parts([*fees, *whole])
+    assert revenue_parts_adapter._bank_revenue(report, pd.DataFrame(rows[:1])) == []
 
 
 def test_the_contestants_see_only_where_the_revenue_comes_from():

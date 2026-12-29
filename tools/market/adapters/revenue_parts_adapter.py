@@ -1,6 +1,7 @@
 """Reads where the revenue of a company comes from, and what becomes of it, in its latest yearly report at the SEC."""
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait
 from datetime import date, timedelta
 from decimal import Decimal
@@ -9,7 +10,7 @@ import re
 import time
 from typing import AbstractSet, Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from core.equity_analytics.income_flow import REVENUE as FLOW_REVENUE, IncomeFlow, Line, YearlyReport, income_flow
+from core.equity_analytics.income_flow import BANK_REVENUE, REVENUE as FLOW_REVENUE, TOTAL_REVENUE, IncomeFlow, Line, YearlyReport, income_flow
 from core.equity_analytics.revenue_parts import RevenueFact, revenue_parts
 from core.data_health import Outcome, report
 from core.equity_analytics.canary_guard import scan_untrusted_text
@@ -22,6 +23,9 @@ REVENUE = frozenset({
     "Revenues", "Revenue", "RevenueFromContractWithCustomerExcludingAssessedTax",
     "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenueFromContractsWithCustomers", "RevenuesNetOfInterestExpense",
 })
+# The net profit under another name, when nothing was given up during the year
+CONTINUING = "IncomeLossFromContinuingOperationsIncludingPortionAttributableToNoncontrollingInterest"
+BEFORE_TAX, TAX = "ProfitLossBeforeTax", "IncomeTaxExpenseContinuingOperations"
 KIND_OF_AXIS = {
     "StatementBusinessSegmentsAxis": "segment", "SegmentsAxis": "segment",
     "ProductOrServiceAxis": "product", "ProductsAndServicesAxis": "product",
@@ -31,6 +35,7 @@ OLDEST = timedelta(days=550)  # since the end of the year reported on
 LABEL_LENGTH = 60
 AT_ONCE = 3  # processes; reading is computation, so threads would not help
 WAIT_SECONDS = 180
+OWN_NAME_ROLES = ("http://www.xbrl.org/2003/role/terseLabel", "http://www.xbrl.org/2003/role/label")
 NO_LABELS = frozenset({"Total", "Other"})  # say nothing away from the lines around them
 KEPT_SECONDS = 7 * 24 * 3600
 
@@ -42,18 +47,20 @@ def _bare(name: Any) -> str:
     return str(name).split(":")[-1]
 
 
-def _label(raw: Any, member: str, not_a_name: AbstractSet[str]) -> str:
+def _label(raw: Any, member: str, not_a_name: AbstractSet[str], own_name: str = "") -> str:
     if member == "US":
         return "United States"  # some reports label it by its use elsewhere, such as in the taxes
     label = re.sub(r"\s*\[Member\]|\s+Segment$", "", str(raw or ""), flags=re.IGNORECASE).strip()
     if not label or str(raw) in not_a_name:
-        # Without a label of its own the tag is taken apart
+        if own_name:
+            return _label(own_name, member, frozenset())
+        # Without a name anywhere the tag is taken apart
         label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", re.sub(r"(Segment)?Member$", "", member))
     return " ".join(label.replace(".", "").split())[:LABEL_LENGTH]
 
 
 def facts_of(rows: Sequence[Mapping[str, Any]], today: date) -> Tuple[List[RevenueFact], str]:
-    """`rows` are tagged figures with their `axes`. Only the latest full year counts."""
+    """`rows` are tagged figures with their `axes`, and `names` of the members on them. Only the latest full year counts."""
     years = [
         r for r in rows
         if 340 < (date.fromisoformat(str(r["period_end"])[:10]) - date.fromisoformat(str(r["period_start"])[:10])).days < 380
@@ -75,11 +82,13 @@ def facts_of(rows: Sequence[Mapping[str, Any]], today: date) -> Tuple[List[Reven
     for about, member, r in usable:
         named.setdefault(str(r["label"]), set()).add(member)
     no_name = {label for label, members in named.items() if len(members) > 1 or "" in members}
+    own = {_bare(member): name for r in latest for member, name in r.get("names", {}).items()}
+    shared = {name for name, times in Counter(own.values()).items() if times > 1} | no_name
     found = []
     for about, member, r in usable:
         digits = str(r.get("decimals"))
         unit = Decimal(10) ** -int(digits) if re.fullmatch(r"-\d+", digits) else Decimal(1)
-        found.append(RevenueFact(about, _label(r["label"], member, no_name) if about else "", Decimal(str(r["value"])), unit))
+        found.append(RevenueFact(about, _label(r["label"], member, no_name, "" if own.get(member) in shared else own.get(member, "")) if about else "", Decimal(str(r["value"])), unit))
     return found, end
 
 
@@ -104,22 +113,34 @@ def flow_of(rows: Sequence[Mapping[str, Any]], trees: Sequence[Any], today: date
 
     def line(tree: Any, node_id: str, above: frozenset[str]) -> Line:
         node, tag = tree.all_nodes[node_id], _tag(node_id)
+        if tag == CONTINUING and tag in figures[end] and figures[end][tag] == figures[end].get("ProfitLoss"):
+            tag = "ProfitLoss"
         parts = tuple(line(tree, c, above | {node_id}) for c in node.children if c in tree.all_nodes and c not in above)
         return Line(
             tag, labels.get(tag, ""), figures[end].get(tag), figures[before or ""].get(tag), -1 if (node.weight or 1) < 0 else 1, parts,
         )
 
     revenue = max((figures[end][tag] for tag in FLOW_REVENUE if tag in figures[end]), default=Decimal(0))
-    owners = [
-        Line(tag, labels.get(tag, ""), figures[end].get(tag), figures[before or ""].get(tag))
-        for tag in ("NetIncomeLoss", "NetIncomeLossAttributableToNoncontrollingInterest")
-    ]
+    own_profit = next((
+        Line(tag, labels.get(tag, ""), figures[end][tag], figures[before or ""].get(tag))
+        for tag in ("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent") if tag in figures[end]
+    ), None)
+    others = next((tag for tag in ("NetIncomeLossAttributableToNoncontrollingInterest", "ProfitLossAttributableToNoncontrollingInterests") if tag in figures[end]), None)
+    if own_profit is None and others and "ProfitLoss" in figures[end]:
+        years = [year["ProfitLoss"] - year[others] if {"ProfitLoss", others} <= year.keys() else None for year in (figures[end], figures[before or ""])]
+        own_profit = Line("ProfitLossAttributableToOwnersOfParent", "", *years)
     # One statement can hold several trees that are not joined, such as one for the earnings per share
     tops = [
         (tree, node_id) for tree in trees
         for node_id in tree.all_nodes.keys() - {c for node in tree.all_nodes.values() for c in node.children}
     ]
-    return income_flow([line(tree, node_id, frozenset()) for tree, node_id in tops], revenue, currency, end, owners)
+    lines = [line(tree, node_id, frozenset()) for tree, node_id in tops]
+    year, last = figures[end], figures[before or ""]
+    if {"ProfitLoss", BEFORE_TAX, TAX} <= year.keys() and year["ProfitLoss"] == year[BEFORE_TAX] - year[TAX]:
+        # Some trees end before the tax
+        tax = Line(TAX, labels.get(TAX, ""), year[TAX], last.get(TAX), -1)
+        lines += [Line("ProfitLoss", "", year["ProfitLoss"], last.get("ProfitLoss"), 1, (top, tax)) for top in lines if top.tag == BEFORE_TAX and top.parts]
+    return income_flow(lines, revenue, currency, end, own_profit)
 
 
 def _days(start: str, end: str) -> int:
@@ -150,6 +171,24 @@ def _read_flow(symbol: str, report: Any, table: Any) -> Optional[IncomeFlow]:
     return flow if scan_untrusted_text(" ".join(i.label for s in flow.stages for i in s.items)).is_safe else None
 
 
+def _bank_revenue(report: Any, table: Any) -> List[RevenueFact]:
+    """That of the whole company, because many banks give only their fees the name of a revenue."""
+    found: Dict[str, Dict[str, Decimal]] = {}
+    for row in table[table["concept"].astype(str).map(_bare).isin(BANK_REVENUE)].to_dict("records"):
+        start, end = str(row["period_start"])[:10], str(row["period_end"])[:10]
+        if 340 < _days(start, end) < 380 and not report.contexts[row["context_ref"]].dimensions:
+            found.setdefault(end, {})[_bare(row["concept"])] = Decimal(str(row["numeric_value"]))
+    latest = found[max(found)] if found else {}
+    return [RevenueFact({}, "", sum(latest.values(), Decimal(0)))] if len(latest) == len(BANK_REVENUE) else []
+
+
+def _own_name(report: Any, member: Any) -> str:
+    """What the company calls a segment, product or place, in the short form of its tables where there is one."""
+    element = report.element_catalog.get(str(member).replace(":", "_"))
+    labels = element.labels if element is not None else {}
+    return next((str(labels[role]) for role in OWN_NAME_ROLES if labels.get(role)), "")
+
+
 def read_report(symbol: str) -> YearlyReport:
     """Runs in a process of its own. Raises whatever the reader raises."""
     if not EdgarSubclient().init_identity():
@@ -165,12 +204,15 @@ def read_report(symbol: str) -> YearlyReport:
     table = report.facts.query().to_dataframe()
     table = table[table["numeric_value"].notna() & table["period_start"].notna() & table["period_end"].notna()]
     flow = _read_flow(symbol, report, table)
+    bank_revenue = _bank_revenue(report, table)
     table = table[table["concept"].astype(str).map(_bare).isin(REVENUE)]
-    rows = [
-        {**row, "value": row["numeric_value"], "axes": dict(report.contexts[row["context_ref"]].dimensions or {})}
-        for row in table.to_dict("records")
-    ]
+    rows = []
+    for row in table.to_dict("records"):
+        axes = dict(report.contexts[row["context_ref"]].dimensions or {})
+        rows.append({**row, "value": row["numeric_value"], "axes": axes, "names": {m: _own_name(report, m) for m in axes.values()}})
     facts, end = facts_of(rows, date.today())
+    if not any(_bare(row["concept"]) in TOTAL_REVENUE | {"RevenuesNetOfInterestExpense"} and not row["axes"] for row in rows):
+        facts += bank_revenue
     parts = revenue_parts(facts)
     shown = (parts, end) if parts and scan_untrusted_text(" ".join(parts)).is_safe else NOTHING
     return YearlyReport(*shown, flow, max((f.amount for f in facts if not f.about), default=None))
