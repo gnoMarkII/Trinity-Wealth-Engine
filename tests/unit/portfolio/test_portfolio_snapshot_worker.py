@@ -167,7 +167,8 @@ def test_a_snapshot_that_could_not_be_saved_is_reported(caplog):
 async def test_the_running_worker_fetches_prices_then_rebuilds_the_yearly_reports():
     calls = []
     worker = PortfolioDailySnapshotWorker(
-        service=MagicMock(spec=PortfolioService), rebuild_yearly_reports=lambda: calls.append("yearly")
+        service=MagicMock(spec=PortfolioService), rebuild_yearly_reports=lambda: calls.append("yearly"),
+        compare_second_source=lambda: calls.append("second source"),
     )
 
     def record(refresh_prices, force):
@@ -180,7 +181,7 @@ async def test_the_running_worker_fetches_prices_then_rebuilds_the_yearly_report
     worker._running = True
     with patch("api.workers.portfolio_snapshot_worker.asyncio.sleep", new=AsyncMock()):
         await worker._loop()
-    assert calls == [(True, False), "dividends", "yearly"]
+    assert calls == [(True, False), "dividends", "yearly", "second source"]
 
 
 def test_saved_history_gets_one_row_a_day_under_the_bangkok_date(isolated_portfolio, tmp_vault, monkeypatch):

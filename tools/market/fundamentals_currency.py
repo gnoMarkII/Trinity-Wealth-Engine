@@ -14,37 +14,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.equity_analytics.currency_basis import CurrencyBasis, resolve_currency_basis
 from core.logger import get_logger
+from tools.market.company_facts_source import (
+    INFO_MIXED_CURRENCY_FIELDS,
+    INFO_MONEY_FIELDS,
+    read_company_facts,
+)
 from tools.market.financial_autopsy import FinancialAutopsyPeriod, FinancialAutopsySnapshot
 from tools.market.fx_quote import FxQuote, fetch_fx_close
 
 log = get_logger(__name__)
-
-# info money fields reported in info.financialCurrency.
-INFO_MONEY_FIELDS: Tuple[str, ...] = (
-    "freeCashflow",
-    "operatingCashflow",
-    "totalDebt",
-    "totalCash",
-    "ebitda",
-    "totalRevenue",
-    "grossProfits",
-    "netIncomeToCommon",
-    "interestExpense",
-    "totalStockholderEquity",
-    "stockholderEquity",
-)
-
-# Provider ratios/per-share values built from mixed-currency inputs when the
-# currencies differ (observed: TSM EV/EBITDA 3.3x, SONY 0.3x, PTTEP 85x).
-INFO_MIXED_CURRENCY_FIELDS: Tuple[str, ...] = (
-    "enterpriseValue",
-    "enterpriseToEbitda",
-    "enterpriseToRevenue",
-    "priceToBook",
-    "bookValue",
-    "totalCashPerShare",
-    "revenuePerShare",
-)
 
 PERIOD_MONEY_FIELDS: Tuple[str, ...] = (
     "free_cash_flow",
@@ -57,6 +35,8 @@ PERIOD_MONEY_FIELDS: Tuple[str, ...] = (
     "dividends_paid",
     "ebit",
     "operating_income",
+    "operating_income_before_special_items",
+    "total_debt_with_leases",
     "interest_expense",
     "tax_expense",
     "income_before_tax",
@@ -151,9 +131,9 @@ def normalize_fundamentals(
     values are returned unscaled; callers must not combine them with price.
     """
     info = dict(info or {})
-    trading = str(info.get("currency") or market_currency or "").upper()
-    financial_raw = info.get("financialCurrency")
-    financial = str(financial_raw).upper() if financial_raw else None
+    facts = read_company_facts(info, market_currency)
+    trading = str(facts.trading_currency or "").upper()
+    financial = str(facts.quoted_accounts_currency).upper() if facts.quoted_accounts_currency else None
 
     fx_quote: Optional[FxQuote] = None
     if financial and financial != trading:

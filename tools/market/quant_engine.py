@@ -18,6 +18,7 @@ from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from schemas.micro_quant_schemas import AtomicMarketSnapshot
+from tools.market.company_facts_source import read_company_facts
 from tools.market.financial_autopsy import FinancialAutopsyPeriod
 from tools.market.market_calendar import get_last_completed_regular_session, get_us_market_session_info
 
@@ -506,8 +507,8 @@ def create_atomic_market_snapshot(
                     flags.append("stale_ohlcv:target_eod_missing")
 
     quote_price = info.get("currentPrice") or info.get("regularMarketPrice")
-    # The plain count is that of one share class; companies with several, such as GOOGL, have up to twice as many
-    shares_out = info.get("impliedSharesOutstanding") or info.get("sharesOutstanding")
+    facts = read_company_facts(info, "THB" if market == "TH" else "USD")
+    shares_out = facts.whole_company_shares
 
     if latest_ohlcv_close is None or latest_ohlcv_close <= 0.0:
         if quote_price is not None and float(quote_price) > 0.0:
@@ -567,17 +568,15 @@ def create_atomic_market_snapshot(
     # Decimal-exact Market Cap calculation & raw price string
     if analysis_price is not None and analysis_price > 0:
         raw_analysis_price_str = f"{analysis_price:.4f}"
-        if shares_out is not None and shares_out > 0:
+        if shares_out is not None:
             price_dec = Decimal(str(analysis_price))
-            shares_dec = Decimal(str(shares_out))
-            mcap_dec = (price_dec * shares_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            mcap_dec = (price_dec * shares_out).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             market_cap = float(mcap_dec)
             market_cap_str = str(mcap_dec)
             market_cap_cents = int((mcap_dec * Decimal("100")).to_integral_value())
         else:
-            raw_mcap = info.get("marketCap")
-            if raw_mcap is not None:
-                mcap_dec = Decimal(str(raw_mcap)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if facts.market_value is not None:
+                mcap_dec = facts.market_value.amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 market_cap = float(mcap_dec)
                 market_cap_str = str(mcap_dec)
                 market_cap_cents = int((mcap_dec * Decimal("100")).to_integral_value())
@@ -605,7 +604,7 @@ def create_atomic_market_snapshot(
         price_source=price_source,
         latest_ohlcv_close=round(latest_ohlcv_close, 4) if latest_ohlcv_close is not None else None,
         latest_ohlcv_date=latest_ohlcv_date,
-        shares_outstanding=shares_out,
+        shares_outstanding=float(shares_out) if shares_out is not None else None,
         market_cap=market_cap,
         raw_analysis_price=raw_analysis_price_str,
         raw_analysis_price_str=raw_analysis_price_str,

@@ -133,7 +133,7 @@ SINGLE_LINE_KEYS = frozenset({
 })
 
 YFINANCE_CONCEPT_MAP: dict[str, list[str]] = {
-    "revenue": ["Total Revenue", "Operating Revenue", "Revenue"],
+    "revenue": ["Total Revenue"],
     "cost_of_revenue": ["Cost Of Revenue", "Cost of Goods Sold"],
     "gross_profit": ["Gross Profit"],
     "research_and_development": ["Research And Development", "Research & Development"],

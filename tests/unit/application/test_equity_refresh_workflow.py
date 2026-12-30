@@ -1,10 +1,12 @@
 from unittest.mock import MagicMock
 
+from agents.pipelines.equity_refresh_adapter import DefaultEquitySynthesizerAdapter
 from application.equity.refresh_ports import EquityRefreshPorts
 from application.equity.refresh_workflow import (
     EquityRefreshPayload,
     execute_equity_refresh_workflow,
 )
+from core.equity_analytics.narrative_check import MISMATCH_CODE, NarrativeMismatchError
 from schemas.micro_quant_schemas import (
     AtomicMarketSnapshot,
     EquityNarrativeOutput,
@@ -84,7 +86,27 @@ def test_equity_refresh_workflow_llm_unavailable_yields_done_with_warnings():
     last_call_output = ports.vault.write_sidecar.call_args[0][0]
     assert last_call_output.narrative_status == "unavailable"
     assert last_call_output.error_code == "LLM_UNAVAILABLE"
+    assert "กำลังสร้าง" not in last_call_output.base_case_summary
+    assert "LLM_UNAVAILABLE" in last_call_output.narrative_analysis
     assert last_call_output.quant_signals.atomic_market_snapshot.analysis_price == 172.78
+
+
+def test_a_text_that_contradicts_the_figures_is_hidden_with_the_reason():
+    signals = _make_mock_signals()
+    ports = _build_ports(quant_output=signals.model_dump_json())
+    ports.synthesizer.synthesize_narrative.side_effect = NarrativeMismatchError(["ข้อความเขียน ROIC ผิด"])
+    ports.synthesizer.classify_exception.side_effect = DefaultEquitySynthesizerAdapter().classify_exception
+
+    status, message = execute_equity_refresh_workflow(
+        EquityRefreshPayload(ticker="FTNT", market="US", save_to_vault=True, narrative_requested=True),
+        MagicMock(), job_id="job-123", ports=ports,
+    )
+
+    saved = ports.vault.write_sidecar.call_args[0][0]
+    assert status == "done_with_warnings" and MISMATCH_CODE in message
+    assert (saved.narrative_status, saved.error_code) == ("unavailable", MISMATCH_CODE)
+    assert "ROIC ผิด" in saved.narrative_analysis and "ซ่อนบทวิเคราะห์" in saved.base_case_summary
+    assert saved.quant_signals.atomic_market_snapshot.analysis_price == 172.78
 
 
 def test_equity_refresh_workflow_happy_path():

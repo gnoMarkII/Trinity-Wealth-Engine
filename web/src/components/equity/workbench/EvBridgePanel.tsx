@@ -8,6 +8,7 @@ interface EvBridgePanelProps {
   dcfDiscrepancyWarning?: string | null
   invalidationReasons: string[]
   gaapOperatingMargin?: MarginMetricItemDTO | null
+  marginBeforeSpecialItems?: MarginMetricItemDTO | null
   nonGaapOperatingMargin?: MarginMetricItemDTO | null
   providerEbitMargin?: MarginMetricItemDTO | null
   valuationMarginSourceUsed?: string | null
@@ -21,6 +22,7 @@ export function EvBridgePanel({
   dcfDiscrepancyWarning,
   invalidationReasons,
   gaapOperatingMargin,
+  marginBeforeSpecialItems,
   nonGaapOperatingMargin,
   providerEbitMargin,
   valuationMarginSourceUsed,
@@ -182,7 +184,7 @@ export function EvBridgePanel({
           <div className="space-y-1">
             <div className="font-bold">Informational-Only Valuation Model (Non-Actionable)</div>
             <p className="leading-relaxed">
-              แบบจำลองถูกระงับการออกเป้าหมายราคาเนื่องจากความผิดปกติของสภาวะตลาดหรือสมมติฐานทางเศรษฐศาสตร์มหภาค:
+              แบบจำลองไม่ออกเป้าหมายราคา เพราะข้อมูลหรือสมมติฐานใช้ไม่ได้
             </p>
             {invalidationReasons.length > 0 && (
               <ul className="list-disc list-inside space-y-0.5 text-amber-950 font-medium">
@@ -204,12 +206,19 @@ export function EvBridgePanel({
               <span className="text-sky-700 text-[11px] font-bold">Used in DCF: {valuationMarginSourceUsed}</span>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-2.5 text-xs">
             {gaapOperatingMargin && (
               <div className="rounded-lg border border-edge/50 bg-white/70 p-2 space-y-0.5">
                 <span className="text-[11px] text-slate-500 font-bold uppercase block">GAAP Operating Margin</span>
                 <span className="text-sm font-extrabold text-slate-900">{gaapOperatingMargin.value_pct != null ? `${gaapOperatingMargin.value_pct.toFixed(1)}%` : 'N/A'}</span>
                 <p className="text-[11px] text-slate-500">{gaapOperatingMargin.period_end} ({gaapOperatingMargin.source_provenance})</p>
+              </div>
+            )}
+            {marginBeforeSpecialItems && (
+              <div className="rounded-lg border border-edge/50 bg-white/70 p-2 space-y-0.5">
+                <span className="text-[11px] text-slate-500 font-bold uppercase block">Before Special Items</span>
+                <span className="text-sm font-extrabold text-slate-700">{marginBeforeSpecialItems.value_pct != null ? `${marginBeforeSpecialItems.value_pct.toFixed(1)}%` : 'N/A'}</span>
+                <p className="text-[11px] text-slate-500">ไม่รวมรายการพิเศษ เช่น ค่าคดีและค่าปรับโครงสร้าง ไม่ได้ใช้คิดมูลค่า</p>
               </div>
             )}
             {nonGaapOperatingMargin && (

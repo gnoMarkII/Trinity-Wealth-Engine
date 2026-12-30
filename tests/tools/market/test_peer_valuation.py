@@ -4,8 +4,6 @@ from unittest.mock import patch
 from tools.market.peer_valuation import (
     fetch_peer_metrics,
     compute_peer_relative_score,
-    _PEER_INFO_CACHE,
-    _PEER_INFO_ERROR_CACHE,
 )
 
 
@@ -16,20 +14,16 @@ class TestFetchPeerMetrics:
     def test_none_sector_returns_empty(self):
         assert fetch_peer_metrics(sector=None, exclude_ticker="AAPL") == []
 
-    @patch("tools.market.peer_valuation._get_peer_info_cached")
+    @patch("tools.market.peer_valuation.get_company_info")
     def test_excludes_self_ticker_from_basket(self, mock_info):
-        _PEER_INFO_CACHE.clear()
-        _PEER_INFO_ERROR_CACHE.clear()
         mock_info.return_value = {"trailingPE": 20.0, "enterpriseToEbitda": 10.0}
         results = fetch_peer_metrics(sector="Technology", exclude_ticker="MSFT")
         symbols = [r["symbol"] for r in results]
         assert "MSFT" not in symbols
         assert "AAPL" in symbols
 
-    @patch("tools.market.peer_valuation._get_peer_info_cached")
+    @patch("tools.market.peer_valuation.get_company_info")
     def test_skips_peer_that_fails_to_fetch_without_erroring_whole_batch(self, mock_info):
-        _PEER_INFO_CACHE.clear()
-        _PEER_INFO_ERROR_CACHE.clear()
 
         def side_effect(symbol):
             if symbol == "AAPL":

@@ -1418,6 +1418,7 @@ export interface QuantSignalsDTO {
   evidence_snapshot?: Record<string, unknown> | null
   metric_basis?: Record<string, string>
   gaap_operating_margin?: MarginMetricItemDTO | null
+  operating_margin_before_special_items?: MarginMetricItemDTO | null
   non_gaap_operating_margin?: MarginMetricItemDTO | null
   historical_gaap_operating_margin?: MarginMetricItemDTO | null
   provider_ebit_margin?: MarginMetricItemDTO | null

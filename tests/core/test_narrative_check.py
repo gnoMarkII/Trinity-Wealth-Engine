@@ -1,0 +1,102 @@
+"""The text about a stock against the figures it was written from. Every company here is made up."""
+import pytest
+
+from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, hidden_narrative
+
+FIGURES = {
+    "roic_pct": 22.01,
+    "net_debt_ebitda": 1.84,
+    "piotroski_breakdown": {"f_score": 6},
+    "raw_analysis_price": 120.0,
+    "reverse_dcf_result": {
+        "net_debt": 8_872_000_000.0,
+        "valuation_verdict": "overvalued",
+        "current_stock_price": 120.0,
+        "intrinsic_value_today": 90.55,
+        "target_price_12m": 97.32,
+        "upside_12m_pct": -18.9,
+        "effective_wacc_pct": 8.31,
+        "market_implied_growth_pct": 27.2,
+    },
+    "deterministic_scorecard": {"action_stance": "HOLD_WAIT"},
+}
+
+
+def _with(**reverse):
+    return {**FIGURES, "reverse_dcf_result": {**FIGURES["reverse_dcf_result"], **reverse}}
+
+
+CASH_RICH = _with(net_debt=None, net_cash=4_238_500_000.0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ROIC สูงถึง 22.01% ซึ่งสูงกว่า WACC (8.31%) อย่างมีนัยสำคัญ และ F-Score ที่ 6/9",
+        "F-Score อยู่ที่ 6 ซึ่งแข็งแรง และ ROIC ราว 22%",
+        "มีหนี้สุทธิ (Net Debt) 8.87 พันล้านดอลลาร์ หรือ Net Debt/EBITDA เพียง 1.84 เท่า",
+        "ราคาหุ้นปัจจุบันที่ 120.00 ดอลลาร์ สูงกว่ามูลค่าที่เหมาะสม (Intrinsic Value) ที่ 90.55 ดอลลาร์",
+        "หุ้นอยู่ในระดับ Overvalued โดยมี Upside 12 เดือนติดลบ (-18.9%)",
+        "ราคาเป้าหมาย 12 เดือนที่ 97.32 ดอลลาร์ และ Implied Growth 27.2%",
+        "โมเดล Generic DCF กลับมองว่า Undervalued ซึ่งสวนทางกับผลหลัก",
+        "ราคายังไม่ต่ำกว่ามูลค่าที่แท้จริง และรอให้ราคาต่ำกว่ามูลค่าพื้นฐาน",
+        "นักวิเคราะห์ส่วนใหญ่ให้ Strong Buy",
+        "กระแสเงินสดสุทธิจากการดำเนินงานเป็นบวก และ Net cash flow ดีขึ้น",
+        "บริษัทไม่มี Net Cash เหลือแล้ว",
+        "บทบาทของสถานะสุทธิ (Net Cash หรือ Net Debt) ต่อมูลค่าหุ้น",
+        "ROIC ต่ำกว่า 15% จะทำให้สมมติฐานล้มเหลว",
+        "ใช้ชิปรุ่น 7.5 และแผน 3.2 ของบริษัท",
+    ],
+)
+def test_texts_that_agree_are_left_alone(text):
+    assert find_mismatches(text, FIGURES) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "figures", "expected"),
+    [
+        ("บริษัทมีสถานะ Net Cash ที่แข็งแกร่ง", FIGURES, "หนี้สุทธิ 8.87 พันล้าน"),
+        ("มีเงินสดสุทธิเป็นเกราะป้องกัน", FIGURES, "หนี้สุทธิ 8.87 พันล้าน"),
+        ("บริษัทมีหนี้สุทธิสูง", CASH_RICH, "เงินสดสุทธิ 4.24 พันล้าน"),
+        ("มี Net Debt 9.87 พันล้านดอลลาร์", FIGURES, "ตัวเลขของระบบคือ 8.87 พันล้าน"),
+        ("ราคาหุ้นอยู่ในระดับ Undervalued", FIGURES, "Overvalued"),
+        ("ราคาต่ำกว่ามูลค่าที่แท้จริง", _with(valuation_verdict="fairly_valued"), "ราคา 120.00 สูงกว่ามูลค่าที่คำนวณได้ 90.55"),
+        ("ROIC สูงถึง 32.01%", FIGURES, "ตัวเลขของระบบคือ 22.01%"),
+        ("F-Score ที่ 8/9", FIGURES, "ตัวเลขของระบบคือ 6/9"),
+        ("มูลค่าที่แท้จริง (Intrinsic Value) ที่ 97.32 ดอลลาร์", FIGURES, "ตัวเลขของระบบคือ 90.55"),
+        ("มี Upside 18.9% จากราคานี้", FIGURES, "-18.9%"),
+        ("ตั้งเป้ารายได้ 5.55 พันล้านดอลลาร์", FIGURES, "ไม่มีอยู่ในข้อมูลที่ส่งให้ AI"),
+        ("แนะนำซื้ออย่างยิ่งที่ราคานี้", FIGURES, "HOLD_WAIT"),
+    ],
+)
+def test_a_contradiction_is_named_with_the_right_figure(text, figures, expected):
+    found = find_mismatches(text, figures)
+    assert found and any(expected in reason for reason in found)
+
+
+def test_a_minus_sign_turns_net_debt_into_cash():
+    assert find_mismatches("Net Debt ติดลบ คือมีเงินสดมากกว่าหนี้", CASH_RICH) == []
+
+
+def test_a_hint_for_the_portfolio_also_forbids_a_hard_buy():
+    figures = {
+        "deterministic_scorecard": {"action_stance": "ACCUMULATE_ON_DIP"},
+        "portfolio_context": {"position_action_hint": "TRIM_OVERWEIGHT"},
+    }
+    assert "TRIM_OVERWEIGHT" in find_mismatches("Strong Buy", figures)[0]
+
+
+def test_an_amount_found_in_the_sources_is_known_whatever_its_unit():
+    text = "ได้สัญญามูลค่า 1.25 แสนล้านบาท"
+    assert find_mismatches(text, FIGURES)
+    assert find_mismatches(text, FIGURES, "a contract worth 125 billion baht") == []
+
+
+def test_without_figures_nothing_can_be_compared():
+    assert find_mismatches("มี Net Cash 5.55 พันล้านดอลลาร์", {}) == []
+
+
+def test_the_hidden_text_says_why_and_that_the_figures_still_hold():
+    analysis, summary = hidden_narrative(MISMATCH_CODE, ["ข้อความเขียน ROIC ผิด"])
+    assert "ROIC ผิด" in analysis and "ใช้ได้ตามปกติ" in summary
+    assert "LLM_TIMEOUT" in hidden_narrative("LLM_TIMEOUT")[0]

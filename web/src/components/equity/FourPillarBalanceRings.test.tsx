@@ -34,7 +34,7 @@ describe('FourPillarBalanceRings', () => {
         isReweighted={true}
         reweightingMetadata={{
           excluded_pillars: ['valuation'],
-          reason: 'Macro Anomaly ERP <= 0',
+          reason: 'Share count could not be confirmed',
         }}
       />
     )

@@ -3,6 +3,8 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from email.utils import format_datetime
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +12,7 @@ import pytest
 from application.arena.ports import AiAnswer, AiSetup, AiUnavailableError, ResearchUnavailableError
 import tools.arena.adapters.llm_contestant_adapter as llm_module
 from tools.arena.adapters.llm_contestant_adapter import SCHOOLS, TASKS, LlmContestants
-from tools.arena.adapters.research_adapter import ArenaResearch, BUSINESS_LENGTH, to_research
+from tools.arena.adapters.research_adapter import AT_ONCE, ArenaResearch, BUSINESS_LENGTH, to_research
 from tools.market.adapters.company_profile_adapter import business_of
 
 SIGNALS = {
@@ -57,6 +59,22 @@ def test_parts_of_the_revenue_are_added_and_their_failure_costs_nothing_else():
     assert (found["A"].revenue_parts, found["A"].revenue_year) == ({"segment_pct.Shops": 70}, "2026-12-31")
     assert found["B"].revenue_parts == {} and not found["B"].revenue_year
     assert set(make(lambda symbols: 1 / 0)) == {"A", "B"}
+
+
+def test_no_more_stocks_at_once_than_the_source_allows():
+    now, most, lock = set(), [], threading.Lock()
+
+    def signals(symbol):
+        with lock:
+            now.add(symbol)
+            most.append(len(now))
+        time.sleep(0.05)
+        with lock:
+            now.discard(symbol)
+        return json.dumps(SIGNALS)
+
+    ArenaResearch(dict, dict, dict, signals=signals, profile=PROFILE).fetch([f"S{i}" for i in range(12)])
+    assert max(most) == AT_ONCE
 
 
 def test_a_long_business_text_ends_with_a_sentence_and_orders_in_it_are_dropped():

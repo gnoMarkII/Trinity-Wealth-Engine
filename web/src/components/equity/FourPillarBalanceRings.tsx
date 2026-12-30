@@ -202,7 +202,7 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
       weightText: isValuationExcluded ? '0% (Excluded)' : 'Inv 30% · Biz 0%',
       weightBadgeType: isValuationExcluded ? 'excluded' : 'normal',
       drivers: isValuationExcluded
-        ? 'Macro Anomaly (ERP ≤ 0 / Ke < Rf)'
+        ? 'ประเมินมูลค่าไม่ได้ จึงไม่นับในคะแนน'
         : '12M DCF Upside & Reverse DCF Hurdle',
       isExcluded: isValuationExcluded,
     },
@@ -345,7 +345,7 @@ export const FourPillarBalanceRings: React.FC<FourPillarBalanceRingsProps> = ({
                   />
                   <span className="text-xs font-bold text-slate-900 truncate">
                     {pillar.isExcluded
-                      ? 'Macro Excluded'
+                      ? 'Excluded'
                       : pillar.score == null
                       ? 'No Data'
                       : pillar.score >= 70

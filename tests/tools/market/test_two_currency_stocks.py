@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from core.equity_analytics.currency_basis import resolve_currency_basis
-from tools.market import financial_autopsy, peer_valuation
+from tools.market import financial_autopsy
 from tools.market.asset_resolver import AssetClass, ResolvedAsset
 from tools.market.fundamentals_currency import normalize_fundamentals
 from tools.market.fx_quote import FxQuote
@@ -85,11 +85,15 @@ def test_contradicting_currencies_stop_the_valuation(financial, stated, revenue)
 
 
 def _facts(tmp_path, unit, debt_unit=None):
-    row = lambda value, u: {"units": {u: [{"val": value, "end": END if u == unit else "2020-12-31", "filed": "2026-02-10", "form": "10-K"}]}}
+    def row(value, u, start=None):
+        entry = {"val": value, "end": END if u == unit else "2020-12-31", "filed": "2026-02-10", "form": "10-K"}
+        return {"units": {u: [{**entry, "start": start} if start else entry]}}
+
+    year = f"{END[:4]}-01-01"
     path = tmp_path / "facts.json"
     path.write_text(json.dumps({"entityName": "X", "facts": {"us-gaap": {
-        "Revenues": row(1000, unit), "NetCashProvidedByUsedInOperatingActivities": row(300, unit),
-        "PaymentsToAcquirePropertyPlantAndEquipment": row(100, unit), "LongTermDebtNoncurrent": row(600, debt_unit or unit),
+        "Revenues": row(1000, unit, year), "NetCashProvidedByUsedInOperatingActivities": row(300, unit, year),
+        "PaymentsToAcquirePropertyPlantAndEquipment": row(100, unit, year), "LongTermDebtNoncurrent": row(600, debt_unit or unit),
     }}}), encoding="utf-8")
     return SecEdgarAdapter(facts_fixture_path=path).get_company_facts("NVDA")
 
@@ -112,12 +116,3 @@ def test_sec_figures_carry_the_currency_filed_in(tmp_path, monkeypatch, unit, re
 def test_sec_figure_left_in_an_old_currency_is_not_combined(tmp_path):
     facts = _facts(tmp_path, "CAD", debt_unit="USD")
     assert (facts.revenue_usd, facts.long_term_debt_usd, facts.debt_to_ocf_ratio) == (1000.0, None, None)
-
-
-def test_peer_ratio_mixing_two_currencies_is_dropped(monkeypatch):
-    quotes = {"PTTEP.BK": ("THB", "USD"), "PTT.BK": ("THB", "THB")}
-    monkeypatch.setattr(peer_valuation, "_TH_SECTOR_PEER_BASKETS", {"Energy": list(quotes)})
-    monkeypatch.setattr(peer_valuation, "_get_peer_info_cached", lambda s: {
-        "currency": quotes[s][0], "financialCurrency": quotes[s][1], "trailingPE": 9.0, "enterpriseToEbitda": 5.0,
-    })
-    assert [(p["pe"], p["ev_ebitda"]) for p in peer_valuation.fetch_peer_metrics("Energy", "X", "TH")] == [(9.0, None), (9.0, 5.0)]

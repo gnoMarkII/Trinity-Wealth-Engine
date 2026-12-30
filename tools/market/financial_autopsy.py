@@ -14,6 +14,16 @@ from langchain_core.tools import tool
 from core.logger import get_logger
 from schemas.micro_quant_schemas import PiotroskiFScoreBreakdown, DataStatus
 from tools.market.asset_resolver import ResolvedAsset, resolve_asset, AssetClass
+from tools.market.yahoo_session import read_info
+from tools.market.company_facts_source import (
+    FILED_OPERATING_INCOME,
+    OPERATING_INCOME_BEFORE_SPECIAL,
+    debt_with_leases,
+    read_company_facts,
+    with_operating_income_as_filed,
+    with_total_revenue,
+    without_content_amortization,
+)
 
 log = get_logger(__name__)
 
@@ -55,12 +65,15 @@ class FinancialAutopsyPeriod(BaseModel):
     capital_expenditure: Optional[float] = None
     depreciation: Optional[float] = None
     total_debt: Optional[float] = None
+    total_debt_with_leases: Optional[float] = None  # newest year only: the table leaves leases out for some companies
     total_revenue: Optional[float] = None
     net_income: Optional[float] = None
     dividends_paid: Optional[float] = None
     payout_ratio_pct: Optional[float] = None
     ebit: Optional[float] = None
     operating_income: Optional[float] = None
+    operating_income_is_filed: bool = False  # False: the company reports none, or the source does not say
+    operating_income_before_special_items: Optional[float] = None  # without lawsuits, restructuring and the like
     interest_expense: Optional[float] = None
     tax_expense: Optional[float] = None
     income_before_tax: Optional[float] = None
@@ -221,13 +234,11 @@ def _trailing_quarters_yoy(q_financials: Any) -> Optional[Dict[str, Any]]:
     if q_financials is None or not isinstance(q_financials, pd.DataFrame) or q_financials.empty:
         return None
     dated = []
-    rev_labels = ["Total Revenue", "Operating Revenue"]
-    rev_row = next((label for label in rev_labels if label in q_financials.index), None)
-    if rev_row is None:
+    if "Total Revenue" not in q_financials.index:
         return None
     for column in q_financials.columns:
         ts = pd.to_datetime(column, errors="coerce")
-        if not pd.isna(ts) and pd.notna(q_financials.loc[rev_row, column]):
+        if not pd.isna(ts) and pd.notna(q_financials.loc["Total Revenue", column]):
             dated.append((ts.normalize(), column))
     dated.sort(key=lambda item: item[0], reverse=True)
     k = min(4, len(dated) - 4)
@@ -250,7 +261,7 @@ def _trailing_quarters_yoy(q_financials: Any) -> Optional[Dict[str, Any]]:
             return None
         return round((sum(recent) - base) / base * 100, 2)
 
-    rev = _growth(rev_labels)
+    rev = _growth(["Total Revenue"])
     ni = _growth(["Net Income", "Net Income Common Stockholders"])
     if rev is None:
         return None
@@ -338,7 +349,51 @@ def _build_rolling_ttm_period(
         or four_quarter_span > 330
     ):
         return None
+    return _sum_periods(periods, q_financials, q_cashflow)
 
+
+def _newest_column(frame: Any) -> Any:
+    if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
+        return None
+    dated = [(day, column) for column in frame.columns if not pd.isna(day := pd.to_datetime(column, errors="coerce"))]
+    return max(dated, key=lambda item: item[0])[1] if dated else None
+
+
+def _lacks_a_quarter(period: Optional[FinancialAutopsyPeriod]) -> bool:
+    return period is None or period.net_income is None or period.operating_cash_flow is None
+
+
+def _quarters_lag(info: dict, q_financials: Any) -> bool:
+    """Whether the company has filed, or may have filed, a quarter that the table of quarters does not have yet."""
+    newest, filed = _newest_column(q_financials), read_company_facts(info).latest_quarter
+    return newest is not None and (filed is None or (filed - pd.to_datetime(newest).date()).days > 10)
+
+
+def _is_newer_and_as_complete(total: FinancialAutopsyPeriod, quarters: FinancialAutopsyPeriod) -> bool:
+    ends = [pd.to_datetime(period.fiscal_period_end[:10]) for period in (total, quarters)]
+    return (ends[0] - ends[1]).days > 10 and all(
+        getattr(total, name) is not None or getattr(quarters, name) is None
+        for name in ("total_revenue", "operating_income", "net_income", "operating_cash_flow", "capital_expenditure", "depreciation")
+    )
+
+
+def _trailing_period(income: Any, cashflow: Any, not_before: Any) -> Optional[FinancialAutopsyPeriod]:
+    """The last four quarters as the source adds them up itself. It has them even where it lacks one of the quarters
+    (AMZN, second quarter of 2026) or does not have the newest one yet (NVDA, October 2026)."""
+    income_col, cashflow_col = _newest_column(income), _newest_column(cashflow)
+    if income_col is None or cashflow_col is None:
+        return None
+    end = pd.to_datetime(income_col).normalize()
+    if abs((end - pd.to_datetime(cashflow_col).normalize()).days) > 10:
+        return None
+    if not_before is not None and (pd.to_datetime(not_before).normalize() - end).days > 10:
+        return None  # older than the statements it would stand for
+    return _sum_periods([{"date": end, "fin_col": income_col, "cf_col": cashflow_col}], income, cashflow)
+
+
+def _sum_periods(periods: List[Dict[str, Any]], q_financials: Any, q_cashflow: Any) -> FinancialAutopsyPeriod:
+    """Four quarters, or the one column that holds all four."""
+    needed = len(periods)
     ttm_rev = Decimal("0")
     revenue_quarters = 0
     ttm_gp = Decimal("0")
@@ -360,6 +415,7 @@ def _build_rolling_ttm_period(
     n_acq = 0
 
     n_op_inc = 0
+    before_special: List[Optional[float]] = []
     n_ebit = 0
     n_net_inc = 0
     n_ocf = 0
@@ -370,7 +426,7 @@ def _build_rolling_ttm_period(
     for period in periods:
         fin_col = period["fin_col"]
         cf_col = period["cf_col"]
-        rev = _extract_df_val(q_financials, fin_col, ["Total Revenue", "Operating Revenue", "Revenue"]) if fin_col is not None else None
+        rev = _extract_df_val(q_financials, fin_col, ["Total Revenue"]) if fin_col is not None else None
         if rev is not None:
             try:
                 rev_decimal = Decimal(str(rev))
@@ -394,6 +450,8 @@ def _build_rolling_ttm_period(
         if op_inc is not None:
             ttm_op_inc += op_inc
             n_op_inc += 1
+
+        before_special.append(_extract_df_val(q_financials, fin_col, [OPERATING_INCOME_BEFORE_SPECIAL]) if fin_col is not None else None)
 
         ebit = _extract_df_val(q_financials, fin_col, ["EBIT", "Operating Income", "Total Operating Income As Reported"]) if fin_col is not None else None
         if ebit is not None:
@@ -445,13 +503,13 @@ def _build_rolling_ttm_period(
             n_fcf += 1
 
     # A TTM figure is the sum of exactly four quarters; three quarters understate it by ~25 %.
-    has_rev = revenue_quarters == 4
-    has_gp = gross_profit_quarters == 4
-    has_op_inc, has_ebit, has_net_inc = n_op_inc == 4, n_ebit == 4, n_net_inc == 4
-    has_ocf, has_capex, has_fcf, has_deprec = n_ocf == 4, n_capex == 4, n_fcf == 4, n_deprec == 4
+    has_rev = revenue_quarters == needed
+    has_gp = gross_profit_quarters == needed
+    has_op_inc, has_ebit, has_net_inc = n_op_inc == needed, n_ebit == needed, n_net_inc == needed
+    has_ocf, has_capex, has_fcf, has_deprec = n_ocf == needed, n_capex == needed, n_fcf == needed, n_deprec == needed
     ttm_payout = (
         round(ttm_div / ttm_net_inc * 100.0, 2)
-        if (n_div == 4 and has_net_inc and ttm_net_inc > 0)
+        if (n_div == needed and has_net_inc and ttm_net_inc > 0)
         else None
     )
     latest_q = periods[0]["date"]
@@ -466,20 +524,24 @@ def _build_rolling_ttm_period(
         total_revenue=float(ttm_rev.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if has_rev else None,
         gross_profit=float(ttm_gp.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if has_gp else None,
         operating_income=round(ttm_op_inc, 2) if has_op_inc else None,
+        operating_income_is_filed=has_op_inc and OPERATING_INCOME_BEFORE_SPECIAL in q_financials.index,
+        operating_income_before_special_items=(
+            round(sum(before_special), 2) if len(before_special) == needed and None not in before_special else None
+        ),
         ebit=round(ttm_ebit, 2) if has_ebit else None,
         net_income=round(ttm_net_inc, 2) if has_net_inc else None,
-        dividends_paid=-round(ttm_div, 2) if n_div == 4 else None,
+        dividends_paid=-round(ttm_div, 2) if n_div == needed else None,
         payout_ratio_pct=ttm_payout,
         # A line absent in every quarter means the company does not report it (0 downstream);
         # a line present in only some quarters cannot form a TTM figure.
-        stock_based_compensation=round(ttm_sbc, 2) if n_sbc == 4 else None,
-        amortization_of_intangibles=round(ttm_amort, 2) if n_amort == 4 else (0.0 if n_amort == 0 else None),
-        acquisitions=round(ttm_acq, 2) if n_acq == 4 else (0.0 if n_acq == 0 else None),
+        stock_based_compensation=round(ttm_sbc, 2) if n_sbc == needed else None,
+        amortization_of_intangibles=round(ttm_amort, 2) if n_amort == needed else (0.0 if n_amort == 0 else None),
+        acquisitions=round(ttm_acq, 2) if n_acq == needed else (0.0 if n_acq == 0 else None),
         source_tier="filing_authoritative",
         period_type="ttm",
     )
 
-def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dict, Any, Any, Any, Any, Any, Any]:
+def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dict, Any, Any, Any, Any, Any, Any, Any, Any]:
     from tools.market.financials.adapters.yahoo_currency_source import fetch_currencies
 
     session = None
@@ -498,7 +560,7 @@ def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dic
                 tk = yf.Ticker(provider_symbol, session=session)
             else:
                 tk = yf.Ticker(provider_symbol)
-            info = tk.info or {}
+            info = read_info(provider_symbol, session)
             with check("equity.accounts_yahoo", provider_symbol) as answer:
                 financials = tk.financials
                 cashflow = tk.cashflow
@@ -506,8 +568,12 @@ def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dic
                 answer.got((financials, cashflow, balance_sheet))
             q_financials = getattr(tk, "quarterly_financials", None)
             q_cashflow = getattr(tk, "quarterly_cashflow", None)
+            q_balance_sheet = getattr(tk, "quarterly_balance_sheet", None)
+            trailing = None
+            if _quarters_lag(info, q_financials) or _lacks_a_quarter(_build_rolling_ttm_period(q_financials, q_cashflow)):
+                trailing = getattr(tk, "ttm_income_stmt", None), getattr(tk, "ttm_cashflow", None)
             currencies = fetch_currencies(provider_symbol, timeout=3)
-            return info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies
+            return info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies, q_balance_sheet, trailing
         except Exception as e:
             if "Too Many Requests" in str(e) or "Rate limited" in str(e):
                 if attempt < max_retries - 1:
@@ -525,7 +591,7 @@ def _resolve_statement_currency(
     if by_end:
         return resolve_reporting_currency(by_end, trading)
     # The quote's own field is wrong for some companies, so alone it only confirms the usual case.
-    return (trading if info.get("financialCurrency") == trading else None), []
+    return (trading if read_company_facts(info, trading).quoted_accounts_currency == trading else None), []
 
 
 def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetchResult:
@@ -559,7 +625,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             del _AUTOPSY_ERROR_CACHE[prov_sym]
 
     try:
-        raw_res = _run_with_deadline(_fetch_autopsy_raw, (prov_sym, 10.0), timeout_sec=10.0, admission_timeout=0.5)
+        raw_res = _run_with_deadline(_fetch_autopsy_raw, (prov_sym, 10.0), timeout_sec=10.0, admission_timeout=10.0)
         if isinstance(raw_res, (tuple, list)):
             info = raw_res[0] if len(raw_res) > 0 else {}
             financials = raw_res[1] if len(raw_res) > 1 else None
@@ -568,8 +634,11 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             q_financials = raw_res[4] if len(raw_res) > 4 else None
             q_cashflow = raw_res[5] if len(raw_res) > 5 else None
             currencies = raw_res[6] if len(raw_res) > 6 else None
+            q_balance_sheet = raw_res[7] if len(raw_res) > 7 else None
+            trailing_income, trailing_cashflow = (raw_res[8] if len(raw_res) > 8 else None) or (None, None)
         else:
-            info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies = {}, None, None, None, None, None, None
+            info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies, q_balance_sheet = {}, *[None] * 7
+            trailing_income = trailing_cashflow = None
     except ProviderBusyError as e:
         log.warning("get_financial_autopsy busy for %s: %s", prov_sym, e)
         err_res = FinancialAutopsyFetchResult(
@@ -578,8 +647,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             error_code="PROVIDER_BUSY",
             error_message="Autopsy thread pool saturated (max_workers=4)",
         )
-        _AUTOPSY_ERROR_CACHE[prov_sym] = (err_res, now)
-        return err_res
+        return err_res  # not remembered: the source was not asked
     except (FuturesTimeoutError, TimeoutError):
         log.warning("get_financial_autopsy timed out after 10s for %s", prov_sym)
         err_res = FinancialAutopsyFetchResult(
@@ -596,7 +664,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             asset=resolved_asset,
             status="error",
             error_code="PROVIDER_ERROR",
-            error_message=str(e),
+            error_message=str(e) or type(e).__name__,
         )
         _AUTOPSY_ERROR_CACHE[prov_sym] = (err_res, now)
         return err_res
@@ -604,9 +672,21 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
     market: Literal["TH", "US"] = resolve_market(prov_sym, resolved_asset.market) or "US"
     currency = info.get("currency") or market_currency(market)
     statement_currency, currency_notes = _resolve_statement_currency(info, str(currency), currencies)
-    current_pe = _to_float(info.get("trailingPE"))
-    forward_pe = _to_float(info.get("forwardPE"))
-    market_cap = _to_float(info.get("marketCap"))
+    facts = read_company_facts(info, str(currency))
+    current_pe = float(facts.trailing_pe) if facts.trailing_pe is not None else None
+    forward_pe = float(facts.forward_pe) if facts.forward_pe is not None else None
+    market_value = facts.market_value
+    market_cap = float(market_value.amount) if market_value is not None else None
+
+    financials, q_financials = with_total_revenue(financials), with_total_revenue(q_financials)
+    trailing_income = with_total_revenue(trailing_income)
+    cashflow = without_content_amortization(cashflow, financials, balance_sheet)
+    q_cashflow = without_content_amortization(q_cashflow, q_financials, balance_sheet)
+    trailing_cashflow = without_content_amortization(trailing_cashflow, trailing_income, balance_sheet)
+    if market == "US":
+        trailing_income = with_operating_income_as_filed(trailing_income)
+        # Thai companies count other income and currency gains in theirs
+        financials, q_financials = with_operating_income_as_filed(financials), with_operating_income_as_filed(q_financials)
 
     # Gather all available date columns across statements
     all_cols = set()
@@ -692,13 +772,14 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         shares_out = _extract_df_val_aligned(balance_sheet, col, ["Ordinary Shares Number", "Share Issued"])
 
         # Financials / Income statement items
-        rev = _extract_df_val_aligned(financials, col, ["Total Revenue", "Operating Revenue", "Revenue"])
+        rev = _extract_df_val_aligned(financials, col, ["Total Revenue"])
         gross_prof = _extract_df_val_aligned(financials, col, ["Gross Profit"])
         rd_exp = _extract_df_val_aligned(financials, col, ["Research And Development", "Research & Development", "ResearchAndDevelopmentExpense"])
         sga_exp = _extract_df_val_aligned(financials, col, ["Selling General And Administration", "SG&A", "SellingGeneralAndAdministrativeExpense", "Selling General and Administrative"])
         net_inc = _extract_df_val_aligned(financials, col, ["Net Income", "Net Income Common Stockholders", "Net Income Loss"])
         ebit_val = _extract_df_val_aligned(financials, col, ["EBIT", "Total Operating Income As Reported", "Operating Income"])
-        op_income_val = _extract_df_val_aligned(financials, col, ["Operating Income", "Total Operating Income As Reported", "EBIT"])
+        op_income_val = _extract_df_val_aligned(financials, col, ["Operating Income", FILED_OPERATING_INCOME, "EBIT"])
+        op_before_special = _extract_df_val_aligned(financials, col, [OPERATING_INCOME_BEFORE_SPECIAL])
         interest_exp = _extract_df_val_aligned(financials, col, ["Interest Expense", "Interest Expense Non Operating"])
         # No substitutes: "Tax Effect Of Unusual Items" is not the provision and continuing-ops net
         # income is after tax; a missing pair falls back to the statutory rate downstream instead.
@@ -726,6 +807,10 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
                     payout_ratio_pct=payout_pct,
                     ebit=ebit_val,
                     operating_income=op_income_val,
+                    operating_income_is_filed=(
+                        op_income_val is not None and financials is not None and OPERATING_INCOME_BEFORE_SPECIAL in financials.index
+                    ),
+                    operating_income_before_special_items=op_before_special,
                     interest_expense=interest_exp,
                     tax_expense=tax_exp,
                     income_before_tax=pretax_inc,
@@ -763,6 +848,8 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
 
     health_notes = []
     latest = periods[0] if periods else None
+    if latest is not None and statement_currency is not None and facts.quoted_accounts_currency == statement_currency:
+        latest.total_debt_with_leases = debt_with_leases(latest.total_debt, facts, q_balance_sheet)
     if latest and latest.free_cash_flow is not None and latest.total_debt is not None:
         if latest.total_debt > 0:
             ratio = latest.free_cash_flow / latest.total_debt
@@ -781,6 +868,12 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
     health_notes.extend(currency_notes)
     health_summary = "; ".join(health_notes) if health_notes else "Basic financial statements verified"
     ttm_period = _build_rolling_ttm_period(q_financials, q_cashflow, balance_sheet)
+    newest_quarter = _newest_column(q_financials)
+    total = _trailing_period(
+        trailing_income, trailing_cashflow, not_before=sorted_cols[0] if newest_quarter is None else newest_quarter,
+    )
+    if total is not None and (_lacks_a_quarter(ttm_period) or _is_newer_and_as_complete(total, ttm_period)):
+        ttm_period = total
 
     snapshot = FinancialAutopsySnapshot(
         ticker=resolved_asset.raw_symbol,

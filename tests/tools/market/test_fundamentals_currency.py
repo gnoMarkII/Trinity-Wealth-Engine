@@ -1,6 +1,7 @@
 """FX quotes without fallback and trading-currency normalisation of fundamentals."""
 from datetime import date
 from decimal import Decimal
+from typing import Optional
 
 import pandas as pd
 import pytest
@@ -106,3 +107,11 @@ class TestNormalizeFundamentals:
         assert n.basis.status == "same" and n.flag is None
         assert n.info == info
         assert n.autopsy is snap
+
+
+def test_every_amount_of_a_period_is_converted():
+    """A new amount left out of the list would stay in the accounts' currency while the rest is converted."""
+    from tools.market.fundamentals_currency import PERIOD_MONEY_FIELDS
+
+    amounts = {name for name, f in FinancialAutopsyPeriod.model_fields.items() if f.annotation == Optional[float]}
+    assert amounts - set(PERIOD_MONEY_FIELDS) == {"payout_ratio_pct", "shares_outstanding"}

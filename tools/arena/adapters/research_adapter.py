@@ -23,7 +23,8 @@ from core.market_calendar import BANGKOK_TZ
 from tools.market.adapters.company_profile_adapter import business_of
 from tools.market.earnings import fetch_earnings_dates
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
-from tools.market.equity_quant_tool import _get_info_cached, compute_equity_quant_signals
+from tools.market.company_facts_source import get_company_info
+from tools.market.equity_quant_tool import compute_equity_quant_signals
 
 log = logging.getLogger(__name__)
 
@@ -206,7 +207,7 @@ class ArenaResearch:
         talked_about: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
         results: Callable[[str], Any] = lambda symbol: fetch_earnings_dates(symbol.replace(".", "-"), "America/New_York"),
         revenue: Callable[[Sequence[str]], Mapping[str, Tuple[Mapping[str, Decimal], str]]] = lambda symbols: {},
-        profile: Callable[[str], Mapping[str, Any]] = lambda symbol: _get_info_cached(symbol.replace(".", "-")),
+        profile: Callable[[str], Mapping[str, Any]] = lambda symbol: get_company_info(symbol.replace(".", "-")),
         signals: Callable[[str], str] = lambda symbol: compute_equity_quant_signals.func(symbol, "US"),  # type: ignore[attr-defined]
     ) -> None:
         self._readers = {"report": report, "rotation": rotation, "calendar": calendar}
@@ -220,9 +221,9 @@ class ArenaResearch:
         self._signals = signals
 
     def fetch(self, symbols: Sequence[str]) -> Dict[str, Research]:
-        with ThreadPoolExecutor(AT_ONCE + 1, thread_name_prefix="arena-research") as pool:
-            # From another source, so it does not count among the requests to Yahoo
-            revenue = pool.submit(self._revenue, symbols)
+        # The parts of the revenue come from another source, so they do not count among the requests to Yahoo
+        with ThreadPoolExecutor(AT_ONCE, thread_name_prefix="arena-research") as pool, ThreadPoolExecutor(1) as other:
+            revenue = other.submit(self._revenue, symbols)
             answers = list(pool.map(self._one, symbols))
             found = {symbol: r for symbol, r in zip(symbols, answers) if r is not None}
             # Yahoo turns down single requests now and then, each time others. Asked once more, the gaps mostly close.

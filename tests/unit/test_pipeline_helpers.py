@@ -21,6 +21,7 @@ from agents.pipelines.equity_helpers import (
     build_provisional_equity_output,
     build_synthesized_equity_output,
 )
+from core.equity_analytics.narrative_check import MISMATCH_CODE, NarrativeMismatchError
 from schemas.macro_schemas import (
     AssetAllocationView,
     AssetStance,
@@ -445,6 +446,11 @@ def test_build_fallback_equity_output_preserves_quant():
     assert fallback_output is not None
     assert fallback_output.ticker == "TSLA"
     assert "LLM_UNAVAILABLE: RateLimitError" in fallback_output.narrative_analysis
+    assert (fallback_output.narrative_status, fallback_output.error_code) == ("unavailable", "LLM_UNAVAILABLE")
+
+    hidden = build_fallback_equity_output(quant_data, narrative_data, NarrativeMismatchError(["ข้อความเขียน ROIC ผิด"]))
+    assert (hidden.narrative_status, hidden.error_code) == ("unavailable", MISMATCH_CODE)
+    assert "ROIC ผิด" in hidden.narrative_analysis and "LLM_UNAVAILABLE" not in hidden.narrative_analysis
     assert fallback_output.quant_signals.ticker == "TSLA"
 
     # When quant data is empty/invalid, returns None

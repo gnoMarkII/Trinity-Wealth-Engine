@@ -699,6 +699,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               piotroski={quant.piotroski_breakdown}
               dcfDiscrepancyWarning={quant.dcf_discrepancy_warning}
               gaapOperatingMargin={quant.gaap_operating_margin}
+              marginBeforeSpecialItems={quant.operating_margin_before_special_items}
               nonGaapOperatingMargin={quant.non_gaap_operating_margin}
               providerEbitMargin={quant.provider_ebit_margin}
               valuationMarginSourceUsed={quant.valuation_margin_source_used}

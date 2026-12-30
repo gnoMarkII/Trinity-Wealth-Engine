@@ -15,6 +15,7 @@ from core.data_health.datasets import DATASETS, dataset_of_cache_key, missing_is
 from core.data_health.state import Outcome, Report
 
 log = logging.getLogger(__name__)
+MAX_REASON = 130  # characters
 F = TypeVar("F", bound=Callable[..., Any])
 
 _sink: Optional[Callable[[Report], None]] = None
@@ -46,7 +47,7 @@ def report(dataset: str, outcome: Outcome, item: str = "", reason: str = "") -> 
         about = DATASETS[dataset]
         if outcome is Outcome.EMPTY and about.may_be_empty:
             return
-        _sink(Report(dataset, outcome, datetime.now(timezone.utc), str(item).strip().upper()[:60], reason[:80]))
+        _sink(Report(dataset, outcome, datetime.now(timezone.utc), str(item).strip().upper()[:60], reason[:MAX_REASON]))
     except Exception as exc:
         log.warning("[DATA_HEALTH] | %s not noted | %s", dataset, type(exc).__name__)
 

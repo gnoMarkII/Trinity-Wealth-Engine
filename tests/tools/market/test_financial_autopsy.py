@@ -1,9 +1,13 @@
 """Unit tests สำหรับ tools/market/financial_autopsy.py"""
+from concurrent.futures import ThreadPoolExecutor
+import time
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 from datetime import datetime
 import pandas as pd
 import pytest
 from pydantic import ValidationError
+from tools.market import financial_autopsy as autopsy
 from tools.market.asset_resolver import ResolvedAsset, AssetClass
 from tools.market.financial_autopsy import (
     FinancialAutopsyPeriod,
@@ -14,6 +18,7 @@ from tools.market.financial_autopsy import (
     _AUTOPSY_SUCCESS_CACHE,
     _AUTOPSY_ERROR_CACHE,
     _build_rolling_ttm_period,
+    _fetch_autopsy_raw,
 )
 
 
@@ -279,3 +284,133 @@ def test_rolling_ttm_does_not_fill_missing_latest_income_period_from_older_quart
         assert gross_margin.status == "unavailable"
         assert gross_margin.value is None
         assert gross_margin.period_basis == "ttm"
+
+
+@pytest.mark.parametrize("market, filed", [("US", True), ("TH", False)])
+def test_the_filed_operating_income_and_every_lease_reach_the_periods(market, filed):
+    _AUTOPSY_SUCCESS_CACHE.clear()
+    _AUTOPSY_ERROR_CACHE.clear()
+    symbol = "AAA" if market == "US" else "AAA.BK"
+    asset = ResolvedAsset(
+        raw_symbol=symbol, provider_symbol=symbol, market=market, confidence="high", eligible_for_financial_autopsy=True,
+        asset_class=AssetClass.STOCK_US if market == "US" else AssetClass.STOCK_TH,
+    )
+    quarters = pd.to_datetime(["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31"])
+    rows = ["Total Revenue", "Operating Income", "Total Operating Income As Reported"]
+    year = pd.DataFrame([[400.0], [120.0], [100.0]], index=rows, columns=pd.to_datetime(["2025-12-31"]))
+    by_quarter = pd.DataFrame([[100.0] * 4, [30.0] * 4, [30.0, 30.0, 10.0, 30.0]], index=rows, columns=quarters)
+    debt = pd.DataFrame([[50.0]], index=["Total Debt"], columns=pd.to_datetime(["2025-12-31"]))
+    debt_now = pd.DataFrame([[65.0]], index=["Total Debt"], columns=quarters[:1])
+    info = {"currency": "USD", "financialCurrency": "USD", "totalDebt": 130, "mostRecentQuarter": 1790726400}  # 2026-09-30
+    raw = (info, year, None, debt, by_quarter, None, {"2025-12-31": "USD"}, debt_now)
+    with patch("tools.market.financial_autopsy._fetch_autopsy_raw", return_value=raw):
+        snapshot = get_financial_autopsy(asset).snapshot
+    newest, trailing = snapshot.periods[0], snapshot.ttm_period
+    assert (newest.operating_income, trailing.operating_income) == ((100, 100) if filed else (120, 120))
+    assert (newest.operating_income_is_filed, trailing.operating_income_is_filed) == (filed, filed)
+    special = (newest.operating_income_before_special_items, trailing.operating_income_before_special_items)
+    assert special == ((120, 120) if filed else (None, None))
+    assert (newest.total_debt, newest.total_debt_with_leases) == (50, 100)
+
+
+def _statement(rows, *ends):
+    return pd.DataFrame(rows, index=pd.to_datetime(list(ends))).T
+
+
+def _snapshot_of(quarters, trailing):
+    _AUTOPSY_SUCCESS_CACHE.clear()
+    _AUTOPSY_ERROR_CACHE.clear()
+    asset = ResolvedAsset(
+        raw_symbol="AAA", provider_symbol="AAA", market="US", confidence="high", eligible_for_financial_autopsy=True,
+        asset_class=AssetClass.STOCK_US,
+    )
+    income = _statement({"Total Revenue": 100.0, "Net Income": 10.0}, *quarters)
+    cash = _statement({"Operating Cash Flow": 20.0, "Capital Expenditure": -5.0}, *quarters)
+    year = _statement({"Total Revenue": 300.0, "Net Income": 30.0}, "2025-12-31")
+    raw = ({"currency": "USD"}, year, None, None, income, cash, {"2025-12-31": "USD"}, None, trailing)
+    with patch("tools.market.financial_autopsy._fetch_autopsy_raw", return_value=raw):
+        return get_financial_autopsy(asset).snapshot
+
+
+GAP = ("2026-09-30", "2026-03-31", "2025-12-31", "2025-09-30")
+
+
+def _trailing(end="2026-09-30", cash_end=None):
+    return (
+        _statement({"Total Revenue": 440.0, "Net Income": 44.0, "Operating Income": 60.0, "Total Operating Income As Reported": 55.0}, end),
+        _statement({"Operating Cash Flow": 90.0, "Capital Expenditure": -120.0}, cash_end or end),
+    )
+
+
+def test_a_missing_quarter_is_covered_by_the_total_of_the_source():
+    ttm = _snapshot_of(GAP, _trailing()).ttm_period
+    assert (ttm.fiscal_period_end, ttm.period_type) == ("2026-09-30 (TTM)", "ttm")
+    assert (ttm.total_revenue, ttm.net_income, ttm.operating_cash_flow, ttm.free_cash_flow) == (440, 44, 90, -30)
+    assert (ttm.operating_income, ttm.operating_income_before_special_items) == (55, 60)
+
+
+@pytest.mark.parametrize("trailing", [
+    None, (None, None), _trailing(end="2026-06-30"), _trailing(cash_end="2026-06-30"),
+])
+def test_an_older_or_incomplete_total_is_not_used(trailing):
+    assert _snapshot_of(GAP, trailing).ttm_period is None
+
+
+FOUR = ("2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31")
+
+
+def test_four_quarters_go_before_the_total_of_the_source():
+    assert _snapshot_of(FOUR, _trailing()).ttm_period.total_revenue == 400
+
+
+def test_a_newer_total_goes_before_four_older_quarters():
+    ttm = _snapshot_of(FOUR, _trailing(end="2026-12-31")).ttm_period
+    assert (ttm.fiscal_period_end, ttm.total_revenue) == ("2026-12-31 (TTM)", 440)
+
+
+def test_a_newer_total_that_lacks_a_line_is_not_used():
+    income, cash = _trailing(end="2026-12-31")
+    ttm = _snapshot_of(FOUR, (income, cash.drop(index="Capital Expenditure"))).ttm_period
+    assert (ttm.fiscal_period_end, ttm.total_revenue, ttm.capital_expenditure) == ("2026-09-30 (TTM)", 400, 20)
+
+
+@pytest.mark.parametrize("quarters, newest_filed, asked", [
+    (GAP, "2026-09-27", True), (FOUR, None, True), (FOUR, "2026-09-27", False), (FOUR, "2026-12-27", True),
+])
+def test_the_total_is_asked_for_unless_the_quarters_are_known_to_be_complete(quarters, newest_filed, asked):
+    income, cash = _trailing()
+    ticker = SimpleNamespace(
+        info={"mostRecentQuarter": pd.Timestamp(newest_filed).timestamp()} if newest_filed else {}, financials=income, cashflow=cash, balance_sheet=income, ttm_income_stmt=income, ttm_cashflow=cash,
+        quarterly_financials=_statement({"Net Income": 10.0}, *quarters),
+        quarterly_cashflow=_statement({"Operating Cash Flow": 20.0}, *quarters),
+    )
+    with patch("tools.market.financial_autopsy.yf.Ticker", return_value=ticker), \
+            patch("tools.market.financials.adapters.yahoo_currency_source.fetch_currencies", return_value=None):
+        assert (_fetch_autopsy_raw("AAA")[-1] is not None) is asked
+
+
+def test_more_stocks_at_once_than_places_wait_for_their_turn(monkeypatch):
+    def slow(symbol, timeout):
+        time.sleep(0.7)
+        raise RuntimeError(symbol)
+
+    monkeypatch.setattr(autopsy, "_fetch_autopsy_raw", slow)
+    assets = [ResolvedAsset(raw_symbol=s, provider_symbol=s, asset_class=AssetClass.STOCK_US, market="US", confidence="high",
+                            eligible_for_financial_autopsy=True) for s in ("QA", "QB", "QC", "QD", "QE", "QF")]
+    with ThreadPoolExecutor(len(assets)) as pool:
+        codes = {result.error_code for result in pool.map(autopsy.get_financial_autopsy, assets)}
+    assert codes == {"PROVIDER_ERROR"}  # each one was asked for
+
+
+def test_a_full_queue_is_not_remembered_as_a_failure(monkeypatch):
+    asset = ResolvedAsset(raw_symbol="QG", provider_symbol="QG", asset_class=AssetClass.STOCK_US, market="US", confidence="high",
+                          eligible_for_financial_autopsy=True)
+
+    def answer(error):
+        def run(*args, **kwargs):
+            raise error
+        monkeypatch.setattr(autopsy, "_run_with_deadline", run)
+        return autopsy.get_financial_autopsy(asset).error_code
+
+    assert answer(autopsy.ProviderBusyError()) == "PROVIDER_BUSY"
+    assert answer(RuntimeError()) == "PROVIDER_ERROR"

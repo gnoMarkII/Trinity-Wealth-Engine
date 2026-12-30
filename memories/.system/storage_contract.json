@@ -685,6 +685,15 @@
       "expires_on": "2027-09-30"
     },
     {
+      "source": "tools/market/adapters/second_source_adapter.py",
+      "profile": "derived_artifact",
+      "owner": "market-adapter",
+      "reason": "days on which stocks were last compared with the SEC, outside the vault",
+      "target_pattern": "data/second_source.json",
+      "test_id": "test_the_days_outlive_a_restart_and_a_damaged_file",
+      "expires_on": "2027-09-30"
+    },
+    {
       "source": "tools/market/adapters/yahoo_screener_adapter.py",
       "profile": "derived_artifact",
       "owner": "market-adapter",

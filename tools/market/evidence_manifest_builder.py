@@ -203,9 +203,9 @@ def replay_analysis_from_manifest(
 
     rev = val_params.get("base_revenue") or (market_info.get("totalRevenue") if isinstance(market_info, dict) else 0.0) or 0.0
     ebit_margin = val_params.get("base_ebit_margin_pct") or 0.0
-    shares = atomic_snap.shares_outstanding or (market_info.get("sharesOutstanding") if isinstance(market_info, dict) else 1.0) or 1.0
-    cash = val_params.get("total_cash") or (market_info.get("totalCash") if isinstance(market_info, dict) else 0.0) or 0.0
-    debt = val_params.get("total_debt") or (market_info.get("totalDebt") if isinstance(market_info, dict) else 0.0) or 0.0
+    shares = atomic_snap.shares_outstanding or val_params.get("shares_outstanding")
+    cash = val_params.get("total_cash") or 0.0
+    debt = val_params.get("total_debt") or 0.0
     beta = val_params.get("beta") or (market_info.get("beta") if isinstance(market_info, dict) else 1.0) or 1.0
 
     # Fail closed when the live run could not put fundamentals in the trading currency.
@@ -213,7 +213,7 @@ def replay_analysis_from_manifest(
     currency_usable = currency_basis in (None, "same", "converted", "financial_currency_unreported")
 
     reverse_dcf = None
-    if currency_usable and not val_params.get("dcf_disabled") and rev > 0 and ebit_margin > 0:
+    if currency_usable and shares and not val_params.get("dcf_disabled") and rev > 0 and ebit_margin > 0:
         from schemas.macro_schemas import MarketObservable
         # The recorded ERP is the CAPM premium the live run used, not the Fed-model gap.
         # Both markets start from the mature-market premium; the DCF adds the Thai CRP itself.

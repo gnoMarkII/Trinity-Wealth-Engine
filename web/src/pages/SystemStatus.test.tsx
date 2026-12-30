@@ -52,6 +52,18 @@ describe('Data sources', () => {
     expect(within(trouble).getByRole('img')).toHaveAccessibleName('30 วันล่าสุด มีปัญหา 1 จาก 1 วันที่ใช้งาน')
   })
 
+  it('says which figure is far from what the company filed', async () => {
+    const compared = source('equity.second_source', 'เทียบกับงบที่บริษัทส่ง', {
+      status: 'partial', needs_attention: true,
+      problems: [{ item: 'AAA', outcome: 'suspect', reason: 'against filing: newer 2026-11-30, revenue +28%, operating_profit +6%, cash_flow -7%, shares -1200%', since: '2026-12-24T01:00:00+00:00', times: 1 }],
+    })
+    vi.spyOn(api, 'getDataHealth').mockResolvedValue({ ...HEALTH, sources: [compared] })
+    open()
+    expect((await screen.findByText('AAA')).closest('li')).toHaveTextContent(
+      'ค่าน่าสงสัย (บริษัทส่งงบถึง 30 พ.ย. แล้ว แต่ยังใช้งบงวดก่อน, รายได้สูงกว่างบที่บริษัทส่ง 28%, กำไรดำเนินงานสูงกว่างบที่บริษัทส่ง 6%, กระแสเงินสดจากการดำเนินงานต่ำกว่างบที่บริษัทส่ง 7%, จำนวนหุ้นต่ำกว่างบที่บริษัทส่ง 1,200%)',
+    )
+  })
+
   it('gives the share of answering sources that work, leaving out the silent ones', async () => {
     vi.spyOn(api, 'getDataHealth').mockResolvedValue(HEALTH)
     open()

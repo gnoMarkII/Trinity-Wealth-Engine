@@ -12,12 +12,8 @@ from tools.market.financial_autopsy import (
     FinancialAutopsyPeriod,
 )
 from tools.market.quant_engine import PriceSeriesQuality
-from tools.market.equity_quant_tool import (
-    compute_equity_quant_signals,
-    _get_info_cached,
-    _INFO_CACHE,
-    _INFO_ERROR_CACHE,
-)
+from tools.market.company_facts_source import _INFO_CACHE, _INFO_ERROR_CACHE, get_company_info
+from tools.market.equity_quant_tool import compute_equity_quant_signals
 from schemas.macro_schemas import MarketObservable
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 from schemas.micro_quant_schemas import QuantSignals, SmartMoneyFlags
@@ -128,7 +124,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.equity_quant_tool._yf_info")
+    @patch("tools.market.company_facts_source._yf_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_returns_valid_quant_signals_json(
@@ -177,6 +173,8 @@ class TestComputeEquityQuantSignalsHappyPath:
             "totalCash": 200.0,
             "totalStockholderEquity": 3000.0,
             "sharesOutstanding": 100.0,
+            "netIncomeToCommon": 1000.0,
+            "trailingEps": 10.0,
         }
         mock_beta.return_value = (1.2, _VALID_QUALITY)
         mock_vol.return_value = (28.5, _VALID_QUALITY)
@@ -252,7 +250,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.equity_quant_tool._yf_info")
+    @patch("tools.market.company_facts_source._yf_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_th_market_uses_set_benchmark_not_gspc(
@@ -281,7 +279,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.equity_quant_tool._yf_info")
+    @patch("tools.market.company_facts_source._yf_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_us_market_uses_gspc_benchmark(
@@ -310,7 +308,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.equity_quant_tool._yf_info")
+    @patch("tools.market.company_facts_source._yf_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_low_solvency_score_flagged_and_excluded_from_composite(
@@ -356,7 +354,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.equity_quant_tool._yf_info")
+    @patch("tools.market.company_facts_source._yf_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_negative_pe_flags_instead_of_scoring(
@@ -392,22 +390,21 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.equity_quant_tool._yf_info")
+    @patch("tools.market.company_facts_source._yf_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
-    def test_zero_pe_from_autopsy_does_not_silently_fallback_to_info(
+    def test_zero_pe_is_kept_and_not_replaced_by_another_source(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
     ):
-        """autopsy.current_pe == 0.0 เป็นค่า falsy ใน Python — ต้องไม่ถูกมองข้ามไปใช้ info['trailingPE'] แทน"""
+        """P/E 0.0 เป็นค่า falsy ใน Python — ต้องไม่ถูกมองข้ามไปใช้ค่าอื่นแทน และ P/E มาจากทางเข้าเดียว"""
         _INFO_CACHE.clear()
         _INFO_ERROR_CACHE.clear()
         mock_resolve.return_value = _resolved_asset(ticker="ZEROPE")
         autopsy = _autopsy_result(ticker="ZEROPE")
-        autopsy.snapshot.current_pe = 0.0
+        autopsy.snapshot.current_pe = 15.0
         mock_autopsy.return_value = autopsy
-        # ถ้าโค้ดมี falsy-zero bug จะเผลอไปใช้ trailingPE=15.0 นี้แทน ทำให้ value_score ไม่ None
-        mock_info.return_value = {"trailingPE": 15.0}
+        mock_info.return_value = {"trailingPE": 0.0}
         mock_beta.return_value = (None, _INVALID_QUALITY)
         mock_vol.return_value = (None, _INVALID_QUALITY)
         mock_mdd.return_value = (None, _INVALID_QUALITY)
@@ -417,9 +414,7 @@ class TestComputeEquityQuantSignalsHappyPath:
 
         result = compute_equity_quant_signals.invoke({"ticker": "ZEROPE", "market": "US"})
         signals = QuantSignals.model_validate(json.loads(result))
-        # P/E=0.0 ไม่เข้าเงื่อนไข pe<=0 ของ compute_value_score (0.0 ไม่ <= 0 เป็น False เพราะ 0<=0 คือ True จริง)
-        # แต่ประเด็นคือค่าที่ใช้ต้องเป็น 0.0 จาก autopsy ไม่ใช่ 15.0 จาก info ที่หลุดมาแทน
-        assert signals.value_score is None  # pe=0.0 -> เข้า guard "negative_earnings:pe_undefined" (pe<=0)
+        assert (signals.pe_ratio, signals.value_score) == (0.0, None)
         assert "negative_earnings:pe_undefined" in signals.data_quality_flags
 
 
@@ -427,10 +422,10 @@ class TestGetInfoCached:
     def test_caches_successful_result(self):
         _INFO_CACHE.clear()
         _INFO_ERROR_CACHE.clear()
-        with patch("tools.market.equity_quant_tool._yf_info") as mock_yf_info:
+        with patch("tools.market.company_facts_source._yf_info") as mock_yf_info:
             mock_yf_info.return_value = {"shortName": "Test Co"}
-            result1 = _get_info_cached("TESTCO")
-            result2 = _get_info_cached("TESTCO")
+            result1 = get_company_info("TESTCO")
+            result2 = get_company_info("TESTCO")
             assert result1 == {"shortName": "Test Co"}
             assert result2 == {"shortName": "Test Co"}
             mock_yf_info.assert_called_once()
@@ -438,12 +433,12 @@ class TestGetInfoCached:
     def test_caches_failure_short_ttl(self):
         _INFO_CACHE.clear()
         _INFO_ERROR_CACHE.clear()
-        with patch("tools.market.equity_quant_tool._yf_info") as mock_yf_info:
+        with patch("tools.market.company_facts_source._yf_info") as mock_yf_info:
             mock_yf_info.side_effect = RuntimeError("network down")
             with pytest.raises(Exception):
-                _get_info_cached("BADCO")
+                get_company_info("BADCO")
             with pytest.raises(Exception):
-                _get_info_cached("BADCO")
+                get_company_info("BADCO")
             mock_yf_info.assert_called_once()
 
 
@@ -482,7 +477,7 @@ class TestDuPontAndSloanAutopsyIntegration:
             lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=snapshot),
         )
         monkeypatch.setattr(
-            "tools.market.equity_quant_tool._yf_info",
+            "tools.market.company_facts_source._yf_info",
             lambda sym: {"shortName": "DuPont Co", "currentPrice": 100.0, "numberOfAnalystOpinions": 5},
         )
         monkeypatch.setattr("tools.market.equity_quant_tool._get_price_history", lambda *args, **kwargs: pd.DataFrame())
@@ -644,7 +639,7 @@ def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
         "tools.market.equity_quant_tool.get_financial_autopsy",
         lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=immature_snapshot),
     )
-    monkeypatch.setattr("tools.market.equity_quant_tool._yf_info", lambda sym: {"shortName": "Immature Co", "currentPrice": 50.0})
+    monkeypatch.setattr("tools.market.company_facts_source._yf_info", lambda sym: {"shortName": "Immature Co", "currentPrice": 50.0})
     dates = pd.date_range(end=pd.Timestamp("2026-07-01", tz="UTC"), periods=10, freq="B")
     monkeypatch.setattr(
         "tools.market.equity_quant_tool._get_price_history",
@@ -798,7 +793,7 @@ def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(m
         lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=snapshot),
     )
     monkeypatch.setattr(
-        "tools.market.equity_quant_tool._yf_info",
+        "tools.market.company_facts_source._yf_info",
         lambda sym: {
             "shortName": "Intel Corp",
             "sector": "Technology",

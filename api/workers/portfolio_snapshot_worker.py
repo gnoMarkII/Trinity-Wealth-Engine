@@ -41,7 +41,9 @@ class PortfolioDailySnapshotWorker:
         refresh_statements: Optional[Callable[[], None]] = None,
         rebuild_yearly_reports: Optional[Callable[[], None]] = None,
         record_gold_price: Optional[Callable[[], None]] = None,
+        compare_second_source: Optional[Callable[[], None]] = None,
     ) -> None:
+        self._compare_second_source = compare_second_source
         self._record_gold_price = record_gold_price
         self._rebuild_yearly_reports = rebuild_yearly_reports
         self._refresh_statements = refresh_statements
@@ -213,6 +215,8 @@ class PortfolioDailySnapshotWorker:
                 if self._rebuild_yearly_reports is not None:
                     await loop.run_in_executor(None, self._rebuild_yearly_reports)
                 await loop.run_in_executor(None, self.refresh_statements_once_a_day)
+                if self._compare_second_source is not None:
+                    await loop.run_in_executor(None, self._compare_second_source)
             except asyncio.CancelledError:
                 break
             except Exception as exc:

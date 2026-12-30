@@ -127,6 +127,7 @@ async def _running(app: FastAPI):
             get_investor_uow_factory,
             get_net_worth_service,
             get_portfolio_service,
+            get_second_source_service,
             get_thesis_service,
             get_yearly_report_service,
         )
@@ -141,6 +142,7 @@ async def _running(app: FastAPI):
             rebuild_yearly_reports=get_yearly_report_service().rebuild_all_due,
             refresh_statements=get_thesis_service().refresh_statement_figures,
             record_gold_price=lambda: get_net_worth_service().record_gold_price(),
+            compare_second_source=get_second_source_service().compare_all_due,
         )
         app.state.portfolio_snapshot_worker.start()
 

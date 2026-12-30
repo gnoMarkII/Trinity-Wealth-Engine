@@ -10,7 +10,8 @@ import pytest
 from schemas.macro_schemas import MarketObservable
 from schemas.micro_quant_schemas import SmartMoneyFlags
 from tools.market.asset_resolver import AssetClass, ResolvedAsset
-from tools.market.equity_quant_tool import _INFO_CACHE, _INFO_ERROR_CACHE, compute_equity_quant_signals
+from tools.market.company_facts_source import _INFO_CACHE, _INFO_ERROR_CACHE
+from tools.market.equity_quant_tool import compute_equity_quant_signals
 from tools.market.financial_autopsy import (
     FinancialAutopsyFetchResult,
     FinancialAutopsyPeriod,
@@ -97,7 +98,7 @@ def patched(monkeypatch):
     _INFO_ERROR_CACHE.clear()
     monkeypatch.setattr(m + "resolve_asset", lambda *a, **k: asset)
     monkeypatch.setattr(m + "get_financial_autopsy", lambda *a, **k: autopsy)
-    monkeypatch.setattr(m + "_yf_info", lambda *a, **k: dict(_INFO))
+    monkeypatch.setattr("tools.market.company_facts_source._yf_info", lambda *a, **k: dict(_INFO))
     monkeypatch.setattr(m + "_get_price_history", lambda *a, **k: history)
     monkeypatch.setattr(m + "compute_beta", lambda *a, **k: (1.2, good_q))
     monkeypatch.setattr(m + "compute_volatility", lambda *a, **k: (30.0, good_q))
@@ -164,7 +165,36 @@ def test_a_company_without_accounts_still_gets_its_newest_quarter(patched):
     asset, _ = _autopsy()
     m = "tools.market.equity_quant_tool."
     patched.setattr(m + "get_financial_autopsy", lambda *a, **k: FinancialAutopsyFetchResult(asset=asset, status="unavailable", snapshot=None))
-    patched.setattr(m + "_yf_info", lambda *a, **k: {**_INFO, "mostRecentQuarter": 1790726400, "revenueGrowth": 0.68})
+    patched.setattr("tools.market.company_facts_source._yf_info", lambda *a, **k: {**_INFO, "mostRecentQuarter": 1790726400, "revenueGrowth": 0.68})
     signals = json.loads(compute_equity_quant_signals.invoke({"ticker": "TSM", "market": "US"}))
     assert signals["recent_revenue_growth_yoy_pct"] == 68.0
     assert signals["revenue_growth_yoy_pct"] is None
+
+
+def _with_accounts(patched, year, trailing):
+    asset, answer = _autopsy()
+    snapshot = answer.snapshot
+    changed = snapshot.model_copy(update={
+        "statement_currency": "TWD",
+        "periods": [snapshot.periods[0].model_copy(update=year)], "ttm_period": snapshot.ttm_period.model_copy(update=trailing),
+    })
+    patched.setattr("tools.market.equity_quant_tool.get_financial_autopsy", lambda *a, **k: answer.model_copy(update={"snapshot": changed}))
+    patched.setattr(
+        "tools.market.fundamentals_currency.fetch_fx_close", lambda a, b: FxQuote(a, b, _FX_TWD_USD, "2026-12-18", f"{a}{b}=X"),
+    )
+    return _run()
+
+
+def test_every_lease_counts_as_invested_capital(patched):
+    cash = {"cash_and_equivalents": 400_000_000_000}
+    without = _with_accounts(patched, cash, {})["roic_pct"]
+    # Capital: 1.0 + 4.4 - 0.4 = 5 trillion, and 6 trillion with the leases
+    assert _with_accounts(patched, {**cash, "total_debt_with_leases": 2_000_000_000_000}, {})["roic_pct"] == pytest.approx(without * 5 / 6, abs=0.01)
+
+
+def test_the_margin_without_special_items_stands_next_to_the_filed_one(patched):
+    assert _with_accounts(patched, {}, {})["operating_margin_before_special_items"] is None
+    d = _with_accounts(patched, {}, {"operating_income_is_filed": True, "operating_income_before_special_items": 3_000_000_000_000})
+    assert d["gaap_operating_margin"]["value_pct"] == 57.98
+    assert d["gaap_operating_margin"]["source_provenance"] == "Yahoo Finance, as filed"
+    assert d["operating_margin_before_special_items"]["value_pct"] == 60.67

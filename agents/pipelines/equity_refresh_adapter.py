@@ -107,8 +107,11 @@ class DefaultEquitySynthesizerAdapter(EquitySynthesizerPort):
         )
 
     def classify_exception(self, exc: Exception) -> Tuple[str, str]:
+        from core.equity_analytics.narrative_check import MISMATCH_CODE, NarrativeMismatchError
         from core.llm_factory import classify_llm_exception
 
+        if isinstance(exc, NarrativeMismatchError):
+            return MISMATCH_CODE, str(exc)
         return classify_llm_exception(exc)
 
 

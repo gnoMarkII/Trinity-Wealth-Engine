@@ -649,13 +649,67 @@ def test_sec_edgar_company_facts_offline():
     assert snap.symbol == "NVDA"
     assert snap.cik == "0001045810"
     assert "NVIDIA" in snap.entity_name
-    assert snap.revenue_usd is not None
-    assert snap.operating_cash_flow_usd is not None
-    assert snap.free_cash_flow_usd is not None
-    assert snap.free_cash_flow_margin is not None
+    assert (snap.as_of_date, snap.revenue_usd, snap.operating_cash_flow_usd) == ("2026-07-26", 302_970_000_000, 134_360_000_000)
+    # The newest capital expenditure in this file is from 2020
+    assert (snap.capex_usd, snap.free_cash_flow_usd, snap.free_cash_flow_margin) == (None, None, None)
     assert len(snap.facts) >= 5
 
     assert any("un-audited" in lim for lim in snap.limitations)
+
+
+def _sec_snapshot(tmp_path, **lines):
+    """`lines`: tag -> (start, end, value) rows; no start for a balance."""
+    facts = {
+        tag: {"label": tag, "units": {"shares" if "Shares" in tag else "USD": [
+            {"end": end, "val": value, "filed": end, "form": "10-Q", **({"start": start} if start else {})} for start, end, value in rows
+        ]}}
+        for tag, rows in lines.items()
+    }
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps({"entityName": "X", "facts": {"us-gaap": facts}}), encoding="utf-8")
+    return SecEdgarAdapter(facts_fixture_path=path).get_company_facts("NVDA")
+
+
+def _nine_months(year, new, before):
+    return [("2025-01-01", "2025-12-31", year), ("2026-01-01", "2026-09-30", new), ("2025-01-01", "2025-09-30", before)]
+
+
+def test_sec_figures_all_cover_the_same_four_quarters(tmp_path):
+    snap = _sec_snapshot(
+        tmp_path,
+        Revenues=_nine_months(700, 600, 500),  # 800
+        NetCashProvidedByUsedInOperatingActivities=[*_nine_months(150, 110, 90), ("2025-10-01", "2026-09-30", 170)],
+        PaymentsToAcquireProductiveAssets=[*_nine_months(130, 170, 90), ("2025-10-01", "2026-09-30", 210)],
+        LongTermDebtNoncurrent=[(None, "2026-09-30", 340)],
+    )
+    assert (snap.revenue_usd, snap.operating_cash_flow_usd, snap.capex_usd) == (800, 170, 210)
+    assert (snap.free_cash_flow_margin, snap.debt_to_ocf_ratio, snap.as_of_date) == (-0.05, 2.0, "2026-09-30")
+    assert [(f.start, f.val) for f in snap.facts if f.concept_tag == "Revenues"] == [("2025-01-01", 700), ("2026-01-01", 600), ("2025-01-01", 500)]
+
+
+def test_sec_figures_of_another_time_are_left_out(tmp_path):
+    snap = _sec_snapshot(
+        tmp_path,
+        Revenues=_nine_months(700, 600, 500), NetCashProvidedByUsedInOperatingActivities=_nine_months(150, 110, 90),
+        PaymentsToAcquirePropertyPlantAndEquipment=[("2023-01-01", "2023-12-31", 50)],
+        LongTermDebt=[(None, "2022-05-31", 0)], CommonStockSharesOutstanding=[(None, "2019-12-31", 9)],
+    )
+    assert snap.revenue_usd == 800
+    assert (snap.capex_usd, snap.free_cash_flow_margin, snap.long_term_debt_usd, snap.debt_to_ocf_ratio, snap.shares_outstanding) == (None,) * 5
+
+
+def test_sec_revenue_is_all_of_it_not_the_part_from_contracts(tmp_path):
+    snap = _sec_snapshot(
+        tmp_path, Revenues=_nine_months(700, 600, 500),
+        RevenueFromContractWithCustomerExcludingAssessedTax=_nine_months(100, 90, 80),
+        NetCashProvidedByUsedInOperatingActivities=_nine_months(150, 110, 90),
+    )
+    assert snap.revenue_usd == 800
+
+
+def test_sec_figures_without_a_full_year(tmp_path):
+    with pytest.raises(DataUnavailableError):
+        _sec_snapshot(tmp_path, Revenues=[("2026-07-01", "2026-09-30", 100)])
 
 
 def test_sec_edgar_form4_xml_offline():

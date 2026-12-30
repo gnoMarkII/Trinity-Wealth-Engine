@@ -1,0 +1,327 @@
+"""Does the text an AI wrote about a stock agree with the figures it was given?
+
+Only claims that can be compared are looked at: cash or debt, cheap or expensive, a figure next to
+its own name, and any amount that appears nowhere in what the AI was sent. Whatever is worded as a
+condition, a denial or another model's opinion is left alone: a wrong alarm costs a rewrite and may
+hide a good text.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Iterable, Iterator, Mapping, Optional
+
+MISMATCH_CODE = "NARRATIVE_MISMATCH"
+
+_NUMBER = r"[-−+]?\s?\$?\d[\d,]*(?:\.\d+)?"
+_FIGURE = re.compile(rf"(?<![\w.,/$-]){_NUMBER}")
+_ANY_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_SCALES = (
+    (re.compile(r"\s*(?:ล้านล้าน|trillion|T\b)", re.I), 12),
+    (re.compile(r"\s*แสนล้าน"), 11),
+    (re.compile(r"\s*หมื่นล้าน"), 10),
+    (re.compile(r"\s*(?:พันล้าน|billion|bn\b|B\b)", re.I), 9),
+    (re.compile(r"\s*(?:ล้าน|million|mn\b|M\b)", re.I), 6),
+)
+_PER_SHARE = re.compile(r"\s*(?:ดอลลาร์|เหรียญ|บาท|USD|THB)")
+_PERCENT = re.compile(r"\s*(?:%|เปอร์เซ็นต์)")
+_TIMES = re.compile(r"\s*(?:เท่า|x\b)", re.I)
+_OUT_OF_NINE = re.compile(r"\s*(?:/|จาก|out of)\s*9|(?![\d.,%]|\s*(?:%|ปี|ไตรมาส))")
+
+
+@dataclass(frozen=True)
+class _Label:
+    name: str
+    pattern: str
+    keys: tuple[str, ...]
+    unit: str  # "percent" | "money" | "times" | "nine"
+
+
+_LABELS = (
+    _Label("ROIC", r"ROIC", ("roic_pct",), "percent"),
+    _Label("WACC", r"WACC", ("wacc_pct", "raw_wacc_pct", "effective_wacc_pct", "wacc_spread_pct"), "percent"),
+    _Label("F-Score", r"F-?\s?Score", ("f_score",), "nine"),
+    _Label("Interest Coverage", r"Interest Coverage(?: Ratio)?", ("interest_coverage", "interest_coverage_ratio"), "times"),
+    _Label("Net Debt/EBITDA", r"Net Debt\s*(?:/|to)\s*EBITDA", ("net_debt_ebitda",), "times"),
+    _Label(
+        "ราคาปัจจุบัน",
+        r"ราคา(?:ตลาด|หุ้น)*(?:ใน)?ปัจจุบัน",
+        ("raw_analysis_price", "current_stock_price", "current_price", "analysis_price"),
+        "money",
+    ),
+    _Label(
+        "มูลค่าที่แท้จริง (Intrinsic Value)",
+        r"(?:มูลค่าที่แท้จริง|มูลค่าที่เหมาะสม|มูลค่าพื้นฐาน)(?:\s*\(?Intrinsic Value)?|Intrinsic Value",
+        ("intrinsic_value_today", "intrinsic_value_exit_multiple", "alternative_intrinsic_value", "target_price"),
+        "money",
+    ),
+    _Label(
+        "ราคาเป้าหมาย 12 เดือน",
+        r"(?:ราคาเป้าหมาย|เป้าหมายราคา|Target Price)\s*12\s?(?:เดือน|M\b)",
+        (
+            "target_price_12m", "target_price_exit_multiple_12m", "alternative_target_price_12m",
+            "mos_target_price_12m", "consensus_target_price", "target_price",
+        ),
+        "money",
+    ),
+    _Label("Implied Growth", r"Implied Growth", ("market_implied_growth_pct",), "percent"),
+)
+# Words between a name and a number that say the number is not the value of that name.
+_NOT_ITS_VALUE = re.compile(
+    r"กว่า|เหนือ|เกิน|ใต้|ลด|เพิ่ม|ระหว่าง|หาก|ถ้า|เฉลี่ย|เปลี่ยน|ต่าง|ห่าง|ปี|เมื่อ|เทียบ|เกณฑ์|Spread|[A-Za-z]{4,}", re.I
+)
+
+_NET_CASH = re.compile(
+    r"net[\s-]*cash(?!\s*(?:flow|provided|from|used|generated))|(?<!กระแส)เงินสดสุทธิ(?!\s*(?:จาก|ที่ได้|ใช้ไป))", re.I
+)
+_NET_DEBT = re.compile(r"net[\s-]*debt(?!\s*(?:/|to|ต่อ))|หนี้(?:สิน)?สุทธิ(?!\s*(?:/|ต่อ))", re.I)
+_CHEAP = re.compile(r"undervalued|ต่ำกว่ามูลค่า(?:ที่แท้จริง|ที่เหมาะสม|พื้นฐาน)", re.I)
+_DEAR = re.compile(r"overvalued|สูงกว่ามูลค่า(?:ที่แท้จริง|ที่เหมาะสม|พื้นฐาน)", re.I)
+_BUY_HARD = re.compile(r"แนะนำซื้ออย่างยิ่ง|strong buy|เข้าสะสมเต็มที่|all-in|ซื้อเต็มพอร์ต", re.I)
+
+_DENIED = re.compile(r"ไม่|มิ|หาก|ถ้า|กรณี|จนกว่า|รอ|เดิม|ก่อนหน้า|ครั้งก่อน|เปลี่ยนจาก|พลิกจาก|\bnot\b|\bif\b", re.I)
+_SOMEONE_ELSE = re.compile(r"นักวิเคราะห์|consensus|analyst|ตลาดมอง|คู่แข่ง|อุตสาหกรรม", re.I)
+_OTHER_MODEL = re.compile(
+    r"generic|มาตรฐาน|exit multiple|p/e|p/b|gordon|perpetuity|สวนทาง|ขัดแย้ง|แตกต่าง|เห็นต่าง|bull|bear", re.I
+)
+
+_DCF_VALUE = re.compile(r"เป้าหมายราคาตาม\s*dcf|dcf\s*target\s*price|ประเมินมูลค่าด้วย\s*dcf\s*ได้|มูลค่าพื้นฐานจาก\s*dcf", re.I)
+
+_NO_DCF_FLAGS = ("negative_fcf_dcf_unavailable:dcf", "beta_unavailable_dcf_unavailable:dcf")
+_WEAK_DCF_FLAG = "non_actionable_dcf:valuation"
+_WAITING_STANCES = ("HOLD_WAIT", "REDUCE", "INSUFFICIENT_DATA")
+_NO_BUY_HINTS = ("WAIT_DO_NOT_ENTER", "TRIM_OVERWEIGHT")
+
+
+class NarrativeMismatchError(ValueError):
+    """The text still contradicts its own figures after the rewrite, so it must not be shown."""
+
+    def __init__(self, reasons: Iterable[str]):
+        self.reasons = list(reasons)
+        super().__init__("; ".join(self.reasons))
+
+
+def hidden_narrative(code: Optional[str] = None, reasons: Iterable[str] = ()) -> tuple[str, str]:
+    """What stands in place of the analysis and of its summary when there is no text to show."""
+    kept = "ตัวเลขในหน้านี้คำนวณโดยระบบและยังใช้ได้ตามปกติ"
+    if code == MISMATCH_CODE:
+        found = "\n".join(f"- {reason}" for reason in reasons)
+        return (
+            f"จุดที่ยังไม่ตรง หลังให้เขียนใหม่แล้ว 1 ครั้ง\n{found}",
+            f"ซ่อนบทวิเคราะห์ของ AI รอบนี้ เพราะข้อความไม่ตรงกับตัวเลขของระบบ {kept}",
+        )
+    cause = f" ({code})" if code else ""
+    return f"ไม่มีบทวิเคราะห์ของ AI รอบนี้{cause} {kept}", f"ไม่มีบทวิเคราะห์ของ AI รอบนี้ {kept}"
+
+
+def find_mismatches(text: str, figures: Mapping[str, Any], sources: str = "") -> list[str]:
+    """Every claim in ``text`` that ``figures`` contradict, in Thai, without repeats.
+
+    ``sources`` is everything the AI was sent. Amounts are looked up there as well, because the news
+    may hold figures of its own.
+    """
+    if not figures:
+        return []
+    found = [
+        *_cash_or_debt(text, figures),
+        *_cheap_or_dear(text, figures),
+        *_labelled(text, figures),
+        *_upside_sign(text, figures),
+        *_unknown_amounts(text, figures, sources),
+        *_buy_against_stance(text, figures),
+    ]
+    return list(dict.fromkeys(found))
+
+
+def uses_missing_dcf(text: str, figures: Mapping[str, Any]) -> Optional[str]:
+    """"missing" or "weak" when the text leans on a DCF value the system does not have or trust."""
+    flags = figures.get("data_quality_flags") or ()
+    kind = "missing" if any(f in flags for f in _NO_DCF_FLAGS) else "weak" if _WEAK_DCF_FLAG in flags else None
+    return kind if kind and next(_claims(_DCF_VALUE, text, (_DENIED, 30, 0)), None) else None
+
+
+def _walk(data: Any, key: str = "") -> Iterator[tuple[str, Any]]:
+    if isinstance(data, Mapping):
+        for name, value in data.items():
+            yield from _walk(value, str(name))
+    elif isinstance(data, (list, tuple)):
+        for value in data:
+            yield from _walk(value, key)
+    else:
+        yield key, data
+
+
+def _decimal(value: Any) -> Optional[Decimal]:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    number = Decimal(str(value))
+    return number if number.is_finite() else None
+
+
+def _values(figures: Mapping[str, Any], keys: Iterable[str]) -> list[Decimal]:
+    wanted = set(keys)
+    return [n for k, v in _walk(figures) if k in wanted and (n := _decimal(v)) is not None]
+
+
+def _section(figures: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    value = figures.get(name)
+    return value if isinstance(value, Mapping) else {}
+
+
+def _read(written: str) -> tuple[Decimal, Decimal]:
+    """The number and the size of one step of its last digit."""
+    number = Decimal(re.sub(r"[\s$,+]", "", written).replace("−", "-"))
+    return number, Decimal(1).scaleb(int(number.as_tuple().exponent))
+
+
+def _scale(after: str) -> int:
+    return next((power for pattern, power in _SCALES if pattern.match(after)), 0)
+
+
+def _near(text: str, match: re.Match[str], before: int, after: int = 0) -> str:
+    return text[max(0, match.start() - before):match.start()] + " " + text[match.end():match.end() + after]
+
+
+def _quote(text: str, start: int, end: int) -> str:
+    return re.sub(r"\s+", " ", text[max(0, start):end]).strip()
+
+
+def _amount(value: Decimal) -> str:
+    size = abs(value)
+    if size >= Decimal(10) ** 9:
+        return f"{size / Decimal(10) ** 9:,.2f} พันล้าน"
+    return f"{size / Decimal(10) ** 6:,.2f} ล้าน" if size >= Decimal(10) ** 6 else f"{size:,.2f}"
+
+
+def _claims(pattern: re.Pattern[str], text: str, *exempt: tuple[re.Pattern[str], int, int]) -> Iterator[re.Match[str]]:
+    for match in pattern.finditer(text):
+        if not any(rule.search(_near(text, match, before, after)) for rule, before, after in exempt):
+            yield match
+
+
+def _cash_or_debt(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    reverse = _section(figures, "reverse_dcf_result")
+    cash, debt = _decimal(reverse.get("net_cash")), _decimal(reverse.get("net_debt"))
+    if (cash is None) == (debt is None):
+        return
+    size = cash if cash is not None else debt
+    wrong, said, real = (_NET_DEBT, "หนี้สุทธิ", "เงินสดสุทธิ") if cash is not None else (_NET_CASH, "เงินสดสุทธิ", "หนี้สุทธิ")
+    right = _NET_CASH if cash is not None else _NET_DEBT
+    if not size:
+        return
+    # Both words side by side explain the idea; a minus sign after the word turns it around.
+    turned = re.compile(r"^\s*\)?\s*(?:ที่)?(?:ติดลบ|เป็นลบ|negative|[-−]\d)", re.I)
+    for match in _claims(wrong, text, (_DENIED, 20, 0)):
+        after = text[match.end():match.end() + 25]
+        if turned.match(after) or right.search(_near(text, match, 25, 25)):
+            continue
+        yield f"ข้อความเขียนว่ามี{said} แต่ตัวเลขของระบบคือ{real} {_amount(size)}"
+        break
+    for match in right.finditer(text):
+        written = re.match(rf"[^\d\n]{{0,30}}?({_NUMBER})", text[match.end():match.end() + 60])
+        if not written:
+            continue
+        power = _scale(text[match.end() + written.end():])
+        if not power or _NOT_ITS_VALUE.search(written.group()[:written.start(1)]):
+            continue
+        number, step = _read(written.group(1))
+        unit = Decimal(10) ** power
+        if abs(abs(number) * unit - size) >= step * unit:
+            yield f"ข้อความเขียนว่า{real} {_amount(number * unit)} แต่ตัวเลขของระบบคือ {_amount(size)}"
+
+
+def _cheap_or_dear(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    reverse, generic = _section(figures, "reverse_dcf_result"), _section(figures, "dcf_result")
+    verdict = next(
+        (v for v in (reverse.get("valuation_verdict"), generic.get("valuation_verdict")) if v and v != "unavailable"), None
+    )
+    if verdict == "fairly_valued":
+        price, value = _decimal(reverse.get("current_stock_price")), _decimal(reverse.get("intrinsic_value_today"))
+        if price is None or value is None or price == value:
+            return
+        verdict = "overvalued" if price > value else "undervalued"
+        real = f"ราคา {price:,.2f} {'สูง' if price > value else 'ต่ำ'}กว่ามูลค่าที่คำนวณได้ {value:,.2f}"
+    else:
+        real = "ราคาสูงกว่ามูลค่า (Overvalued)" if verdict == "overvalued" else "ราคาต่ำกว่ามูลค่า (Undervalued)"
+    wrong = {"overvalued": _CHEAP, "undervalued": _DEAR}.get(str(verdict))
+    if wrong is None:
+        return
+    said = "ถูกกว่า" if wrong is _CHEAP else "แพงกว่า"
+    for _ in _claims(wrong, text, (_DENIED, 30, 0), (_SOMEONE_ELSE, 60, 30), (_OTHER_MODEL, 60, 40)):
+        yield f"ข้อความเขียนว่าราคาหุ้น{said}มูลค่า แต่ผลของระบบคือ{real}"
+        return
+
+
+def _in_unit(unit: str, written: str, after: str) -> bool:
+    if unit == "percent":
+        return bool(_PERCENT.match(after))
+    if unit == "times":
+        return bool(_TIMES.match(after))
+    if unit == "nine":
+        return bool(_OUT_OF_NINE.match(after))
+    return not _scale(after) and ("$" in written or bool(_PER_SHARE.match(after)))
+
+
+def _labelled(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    for label in _LABELS:
+        known = _values(figures, label.keys)
+        if not known:
+            continue
+        for match in re.finditer(rf"(?:{label.pattern})([^\d\n;]{{0,30}}?)({_NUMBER})", text, re.I):
+            after = text[match.end():match.end() + 15]
+            if _NOT_ITS_VALUE.search(match.group(1)) or not _in_unit(label.unit, match.group(2), after):
+                continue
+            number, step = _read(match.group(2))
+            if any(abs(abs(value) - abs(number)) < step for value in known):
+                continue
+            unit = {"percent": "%", "times": " เท่า", "nine": "/9"}.get(label.unit, "")
+            yield f"ข้อความเขียน {label.name} เป็น {abs(number):,}{unit} แต่ตัวเลขของระบบคือ {known[0]:,}{unit}"
+
+
+def _upside_sign(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    known = [n for k, v in _walk(figures) if "upside" in k and (n := _decimal(v)) is not None]
+    for match in re.finditer(rf"Upside([^\d\n;]{{0,30}}?)({_NUMBER})", text, re.I):
+        gap = match.group(1)
+        if _NOT_ITS_VALUE.search(gap) or not _PERCENT.match(text[match.end():match.end() + 5]):
+            continue
+        number, step = _read(match.group(2))
+        if number < 0 or re.search(r"ลบ|[-−]", gap):
+            continue
+        same_size = [value for value in known if abs(abs(value) - number) < step]
+        if same_size and all(value < 0 for value in same_size):
+            yield f"ข้อความเขียน Upside เป็นบวก {number:,}% แต่ตัวเลขของระบบคือ {same_size[0]:,}%"
+
+
+def _unknown_amounts(text: str, figures: Mapping[str, Any], sources: str) -> Iterator[str]:
+    """Amounts with decimals and a unit that are nowhere in what the AI was sent."""
+    known = {abs(n) for _, v in _walk(figures) if (n := _decimal(v)) is not None}
+    written_down = [sources, *(v for _, v in _walk(figures) if isinstance(v, str))]
+    for source in written_down:
+        for match in _ANY_NUMBER.finditer(source):
+            number = Decimal(match.group().replace(",", ""))
+            known.add(number)
+            if power := _scale(source[match.end():match.end() + 12]):
+                known.add(number * Decimal(10) ** power)
+    for match in _FIGURE.finditer(text):
+        written, after = match.group(), text[match.end():match.end() + 15]
+        percent, power = bool(_PERCENT.match(after)), _scale(after)
+        if "." not in written:
+            continue
+        if not (percent or power or "$" in written or _TIMES.match(after) or _PER_SHARE.match(after)):
+            continue
+        number, step = _read(written)
+        number, unit = abs(number), Decimal(10) ** power
+        tried = [(number, step), (number * unit, step * unit)]
+        if percent:
+            tried.append((number / 100, step / 100))
+        if not any(abs(value - size) < gap for size, gap in tried for value in known):
+            yield f"ตัวเลข “{_quote(text, match.start() - 25, match.end() + 10)}” ไม่มีอยู่ในข้อมูลที่ส่งให้ AI"
+
+
+def _buy_against_stance(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    stance = _section(figures, "deterministic_scorecard").get("action_stance")
+    hint = _section(figures, "portfolio_context").get("position_action_hint")
+    held_back = stance if stance in _WAITING_STANCES else hint if hint in _NO_BUY_HINTS else None
+    if held_back and next(_claims(_BUY_HARD, text, (_DENIED, 20, 0), (_SOMEONE_ELSE, 60, 30)), None):
+        yield f"ข้อความชวนซื้อเต็มที่ แต่ท่าทีของระบบคือ {held_back}"

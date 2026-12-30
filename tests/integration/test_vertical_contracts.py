@@ -377,10 +377,10 @@ def test_flow2_performance_service_fx_entitlement_and_csv_roundtrip(isolated_por
 
 def test_flow3_autopsy_to_dupont_sloan_waterfall_and_quant_signals_json(monkeypatch, tmp_vault):
     """FinancialAutopsySnapshot flows through real dupont_accrual + quant_scoring + QuantSignals JSON."""
-    from tools.market import equity_quant_tool as eqt
+    from tools.market import company_facts_source, equity_quant_tool as eqt
 
-    eqt._INFO_CACHE.clear()
-    eqt._INFO_ERROR_CACHE.clear()
+    company_facts_source._INFO_CACHE.clear()
+    company_facts_source._INFO_ERROR_CACHE.clear()
 
     resolved = ResolvedAsset(
         raw_symbol="ACME",
@@ -466,7 +466,7 @@ def test_flow3_autopsy_to_dupont_sloan_waterfall_and_quant_signals_json(monkeypa
     monkeypatch.setattr(eqt, "resolve_asset", lambda *args, **kwargs: resolved)
     monkeypatch.setattr(eqt, "get_financial_autopsy", lambda *args, **kwargs: autopsy_res)
     monkeypatch.setattr(
-        eqt,
+        company_facts_source,
         "_yf_info",
         lambda *args, **kwargs: {
             "shortName": "Acme Corp",

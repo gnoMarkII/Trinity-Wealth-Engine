@@ -1,16 +1,19 @@
 """Reads up to ten years of the accounts of a company from all its yearly reports at the SEC."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 
 from core.data_health import watched
 from core.equity_analytics.advantage import FEWEST_YEARS, YearOfAccounts
+from core.equity_analytics.filed_facts import (
+    NET_INCOME, OPERATING_CASH_FLOW, OPERATING_PROFIT, REVENUE, TOTAL_REVENUE, last_four_quarters, latest_filed, read_amounts,
+)
+from core.equity_analytics.second_source import FiledFigures
 from tools.market.financials.adapters.edgar_subclient import EdgarSubclient
 
 FORMS = ("10-K", "20-F", "40-F")
-PROFIT = ("OperatingIncomeLoss", "ProfitLossFromOperatingActivities")
 BEFORE_TAX = (
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
@@ -20,12 +23,14 @@ INTEREST = ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDe
 OTHER_BEFORE_TAX = (*BEFORE_TAX, "ProfitLossBeforeTax")
 OTHER_INTEREST = (*INTEREST, "InterestPaidNet", "InterestPaid", "FinanceCosts")
 BESIDE_BUSINESS = ("InterestIncomeExpenseNonoperatingNet", "OtherNonoperatingIncomeExpense")
-REVENUE = (
-    "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax",
-    "SalesRevenueNet", "SalesRevenueGoodsNet", "Revenue", "RevenueFromContractsWithCustomers",
+SHARE_COUNTS = (
+    "EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding",
+    "WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic",
 )
 CURRENT_LIABILITIES = ("LiabilitiesCurrent", "CurrentLiabilities")
 
+RECENT_COUNT_DAYS = 200  # before the newest accounts; companies stop giving a count when they add a share class
+RECENT_QUARTERS = timedelta(days=300)  # what is in use can be some quarters behind
 SAME_YEAR_DAYS = 60  # some reports give the end of one year as December 31 and as the Sunday near it
 
 Facts = Mapping[str, Mapping[str, Any]]  # tag -> what the SEC says about it
@@ -103,7 +108,7 @@ def accounts_of(facts: Facts) -> List[YearOfAccounts]:
     currency = _currency(facts)
     assets = _yearly(facts, "Assets", currency)
     newest = sorted(assets)[-10:]
-    reported = profit = _first(facts, PROFIT, currency)
+    reported = profit = _first(facts, OPERATING_PROFIT, currency)
     before_interest = _before_interest(facts, BEFORE_TAX, INTEREST, currency)
     # One way for all years, because a change of the way would look like a change of the profit
     if sum(end in before_interest for end in newest) > sum(end in profit for end in newest):
@@ -131,6 +136,56 @@ def accounts_of(facts: Facts) -> List[YearOfAccounts]:
             year = max(year, kept.pop(), key=_lines)
         kept.append(year)
     return kept
+
+
+def _share_counts(facts: Facts, accounts_at: date) -> Tuple[Decimal, ...]:
+    """The newest count of each kind. None for a company abroad, whose reports count ordinary shares, not ADRs."""
+    newest = []
+    for tag in SHARE_COUNTS:
+        entries = [
+            (date.fromisoformat(e["end"]), str(e.get("filed", "")), str(e.get("start", "")), str(e.get("form", "")), Decimal(str(e["val"])))
+            for e in facts.get(tag, {}).get("units", {}).get("shares", ()) if e.get("val")
+        ]
+        if entries and (accounts_at - max(entries)[0]).days <= RECENT_COUNT_DAYS:
+            newest.append(max(entries))
+    if not newest or max(newest)[3].split("/")[0] in ("20-F", "40-F", "6-K"):
+        return ()
+    return tuple(count for *_, count in newest)
+
+
+def _by_four_quarters(facts: Facts, tags: Sequence[str], currency: str, ends: Sequence[date]) -> Yearly:
+    line = {tag: latest_filed(amount for amount, _ in read_amounts(facts, tag, currency)) for tag in tags}
+    totals = {end: [total.amount for total in last_four_quarters(line, end)] for end in ends}
+    # A part of the revenue is smaller than all of it; of the other lines the first name is the right one
+    return {end: max(found) if tags is TOTAL_REVENUE else found[0] for end, found in totals.items() if found}
+
+
+def filed_figures(facts: Facts) -> FiledFigures:
+    currency = _currency(facts)
+    filed_on: Dict[date, str] = {}  # the end of each period, and when it was first reported
+    for tag in NET_INCOME:
+        for amount, _ in read_amounts(facts, tag, currency):
+            if amount.start:
+                filed_on[amount.end] = min(filed_on.get(amount.end, amount.filed), amount.filed)
+    newest = max(filed_on, default=None)
+    ends = [end for end in filed_on if newest - end <= RECENT_QUARTERS]
+    revenue: Yearly = {}
+    for tag in TOTAL_REVENUE:
+        for end, amount in _yearly(facts, tag, currency).items():
+            revenue[end] = max(amount, revenue.get(end, amount))  # a part of the revenue is smaller than all of it
+    accounts_at = max((date.fromisoformat(e["end"]) for e in facts.get("Assets", {}).get("units", {}).get(currency, ())), default=date.min)
+
+    def amounts(tags: Sequence[str], years: Yearly) -> Yearly:
+        return {**_by_four_quarters(facts, tags, currency, ends), **years}
+
+    return FiledFigures(
+        currency, amounts(TOTAL_REVENUE, revenue), amounts(NET_INCOME, _first(facts, NET_INCOME, currency)),
+        _share_counts(facts, accounts_at),
+        operating_profit=amounts(OPERATING_PROFIT, _first(facts, OPERATING_PROFIT, currency)),
+        operating_cash_flow=amounts(OPERATING_CASH_FLOW, _first(facts, OPERATING_CASH_FLOW, currency)),
+        newest_period_end=newest,
+        newest_filed_on=date.fromisoformat(filed_on[newest]) if newest and filed_on[newest] else None,
+    )
 
 
 def _lines(year: YearOfAccounts) -> int:
@@ -163,3 +218,8 @@ class YearlyAccounts:
         """Raises when the SEC does not answer. Companies abroad report under names of another standard."""
         found = self._facts(symbol)
         return accounts_of({**found.get("ifrs-full", {}), **found.get("us-gaap", {})})
+
+    def filed(self, symbol: str) -> FiledFigures:
+        """Raises when the SEC does not answer."""
+        found = self._facts(symbol)
+        return filed_figures({**found.get("dei", {}), **found.get("ifrs-full", {}), **found.get("us-gaap", {})})

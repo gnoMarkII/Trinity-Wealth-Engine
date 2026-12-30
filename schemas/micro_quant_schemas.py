@@ -522,6 +522,11 @@ class QuantSignals(BaseModel):
     downside_pct: Optional[float] = None
     raw_analysis_price: Optional[float] = None
     raw_analysis_price_str: Optional[str] = None
+    # Price ratios: tools/market/company_facts_source.py. Older saved analyses have none.
+    pe_ratio: Optional[float] = None
+    forward_pe: Optional[float] = None
+    pb_ratio: Optional[float] = None
+    ev_ebitda: Optional[float] = Field(default=None, description="None for lenders and insurers, and when value or EBITDA is not positive")
     # Growth
     revenue_growth_yoy_pct: Optional[float] = None
     net_income_growth_yoy_pct: Optional[float] = None
@@ -533,7 +538,7 @@ class QuantSignals(BaseModel):
     payout_ratio_pct: Optional[float] = None
     dividend_score: Optional[float] = None
     # Solvency — Risk Gate แยกจาก Composite Score (ดู compute_solvency_score docstring)
-    de_ratio_pct: Optional[float] = Field(default=None, description="debtToEquity จาก yfinance ตรงๆ (150.0 = D/E 1.5x)")
+    de_ratio_pct: Optional[float] = Field(default=None, description="หนี้รวมสัญญาเช่าทุกแบบต่อส่วนผู้ถือหุ้น เป็น % (150.0 = D/E 1.5x)")
     current_ratio: Optional[float] = None
     solvency_score: Optional[float] = None
     # Cash Flow & Capital Quality
@@ -595,6 +600,7 @@ class QuantSignals(BaseModel):
     atomic_market_snapshot: Optional[AtomicMarketSnapshot] = None
     metric_basis: dict[str, str] = Field(default_factory=dict)
     gaap_operating_margin: Optional[MarginMetricItem] = None
+    operating_margin_before_special_items: Optional[MarginMetricItem] = None  # only when it differs from the filed one
     non_gaap_operating_margin: Optional[MarginMetricItem] = None
     historical_gaap_operating_margin: Optional[MarginMetricItem] = None
     provider_ebit_margin: Optional[MarginMetricItem] = None

@@ -2286,11 +2286,11 @@ def get_company_profile_service() -> CompanyProfileService:
 
     from tools.market.adapters.company_profile_adapter import CompanyProfileSource, FileCompanyProfileStore
     from tools.market.adapters.yearly_accounts_adapter import YearlyAccounts
-    from tools.market.equity_quant_tool import _get_info_cached
+    from tools.market.company_facts_source import get_company_info
 
     return CompanyProfileService(
         resolver=MarketAssetResolverAdapter(),
-        source=CompanyProfileSource(_get_info_cached, get_revenue_parts().reports, YearlyAccounts().of),
+        source=CompanyProfileSource(get_company_info, get_revenue_parts().reports, YearlyAccounts().of),
         # Can be fetched again, so backups skip it
         store=FileCompanyProfileStore(Path(__file__).resolve().parents[1] / "data" / "cache" / "company_profiles"),
         clock=lambda: datetime.now(timezone.utc),
@@ -2394,6 +2394,21 @@ def get_equity_analyst_service() -> EquityAnalystApplicationService:
 def get_equity_query_service() -> EquityResearchQueryService:
     """Compose the read-only Equity Vault query service."""
     return EquityResearchQueryService(query_port=EquityVaultQueryAdapter())
+
+
+def get_second_source_service():
+    """Compares the figures behind the analyses with the SEC's, once a week for each stock."""
+    from application.equity.second_source_service import SecondSourceService
+    from tools.market.adapters.second_source_adapter import ComparedDaysFile, figures_in_use
+    from tools.market.adapters.yearly_accounts_adapter import YearlyAccounts
+
+    return SecondSourceService(
+        portfolios=get_portfolio_service(),
+        analyses=get_equity_query_service().list_latest,
+        in_use=figures_in_use,
+        filed=YearlyAccounts().filed,
+        days=ComparedDaysFile(Path(__file__).resolve().parents[1] / "data" / "second_source.json"),
+    )
 
 
 def get_asset_resolver() -> MarketAssetResolverAdapter:
@@ -3455,7 +3470,7 @@ def get_manager_chat_service(request: Request = None):
                         "pe_ratio": quant.get("pe_ratio"),
                         "forward_pe": quant.get("forward_pe"),
                         "pb_ratio": quant.get("pb_ratio"),
-                        "ev_ebitda": quant.get("ev_ebitda") if quant.get("ev_ebitda") is not None else (rdcf.get("implied_exit_ebitda_multiple") if rdcf.get("implied_exit_ebitda_multiple") is not None else dcf.get("implied_exit_ebitda_multiple")),
+                        "ev_ebitda": quant.get("ev_ebitda"),
                         "roe_pct": quant.get("roe_pct") if quant.get("roe_pct") is not None else dupont.get("roe_pct"),
                         "roic_pct": quant.get("roic_pct"),
                         "revenue_growth_yoy_pct": quant.get("revenue_growth_yoy_pct") if quant.get("revenue_growth_yoy_pct") is not None else quant.get("revenue_growth_yoy"),

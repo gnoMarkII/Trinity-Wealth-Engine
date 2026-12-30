@@ -172,8 +172,8 @@ def test_sector_adjusted_value_score_and_th_peers():
     general_bank_score = compute_value_score(pe=pe_bank, sector="General")
     assert bank_score < general_bank_score, "Banking sector should penalize P/E above 15 more heavily than general"
 
-    # 2. Thai Peer Valuation Baskets (mock _get_peer_info_cached to avoid live network)
-    with patch("tools.market.peer_valuation._get_peer_info_cached", return_value={"trailingPE": 8.0, "enterpriseToEbitda": 6.5}):
+    # 2. Thai Peer Valuation Baskets (mock get_company_info to avoid live network)
+    with patch("tools.market.peer_valuation.get_company_info", return_value={"trailingPE": 8.0, "enterpriseToEbitda": 6.5}):
         peer_metrics = fetch_peer_metrics(
             sector="Banking",
             exclude_ticker="SCB.BK",

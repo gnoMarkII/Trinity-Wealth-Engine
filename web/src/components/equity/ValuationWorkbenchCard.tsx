@@ -43,6 +43,7 @@ interface Props {
   piotroski?: PiotroskiProps | null
   qualityMetrics?: CapitalQualityProps | null
   gaapOperatingMargin?: MarginMetricItemDTO | null
+  marginBeforeSpecialItems?: MarginMetricItemDTO | null
   nonGaapOperatingMargin?: MarginMetricItemDTO | null
   providerEbitMargin?: MarginMetricItemDTO | null
   valuationMarginSourceUsed?: string | null
@@ -61,6 +62,7 @@ export default function ValuationWorkbenchCard({
   piotroski,
   qualityMetrics,
   gaapOperatingMargin,
+  marginBeforeSpecialItems,
   nonGaapOperatingMargin,
   providerEbitMargin,
   valuationMarginSourceUsed,
@@ -437,6 +439,7 @@ export default function ValuationWorkbenchCard({
         dcfDiscrepancyWarning={dcfDiscrepancyWarning}
         invalidationReasons={invalidationReasons}
         gaapOperatingMargin={gaapOperatingMargin}
+        marginBeforeSpecialItems={marginBeforeSpecialItems}
         nonGaapOperatingMargin={nonGaapOperatingMargin}
         providerEbitMargin={providerEbitMargin}
         valuationMarginSourceUsed={valuationMarginSourceUsed}

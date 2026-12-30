@@ -25,7 +25,16 @@ const SHOWN_PROBLEMS = 6
 const WHEN = new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const DAY = new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 
+const FILED: Record<string, string> = { revenue: 'รายได้', operating_profit: 'กำไรดำเนินงาน', profit: 'กำไรสุทธิ', cash_flow: 'กระแสเงินสดจากการดำเนินงาน', shares: 'จำนวนหุ้น' }
+
 function reasonText(reason: string): string {
+  if (reason.startsWith('against filing: ')) {
+    const newer = /newer (\d{4}-\d\d-\d\d)/.exec(reason)?.[1]
+    const differences = [...reason.matchAll(/(\w+) ([+-])(\d+)%/g)].map(([, figure = '', sign, percent]) => (
+      `${FILED[figure] ?? figure}${sign === '+' ? 'สูง' : 'ต่ำ'}กว่างบที่บริษัทส่ง ${Number(percent).toLocaleString('en-US')}%`
+    ))
+    return [...(newer ? [`บริษัทส่งงบถึง ${DAY.format(new Date(newer))} แล้ว แต่ยังใช้งบงวดก่อน`] : []), ...differences].join(', ')
+  }
   const moved = /^moved (.+)$/.exec(reason)
   if (moved) return `เปลี่ยน ${moved[1]} จากค่าก่อนหน้า`
   const http = /^HTTP (\d+)$/.exec(reason)

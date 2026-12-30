@@ -22,6 +22,7 @@ from schemas.micro_quant_schemas import (
 )
 
 from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
+from core.equity_analytics.narrative_check import MISMATCH_CODE, NarrativeMismatchError, hidden_narrative
 from core.portfolio.security_identity import bare_symbol, classify_asset_type
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
 
@@ -425,6 +426,14 @@ def build_fallback_equity_output(
     if not quant_data or "ticker" not in quant_data:
         return None
 
+    if isinstance(error, NarrativeMismatchError):
+        error_code = MISMATCH_CODE
+        analysis, summary = hidden_narrative(MISMATCH_CODE, error.reasons)
+    else:
+        error_code = "LLM_UNAVAILABLE"
+        analysis = f"ตัวเลขรีเฟรชแล้ว แต่ narrative ยังสร้างไม่ได้ (LLM_UNAVAILABLE: {str(error)})"
+        summary = "ตัวเลขรีเฟรชแล้ว แต่ narrative ยังสร้างไม่ได้"
+
     signals = QuantSignals.model_validate(quant_data)
     fallback_sentiment = EquitySentimentContext(
         evaluated_at=datetime.now(timezone.utc).isoformat(),
@@ -443,8 +452,10 @@ def build_fallback_equity_output(
             if narrative_data
             else fallback_sentiment
         ),
-        narrative_analysis=f"ตัวเลขรีเฟรชแล้ว แต่ narrative ยังสร้างไม่ได้ (LLM_UNAVAILABLE: {str(error)})",
-        base_case_summary="ตัวเลขรีเฟรชแล้ว แต่ narrative ยังสร้างไม่ได้",
+        narrative_analysis=analysis,
+        base_case_summary=summary,
+        narrative_status="unavailable",
+        error_code=error_code,
         piotroski_breakdown=signals.piotroski_breakdown,
         reverse_dcf_result=signals.reverse_dcf_result,
         tactical_setup=signals.tactical_setup,

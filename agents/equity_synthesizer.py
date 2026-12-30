@@ -1,5 +1,6 @@
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from core.equity_analytics.narrative_check import NarrativeMismatchError
 from core.logger import get_logger
 from core.prompt_harness import get_harness
 from schemas.micro_quant_schemas import EquityNarrativeOutput
@@ -16,6 +17,9 @@ def invoke_equity_synthesizer(
 
     LLM เห็นเฉพาะ quant_json/narrative_json ที่ validate ผ่านมาแล้วเป็น read-only context
     เขียนได้แค่ narrative text ตาม EquityNarrativeOutput schema — ไม่มี field ตัวเลขให้แตะเลย
+
+    Raises:
+        NarrativeMismatchError: the text still contradicts the figures after one rewrite.
     """
     from validators.structured_output_retry import invoke_with_retry
 
@@ -38,7 +42,7 @@ def invoke_equity_synthesizer(
         log.warning("equity_synthesizer: failed to parse quant_json for observable registry: %s", exc)
         quant_data = {}
 
-    narrative, _ = invoke_with_retry(
+    narrative, quality = invoke_with_retry(
         model=model,
         messages=messages,
         output_schema=EquityNarrativeOutput,
@@ -46,4 +50,7 @@ def invoke_equity_synthesizer(
         max_retries=1,
         agent_name="equity_synthesizer",
     )
+    contradictions = getattr(quality, "blocking_issues", None)
+    if contradictions:
+        raise NarrativeMismatchError(contradictions)
     return narrative

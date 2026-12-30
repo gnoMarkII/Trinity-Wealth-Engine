@@ -6,13 +6,12 @@
 ไม่รวมใน composite_score — เป็น contextual indicator แยกต่างหาก (ดู schemas/micro_quant_schemas.py)
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-import time
 from typing import Dict, List, Optional, Tuple
 
 from langsmith import traceable
 
 from core.logger import get_logger
-from .core import _yf_info
+from tools.market.company_facts_source import get_company_info, read_company_facts
 from .quant_scoring import _linear_score
 from core.portfolio.security_identity import same_security
 
@@ -50,44 +49,13 @@ _TH_SECTOR_PEER_BASKETS: Dict[str, List[str]] = {
 
 _MIN_VALID_PEERS = 2
 
-# TTL cache แยกของไฟล์นี้ (ไม่แชร์กับ equity_quant_tool.py) — peer เดิมถูกเรียกซ้ำบ่อยข้าม ticker
-# ที่วิเคราะห์ (เช่น MSFT เป็น peer ของหุ้น Technology แทบทุกตัว) จึง cache ไว้ลดโหลดจริง
-_PEER_INFO_CACHE: Dict[str, Tuple[dict, float]] = {}
-_PEER_INFO_ERROR_CACHE: Dict[str, float] = {}
-_PEER_INFO_SUCCESS_TTL_SECONDS = 6 * 3600
-_PEER_INFO_ERROR_TTL_SECONDS = 60.0
-
-
-def _get_peer_info_cached(symbol: str) -> dict:
-    now = time.time()
-    if symbol in _PEER_INFO_CACHE:
-        info, ts = _PEER_INFO_CACHE[symbol]
-        if now - ts < _PEER_INFO_SUCCESS_TTL_SECONDS:
-            return info
-        del _PEER_INFO_CACHE[symbol]
-
-    if symbol in _PEER_INFO_ERROR_CACHE:
-        ts = _PEER_INFO_ERROR_CACHE[symbol]
-        if now - ts < _PEER_INFO_ERROR_TTL_SECONDS:
-            raise RuntimeError(f"cached failure for peer {symbol}")
-        del _PEER_INFO_ERROR_CACHE[symbol]
-
-    try:
-        info = _yf_info(symbol)
-    except Exception:
-        _PEER_INFO_ERROR_CACHE[symbol] = now
-        raise
-
-    _PEER_INFO_CACHE[symbol] = (info, now)
-    return info
-
 
 @traceable(run_type="tool")
 def fetch_peer_metrics(sector: Optional[str], exclude_ticker: str, market: str = "US") -> List[dict]:
-    """ดึง trailingPE/enterpriseToEbitda ของ peer ใน sector basket เดียวกัน (ตัด self ออก)
+    """ดึง P/E ของ peer ใน sector basket เดียวกัน (ตัด self ออก)
 
     Returns:
-        list[dict]: แต่ละ dict มี {symbol, pe, ev_ebitda} — ข้าม peer ที่ดึงข้อมูลไม่สำเร็จ (ไม่ error ทั้งชุด)
+        list[dict]: แต่ละ dict มี {symbol, pe} — ข้าม peer ที่ดึงข้อมูลไม่สำเร็จ (ไม่ error ทั้งชุด)
     """
     if not sector:
         return []
@@ -107,14 +75,8 @@ def fetch_peer_metrics(sector: Optional[str], exclude_ticker: str, market: str =
     results: List[dict] = []
     for peer_symbol in peers:
         try:
-            info = _get_peer_info_cached(peer_symbol)
-            # Yahoo divides a value in the trading currency by EBITDA in the reporting one.
-            mixed = (info.get("financialCurrency") or info.get("currency")) != info.get("currency")
-            results.append({
-                "symbol": peer_symbol,
-                "pe": info.get("trailingPE"),
-                "ev_ebitda": None if mixed else info.get("enterpriseToEbitda"),
-            })
+            pe = read_company_facts(get_company_info(peer_symbol)).trailing_pe
+            results.append({"symbol": peer_symbol, "pe": float(pe) if pe is not None else None})
         except Exception as e:
             log.warning("fetch_peer_metrics: failed to fetch peer %s: %s", peer_symbol, e)
             continue

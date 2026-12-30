@@ -9,6 +9,7 @@ import pandas as pd
 import yfinance as yf
 
 from core.data_health import check, watched
+from tools.market.company_facts_source import read_company_facts
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 
 log = logging.getLogger(__name__)
@@ -60,18 +61,11 @@ class YFinancePositionReviewAdapter:
                 info = answer.got(tk.info or {})
             result["company_name"] = info.get("shortName") or info.get("longName") or clean_ticker
             
-            f_eps = info.get("forwardEps")
-            if f_eps is not None:
-                result["forward_eps"] = float(f_eps)
-                
-            t_pe = info.get("trailingPE")
-            if t_pe is not None:
-                result["trailing_pe"] = float(t_pe)
-                
-            f_pe = info.get("forwardPE")
-            if f_pe is not None:
-                result["forward_pe"] = float(f_pe)
-                
+            facts = read_company_facts(info)
+            result["forward_eps"] = float(facts.forward_eps) if facts.forward_eps is not None else None
+            result["trailing_pe"] = float(facts.trailing_pe) if facts.trailing_pe is not None else None
+            result["forward_pe"] = float(facts.forward_pe) if facts.forward_pe is not None else None
+
             rev_g = info.get("revenueGrowth")
             if rev_g is not None:
                 result["revenue_growth_pct"] = float(rev_g) * 100.0
@@ -98,7 +92,7 @@ class YFinancePositionReviewAdapter:
 
             # Yahoo does not say which currency reported EPS is in, so it can only be compared with
             # the price when the company reports in the currency it trades in.
-            if info.get("currency") and info.get("currency") == info.get("financialCurrency"):
+            if facts.one_currency:
                 try:
                     result.update(_history_cache.get_or_set(clean_ticker, lambda: _load_history(clean_ticker)))
                 except Exception as exc:

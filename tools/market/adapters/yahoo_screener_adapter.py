@@ -20,6 +20,7 @@ from core.equity_screener.eligibility import MIN_MARKET_CAP
 from core.equity_screener.models import AnnualHistory, AnnualRow, DividendHistory, DividendPayment, MarketData, UniverseMember
 from core.equity_screener.recipes import PROVIDER_FACTORS
 from tools._atomic_io import _atomic_write_to
+from tools.market.company_facts_source import read_company_facts, with_total_revenue
 from tools.market.fx_quote import FxQuote, fetch_fx_close
 from tools.market.yahoo_session import get_yahoo_session
 
@@ -50,7 +51,7 @@ _ROW_LABELS: Dict[str, tuple[str, tuple[str, ...]]] = {
     "operating_reported": ("income_stmt", ("Total Operating Income As Reported",)),
     "pretax_income": ("income_stmt", ("Pretax Income",)),
     "interest_expense": ("income_stmt", ("Interest Expense",)),
-    "revenue": ("income_stmt", ("Total Revenue", "Operating Revenue")),
+    "revenue": ("income_stmt", ("Total Revenue",)),
     "gross_profit": ("income_stmt", ("Gross Profit",)),
     "operating_cash_flow": ("cashflow", ("Operating Cash Flow",)),
     "capex": ("cashflow", ("Capital Expenditure",)),
@@ -150,19 +151,20 @@ class YahooScreenerAdapter:
         return MarketData(members, orders)
 
     def _member(self, q: Dict[str, Any], sector: str, is_reit: bool, is_manager: bool) -> UniverseMember:
+        facts = read_company_facts(q, "USD")
         return UniverseMember(
             symbol=q["symbol"],
             name=q.get("longName") or q.get("shortName") or q["symbol"],
             sector=sector,
             price=_dec(q.get("regularMarketPrice")),
-            market_cap=_dec(q.get("marketCap")),
+            market_cap=facts.market_value.amount if facts.market_value is not None else None,
             avg_daily_volume=_dec(q.get("averageDailyVolume3Month")),
-            reporting_currency=q.get("financialCurrency"),
+            reporting_currency=facts.quoted_accounts_currency,
             is_reit=is_reit,
             is_asset_manager=is_manager,
             has_earnings_date=q.get("earningsTimestamp") is not None,
             next_earnings=_next_earnings(q, self._today()),
-            trailing_pe=_dec(q.get("trailingPE")),
+            trailing_pe=facts.trailing_pe,
             dividend_yield_pct=_dec(q.get("dividendYield")),
             change_52w_pct=_dec(q.get("fiftyTwoWeekChangePercent")),
             avg_price_50d=_dec(q.get("fiftyDayAverage")),
@@ -317,7 +319,7 @@ class YahooAnnualAccountsAdapter:
                 for symbol, rows in zip(missing, pool.map(self._fetch, missing)):
                     # Yahoo sometimes answers with nothing for a company it has; the saved accounts stay then.
                     if rows or (rows is not None and not cache.get(symbol, {}).get("rows")):
-                        cache[symbol] = {"fetched_on": as_of.isoformat(), "rows": rows}
+                        cache[symbol] = {"fetched_on": as_of.isoformat(), "rows": rows, "total_revenue": True}
             self._cache_file.parent.mkdir(parents=True, exist_ok=True)
             _atomic_write_to(self._cache_file, json.dumps(cache))
         out: Dict[str, AnnualHistory] = {}
@@ -328,7 +330,9 @@ class YahooAnnualAccountsAdapter:
         return out
 
     def _is_fresh(self, entry: Optional[Dict[str, Any]], as_of: date) -> bool:
-        if not entry or any(not {"currency", *_ROW_LABELS} <= row.keys() for row in entry["rows"]):  # saved before a line was kept
+        if not entry or "total_revenue" not in entry:  # saved while another line stood in for the revenue
+            return False
+        if any(not {"currency", *_ROW_LABELS} <= row.keys() for row in entry["rows"]):  # saved before a line was kept
             return False
         keep = self.KEEP if entry["rows"] else self.KEEP_EMPTY
         return as_of - date.fromisoformat(entry["fetched_on"]) < keep
@@ -342,7 +346,7 @@ class YahooAnnualAccountsAdapter:
         except Exception as exc:
             log.warning("Yahoo accounts failed for %s: %s", symbol, type(exc).__name__)
             return None
-        income = frames["income_stmt"]
+        income = frames["income_stmt"] = with_total_revenue(frames["income_stmt"])
         rows: List[Dict[str, Optional[str]]] = []
         for column in [] if income is None else income.columns:
             row: Dict[str, Optional[str]] = {"fiscal_end": str(column)[:10], "currency": currencies.get(str(column)[:10])}

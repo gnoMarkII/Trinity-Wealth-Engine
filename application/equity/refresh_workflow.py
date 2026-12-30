@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from application.equity.refresh_ports import EquityRefreshPorts
 from application.jobs.ports import JobRepositoryPort
+from core.equity_analytics.narrative_check import hidden_narrative
 from core.equity_analytics.net_position import net_position
 from schemas.micro_quant_schemas import (
     MicroQuantOutput,
@@ -96,6 +97,13 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
         return obj
 
     return _sanitize(data)
+
+
+def _leave_without_narrative(output: Any, code: Optional[str], reasons: Any = ()) -> None:
+    """Keep the figures and say why there is no text, instead of leaving "still being written"."""
+    output.narrative_status = "unavailable"
+    output.error_code = code
+    output.narrative_analysis, output.base_case_summary = hidden_narrative(code, reasons)
 
 
 def execute_equity_refresh_workflow(
@@ -262,7 +270,7 @@ def execute_equity_refresh_workflow(
             ports.news.persist_news(clean_ticker, news_text)
 
         if not payload.narrative_requested:
-            provisional_output.narrative_status = "unavailable"
+            _leave_without_narrative(provisional_output, None)
             if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
                 ports.vault.write_sidecar(provisional_output)
             return "done", None
@@ -273,8 +281,7 @@ def execute_equity_refresh_workflow(
         is_llm_ready, preflight_msg = ports.synthesizer.check_preflight()
         if not is_llm_ready:
             log.info("LLM preflight failed for narrative generation: %s", preflight_msg)
-            provisional_output.narrative_status = "unavailable"
-            provisional_output.error_code = "LLM_UNAVAILABLE"
+            _leave_without_narrative(provisional_output, "LLM_UNAVAILABLE")
             if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
                 ports.vault.write_sidecar(provisional_output)
             job_repo.append_job_log(
@@ -341,8 +348,7 @@ def execute_equity_refresh_workflow(
             log.warning("Equity narrative synthesis failed [%s]: %s", err_code, exc)
 
             failed_output = provisional_output.model_copy()
-            failed_output.narrative_status = "unavailable"
-            failed_output.error_code = err_code
+            _leave_without_narrative(failed_output, err_code, getattr(exc, "reasons", ()))
 
             if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
                 ports.vault.write_sidecar(failed_output)

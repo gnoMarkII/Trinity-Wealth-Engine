@@ -875,7 +875,12 @@ describe('ValuationWorkbenchCard', () => {
     expect(screen.getByText('-45%')).toBeInTheDocument()
     expect(screen.getByText('+15%')).toBeInTheDocument()
   })
+
+  it('shows the margin without special items only when there is one', () => {
+    const margin = (value_pct: number) => ({ value_pct, period_end: '2026-09-30 (TTM)', period_type: 'TTM' as const, definition: '', source_provenance: 'Yahoo Finance' })
+    const { rerender } = render(<ValuationWorkbenchCard reverseDcf={mockReverseDcf} gaapOperatingMargin={margin(61.2)} currency="$" />)
+    expect(screen.queryByText('Before Special Items')).not.toBeInTheDocument()
+    rerender(<ValuationWorkbenchCard reverseDcf={mockReverseDcf} gaapOperatingMargin={margin(61.2)} marginBeforeSpecialItems={margin(65.1)} currency="$" />)
+    expect(screen.getByText('Before Special Items').parentElement).toHaveTextContent('65.1%')
+  })
 })
-
-
-

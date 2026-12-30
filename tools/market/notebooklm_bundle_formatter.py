@@ -1736,6 +1736,7 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
         if sec_fin.get("revenue_usd") is not None or sec_fin.get("operating_cash_flow_usd") is not None:
             lines.extend([
                 f"### Key Reported Summary Metrics ({sec_ccy})",
+                "- **Period:** the last four quarters up to the as-of date; debt and shares on that date",
                 f"- **Revenue:** `{_fmt_num(sec_fin.get('revenue_usd'), prefix=sec_prefix, default='N/A')}`",
                 f"- **Operating Cash Flow:** `{_fmt_num(sec_fin.get('operating_cash_flow_usd'), prefix=sec_prefix, default='N/A')}`",
                 f"- **Capital Expenditures:** `{_fmt_num(sec_fin.get('capex_usd'), prefix=sec_prefix, default='N/A')}`",
@@ -1750,8 +1751,8 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
         if isinstance(sec_facts, list) and sec_facts:
             lines.extend([
                 "### SEC EDGAR XBRL Reported Facts (10-K / 10-Q Provenance)",
-                "| Concept Tag | Label | Form | FY / FP | Value | Unit | Period End | Filed | Accession |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                "| Concept Tag | Label | Form | FY / FP | Value | Unit | Period Start | Period End | Filed | Accession |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
             ])
             for sf in sec_facts:
                 if not isinstance(sf, dict):
@@ -1762,7 +1763,7 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
                 val_str = _fmt_num(raw_val, prefix="$" if "USD" in unit.upper() else "", fmt=",.2f" if isinstance(raw_val, float) and abs(raw_val) < 1000 else ",.0f", default="N/A") if isinstance(raw_val, (int, float)) else str(raw_val or "N/A")
                 lines.append(
                     f"| `{sf.get('concept_tag', 'N/A')}` | {sf.get('label', '-')} | `{sf.get('form', '-')}` | "
-                    f"`{fy_fp}` | `{val_str}` | `{unit}` | `{sf.get('end', '-')}` | `{sf.get('filed', '-')}` | `{sf.get('accn', '-')}` |"
+                    f"`{fy_fp}` | `{val_str}` | `{unit}` | `{sf.get('start') or '-'}` | `{sf.get('end', '-')}` | `{sf.get('filed', '-')}` | `{sf.get('accn', '-')}` |"
                 )
             lines.append("")
 

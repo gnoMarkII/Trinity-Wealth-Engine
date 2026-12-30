@@ -510,8 +510,9 @@ def _extract_numeric_facts_and_flags(
             ("price_percentile_5y", _first_non_none(qs.get("price_percentile_5y"), equity_data.get("price_percentile_5y"))),
             (
                 "implied_exit_ebitda_multiple",
-                _first_non_none(rdcf.get("implied_exit_ebitda_multiple"), dcf.get("implied_exit_ebitda_multiple"), qs.get("ev_ebitda"), equity_data.get("ev_ebitda")),
+                _first_non_none(rdcf.get("implied_exit_ebitda_multiple"), dcf.get("implied_exit_ebitda_multiple")),
             ),
+            ("ev_ebitda", qs.get("ev_ebitda")),
             ("pe_ratio", _first_non_none(qs.get("pe_ratio"), equity_data.get("pe_ratio"))),
             (net_name, _fmt_compact_money(net_size, prefix=mcap_ccy_prefix) if net_size is not None else None),
             ("terminal_growth_pct", _first_non_none(rdcf.get("terminal_growth_pct"), dcf.get("terminal_growth_pct"))),

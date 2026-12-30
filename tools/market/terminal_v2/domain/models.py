@@ -845,7 +845,7 @@ class SecCompanyFactsSnapshot:
     limitations: Tuple[str, ...] = (
         "Derived from company-filed XBRL reports (Form 10-K and 10-Q) via SEC EDGAR.",
         "Quarterly figures (10-Q) are un-audited management disclosures.",
-        "Debt is a balance sheet stock as of period end; cash flow is a flow metric over the period.",
+        "Revenue and cash flows cover the four quarters up to the as-of date; long-term debt is what there was on that date.",
     )
     # Currency of every money figure above, also of those named `_usd`: Imperial Oil files in CAD.
     reporting_currency: str = "USD"

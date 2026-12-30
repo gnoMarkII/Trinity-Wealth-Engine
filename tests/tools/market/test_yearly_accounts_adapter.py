@@ -141,3 +141,84 @@ def test_a_company_without_figures_has_none_and_a_silent_sec_raises(monkeypatch)
     with pytest.raises(TimeoutError):
         facts_from_sec("T03")
     assert asked == [1, 2, 3]
+
+
+def _count(end, val, form="10-Q"):
+    return {"end": end, "val": val, "form": form, "filed": end}
+
+
+def _company(shares, **tags):
+    return {"dei": {}, "us-gaap": {**_facts(**{**_balance(), **tags}), **{tag: {"units": {"shares": rows}} for tag, rows in shares.items()}}}
+
+
+def test_figures_to_compare_with():
+    filed = YearlyAccounts(lambda symbol: _company(
+        {"CommonStockSharesOutstanding": [_count("2026-09-30", 40), _count("2026-12-31", 50)],
+         "WeightedAverageNumberOfDilutedSharesOutstanding": [{**_count("2026-12-31", 52), "start": "2026-10-01"}]},
+        Revenues=[_entry(2026, 800)], RevenueFromContractWithCustomerExcludingAssessedTax=[_entry(2025, 700), _entry(2026, 600)],
+        NetIncomeLoss=[_entry(2026, 90)], ProfitLoss=[_entry(2026, 99)],
+    )).filed("AAA")
+    assert filed.currency == "USD"
+    assert filed.revenue == {date(2025, 12, 31): 700, date(2026, 12, 31): 800}  # all of it, not a part
+    assert filed.net_income == {date(2026, 12, 31): 90}  # without the part that others own
+    assert filed.share_counts == (50, 52)
+
+
+def test_a_share_count_that_the_company_stopped_giving_is_left_out():
+    old = {"CommonStockSharesOutstanding": [_count("2019-12-31", 40)]}
+    assert YearlyAccounts(lambda symbol: _company(old)).filed("AAA").share_counts == ()
+
+
+def test_ordinary_shares_of_a_company_abroad_are_not_compared_with_adrs():
+    shares = {"CommonStockSharesOutstanding": [_count("2026-12-31", 800, "20-F")]}
+    assert YearlyAccounts(lambda symbol: _company(shares)).filed("AAA").share_counts == ()
+
+
+def test_no_figures_at_the_sec():
+    filed = YearlyAccounts(lambda symbol: {}).filed("FUND")
+    assert (filed.revenue, filed.net_income, filed.share_counts) == ({}, {}, ())
+
+
+def test_a_bank_earns_more_than_its_contracts_with_customers():
+    facts = _company({}, RevenueFromContractWithCustomerExcludingAssessedTax=[_entry(2026, 40)], RevenuesNetOfInterestExpense=[_entry(2026, 72)])
+    assert YearlyAccounts(lambda symbol: facts).filed("BANK").revenue == {date(2026, 12, 31): 72}
+
+
+def test_the_filed_operating_profit():
+    facts = _company({}, OperatingIncomeLoss=[_entry(2026, 28)])
+    assert YearlyAccounts(lambda symbol: facts).filed("AAA").operating_profit == {date(2026, 12, 31): 28}
+
+
+def test_the_filed_operating_cash_flow():
+    facts = _company({}, NetCashProvidedByUsedInOperatingActivities=[_entry(2026, 35)])
+    assert YearlyAccounts(lambda symbol: facts).filed("AAA").operating_cash_flow == {date(2026, 12, 31): 35}
+
+
+def _period(start, end, val, filed):
+    return {"start": start, "end": end, "val": val, "form": "10-Q", "filed": filed}
+
+
+def _nine_months(now, before):
+    return [
+        _period("2025-01-01", "2025-09-30", before, "2025-11-01"), _entry(2025, before + 25),
+        _period("2026-01-01", "2026-09-30", now, "2026-11-01"),
+    ]
+
+
+def test_four_quarters_are_the_year_and_what_changed_since():
+    filed = YearlyAccounts(lambda symbol: _company(
+        {}, Revenues=_nine_months(90, 75), RevenueFromContractWithCustomerExcludingAssessedTax=_nine_months(60, 50),
+        NetIncomeLoss=_nine_months(9, 6), NetCashProvidedByUsedInOperatingActivities=_nine_months(30, 20),
+    )).filed("AAA")
+    end = date(2026, 9, 30)
+    assert filed.revenue[end] == 115  # 100 + 90 - 75, all of it and not the part from contracts
+    assert (filed.net_income[end], filed.operating_cash_flow[end]) == (34, 55)
+    assert filed.revenue[date(2025, 12, 31)] == 100
+
+
+def test_the_newest_report_and_the_day_it_came():
+    again = _period("2026-01-01", "2026-09-30", 9, "2027-11-01")  # repeated a year later
+    filed = YearlyAccounts(lambda symbol: _company({}, NetIncomeLoss=[*_nine_months(9, 6), again])).filed("AAA")
+    assert (filed.newest_period_end, filed.newest_filed_on) == (date(2026, 9, 30), date(2026, 11, 1))
+    nothing = YearlyAccounts(lambda symbol: {}).filed("FUND")
+    assert (nothing.newest_period_end, nothing.newest_filed_on) == (None, None)

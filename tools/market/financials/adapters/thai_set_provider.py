@@ -6,6 +6,7 @@ from typing import Any, Callable, Literal, Optional
 import pandas as pd
 import yfinance as yf
 
+from tools.market.company_facts_source import with_operating_income_as_filed, with_total_revenue
 from tools.market.financials.domain.calculations import (
     calc_yoy_growth,
     compute_ratios_and_charts,
@@ -133,17 +134,19 @@ class ThaiSetFinancialProvider(FinancialStatementProviderPort):
         try:
             t = self._ticker_factory(provider_symbol)
 
-            q_inc = getattr(t, "quarterly_income_stmt", None)
+            q_inc = with_total_revenue(getattr(t, "quarterly_income_stmt", None))
             q_bs = getattr(t, "quarterly_balance_sheet", None)
             q_cf = getattr(t, "quarterly_cashflow", None)
 
-            a_inc = getattr(t, "income_stmt", None)
+            a_inc = with_total_revenue(getattr(t, "income_stmt", None))
             a_bs = getattr(t, "balance_sheet", None)
             a_cf = getattr(t, "cashflow", None)
 
             if (q_inc is None or q_inc.empty) and (a_inc is None or a_inc.empty):
                 log.warning("yfinance returned empty financials for %s", provider_symbol)
                 return None
+            if self._market == "US":
+                q_inc, a_inc = with_operating_income_as_filed(q_inc), with_operating_income_as_filed(a_inc)
 
             annual = next((df for df in (a_inc, a_bs, a_cf) if df is not None and not df.empty), None)
             year_ends = [

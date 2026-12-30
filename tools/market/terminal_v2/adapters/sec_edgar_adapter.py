@@ -10,7 +10,7 @@ Strict Domain & Compliance Invariants:
 4. User-Agent is explicitly configured to adhere to SEC fair access rules.
 5. Thread-safe rate pacing (<= 8 req/s) with exponential backoff on HTTP 429.
 """
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import json
 import logging
 import os
@@ -22,6 +22,19 @@ from typing import Any, Dict, List, Optional, Tuple
 import xml.etree.ElementTree as ET
 import requests
 
+from core.equity_analytics.filed_facts import (
+    CAPITAL_EXPENDITURE,
+    LONG_TERM_DEBT,
+    NET_INCOME,
+    OPERATING_CASH_FLOW,
+    OPERATING_PROFIT,
+    TOTAL_REVENUE,
+    FiledAmount,
+    balance_at,
+    last_four_quarters,
+    latest_filed,
+    read_amounts,
+)
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 from tools.market.terminal_v2.domain.calculations import (
     calculate_financial_ratios,
@@ -73,18 +86,56 @@ TICKER_TO_CIK: Dict[str, str] = {
     "FTNT": "0001262039",
 }
 
-# Concept priority lists (aliases)
-CONCEPT_TAGS = {
-    "revenue": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"],
-    "net_income": ["NetIncomeLoss"],
-    "operating_income": ["OperatingIncomeLoss"],
-    "ocf": ["NetCashProvidedByUsedInOperatingActivities"],
-    "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
-    "long_term_debt": ["LongTermDebtNoncurrent", "LongTermDebt", "LongTermDebtAndCapitalLeaseObligations"],
-    "rnd": ["ResearchAndDevelopmentExpense"],
-    "share_repurchase": ["PaymentsForRepurchaseOfCommonStock"],
-    "shares_outstanding": ["CommonStockSharesOutstanding"],
+# Each line's names at the SEC, the preferred one first. Amounts over a period, and what there was at the end of it.
+FLOWS: Dict[str, Tuple[str, ...]] = {
+    "revenue": TOTAL_REVENUE,
+    "net_income": NET_INCOME,
+    "operating_income": OPERATING_PROFIT,
+    "ocf": OPERATING_CASH_FLOW,
+    "capex": CAPITAL_EXPENDITURE,
+    "rnd": ("ResearchAndDevelopmentExpense",),
+    "share_repurchase": ("PaymentsForRepurchaseOfCommonStock",),
 }
+BALANCES: Dict[str, Tuple[str, ...]] = {
+    "long_term_debt": LONG_TERM_DEBT,
+    "shares_outstanding": ("CommonStockSharesOutstanding",),
+}
+DECIDE_THE_PERIOD = ("revenue", "ocf")  # not every company files its capital expenditure under a common name
+
+
+def _currency_in_use(us_gaap: Dict[str, Any]) -> str:
+    newest: Dict[str, Tuple[date, int]] = {}
+    for tag in (*TOTAL_REVENUE, *OPERATING_CASH_FLOW):
+        for unit in us_gaap.get(tag, {}).get("units", {}):
+            ends = [amount.end for amount, _ in read_amounts(us_gaap, tag, unit)]
+            if ends and re.fullmatch(r"[A-Z]{3}", unit):
+                newest[unit] = max(newest.get(unit, (date.min, 0)), (max(ends), len(ends)))
+    return max(newest, key=lambda unit: newest[unit], default="USD")
+
+
+def _line(us_gaap: Dict[str, Any], tags: Tuple[str, ...], unit: str, rows: Dict[FiledAmount, SecFact]) -> Dict[str, List[FiledAmount]]:
+    """The amounts under each name of a line, and in `rows` where each one was filed."""
+    line: Dict[str, List[FiledAmount]] = {}
+    for tag in tags:
+        amounts = []
+        for amount, e in read_amounts(us_gaap, tag, unit):
+            amounts.append(amount)
+            rows[amount] = SecFact(
+                concept_tag=tag, label=us_gaap[tag].get("label") or tag, val=float(e["val"]), unit=unit, form=e.get("form", ""),
+                fy=e.get("fy"), fp=e.get("fp"), start=e.get("start"), end=e["end"], filed=e.get("filed"), accn=e.get("accn"),
+            )
+        if amounts:
+            line[tag] = latest_filed(amounts)
+    return line
+
+
+def _newest_common_end(lines: List[Dict[str, List[FiledAmount]]]) -> Optional[date]:
+    """The newest day to which the lines have four quarters, all of them if there is such a day within a year."""
+    ends = sorted({a.end for line in lines for amounts in line.values() for a in amounts if a.start}, reverse=True)
+    recent = [end for end in ends if ends[0] - end <= timedelta(days=380)]
+    have = {end: sum(bool(last_four_quarters(line, end)) for line in lines) for end in recent}
+    best = max(recent, key=lambda end: (have[end], end), default=None)
+    return best if best is not None and have[best] else None
 
 
 class _SecRateLimiter:
@@ -209,83 +260,39 @@ class SecEdgarAdapter(SecFinancialsPort, SecInsiderTradesPort):
         if not us_gaap:
             raise DataUnavailableError(f"No US-GAAP facts found for {symbol} (CIK {cik_10})", capability="sec-edgar", source="SEC EDGAR")
 
-        def _pick_latest_fact(concepts: List[str]) -> Optional[Tuple[str, SecFact]]:
-            candidate_facts: List[SecFact] = []
-            for concept in concepts:
-                if concept not in us_gaap:
-                    continue
-                units = us_gaap[concept].get("units", {})
-                label = us_gaap[concept].get("label", concept)
-                for unit_name, entries in units.items():
-                    if not entries:
-                        continue
-                    # Pick entry with latest end date, then latest filed date
-                    sorted_entries = sorted(
-                        entries,
-                        key=lambda e: (e.get("end", ""), e.get("filed", "")),
-                        reverse=True,
-                    )
-                    best = sorted_entries[0]
-                    val = best.get("val")
-                    if val is not None:
-                        sec_fact = SecFact(
-                            concept_tag=concept,
-                            label=label,
-                            val=float(val),
-                            unit=unit_name,
-                            form=best.get("form", ""),
-                            fy=best.get("fy"),
-                            fp=best.get("fp"),
-                            start=best.get("start"),
-                            end=best.get("end"),
-                            filed=best.get("filed"),
-                            accn=best.get("accn"),
-                        )
-                        candidate_facts.append(sec_fact)
-            if not candidate_facts:
-                return None
-            # Return candidate with the most recent end date
-            best_fact = sorted(candidate_facts, key=lambda f: (f.end or "", f.filed or ""), reverse=True)[0]
-            return best_fact.concept_tag, best_fact
+        # Each line in one currency, the one of the newest revenue: some companies changed it over the years.
+        currency = _currency_in_use(us_gaap)
+        rows: Dict[FiledAmount, SecFact] = {}
+        flows = {name: _line(us_gaap, tags, currency, rows) for name, tags in FLOWS.items()}
+        end = _newest_common_end([flows[name] for name in DECIDE_THE_PERIOD])
+        if end is None:
+            raise DataUnavailableError(f"No yearly or quarterly figures found for {symbol} (CIK {cik_10})", capability="sec-edgar", source="SEC EDGAR")
 
-        collected_facts: List[SecFact] = []
-        metrics_vals: Dict[str, Optional[float]] = {}
-        facts_by_metric: Dict[str, SecFact] = {}
+        found: Dict[str, float] = {}
+        used: List[FiledAmount] = []
+        for name, line in flows.items():
+            totals = last_four_quarters(line, end)
+            if totals:
+                # A tag for a part of the revenue is smaller than the one for all of it
+                total = max(totals, key=lambda t: t.amount) if name == "revenue" else totals[0]
+                found[name] = float(total.amount)
+                used.extend(total.parts)
+        for name, tags in BALANCES.items():
+            unit = "shares" if name == "shares_outstanding" else currency
+            balance = balance_at(_line(us_gaap, tags, unit, rows), end)
+            if balance is not None:
+                found[name] = float(balance.amount)
+                used.append(balance)
 
-        for m_key, aliases in CONCEPT_TAGS.items():
-            result = _pick_latest_fact(aliases)
-            if result:
-                _, fact = result
-                collected_facts.append(fact)
-                metrics_vals[m_key] = fact.val
-                facts_by_metric[m_key] = fact
-            else:
-                metrics_vals[m_key] = None
-
-        # Figures in another currency than the newest one cannot be combined with it.
-        money = [f for f in collected_facts if re.fullmatch(r"[A-Z]{3}", f.unit)]
-        currency = max(money, key=lambda f: (f.end or "", f.filed or "")).unit if money else "USD"
-        for m_key, fact in facts_by_metric.items():
-            if fact in money and fact.unit != currency:
-                metrics_vals[m_key] = None
-
-        rev = metrics_vals.get("revenue")
-        ocf = metrics_vals.get("ocf")
-        capex = metrics_vals.get("capex")
-        debt = metrics_vals.get("long_term_debt")
+        rev, ocf, capex, debt = (found.get(name) for name in ("revenue", "ocf", "capex", "long_term_debt"))
 
         fcf, fcf_margin, debt_to_ocf = calculate_financial_ratios(rev, ocf, capex, debt)
-
-        latest_as_of = ""
-        for f in collected_facts:
-            if f.end and f.end > latest_as_of:
-                latest_as_of = f.end
 
         return SecCompanyFactsSnapshot(
             symbol=symbol,
             cik=cik_10,
             entity_name=entity_name,
-            facts=tuple(collected_facts),
+            facts=tuple(rows[amount] for amount in used),
             revenue_usd=rev,
             operating_cash_flow_usd=ocf,
             capex_usd=capex,
@@ -294,9 +301,9 @@ class SecEdgarAdapter(SecFinancialsPort, SecInsiderTradesPort):
             reporting_currency=currency,
             long_term_debt_usd=debt,
             debt_to_ocf_ratio=debt_to_ocf,
-            shares_outstanding=metrics_vals.get("shares_outstanding"),
+            shares_outstanding=found.get("shares_outstanding"),
             source="SEC EDGAR (companyfacts)",
-            as_of_date=latest_as_of or datetime.utcnow().strftime("%Y-%m-%d"),
+            as_of_date=end.isoformat(),
             fetched_at=time.time(),
             is_stale=False,
             stale_reason=None,

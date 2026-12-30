@@ -627,11 +627,11 @@ def test_api_sec_financials(client):
     assert data["symbol"] == "NVDA"
     assert data["cik"] == "0001045810"
     assert data["entity_name"] == "NVIDIA CORP"
-    assert data["revenue_usd"] == 177837000000.0
-    assert data["operating_cash_flow_usd"] is not None
-    assert data["capex_usd"] is not None
-    assert data["free_cash_flow_usd"] is not None
-    assert data["free_cash_flow_margin"] is not None
+    assert (data["as_of_date"], data["revenue_usd"]) == ("2026-07-26", 302970000000.0)
+    assert data["operating_cash_flow_usd"] == 134360000000.0
+    assert data["long_term_debt_usd"] == 32366000000.0
+    assert data["debt_to_ocf_ratio"] == 0.2409
+    assert data["capex_usd"] is None and data["free_cash_flow_margin"] is None  # none filed for these quarters in this file
     assert len(data["facts"]) > 0
     assert "companyfacts" in data["source"]
     assert any("un-audited" in lim.lower() for lim in data["limitations"])

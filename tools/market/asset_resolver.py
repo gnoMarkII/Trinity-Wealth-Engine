@@ -6,11 +6,10 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from threading import BoundedSemaphore
 import time
 import requests
-import yfinance as yf
 from pydantic import BaseModel
 from core.data_health import Outcome, report, watched
 from core.logger import get_logger
-from tools.market.yahoo_session import get_yahoo_session
+from tools.market.yahoo_session import get_yahoo_session, read_info
 
 log = get_logger(__name__)
 
@@ -112,7 +111,7 @@ _FAILED_CACHE_TTL_SECONDS = 60.0
 
 @watched("equity.lookup", item="symbol")
 def _fetch_yf_info_blocking(symbol: str) -> dict:
-    return yf.Ticker(symbol, session=get_yahoo_session()).info
+    return read_info(symbol, get_yahoo_session())
 
 
 def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
@@ -137,7 +136,7 @@ def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
             del _VERIFY_FAILED_CACHE[clean_sym]
 
     try:
-        info = _run_with_deadline(_fetch_yf_info_blocking, (clean_sym,), timeout_sec=3.0, admission_timeout=0.2)
+        info = _run_with_deadline(_fetch_yf_info_blocking, (clean_sym,), timeout_sec=6.0, admission_timeout=6.0)
     except ProviderBusyError as e:
         log.debug("verify_asset_metadata busy for %s: %s", clean_sym, e)
         return None

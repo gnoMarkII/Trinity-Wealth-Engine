@@ -18,7 +18,7 @@ def _usd_telecom_info():
 
 
 def _run(patched, beta, corr):
-    patched.setattr(_M + "_yf_info", lambda *a, **k: _usd_telecom_info())
+    patched.setattr("tools.market.company_facts_source._yf_info", lambda *a, **k: _usd_telecom_info())
     patched.setattr(_M + "compute_beta",
                     lambda *a, **k: (beta, PriceSeriesQuality(trading_days=500, is_valid=True, correlation=corr)))
     patched.setattr("tools.market.fundamentals_currency.fetch_fx_close", lambda a, b: None)
@@ -49,7 +49,7 @@ def test_informative_regression_beta_keeps_blume(patched):
 def test_bank_drops_fcf_ocf_and_roic_metrics(patched):
     info = _usd_telecom_info()
     info.update({"sector": "Financial Services", "industry": "Banks - Diversified"})
-    patched.setattr(_M + "_yf_info", lambda *a, **k: info)
+    patched.setattr("tools.market.company_facts_source._yf_info", lambda *a, **k: info)
     patched.setattr(_M + "compute_beta",
                     lambda *a, **k: (1.1, PriceSeriesQuality(trading_days=500, is_valid=True, correlation=0.6)))
     patched.setattr("tools.market.fundamentals_currency.fetch_fx_close", lambda a, b: None)
@@ -62,7 +62,7 @@ def test_bank_drops_fcf_ocf_and_roic_metrics(patched):
 def test_thai_non_financial_dcf_is_switched_off(patched):
     info = _usd_telecom_info()
     info.update({"currency": "THB", "financialCurrency": "THB", "sector": "Consumer Defensive"})
-    patched.setattr(_M + "_yf_info", lambda *a, **k: info)
+    patched.setattr("tools.market.company_facts_source._yf_info", lambda *a, **k: info)
     patched.setattr(_M + "compute_beta",
                     lambda *a, **k: (0.8, PriceSeriesQuality(trading_days=500, is_valid=True, correlation=0.5)))
     patched.setattr("tools.market.fundamentals_currency.fetch_fx_close", lambda a, b: None)

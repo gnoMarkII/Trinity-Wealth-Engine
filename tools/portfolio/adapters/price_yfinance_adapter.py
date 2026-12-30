@@ -10,6 +10,7 @@ from core.logger import get_logger
 from core.portfolio.price_age import bangkok_day
 from core.portfolio.security_identity import is_coop
 from core.retry import with_retry
+from tools.market.company_facts_source import read_company_facts
 from tools.portfolio.domain.constants import (
     CASH_THB_SYMBOL,
     CASH_USD_SYMBOL,
@@ -72,9 +73,9 @@ def _fetch_fx_rate() -> Optional[float]:
     return rate
 
 
-# An answer from Yahoo without any of these is only a label, not news about the company
+# An answer from Yahoo without any of these, a value, a P/E or an EPS is only a label, not news about the company
 _COMPANY_FIGURES = (
-    "regularMarketPrice", "currentPrice", "marketCap", "trailingPE", "peRatio", "trailingEps", "epsTrailingTwelveMonths",
+    "regularMarketPrice", "currentPrice",
     "payoutRatio", "dividendRate", "trailingAnnualDividendRate", "dividendYield", "trailingAnnualDividendYield",
 )
 
@@ -249,14 +250,13 @@ class PriceYFinanceAdapter(MarketPricePort):
                 with check("portfolio.fundamentals", h.symbol) as answer:
                     info = answer.got(tk.info or {})
 
-                if all(info.get(name) is None for name in _COMPANY_FIGURES):
+                facts = read_company_facts(info, ccy)
+                market_value, pe, eps = facts.market_value, facts.trailing_pe, facts.trailing_eps
+                if (market_value, pe, eps) == (None, None, None) and all(info.get(name) is None for name in _COMPANY_FIGURES):
                     results[h.symbol] = "error: no company figures (kept previous)"
                     return
 
-                pe = info.get("trailingPE") or info.get("peRatio")
-                eps = info.get("trailingEps") or info.get("epsTrailingTwelveMonths")
                 payout = info.get("payoutRatio")
-                mcap = info.get("marketCap")
                 div_rate = info.get("dividendRate") or info.get("trailingAnnualDividendRate")
                 div_yield_raw = info.get("dividendYield")
                 trailing_yield_raw = info.get("trailingAnnualDividendYield")
@@ -270,7 +270,7 @@ class PriceYFinanceAdapter(MarketPricePort):
                 h.payout_ratio = None
                 if payout is not None and payout > 0:
                     h.payout_ratio = float(payout * 100) if payout <= 1.0 else float(payout)
-                h.market_cap_value = float(mcap) if mcap is not None and mcap > 0 else None
+                h.market_cap_value = float(market_value.amount) if market_value is not None else None
                 h.dividend_per_share = float(div_rate) if div_rate is not None and div_rate >= 0 else None
 
                 div_yield_val = None

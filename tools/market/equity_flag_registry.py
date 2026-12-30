@@ -44,6 +44,8 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     # ── INFO: Informational states, bounds, buy zone confirmations ────
     "in_margin_of_safety_buy_zone:dcf": EquityFlagCategory.INFO,
     "currency_converted:fundamentals": EquityFlagCategory.INFO,
+    "share_count_partly_confirmed:market_data": EquityFlagCategory.INFO,
+    "book_value_from_accounts:market_data": EquityFlagCategory.INFO,
     "kd_clamped:dcf": EquityFlagCategory.INFO,
     "kd_floored_to_marginal:dcf": EquityFlagCategory.INFO,
     "beta_low_correlation:beta": EquityFlagCategory.INFO,
@@ -91,6 +93,9 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "statement_currency_unknown:fundamentals": EquityFlagCategory.DATA_GAP,
     "currency_basis_unusable:dcf": EquityFlagCategory.DATA_GAP,
     "currency_basis_unusable:reverse_dcf": EquityFlagCategory.DATA_GAP,
+    "share_count_unchecked:market_data": EquityFlagCategory.DATA_GAP,
+    "share_count_conflict:dcf": EquityFlagCategory.DATA_GAP,
+    "share_count_conflict:reverse_dcf": EquityFlagCategory.DATA_GAP,
     "erp_policy_stale:dcf": EquityFlagCategory.DATA_GAP,
     "erp_observable_stale:dcf": EquityFlagCategory.DATA_GAP,
     "industry_beta_unmapped:dcf": EquityFlagCategory.DATA_GAP,
@@ -119,6 +124,7 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
 
     # ── ISSUE: True defects, execution failures, or math invalidations ─
     "execution_exception": EquityFlagCategory.ISSUE,
+    "share_count_conflict:market_data": EquityFlagCategory.ISSUE,
     "wacc_below_terminal_growth:dcf": EquityFlagCategory.ISSUE,
     "wacc_below_terminal_growth:reverse_dcf": EquityFlagCategory.ISSUE,
 }

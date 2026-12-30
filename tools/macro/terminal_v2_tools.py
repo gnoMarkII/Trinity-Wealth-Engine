@@ -846,7 +846,7 @@ def fetch_sec_financial_facts(symbol: str) -> str:
 
     [Caution / ข้อจำกัดข้อมูลที่ต้องระบุให้ชัดเจน]
     - เรียกว่า 'ข้อมูลที่บริษัทยื่นต่อ SEC' (company-filed XBRL facts) ไม่เหมารวมว่า audited เพราะรวมเอกสาร Form 10-Q ซึ่งผู้บริหารยื่นแบบ un-audited
-    - หนี้สิน (Debt) เป็นตัวเลขคงค้าง ณ วันสิ้นงวด (Stock) ส่วนกระแสเงินสด (OCF/FCF) เป็นยอดสะสมระหว่างงวด (Flow)
+    - รายได้และกระแสเงินสดเป็นยอดรวม 4 ไตรมาสล่าสุดถึงวันสิ้นงวด (Flow) ส่วนหนี้สิน (Debt) เป็นตัวเลขคงค้าง ณ วันนั้น (Stock)
 
     Args:
         symbol (str): สัญลักษณ์หุ้นสหรัฐฯ เช่น 'NVDA', 'AAPL', 'MSFT'
@@ -874,6 +874,7 @@ def fetch_sec_financial_facts(symbol: str) -> str:
 
         lines = [
             f"### 📑 SEC EDGAR Company-Filed Facts: **{snap.entity_name}** ({snap.symbol} / CIK: {snap.cik}){stale_warn}",
+            f"- **งวด:** ยอดรวม 4 ไตรมาสล่าสุดถึง {snap.as_of_date}",
             f"- **รายได้รวม (Revenue):** `{rev_str}`",
             f"- **กระแสเงินสดจากการดำเนินงาน (Operating Cash Flow):** `{ocf_str}`",
             f"- **รายจ่ายฝ่ายทุน (CapEx):** `{capex_str}`",

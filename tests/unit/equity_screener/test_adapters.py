@@ -162,6 +162,18 @@ def test_accounts_saved_without_a_currency_are_read_again(tmp_path):
     assert history.currency == "TWD"
 
 
+def test_accounts_saved_with_another_kind_of_revenue_are_read_again(tmp_path):
+    path, asked = tmp_path / "y.json", []
+    adapter = YahooAnnualAccountsAdapter(path, lambda s: asked.append(s) or FakeTicker(), in_twd)
+    adapter.fetch_histories(["TSM"], TODAY)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    del saved["TSM"]["total_revenue"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    adapter.fetch_histories(["TSM"], TODAY)
+    adapter.fetch_histories(["TSM"], TODAY)
+    assert asked == ["TSM", "TSM"]
+
+
 def yearly_income(*years):
     """One income statement column a year, newest first; every year has Yahoo's own adjusted profit of 900."""
     ends = [f"{2025 - i}-12-31" for i in range(len(years))]
