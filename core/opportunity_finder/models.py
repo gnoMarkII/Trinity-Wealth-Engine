@@ -68,7 +68,6 @@ class CandidateEvaluationResult:
     valuation_upside_pct: Optional[Decimal] = None
     target_price: Optional[Decimal] = None
     target_price_basis: Optional[str] = None
-    moat_rating: Optional[str] = None
     evidence_reasons: List[str] = field(default_factory=list)
 
     # Dimension 3: Macro / Sector Alignment

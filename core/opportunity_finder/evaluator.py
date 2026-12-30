@@ -198,7 +198,6 @@ class OpportunityEvaluator:
         valuation_upside_pct: Optional[Decimal] = None
         target_price: Optional[Decimal] = None
         target_price_basis: Optional[str] = None
-        moat_rating: Optional[str] = None
         evidence_reasons: List[str] = []
 
         if sidecar_data and isinstance(sidecar_data, dict):
@@ -208,9 +207,6 @@ class OpportunityEvaluator:
             val_workbench = sidecar_data.get("valuation_workbench")
             if not isinstance(val_workbench, dict):
                 val_workbench = {}
-            narrative = sidecar_data.get("narrative_analysis")
-            if not isinstance(narrative, dict):
-                narrative = {}
 
             raw_score = quant.get("composite_score")
             if raw_score is None:
@@ -248,18 +244,6 @@ class OpportunityEvaluator:
                 or reverse_dcf.get("actionability_reason")
                 or "Base Case DCF / Multiples"
             )
-
-            scorecard = quant.get("scorecard") if isinstance(quant.get("scorecard"), dict) else {}
-            moat_rating = (
-                quant.get("moat_rating")
-                or scorecard.get("moat_rating")
-                or quant.get("economic_moat")
-                or sidecar_data.get("moat_rating")
-            )
-            if not moat_rating and isinstance(narrative, dict):
-                moat_rating = narrative.get("moat_rating")
-            if not moat_rating:
-                moat_rating = "None"
 
             # Check Freshness
             analysis_date = str(sidecar_data.get("analysis_date") or "").strip()
@@ -415,7 +399,6 @@ class OpportunityEvaluator:
             valuation_upside_pct=valuation_upside_pct,
             target_price=target_price,
             target_price_basis=target_price_basis,
-            moat_rating=moat_rating,
             evidence_reasons=evidence_reasons,
             macro_alignment=macro_alignment,
             macro_stage=macro_stage,

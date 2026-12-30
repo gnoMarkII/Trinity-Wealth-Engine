@@ -458,7 +458,6 @@ class PortfolioOpportunityService:
                 valuation_upside_pct=float(r.valuation_upside_pct) if r.valuation_upside_pct is not None else None,
                 target_price=float(r.target_price) if r.target_price is not None else None,
                 target_price_basis=r.target_price_basis,
-                moat_rating=r.moat_rating,
                 evidence_reasons=r.evidence_reasons,
                 macro_alignment=r.macro_alignment,
                 macro_stage=r.macro_stage,

@@ -43,7 +43,6 @@ class CandidateEvaluationResultDTO(BaseModel):
     valuation_upside_pct: Optional[float] = Field(default=None, description="Estimated fundamental upside percentage")
     target_price: Optional[float] = Field(default=None, description="Fair value / target price in local currency")
     target_price_basis: Optional[str] = Field(default=None, description="Methodology basis of target price")
-    moat_rating: Optional[str] = Field(default=None, description="Economic moat rating (Wide, Narrow, None)")
     evidence_reasons: List[str] = Field(default_factory=list, description="Evidence status rationale")
 
     macro_alignment: str = Field(description="Macro sector alignment: tailwind, neutral, headwind, unavailable")

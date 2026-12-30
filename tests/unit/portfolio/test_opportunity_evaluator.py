@@ -173,7 +173,6 @@ def test_evaluator_robust_against_non_dict_sidecar_fields(base_candidate):
 
     res = report.candidates[0]
     assert res.evidence_readiness == "sufficient"
-    assert res.moat_rating == "None"
     assert res.macro_alignment == "tailwind"
     assert res.macro_stage == "Leading"
 

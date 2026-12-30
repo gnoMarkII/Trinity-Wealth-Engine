@@ -890,8 +890,7 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
                     "target_price_12m": 155.0,
                     "target_price_exit_multiple_12m": 162.0,
                     "intrinsic_value_exit_multiple": 148.0,
-                    "effective_tax_rate_pct": 15.0,
-                    "after_tax_cost_of_debt_pct": 3.8,
+                    "fixed_parameters": {"tax_rate_pct": 15.0, "cost_of_debt_pct": 4.47},
                     "synthetic_credit_rating": "AAA",
                     "benchmark_cost_of_debt_pct": 4.47,
                     "alternative_valuation_model": "P/B-ROE",
@@ -1038,7 +1037,7 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
     assert "Vault Earnings Call Guidance (FY2027Q2, date=2026-10-01)" in part01
     assert "Blackwell demand far exceeds supply" in part01
     assert "Intrinsic Exit Multiple: `$148.00`" in part01
-    assert "After-Tax Cost of Debt=`3.8%` | Effective Tax Rate=`15.0%`" in part01
+    assert "Pre-Tax Cost of Debt: `4.47%` | Tax Rate: `15.0%`" in part01
     assert "Intrinsic `$132.00`" in part01
     assert "datacenter_growth:** `< 20 %`" in part01
     assert "`FAL-GM` | `gross_margin` < `68.0 PERCENT`" in part01
@@ -1055,7 +1054,7 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
 
     part03 = format_financials(snap)
     assert "Provider EBIT Margin:** `58.2%`" in part03
-    assert "After-Tax Kd: `3.8%` | Effective Tax Rate: `15.0%`" in part03
+    assert "Pre-Tax Cost of Debt: `4.47%` | Tax Rate: `15.0%`" in part03
     assert "| FY2025A |" not in part03 or "| `FY2025A` |" in part03
     assert "`75.00%`" in part03
     assert "`9.90%`" in part03
@@ -2863,7 +2862,6 @@ def test_equity_full_retention_schema_alignment_and_composition_wiring(tmp_path:
                 "deterministic_scorecard": {
                     "action_stance": "HOLD_WAIT",
                     "setup_readiness_score": 0.0,
-                    "macro_headwind_penalty": 0,
                 },
             },
             "sentiment_context": {

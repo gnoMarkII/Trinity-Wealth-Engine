@@ -7,6 +7,7 @@ Follows deterministic Python math invariants and preserves all institutional met
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 import json
 import math
 import re
@@ -95,6 +96,46 @@ def _format_margin_item(label: str, item: Any) -> Optional[str]:
         meta_str = f" ({meta})" if meta else ""
         return f"- **{label}:** `{val}%`{meta_str}"
     return f"- **{label}:** `{item}%`"
+
+
+def _gaap_margin_label(item: Any) -> str:
+    """The filed margin covers four quarters or one financial year; the label says which."""
+    is_annual = isinstance(item, dict) and item.get("period_type") == "annual"
+    return "Annual GAAP Operating Margin" if is_annual else "TTM GAAP Operating Margin"
+
+
+def _gross_margin_trend(years: Any, improved: Any) -> str:
+    """Gross margin of the last two financial years, or the F-Score test where a year is missing."""
+    last_two = [y for y in years or [] if isinstance(y, dict)][-2:]
+    if len(last_two) == 2 and all(_is_finite_num(y.get("gross_margin_pct")) for y in last_two):
+        before, now = (Decimal(str(y["gross_margin_pct"])) for y in last_two)
+        word = "Improved" if now > before else "Declined" if now < before else "Unchanged"
+        was, latest = (y.get("fiscal_year", "") for y in last_two)
+        return f"{word} ({was} {before}% -> {latest} {now}%)"
+    if improved is None:
+        return "N/A"
+    return "Improved" if improved else "Not improved"
+
+
+def _eps_beats(history: Any) -> tuple[int, int]:
+    """Quarters that beat the estimate, and quarters with both a result and an estimate."""
+    pairs = [
+        (e.get("eps_actual", e.get("actual")), e.get("eps_estimate", e.get("estimate")))
+        for e in (history if isinstance(history, list) else []) if isinstance(e, dict)
+    ]
+    known = [(Decimal(str(a)), Decimal(str(e))) for a, e in pairs if _is_finite_num(a) and _is_finite_num(e)]
+    return sum(actual > estimate for actual, estimate in known), len(known)
+
+
+def _debt_and_tax(dcf: dict) -> str:
+    """The cost of debt before tax and the tax rate that the valuation used; "" when neither is kept."""
+    used = dcf.get("fixed_parameters") or dcf
+    parts = [
+        f"{name}: `{used[key]}%`"
+        for name, key in (("Pre-Tax Cost of Debt", "cost_of_debt_pct"), ("Tax Rate", "tax_rate_pct"))
+        if used.get(key) is not None
+    ]
+    return " | ".join(parts)
 
 
 # The stored rating keeps its legacy value for archived sidecars; the display says what it means.
@@ -1044,8 +1085,12 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     biz_conviction = _present(scorecard.get("business_conviction_score"), core_conviction)
     invest_conviction = _present(scorecard.get("investment_conviction_score"), core_conviction)
     exec_readiness = _present(scorecard.get("execution_readiness_score"))
-    macro_alignment = scorecard.get("macro_alignment_status") or "neutral"
-    macro_penalty = _present(scorecard.get("macro_headwind_penalty"), 0)
+    macro_alignment = scorecard.get("macro_alignment_status") or "unavailable"
+    macro_effect = (
+        " (Execution Readiness held to at most 6.0)"
+        if "macro_regime_headwind:scorecard" in (scorecard.get("data_quality_flags") or [])
+        else ""
+    )
     macro_note = scorecard.get("macro_alignment_note") or ""
 
     # Pillar scores
@@ -1089,23 +1134,22 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             else None
         )
     )
-    gross_margin_stab = (
-        "Improved" if piotroski.get("delta_gross_margin_improved")
-        else _present(quant.get("gross_margin_stability"), "Stable")
+    gross_margin_trend = _gross_margin_trend(
+        rev_dcf.get("historical_financials_3y"), piotroski.get("delta_gross_margin_improved")
     )
 
     # Valuation & Yield metrics
     adj_value = _present(_pick(quant, "peer_relative_score", "sector_adjusted_value_score", "value_score"))
     net_yield = _present(_pick(quant, "net_shareholder_yield_pct", "fcf_yield_pct"))
     buyback_yield = _present(quant.get("net_buyback_yield_pct"))
-    div_yield = _present(quant.get("dividend_yield_pct"), 0.0)
+    div_yield = _present(quant.get("dividend_yield_pct"))
 
     # Guidance & Revisions
-    beat_freq = _present(quant.get("earnings_beat_frequency"))
+    beats, compared = _eps_beats((snapshot.analyst_context or {}).get("earnings_history"))
+    beat_freq = f"{beats}/{compared} quarters" if compared else "N/A"
     revision_trend = (
-        f"{_present(quant.get('eps_revision_net_30d'), 0)} net revisions (30D change: {_present(quant.get('eps_estimate_change_30d_pct'), 0)}%)"
-        if "eps_revision_net_30d" in quant
-        else _present(quant.get("guidance_revision_trend"))
+        f"{_present(quant.get('eps_revision_net_30d'))} net revisions "
+        f"(30D change: {_present(quant.get('eps_estimate_change_30d_pct'))}%)"
     )
 
     # Tactical setup
@@ -1199,7 +1243,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
         f"- **Core Business Conviction:** `{biz_conviction} / 10`",
         f"- **Investment Conviction:** `{invest_conviction} / 10`",
         f"- **Execution Readiness:** `{exec_readiness} / 10`",
-        f"- **Macro Alignment:** `{macro_alignment}` (Penalty: -{macro_penalty} pts)",
+        f"- **Macro Alignment:** `{macro_alignment}`{macro_effect}",
     ])
     if macro_note:
         lines.append(f"  - *Note:* {macro_note}")
@@ -1252,9 +1296,9 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
         f"1. **Fundamental Quality (Pillar 1):** `{pillar1_score} / 100`",
         f"   - Piotroski F-Score: `{f_score} / 9`",
         f"   - ROIC: `{roic}%` (WACC: `{wacc}%` | Spread: `{spread}%`)",
-        f"   - Gross Margin Stability: `{gross_margin_stab}`",
+        f"   - Gross Margin Trend YoY: `{gross_margin_trend}`",
     ])
-    gaap_m = _format_margin_item("TTM GAAP Operating Margin", quant.get("gaap_operating_margin"))
+    gaap_m = _format_margin_item(_gaap_margin_label(quant.get("gaap_operating_margin")), quant.get("gaap_operating_margin"))
     non_gaap_m = _format_margin_item("Non-GAAP Operating Margin", quant.get("non_gaap_operating_margin"))
     if gaap_m or non_gaap_m:
         if gaap_m:
@@ -1394,12 +1438,9 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             f"- **Present Value Waterfall:** Sum PV 5Y FCF `{_fmt_num(rev_dcf.get('sum_pv_5y_fcf'), prefix=ccy)}` + Terminal Value PV `{_fmt_num(rev_dcf.get('terminal_value_pv'), prefix=ccy)}` = EV `{_fmt_num(rev_dcf.get('enterprise_value'), prefix=ccy)}` | {net_name.replace('_', ' ').title()} `{_fmt_num(net_size, prefix=ccy)}` -> Equity Value `{_fmt_num(rev_dcf.get('equity_value'), prefix=ccy)}` (Base Rev: `{_fmt_num(rev_dcf.get('base_revenue'), prefix=ccy)}`)",
             f"- **WACC & Archetype Basis:** Effective WACC `{rev_dcf.get('effective_wacc_pct', wacc)}%` (Raw: `{rev_dcf.get('raw_wacc_pct', wacc)}%` {rev_dcf.get('wacc_adjustment_reason') or ''}) | Archetype: `{rev_dcf.get('company_archetype', 'general')}` | Mid-Cycle Normalized: `{rev_dcf.get('is_mid_cycle_normalized', False)}` (Normalized Margin: `{rev_dcf.get('normalized_mid_cycle_ebit_margin_pct', 'N/A')}%` vs Reported `{rev_dcf.get('reported_ebit_margin_pct', 'N/A')}%`) | Source: `{quant.get('valuation_margin_source_used', 'N/A')}`",
         ])
-        eff_tax = rev_dcf.get("effective_tax_rate_pct") if rev_dcf.get("effective_tax_rate_pct") is not None else dcf_res.get("effective_tax_rate_pct")
-        at_kd = rev_dcf.get("after_tax_cost_of_debt_pct") if rev_dcf.get("after_tax_cost_of_debt_pct") is not None else dcf_res.get("after_tax_cost_of_debt_pct")
-        if eff_tax is not None or at_kd is not None:
-            lines.append(
-                f"  - *Debt & Tax Assumptions:* After-Tax Cost of Debt=`{at_kd if at_kd is not None else 'N/A'}%` | Effective Tax Rate=`{eff_tax if eff_tax is not None else 'N/A'}%`"
-            )
+        debt_and_tax = _debt_and_tax(rev_dcf) or _debt_and_tax(dcf_res)
+        if debt_and_tax:
+            lines.append(f"  - *Debt & Tax Assumptions:* {debt_and_tax}")
         if rev_dcf.get("archetype_rationale"):
             lines.append(f"  - *Archetype Rationale:* {rev_dcf['archetype_rationale']}")
         if rev_dcf.get("alternative_valuation_model"):
@@ -1847,7 +1888,7 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
             ])
 
         # GAAP vs Non-GAAP Operating Margins & Damodaran Synthetic Credit Benchmark
-        gaap_m = _format_margin_item("TTM GAAP Operating Margin", quant.get("gaap_operating_margin"))
+        gaap_m = _format_margin_item(_gaap_margin_label(quant.get("gaap_operating_margin")), quant.get("gaap_operating_margin"))
         non_gaap_m = _format_margin_item("Non-GAAP Operating Margin", quant.get("non_gaap_operating_margin"))
         hist_m = _format_margin_item("Historical GAAP Operating Margin", quant.get("historical_gaap_operating_margin"))
         prov_m = _format_margin_item("Provider EBIT Margin", quant.get("provider_ebit_margin"))
@@ -1867,9 +1908,8 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
                     "- **Metric Basis Metadata:** `" + ", ".join(f"{k}={v}" for k, v in mb_dict.items() if v) + "`"
                 )
             if credit_src.get("synthetic_credit_rating"):
-                eff_t = credit_src.get("effective_tax_rate_pct")
-                at_kd = credit_src.get("after_tax_cost_of_debt_pct")
-                tax_str = f" | After-Tax Kd: `{at_kd}%` | Effective Tax Rate: `{eff_t}%`" if (eff_t is not None or at_kd is not None) else ""
+                debt_and_tax = _debt_and_tax(credit_src)
+                tax_str = f" | {debt_and_tax}" if debt_and_tax else ""
                 lines.append(
                     f"- **Damodaran Synthetic Credit Rating:** `{credit_src.get('synthetic_credit_rating')}` | "
                     f"Spread: `{credit_src.get('credit_spread_bps', 'N/A')} bps` | "
@@ -2504,25 +2544,17 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
             f"- **Consensus Mean / Low / High:** `{ccy}{ac.get('target_mean', 'N/A')}` / `{ccy}{ac.get('target_low', 'N/A')}` / `{ccy}{ac.get('target_high', 'N/A')}` (Analysts: `{ac.get('num_analysts', 'N/A')}`)",
         ])
         if isinstance(e_hist, list) and e_hist:
-            beats = 0
-            reported = 0
-            upcoming = 0
-            for eh in e_hist:
-                if not isinstance(eh, dict):
-                    continue
-                act = eh.get("eps_actual", eh.get("actual"))
-                est = eh.get("eps_estimate", eh.get("estimate"))
-                if _is_finite_num(act):
-                    reported += 1
-                    if _is_finite_num(est) and float(act) > float(est):
-                        beats += 1
-                elif _is_finite_num(est):
-                    upcoming += 1
-            if reported > 0:
-                beat_pct = (beats / reported) * 100.0
+            upcoming = sum(
+                not _is_finite_num(eh.get("eps_actual", eh.get("actual")))
+                and _is_finite_num(eh.get("eps_estimate", eh.get("estimate")))
+                for eh in e_hist if isinstance(eh, dict)
+            )
+            beats, compared = _eps_beats(e_hist)
+            if compared > 0:
+                beat_pct = Decimal(100 * beats) / compared
                 up_part = f" | Upcoming Estimates: `{upcoming}`" if upcoming else ""
                 lines.append(
-                    f"- **EPS Beat Track Record:** `{beats}/{reported}` quarters beat (`{beat_pct:.0f}%`){up_part}"
+                    f"- **EPS Beat Track Record:** `{beats}/{compared}` quarters beat (`{beat_pct:.0f}%`){up_part}"
                 )
             lines.extend([
                 "",
