@@ -25,6 +25,7 @@ from schemas.pvd_allocation_schemas import (
     PvdPlanConstraintsDTO,
     PvdRecommendationResponseDTO,
 )
+from tests.analyses import views
 from tools.portfolio.adapters.pvd_notebooklm_adapter import (
     JsonPvdExportRepositoryAdapter,
     PvdCorpusReaderAdapter,
@@ -656,7 +657,11 @@ def test_pvd_corpus_reader_ai_cache_match_and_macro_details():
         after_exposure=exp_snap,
     )
     mock_intel = MagicMock()
-    mock_intel.get_equity_sidecars.return_value = {}
+    mock_intel.get_equity_sidecars.return_value = views({"MSFT": {"quant_signals": {
+        "deterministic_scorecard": {"core_conviction_score": 8.5, "action_stance": "HOLD_WAIT"},
+        "tactical_setup": {"price_stage": "STAGE_2_MARKUP"},
+        "reverse_dcf_result": {"upside_12m_pct": 12.5, "target_price_12m": 112.5},
+    }}})
     mock_intel.get_theses_for_tickers.return_value = {"MSFT": ["Strong moat"]}
     mock_intel.get_recent_news_digest.return_value = [{"date": "2026-12-13", "title": "Fed steady"}]
 
@@ -664,7 +669,7 @@ def test_pvd_corpus_reader_ai_cache_match_and_macro_details():
         json.dumps(
             {
                 "quant_state_hash": "quant_hash_abc",
-                "matched_sidecars": [],
+                "matched_sidecars": ["MSFT"],
                 "theses": ["MSFT"],
                 "news_titles": ["Fed steady"],
             },
@@ -693,6 +698,8 @@ def test_pvd_corpus_reader_ai_cache_match_and_macro_details():
     snap_match = reader.capture_snapshot("port_b9daad")
     assert snap_match.active_ai is not None
     assert snap_match.active_ai["cache_matches_current_plan"] is True
+    assert snap_match.research_intel["matched_sidecars"] == {"MSFT": {
+        "core_conviction_score": 8.5, "price_stage": "STAGE_2_MARKUP", "upside_12m_pct": 12.5, "verdict": "HOLD_WAIT"}}
     assert snap_match.macro_context["macro_conviction_level"] == "medium"
     assert snap_match.macro_context["macro_regime_probabilities"] == {"Reflation": 0.55, "Stagflation": 0.2}
     assert "United States" in snap_match.macro_context["macro_regional_states"]

@@ -266,14 +266,10 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
                     )
                     if sc is not None:
                         matched_sidecars_summary[tk] = {
-                            "core_conviction_score": sc.get("core_conviction_score") if isinstance(sc, dict) else getattr(sc, "core_conviction_score", None),
-                            "price_stage": sc.get("price_stage") if isinstance(sc, dict) else getattr(sc, "price_stage", None),
-                            "upside_12m_pct": sc.get("upside_12m_pct") if isinstance(sc, dict) else getattr(sc, "upside_12m_pct", None),
-                            "verdict": (
-                                (sc.get("verdict") or sc.get("action_stance"))
-                                if isinstance(sc, dict)
-                                else (getattr(sc, "verdict", None) or getattr(sc, "action_stance", None))
-                            ),
+                            "core_conviction_score": float(sc.core_conviction) if sc.core_conviction is not None else None,
+                            "price_stage": sc.price_stage,
+                            "upside_12m_pct": float(sc.upside_12m_pct) if sc.upside_12m_pct is not None else None,
+                            "verdict": sc.action_stance,
                         }
             except Exception:
                 pass

@@ -9,6 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Protocol, Tuple
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.portfolio.fund_performance_models import FundFacts, FundNavHistory
 from core.portfolio_advisory.pvd_models import AiFundSignal
 from schemas.pvd_allocation_schemas import PvdAiSidecarRecord
@@ -72,7 +73,7 @@ class PvdInvestorAxisReaderPort(Protocol):
 class PvdResearchIntelReaderPort(Protocol):
     """Port for gathering system-wide equity sidecars, theses, and news digest context."""
 
-    def get_equity_sidecars(self) -> Dict[str, Any]:
+    def get_equity_sidecars(self) -> Dict[str, AnalysisView]:
         ...
 
     def get_theses_for_tickers(self, tickers: List[str]) -> Dict[str, Any]:

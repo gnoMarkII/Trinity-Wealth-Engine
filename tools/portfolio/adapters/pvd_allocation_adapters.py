@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.llm_factory import invoke_structured_llm
 from core.model_registry import REGISTRY
 from core.portfolio_advisory.pvd_models import AiFundSignal
@@ -125,7 +126,7 @@ class PvdResearchIntelAdapter:
         self._digest_path = digest_path or Path(os.environ.get("DIGEST_STORE_PATH", "data/digest_store.json"))
         self._news_funnel_path = news_funnel_path or Path(os.environ.get("NEWS_FUNNEL_STATE_PATH", "data/news_funnel_state.json"))
 
-    def get_equity_sidecars(self) -> Dict[str, Any]:
+    def get_equity_sidecars(self) -> Dict[str, AnalysisView]:
         try:
             return self._sidecar_adapter.get_all_equity_sidecars()
         except Exception as e:

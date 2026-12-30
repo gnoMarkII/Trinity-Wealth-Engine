@@ -1,4 +1,5 @@
 """Unit tests for PvdPlanConfig persistence, Finnomena search/NAV series, and PvdAllocationService."""
+import json
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +10,7 @@ from core.portfolio.fund_performance_models import FundFacts, FundNavHistory
 from core.portfolio_advisory.pvd_allocator import compute_nav_risk_metrics
 from core.portfolio_advisory.pvd_models import AiFundSignal
 from schemas.pvd_allocation_schemas import PvdPlanConfigDTO, PvdRecommendRequestDTO, PvdSelectableFundDTO
+from tests.analyses import views
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
 from tools.portfolio.adapters.pvd_sidecar_cache_adapter import PvdSidecarRuntimeCacheAdapter
 from tools.portfolio.adapters.thai_fund.finnomena_adapter import FinnomenaFundAdapter
@@ -173,7 +175,11 @@ def test_pvd_allocation_service_quant_ai_cache_and_fallback(tmp_path):
     macro_reader.get_latest_sector_rotation.return_value = None
 
     intel_reader = MagicMock()
-    intel_reader.get_equity_sidecars.return_value = {"NVDA": {"core_conviction_score": 8.5, "price_stage": "Stage 2"}}
+    intel_reader.get_equity_sidecars.return_value = views({"NVDA": {"quant_signals": {
+        "deterministic_scorecard": {"core_conviction_score": 8.5, "action_stance": "HOLD_WAIT"},
+        "tactical_setup": {"price_stage": "STAGE_2_MARKUP"},
+        "reverse_dcf_result": {"upside_12m_pct": 12.5, "target_price_12m": 112.5},
+    }}})
     intel_reader.get_theses_for_tickers.return_value = {"NVDA": ["AI capex strong"]}
     intel_reader.get_recent_news_digest.return_value = [{"title": "Fed holds steady"}]
 
@@ -216,6 +222,8 @@ def test_pvd_allocation_service_quant_ai_cache_and_fallback(tmp_path):
     assert ai_res1.ai_summary == "สรุป: เพิ่มน้ำหนัก PVD_SINSA_GLOB"
     assert ai_res1.quant_baseline_weights_pct is not None
     assert ai_analyst.analyze_fund_signals.call_count == 1
+    sent = json.dumps(ai_analyst.analyze_fund_signals.call_args[0][0])
+    assert '"conviction_score": 8.5, "price_stage": "STAGE_2_MARKUP", "upside_12m_pct": 12.5' in sent
 
     # 3. Second AI-Assisted call hits sidecar cache without calling LLM again
     ai_res2 = svc.recommend_ai_assisted("port_pvd")

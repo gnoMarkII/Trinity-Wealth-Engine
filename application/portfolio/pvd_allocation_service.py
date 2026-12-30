@@ -26,6 +26,7 @@ from application.portfolio.pvd_ports import (
     PvdResearchIntelReaderPort,
     PvdSidecarPort,
 )
+from core.equity_analytics.analysis_view import AnalysisView
 from core.portfolio.fund_performance_calculator import build_fund_return_series
 from core.portfolio.fund_performance_models import FundFacts, FundReturnSeries
 from core.portfolio.look_through_calculator import LookThroughCalculator
@@ -1072,7 +1073,7 @@ class PvdAllocationService:
             )
 
         # Gather system-wide intelligence for included funds
-        sidecars: Dict[str, Any] = {}
+        sidecars: Dict[str, AnalysisView] = {}
         theses: Dict[str, Any] = {}
         news_items: List[Dict[str, Any]] = []
         top_tickers: List[str] = raw_meta.get("all_top_tickers") or []
@@ -1091,7 +1092,7 @@ class PvdAllocationService:
             except Exception as e:
                 log.debug("Failed to read news digest: %s", e)
 
-        matched_sidecars: Dict[str, Any] = {}
+        matched_sidecars: Dict[str, AnalysisView] = {}
         for tk in top_tickers:
             base_tk = tk.split("/", 1)[0].strip() if "/" in tk else tk
             sc = next(
@@ -1169,9 +1170,9 @@ class PvdAllocationService:
                     if sc or th:
                         fund_intel.append({
                             "ticker": tk,
-                            "conviction_score": sc.get("core_conviction_score") if isinstance(sc, dict) else getattr(sc, "core_conviction_score", None),
-                            "price_stage": sc.get("price_stage") if isinstance(sc, dict) else getattr(sc, "price_stage", None),
-                            "upside_12m_pct": sc.get("upside_12m_pct") if isinstance(sc, dict) else getattr(sc, "upside_12m_pct", None),
+                            "conviction_score": float(sc.core_conviction) if sc and sc.core_conviction is not None else None,
+                            "price_stage": sc.price_stage if sc else None,
+                            "upside_12m_pct": float(sc.upside_12m_pct) if sc and sc.upside_12m_pct is not None else None,
                             "thesis_summary": th[:2] if isinstance(th, list) else th,
                         })
                 resolved_ter = (
