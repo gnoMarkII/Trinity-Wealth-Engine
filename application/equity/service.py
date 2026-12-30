@@ -297,26 +297,29 @@ class EquityValuationApplicationService:
     def get_targets(self, ticker: str) -> Dict[str, Any]:
         clean_ticker = ticker.upper()
         row = self._ledger.latest(clean_ticker)
-        if row is None:
-            model = self._sidecar.latest(clean_ticker)
-            dcf = getattr(getattr(model, "quant_signals", None), "dcf_result", None) if model else None
-            if model is not None and dcf is not None:
-                eval_id = f"eval_{clean_ticker}_{model.analysis_date}_{int(datetime.now(timezone.utc).timestamp())}"
-                self._ledger.record(
-                    evaluation_id=eval_id,
-                    ticker=clean_ticker,
-                    market=model.market,
-                    evaluated_at=model.quant_signals.evaluated_at or f"{model.analysis_date}T00:00:00Z",
-                    scenarios={key: value.model_dump() for key, value in dcf.scenarios.items()},
-                    model_version="dcf_v1.0",
-                    valuation_price_basis="split_adjusted_only",
-                    current_price_at_eval=getattr(model, "current_price", getattr(model.quant_signals, "current_price", None)),
-                    wacc_pct=dcf.wacc_pct,
-                    valuation_verdict=dcf.valuation_verdict or "unknown",
-                    corporate_action_evidence=[],
-                    input_snapshot={"analysis_date": model.analysis_date, "observable_refs": dcf.observable_refs},
-                )
-                row = self._ledger.latest(clean_ticker)
+        model = self._sidecar.latest(clean_ticker)
+        if model is not None:
+            evaluated_at = model.quant_signals.evaluated_at or f"{model.analysis_date}T00:00:00Z"
+            # The saved record is the last one somebody looked at: a newer analysis takes its place.
+            if row is None or row["evaluated_at"][:19] < evaluated_at[:19]:
+                dcf = model.quant_signals.dcf_result
+                row = None
+                if dcf is not None:
+                    self._ledger.record(
+                        evaluation_id=f"eval_{clean_ticker}_{model.analysis_date}_{int(datetime.now(timezone.utc).timestamp())}",
+                        ticker=clean_ticker,
+                        market=model.market,
+                        evaluated_at=evaluated_at,
+                        scenarios={key: value.model_dump() for key, value in dcf.scenarios.items()},
+                        model_version="dcf_v1.0",
+                        valuation_price_basis="split_adjusted_only",
+                        current_price_at_eval=model.quant_signals.raw_analysis_price,
+                        wacc_pct=dcf.wacc_pct,
+                        valuation_verdict=dcf.valuation_verdict or "unknown",
+                        corporate_action_evidence=[],
+                        input_snapshot={"analysis_date": model.analysis_date, "observable_refs": dcf.observable_refs},
+                    )
+                    row = self._ledger.latest(clean_ticker)
 
         if row is None:
             return {
@@ -336,7 +339,11 @@ class EquityValuationApplicationService:
         currency = "THB" if market == "TH" else "USD"
         evaluated_at = row["evaluated_at"]
         try:
-            scenarios_dict = json.loads(row["scenarios_json"])
+            # A case without a target price is no target; read as a number it would be drawn at zero.
+            scenarios_dict = {
+                name: case for name, case in json.loads(row["scenarios_json"]).items()
+                if case and case.get("target_price") is not None
+            }
         except Exception:
             scenarios_dict = {}
         try:

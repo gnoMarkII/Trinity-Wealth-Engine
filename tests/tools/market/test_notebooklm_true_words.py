@@ -77,3 +77,23 @@ def test_debt_and_tax_come_from_what_the_valuation_used():
     snapshot = _snapshot(reverse_dcf_result=used)
     for text in (format_latest_analysis(snapshot), format_financials(snapshot)):
         assert "Pre-Tax Cost of Debt: `5.1%` | Tax Rate: `21.0%`" in text
+
+
+def test_yield_shock_is_money_per_share_not_percent():
+    shock = {"macro_yield_shock_50bps_delta": -0.77, "macro_yield_shock_100bps_delta": -1.47}
+    text = format_latest_analysis(_snapshot(reverse_dcf_result={"intrinsic_value_today": 20.0, "sensitivity_summary": shock}))
+    assert "Target Price Change if 10Y Yield +50bps: `$-0.77`, +100bps: `$-1.47`" in text
+
+
+def test_waterfall_and_time_come_from_the_analysis():
+    text = format_latest_analysis(_snapshot(
+        evaluated_at="2026-12-01T08:00:00Z",
+        composite_score=62.5,
+        composite_score_waterfall={
+            "base_weight_normalized_pct": {"value": 60.0, "quality": 40.0},
+            "pillar_contributions": {"value": 30.0, "quality": 32.5},
+            "available_dimensions_count": 2,
+        },
+    ))
+    assert "**Evaluated At (UTC):** 2026-12-01T08:00:00Z" in text
+    assert "`Weights %={'value': 60.0, 'quality': 40.0}`" in text and "`Dimensions with data=2 of 5`" in text

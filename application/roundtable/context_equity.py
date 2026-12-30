@@ -1045,16 +1045,13 @@ def _build_curated_equity_brief(
     )
     cwf = qs.get("composite_score_waterfall") if isinstance(qs.get("composite_score_waterfall"), dict) else {}
     if not tight and cwf:
-        eff_w = cwf.get("effective_weights") if isinstance(cwf.get("effective_weights"), dict) else {}
-        miss_d = [str(x) for x in (cwf.get("missing_dimensions") or []) if x]
+        eff_w = cwf.get("base_weight_normalized_pct") if isinstance(cwf.get("base_weight_normalized_pct"), dict) else {}
         w_str = ", ".join(f"{k}={_fmt_num(v, '%')}" for k, v in eff_w.items() if v is not None)
         cwf_parts: List[str] = []
         if w_str:
             cwf_parts.append(f"EffectiveWeights({w_str})")
-        if miss_d:
-            cwf_parts.append(f"MissingDims=[{', '.join(miss_d)}]")
-        if cwf.get("solvency_gate_passed") is not None:
-            cwf_parts.append(f"SolvencyGatePassed={cwf.get('solvency_gate_passed')}")
+        if cwf.get("available_dimensions_count") is not None:
+            cwf_parts.append(f"DimensionsWithData={cwf['available_dimensions_count']}/5")
         if cwf_parts:
             header_lines.append(f"  * Composite Waterfall: {' | '.join(cwf_parts)}")
     if scorecard:
@@ -1399,10 +1396,10 @@ def _build_curated_equity_brief(
     if hist_3y:
         valid_rows = [r for r in hist_3y if isinstance(r, dict) and r.get("fiscal_year")][-3:]
         if valid_rows:
-            has_sga_or_roic = any(r.get("sga_pct_of_rev") is not None or r.get("roic_pct") is not None for r in valid_rows)
+            has_sga = any(r.get("sga_pct_of_rev") is not None for r in valid_rows)
             hdr_cols = (
-                "Year|Rev|GrossM|EBIT|R&D%|SG&A%|ROIC%|FCF|CapEx/D&A|Phase"
-                if (not tight and has_sga_or_roic)
+                "Year|Rev|GrossM|EBIT|R&D%|SG&A%|FCF|CapEx/D&A|Phase"
+                if (not tight and has_sga)
                 else "Year|Rev|GrossM|EBIT|R&D%|FCF|CapEx/D&A|Phase"
             )
             qual_lines.append(f"- ประวัติงบการเงิน 3 ปีย้อนหลัง (3Y Trajectory [{hdr_cols}]):")
@@ -1415,11 +1412,10 @@ def _build_curated_equity_brief(
                 fcf_s = _fmt_compact_money(r.get("fcf"), prefix=money_prefix, suffix=money_suffix)
                 cap_da_s = _fmt_num(r.get("capex_to_depreciation_ratio"), "x")
                 phase = str(r.get("reinvestment_lifecycle_phase") or "-").strip() or "-"
-                if not tight and has_sga_or_roic:
+                if not tight and has_sga:
                     sga_s = _fmt_num(r.get("sga_pct_of_rev"), "%")
-                    roic_3y_s = _fmt_num(r.get("roic_pct"), "%")
                     qual_lines.append(
-                        f"  FY{fy}|{rev_s}|{gm_s}|{em_s}|{rd_s}|{sga_s}|{roic_3y_s}|{fcf_s}|{cap_da_s}|{phase}"
+                        f"  FY{fy}|{rev_s}|{gm_s}|{em_s}|{rd_s}|{sga_s}|{fcf_s}|{cap_da_s}|{phase}"
                     )
                 else:
                     qual_lines.append(
@@ -1615,7 +1611,9 @@ def _build_curated_equity_brief(
     if isinstance(sens, dict) and sens:
         mac_lines.append(
             f"- Valuation Sensitivity: Target Range={_fmt_num(sens.get('min_target_price'))}–{_fmt_num(sens.get('max_target_price'))} (Upside {_fmt_num(sens.get('min_upside_pct'), '%')}..{_fmt_num(sens.get('max_upside_pct'), '%')}) | "
-            f"Driver={sens.get('primary_operating_driver', 'N/A')} | 10Y Yield +50bps={_fmt_num(sens.get('macro_yield_shock_50bps_delta'))}, +100bps={_fmt_num(sens.get('macro_yield_shock_100bps_delta'))}"
+            f"Driver={sens.get('primary_operating_driver', 'N/A')} | "
+            f"Target Price Change if 10Y Yield +50bps={_fmt_num(sens.get('macro_yield_shock_50bps_delta'), f' {ccy}')}, "
+            f"+100bps={_fmt_num(sens.get('macro_yield_shock_100bps_delta'), f' {ccy}')}"
         )
 
     # 6. RISKS, FALSIFIERS, POSITION REVIEW & ACTIVE THESIS

@@ -1415,7 +1415,6 @@ export interface QuantSignalsDTO {
   }> | null
   dcf_discrepancy_warning?: string | null
   atomic_market_snapshot?: AtomicMarketSnapshotDTO | null
-  current_price?: number | null
   evidence_snapshot?: Record<string, unknown> | null
   metric_basis?: Record<string, string>
   gaap_operating_margin?: MarginMetricItemDTO | null

@@ -318,7 +318,6 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
     quant.atomic_market_snapshot?.analysis_price ??
     quant.raw_analysis_price ??
     quant.tactical_setup?.current_price ??
-    quant.current_price ??
     null
   const currencySymbol = data.market === 'TH' ? '฿' : '$'
   const scorecard = quant.deterministic_scorecard

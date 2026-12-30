@@ -171,8 +171,8 @@ class CandidatePoolService:
                     continue
 
                 mkt = resolve_market(s_ticker, sidecar.get("market")) or "US"
-                c_name = str(sidecar.get("company_name") or clean_sym).strip()
                 quant = sidecar.get("quant_signals") if isinstance(sidecar.get("quant_signals"), dict) else {}
+                c_name = str(sidecar.get("company_name") or quant.get("company_name") or clean_sym).strip()
                 sec_kpis = quant.get("sector_kpis") if isinstance(quant.get("sector_kpis"), dict) else {}
                 sec_raw = str(
                     quant.get("peer_sector")

@@ -3783,9 +3783,8 @@ def test_macro_and_equity_complete_numeric_propagation_to_gurus():
             "momentum_score": 81.0,
             "dividend_score": 25.0,
             "composite_score_waterfall": {
-                "effective_weights": {"value": 25.0, "quality": 25.0, "growth": 25.0, "momentum": 15.0, "dividend": 10.0},
-                "missing_dimensions": [],
-                "solvency_gate_passed": True,
+                "base_weight_normalized_pct": {"value": 25.0, "quality": 25.0, "growth": 25.0, "momentum": 15.0, "dividend": 10.0},
+                "available_dimensions_count": 5,
             },
             "roic_pct": 68.4,
             "fcf_yield_pct": 2.35,
@@ -3813,7 +3812,6 @@ def test_macro_and_equity_complete_numeric_propagation_to_gurus():
                     "ebit_margin_pct": 54.1,
                     "rd_pct_of_rev": 14.2,
                     "sga_pct_of_rev": 4.4,
-                    "roic_pct": 68.4,
                     "fcf": 27021000000,
                     "capex_to_depreciation_ratio": 0.95,
                     "reinvestment_lifecycle_phase": "Capital-Light Scaling",
@@ -3851,13 +3849,13 @@ def test_macro_and_equity_complete_numeric_propagation_to_gurus():
     assert "macro_th_foreign_net_mb=-1850.5" in packet.verified_numeric_facts
     assert "macro_th_gold_bar_sell_thb=43850" in packet.verified_numeric_facts
 
-    # Equity composite waterfall, credit tax/after-tax Kd, and 3Y SG&A%/ROIC% in $Equity report text
+    # Equity composite waterfall, credit tax/after-tax Kd, and 3Y SG&A% in $Equity report text
     assert "Composite Waterfall:" in packet.equity_report_text
-    assert "SolvencyGatePassed=True" in packet.equity_report_text
+    assert "DimensionsWithData=5/5" in packet.equity_report_text
     assert "Tax Rate=13.50%" in packet.equity_report_text
     assert "Pre-Tax Cost of Debt=4.80%" in packet.equity_report_text
-    assert "Year|Rev|GrossM|EBIT|R&D%|SG&A%|ROIC%|FCF|CapEx/D&A|Phase" in packet.equity_report_text
-    assert "|4.40%|68.40%|" in packet.equity_report_text
+    assert "Year|Rev|GrossM|EBIT|R&D%|SG&A%|FCF|CapEx/D&A|Phase" in packet.equity_report_text
+    assert "|4.40%|" in packet.equity_report_text
 
 
 def test_macro_brief_suppresses_false_credit_spread_warning_and_keeps_genuine_warning():

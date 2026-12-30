@@ -353,9 +353,8 @@ def test_equity_guru_parity_formatting_and_pillar4_fix(tmp_path):
                 "dividend_score": 45.0,
                 "solvency_score": 95.0,
                 "composite_score_waterfall": {
-                    "effective_weights": {"quality": 0.25, "growth": 0.25},
-                    "missing_dimensions": [],
-                    "solvency_gate_passed": True,
+                    "base_weight_normalized_pct": {"quality": 50.0, "growth": 50.0},
+                    "available_dimensions_count": 2,
                 },
                 "raw_analysis_price": 135.5,
                 "beta": 1.65,
@@ -906,7 +905,6 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
                             "ebit_margin_pct": 62.4,
                             "rd_pct_of_rev": 9.9,
                             "sga_pct_of_rev": 2.7,
-                            "roic_pct": 94.0,
                             "capex": 3.2e9,
                             "capex_to_depreciation_ratio": 1.65,
                             "fcf": 60.8e9,
@@ -1059,7 +1057,6 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
     assert "`75.00%`" in part03
     assert "`9.90%`" in part03
     assert "`2.70%`" in part03
-    assert "`94.00%`" in part03
     assert "`1.65x`" in part03
 
     part05 = format_earnings_calls(snap)
