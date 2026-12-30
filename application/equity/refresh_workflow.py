@@ -70,6 +70,7 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
     - Quantizes floats to clean decimals (2-4 decimal places) to prevent 15-decimal token bloat
     - Preserves scorecard, thesis falsifiers, and valuation structures
     - Names cash less debt ``net_cash`` or ``net_debt`` instead of leaving it to a minus sign
+    - Leaves out the second count of insider trades, which has no sales under a plan and so says 0 beside 19
     """
     if hasattr(signals, "model_dump"):
         data = signals.model_dump(mode="json")
@@ -96,6 +97,10 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
             return [_sanitize(v) for v in obj]
         return obj
 
+    if (data.get("insider_conviction") or {}).get("data_status") == "available" and data.get("smart_money_flags"):
+        data["smart_money_flags"] = {
+            k: v for k, v in data["smart_money_flags"].items() if k not in ("insider_buy_count_90d", "insider_sell_count_90d")
+        }
     return _sanitize(data)
 
 

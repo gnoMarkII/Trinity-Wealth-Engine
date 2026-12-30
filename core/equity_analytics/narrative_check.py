@@ -88,6 +88,13 @@ _OTHER_MODEL = re.compile(
 
 _DCF_VALUE = re.compile(r"เป้าหมายราคาตาม\s*dcf|dcf\s*target\s*price|ประเมินมูลค่าด้วย\s*dcf\s*ได้|มูลค่าพื้นฐานจาก\s*dcf", re.I)
 
+_INSIDERS = re.compile(r"insider|c-?suite|form\s?4|ผู้บริหาร|คนใน|กรรมการ", re.I)
+_NO_TRADES = re.compile(
+    r"(?:ไม่|ไร้)(?:มี|พบ|ปรากฏ)?(?:รายการ|ธุรกรรม|การ|กิจกรรม|\s)*(?:ซื้อ\s*(?:/|-|และ|หรือ)?\s*)?ขาย"
+    r"|\bno\s+(?:insider\s+)?(?:trad\w+|transactions?|sales?|selling)", re.I
+)
+_OUTSIDE_PLANS = re.compile(r"นอก|ดุลยพินิจ|สมัครใจ|ล่วงหน้า|10b5|discretionary|unplanned|outside", re.I)
+
 _NO_DCF_FLAGS = ("negative_fcf_dcf_unavailable:dcf", "beta_unavailable_dcf_unavailable:dcf")
 _WEAK_DCF_FLAG = "non_actionable_dcf:valuation"
 _WAITING_STANCES = ("HOLD_WAIT", "REDUCE", "INSUFFICIENT_DATA")
@@ -130,6 +137,7 @@ def find_mismatches(text: str, figures: Mapping[str, Any], sources: str = "") ->
         *_upside_sign(text, figures),
         *_unknown_amounts(text, figures, sources),
         *_buy_against_stance(text, figures),
+        *_no_insider_trades(text, figures),
     ]
     return list(dict.fromkeys(found))
 
@@ -325,3 +333,16 @@ def _buy_against_stance(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
     held_back = stance if stance in _WAITING_STANCES else hint if hint in _NO_BUY_HINTS else None
     if held_back and next(_claims(_BUY_HARD, text, (_DENIED, 20, 0), (_SOMEONE_ELSE, 60, 30)), None):
         yield f"ข้อความชวนซื้อเต็มที่ แต่ท่าทีของระบบคือ {held_back}"
+
+
+def _no_insider_trades(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    """Sales under a plan made in advance say little about the company, but they are sales."""
+    insiders = _section(figures, "insider_conviction")
+    sold, planned = (_decimal(insiders.get(key)) or 0 for key in ("open_market_s_count_90d", "rule_10b5_1_s_count_90d"))
+    if not sold:
+        return
+    for match in _claims(_NO_TRADES, text, (_OUTSIDE_PLANS, 0, 40)):
+        if _INSIDERS.search(match.group() + _near(text, match, 60, 40)):
+            of_them = f" โดย {planned} รายการเป็นการขายตามแผนที่ตั้งไว้ล่วงหน้า" if planned else ""
+            yield f"ข้อความเขียนว่าคนในบริษัทไม่มีการขายหุ้น แต่ใน 90 วันมีการขาย {sold} รายการ{of_them}"
+            return

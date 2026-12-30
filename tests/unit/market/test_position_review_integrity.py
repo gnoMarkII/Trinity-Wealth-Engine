@@ -135,3 +135,15 @@ def test_ai_quant_payload_sanitization_integrity():
     assert pydantic_payload["ticker"] == "NVDA"
     assert pydantic_payload["quality_score"] == 92.0
 
+
+def test_the_report_writer_gets_one_count_of_insider_trades():
+    """The other one leaves out sales under a plan: it said 0 where 7 were sold, and the text said that nobody traded."""
+    flags = {"insider_signal": "neutral", "insider_buy_count_90d": 0, "insider_sell_count_90d": 0, "short_interest_pct": 1.2}
+    insiders = {"data_status": "available", "open_market_s_count_90d": 7}
+    given = {"smart_money_flags": flags, "insider_conviction": insiders}
+    assert sanitize_quant_payload_for_llm(given) == {
+        "smart_money_flags": {"insider_signal": "neutral", "short_interest_pct": 1.2}, "insider_conviction": insiders,
+    }
+    assert given["smart_money_flags"] == flags
+    alone = {"smart_money_flags": flags, "insider_conviction": {"data_status": "unavailable"}}
+    assert sanitize_quant_payload_for_llm(alone) == alone

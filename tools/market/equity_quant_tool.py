@@ -6,7 +6,7 @@ ticker/market จาก instruction แล้วส่งต่อผลลั�
 """
 import math
 import os
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
@@ -152,6 +152,12 @@ def _newest_quarter_growth(info: dict, from_accounts: Optional[dict]) -> Optiona
         "quarters": 1,
         "period_end": ended.isoformat(),
     }
+
+
+def _two_decimals(value: Optional[float]) -> Optional[float]:
+    """Only for what is shown: scores are worked out from the figure as it came."""
+    amount = _to_dec(value)
+    return None if amount is None else float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def _ma_cross_label(ma50: Optional[float], ma200: Optional[float]) -> Optional[str]:
@@ -1211,16 +1217,16 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             mdd_pct=mdd_pct,
             upside_pct=upside_pct,
             downside_pct=downside_pct,
-            pe_ratio=pe,
-            forward_pe=forward_pe,
-            pb_ratio=pb,
+            pe_ratio=_two_decimals(pe),
+            forward_pe=_two_decimals(forward_pe),
+            pb_ratio=_two_decimals(pb),
             ev_ebitda=ev_ebitda,
             revenue_growth_yoy_pct=growth_rates["revenue_growth_yoy_pct"],
             net_income_growth_yoy_pct=growth_rates["net_income_growth_yoy_pct"],
             recent_revenue_growth_yoy_pct=(recent_growth or {}).get("revenue_growth_yoy_pct"),
             recent_net_income_growth_yoy_pct=(recent_growth or {}).get("net_income_growth_yoy_pct"),
             growth_score=growth_score,
-            dividend_yield_pct=dividend_yield_pct,
+            dividend_yield_pct=_two_decimals(dividend_yield_pct),
             payout_ratio_pct=payout_ratio_pct,
             dividend_score=dividend_score,
             de_ratio_pct=de_ratio_pct,

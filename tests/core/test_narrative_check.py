@@ -100,3 +100,32 @@ def test_the_hidden_text_says_why_and_that_the_figures_still_hold():
     analysis, summary = hidden_narrative(MISMATCH_CODE, ["ข้อความเขียน ROIC ผิด"])
     assert "ROIC ผิด" in analysis and "ใช้ได้ตามปกติ" in summary
     assert "LLM_TIMEOUT" in hidden_narrative("LLM_TIMEOUT")[0]
+
+
+SELLERS = {**FIGURES, "insider_conviction": {
+    "open_market_p_count_90d": 0, "open_market_s_count_90d": 7, "rule_10b5_1_s_count_90d": 7, "unflagged_s_count_90d": 0,
+}}
+
+
+@pytest.mark.parametrize("text", [
+    "สถานะ Insider เป็นกลาง โดยไม่มีการซื้อขายจาก C-Suite ในช่วง 90 วันที่ผ่านมา",
+    "ผู้บริหารไม่มีการขายหุ้นในช่วงนี้",
+    "ไม่พบรายการซื้อหรือขายจากผู้บริหาร",
+    "There were no insider transactions in the last 90 days",
+])
+def test_sales_under_a_plan_are_sales(text):
+    assert find_mismatches(text, SELLERS) == [
+        "ข้อความเขียนว่าคนในบริษัทไม่มีการขายหุ้น แต่ใน 90 วันมีการขาย 7 รายการ โดย 7 รายการเป็นการขายตามแผนที่ตั้งไว้ล่วงหน้า"
+    ]
+    assert find_mismatches(text, {**SELLERS, "insider_conviction": {"open_market_s_count_90d": 0}}) == []
+    assert find_mismatches(text, FIGURES) == []
+
+
+@pytest.mark.parametrize("text", [
+    "ผู้บริหารไม่มีการซื้อหุ้นในตลาด แต่มีการขายตามแผน 7 รายการ",
+    "คนในบริษัทไม่มีการขายนอกแผนที่ตั้งไว้",
+    "ผู้บริหารขายหุ้น 7 รายการ ทั้งหมดเป็นไปตามแผน 10b5-1",
+    "สภาพคล่องดี ไม่มีวันใดที่ไม่มีการซื้อขาย",
+])
+def test_what_is_true_of_planned_sales_may_be_written(text):
+    assert find_mismatches(text, SELLERS) == []

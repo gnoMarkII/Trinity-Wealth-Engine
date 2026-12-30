@@ -159,7 +159,7 @@ class TestComputeEquityQuantSignalsHappyPath:
             "targetMeanPrice": 220.0,
             "targetHighPrice": 240.0,
             "targetLowPrice": 190.0,
-            "trailingAnnualDividendYield": 0.02,  # -> 2.0%
+            "trailingAnnualDividendYield": 0.0200361234,  # -> 2.0%
             "debtToEquity": 50.0,  # 0.5x
             "currentRatio": 2.0,
             "averageVolume": 5_000_000,
