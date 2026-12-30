@@ -115,7 +115,7 @@ class TestComputeEquityQuantSignalsHappyPath:
 
     @patch("tools.market.equity_analysis.inputs._get_price_history")
     @patch("tools.market.equity_analysis.inputs.compute_smart_money_flags")
-    @patch("tools.market.equity_quant_tool.compute_dcf_valuation")
+    @patch("tools.market.equity_analysis.valuation.compute_dcf_valuation")
     @patch("tools.market.equity_analysis.inputs.load_latest_macro_observables")
     @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data")
     @patch("tools.market.equity_analysis.inputs.compute_price_percentile")
@@ -492,7 +492,7 @@ class TestDuPontAndSloanAutopsyIntegration:
         monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_price_percentile", lambda *args, **kwargs: (50.0, 0.0, _VALID_QUALITY))
         monkeypatch.setattr("tools.market.equity_analysis.inputs.fetch_earnings_revision_data", lambda *args, **kwargs: (None, None))
         monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_observables", lambda: {})
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_dcf_valuation", lambda *args, **kwargs: (None, []))
+        monkeypatch.setattr("tools.market.equity_analysis.valuation.compute_dcf_valuation", lambda *args, **kwargs: (None, []))
         monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
         monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
         monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_tactical_setup", lambda *args, **kwargs: (None, []))
@@ -662,10 +662,10 @@ def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
     monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_observables", lambda: {})
     from schemas.micro_quant_schemas import ReverseDCFResult
     monkeypatch.setattr(
-        "tools.market.equity_quant_tool.compute_institutional_reverse_dcf",
+        "tools.market.equity_analysis.valuation.compute_institutional_reverse_dcf",
         lambda *args, **kwargs: (ReverseDCFResult(status="available", is_eligible=True, market_implied_growth_pct=18.0), []),
     )
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_dcf_valuation", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.valuation.compute_dcf_valuation", lambda *args, **kwargs: (None, []))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_tactical_setup", lambda *args, **kwargs: (None, []))
@@ -815,7 +815,7 @@ def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(m
         captured_dcf_kwargs.update(kwargs)
         return (None, [])
 
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_dcf_valuation", _fake_dcf)
+    monkeypatch.setattr("tools.market.equity_analysis.valuation.compute_dcf_valuation", _fake_dcf)
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_tactical_setup", lambda *args, **kwargs: (None, []))

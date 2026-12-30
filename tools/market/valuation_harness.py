@@ -5,7 +5,7 @@ Architecture Layer: tools/market (driven adapter / tooling). The checks themselv
 ``core.equity_analytics.valuation_sanity``; this module only moves data in and out.
 
 Capture works by wrapping ``compute_institutional_reverse_dcf`` and ``compute_dcf_valuation``
-inside ``tools.market.equity_quant_tool`` for the duration of one call, so no production code
+inside ``tools.market.equity_analysis.valuation`` for the duration of one call, so no production code
 path changes. Evidence (CAS) payloads written during a live run are redirected out of the vault.
 """
 from __future__ import annotations
@@ -96,12 +96,12 @@ def redirect_evidence_store(cas_dir: Path) -> Iterator[None]:
 
 @contextlib.contextmanager
 def capture_dcf_inputs() -> Iterator[Dict[str, Any]]:
-    """Record the keyword arguments each DCF engine receives inside ``equity_quant_tool``."""
-    from tools.market import equity_quant_tool as eqt
+    """Record the keyword arguments each DCF engine receives inside the analysis."""
+    from tools.market.equity_analysis import valuation
 
     captured: Dict[str, Any] = {}
-    orig_reverse = eqt.compute_institutional_reverse_dcf
-    orig_generic = eqt.compute_dcf_valuation
+    orig_reverse = valuation.compute_institutional_reverse_dcf
+    orig_generic = valuation.compute_dcf_valuation
 
     def _reverse(**kwargs: Any) -> Any:
         captured["reverse_dcf_kwargs"] = _encode_kwargs(kwargs)
@@ -111,13 +111,13 @@ def capture_dcf_inputs() -> Iterator[Dict[str, Any]]:
         captured["generic_dcf_kwargs"] = _encode_kwargs(kwargs)
         return orig_generic(**kwargs)
 
-    eqt.compute_institutional_reverse_dcf = _reverse
-    eqt.compute_dcf_valuation = _generic
+    valuation.compute_institutional_reverse_dcf = _reverse
+    valuation.compute_dcf_valuation = _generic
     try:
         yield captured
     finally:
-        eqt.compute_institutional_reverse_dcf = orig_reverse
-        eqt.compute_dcf_valuation = orig_generic
+        valuation.compute_institutional_reverse_dcf = orig_reverse
+        valuation.compute_dcf_valuation = orig_generic
 
 
 def run_live(ticker: str, cas_dir: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:

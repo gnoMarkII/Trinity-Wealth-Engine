@@ -4,41 +4,30 @@
 ไม่มี field ตัวเลขไหนใน output มาจากการตัดสินใจของ LLM — LLM ที่ผูกกับ tool นี้มีหน้าที่แค่ตีความ
 ticker/market จาก instruction แล้วส่งต่อผลลัพธ์ดิบกลับไปเท่านั้น (ดู prompts/skills/equity_quant/SKILL.md)
 """
-import math
-from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
 from langchain_core.tools import tool
 
 from core.logger import get_logger
-from schemas.micro_quant_schemas import QuantSignals, ReverseDCFResult
-from tools.market.financial_autopsy import lasting_operating_income
+from schemas.micro_quant_schemas import QuantSignals
 from core.equity_analytics.erp_policy import us_erp_policy
-from core.equity_analytics.industry_betas import bottom_up_beta
-from tools.market.industry_beta_map import resolve_damodaran_industry
 from tools.market.company_data.yearly_margins import cycle_margin
-from core.equity_analytics.cash_earnings import amortization_addback_pct, fcf_after_sbc
 from core.equity_analytics.signal_audit import audit_signal_maturity
 from tools.market.consensus_engine import compute_horizon_matched_expectation_gap
-from tools.market.dcf_valuation import (
-    capm_erp_pct,
-    compute_dcf_valuation,
-    derive_dcf_result,
-    compute_institutional_reverse_dcf,
-    is_dcf_excluded_sector,
-)
+from tools.market.dcf_valuation import capm_erp_pct
 from tools.market.equity_analysis.inputs import fetch_company, fetch_prices, fetch_surroundings
-from tools.market.equity_analysis.numbers import to_dec, to_float, two_decimals
+from tools.market.equity_analysis.numbers import two_decimals
 from tools.market.equity_analysis.basis import work_out_basis
 from tools.market.equity_analysis.quality import judge_quality
 from tools.market.equity_analysis.scores import score
+from tools.market.equity_analysis.earning_power import find_earning_power
+from tools.market.equity_analysis.valuation import work_out_value
 from tools.market.equity_rules_engine import compute_deterministic_scorecard
 
 log = get_logger(__name__)
 
-# Below this |correlation| a daily regression beta is noise (R^2 < 9 %): use a bottom-up beta.
-LOW_BETA_CORRELATION = 0.30
+
 
 
 @tool
@@ -82,347 +71,8 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         around = fetch_surroundings(company, prices, basis.info, basis.price, basis.judged_pe)
         scores = score(market, basis, prices, around)
         quality = judge_quality(company, basis)
-
-        # DCF Valuation Engine
-        fcf_per_share = (quality.cash_flow.free / basis.shares) if (quality.cash_flow.free is not None and basis.shares is not None and basis.shares > 0) else 0.0
-
-        # D&A from the same period as the EBIT below (TTM when TTM EBIT exists).
-        ttm_ebit_present = bool(basis.trailing and (basis.trailing.operating_income is not None or basis.trailing.ebit is not None))
-        dcf_depreciation = (
-            basis.trailing.depreciation if ttm_ebit_present else (basis.latest.depreciation if basis.latest else None)
-        )
-        ttm_operating_income = lasting_operating_income(basis.autopsy) if basis.autopsy else None
-        dcf_ebit = (
-            float(ttm_operating_income)
-            if (basis.trailing and basis.trailing.operating_income is not None)
-            else (
-                float(basis.trailing.ebit)
-                if (basis.trailing and basis.trailing.ebit is not None)
-                else quality.operating_income
-            )
-        )
-
-        # Cost-of-equity beta: a regression beta that barely co-moves with the index carries no
-        # information, so US names with |correlation| < 0.30 (or no beta) use a bottom-up beta.
-        ke_beta_override: Optional[float] = None
-        beta_basis_flags: list[str] = []
-        beta_basis: dict[str, str] = {"beta_source": "blume_regression", "beta_benchmark": prices.benchmark}
-        beta_corr = prices.beta_quality.correlation if prices.beta_quality is not None else None
-        if beta_corr is not None:
-            beta_basis["beta_correlation"] = str(beta_corr)
-        low_corr = beta_corr is not None and abs(beta_corr) < LOW_BETA_CORRELATION
-        if low_corr:
-            beta_basis_flags.append("beta_low_correlation:beta")
-        if market == "US" and (low_corr or prices.beta is None):
-            sector_label = basis.info.get("sector")
-            dmd_industry, match_level = resolve_damodaran_industry(basis.info.get("industry"), sector_label)
-            mcap_for_de = basis.market_cap if (basis.market_cap and basis.market_cap > 0) else None
-            if basis.is_lender:
-                pass  # lenders: debt is operating raw material, Hamada relevering does not apply
-            elif dmd_industry is None or mcap_for_de is None:
-                beta_basis_flags.append("industry_beta_unmapped:dcf")
-            else:
-                de_ratio = Decimal(str(basis.total_debt or 0.0)) / Decimal(str(mcap_for_de))
-                bu = bottom_up_beta(dmd_industry, de_ratio, Decimal(str(quality.tax_rate)))
-                if bu is not None:
-                    ke_beta_override = float(bu.levered_beta)
-                    beta_basis_flags.append("bottom_up_beta:dcf")
-                    if bu.is_stale:
-                        beta_basis_flags.append("industry_beta_stale:dcf")
-                    beta_basis.update({
-                        "beta_source": f"bottom_up_{match_level}",
-                        "beta_industry": dmd_industry,
-                        "cost_of_equity_beta": str(bu.levered_beta),
-                        "beta_unlevered": str(bu.unlevered_beta),
-                        "beta_debt_to_equity": str(de_ratio.quantize(Decimal("0.01"))),
-                    })
-
-        # Thai FCFF DCFs are switched off: with a ~2 % THB risk-free rate WACC - g is only ~2.5-3 %,
-        # so terminal value dominates and every name reads deeply undervalued. Lenders/REITs keep
-        # their P/BV alternative valuation; everyone else falls back to the multiples value score.
-        th_dcf_disabled = market == "TH" and not is_dcf_excluded_sector(basis.sector)
-
-        # 2. Reported EBIT Margin & Base Revenue Extraction (Harmonized to TTM Run-rate)
-        margin_flags: List[str] = []
-
-        if basis.trailing and basis.trailing.total_revenue and basis.trailing.total_revenue > 0:
-            rev_base = float(basis.trailing.total_revenue)
-            base_revenue_period_type = "ttm"
-        else:
-            ttm_rev = basis.info.get("totalRevenue")
-            ann_rev = basis.latest.total_revenue if (basis.latest and basis.latest.total_revenue) else None
-            if ttm_rev is not None and ttm_rev > 0:
-                rev_base = float(ttm_rev)
-                base_revenue_period_type = "ttm"
-            elif ann_rev is not None and ann_rev > 0:
-                rev_base = float(ann_rev)
-                base_revenue_period_type = "annual"
-            else:
-                rev_base = 0.0
-                base_revenue_period_type = "unknown"
-
-        # Prioritize true SEC GAAP Operating Margin from ttm_p (32.44%)
-        if basis.trailing and basis.trailing.operating_income is not None and basis.trailing.total_revenue and basis.trailing.total_revenue > 0:
-            reported_ebit_margin_pct = round((ttm_operating_income / basis.trailing.total_revenue) * 100.0, 2)
-            margin_source_tier = "filing_authoritative"
-            margin_period_type = "ttm"
-            margin_fiscal_period = "TTM (GAAP 10-Q)"
-            if ttm_operating_income != basis.trailing.operating_income:
-                margin_fiscal_period = "TTM (GAAP 10-Q ไม่รวมกำไรครั้งเดียว)"
-        elif base_revenue_period_type == "ttm" and basis.info.get("operatingMargins") is not None:
-            reported_ebit_margin_pct = round(basis.info["operatingMargins"] * 100.0, 2)
-            margin_source_tier = "primary_best_effort"
-            margin_period_type = "ttm"
-            margin_fiscal_period = "TTM"
-        elif basis.latest and basis.latest.operating_income is not None and basis.latest.total_revenue and basis.latest.total_revenue > 0:
-            reported_ebit_margin_pct = round((basis.latest.operating_income / basis.latest.total_revenue) * 100.0, 2)
-            margin_source_tier = basis.latest.source_tier or (basis.autopsy.source_tier if basis.autopsy else None) or "unknown"
-            margin_period_type = basis.latest.period_type or "unknown"
-            margin_fiscal_period = basis.latest.fiscal_period_end or "FY"
-        elif basis.latest and basis.latest.ebit is not None and basis.latest.total_revenue and basis.latest.total_revenue > 0:
-            reported_ebit_margin_pct = round((basis.latest.ebit / basis.latest.total_revenue) * 100.0, 2)
-            margin_source_tier = basis.latest.source_tier or (basis.autopsy.source_tier if basis.autopsy else None) or "unknown"
-            margin_period_type = basis.latest.period_type or "unknown"
-            margin_fiscal_period = basis.latest.fiscal_period_end or "FY"
-            if margin_source_tier == "unknown":
-                margin_flags.append("unknown_financial_source_tier:dcf")
-            if margin_period_type == "unknown":
-                margin_flags.append("unknown_financial_period_type:dcf")
-        elif basis.info.get("operatingMargins") is not None:
-            reported_ebit_margin_pct = round(basis.info["operatingMargins"] * 100.0, 2)
-            margin_source_tier = "fallback"
-            margin_period_type = "ttm"
-            margin_fiscal_period = "TTM"
-            margin_flags.append("operating_margin_proxy:dcf")
-        else:
-            reported_ebit_margin_pct = None
-            margin_source_tier = None
-            margin_period_type = None
-            margin_fiscal_period = None
-            margin_flags.append("missing_operating_margin:dcf")
-
-        # 3. 5-Year Explicit DCF & True Reverse DCF Solver
-        from schemas.micro_quant_schemas import HistoricalFinancialItem
-        historical_3y: list[HistoricalFinancialItem] = []
-        if basis.periods:
-            ann_periods = [p for p in basis.periods if getattr(p, "period_type", "") == "annual"]
-            recent_ann = sorted(ann_periods[:3], key=lambda x: str(x.fiscal_period_end or ""))
-            for idx, p in enumerate(recent_ann):
-                r = float(p.total_revenue or 0.0)
-                raw_eb = p.operating_income if p.operating_income is not None else p.ebit
-                if raw_eb is None:
-                    continue
-                eb = float(raw_eb)
-                m = round((eb / r * 100.0), 2) if r > 0 else 0.0
-                fy = (p.fiscal_period_end[:4] + "A") if p.fiscal_period_end else f"Y-{len(recent_ann)-idx}A"
-                gw = None
-                if idx > 0 and recent_ann[idx - 1].total_revenue and recent_ann[idx - 1].total_revenue > 0:
-                    pr = float(recent_ann[idx - 1].total_revenue)
-                    gw = round(((r / pr) - 1.0) * 100.0, 2)
-                gp = float(p.gross_profit) if getattr(p, "gross_profit", None) is not None else None
-                gp_m = round((gp / r * 100.0), 2) if (gp is not None and r > 0) else None
-                rd = float(p.research_and_development) if getattr(p, "research_and_development", None) is not None else None
-                rd_m = round((rd / r * 100.0), 2) if (rd is not None and r > 0) else None
-                sga = float(p.selling_general_admin) if getattr(p, "selling_general_admin", None) is not None else None
-                sga_m = round((sga / r * 100.0), 2) if (sga is not None and r > 0) else None
-                deprec = float(p.depreciation) if getattr(p, "depreciation", None) is not None else None
-                raw_capex = getattr(p, "capital_expenditure", None) if getattr(p, "capital_expenditure", None) is not None else getattr(p, "capital_expenditures", None)
-                capex = float(raw_capex) if raw_capex is not None else None
-                capex_ratio = None
-                lifecycle_phase = "unavailable"
-                if capex is not None and deprec is not None and deprec > 0:
-                    capex_ratio = round(abs(capex) / abs(deprec), 2)
-                    if capex_ratio >= 1.5:
-                        lifecycle_phase = "aggressive_expansion"
-                    elif capex_ratio >= 0.85:
-                        lifecycle_phase = "sustainable_maintenance"
-                    else:
-                        lifecycle_phase = "underinvestment_warning"
-                historical_3y.append(
-                    HistoricalFinancialItem(
-                        fiscal_year=fy,
-                        revenue=r,
-                        revenue_growth_pct=gw,
-                        ebit=eb,
-                        ebit_margin_pct=m,
-                        depreciation=deprec,
-                        capex=capex,
-                        fcf=float(p.free_cash_flow) if getattr(p, "free_cash_flow", None) is not None else None,
-                        gross_profit=gp,
-                        gross_margin_pct=gp_m,
-                        research_and_development=rd,
-                        rd_pct_of_rev=rd_m,
-                        selling_general_admin=sga,
-                        sga_pct_of_rev=sga_m,
-                        capex_to_depreciation_ratio=capex_ratio,
-                        reinvestment_lifecycle_phase=lifecycle_phase,
-                    )
-                )
-
-        yearly_margins = [
-            to_dec(p.operating_income) / to_dec(p.total_revenue) * 100
-            for p in sorted(basis.periods, key=lambda p: str(p.fiscal_period_end or ""))
-            if p.period_type == "annual" and p.operating_income is not None and p.total_revenue and p.total_revenue > 0
-        ]
-
-        # Fallback reinvestment rate, used by the reverse DCF only when ROIC is unavailable.
-        reinvest_pct = 10.0
-        raw_hist_growth = scores.growth.rates.get("revenue_growth_yoy_pct")
-        # Street growth = analyst revenue consensus (next FY vs current FY), not trailing quarter YoY.
-        street_growth_pct = (around.revisions or {}).get("revenue_growth_next_year_pct")
-        if street_growth_pct is not None and not math.isfinite(street_growth_pct):
-            street_growth_pct = None
-        if street_growth_pct is None:
-            margin_flags.append("revenue_consensus_unavailable:growth")
-
-        # Fundamental growth = historical net reinvestment rate x return on capital.
-        fundamental_growth_pct = None
-        return_on_capital = quality.roic_pct if (quality.roic_pct is not None and quality.roic_pct > 0) else (
-            basis.roe_pct if (basis.roe_pct is not None and basis.roe_pct > 0) else None
-        )
-        latest_hist = historical_3y[-1] if historical_3y else None
-        if return_on_capital is not None and latest_hist is not None:
-            if (
-                latest_hist.capex is not None and latest_hist.depreciation is not None
-                and latest_hist.ebit is not None and latest_hist.ebit > 0
-            ):
-                hist_tax = quality.tax_rate if (quality.tax_rate is not None and 0 <= quality.tax_rate < 1) else 0.21
-                hist_nopat = latest_hist.ebit * (1.0 - hist_tax)
-                net_reinvest = abs(latest_hist.capex) - abs(latest_hist.depreciation)
-                hist_reinvest_rate = max(0.0, min(1.0, net_reinvest / hist_nopat))
-                fundamental_growth_pct = round(hist_reinvest_rate * return_on_capital, 2)
-
-        forecast_rev_growth = raw_hist_growth
-        if street_growth_pct is not None and raw_hist_growth is not None:
-            bounded_street = max(min(street_growth_pct, 45.0), -20.0)
-            bounded_hist = max(min(raw_hist_growth, 45.0), -20.0)
-            forecast_rev_growth = round(0.5 * bounded_hist + 0.5 * bounded_street, 2)
-        elif street_growth_pct is not None:
-            forecast_rev_growth = round(max(min(street_growth_pct, 45.0), -20.0), 2)
-        elif fundamental_growth_pct is not None and raw_hist_growth is not None:
-            forecast_rev_growth = round(0.5 * raw_hist_growth + 0.5 * fundamental_growth_pct, 2)
-
-        cash_earnings_flags: list[str] = []
-        if basis.valuation_block:
-            reverse_dcf_result = ReverseDCFResult(
-                status="unavailable",
-                is_eligible=True,
-                exclusion_reason=basis.valuation_block,
-                # Without this the scorecard would still rate the price on P/E alone.
-                is_actionable=basis.no_rating_reason is None,
-                actionability_reason=basis.no_rating_reason,
-                solver_status="no_solution",
-                valuation_verdict="unavailable",
-                consensus_target_price=basis.info.get("targetMeanPrice"),
-                consensus_target_high=basis.info.get("targetHighPrice"),
-                consensus_target_low=basis.info.get("targetLowPrice"),
-            )
-            rdcf_flags = [f"{basis.valuation_block.split(':')[0]}:reverse_dcf"]
-        elif th_dcf_disabled:
-            reverse_dcf_result = ReverseDCFResult(
-                status="unavailable",
-                is_eligible=False,
-                exclusion_reason="th_dcf_disabled",
-                solver_status="no_solution",
-                valuation_verdict="unavailable",
-                consensus_target_price=basis.info.get("targetMeanPrice"),
-                consensus_target_high=basis.info.get("targetHighPrice"),
-                consensus_target_low=basis.info.get("targetLowPrice"),
-            )
-            rdcf_flags = []
-        else:
-            # Cash-earnings inputs from one period: TTM when the revenue base is TTM, else the latest year.
-            ce_period = basis.trailing if (base_revenue_period_type == "ttm" and basis.trailing is not None) else basis.latest
-            ce_addback = None
-            ce_fcf_after_sbc = None
-            if ce_period is not None and not basis.currency_blocked:
-                # Goodwill is a balance-sheet item: TTM periods carry none, so use the latest annual.
-                ce_goodwill = ce_period.goodwill if ce_period.goodwill is not None else (basis.latest.goodwill if basis.latest else None)
-                addback_dec = amortization_addback_pct(
-                    to_dec(ce_period.amortization_of_intangibles), to_dec(ce_period.total_revenue), to_dec(ce_goodwill),
-                )
-                ce_addback = float(addback_dec) if addback_dec is not None else None
-                if addback_dec is None and (ce_period.amortization_of_intangibles or 0) > 0:
-                    cash_earnings_flags.append("amortization_addback_rejected_no_goodwill:dcf")
-                fcf_sbc_dec = fcf_after_sbc(to_dec(ce_period.free_cash_flow), to_dec(ce_period.stock_based_compensation))
-                ce_fcf_after_sbc = float(fcf_sbc_dec) if fcf_sbc_dec is not None else None
-                if fcf_sbc_dec is not None and ce_period.stock_based_compensation is None:
-                    cash_earnings_flags.append("sbc_unavailable_treated_as_zero:dcf")
-            reverse_dcf_result, rdcf_flags = compute_institutional_reverse_dcf(
-                ticker=company.symbol,
-                market=market,
-                current_price=basis.price or 0.0,
-                shares_outstanding=basis.shares or 0.0,
-                base_revenue=rev_base,
-                base_ebit_margin_pct=reported_ebit_margin_pct,
-                tax_rate=quality.tax_rate,
-                reinvestment_rate_pct=reinvest_pct,
-                beta=prices.beta,
-                total_debt=basis.total_debt or 0.0,
-                minority_interest=basis.minority_interest,
-                cash_and_equivalents=basis.cash or 0.0,
-                interest_expense=basis.interest_expense,
-                interest_period_ebit=basis.interest_period_ebit,
-                macro_registry=around.macro_registry,
-                sector=basis.sector,
-                forecast_revenue_growth_pct=forecast_rev_growth,
-                expected_dividend_per_share=(basis.dividend_yield or 0.0) * (basis.price or 0.0),
-                ebit_margin_fiscal_period=margin_fiscal_period,
-                ebit_margin_period_type=margin_period_type,
-                ebit_margin_source_tier=margin_source_tier,
-                consensus_target_price=basis.info.get("targetMeanPrice"),
-                consensus_target_high=basis.info.get("targetHighPrice"),
-                consensus_target_low=basis.info.get("targetLowPrice"),
-                analyst_count=basis.info.get("numberOfAnalystOpinions"),
-                base_revenue_period_type=base_revenue_period_type,
-                roe_pct=basis.roe_pct,
-                book_value_per_share=to_float(basis.book_value),
-                dividend_yield_pct=basis.dividend_yield_pct,
-                historical_financials=historical_3y if historical_3y else None,
-                cycle_margin_pct=to_float(cycle_margin(
-                    company.provider_symbol, yearly_margins, to_dec(reported_ebit_margin_pct), market,
-                )) if reported_ebit_margin_pct and not is_dcf_excluded_sector(basis.sector) else None,
-                base_roic_pct=quality.reinvestment_roic_pct,
-                cost_of_equity_beta_override=ke_beta_override,
-                acquired_amortization_pct=ce_addback,
-                ttm_fcf_after_sbc=ce_fcf_after_sbc,
-            )
-
-        if basis.valuation_block:
-            # Fundamentals in another currency than the price, an unreliable share count or old figures: no target price.
-            dcf_result, dcf_flags = None, [f"{basis.valuation_block.split(':')[0]}:dcf"]
-        elif th_dcf_disabled:
-            dcf_result, dcf_flags = None, ["th_dcf_disabled:dcf"]
-        elif (derived_dcf := derive_dcf_result(reverse_dcf_result)) is not None:
-            # One engine: the forward DCF view is the reverse DCF's own bear / base / bull values.
-            dcf_result, dcf_flags = derived_dcf, ["dcf_unified_with_reverse:dcf"]
-        else:
-            # No reverse valuation (e.g. negative EBIT): the FCF-growth model is the only forward view.
-            dcf_result, dcf_flags = compute_dcf_valuation(
-                sector=basis.sector,
-                ticker=company.symbol,
-                market=market,
-                current_price=basis.price or 0.0,
-                beta=prices.beta,
-                fcf_per_share=fcf_per_share,
-                market_cap=basis.market_cap or 0.0,
-                total_debt=basis.total_debt or 0.0,
-                minority_interest=basis.minority_interest,
-                interest_expense=basis.interest_expense,
-                interest_period_ebit=basis.interest_period_ebit,
-                tax_rate=quality.tax_rate,
-                fcf_cagr_3y=quality.cash_flow.cagr_3y,
-                macro_registry=around.macro_registry,
-                forward_eps=basis.forward_eps,
-                trailing_eps=basis.trailing_eps,
-                cash_and_equivalents=basis.cash or 0.0,
-                ebit=dcf_ebit,
-                depreciation=dcf_depreciation,
-                consensus_revenue_growth_pct=(around.revisions or {}).get("revenue_growth_next_year_pct"),
-                cost_of_equity_beta_override=ke_beta_override,
-            )
-            if dcf_result is not None:
-                dcf_flags = [*dcf_flags, "generic_fcf_growth_fallback:dcf"]
+        power = find_earning_power(basis, scores, quality, around)
+        value = work_out_value(company, basis, prices, around, quality, power, cycle_margin)
 
         now_iso = datetime.now(timezone.utc).isoformat()
         as_of_date = basis.snapshot.latest_ohlcv_date or now_iso[:10]
@@ -460,7 +110,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         expectation_gap_pct, consensus_eps_momentum, consensus_status, consensus_flags = (
             compute_horizon_matched_expectation_gap(
                 consensus_data=consensus_payload,
-                market_implied_growth_pct=reverse_dcf_result.market_implied_growth_pct if reverse_dcf_result else None,
+                market_implied_growth_pct=value.reverse.market_implied_growth_pct if value.reverse else None,
             )
         )
 
@@ -479,8 +129,8 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 scores.value_flag if basis.may_judge_price else None, scores.quality_flag, scores.momentum_flag, *scores.growth.rates_flags, scores.growth.flag,
                 scores.dividend_flag, scores.solvency_flag, scores.liquidity_flag, scores.composite_flag, scores.peer_flag if basis.may_judge_price else None,
                 around.revisions_flag or scores.revision_flag, quality.cash_flag, quality.debt_flag,
-                company.currency.flag, *dcf_flags, *around.smart_money_flags, *rdcf_flags, *around.tactical_flags, *around.insider_flags, *margin_flags, *beta_basis_flags, *prices.beta_benchmark_flags, *quality.lender_flags,
-                quality.tax_flag, quality.dilution_flag, *quality.dupont.flags, *quality.sloan.flags, *signal_audit_flags, quality.roic_flag, *cash_earnings_flags,
+                company.currency.flag, *value.forward_flags, *around.smart_money_flags, *value.reverse_flags, *around.tactical_flags, *around.insider_flags, *power.flags, *value.beta.flags, *prices.beta_benchmark_flags, *quality.lender_flags,
+                quality.tax_flag, quality.dilution_flag, *quality.dupont.flags, *quality.sloan.flags, *signal_audit_flags, quality.roic_flag, *value.cash_earnings_flags,
             ] if f
         ]
         for name, q in [
@@ -493,7 +143,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         flags = list(dict.fromkeys(flags))
 
         # Metric Basis Attribution (Section 7)
-        ebit_basis = "annual_reported" if margin_period_type == "annual" else ("ttm" if margin_period_type == "ttm" else "fallback")
+        ebit_basis = "annual_reported" if power.margin.period_type == "annual" else ("ttm" if power.margin.period_type == "ttm" else "fallback")
         metric_basis = {
             "de_ratio": "provider_point_in_time",
             "current_ratio": "provider_point_in_time",
@@ -513,7 +163,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             "pit_multiple_bands": pit_bands_status,
             "pit_observations_count": str(pit_observations_count),
             **company.currency.metric_basis(),
-            **beta_basis,
+            **value.beta.basis,
         }
 
         signals = QuantSignals(
@@ -564,12 +214,12 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             eps_revision_net_30d=scores.eps_revision_net_30d,
             eps_estimate_change_30d_pct=scores.eps_estimate_change_30d_pct,
             earnings_momentum_score=scores.earnings_momentum,
-            dcf_result=dcf_result,
+            dcf_result=value.forward,
             smart_money_flags=around.smart_money,
             evaluated_at=datetime.now(timezone.utc).isoformat(),
             data_quality_flags=flags,
             piotroski_breakdown=quality.piotroski,
-            reverse_dcf_result=reverse_dcf_result,
+            reverse_dcf_result=value.reverse,
             tactical_setup=around.tactical,
             insider_conviction=around.insiders,
             atomic_market_snapshot=basis.snapshot,
@@ -620,10 +270,10 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 source_provenance="Yahoo Finance, as filed" if basis.latest.operating_income_is_filed else "Yahoo Finance",
             )
         without_gain_item = None
-        if gaap_margin_item and gaap_margin_item.period_type == "ttm" and ttm_operating_income != basis.trailing.operating_income:
+        if gaap_margin_item and gaap_margin_item.period_type == "ttm" and power.trailing_operating_income != basis.trailing.operating_income:
             gain = basis.autopsy.one_off_gain
             without_gain_item = MarginMetricItem(
-                value_pct=round((ttm_operating_income / basis.trailing.total_revenue) * 100.0, 2),
+                value_pct=round((power.trailing_operating_income / basis.trailing.total_revenue) * 100.0, 2),
                 period_end=basis.trailing.fiscal_period_end,
                 period_type="ttm",
                 definition=(
@@ -762,30 +412,30 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "insider_transactions": around.insiders.model_dump() if around.insiders else None,
             },
             "macro_valuation": {
-                "risk_free_rate_pct": (dcf_result.risk_free_rate_pct if (dcf_result and dcf_result.risk_free_rate_pct is not None) else (2.75 if market == "TH" else 4.25)),
-                "erp_pct": (dcf_result.erp_pct if (dcf_result and dcf_result.erp_pct is not None) else float(us_erp_policy().erp_pct)),
+                "risk_free_rate_pct": (value.forward.risk_free_rate_pct if (value.forward and value.forward.risk_free_rate_pct is not None) else (2.75 if market == "TH" else 4.25)),
+                "erp_pct": (value.forward.erp_pct if (value.forward and value.forward.erp_pct is not None) else float(us_erp_policy().erp_pct)),
                 # Mature-market premium before country risk, so a TH replay does not add the CRP twice.
                 "capm_erp_pct": capm_erp_pct(around.macro_registry),
-                "observable_refs": (dcf_result.observable_refs if dcf_result else []),
+                "observable_refs": (value.forward.observable_refs if value.forward else []),
                 "source_uri": "macro:///registry",
             },
             "valuation_parameters": {
                 "methodology_version": "2.1.0",
-                "base_revenue": None if basis.currency_blocked else rev_base,
+                "base_revenue": None if basis.currency_blocked else power.base_revenue,
                 "currency_basis": company.currency.basis.status,
-                "dcf_disabled": th_dcf_disabled,
+                "dcf_disabled": value.th_dcf_disabled,
                 "valuation_currency": company.currency.basis.trading_currency,
-                "base_ebit_margin_pct": reported_ebit_margin_pct or 0.0,
+                "base_ebit_margin_pct": power.margin.pct or 0.0,
                 "shares_outstanding": basis.shares,
                 "total_cash": basis.cash or 0.0,
                 "total_debt": basis.total_debt or 0.0,
                 "minority_interest": basis.minority_interest,
                 "beta": prices.beta or 1.0,
-                "cost_of_equity_beta": ke_beta_override,
+                "cost_of_equity_beta": value.beta.override,
                 "base_roic_pct": quality.reinvestment_roic_pct,
                 "reinvestment_rate_pct": 10.0,
                 "terminal_growth_cap_pct": 2.5,
-                "terminal_growth_effective_pct": round(min(0.025, (dcf_result.risk_free_rate_pct if (dcf_result and dcf_result.risk_free_rate_pct is not None) else 4.25) / 100.0) * 100.0, 2),
+                "terminal_growth_effective_pct": round(min(0.025, (value.forward.risk_free_rate_pct if (value.forward and value.forward.risk_free_rate_pct is not None) else 4.25) / 100.0) * 100.0, 2),
                 "valuation_thresholds": {
                     "undervalued_upside_min": 15.0,
                     "overvalued_upside_max": -15.0,
@@ -804,7 +454,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "atr_14": around.tactical.atr_14 if around.tactical else None,
                 "price_stage": around.tactical.price_stage if around.tactical else None,
                 "piotroski_f_score": quality.piotroski.f_score if quality.piotroski else None,
-                "reverse_dcf_implied_growth": reverse_dcf_result.market_implied_growth_pct if reverse_dcf_result else None,
+                "reverse_dcf_implied_growth": value.reverse.market_implied_growth_pct if value.reverse else None,
                 "signal_maturity_passed": signal_maturity_passed,
                 "consensus_expectation": {
                     "expectation_gap_pct": expectation_gap_pct,
@@ -825,7 +475,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             market=market,
             quant_signals=signals,
             piotroski=quality.piotroski,
-            dcf=reverse_dcf_result,
+            dcf=value.reverse,
             guidance=around.guidance,
             tactical=around.tactical,
             insider=around.insiders,
