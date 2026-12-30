@@ -6,9 +6,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from core.opportunity_finder.evaluator import _own_valuation
 from schemas.macro_schemas import MarketObservable
 from schemas.micro_quant_schemas import QuantSignals
+from tests.analyses import view
 from tools.market.dcf_valuation import _th_risk_free_observable, compute_dcf_valuation
 from tools.market.equity_rules_engine import compute_deterministic_scorecard
 from tools.market.financial_autopsy import _as_period, _build_rolling_ttm_period
@@ -28,11 +28,11 @@ def _obs(obs_id, value, indicator="x"):
 
 # ---------------------------------------------------------------- Opportunity Finder upside source
 def test_finder_keeps_a_genuine_zero_upside():
-    quant = {
-        "reverse_dcf_result": {"upside_12m_pct": 0.0, "target_price_12m": 100.0},
-        "dcf_result": {"scenarios": {"base": {"upside_pct": 25.0, "target_price": 125.0}}},
-    }
-    assert _own_valuation(quant)[:2] == (0, 100)
+    found = view(
+        reverse_dcf_result={"upside_12m_pct": 0.0, "target_price_12m": 100.0},
+        dcf_result={"scenarios": {"base": {"upside_pct": 25.0, "target_price": 125.0}}},
+    ).valuation
+    assert (found.upside_pct, found.target_price) == (0, 100)
 
 
 # ---------------------------------------------------------------- MDD on adjusted prices

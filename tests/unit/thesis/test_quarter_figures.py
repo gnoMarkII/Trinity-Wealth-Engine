@@ -35,7 +35,6 @@ class Desk:
         observer = MagicMock()
         observer.snapshot.return_value = observer
         observer.get_financial_metric.side_effect = lambda ticker, name: self.analysis.get(name)
-        observer.get_upcoming_catalyst_date.return_value = None
         self.service = ThesisApplicationService(
             InMemoryThesisStore(), self.alerts, observer,
             QuarterFigureAdapter(

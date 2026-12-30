@@ -11,8 +11,9 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 import hashlib
 import json
-from typing import Any, Dict, List, Literal, Optional, Set, Tuple
+from typing import Any, Dict, List, Literal, Mapping, Optional, Set, Tuple
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.portfolio_advisory.guardrails import (
     check_future_date_anomaly,
     check_look_through_concentration_cap,
@@ -116,14 +117,9 @@ def _extract(obj: Any, key: str, default: Any = None) -> Any:
     return val
 
 
-def _extract_positive_decimal(obj: Any, key: str, quantum: str = "0.0001") -> Optional[Decimal]:
-    raw = _extract(obj, key)
-    if isinstance(raw, bool) or raw is None:
-        return None
-    dec = safe_decimal(raw, default=None, quantum=quantum)
-    if dec is None or dec <= Decimal("0"):
-        return None
-    return dec
+def _above_zero(value: Optional[Decimal], quantum: str) -> Optional[Decimal]:
+    dec = safe_decimal(value, default=None, quantum=quantum)
+    return dec if dec is not None and dec > Decimal("0") else None
 
 
 def _extract_unrounded_positive_decimal(val: Any) -> Optional[Decimal]:
@@ -162,27 +158,27 @@ def _look_through_exposures(look_through_summary: Any) -> List[Any]:
     return []
 
 
-def _resolve_validated_sidecar(
+def _analysis_of(
     sym: str,
     clean_sym: str,
     holding_market: str,
-    equity_sidecars: Optional[Dict[str, Any]],
-) -> Tuple[Optional[Any], Optional[Any]]:
-    """Finds market-validated sidecar and nested quant_signals supporting dict and model shapes."""
-    if not equity_sidecars:
-        return None, None
+    analyses: Optional[Mapping[str, AnalysisView]],
+) -> Optional[AnalysisView]:
+    """The analysis of the same listing: a stock of another market may have the same name."""
+    if not analyses:
+        return None
 
-    candidates: List[Any] = []
+    candidates: List[AnalysisView] = []
     seen_ids: set[int] = set()
     preferred_keys = symbol_lookup_variants(sym, holding_market)
     for k in preferred_keys:
-        if k and k in equity_sidecars:
-            sc = equity_sidecars[k]
+        if k and k in analyses:
+            sc = analyses[k]
             if id(sc) not in seen_ids:
                 candidates.append(sc)
                 seen_ids.add(id(sc))
 
-    for k, sc in equity_sidecars.items():
+    for k, sc in analyses.items():
         if id(sc) in seen_ids:
             continue
         k_norm = str(k).strip().upper()
@@ -191,18 +187,10 @@ def _resolve_validated_sidecar(
             seen_ids.add(id(sc))
 
     for sc in candidates:
-        sig = _extract(sc, "quant_signals")
-        sc_market = _extract(sc, "market") or _extract(sig, "market")
-        sc_ticker = str(_extract(sc, "ticker") or _extract(sig, "ticker") or clean_sym).strip().upper()
-        if sc_market:
-            if not verify_ticker_market_identity(sym, holding_market, sc_ticker, str(sc_market)):
-                continue
-        else:
-            if not same_security(sc_ticker, clean_sym):
-                continue
-        return sc, sig
+        if verify_ticker_market_identity(sym, holding_market, sc.ticker.strip().upper(), sc.market):
+            return sc
 
-    return None, None
+    return None
 
 
 def _compute_synthesis_input_hash(
@@ -477,8 +465,8 @@ def evaluate_portfolio_advisory(
     portfolio_state: Any,
     macro_direction: Optional[Any] = None,
     sector_rotation_snapshot: Optional[Any] = None,
-    equity_sidecars: Optional[Dict[str, Any]] = None,
-    watchlist_sidecars: Optional[Dict[str, Any]] = None,
+    equity_sidecars: Optional[Mapping[str, AnalysisView]] = None,
+    watchlist_sidecars: Optional[Mapping[str, AnalysisView]] = None,
     cached_narrative: Optional[Dict[str, Any]] = None,
     look_through_summary: Optional[Any] = None,
     peak_nav_thb: Optional[Decimal] = None,
@@ -763,7 +751,7 @@ def evaluate_portfolio_advisory(
     # Stage C & D: Decision Matrix, Lot Rounding & Dual-Currency Budget
     # =================================================================
     holdings_advisory: list[HoldingAdvisoryItem] = []
-    validated_signals_by_idx: dict[int, Any] = {}
+    analysis_by_idx: dict[int, Optional[AnalysisView]] = {}
     execution_market_by_idx: dict[int, Literal["TH", "US", "GLOBAL"]] = {}
     buy_orders: list[BuyOrder] = []
     # Holdings to trim because their bucket is over target: bucket -> {position in the list: % over its own target}
@@ -812,16 +800,15 @@ def evaluate_portfolio_advisory(
         money = currency_group(asset_class, native_curr, (fund_currency_groups or {}).get(sym))
         currency_value_thb[money] = currency_value_thb.get(money, Decimal("0")) + h_val_thb
 
-        # Find market-validated sidecar and nested quant_signals
-        sidecar, sidecar_signals = _resolve_validated_sidecar(sym, clean_sym, market, equity_sidecars)
+        analysis = _analysis_of(sym, clean_sym, market, equity_sidecars)
 
         # Sector tracking
-        stock_sector = _extract(sidecar_signals, "peer_sector") or _extract(h, "sector", "Other")
+        stock_sector = (analysis.sector if analysis is not None else None) or _extract(h, "sector", "Other")
         can_sector = normalize_to_canonical_sector(stock_sector) or "Other"
         if can_sector != "Other" and asset_class in ("EQUITY", "REIT"):
             sector_exposure_thb[can_sector] = sector_exposure_thb.get(can_sector, Decimal("0")) + h_val_thb
 
-        sidecar_price = safe_decimal(_extract(sidecar_signals, "raw_analysis_price"), default=None, quantum="0.0001")
+        sidecar_price = safe_decimal(analysis.price if analysis is not None else None, default=None, quantum="0.0001")
 
         # Hard-Fail Missing Price Policy (Ch. 8, p. 57)
         missing_price_warn = check_missing_price_policy(
@@ -839,7 +826,7 @@ def evaluate_portfolio_advisory(
                 current_value_thb=h_val_thb,
                 details=f"Holding units={current_units}, Current price={current_price_native}",
             ))
-            validated_signals_by_idx[len(holdings_advisory)] = sidecar_signals
+            analysis_by_idx[len(holdings_advisory)] = analysis
             holdings_advisory.append(HoldingAdvisoryItem(
                 symbol=sym,
                 asset_name=name,
@@ -872,7 +859,7 @@ def evaluate_portfolio_advisory(
                 details=f"Portfolio price={current_price_native}, Sidecar price={sidecar_price}",
             ))
             # Quarantined: Skip rebalancing advice
-            validated_signals_by_idx[len(holdings_advisory)] = sidecar_signals
+            analysis_by_idx[len(holdings_advisory)] = analysis
             holdings_advisory.append(HoldingAdvisoryItem(
                 symbol=sym,
                 asset_name=name,
@@ -901,7 +888,7 @@ def evaluate_portfolio_advisory(
         if "pvd" not in lower_type and not sym.startswith("PVD_") and not is_coop(asset_type):
             price_age_limit = max_price_age_days(asset_type, native_curr)
             is_price_stale, stale_warn = check_stale_portfolio_price(
-                h_price_date, _extract(sidecar, "analysis_date"), price_age_limit)
+                h_price_date, analysis.analysis_date if analysis is not None else None, price_age_limit)
             if stale_warn:
                 warnings.append(replace(stale_warn, ticker=sym))
 
@@ -916,39 +903,24 @@ def evaluate_portfolio_advisory(
         target_price = None
         breached_falsifiers: list[str] = []
 
-        if sidecar_signals:
-            scorecard = _extract(sidecar_signals, "deterministic_scorecard")
-            if scorecard:
-                core_conv = safe_decimal(_extract(scorecard, "core_conviction_score"), default=None, quantum="0.1")
-                biz_conv = safe_decimal(_extract(scorecard, "business_conviction_score"), default=None, quantum="0.1")
-                action_stance = _extract(scorecard, "action_stance")
+        if analysis is not None:
+            core_conv = safe_decimal(analysis.core_conviction, default=None, quantum="0.1")
+            biz_conv = safe_decimal(analysis.business_conviction, default=None, quantum="0.1")
+            action_stance = analysis.action_stance
+            price_stage = analysis.price_stage
+            stop_loss = safe_decimal(analysis.stop_loss, default=None, quantum="0.0001")
+            buy_zone_min = safe_decimal(analysis.buy_zone_min, default=None, quantum="0.0001")
+            buy_zone_max = safe_decimal(analysis.buy_zone_max, default=None, quantum="0.0001")
+            target_price = safe_decimal(analysis.target_price_12m, default=None, quantum="0.0001")
 
-            tactical = _extract(sidecar_signals, "tactical_setup")
-            if tactical:
-                price_stage = _extract(tactical, "price_stage")
-                stop_loss = safe_decimal(_extract(tactical, "invalidation_stop_loss"), default=None, quantum="0.0001")
-                buy_zone_min = safe_decimal(_extract(tactical, "buy_zone_min"), default=None, quantum="0.0001")
-                buy_zone_max = safe_decimal(_extract(tactical, "buy_zone_max"), default=None, quantum="0.0001")
-
-            rdcf = _extract(sidecar_signals, "reverse_dcf_result")
-            if rdcf:
-                raw_target = _extract(rdcf, "target_price_12m") or _extract(rdcf, "alternative_target_price_12m")
-                target_price = safe_decimal(raw_target, default=None, quantum="0.0001")
-
-            raw_beta = _extract(sidecar_signals, "beta")
-            if raw_beta is None:
-                raw_beta = _extract(sidecar_signals, "beta_5y")
-            beta_val = safe_decimal(raw_beta, default=None, quantum="0.01")
+            beta_val = safe_decimal(analysis.beta, default=None, quantum="0.01")
             if beta_val and beta_val > Decimal("0"):
                 weighted_beta_sum += beta_val * h_val_thb
                 beta_weight_sum += h_val_thb
 
-            raw_falsifiers = _extract(sidecar_signals, "thesis_falsifiers") or _extract(sidecar, "thesis_falsifiers", [])
-            for f in raw_falsifiers or []:
-                thresh = safe_decimal(_extract(f, "threshold_value"), default=None, quantum="0.0001")
-                fid = str(_extract(f, "falsifier_id", ""))
-                m_name = str(_extract(f, "metric_name", ""))
-                if thresh and thresh > Decimal("0") and ("STOP_LOSS" in fid or "Support" in m_name):
+            for sign in analysis.warning_signs:
+                thresh = safe_decimal(sign.threshold, default=None, quantum="0.0001")
+                if thresh and thresh > Decimal("0") and ("STOP_LOSS" in sign.sign_id or "Support" in sign.metric_name):
                     if current_price_native < thresh:
                         breached_falsifiers.append(f"Breached Stop Level ({current_price_native} < {thresh})")
 
@@ -1144,7 +1116,7 @@ def evaluate_portfolio_advisory(
                         f"สินทรัพย์กองทุน/มหภาคในถัง '{bname}' (สัดส่วน {current_weight_pct}%, "
                         f"ถังรวม {actual_bucket_pct}% เทียบเป้า {bucket_target_pct}%) — ถือครองตามกรอบกลยุทธ์"
                     )
-            elif sidecar_signals is None:
+            elif analysis is None:
                 if pnl_pct is not None and pnl_pct <= Decimal("-15.0"):
                     rationale = (
                         f"ขาดทุนสะสม {pnl_pct:+.1f}% (สัดส่วน {current_weight_pct}% ในถัง '{bname}') "
@@ -1229,8 +1201,8 @@ def evaluate_portfolio_advisory(
             if (eval_track == AssetEvaluationTrack.TRACK_2_MACRO_LIQUID and "etf" not in lower_type)
             else ("US" if market == "US" else "TH")
         )
-        adtv_obs = _extract_positive_decimal(sidecar_signals, "adtv_local_currency", quantum="0.01")
-        vol_obs = _extract_positive_decimal(sidecar_signals, "volatility_pct", quantum="0.0001")
+        adtv_obs = _above_zero(analysis.daily_traded_value if analysis is not None else None, "0.01")
+        vol_obs = _above_zero(analysis.volatility_pct if analysis is not None else None, "0.0001")
 
         lot_sizing = None
         if target_rebalance_val_thb != Decimal("0") and current_price_native > Decimal("0"):
@@ -1319,7 +1291,7 @@ def evaluate_portfolio_advisory(
             breached_falsifiers=breached_falsifiers,
             data_warnings=holding_warnings,
         )
-        validated_signals_by_idx[len(holdings_advisory)] = sidecar_signals
+        analysis_by_idx[len(holdings_advisory)] = analysis
         execution_market_by_idx[len(holdings_advisory)] = execution_market
         holdings_advisory.append(item)
 
@@ -1446,7 +1418,7 @@ def evaluate_portfolio_advisory(
         bucket_active_share = compute_bucket_active_share_pct(active_share_actual_pct_map, bucket_target_map)
         bucket_active_share_status = "AVAILABLE"
 
-    # Risk Contributions & Risk Parity Weights (via validated nested quant_signals)
+    # Risk Contributions & Risk Parity Weights
     holdings_weights_map: dict[str, Decimal] = {}
     holdings_vols_map: dict[str, Decimal] = {}
     estimated_vol_syms: set[str] = set()
@@ -1454,8 +1426,8 @@ def evaluate_portfolio_advisory(
         sym = h.symbol
         if sym and h.current_value_thb > Decimal("0") and _has_market_risk(h.asset_type):
             holdings_weights_map[sym] = holdings_weights_map.get(sym, Decimal("0")) + h.current_value_thb
-            sig = validated_signals_by_idx.get(idx)
-            vol_obs = _extract_positive_decimal(sig, "volatility_pct", quantum="0.0001")
+            studied = analysis_by_idx.get(idx)
+            vol_obs = _above_zero(studied.volatility_pct if studied is not None else None, "0.0001")
             if vol_obs is not None:
                 holdings_vols_map[sym] = vol_obs
                 h.volatility_pct = vol_obs.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -1494,9 +1466,9 @@ def evaluate_portfolio_advisory(
                 AdvisoryActionCode.INITIATE_WATCHLIST,
             )
             side = "BUY" if is_buy else "SELL"
-            sig = validated_signals_by_idx.get(idx)
-            adtv = _extract_positive_decimal(sig, "adtv_local_currency", quantum="0.01")
-            vol_obs = _extract_positive_decimal(sig, "volatility_pct", quantum="0.0001")
+            studied = analysis_by_idx.get(idx)
+            adtv = _above_zero(studied.daily_traded_value if studied is not None else None, "0.01")
+            vol_obs = _above_zero(studied.volatility_pct if studied is not None else None, "0.0001")
             exec_market = execution_market_by_idx.get(idx, "US" if h.market == "US" else "TH")
 
             f_est = estimate_order_friction(

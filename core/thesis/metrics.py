@@ -11,16 +11,6 @@ _FLOOR_SHARE = Decimal("0.70")
 _CALENDAR_TYPES = ("STALE", "DATE_CHANGED", "NEW_SOURCE")
 
 
-def operating_margin_pct(quant: Mapping[str, Any]) -> Optional[Any]:
-    """Operating margin of an equity analysis; current analyses keep it in a structured GAAP item."""
-    for key in ("operating_margin_pct", "operating_margin", "ebit_margin_pct"):
-        if quant.get(key) is not None:
-            return quant[key]
-    # A gain that comes once would hide a business that earns less
-    item = quant.get("operating_margin_without_one_off_gain") or quant.get("gaap_operating_margin")
-    return item.get("value_pct") if isinstance(item, Mapping) else None
-
-
 def company_floor(actual_pct: Any) -> Optional[Decimal]:
     """Alert level at 70% of the reported figure; a figure at or below zero has no meaningful floor."""
     if actual_pct is None or isinstance(actual_pct, bool):

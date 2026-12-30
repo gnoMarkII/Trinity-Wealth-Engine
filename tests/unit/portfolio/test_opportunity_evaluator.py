@@ -14,6 +14,7 @@ import pytest
 
 from core.opportunity_finder.evaluator import OpportunityEvaluator
 from core.opportunity_finder.models import OpportunityCandidate
+from tests.analyses import views
 
 
 @pytest.fixture
@@ -48,7 +49,6 @@ def test_evaluator_high_conviction_candidate(base_candidate):
     ]
     sidecar_data = {
         "analysis_date": "2026-03-31",
-        "composite_score": 85.0,
         "quant_signals": {
             "composite_score": 85.0,
             "reverse_dcf_result": {"upside_12m_pct": 18.5, "target_price_12m": 450.0},
@@ -67,7 +67,7 @@ def test_evaluator_high_conviction_candidate(base_candidate):
         sector_exposures_thb={"Information Technology": Decimal("100000.00")},
         confirmed_axis=confirmed_axis,
         applied_buckets=applied_buckets,
-        sidecars_map={"MSFT": sidecar_data},
+        sidecars_map=views({"MSFT": sidecar_data}),
         sector_rotation_data=sector_rotation,
     )
 
@@ -90,7 +90,7 @@ def test_evaluator_axis_exclusion_overrides_high_score(base_candidate):
     }
     sidecar_data = {
         "analysis_date": "2026-03-31",
-        "composite_score": 10.0,
+        "quant_signals": {"composite_score": 10.0},
     }
     sector_rotation = {
         "sectors": {"information technology": {"quadrant": "Leading"}}
@@ -102,7 +102,7 @@ def test_evaluator_axis_exclusion_overrides_high_score(base_candidate):
         available_cash_thb=Decimal("200000.00"),
         sector_exposures_thb={},
         confirmed_axis=confirmed_axis,
-        sidecars_map={"MSFT": sidecar_data},
+        sidecars_map=views({"MSFT": sidecar_data}),
         sector_rotation_data=sector_rotation,
     )
 
@@ -150,13 +150,8 @@ def test_evaluator_unknown_capacity_on_low_coverage(base_candidate):
     assert any("uncertainty" in w.lower() for w in report.warnings)
 
 
-def test_evaluator_robust_against_non_dict_sidecar_fields(base_candidate):
-    """Sidecar data where narrative_analysis or quant_signals is a string instead of dict does not crash."""
-    malformed_sidecar = {
-        "analysis_date": "2026-04-01",
-        "narrative_analysis": "This is a raw text thesis, not a dict",
-        "quant_signals": "No signals available",
-    }
+def test_evaluator_reads_an_analysis_without_figures_and_a_stage_given_as_text(base_candidate):
+    empty_analysis = {"analysis_date": "2026-04-01"}
     sector_rotation = {
         "sectors": {
             "information technology": "Leading",  # string instead of dict
@@ -169,7 +164,7 @@ def test_evaluator_robust_against_non_dict_sidecar_fields(base_candidate):
         available_cash_thb=Decimal("100000.00"),
         sector_exposures_thb={},
         confirmed_axis={},
-        sidecars_map={"MSFT": malformed_sidecar},
+        sidecars_map=views({"MSFT": empty_analysis}),
         sector_rotation_data=sector_rotation,
     )
 
@@ -249,7 +244,6 @@ def test_evaluator_composite_score_priority_thresholds(base_candidate):
     def _eval(score):
         sidecar = {
             "analysis_date": "2026-03-31",
-            "composite_score": score,
             "quant_signals": {"composite_score": score},
         }
         report = OpportunityEvaluator.evaluate_all(
@@ -259,7 +253,7 @@ def test_evaluator_composite_score_priority_thresholds(base_candidate):
             sector_exposures_thb={},
             confirmed_axis=confirmed_axis,
             applied_buckets=applied_buckets,
-            sidecars_map={"MSFT": sidecar},
+            sidecars_map=views({"MSFT": sidecar}),
             sector_rotation_data=sector_rotation,
         )
         return report.candidates[0]
@@ -291,11 +285,10 @@ def test_evaluator_composite_score_priority_thresholds(base_candidate):
 
 
 def test_evaluator_stale_sidecar(base_candidate):
-    """Sidecar flagged as stale or older than 1 year sets evidence_readiness to 'stale'."""
+    """An analysis older than 1 year sets evidence_readiness to 'stale'."""
     stale_sidecar = {
         "analysis_date": "2024-01-01",
-        "composite_score": 85.0,
-        "is_stale": True,
+        "quant_signals": {"composite_score": 85.0},
     }
     report = OpportunityEvaluator.evaluate_all(
         candidates=[base_candidate],
@@ -303,7 +296,7 @@ def test_evaluator_stale_sidecar(base_candidate):
         available_cash_thb=Decimal("100000.00"),
         sector_exposures_thb={},
         confirmed_axis={},
-        sidecars_map={"MSFT": stale_sidecar},
+        sidecars_map=views({"MSFT": stale_sidecar}),
     )
     res = report.candidates[0]
     assert res.evidence_readiness == "stale"
@@ -330,7 +323,7 @@ def test_w02_evaluator_wires_fx_converted_adtv_and_rejects_stale_zero_or_invalid
         available_cash_thb=Decimal("200000.00"),
         sector_exposures_thb={},
         confirmed_axis=confirmed_axis,
-        sidecars_map={"MSFT": fresh_sidecar},
+        sidecars_map=views({"MSFT": fresh_sidecar}),
         sector_rotation_data=sector_rotation,
         usd_thb_fx_rate=Decimal("35.0"),
     )
@@ -352,7 +345,7 @@ def test_w02_evaluator_wires_fx_converted_adtv_and_rejects_stale_zero_or_invalid
         available_cash_thb=Decimal("200000.00"),
         sector_exposures_thb={},
         confirmed_axis=confirmed_axis,
-        sidecars_map={"MSFT": zero_sidecar},
+        sidecars_map=views({"MSFT": zero_sidecar}),
         sector_rotation_data=sector_rotation,
         usd_thb_fx_rate=Decimal("35.0"),
     )
@@ -365,7 +358,6 @@ def test_w02_evaluator_wires_fx_converted_adtv_and_rejects_stale_zero_or_invalid
     # 3. Stale ADTV -> ignored as unverified (does not use stale 50k ADTV cap!)
     stale_sidecar = {
         "analysis_date": "2024-01-01",
-        "is_stale": True,
         "quant_signals": {"composite_score": 82.0, "adtv_local_currency": 1000.0},
     }
     rep_stale = OpportunityEvaluator.evaluate_all(
@@ -374,17 +366,17 @@ def test_w02_evaluator_wires_fx_converted_adtv_and_rejects_stale_zero_or_invalid
         available_cash_thb=Decimal("200000.00"),
         sector_exposures_thb={},
         confirmed_axis=confirmed_axis,
-        sidecars_map={"MSFT": stale_sidecar},
+        sidecars_map=views({"MSFT": stale_sidecar}),
         sector_rotation_data=sector_rotation,
         usd_thb_fx_rate=Decimal("35.0"),
     )
     assert rep_stale.candidates[0].liquidity_status == "unverified_stale_adtv"
     assert rep_stale.candidates[0].adtv_thb is None
 
-    # 4. Non-finite / negative ADTV -> capacity unknown & not actionable
+    # 4. Negative ADTV -> capacity unknown & not actionable
     bad_sidecar = {
         "analysis_date": "2026-10-01",
-        "quant_signals": {"composite_score": 82.0, "adtv_local_currency": "NaN"},
+        "quant_signals": {"composite_score": 82.0, "adtv_local_currency": -1.0},
     }
     rep_bad = OpportunityEvaluator.evaluate_all(
         candidates=[base_candidate],
@@ -392,7 +384,7 @@ def test_w02_evaluator_wires_fx_converted_adtv_and_rejects_stale_zero_or_invalid
         available_cash_thb=Decimal("200000.00"),
         sector_exposures_thb={},
         confirmed_axis=confirmed_axis,
-        sidecars_map={"MSFT": bad_sidecar},
+        sidecars_map=views({"MSFT": bad_sidecar}),
         sector_rotation_data=sector_rotation,
         usd_thb_fx_rate=Decimal("35.0"),
     )
@@ -407,7 +399,7 @@ def test_w02_evaluator_wires_fx_converted_adtv_and_rejects_stale_zero_or_invalid
         available_cash_thb=Decimal("200000.00"),
         sector_exposures_thb={},
         confirmed_axis=confirmed_axis,
-        sidecars_map={"MSFT": fresh_sidecar},
+        sidecars_map=views({"MSFT": fresh_sidecar}),
         sector_rotation_data=sector_rotation,
         usd_thb_fx_rate=None,
     )
@@ -424,7 +416,6 @@ def test_policy_flags_containing_stale_do_not_mark_the_sidecar_stale(base_candid
     def _run(flags):
         sidecar = {
             "analysis_date": date.today().isoformat(),
-            "composite_score": 85.0,
             "quant_signals": {"composite_score": 85.0, "data_quality_flags": flags},
         }
         report = OpportunityEvaluator.evaluate_all(
@@ -433,7 +424,7 @@ def test_policy_flags_containing_stale_do_not_mark_the_sidecar_stale(base_candid
             available_cash_thb=Decimal("100000.00"),
             sector_exposures_thb={},
             confirmed_axis={},
-            sidecars_map={"MSFT": sidecar},
+            sidecars_map=views({"MSFT": sidecar}),
         )
         return report.candidates[0].evidence_readiness
 
@@ -460,10 +451,10 @@ def test_upside_comes_from_our_own_valuation_or_stays_empty(base_candidate, quan
         total_nav_thb=Decimal("1000000.00"),
         available_cash_thb=Decimal("100000.00"),
         sector_exposures_thb={},
-        sidecars_map={"MSFT": {
+        sidecars_map=views({"MSFT": {
             "analysis_date": datetime.now(timezone.utc).date().isoformat(),
             "quant_signals": {"composite_score": 60.0, "upside_pct": 40.0, **quant},
-        }},
+        }}),
     )
     found = report.candidates[0]
     assert (found.valuation_upside_pct, found.target_price, found.target_price_basis) == expected

@@ -2987,15 +2987,16 @@ def get_thesis_service():
 
 def get_thesis_synthesis_service():
     """Dependency provider for ThesisSynthesisApplicationService."""
+    from core.equity_analytics.analysis_view import AnalysisView
     from application.thesis.thesis_synthesis_service import ThesisSynthesisApplicationService
     from tools.portfolio.adapters.advisory_vault_adapter import EquitySidecarAdapter
     from tools.portfolio.core import get_structured_portfolio_state
-    from typing import Any, Dict, Optional
+    from typing import Optional
 
     vault_path = _get_vault_path()
     sidecar_adapter = EquitySidecarAdapter(vault_path=vault_path)
 
-    def _sidecar_reader(ticker: str) -> Optional[Dict[str, Any]]:
+    def _sidecar_reader(ticker: str) -> Optional[AnalysisView]:
         sidecars = sidecar_adapter.get_all_equity_sidecars()
         clean = ticker.strip().upper()
         return sidecars.get(clean) or sidecars.get(bare_symbol(clean))
@@ -3197,6 +3198,8 @@ def get_manager_chat_service(request: Request = None):
     import json
     from api.db.adapters import SqliteAdvisorSessionRepositoryAdapter
     from application.manager.manager_chat_service import ManagerChatService
+    from schemas.micro_quant_schemas import QuantSignals
+    from tools.hermes_bridge.equity_summary import summarize_signals
     from tools.hermes_bridge.gemini_stream_engine import (
         GeminiStreamEngine,
         run_readonly_subagents_sync,
@@ -3456,55 +3459,6 @@ def get_manager_chat_service(request: Request = None):
         for cand in candidates:
             detail = eq_svc.get_detail(cand)
             if detail and isinstance(detail, dict):
-                quant = detail.get("quant_signals")
-                quant_summary = None
-                if isinstance(quant, dict):
-                    ams = quant.get("atomic_market_snapshot") if isinstance(quant.get("atomic_market_snapshot"), dict) else {}
-                    dcf = quant.get("dcf_result") if isinstance(quant.get("dcf_result"), dict) else {}
-                    dcf_base = ((dcf.get("scenarios") or {}).get("base") or {}) if isinstance(dcf.get("scenarios"), dict) else {}
-                    rdcf = quant.get("reverse_dcf_result") if isinstance(quant.get("reverse_dcf_result"), dict) else {}
-                    scorecard = quant.get("deterministic_scorecard") if isinstance(quant.get("deterministic_scorecard"), dict) else {}
-                    piotroski = quant.get("piotroski_breakdown") if isinstance(quant.get("piotroski_breakdown"), dict) else {}
-                    dupont = quant.get("dupont_breakdown") if isinstance(quant.get("dupont_breakdown"), dict) else {}
-                    gaap_om = quant.get("gaap_operating_margin")
-                    gaap_om_val = gaap_om.get("value_pct") if isinstance(gaap_om, dict) else gaap_om
-                    candidate_summary = {
-                        "current_price": quant.get("current_price") if quant.get("current_price") is not None else (ams.get("current_price") if ams.get("current_price") is not None else quant.get("raw_analysis_price")),
-                        "market_cap": quant.get("market_cap") if quant.get("market_cap") is not None else ams.get("market_cap"),
-                        "pe_ratio": quant.get("pe_ratio"),
-                        "forward_pe": quant.get("forward_pe"),
-                        "pb_ratio": quant.get("pb_ratio"),
-                        "ev_ebitda": quant.get("ev_ebitda"),
-                        "roe_pct": quant.get("roe_pct") if quant.get("roe_pct") is not None else dupont.get("roe_pct"),
-                        "roic_pct": quant.get("roic_pct"),
-                        "revenue_growth_yoy_pct": quant.get("revenue_growth_yoy_pct") if quant.get("revenue_growth_yoy_pct") is not None else quant.get("revenue_growth_yoy"),
-                        "net_income_growth_yoy_pct": quant.get("net_income_growth_yoy_pct"),
-                        "gaap_operating_margin_pct": gaap_om_val if gaap_om_val is not None else quant.get("operating_margin"),
-                        "fcf_yield_pct": quant.get("fcf_yield_pct"),
-                        "fcf_margin_pct": quant.get("fcf_margin_pct"),
-                        "fcf_cagr_3y": quant.get("fcf_cagr_3y"),
-                        "ocf_to_net_income": quant.get("ocf_to_net_income"),
-                        "net_debt_ebitda": quant.get("net_debt_ebitda"),
-                        "de_ratio_pct": quant.get("de_ratio_pct"),
-                        "current_ratio": quant.get("current_ratio"),
-                        "dividend_yield_pct": quant.get("dividend_yield_pct"),
-                        "net_shareholder_yield_pct": quant.get("net_shareholder_yield_pct"),
-                        "piotroski_f_score": piotroski.get("f_score"),
-                        "dcf_fair_value": quant.get("dcf_fair_value") if quant.get("dcf_fair_value") is not None else dcf_base.get("target_price"),
-                        "rdcf_intrinsic_value_today": rdcf.get("intrinsic_value_today"),
-                        "rdcf_target_price_12m": rdcf.get("target_price_12m"),
-                        "rdcf_upside_12m_pct": rdcf.get("upside_12m_pct"),
-                        "rdcf_mos_entry_price_today": rdcf.get("mos_entry_price_today"),
-                        "margin_of_safety_pct": quant.get("margin_of_safety_pct") if quant.get("margin_of_safety_pct") is not None else (rdcf.get("current_margin_of_safety_pct") if rdcf.get("current_margin_of_safety_pct") is not None else dcf_base.get("margin_of_safety_pct")),
-                        "market_implied_growth_pct": rdcf.get("market_implied_growth_pct"),
-                        "action_stance": scorecard.get("action_stance") or quant.get("recommendation"),
-                        "core_conviction_score": scorecard.get("core_conviction_score"),
-                        "verdict": quant.get("verdict") or rdcf.get("valuation_verdict") or dcf.get("valuation_verdict"),
-                    }
-                    for legacy_k in ("revenue_growth_yoy", "operating_margin", "free_cash_flow", "recommendation"):
-                        if legacy_k in quant and quant[legacy_k] is not None:
-                            candidate_summary[legacy_k] = quant[legacy_k]
-                    quant_summary = {k: v for k, v in candidate_summary.items() if v is not None}
                 payload: dict[str, Any] = {
                     "ticker": detail.get("ticker", cand),
                     "company_name": detail.get("company_name", cand),
@@ -3516,9 +3470,8 @@ def get_manager_chat_service(request: Request = None):
                     "narrative_analysis": detail.get("narrative_analysis"),
                     "thesis_delta": detail.get("thesis_delta"),
                 }
-                if quant_summary:
-                    payload["quant_signals_summary"] = quant_summary
-                payload["quant_signals"] = quant
+                payload["quant_signals_summary"] = summarize_signals(QuantSignals.model_validate(detail["quant_signals"]))
+                payload["quant_signals"] = detail["quant_signals"]
                 return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
         target_label = resolved or raw_upper or ticker
         return f"ไม่พบบทวิเคราะห์ของหุ้น {target_label} ในฐานข้อมูล"

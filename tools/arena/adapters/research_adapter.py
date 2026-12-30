@@ -10,7 +10,6 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from decimal import Decimal
-import json
 import logging
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -18,8 +17,12 @@ from application.arena.packet_builder import macro_view
 from application.arena.ports import Report, ResearchUnavailableError
 from core.arena.stock_card import OF_PAST_YEARS, Research, filled, shown
 from core.arena.headlines import worth_reading
+from core.equity_analytics.analysis_view import view_of
 from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ
+from schemas.micro_quant_schemas import (
+    DCFResult, HistoricalFinancialItem, InsiderConviction, QuantSignals, ReverseDCFResult, SmartMoneyFlags,
+)
 from tools.market.adapters.company_profile_adapter import business_of
 from tools.market.earnings import fetch_earnings_dates
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
@@ -53,8 +56,6 @@ PLAIN = {
     "eps_estimate_change_30d_pct": "eps_estimate_change_30d_pct",
 }
 
-Signals = Mapping[str, Any]
-
 
 def _num(value: Any, divide_by: Decimal = Decimal(1)) -> Optional[Decimal]:
     if value is None or isinstance(value, bool) or value == "":
@@ -65,47 +66,41 @@ def _num(value: Any, divide_by: Decimal = Decimal(1)) -> Optional[Decimal]:
         return None
 
 
-def _part(signals: Signals, name: str) -> Mapping[str, Any]:
-    return signals.get(name) or {}
-
-
 def _change_pct(new: Optional[Decimal], old: Optional[Decimal]) -> Optional[Decimal]:
     return None if new is None or not old else (new / old - 1) * 100
 
 
-def to_research(signals: Signals) -> Research:
-    fair, market = _part(signals, "reverse_dcf_result"), _part(signals, "atomic_market_snapshot")
-    insiders, owners = _part(signals, "insider_conviction"), _part(signals, "smart_money_flags")
-    is_lender = fair.get("status") == "not_applicable"
-    price = _num(market.get("analysis_price"))
-    values = {ours: _num(signals.get(theirs)) for ours, theirs in PLAIN.items()}
+def to_research(signals: QuantSignals) -> Research:
+    view = view_of(signals)
+    fair, market = signals.reverse_dcf_result or ReverseDCFResult(), signals.atomic_market_snapshot
+    insiders, owners = signals.insider_conviction or InsiderConviction(data_status="unavailable"), signals.smart_money_flags or SmartMoneyFlags()
+    is_lender = fair.status == "not_applicable"
+    values = {ours: _num(getattr(signals, theirs)) for ours, theirs in PLAIN.items()}
 
-    bought, sold = _num(insiders.get("open_market_p_value_usd"), MILLION), _num(insiders.get("open_market_s_value_usd"), MILLION)
-    has_insiders = insiders.get("data_status") == "available" and bought is not None and sold is not None
-    if is_lender:
-        upside = _num(fair.get("alternative_upside_12m_pct"))
-        margin = _num(_part(signals, "provider_ebit_margin").get("value_pct"))
-    else:
-        upside = _num(fair.get("upside_12m_pct")) if fair.get("status") == "available" and fair.get("is_actionable") else None
-        margin = _num((_part(signals, "operating_margin_without_one_off_gain") or _part(signals, "gaap_operating_margin")).get("value_pct"))
-    years = fair.get("historical_financials_3y") or []
-    margins = [_num(y.get("ebit_margin_pct")) for y in years]
+    bought, sold = _num(insiders.open_market_p_value_usd, MILLION), _num(insiders.open_market_s_value_usd, MILLION)
+    has_insiders = insiders.data_status == "available" and bought is not None and sold is not None
+    ebit = signals.provider_ebit_margin
+    margin = view.operating_margin_pct if not is_lender else _num(ebit.value_pct) if ebit else None
+    years = fair.historical_financials_3y
+    margins = [_num(y.ebit_margin_pct) for y in years]
     past = [m for m in margins[-PAST_YEARS:] if m is not None]
     has_past = len(past) == PAST_YEARS
-    gross = [_num(y.get("gross_margin_pct")) for y in years[-PAST_YEARS:]]
-    solved = fair.get("solver_status") == "converged"
+    gross = [_num(y.gross_margin_pct) for y in years[-PAST_YEARS:]]
+    solved = fair.solver_status == "converged"
+    setup, accruals, score = signals.tactical_setup, signals.sloan_accrual or {}, signals.piotroski_breakdown
+    audit = fair.valuation_sanity_audit
     values.update(
-        price_usd=price,
+        price_usd=view.price,
         operating_margin_pct=margin,
-        roe_pct=_num(_part(signals, "dupont_breakdown").get("roe_pct")),
-        fair_value_upside_pct=upside,
-        growth_in_price_pct=_num(fair.get("market_implied_growth_pct")) if solved else None,
+        roe_pct=_num((signals.dupont_breakdown or {}).get("roe_pct")),
+        fair_value_upside_pct=view.upside_12m_pct,
+        growth_in_price_pct=_num(fair.market_implied_growth_pct) if solved else None,
         insider_net_buying_usd_m=bought - sold if has_insiders and bought is not None and sold is not None else None,
-        price_vs_200d_avg_pct=_change_pct(price, _num(_part(signals, "tactical_setup").get("sma_200"))),
-        accruals_ratio=_num(_part(signals, "sloan_accrual").get("sloan_accrual_ratio")),
-        f_score=_num(_part(signals, "piotroski_breakdown").get("f_score")),
-        short_interest_pct=_num(owners.get("short_interest_pct")),
-        terminal_value_pct=_num(_part(fair, "valuation_sanity_audit").get("terminal_value_pct_of_ev")),
+        price_vs_200d_avg_pct=_change_pct(view.price, _num(setup.sma_200) if setup else None),
+        accruals_ratio=_num(accruals.get("sloan_accrual_ratio")),
+        f_score=_num(score.f_score) if score else None,
+        short_interest_pct=_num(owners.short_interest_pct),
+        terminal_value_pct=_num(audit.terminal_value_pct_of_ev) if audit else None,
         operating_margin_change_pts=(
             margins[-1] - margins[-2] if len(margins) > 1 and margins[-1] is not None and margins[-2] is not None else None
         ),
@@ -115,68 +110,69 @@ def to_research(signals: Signals) -> Research:
             gross[-1] - gross[0] if len(gross) == PAST_YEARS and gross[-1] is not None and gross[0] is not None else None
         ),
     )
-    flags = [str(f) for f in signals.get("data_quality_flags") or []]
+    evidence = signals.evidence_snapshot
     return Research(
         values=values,
         not_used=NOT_FOR_LENDERS if is_lender else frozenset(),
         topics=_topics(signals, fair, insiders, owners, years),
-        warnings=[f"ข้อมูลมีปัญหา: {f}" for f in flags if categorize_equity_flag(f) is EquityFlagCategory.ISSUE],
-        as_of=str(market.get("analysis_price_as_of") or ""),
-        data_ids=sorted((_part(_part(signals, "evidence_snapshot"), "derived_features").get("company_data") or {}).values()),
+        warnings=[f"ข้อมูลมีปัญหา: {f}" for f in view.data_quality_flags if categorize_equity_flag(f) is EquityFlagCategory.ISSUE],
+        as_of=str(market.analysis_price_as_of or "") if market else "",
+        data_ids=sorted((evidence.derived_features.get("company_data") or {}).values()) if evidence else [],
     )
 
 
 def _topics(
-    signals: Signals, fair: Mapping[str, Any], insiders: Mapping[str, Any], owners: Mapping[str, Any], years: List[Any]
+    signals: QuantSignals, fair: ReverseDCFResult, insiders: InsiderConviction, owners: SmartMoneyFlags,
+    years: List[HistoricalFinancialItem],
 ) -> Dict[str, Dict[str, Optional[Decimal]]]:
-    model = _part(signals, "dcf_result")
-    cases = model.get("scenarios") or {}
-    audit = _part(fair, "valuation_sanity_audit")
+    model = signals.dcf_result or DCFResult()
+    targets = {case: _num(found.target_price) for case, found in model.scenarios.items()}
+    audit = fair.valuation_sanity_audit
     statements: Dict[str, Optional[Decimal]] = {}
     for y in years:
-        year = str(y.get("fiscal_year", "")).rstrip("AE")
+        year = str(y.fiscal_year).rstrip("AE")
         statements.update({
-            f"revenue_usd_m_{year}": _num(y.get("revenue"), MILLION),
-            f"revenue_growth_pct_{year}": _num(y.get("revenue_growth_pct")),
-            f"gross_margin_pct_{year}": _num(y.get("gross_margin_pct")),
-            f"operating_margin_pct_{year}": _num(y.get("ebit_margin_pct")),
-            f"free_cash_flow_usd_m_{year}": _num(y.get("fcf"), MILLION),
-            f"capex_usd_m_{year}": _num(y.get("capex"), MILLION),
+            f"revenue_usd_m_{year}": _num(y.revenue, MILLION),
+            f"revenue_growth_pct_{year}": _num(y.revenue_growth_pct),
+            f"gross_margin_pct_{year}": _num(y.gross_margin_pct),
+            f"operating_margin_pct_{year}": _num(y.ebit_margin_pct),
+            f"free_cash_flow_usd_m_{year}": _num(y.fcf, MILLION),
+            f"capex_usd_m_{year}": _num(y.capex, MILLION),
         })
     peers = {
-        "peer_count": _num(signals.get("peer_count")),
-        "pe_vs_peers_pct": _num(signals.get("pe_vs_peer_avg_pct")),
-        "peer_score": _num(signals.get("peer_relative_score")),
+        "peer_count": _num(signals.peer_count),
+        "pe_vs_peers_pct": _num(signals.pe_vs_peer_avg_pct),
+        "peer_score": _num(signals.peer_relative_score),
     }
-    for kpi in _part(signals, "sector_kpis").get("kpis") or []:
+    for kpi in (signals.sector_kpis or {}).get("kpis") or []:
         if kpi.get("status") == "available":
             peers[f"{kpi['name']} [{kpi.get('unit')}]"] = _num(kpi.get("value"))
     return {
         "valuation": {
-            **{f"{case}_target_usd": _num((cases.get(case) or {}).get("target_price")) for case in ("bear", "base", "bull")},
-            "book_value_model_target_usd": _num(fair.get("alternative_target_price_12m")),
-            "cost_of_capital_pct": _num(model.get("wacc_pct")),
-            "far_future_share_pct": _num(audit.get("terminal_value_pct_of_ev")),
-            "exit_multiple_target_usd": _num(fair.get("target_price_exit_multiple_12m")),
+            **{f"{case}_target_usd": targets.get(case) for case in ("bear", "base", "bull")},
+            "book_value_model_target_usd": _num(fair.alternative_target_price_12m),
+            "cost_of_capital_pct": _num(model.wacc_pct),
+            "far_future_share_pct": _num(audit.terminal_value_pct_of_ev) if audit else None,
+            "exit_multiple_target_usd": _num(fair.target_price_exit_multiple_12m),
         },
         "statements": statements,
         "estimates": {
-            "analysts": _num(fair.get("analyst_count")),
-            "target_low_usd": _num(fair.get("consensus_target_low")),
-            "target_mean_usd": _num(fair.get("consensus_target_price")),
-            "target_high_usd": _num(fair.get("consensus_target_high")),
-            "eps_raised_minus_cut_30d": _num(signals.get("eps_revision_net_30d")),
-            "eps_estimate_change_30d_pct": _num(signals.get("eps_estimate_change_30d_pct")),
+            "analysts": _num(fair.analyst_count),
+            "target_low_usd": _num(fair.consensus_target_low),
+            "target_mean_usd": _num(fair.consensus_target_price),
+            "target_high_usd": _num(fair.consensus_target_high),
+            "eps_raised_minus_cut_30d": _num(signals.eps_revision_net_30d),
+            "eps_estimate_change_30d_pct": _num(signals.eps_estimate_change_30d_pct),
         },
         "insiders": {
-            "bought_usd_m_90d": _num(insiders.get("open_market_p_value_usd"), MILLION),
-            "sold_usd_m_90d": _num(insiders.get("open_market_s_value_usd"), MILLION),
-            "sold_by_plan_usd_m_90d": _num(insiders.get("rule_10b5_1_s_value_usd"), MILLION),
-            "purchases_90d": _num(insiders.get("open_market_p_count_90d")),
-            "sales_90d": _num(insiders.get("open_market_s_count_90d")),
-            "insiders_own_pct": _num(owners.get("insider_ownership_pct")),
-            "short_interest_pct": _num(owners.get("short_interest_pct")),
-        } if insiders.get("data_status") == "available" else {},
+            "bought_usd_m_90d": _num(insiders.open_market_p_value_usd, MILLION),
+            "sold_usd_m_90d": _num(insiders.open_market_s_value_usd, MILLION),
+            "sold_by_plan_usd_m_90d": _num(insiders.rule_10b5_1_s_value_usd, MILLION),
+            "purchases_90d": _num(insiders.open_market_p_count_90d),
+            "sales_90d": _num(insiders.open_market_s_count_90d),
+            "insiders_own_pct": _num(owners.insider_ownership_pct),
+            "short_interest_pct": _num(owners.short_interest_pct),
+        } if insiders.data_status == "available" else {},
         "peers": peers,
     }
 
@@ -246,8 +242,7 @@ class ArenaResearch:
     def _one(self, symbol: str) -> Optional[Research]:
         try:
             # The tool reports a failure as text that is not JSON.
-            signals = json.loads(self._signals(symbol))
-            found = to_research(signals)
+            found = to_research(QuantSignals.model_validate_json(self._signals(symbol)))
         except Exception as exc:
             log.warning("[ARENA RESEARCH] | %s | no data: %s", symbol, type(exc).__name__)
             return None

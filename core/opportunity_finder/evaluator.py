@@ -13,10 +13,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 _log = logging.getLogger(__name__)
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.opportunity_finder.capacity import calculate_candidate_capacity
 from core.opportunity_finder.models import (
     CandidateEvaluationResult,
@@ -47,24 +48,22 @@ def _to_decimal(val: Any) -> Optional[Decimal]:
 _STALE_PRICE_FLAG_PREFIXES = ("stale_ohlcv", "stale_eod", "stale_multiple_sessions")
 
 
-def _has_stale_price_flag(flags: Any) -> bool:
-    if not isinstance(flags, (list, tuple)):
-        return False
+def _has_stale_price_flag(flags: Sequence[str]) -> bool:
     return any(str(f).strip().lower().startswith(_STALE_PRICE_FLAG_PREFIXES) for f in flags)
 
 
 def _resolve_opportunity_sidecar(
     cand: OpportunityCandidate,
-    sidecars: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
-    """Resolves market-compatible Equity Sidecar dict for candidate without market-mismatch bleed."""
+    sidecars: Mapping[str, AnalysisView],
+) -> Optional[AnalysisView]:
+    """Resolves the analysis of the same listing for candidate without market-mismatch bleed."""
     if not sidecars:
         return None
     sym_u = cand.symbol.strip().upper()
     clean_u = bare_symbol(sym_u)
     preferred = symbol_lookup_variants(sym_u, cand.market)
 
-    candidates: List[Any] = []
+    candidates: List[AnalysisView] = []
     for k in preferred:
         if k in sidecars:
             candidates.append(sidecars[k])
@@ -74,78 +73,30 @@ def _resolve_opportunity_sidecar(
             candidates.append(v)
 
     for sc in candidates:
-        if not isinstance(sc, dict):
-            continue
-        sc_mkt = str(sc.get("market") or "").strip().upper()
+        sc_mkt = sc.market.strip().upper()
         if sc_mkt and cand.market in ("TH", "US") and sc_mkt != cand.market:
             continue
         return sc
     return None
 
 
-def _own_valuation(quant: Dict[str, Any]) -> Tuple[Optional[Decimal], Optional[Decimal], Optional[str]]:
-    """Upside, target price and method, all three from one model of ours; nothing when no model could value the stock.
-
-    quant["upside_pct"] is the upside to the analysts' target, not a valuation, so it never stands in.
-    """
-    reverse_dcf = quant.get("reverse_dcf_result")
-    reverse_dcf = reverse_dcf if isinstance(reverse_dcf, dict) else {}
-    dcf = quant.get("dcf_result")
-    dcf = dcf if isinstance(dcf, dict) else {}
-    base_case = (dcf.get("scenarios") or {}).get("base") or {}
-
-    models = (
-        (reverse_dcf, "upside_12m_pct", "target_price_12m", reverse_dcf, "Reverse DCF, 12-month target"),
-        (
-            reverse_dcf, "alternative_upside_12m_pct", "alternative_target_price_12m", reverse_dcf,
-            f"{reverse_dcf.get('alternative_valuation_model')}, 12-month target",
-        ),
-        (base_case, "upside_pct", "target_price", dcf, "DCF base case, value today"),
-    )
-    for figures, upside_name, target_name, model, method in models:
-        upside, target = _to_decimal(figures.get(upside_name)), _to_decimal(figures.get(target_name))
-        if model.get("is_actionable") is not False and upside is not None and target is not None:
-            return upside, target, method
-    return None, None, None
-
-
 def _resolve_candidate_adtv_thb(
     candidate: OpportunityCandidate,
-    sidecar_data: Optional[Dict[str, Any]],
+    analysis: Optional[AnalysisView],
     evidence_readiness: EvidenceReadiness,
     usd_thb_fx_rate: Optional[Decimal],
     max_adv_participation_pct: Decimal = Decimal("5.0"),
 ) -> Tuple[Optional[Decimal], LiquidityStatus, Optional[str], Optional[Decimal]]:
     """Extracts and validates dated 20d ADTV converted to THB from Equity Sidecar."""
-    if not sidecar_data or not isinstance(sidecar_data, dict):
+    if analysis is None:
         return None, "unverified_missing_adtv", "20d ADTV unavailable (no Equity Sidecar); liquidity capacity unverified.", None
 
-    quant = sidecar_data.get("quant_signals")
-    if not isinstance(quant, dict):
-        quant = {}
-
-    has_direct_thb = False
-    raw_val: Any = None
-    for src in (quant, sidecar_data):
-        if "adtv_thb" in src and src["adtv_thb"] is not None:
-            raw_val = src["adtv_thb"]
-            has_direct_thb = True
-            break
-    if raw_val is None:
-        for src in (quant, sidecar_data):
-            if "adtv_local_currency" in src and src["adtv_local_currency"] is not None:
-                raw_val = src["adtv_local_currency"]
-                break
-
-    if raw_val is None:
+    local_value = analysis.daily_traded_value
+    if local_value is None:
         return None, "unverified_missing_adtv", "20d ADTV unavailable in Equity Sidecar; liquidity capacity unverified.", None
 
-    adtv_as_of = str(quant.get("adtv_as_of") or sidecar_data.get("analysis_date") or "").strip()
-    is_adtv_stale = (
-        evidence_readiness == "stale"
-        or quant.get("adtv_is_stale") is True
-        or "stale" in str(quant.get("adtv_status", "")).lower()
-    )
+    adtv_as_of = analysis.analysis_date.strip()
+    is_adtv_stale = evidence_readiness == "stale"
     if not is_adtv_stale and adtv_as_of:
         try:
             dt = datetime.strptime(adtv_as_of[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
@@ -158,19 +109,18 @@ def _resolve_candidate_adtv_thb(
     if is_adtv_stale:
         return None, "unverified_stale_adtv", f"20d ADTV data is stale ({adtv_as_of or 'unknown date'}); liquidity capacity unverified.", None
 
-    dec_val = _to_decimal(raw_val)
-    if dec_val is None or dec_val < Decimal("0"):
+    if local_value < Decimal("0"):
         return Decimal("NaN"), "unverified_invalid_adtv", "20d ADTV value is invalid or negative; usable liquidity capacity is unknown.", None
 
-    if not has_direct_thb and (candidate.currency.strip().upper() == "USD" or candidate.market == "US"):
+    if candidate.currency.strip().upper() == "USD" or candidate.market == "US":
         if usd_thb_fx_rate is None:
             return None, "unverified_missing_fx", "USD/THB FX rate unavailable to convert US 20d ADTV; liquidity capacity unverified.", None
         fx_dec = _to_decimal(usd_thb_fx_rate)
         if fx_dec is None or fx_dec <= Decimal("0"):
             return Decimal("NaN"), "unverified_missing_fx", "USD/THB FX rate is invalid or non-positive; US liquidity capacity is unknown.", None
-        adtv_thb = (dec_val * fx_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        adtv_thb = (local_value * fx_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     else:
-        adtv_thb = dec_val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        adtv_thb = local_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     if adtv_thb <= Decimal("0"):
         return Decimal("0.00"), "constrained", None, Decimal("0.00")
@@ -193,7 +143,7 @@ class OpportunityEvaluator:
         current_sector_exposure_thb: Decimal,
         confirmed_axis: Optional[Dict[str, Any]] = None,
         applied_buckets: Optional[List[Dict[str, Any]]] = None,
-        sidecar_data: Optional[Dict[str, Any]] = None,
+        analysis: Optional[AnalysisView] = None,
         sector_rotation_data: Optional[Dict[str, Any]] = None,
         single_stock_cap_pct: Decimal = Decimal("15.0"),
         sector_cap_pct: Decimal = Decimal("30.0"),
@@ -207,7 +157,7 @@ class OpportunityEvaluator:
             candidate=candidate,
             confirmed_axis=confirmed_axis,
             applied_buckets=applied_buckets,
-            sidecar_data=sidecar_data,
+            analysis=analysis,
         )
 
         # 2. Dimension 2: Equity Research Evidence Readiness
@@ -218,27 +168,17 @@ class OpportunityEvaluator:
         target_price_basis: Optional[str] = None
         evidence_reasons: List[str] = []
 
-        if sidecar_data and isinstance(sidecar_data, dict):
-            quant = sidecar_data.get("quant_signals")
-            if not isinstance(quant, dict):
-                quant = {}
-            raw_score = quant.get("composite_score")
-            if raw_score is None:
-                raw_score = sidecar_data.get("composite_score")
-            score_dec = _to_decimal(raw_score)
-            if score_dec is not None:
-                composite_score = float(score_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
-
-            valuation_upside_pct, target_price, target_price_basis = _own_valuation(quant)
+        if analysis is not None:
+            if analysis.composite_score is not None:
+                composite_score = float(analysis.composite_score.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+            if analysis.valuation is not None:
+                valuation_upside_pct = analysis.valuation.upside_pct
+                target_price = analysis.valuation.target_price
+                target_price_basis = analysis.valuation.method
 
             # Check Freshness
-            analysis_date = str(sidecar_data.get("analysis_date") or "").strip()
-            is_stale_flag = (
-                sidecar_data.get("is_stale") is True
-                or sidecar_data.get("status") == "stale"
-                or "stale" in str(sidecar_data.get("freshness_status", "")).lower()
-                or _has_stale_price_flag(quant.get("data_quality_flags"))
-            )
+            analysis_date = analysis.analysis_date.strip()
+            is_stale_flag = _has_stale_price_flag(analysis.data_quality_flags)
             if analysis_date:
                 # Check date age if valid ISO/date string; fail closed on malformed date
                 is_outdated = False
@@ -329,7 +269,7 @@ class OpportunityEvaluator:
         # 4. Dimension 4: Capacity & Exposure Guard (including dated FX-converted 20d ADTV)
         adtv_thb_arg, liq_status, adtv_unverified_reason, liq_room = _resolve_candidate_adtv_thb(
             candidate=candidate,
-            sidecar_data=sidecar_data,
+            analysis=analysis,
             evidence_readiness=evidence_readiness,
             usd_thb_fx_rate=usd_thb_fx_rate,
         )
@@ -413,7 +353,7 @@ class OpportunityEvaluator:
         evaluation_id: str = "",
         confirmed_axis: Optional[Dict[str, Any]] = None,
         applied_buckets: Optional[List[Dict[str, Any]]] = None,
-        sidecars_map: Optional[Dict[str, Any]] = None,
+        sidecars_map: Optional[Mapping[str, AnalysisView]] = None,
         sector_rotation_data: Optional[Dict[str, Any]] = None,
         single_stock_cap_pct: Decimal = Decimal("15.0"),
         sector_cap_pct: Decimal = Decimal("30.0"),
@@ -451,7 +391,7 @@ class OpportunityEvaluator:
                 current_sector_exposure_thb=sec_exp,
                 confirmed_axis=confirmed_axis,
                 applied_buckets=applied_buckets,
-                sidecar_data=sidecar,
+                analysis=sidecar,
                 sector_rotation_data=sector_rotation_data,
                 single_stock_cap_pct=single_stock_cap_pct,
                 sector_cap_pct=sector_cap_pct,

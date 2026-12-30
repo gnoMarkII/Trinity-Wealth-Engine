@@ -21,6 +21,7 @@ from application.equity.query_service import (
     EquityDataCorruptError,
     EquityNoteAccessError,
 )
+from core.equity_analytics.analysis_view import AnalysisView
 from core.nlp_utils import calculate_freshness
 from schemas.macro_schemas import ThemeCategory
 from schemas.micro_quant_schemas import MicroQuantOutput
@@ -29,6 +30,7 @@ from tools.archivist.parser import (
     parse_company_news_items,
 )
 from core.portfolio.security_identity import bare_symbol, resolve_market, symbol_lookup_variants
+from tools.market.analysis_reader import complete_signals, view_of_report
 
 log = logging.getLogger(__name__)
 
@@ -751,28 +753,8 @@ class EquityVaultQueryAdapter:
     @staticmethod
     def _model_detail(model: MicroQuantOutput, sidecar: Path, vault_path: Path) -> dict[str, Any]:
         relative = str(sidecar.relative_to(vault_path)).replace("\\", "/")
-        quant = model.quant_signals.model_dump()
+        quant = complete_signals(model).model_dump()
         sentiment = model.sentiment_context.model_dump()
-        for additive_key in (
-            "piotroski_breakdown",
-            "reverse_dcf_result",
-            "tactical_setup",
-            "insider_conviction",
-            "earnings_guidance_context",
-            "deterministic_scorecard",
-            "thesis_falsifiers",
-            "evidence_snapshot",
-        ):
-            top_val = getattr(model, additive_key, None)
-            if top_val is not None and quant.get(additive_key) in (None, [], {}):
-                if hasattr(top_val, "model_dump"):
-                    quant[additive_key] = top_val.model_dump()
-                elif isinstance(top_val, list):
-                    quant[additive_key] = [
-                        x.model_dump() if hasattr(x, "model_dump") else x for x in top_val
-                    ]
-                else:
-                    quant[additive_key] = top_val
 
         # Check if companion markdown report actually exists on disk
         companion_md = sidecar.with_suffix(".md")
@@ -813,7 +795,8 @@ class EquityVaultQueryAdapter:
             "thesis_delta": model.thesis_delta.model_dump() if getattr(model, "thesis_delta", None) else None,
         }
 
-    def list_latest(self) -> list[dict[str, Any]]:
+    def latest_reports(self) -> list[tuple[MicroQuantOutput, Path]]:
+        """The newest readable report of every stock, the latest first."""
         grouped: dict[str, list[Path]] = {}
         for path in self._sidecar_files():
             # In V2, parent may be 'Analysis', so ticker is parent.parent.name
@@ -823,23 +806,25 @@ class EquityVaultQueryAdapter:
                 ticker_candidate = path.parent.name.upper()
             grouped.setdefault(ticker_candidate, []).append(path)
 
-        result: list[dict[str, Any]] = []
-        for ticker, paths in grouped.items():
-            latest = self._latest_sidecar(paths, ticker, strict=False)
-            if latest:
-                result.append(self._model_detail(latest[0], latest[1], self.vault_path))
-        result.sort(key=lambda item: (item["evaluated_at"], item["ticker"]), reverse=True)
-        return result
+        found = (self._latest_sidecar(paths, ticker, strict=False) for ticker, paths in grouped.items())
+        return sorted(
+            (report for report in found if report), key=lambda r: (r[0].quant_signals.evaluated_at, r[0].ticker), reverse=True
+        )
+
+    def list_latest(self) -> list[dict[str, Any]]:
+        return [self._model_detail(model, path, self.vault_path) for model, path in self.latest_reports()]
+
+    def _latest_report(self, ticker: str) -> Optional[tuple[MicroQuantOutput, Path]]:
+        clean = self._validate_ticker(ticker)
+        return self._latest_sidecar(self._sidecar_files(clean), clean, strict=True)
 
     def get_detail(self, ticker: str) -> Optional[dict[str, Any]]:
-        clean = self._validate_ticker(ticker)
-        files = self._sidecar_files(clean)
-        if not files:
-            return None
-        latest = self._latest_sidecar(files, clean, strict=True)
-        if latest is None:
-            return None
-        return self._model_detail(latest[0], latest[1], self.vault_path)
+        latest = self._latest_report(ticker)
+        return self._model_detail(latest[0], latest[1], self.vault_path) if latest else None
+
+    def get_view(self, ticker: str) -> Optional[AnalysisView]:
+        latest = self._latest_report(ticker)
+        return view_of_report(latest[0]) if latest else None
 
     @staticmethod
     def _extract_yt_dict(y: dict[str, Any]) -> dict[str, Any]:

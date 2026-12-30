@@ -9,6 +9,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.opportunity_finder.models import OpportunityCandidate, PolicyFitStatus
 from core.portfolio.security_identity import share_class_key
 
@@ -17,7 +18,7 @@ def evaluate_policy_admissibility(
     candidate: OpportunityCandidate,
     confirmed_axis: Optional[Dict[str, Any]] = None,
     applied_buckets: Optional[List[Dict[str, Any]]] = None,
-    sidecar_data: Optional[Dict[str, Any]] = None,
+    analysis: Optional[AnalysisView] = None,
 ) -> Tuple[PolicyFitStatus, List[str], Optional[str], Optional[str]]:
     """Evaluate candidate admissibility against confirmed axis and bucket policy.
 
@@ -88,24 +89,15 @@ def evaluate_policy_admissibility(
 
     # 3. Check quality / threshold rules if defined in confirmed axis
     min_score = confirmed_axis.get("min_composite_score")
-    if min_score is not None and not isinstance(min_score, bool) and sidecar_data:
-        comp_score = sidecar_data.get("composite_score")
-        if comp_score is not None and not isinstance(comp_score, bool):
-            try:
-                comp_dec = comp_score if isinstance(comp_score, Decimal) else Decimal(str(comp_score))
-                min_dec = min_score if isinstance(min_score, Decimal) else Decimal(str(min_score))
-            except (InvalidOperation, ValueError, TypeError):
-                comp_dec = None
-                min_dec = None
-            if (
-                comp_dec is not None
-                and min_dec is not None
-                and comp_dec.is_finite()
-                and min_dec.is_finite()
-                and comp_dec < min_dec
-            ):
-                reasons.append(f"Composite score ({float(comp_dec):.1f}) is below Axis minimum threshold ({min_score}).")
-                return "fail", reasons, None, None
+    comp_dec = analysis.composite_score if analysis is not None else None
+    if min_score is not None and not isinstance(min_score, bool) and comp_dec is not None:
+        try:
+            min_dec = min_score if isinstance(min_score, Decimal) else Decimal(str(min_score))
+        except (InvalidOperation, ValueError, TypeError):
+            min_dec = None
+        if min_dec is not None and min_dec.is_finite() and comp_dec < min_dec:
+            reasons.append(f"Composite score ({float(comp_dec):.1f}) is below Axis minimum threshold ({min_score}).")
+            return "fail", reasons, None, None
 
     # 4. Suggest bucket from applied bucket policies (D10: Must match real applied policy)
     suggested_bucket_id, bucket_name = _match_bucket(candidate, applied_buckets)

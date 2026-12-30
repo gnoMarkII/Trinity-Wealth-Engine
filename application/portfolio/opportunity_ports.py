@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Protocol
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap, resolve_stock_cap
 
 log = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ class FundConstituentsReaderPort(Protocol):
 
 class EquityResearchReaderPort(Protocol):
     """Port for discovering and retrieving quantitative equity analysis sidecars."""
-    def get_all_equity_sidecars(self) -> Dict[str, Any]:
+    def get_all_equity_sidecars(self) -> Dict[str, AnalysisView]:
         ...
 
 

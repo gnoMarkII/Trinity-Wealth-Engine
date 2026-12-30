@@ -7,6 +7,7 @@ narrative fallbacks, and synthesizer failure recovery.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import logging
 import os
@@ -22,9 +23,11 @@ from schemas.micro_quant_schemas import (
 )
 
 from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
+from core.equity_analytics.analysis_view import view_of
 from core.equity_analytics.narrative_check import MISMATCH_CODE, NarrativeMismatchError, hidden_narrative
 from core.portfolio.security_identity import bare_symbol, classify_asset_type
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap
+from tools.market.analysis_reader import read_report
 
 log = logging.getLogger(__name__)
 
@@ -98,86 +101,45 @@ def compute_thesis_delta_from_vault(
         valid_candidates.sort(key=lambda x: x[0], reverse=True)
         prev_date, sidecar_path, prev_data = valid_candidates[0]
 
-        prev_quant = prev_data.get("quant_signals") or {}
-
-        # 3-tier price fallback
-        prev_price = (
-            prev_quant.get("raw_analysis_price")
-            or prev_quant.get("current_price")
-            or (prev_quant.get("atomic_market_snapshot") or {}).get("analysis_price")
-        )
-        curr_price = (
-            getattr(current_signals, "raw_analysis_price", None)
-            or getattr(current_signals, "current_price", None)
-            or (current_signals.atomic_market_snapshot.analysis_price if current_signals.atomic_market_snapshot else None)
-        )
-        from decimal import Decimal, ROUND_HALF_UP
-
+        previous, current = read_report(prev_data), view_of(current_signals)
+        curr_price = current.price
         _q2 = Decimal("0.01")
         _q1 = Decimal("0.1")
-        price_change_pct = (
-            float(((Decimal(str(curr_price)) - Decimal(str(prev_price))) / Decimal(str(prev_price)) * Decimal("100")).quantize(_q2, rounding=ROUND_HALF_UP))
-            if (curr_price and prev_price and Decimal(str(prev_price)) > Decimal("0"))
-            else None
-        )
 
-        prev_sc = prev_quant.get("deterministic_scorecard") or {}
-        curr_sc = current_signals.deterministic_scorecard
-        prev_conv = prev_sc.get("core_conviction_score")
-        curr_conv = curr_sc.core_conviction_score if curr_sc else None
+        def change_pct(new: Optional[Decimal], old: Optional[Decimal]) -> Optional[float]:
+            if not new or not old or old <= 0:
+                return None
+            return float(((new - old) / old * Decimal("100")).quantize(_q2, rounding=ROUND_HALF_UP))
+
+        price_change_pct = change_pct(curr_price, previous.price)
         conv_delta = (
-            float((Decimal(str(curr_conv)) - Decimal(str(prev_conv))).quantize(_q1, rounding=ROUND_HALF_UP))
-            if (curr_conv is not None and prev_conv is not None)
+            float((current.core_conviction - previous.core_conviction).quantize(_q1, rounding=ROUND_HALF_UP))
+            if current.core_conviction is not None and previous.core_conviction is not None
             else None
         )
-
-        prev_stance = prev_sc.get("action_stance")
-        curr_stance = curr_sc.action_stance if curr_sc else None
-
-        prev_rdcf = prev_quant.get("reverse_dcf_result") or {}
-        prev_target = prev_rdcf.get("target_price_12m") or prev_rdcf.get("alternative_target_price_12m")
-        curr_target = (
-            (current_signals.reverse_dcf_result.target_price_12m or current_signals.reverse_dcf_result.alternative_target_price_12m)
-            if current_signals.reverse_dcf_result
-            else None
+        target_delta = change_pct(current.target_price_12m, previous.target_price_12m)
+        f_delta = (
+            int(current.f_score - previous.f_score) if current.f_score is not None and previous.f_score is not None else None
         )
-        target_delta = (
-            float(((Decimal(str(curr_target)) - Decimal(str(prev_target))) / Decimal(str(prev_target)) * Decimal("100")).quantize(_q2, rounding=ROUND_HALF_UP))
-            if (curr_target and prev_target and Decimal(str(prev_target)) > Decimal("0"))
-            else None
-        )
-
-        prev_f = (prev_quant.get("piotroski_breakdown") or {}).get("f_score")
-        curr_f = (
-            current_signals.piotroski_breakdown.f_score
-            if current_signals.piotroski_breakdown
-            else None
-        )
-        f_delta = (curr_f - prev_f) if (curr_f is not None and prev_f is not None) else None
 
         breached: list[str] = []
-        prev_falsifiers = prev_data.get("thesis_falsifiers") or prev_quant.get("thesis_falsifiers") or []
-        for pf in prev_falsifiers:
-            m_name = pf.get("metric_name", "")
-            thresh = pf.get("threshold_value")
-            if thresh is not None and "Margin" in m_name:
-                curr_margin = (
-                    current_signals.gaap_operating_margin.value_pct
-                    if current_signals.gaap_operating_margin
-                    else None
-                )
-                if curr_margin is not None and curr_margin < thresh:
-                    breached.append(f"{m_name} ({curr_margin}%) breached floor ({thresh}%)")
-            elif thresh is not None and ("Support" in m_name or "STOP_LOSS" in pf.get("falsifier_id", "")):
-                if curr_price is not None and curr_price < thresh:
-                    breached.append(f"{m_name} ({curr_price}) breached stop level ({thresh})")
+        for sign in previous.warning_signs:
+            if sign.threshold is None:
+                continue
+            if "Margin" in sign.metric_name:
+                margin = current.operating_margin_pct
+                if margin is not None and margin < sign.threshold:
+                    breached.append(f"{sign.metric_name} ({margin}%) breached floor ({sign.threshold}%)")
+            elif "Support" in sign.metric_name or "STOP_LOSS" in sign.sign_id:
+                if curr_price is not None and curr_price < sign.threshold:
+                    breached.append(f"{sign.metric_name} ({curr_price}) breached stop level ({sign.threshold})")
 
         return ThesisDeltaSummary(
             previous_analysis_date=prev_date or "previous",
             price_change_pct=price_change_pct,
             conviction_score_delta=conv_delta,
-            previous_action_stance=prev_stance,
-            current_action_stance=curr_stance,
+            previous_action_stance=previous.action_stance,
+            current_action_stance=current.action_stance,
             target_price_change_pct=target_delta,
             f_score_delta=f_delta,
             breached_falsifiers=breached,

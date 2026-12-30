@@ -9,16 +9,16 @@ from application.thesis.thesis_synthesis_service import ThesisSynthesisApplicati
 from core.thesis.evidence_taxonomy import EvidenceTier
 from core.thesis.claim_validator import ClaimRecord
 from tests.unit.application.test_thesis_service import InMemoryExceptionStore, InMemoryThesisStore
+from tests.analyses import views
 
 
 def test_filing_locator_without_source_artifact_stays_inferred():
-    """A plausible locator and sidecar numbers do not independently verify primary facts."""
+    """The numbers of an analysis do not independently verify primary facts."""
     store = InMemoryThesisStore()
     exc_store = InMemoryExceptionStore()
     t_svc = ThesisApplicationService(store=store, exception_store=exc_store)
 
     fake_sidecar = {
-        "filing_locator": "this is not a 10-Q; no primary facts were supplied",
         "quant_signals": {
             "company_name": "NVIDIA Corporation",
             "revenue_growth_yoy_pct": 122.4,
@@ -29,7 +29,7 @@ def test_filing_locator_without_source_artifact_stays_inferred():
 
     synth_svc = ThesisSynthesisApplicationService(
         thesis_service=t_svc,
-        sidecar_reader=lambda ticker: fake_sidecar,
+        sidecar_reader=lambda ticker: views({ticker: fake_sidecar})[ticker],
     )
 
     res = synth_svc.synthesize_thesis_for_ticker("NVDA", dry_run=False)
@@ -62,7 +62,7 @@ def test_synthesize_without_filing_locator_downgrades_to_inferred():
 
     synth_svc = ThesisSynthesisApplicationService(
         thesis_service=t_svc,
-        sidecar_reader=lambda ticker: unsourced_sidecar,
+        sidecar_reader=lambda ticker: views({ticker: unsourced_sidecar})[ticker],
     )
 
     res = synth_svc.synthesize_thesis_for_ticker("GEN", dry_run=True)
@@ -161,7 +161,7 @@ def test_hostile_input_downgrades_to_unverified():
 
     synth_svc = ThesisSynthesisApplicationService(
         thesis_service=t_svc,
-        sidecar_reader=lambda ticker: sidecar_with_injection,
+        sidecar_reader=lambda ticker: views({ticker: sidecar_with_injection})[ticker],
     )
 
     res = synth_svc.synthesize_thesis_for_ticker("HOSTILE", dry_run=True)

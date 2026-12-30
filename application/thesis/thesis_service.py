@@ -462,15 +462,6 @@ class ThesisApplicationService:
             if observed_events_override:
                 events.update(observed_events_override)
 
-            if observer:
-                for cat in claim.linked_catalysts:
-                    if cat.catalyst_id not in events:
-                        sched = observer.get_upcoming_catalyst_date(claim.ticker, cat.event_name)
-                        if sched:
-                            events[cat.catalyst_id] = {"scheduled_date": sched}
-
-
-
             exceptions = ThesisEvaluator.evaluate_claim(
 
                 claim=claim,

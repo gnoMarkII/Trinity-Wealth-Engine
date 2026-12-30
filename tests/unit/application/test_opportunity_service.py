@@ -1,5 +1,6 @@
 """The opportunity service behind the Hermes tool, as it is wired in the app."""
 from unittest.mock import MagicMock
+from tests.analyses import views
 
 
 def test_get_portfolio_opportunity_service_provider():
@@ -29,7 +30,7 @@ def test_w02_opportunity_service_end_to_end_wires_fx_and_adtv_limit():
     portfolio_reader.get_current_portfolio_state.return_value = state
 
     equity_reader = MagicMock()
-    equity_reader.get_all_equity_sidecars.return_value = {
+    equity_reader.get_all_equity_sidecars.return_value = views({
         "MSFT": {
             "market": "US",
             "analysis_date": "2026-10-15",
@@ -38,7 +39,7 @@ def test_w02_opportunity_service_end_to_end_wires_fx_and_adtv_limit():
                 "adtv_local_currency": 40000.0,  # $40k * 35 = 1,400,000 THB -> 5% = 70,000 THB cap
             },
         }
-    }
+    })
     policy_reader = MagicMock()
     policy_reader.get_confirmed_investment_axis.return_value = {"prohibited_symbols": []}
     policy_reader.get_applied_bucket_policy.return_value = []

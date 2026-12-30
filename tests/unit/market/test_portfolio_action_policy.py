@@ -3,6 +3,7 @@ import pytest
 from schemas.micro_quant_schemas import DeterministicScorecard, QuantSignals, ReverseDCFResult
 from schemas.portfolio_policy_schemas import PortfolioPolicy
 from tools.market.portfolio_action_engine import compute_portfolio_action
+from tests.analyses import views
 
 
 def test_portfolio_action_no_portfolio_connected():
@@ -260,7 +261,7 @@ def test_advisory_service_evaluate_holding_action_policy():
 
     class _SidecarReader:
         def get_all_equity_sidecars(self):
-            return {"PTT.BK": {"quant_signals": {"peer_sector": "Energy"}}}
+            return views({"PTT.BK": {"quant_signals": {"peer_sector": "Energy"}}})
 
     from tools.portfolio.adapters.portfolio_action_adapter import DefaultPortfolioActionEngineAdapter
 

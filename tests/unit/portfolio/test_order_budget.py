@@ -12,6 +12,7 @@ from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
 from core.portfolio_advisory.narrative_validator import validate_advisory_narrative_consistency
 from core.portfolio_advisory.order_budget import share_bucket_trim
+from tests.analyses import views
 
 FX = 34
 
@@ -30,7 +31,7 @@ def _signals(stance, conviction=8.0, zone_max=11.0, price=10.0):
     return {"quant_signals": {
         "raw_analysis_price": price,
         "deterministic_scorecard": {"core_conviction_score": conviction, "business_conviction_score": 8.0, "action_stance": stance},
-        "tactical_setup": {"price_stage": "STAGE_2_UPTREND", "buy_zone_min": 1.0, "buy_zone_max": zone_max},
+        "tactical_setup": {"price_stage": "STAGE_2_MARKUP", "buy_zone_min": 1.0, "buy_zone_max": zone_max},
     }}
 
 
@@ -47,7 +48,9 @@ def _portfolio(holdings, targets, thb=0, usd=0):
 
 
 def _advise(holdings, targets, thb=0, usd=0, signals=None, **kwargs):
-    report = evaluate_portfolio_advisory(_portfolio(holdings, targets, thb, usd), equity_sidecars=signals or {}, **kwargs)
+    market = {h.symbol: h.market for h in holdings}
+    saved = views({symbol: {"market": market.get(symbol, "US"), **figures} for symbol, figures in (signals or {}).items()})
+    report = evaluate_portfolio_advisory(_portfolio(holdings, targets, thb, usd), equity_sidecars=saved, **kwargs)
     return report, {h.symbol: h for h in report.holdings_advisory}
 
 
@@ -327,7 +330,7 @@ def test_fallback_plan_tells_how_much_follows_foreign_money():
 
 @pytest.mark.parametrize("stance", ["ACCUMULATE_NOW", "BREAKOUT_BUY"])
 def test_a_buy_signal_above_its_zone_becomes_a_plan_to_buy_lower(stance):
-    def advice(price_zone_max, stage="STAGE_2_UPTREND"):
+    def advice(price_zone_max, stage="STAGE_2_MARKUP"):
         signals = {"AAA": _signals(stance, zone_max=price_zone_max)}
         signals["AAA"]["quant_signals"]["tactical_setup"]["price_stage"] = stage
         return _advise([_holding("AAA", 50_000)], {"growth": 50, "cash": 50}, thb=950_000, signals=signals)[1]["AAA"]

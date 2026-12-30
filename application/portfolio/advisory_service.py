@@ -479,12 +479,7 @@ class PortfolioAdvisoryService:
             portfolio_id=portfolio_id,
         )
         sidecars = self._sidecar_reader.get_all_equity_sidecars() or {}
-        sector_map: dict[str, str] = {}
-        for sc_sym, sc_data in sidecars.items():
-            q = sc_data.get("quant_signals") if isinstance(sc_data, dict) else getattr(sc_data, "quant_signals", None)
-            peer_sec = q.get("peer_sector") if isinstance(q, dict) else getattr(q, "peer_sector", None)
-            if peer_sec:
-                sector_map[str(sc_sym).strip().upper()] = str(peer_sec)
+        sector_map = {str(symbol).strip().upper(): view.sector for symbol, view in sidecars.items() if view.sector}
 
         effective_price = current_price
         if effective_price is None and portfolio_state is not None and not isinstance(portfolio_state, dict):

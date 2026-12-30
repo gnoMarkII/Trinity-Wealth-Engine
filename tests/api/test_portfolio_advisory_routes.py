@@ -13,6 +13,7 @@ from schemas.portfolio_advisory_schemas import (
     PortfolioAdvisoryResponseDTO,
     PortfolioRiskRadarDTO,
 )
+from tests.analyses import views
 
 
 @pytest.fixture
@@ -179,7 +180,7 @@ def test_get_portfolio_advisory_end_to_end_new_radar_and_holding_fields_survive_
                 "raw_analysis_price": 100.0,
                 "volatility_pct": 10.0,
                 "adtv_local_currency": 10_000_000.0,
-                "deterministic_scorecard": {"core_conviction_score": 7.5, "action_stance": "HOLD"},
+                "deterministic_scorecard": {"core_conviction_score": 7.5, "action_stance": "HOLD_WAIT"},
             },
         },
         "SCB.BK": {
@@ -201,7 +202,7 @@ def test_get_portfolio_advisory_end_to_end_new_radar_and_holding_fields_survive_
     macro_reader.get_latest_macro_strategy.return_value = None
     macro_reader.get_latest_sector_rotation.return_value = None
     sidecar_reader = MagicMock()
-    sidecar_reader.get_all_equity_sidecars.return_value = sidecars
+    sidecar_reader.get_all_equity_sidecars.return_value = views(sidecars)
     vault_port = MagicMock()
     vault_port.load_latest_advisory_sidecar.return_value = None
 

@@ -3,6 +3,7 @@ import json
 from types import SimpleNamespace
 
 from application.equity.service import EquityValuationApplicationService
+from tests.analyses import views
 
 
 class _Ledger:
@@ -78,9 +79,9 @@ def test_stock_found_through_its_analysis_keeps_the_company_name():
     from application.portfolio.candidate_pool_service import CandidatePoolService
 
     equity, watchlist, portfolio = MagicMock(), MagicMock(), MagicMock()
-    equity.get_all_equity_sidecars.return_value = {
+    equity.get_all_equity_sidecars.return_value = views({
         "TEST": {"market": "US", "quant_signals": {"company_name": "Example Company", "peer_sector": "Technology"}}
-    }
+    })
     portfolio.get_structured_portfolio_state.return_value = None
     pool = CandidatePoolService(portfolio, MagicMock(), equity, watchlist)
     assert [c.company_name for c in pool.discover_candidates() if c.symbol == "TEST"] == ["Example Company"]

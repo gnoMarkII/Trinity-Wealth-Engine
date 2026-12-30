@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional, Protocol
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
 from schemas.portfolio_advisory_schemas import (
     AdvisorySidecarRecord,
@@ -32,7 +33,7 @@ class MacroContextReaderPort(Protocol):
 
 class EquitySidecarReaderPort(Protocol):
     """Port for scanning active MicroQuantOutput equity analysis files from Obsidian Vault."""
-    def get_all_equity_sidecars(self) -> Dict[str, Any]:
+    def get_all_equity_sidecars(self) -> Dict[str, AnalysisView]:
         ...
 
 

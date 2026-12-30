@@ -9,6 +9,7 @@ from core.portfolio_advisory.circuit_breaker import (
     evaluate_drawdown_circuit_breaker,
     compute_realized_tracking_error,
 )
+from tests.analyses import views
 
 
 def test_drawdown_posture_graduated_tiers():
@@ -160,7 +161,7 @@ def test_r16_unrounded_threshold_boundaries_validation_and_engine_enforcement():
 
     rep_t2 = evaluate_portfolio_advisory(
         S(),
-        equity_sidecars=sidecars,
+        equity_sidecars=views(sidecars),
         peak_nav_thb=Decimal("1000000"),
     )
     assert rep_t2.risk_radar.drawdown_posture_tier == "TIER_2_THROTTLE"
@@ -174,7 +175,7 @@ def test_r16_unrounded_threshold_boundaries_validation_and_engine_enforcement():
     # Peak 1,050,000 vs flow-adjusted current 860,000 -> ~18.10% DD (TIER_3_DEFENSIVE -> halts all buys including CORE9)
     rep_t3 = evaluate_portfolio_advisory(
         S(),
-        equity_sidecars=sidecars,
+        equity_sidecars=views(sidecars),
         peak_nav_thb=Decimal("1050000"),
         flow_adjusted_current_nav_thb=Decimal("860000"),
     )

@@ -21,6 +21,7 @@ from schemas.micro_quant_schemas import (
     ReverseDCFResult,
     TacticalSetup,
 )
+from tests.analyses import raw_report
 from tools.market.dcf_valuation import (
     compute_institutional_reverse_dcf,
     compute_sector_alternative_valuation,
@@ -335,7 +336,8 @@ def test_thesis_delta_and_portfolio_holding_context(tmp_path: Path):
         gaap_operating_margin=MarginMetricItem(value_pct=28.0),
     )
 
-    prev_sidecar_dict = {
+    prev_sidecar_dict = raw_report(**{
+        "ticker": "AAPL",
         "analysis_date": "2026-09-15",
         "quant_signals": {
             "raw_analysis_price": 170.0,
@@ -350,9 +352,10 @@ def test_thesis_delta_and_portfolio_holding_context(tmp_path: Path):
                 "metric_name": "Operating Margin",
                 "threshold_value": 30.0,
                 "condition": "< 30%",
+                "source_ref": "gaap_operating_margin",
             }
         ],
-    }
+    })
 
     sidecar_dir = tmp_path / "30_Knowledge_Base" / "Stocks" / "AAPL" / "Analysis"
     sidecar_dir.mkdir(parents=True, exist_ok=True)

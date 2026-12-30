@@ -1,11 +1,12 @@
 from decimal import Decimal
 
+from tests.analyses import views
 from tools.thesis.market_observation_adapter import VaultMarketObservationAdapter
 
 
 class _Sidecars:
     def __init__(self, values):
-        self.values = values
+        self.values = views(values)
 
     def get_all_equity_sidecars(self):
         return self.values
@@ -17,7 +18,7 @@ def test_actual_quant_signals_zero_and_raw_price_are_mapped():
             "quant_signals": {
                 "revenue_growth_yoy_pct": 0,
                 "fcf_margin_pct": 0,
-                "raw_analysis_price_str": "0.00",
+                "raw_analysis_price": 0,
             }
         }
     }))
@@ -42,16 +43,15 @@ def test_snapshot_reads_the_source_once_and_new_snapshots_see_changes():
             self.reads += 1
             return self.values
 
-    source = _Counting({"ACME": {"quant_signals": {"fcf_margin_pct": 5}, "catalysts": [{"name": "Q4", "date": "2027-01-20"}]}})
+    source = _Counting({"ACME": {"quant_signals": {"fcf_margin_pct": 5}}})
     adapter = VaultMarketObservationAdapter(source)
     first = adapter.snapshot()
     assert source.reads == 0
     assert first.get_financial_metric("ACME", "fcf_margin") == Decimal("5")
     assert first.get_financial_metric("OTHER", "fcf_margin") is None
-    assert first.get_upcoming_catalyst_date("ACME", "Q4") == "2027-01-20"
     assert source.reads == 1
 
-    source.values = {"ACME": {"quant_signals": {"fcf_margin_pct": 7}}}
+    source.values = views({"ACME": {"quant_signals": {"fcf_margin_pct": 7}}})
     assert adapter.snapshot().get_financial_metric("ACME", "fcf_margin") == Decimal("7")
     assert source.reads == 2
 

@@ -25,6 +25,7 @@ from application.portfolio.advisory_service import _convert_report_to_dto
 from core.market_calendar import BANGKOK_TZ
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
+from tests.analyses import views
 from schemas.micro_quant_schemas import (
     DeterministicScorecard,
     InsiderConviction,
@@ -156,7 +157,7 @@ def test_flow1_advisory_sidecar_to_dto_and_llm_payload_contract():
             "ticker": "PTT",
             "market": "TH",
             "analysis_date": "2026-11-01",
-            "quant_signals": ptt_signals,
+            "quant_signals": ptt_signals.model_dump(),
         },
         "SCB": {
             "ticker": "SCB",
@@ -174,7 +175,7 @@ def test_flow1_advisory_sidecar_to_dto_and_llm_payload_contract():
 
     report = evaluate_portfolio_advisory(
         portfolio_state=state,
-        equity_sidecars=equity_sidecars,
+        equity_sidecars=views(equity_sidecars),
     )
 
     # 1. Domain engine extracted nested signals (not 50/50 fallback from outer defaults)

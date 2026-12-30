@@ -22,7 +22,8 @@ from core.thesis.claim_validator import (
     batch_validate_claims,
     validate_claim_evidence,
 )
-from core.thesis.metrics import company_floor, operating_margin_pct
+from core.equity_analytics.analysis_view import AnalysisView
+from core.thesis.metrics import company_floor
 from core.thesis.models import (
     CatalystEvent,
     FalsifierRule,
@@ -51,7 +52,7 @@ class ThesisSynthesisApplicationService:
     def __init__(
         self,
         thesis_service: ThesisApplicationService,
-        sidecar_reader: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+        sidecar_reader: Optional[Callable[[str], Optional[AnalysisView]]] = None,
         portfolio_reader: Optional[Callable[..., Any]] = None,
         earnings_date_reader: Optional[Callable[[str], Optional[str]]] = None,
     ) -> None:
@@ -85,23 +86,22 @@ class ThesisSynthesisApplicationService:
             }
 
         # 2. Extract context from sidecar if available
-        sidecar_data: Optional[Dict[str, Any]] = None
+        analysis: Optional[AnalysisView] = None
         if self._sidecar_reader:
             try:
-                sidecar_data = self._sidecar_reader(clean_ticker)
+                analysis = self._sidecar_reader(clean_ticker)
             except Exception as exc:
                 log.warning("Could not read sidecar for %s: %s", clean_ticker, exc)
 
-        quant = (sidecar_data or {}).get("quant_signals") or {}
-        company_name = quant.get("company_name") or clean_ticker
-        market = resolve_market(clean_ticker, (sidecar_data or {}).get("market") or quant.get("market"))
+        company_name = (analysis.company_name if analysis else None) or clean_ticker
+        market = resolve_market(clean_ticker, analysis.market if analysis else None)
         is_th = market == "TH"
         unit_currency = market_currency(market)
 
         holding = self._find_holding(clean_ticker, portfolio_id)
         has_company_floors = custom_growth_floor is not None or custom_margin_floor is not None
         # Naming a growth or margin floor is the caller's own statement that this is a company.
-        if holding is None and not sidecar_data and self._portfolio_reader and not has_company_floors:
+        if holding is None and analysis is None and self._portfolio_reader and not has_company_floors:
             raise ValueError(
                 f"{clean_ticker} has no readable holding and no equity analysis, so its asset type and price are unknown."
             )
@@ -116,8 +116,7 @@ class ThesisSynthesisApplicationService:
                 f"{clean_ticker} is {asset_class}, not a company: revenue growth and margin floors do not apply."
             )
 
-        raw_price = quant.get("raw_analysis_price") or 0.0
-        current_price = Decimal(str(raw_price)) if raw_price > 0 else Decimal("0")
+        current_price = analysis.price if analysis and analysis.price and analysis.price > 0 else Decimal("0")
 
         # Fallback to portfolio holdings if price missing from sidecar
         if current_price <= Decimal("0") and holding is not None:
@@ -134,7 +133,7 @@ class ThesisSynthesisApplicationService:
             except Exception as exc:
                 log.warning("Could not resolve portfolio holding price for %s: %s", clean_ticker, exc)
 
-        base_summary = str((sidecar_data or {}).get("base_case_summary") or "")
+        base_summary = analysis.base_case_summary if analysis else ""
         sanitization = sanitize_untrusted_input(base_summary)
         if not sanitization.is_safe:
             log.warning("Untrusted instruction detected in sidecar for %s: %s", clean_ticker, [e.pattern_name for e in sanitization.exceptions])
@@ -152,15 +151,14 @@ class ThesisSynthesisApplicationService:
                 except Exception:
                     stop_loss = None
             if not _usable_stop(stop_loss, current_price):
-                bear_case = ((quant.get("dcf_result") or {}).get("scenarios") or {}).get("bear") or {}
-                stop_loss = Decimal(str(bear_case.get("target_price") or 0))
+                stop_loss = analysis.bear_case_value if analysis else None
             if not _usable_stop(stop_loss, current_price):
                 # Without a price no floor can be checked, so none is set
                 stop_loss = (current_price * _DEFAULT_STOP_RATIO).quantize(Decimal("0.01"))
 
         # 4. Determine Growth Floor threshold
         growth_floor: Optional[Decimal] = None
-        yoy_growth = quant.get("revenue_growth_yoy_pct")
+        yoy_growth = analysis.revenue_growth_pct if analysis else None
         if custom_growth_floor is not None:
             growth_floor = Decimal(str(custom_growth_floor))
         elif is_company:
@@ -179,11 +177,11 @@ class ThesisSynthesisApplicationService:
                 except Exception:
                     margin_floor = None
             if margin_floor is None:
-                op_margin = operating_margin_pct(quant)
+                op_margin = analysis.operating_margin_pct if analysis else None
                 if op_margin is not None:
                     margin_floor = company_floor(op_margin)
                 else:
-                    margin_floor = company_floor(quant.get("fcf_margin_pct"))
+                    margin_floor = company_floor(analysis.fcf_margin_pct if analysis else None)
                     margin_metric = "fcf_margin"
 
         # 6. Formulate Falsifier Rules
@@ -258,48 +256,15 @@ class ThesisSynthesisApplicationService:
                 )
             ]
 
-        # 8. Fact extraction & Anti-Citation-Laundering Validation (Strict 100 bps tolerance)
-        sidecar_dict = sidecar_data or {}
-        source_artifact = sidecar_dict.get("source_artifact")
-        raw_primary_facts = (
-            source_artifact.get("verified_facts") or source_artifact.get("primary_facts")
-            if isinstance(source_artifact, dict)
-            else sidecar_dict.get("verified_source_facts")
-        )
-        artifact_sha = str(
-            (source_artifact.get("content_sha256") or source_artifact.get("artifact_sha256") or "")
-            if isinstance(source_artifact, dict)
-            else (sidecar_dict.get("source_content_sha256") or "")
-        ).strip()
-        artifact_ticker = str(
-            (source_artifact.get("ticker") or clean_ticker)
-            if isinstance(source_artifact, dict)
-            else clean_ticker
-        ).strip().upper()
+        # 8. Claims behind the floors
+        # An analysis holds no filing of the company, so its figures count as worked out, not as documented
+        source_citation = f"Internal sidecar analysis for {clean_ticker} (unverified against primary regulatory filing)"
 
-        raw_locator = str(
-            (source_artifact.get("source_locator") or source_artifact.get("filing_locator") if isinstance(source_artifact, dict) else None)
-            or sidecar_dict.get("filing_locator")
-            or sidecar_dict.get("source_filing")
-            or sidecar_dict.get("primary_source")
-            or sidecar_dict.get("sec_accession")
-            or ""
-        ).strip()
-        has_valid_artifact_hash = bool(re.fullmatch(r"[0-9a-fA-F]{64}", artifact_sha))
-        has_independent_source = bool(
-            raw_locator
-            and has_valid_artifact_hash
-            and artifact_ticker == clean_ticker
-            and isinstance(raw_primary_facts, dict)
-            and len(raw_primary_facts) > 0
-        )
-        primary_facts: Dict[str, Any] = dict(raw_primary_facts) if has_independent_source else {}
-        source_citation = raw_locator if has_independent_source else f"Internal sidecar analysis for {clean_ticker} (unverified against primary regulatory filing)"
+        claimed_margin_val = None
+        if analysis is not None:
+            op_margin_val = analysis.operating_margin_pct
+            claimed_margin_val = op_margin_val if op_margin_val is not None else analysis.fcf_margin_pct
 
-        op_margin_val = operating_margin_pct(quant)
-        claimed_margin_val = op_margin_val if op_margin_val is not None else quant.get("fcf_margin_pct")
-
-        # Build claim records to validate primary cited facts against disclosure
         claims_to_validate: List[ClaimRecord] = []
         if is_company and custom_growth_floor is None and yoy_growth is not None:
             claims_to_validate.append(
@@ -309,9 +274,9 @@ class ThesisSynthesisApplicationService:
                     statement=f"{clean_ticker} revenue growth baseline is {yoy_growth}% YoY.",
                     metric_name="revenue_growth_yoy",
                     claimed_value=Decimal(str(yoy_growth)),
-                    evidence_tier=EvidenceTier.DOCUMENTED if has_independent_source else EvidenceTier.INFERRED,
+                    evidence_tier=EvidenceTier.INFERRED,
                     source_locator=source_citation,
-                    tolerance_bps=100, # Strict 1% verification against disclosure
+                    tolerance_bps=100,
                 )
             )
         if is_company and custom_margin_floor is None and claimed_margin_val is not None:
@@ -322,30 +287,14 @@ class ThesisSynthesisApplicationService:
                     statement=f"{clean_ticker} {margin_metric} baseline is {claimed_margin_val}%.",
                     metric_name=margin_metric,
                     claimed_value=Decimal(str(claimed_margin_val)),
-                    evidence_tier=EvidenceTier.DOCUMENTED if has_independent_source else EvidenceTier.INFERRED,
+                    evidence_tier=EvidenceTier.INFERRED,
                     source_locator=source_citation,
                     tolerance_bps=100,
                 )
             )
 
-        validation_results, all_claims_valid = batch_validate_claims(claims_to_validate, primary_facts)
-
-        # Determine rigorous evidence tier
-        if not sanitization.is_safe:
-            resolved_evidence_tier = EvidenceTier.UNVERIFIED
-        elif has_independent_source and not all_claims_valid:
-            resolved_evidence_tier = EvidenceTier.UNVERIFIED
-        elif (
-            custom_growth_floor is not None
-            or custom_margin_floor is not None
-            or custom_stop_loss is not None
-            or not has_independent_source
-        ):
-            resolved_evidence_tier = EvidenceTier.INFERRED
-        elif all_claims_valid and len(claims_to_validate) > 0:
-            resolved_evidence_tier = EvidenceTier.DOCUMENTED
-        else:
-            resolved_evidence_tier = EvidenceTier.INFERRED
+        validation_results, _ = batch_validate_claims(claims_to_validate, {})
+        resolved_evidence_tier = EvidenceTier.INFERRED if sanitization.is_safe else EvidenceTier.UNVERIFIED
 
         # 9. Investment Claim Statement
         if len(base_summary.strip()) > 20:

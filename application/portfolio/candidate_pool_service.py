@@ -165,22 +165,14 @@ class CandidatePoolService:
         # 3. Pool B: Equity Sidecars
         try:
             sidecars = self._equity_reader.get_all_equity_sidecars()
-            for s_ticker, sidecar in sidecars.items():
+            for s_ticker, analysis in sidecars.items():
                 clean_sym = bare_symbol(s_ticker)
                 if not clean_sym:
                     continue
 
-                mkt = resolve_market(s_ticker, sidecar.get("market")) or "US"
-                quant = sidecar.get("quant_signals") if isinstance(sidecar.get("quant_signals"), dict) else {}
-                c_name = str(sidecar.get("company_name") or quant.get("company_name") or clean_sym).strip()
-                sec_kpis = quant.get("sector_kpis") if isinstance(quant.get("sector_kpis"), dict) else {}
-                sec_raw = str(
-                    quant.get("peer_sector")
-                    or sec_kpis.get("sector_name")
-                    or quant.get("sector")
-                    or sidecar.get("sector")
-                    or ""
-                ).strip()
+                mkt = resolve_market(s_ticker, analysis.market) or "US"
+                c_name = (analysis.company_name or clean_sym).strip()
+                sec_raw = (analysis.sector or "").strip()
                 sec_en, sec_th = normalize_sector_name(sec_raw)
                 if sec_en in ("Other", "อื่นๆ"):
                     sec_en, sec_th = lookup_ticker_sector(clean_sym)

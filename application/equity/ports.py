@@ -5,6 +5,8 @@ objects.  HTTP response models belong to the inbound adapter.
 """
 from typing import Any, Dict, List, Optional, Protocol
 
+from core.equity_analytics.analysis_view import AnalysisView
+
 
 class AssetResolverPort(Protocol):
     def resolve(self, ticker: str) -> Any:
@@ -72,6 +74,9 @@ class EquityResearchQueryPort(Protocol):
         ...
 
     def get_detail(self, ticker: str) -> Optional[Dict[str, Any]]:
+        ...
+
+    def get_view(self, ticker: str) -> Optional[AnalysisView]:
         ...
 
     def get_news(self, ticker: str) -> Optional[Dict[str, Any]]:

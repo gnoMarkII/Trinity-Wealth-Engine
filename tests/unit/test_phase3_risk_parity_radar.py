@@ -15,6 +15,8 @@ from core.portfolio_advisory.models import (
     AssetEvaluationTrack,
 )
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
+from tests.analyses import views
+from tools.market.analysis_reader import view_of_report
 
 
 def test_active_share_exact_cases():
@@ -267,7 +269,7 @@ def test_r01_nested_quant_signals_dict_and_model_risk_contributions_and_friction
                 "raw_analysis_price": 50.0,
                 "volatility_pct": 10.0,
                 "adtv_local_currency": 10_000_000.0,
-                "deterministic_scorecard": {"core_conviction_score": 8.0, "action_stance": "HOLD"},
+                "deterministic_scorecard": {"core_conviction_score": 8.0, "action_stance": "HOLD_WAIT"},
             },
         },
         "SCB.BK": {
@@ -282,7 +284,7 @@ def test_r01_nested_quant_signals_dict_and_model_risk_contributions_and_friction
             },
         },
     }
-    rep_dict = evaluate_portfolio_advisory(portfolio_state=S(), equity_sidecars=dict_sidecars)
+    rep_dict = evaluate_portfolio_advisory(portfolio_state=S(), equity_sidecars=views(dict_sidecars))
     assert rep_dict.risk_radar.risk_contributions_pct["PTT.BK"] == Decimal("11.34")
     assert rep_dict.risk_radar.risk_contributions_pct["SCB.BK"] == Decimal("88.66")
     assert rep_dict.risk_radar.risk_contribution_status == "AVAILABLE"
@@ -337,7 +339,7 @@ def test_r01_nested_quant_signals_dict_and_model_risk_contributions_and_friction
             base_case_summary="test",
         ),
     }
-    rep_model = evaluate_portfolio_advisory(portfolio_state=S(), equity_sidecars=model_sidecars)
+    rep_model = evaluate_portfolio_advisory(portfolio_state=S(), equity_sidecars={key: view_of_report(model) for key, model in model_sidecars.items()})
     assert rep_model.risk_radar.risk_contributions_pct["PTT.BK"] == Decimal("11.34")
     assert rep_model.risk_radar.risk_contributions_pct["SCB.BK"] == Decimal("88.66")
 
@@ -350,7 +352,7 @@ def test_r01_nested_quant_signals_dict_and_model_risk_contributions_and_friction
         },
         "SCB.BK": dict_sidecars["SCB.BK"],
     }
-    rep_mismatch = evaluate_portfolio_advisory(portfolio_state=S(), equity_sidecars=mismatch_sidecars)
+    rep_mismatch = evaluate_portfolio_advisory(portfolio_state=S(), equity_sidecars=views(mismatch_sidecars))
     ptt_mm = next(h for h in rep_mismatch.holdings_advisory if h.symbol == "PTT.BK")
     assert ptt_mm.volatility_source == "estimated_default"
     assert ptt_mm.is_volatility_estimated is True
@@ -469,14 +471,14 @@ def test_r08_new_radar_holding_and_drawdown_fields_survive_dto_json_and_synthesi
                 "raw_analysis_price": 100.0,
                 "volatility_pct": 40.0,
                 "adtv_local_currency": 1_000_000.0,
-                "deterministic_scorecard": {"core_conviction_score": 8.0, "action_stance": "HOLD"},
+                "deterministic_scorecard": {"core_conviction_score": 8.0, "action_stance": "HOLD_WAIT"},
             },
         },
     }
 
     report = evaluate_portfolio_advisory(
         portfolio_state=S(),
-        equity_sidecars=sidecars,
+        equity_sidecars=views(sidecars),
         peak_nav_thb=Decimal("1100000"),
     )
     dto = _convert_report_to_dto(report)

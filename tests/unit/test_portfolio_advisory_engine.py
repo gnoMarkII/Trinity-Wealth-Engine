@@ -20,6 +20,7 @@ from core.portfolio_advisory.models import (
     PortfolioAdvisoryNarrative,
 )
 from core.portfolio_advisory.narrative_validator import validate_advisory_narrative_consistency
+from tests.analyses import views
 
 
 def _build_mock_holding(
@@ -66,6 +67,7 @@ def test_engine_graceful_degradation_modes():
     # 2. Portfolio + Micro
     fake_sidecars = {
         "ADVANC": {
+            "market": "TH",
             "quant_signals": {
                 "raw_analysis_price": 240.0,
                 "peer_sector": "Communication Services",
@@ -78,7 +80,7 @@ def test_engine_graceful_degradation_modes():
     }
     rep_micro = evaluate_portfolio_advisory(
         portfolio_state=mock_state,
-        equity_sidecars=fake_sidecars,
+        equity_sidecars=views(fake_sidecars),
     )
     assert rep_micro.data_mode == AdvisoryDataMode.PORTFOLIO_PLUS_MICRO
 
@@ -91,7 +93,7 @@ def test_engine_graceful_degradation_modes():
     rep_full = evaluate_portfolio_advisory(
         portfolio_state=mock_state,
         macro_direction=mock_macro,
-        equity_sidecars=fake_sidecars,
+        equity_sidecars=views(fake_sidecars),
     )
     assert rep_full.data_mode == AdvisoryDataMode.FULL_CROSS_SCALE
 
@@ -113,10 +115,11 @@ def test_engine_anti_falling_knife_and_two_basket_budget():
                 "raw_analysis_price": 130.0,
                 "peer_sector": "Technology",
                 "deterministic_scorecard": {"core_conviction_score": 8.5, "business_conviction_score": 8.5, "action_stance": "ACCUMULATE_NOW"},
-                "tactical_setup": {"price_stage": "STAGE_2_UPTREND", "buy_zone_max": 135.0, "buy_zone_min": 120.0},
+                "tactical_setup": {"price_stage": "STAGE_2_MARKUP", "buy_zone_max": 135.0, "buy_zone_min": 120.0},
             }
         },
         "FALLEN": {
+            "market": "TH",
             "quant_signals": {
                 "raw_analysis_price": 50.0,
                 "peer_sector": "Consumer Discretionary",
@@ -125,16 +128,17 @@ def test_engine_anti_falling_knife_and_two_basket_budget():
             }
         },
         "DIPPER": {
+            "market": "TH",
             "quant_signals": {
                 "raw_analysis_price": 100.0,
                 "peer_sector": "Financial Services",
                 "deterministic_scorecard": {"core_conviction_score": 7.5, "action_stance": "ACCUMULATE_ON_DIP"},
-                "tactical_setup": {"price_stage": "STAGE_1_ACCUMULATION", "buy_zone_max": 95.0, "buy_zone_min": 90.0},
+                "tactical_setup": {"price_stage": "STAGE_1_BASE", "buy_zone_max": 95.0, "buy_zone_min": 90.0},
             }
         },
     }
 
-    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=sidecars)
+    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=views(sidecars))
 
     # 1. Check FALLEN stock: Must be URGENT_REDUCE and NOT buyable
     fallen_advisory = next(a for a in report.holdings_advisory if a.symbol == "FALLEN")
@@ -181,7 +185,7 @@ def test_dual_currency_cash_overdraft_guard():
         }
     }
 
-    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=sidecars)
+    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=views(sidecars))
     assert report.cash_plan.cash_usd_available == Decimal("50")
     if report.cash_plan.immediate_deploy_usd > Decimal("50"):
         assert report.cash_plan.fx_conversion_needed_thb > Decimal("0")
@@ -205,6 +209,7 @@ def test_narrative_consistency_and_contradiction_validation():
             }
         },
         "BADCO": {
+            "market": "TH",
             "quant_signals": {
                 "raw_analysis_price": 50.0,
                 "deterministic_scorecard": {"core_conviction_score": 3.0, "action_stance": "REDUCE"},
@@ -213,7 +218,7 @@ def test_narrative_consistency_and_contradiction_validation():
         },
     }
 
-    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=sidecars)
+    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=views(sidecars))
 
     # 1. Valid narrative
     valid_narrative = {
@@ -321,11 +326,12 @@ def test_real_portfolio_state_schema_integration():
 
     sidecars = {
         "ADVANC": {
+            "market": "TH",
             "quant_signals": {
                 "raw_analysis_price": 250.0,
                 "beta": 0.85,
                 "peer_sector": "Communication Services",
-                "deterministic_scorecard": {"core_conviction_score": 8.0, "action_stance": "HOLD"},
+                "deterministic_scorecard": {"core_conviction_score": 8.0, "action_stance": "HOLD_WAIT"},
             }
         },
         "MSFT": {
@@ -333,12 +339,12 @@ def test_real_portfolio_state_schema_integration():
                 "raw_analysis_price": 420.0,
                 "beta": 1.15,
                 "peer_sector": "Technology",
-                "deterministic_scorecard": {"core_conviction_score": 8.5, "action_stance": "HOLD"},
+                "deterministic_scorecard": {"core_conviction_score": 8.5, "action_stance": "HOLD_WAIT"},
             }
         },
     }
 
-    report = evaluate_portfolio_advisory(portfolio_state=real_state, equity_sidecars=sidecars)
+    report = evaluate_portfolio_advisory(portfolio_state=real_state, equity_sidecars=views(sidecars))
     assert report.cash_plan.usd_thb_fx_rate == Decimal("36.2500")
     assert report.risk_radar.weighted_beta is not None
     assert report.risk_radar.weighted_beta > Decimal("1.00")
@@ -372,6 +378,7 @@ def test_strategic_rm_narrative_and_consistency():
             }
         },
         "BADCO": {
+            "market": "TH",
             "quant_signals": {
                 "raw_analysis_price": 50.0,
                 "deterministic_scorecard": {"core_conviction_score": 3.0, "action_stance": "REDUCE"},
@@ -380,7 +387,7 @@ def test_strategic_rm_narrative_and_consistency():
         },
     }
 
-    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=sidecars)
+    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=views(sidecars))
 
     # 1. Test Deterministic Fallback builds Strategic RM fields
     fallback_dto = build_deterministic_fallback_narrative(report)
@@ -485,7 +492,7 @@ def test_r08_new_radar_and_holding_fields_survive_dto_mapping_and_llm_payload():
                 "raw_analysis_price": 100.0,
                 "volatility_pct": 10.0,
                 "adtv_local_currency": 2_000_000.0,
-                "deterministic_scorecard": {"core_conviction_score": 0.0, "action_stance": "HOLD"},
+                "deterministic_scorecard": {"core_conviction_score": 0.0, "action_stance": "HOLD_WAIT"},
             },
         },
         "SCB.BK": {
@@ -501,7 +508,7 @@ def test_r08_new_radar_and_holding_fields_survive_dto_mapping_and_llm_payload():
         },
     }
 
-    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=sidecars)
+    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=views(sidecars))
     dto = _convert_report_to_dto(report)
     payload = build_advisory_llm_payload(report)
 
@@ -574,7 +581,7 @@ def test_w04_synthesis_cache_invalidates_on_macro_sector_or_sidecar_changes():
     macro_reader.get_latest_macro_strategy.side_effect = lambda: macro_state["val"]
     macro_reader.get_latest_sector_rotation.side_effect = lambda: sector_state["val"]
     sidecar_reader = MagicMock()
-    sidecar_reader.get_all_equity_sidecars.side_effect = lambda: sidecar_state["val"]
+    sidecar_reader.get_all_equity_sidecars.side_effect = lambda: views(sidecar_state["val"])
 
     saved_records: list[AdvisorySidecarRecord] = []
     vault_port = MagicMock()
@@ -691,7 +698,7 @@ def test_w01_engine_fee_inclusive_buy_sizing_and_mutual_fund_global_schedule():
         },
     }
 
-    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=sidecars)
+    report = evaluate_portfolio_advisory(portfolio_state=mock_state, equity_sidecars=views(sidecars))
     bigp = next(h for h in report.holdings_advisory if h.symbol == "BIGP.BK")
     assert bigp.action_code == AdvisoryActionCode.ACCUMULATE_NOW
     # Target budget was 28,549.88 THB, 1 share costs 28,500 + 50.00 fee = 28,550.00 > 28,549.88!
@@ -724,7 +731,7 @@ def test_w01_engine_fee_inclusive_buy_sizing_and_mutual_fund_global_schedule():
             },
         }
     }
-    rep2 = evaluate_portfolio_advisory(portfolio_state=mock_state2, equity_sidecars=sidecars2)
+    rep2 = evaluate_portfolio_advisory(portfolio_state=mock_state2, equity_sidecars=views(sidecars2))
     ptt = rep2.holdings_advisory[0]
     assert ptt.action_code == AdvisoryActionCode.ACCUMULATE_NOW
     assert ptt.lot_sizing is not None

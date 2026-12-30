@@ -13,16 +13,17 @@ from application.arena.ai_round import _research_from, to_keep
 from application.arena.ports import AiAnswer, AiSetup, AiUnavailableError, ResearchUnavailableError
 import tools.arena.adapters.llm_contestant_adapter as llm_module
 from tools.arena.adapters.llm_contestant_adapter import SCHOOLS, TASKS, LlmContestants
+from tests.analyses import raw_signals, signals
 from tools.arena.adapters.research_adapter import AT_ONCE, ArenaResearch, BUSINESS_LENGTH, to_research
 from tools.market.adapters.company_profile_adapter import business_of
 
-SIGNALS = {
+SIGNALS = raw_signals(**{
     "roic_pct": 18.5, "beta": 1.1, "value_score": 40, "interest_coverage": 9, "peer_count": 3,
     "atomic_market_snapshot": {"analysis_price": 110.0, "analysis_price_as_of": "2027-01-04"},
     "tactical_setup": {"sma_200": 100.0},
     "gaap_operating_margin": {"value_pct": 17.8},
     "reverse_dcf_result": {
-        "status": "available", "is_actionable": True, "upside_12m_pct": 20.0, "solver_status": "bounded_extreme",
+        "status": "available", "is_actionable": True, "upside_12m_pct": 20.0, "target_price_12m": 132.0, "solver_status": "bounded_extreme",
         "market_implied_growth_pct": -20.0,
         "historical_financials_3y": [
             {"fiscal_year": "2025A", "revenue": 5_000_000_000, "ebit_margin_pct": 24.0},
@@ -35,7 +36,7 @@ SIGNALS = {
     "earnings_guidance_context": {"guidance_summary": "PRIVATE-NOTE"},
     "deterministic_scorecard": {"action_stance_reason": "PRIVATE-NOTE", "management_guidance_score": 77.7},
     "thesis_falsifiers": [{"condition": "PRIVATE-NOTE"}],
-}
+})
 
 
 PROFILE = lambda symbol: {"industry": "Test Makers", "longBusinessSummary": f"{symbol} sells test goods.", "sector": "x"}
@@ -87,23 +88,22 @@ def test_a_long_business_text_ends_with_a_sentence_and_orders_in_it_are_dropped(
 
 def test_three_years_of_margins_show_how_steady_they_are():
     def of(*margins):
-        years = [{"fiscal_year": f"{2024 + i}A", "ebit_margin_pct": m, "gross_margin_pct": m and m + 20} for i, m in enumerate(margins)]
-        values = to_research({**SIGNALS, "reverse_dcf_result": {"historical_financials_3y": years}}).values
+        years = [{"fiscal_year": f"{2024 + i}A", "ebit_margin_pct": m, "gross_margin_pct": m + 20} for i, m in enumerate(margins)]
+        values = to_research(signals(**{**SIGNALS, "reverse_dcf_result": {"historical_financials_3y": years}})).values
         return [values[n] for n in ("operating_margin_low_3y_pct", "operating_margin_spread_3y_pts", "gross_margin_change_3y_pts")]
 
     assert of(20, 15, 18) == [15, 5, -2]
     assert of(20, 15) == [None] * 3
-    assert of(20, None, 18) == [None, None, -2]
 
 
 def test_growth_of_the_latest_quarters_is_kept_apart_from_that_of_the_year():
-    values = to_research({**SIGNALS, "revenue_growth_yoy_pct": -3.4, "recent_revenue_growth_yoy_pct": 42.7}).values
+    values = to_research(signals(**{**SIGNALS, "revenue_growth_yoy_pct": -3.4, "recent_revenue_growth_yoy_pct": 42.7})).values
     assert (values["revenue_growth_pct"], values["recent_revenue_growth_pct"]) == (D("-3.4"), D("42.7"))
     assert values["recent_net_income_growth_pct"] is None
 
 
 def test_only_named_fields_pass():
-    found = to_research(SIGNALS)
+    found = to_research(signals(**SIGNALS))
     assert "PRIVATE-NOTE" not in repr(found) and "77.7" not in repr(found)
     assert found.values["price_vs_200d_avg_pct"] == 10
     assert found.values["insider_net_buying_usd_m"] == -4
@@ -114,8 +114,10 @@ def test_only_named_fields_pass():
 
 
 def test_bank_values_are_marked_as_not_used():
-    found = to_research({**SIGNALS, "reverse_dcf_result": {"status": "not_applicable", "alternative_upside_12m_pct": 3.5},
-                         "provider_ebit_margin": {"value_pct": 15.7}})
+    found = to_research(signals(**{**SIGNALS, "reverse_dcf_result": {
+        "status": "not_applicable", "alternative_valuation_model": "justified_pbv",
+        "alternative_upside_12m_pct": 3.5, "alternative_target_price_12m": 113.9},
+                         "provider_ebit_margin": {"value_pct": 15.7}}))
     assert {"roic_pct", "fcf_yield_pct", "net_debt_to_ebitda"} <= found.not_used
     assert (found.values["fair_value_upside_pct"], found.values["operating_margin_pct"]) == (D("3.5"), D("15.7"))
 
@@ -151,7 +153,7 @@ def test_a_half_answer_is_asked_for_once_more_and_filled():
 def test_the_kept_answers_behind_a_stock_are_named_for_looking_back():
     def signals(*ids):
         made_from = {"evidence_snapshot": {"derived_features": {"company_data": dict(zip(("profile", "statements"), ids))}}}
-        return json.dumps({**SIGNALS, **made_from})
+        return json.dumps(raw_signals(**{**SIGNALS, **made_from}))
 
     answers = [signals("a1", "b1"), signals("a2", "b1")]
     found = ArenaResearch(dict, dict, dict, signals=lambda symbol: answers.pop(0), profile=lambda s: {}).fetch(["TWICE"])

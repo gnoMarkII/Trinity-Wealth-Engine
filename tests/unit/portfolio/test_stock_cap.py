@@ -13,6 +13,7 @@ from core.market_calendar import BANGKOK_TZ
 from core.portfolio.stock_cap import DEFAULT_STOCK_CAP, StockCap, resolve_stock_cap
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
+from tests.analyses import views
 
 RULE = "ห้ามถือครองสินทรัพย์เดี่ยวตัวใดตัวหนึ่ง (Single Stock) เกิน 10% ของมูลค่าพอร์ตโดยรวม"
 OWN = StockCap(Decimal("10"), True)
@@ -37,8 +38,8 @@ def state(*holdings):
     )
 
 
-WINNER = {"AAA": {"ticker": "AAA", "market": "US", "quant_signals": {
-    "deterministic_scorecard": {"business_conviction_score": 9.0, "action_stance": "HOLD_WAIT"}}}}
+WINNER = views({"AAA": {"quant_signals": {
+    "deterministic_scorecard": {"business_conviction_score": 9.0, "action_stance": "HOLD_WAIT"}}}})
 
 
 class Rules:
@@ -145,7 +146,7 @@ def test_finder_counts_a_stock_held_only_directly(rules, room):
     service = PortfolioOpportunityService(
         portfolio_reader=reader(portfolio),
         fund_port=NO_FUNDS,
-        equity_reader=NS(get_all_equity_sidecars=lambda: {"AAA": {"ticker": "AAA", "market": "US", "company_name": "AAA"}}),
+        equity_reader=NS(get_all_equity_sidecars=lambda: views({"AAA": {"quant_signals": {"company_name": "AAA"}}})),
         policy_reader=rules,
         macro_reader=NS(get_latest_sector_rotation=lambda: None),
         watchlist_reader=NS(load_watchlist=lambda portfolio_id="default": None),
@@ -156,8 +157,8 @@ def test_finder_counts_a_stock_held_only_directly(rules, room):
     assert found.candidate.current_direct_value_thb == 40_000 and found.candidate.current_total_weight_pct == 4.0
 
 
-BUY = {s: {"ticker": s, "market": "US", "quant_signals": {"deterministic_scorecard": {
-    "core_conviction_score": 9.0, "business_conviction_score": 9.0, "action_stance": "ACCUMULATE_NOW"}}} for s in ("AAA", "QQQ")}
+BUY = views({s: {"quant_signals": {"deterministic_scorecard": {
+    "core_conviction_score": 9.0, "business_conviction_score": 9.0, "action_stance": "ACCUMULATE_NOW"}}} for s in ("AAA", "QQQ")})
 
 
 def buys(*holdings, funds=None, cap=OWN):
@@ -219,7 +220,7 @@ def test_finder_does_not_claim_to_know_funds_it_could_not_read():
     def finder(look_through_service):
         return PortfolioOpportunityService(
             portfolio_reader=reader(portfolio), fund_port=NO_FUNDS, policy_reader=Rules(RULE),
-            equity_reader=NS(get_all_equity_sidecars=lambda: {"AAA": {"ticker": "AAA", "market": "US", "company_name": "AAA"}}),
+            equity_reader=NS(get_all_equity_sidecars=lambda: views({"AAA": {"quant_signals": {"company_name": "AAA"}}})),
             macro_reader=NS(get_latest_sector_rotation=lambda: None),
             watchlist_reader=NS(load_watchlist=lambda portfolio_id="default": None),
             look_through_service=look_through_service,

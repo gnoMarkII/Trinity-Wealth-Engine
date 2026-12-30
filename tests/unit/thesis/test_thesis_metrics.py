@@ -9,7 +9,8 @@ from application.roundtable.context_equity import _collect_ticker_extra_flags
 from application.thesis.thesis_service import ThesisApplicationService
 from application.thesis.thesis_synthesis_service import ThesisSynthesisApplicationService
 from core.portfolio_advisory.review_sampling import select_review_sample
-from core.thesis.metrics import company_floor, group_alerts, operating_margin_pct
+from core.thesis.metrics import company_floor, group_alerts
+from tests.analyses import views
 from tests.unit.application.test_pm_review_service import InMemorySignoffRepo
 from tests.unit.application.test_thesis_service import InMemoryExceptionStore, InMemoryThesisStore
 from tools.thesis.market_observation_adapter import VaultMarketObservationAdapter
@@ -27,21 +28,18 @@ def test_floor_is_70_percent_of_the_reported_figure(actual, floor):
     assert company_floor(actual) == (Decimal(floor) if floor else None)
 
 
-def test_operating_margin_is_read_from_the_structured_gaap_item():
-    assert operating_margin_pct({"gaap_operating_margin": {"value_pct": 22.55}}) == 22.55
-    assert operating_margin_pct({"operating_margin_pct": 0, "gaap_operating_margin": {"value_pct": 9}}) == 0
-    assert operating_margin_pct({"gaap_operating_margin": None}) is None
-    observer = VaultMarketObservationAdapter(SimpleNamespace(
-        get_all_equity_sidecars=lambda: {"PG": {"quant_signals": {"gaap_operating_margin": {"value_pct": 22.55}}}}))
+def test_operating_margin_of_a_rule_comes_from_the_analysis():
+    saved = views({"PG": {"quant_signals": {"gaap_operating_margin": {"value_pct": 22.55}}}})
+    observer = VaultMarketObservationAdapter(SimpleNamespace(get_all_equity_sidecars=lambda: saved))
     assert observer.get_financial_metric("PG", "operating_margin") == Decimal("22.55")
 
 
 def test_slow_growing_company_is_not_in_breach_on_the_day_its_thesis_is_written():
-    sidecar = {"quant_signals": {"revenue_growth_yoy_pct": 3.26, "fcf_margin_pct": 17.45, "raw_analysis_price": 174.28,
-                                 "gaap_operating_margin": {"value_pct": 22.55}}}
-    observer = VaultMarketObservationAdapter(SimpleNamespace(get_all_equity_sidecars=lambda: {"PG": sidecar}))
+    saved = views({"PG": {"quant_signals": {"revenue_growth_yoy_pct": 3.26, "fcf_margin_pct": 17.45, "raw_analysis_price": 174.28,
+                                           "gaap_operating_margin": {"value_pct": 22.55}}}})
+    observer = VaultMarketObservationAdapter(SimpleNamespace(get_all_equity_sidecars=lambda: saved))
     service = ThesisApplicationService(InMemoryThesisStore(), InMemoryExceptionStore(), observer)
-    result = ThesisSynthesisApplicationService(service, lambda _t: sidecar).synthesize_thesis_for_ticker("PG")
+    result = ThesisSynthesisApplicationService(service, saved.get).synthesize_thesis_for_ticker("PG")
 
     assert [(f["metric_name"], f["threshold_value"]) for f in result["falsifiers"]] == [
         ("current_price", "148.14"), ("revenue_growth_yoy", "2.3"), ("operating_margin", "15.8")]

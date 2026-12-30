@@ -7,7 +7,7 @@ Zero imports from infrastructure, SQLite, or API layers.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Protocol, Sequence
+from typing import List, Optional, Protocol, Sequence
 
 from core.thesis.metrics import QuarterFigure
 from core.thesis.models import (
@@ -82,7 +82,3 @@ class MarketObservationPort(Protocol):
 
     def get_financial_metric(self, ticker: str, metric_name: str) -> Optional[Decimal]:
         ...
-
-    def get_upcoming_catalyst_date(self, ticker: str, catalyst_name: str) -> Optional[str]:
-        ...
-

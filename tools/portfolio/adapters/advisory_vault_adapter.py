@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.equity_analytics.analysis_view import AnalysisView
 from core.llm_factory import get_chat_model
 from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
 from schemas.portfolio_advisory_schemas import (
@@ -24,6 +25,7 @@ from schemas.portfolio_advisory_schemas import (
 )
 from tools._atomic_io import _atomic_write_to
 from core.portfolio.security_identity import is_thai_listing_symbol, symbol_lookup_variants, with_thai_suffix
+from tools.market.analysis_reader import read_report, view_of_report
 
 log = logging.getLogger(__name__)
 
@@ -126,31 +128,28 @@ class EquitySidecarAdapter:
     def __init__(self, vault_path: Optional[Path] = None) -> None:
         self.vault_path = vault_path or Path(os.getenv("OBSIDIAN_VAULT_PATH", "memories"))
 
-    def get_all_equity_sidecars(self) -> Dict[str, Any]:
-        sidecars: dict[str, Any] = {}
-        # 1. Primary: Use EquityVaultQueryAdapter to discover latest dated sidecars (.system/sidecars & 30_Knowledge_Base/Stocks)
+    def get_all_equity_sidecars(self) -> Dict[str, AnalysisView]:
+        views: dict[str, AnalysisView] = {}
+        # 1. Primary: the newest dated report of every stock (.system/sidecars & 30_Knowledge_Base/Stocks)
         try:
             from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
-            query_adapter = EquityVaultQueryAdapter(vault_path=self.vault_path)
-            for item in query_adapter.list_latest():
-                ticker = str(item.get("ticker", "")).strip().upper()
-                market = str(item.get("market", "")).strip().upper()
-                if ticker:
-                    for key in symbol_lookup_variants(ticker, market):
-                        sidecars[key] = item
+            for report, _path in EquityVaultQueryAdapter(vault_path=self.vault_path).latest_reports():
+                view = view_of_report(report)
+                for key in symbol_lookup_variants(view.ticker.strip().upper(), view.market):
+                    views.setdefault(key, view)  # a stock saved under two names: the newer report
         except Exception as e:
-            log.debug("EquityVaultQueryAdapter scan fallback: %s", e)
+            log.warning("Saved stock reports could not be listed, reading the folders instead: %s", e)
 
         # 2. Fallback / supplement: Direct scan of 30_Knowledge_Base/Stocks/*/latest.json
         stocks_dir = self.vault_path / "30_Knowledge_Base" / "Stocks"
         if not stocks_dir.exists():
-            return sidecars
+            return views
 
         for ticker_dir in stocks_dir.iterdir():
             if not ticker_dir.is_dir():
                 continue
             ticker = ticker_dir.name.upper()
-            if ticker in sidecars:
+            if ticker in views:
                 continue
             latest_f = ticker_dir / "Analysis" / f"{ticker} Equity Analysis latest.json"
             if not latest_f.exists():
@@ -160,14 +159,14 @@ class EquitySidecarAdapter:
 
             if latest_f.exists():
                 try:
-                    data = json.loads(latest_f.read_text(encoding="utf-8"))
-                    market = str(data.get("market", "")).strip().upper()
-                    sidecars[ticker] = data
-                    if market == "TH" and not is_thai_listing_symbol(ticker):
-                        sidecars[with_thai_suffix(ticker)] = data
-                except Exception:
+                    view = read_report(json.loads(latest_f.read_text(encoding="utf-8")))
+                except ValueError as exc:
+                    log.warning("Skipping a stock report that cannot be read: %s (%s)", latest_f, type(exc).__name__)
                     continue
-        return sidecars
+                views[ticker] = view
+                if view.market == "TH" and not is_thai_listing_symbol(ticker):
+                    views[with_thai_suffix(ticker)] = view
+        return views
 
 
 class AdvisorySynthesizerAdapter:

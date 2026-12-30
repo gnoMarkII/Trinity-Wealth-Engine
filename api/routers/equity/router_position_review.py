@@ -126,16 +126,11 @@ def get_position_review(
     action_stance_reason = getattr(report, "action_stance_reason", None)
 
     try:
-        sidecar = equity_query_service.get_detail(clean_ticker)
-        if sidecar:
-            if sidecar.get("company_name"):
-                company_name = sidecar["company_name"]
-            quant = sidecar.get("quant_signals") or {}
-            scorecard = quant.get("deterministic_scorecard") or {}
-            if scorecard.get("action_stance") or quant.get("action_stance"):
-                action_stance = scorecard.get("action_stance") or quant.get("action_stance")
-            if scorecard.get("action_stance_reason") or quant.get("action_stance_reason"):
-                action_stance_reason = scorecard.get("action_stance_reason") or quant.get("action_stance_reason")
+        analysis = equity_query_service.get_view(clean_ticker)
+        if analysis is not None:
+            company_name = analysis.company_name or company_name
+            action_stance = analysis.action_stance or action_stance
+            action_stance_reason = analysis.action_stance_reason or action_stance_reason
     except Exception as e:
         log.debug("Failed to read equity sidecar for %s in position review: %s", clean_ticker, e)
 

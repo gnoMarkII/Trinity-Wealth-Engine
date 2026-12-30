@@ -21,6 +21,7 @@ from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.thai_fund_port import FundNavData, ThaiFundPricePort
 from tools.portfolio.services.portfolio_state_service import PortfolioStateService
 from tools.portfolio.services.trading_service import PortfolioTradingService
+from tests.analyses import views
 
 TODAY = datetime.now(BANGKOK_TZ).date()
 
@@ -166,10 +167,10 @@ def _advise(price_day, *, value=50_000, kind="Stock", symbol="AAA", stance=None,
     )
     cash = NS(symbol="CASH_THB", asset_type="cash_thb", bucket_id="cash", status="active", currency="THB",
               units=1_000_000 - value, market_value_thb=1_000_000 - value)
-    signals = {symbol: {"quant_signals": {
+    signals = {symbol: {"market": "TH", "quant_signals": {
         "raw_analysis_price": 10.0,
         "deterministic_scorecard": {"core_conviction_score": 8.0, "business_conviction_score": 7.0, "action_stance": stance},
-        "tactical_setup": {"price_stage": "STAGE_2_UPTREND", "buy_zone_min": 1.0, "buy_zone_max": 11.0,
+        "tactical_setup": {"price_stage": "STAGE_2_MARKUP", "buy_zone_min": 1.0, "buy_zone_max": 11.0,
                            "invalidation_stop_loss": stop},
     }}} if stance else {}
     report = evaluate_portfolio_advisory(
@@ -177,7 +178,7 @@ def _advise(price_day, *, value=50_000, kind="Stock", symbol="AAA", stance=None,
            allocation_targets=[NS(bucket_id="growth", name="growth", target_percent=50),
                                NS(bucket_id="cash", name="cash", target_percent=50)],
            summary=NS(usd_thb_rate=34, cash_balance_thb=1_000_000 - value)),
-        equity_sidecars=signals,
+        equity_sidecars=views(signals),
     )
     return report, report.holdings_advisory[0]
 
@@ -185,7 +186,7 @@ def _advise(price_day, *, value=50_000, kind="Stock", symbol="AAA", stance=None,
 @pytest.mark.parametrize(("fresh_action", "setup"), [
     ("ACCUMULATE_NOW", {"stance": "ACCUMULATE_NOW"}),
     ("ACCUMULATE_ON_DIP", {"stance": "ACCUMULATE_ON_DIP"}),
-    ("URGENT_REDUCE", {"stance": "HOLD", "stop": 11.0}),
+    ("URGENT_REDUCE", {"stance": "HOLD_WAIT", "stop": 11.0}),
     ("URGENT_REDUCE", {"stance": "REDUCE"}),
     ("TRIM_OVERWEIGHT", {"value": 400_000}),
     ("TRIM_OVERWEIGHT", {"value": 800_000, "kind": "Fund"}),
@@ -200,9 +201,9 @@ def test_no_order_in_either_direction_on_an_old_price(fresh_action, setup, price
 
 
 def test_an_old_price_below_the_stop_level_says_to_hurry():
-    advice = _advise(days_ago(8), stance="HOLD", stop=11.0)[1]
+    advice = _advise(days_ago(8), stance="HOLD_WAIT", stop=11.0)[1]
     assert "หลุดจุดตัดขาดทุน" in advice.action_rationale and days_ago(8) in advice.action_rationale
-    assert "หลุดจุดตัดขาดทุน" not in _advise(days_ago(8), stance="HOLD", stop=9.0)[1].action_rationale
+    assert "หลุดจุดตัดขาดทุน" not in _advise(days_ago(8), stance="HOLD_WAIT", stop=9.0)[1].action_rationale
 
 
 def _on(monkeypatch, *when):

@@ -26,6 +26,7 @@ from application.portfolio.opportunity_ports import (
     PortfolioSnapshotReaderPort,
     WatchlistReaderPort,
 )
+from core.equity_analytics.analysis_view import AnalysisView
 from core.opportunity_finder.evaluator import OpportunityEvaluator
 from core.opportunity_finder.models import (
     FundHeldStocks,
@@ -171,7 +172,7 @@ class PortfolioOpportunityService:
         )
 
         # 6. Read Sidecars
-        sidecars_map: Dict[str, Any] = {}
+        sidecars_map: Dict[str, AnalysisView] = {}
         try:
             sidecars_map = self._equity_reader.get_all_equity_sidecars()
         except Exception as e:

@@ -13,6 +13,7 @@ from core.portfolio_advisory.guardrails import native_prices_by_symbol
 from core.thesis.models import FalsifierRule
 from tools.thesis.market_observation_adapter import VaultMarketObservationAdapter
 from tools.thesis.thesis_file_store import ThesisFileStore
+from tests.analyses import views
 
 GOLD = SimpleNamespace(symbol="GOLD-99.99", asset_type="Gold", current_price_thb=124521.81, current_price_usd=3667.8)
 FUND = SimpleNamespace(symbol="SCBS&P500E", asset_type="Fund", current_price_thb=42.0556, current_price_usd=1.2388)
@@ -42,7 +43,7 @@ def service(tmp_path, exceptions):
 def _synth(service, holdings=(GOLD, FUND, STOCK), sidecar=None):
     return ThesisSynthesisApplicationService(
         service,
-        sidecar_reader=lambda _t: sidecar,
+        sidecar_reader=lambda ticker: views({ticker: sidecar})[ticker] if sidecar else None,
         portfolio_reader=lambda **_: SimpleNamespace(holdings=list(holdings)),
     )
 
@@ -112,7 +113,7 @@ def test_price_floor_must_be_near_enough_to_warn(service, bear, summary, stop):
     sidecar = {"base_case_summary": summary, "quant_signals": {
         "raw_analysis_price": 100, "dcf_result": {"scenarios": {"bear": {"target_price": bear}}}}}
     result = _synth(service, sidecar=sidecar).synthesize_thesis_for_ticker("V", dry_run=True)
-    assert result["falsifiers"][0]["threshold_value"] == stop
+    assert Decimal(result["falsifiers"][0]["threshold_value"]) == Decimal(stop)
 
 
 def test_price_floor_the_user_gives_is_kept_and_none_is_guessed_without_a_price(service):
@@ -233,7 +234,7 @@ def test_an_old_analysis_price_does_not_hide_a_broken_stop_on_a_held_stock(tmp_p
     analysed = {t: {"quant_signals": {"raw_analysis_price": 347.28}} for t in ("UNH", "PG")}
     held = SimpleNamespace(symbol="UNH", asset_type="Stock", market="US", current_price_usd=335.0)
     observer = VaultMarketObservationAdapter(
-        SimpleNamespace(get_all_equity_sidecars=lambda: analysed), lambda: native_prices_by_symbol([held]))
+        SimpleNamespace(get_all_equity_sidecars=lambda: views(analysed)), lambda: native_prices_by_symbol([held]))
     service = ThesisApplicationService(
         ThesisFileStore(data_dir=tmp_path / "data", vault_dir=tmp_path / "vault"), exceptions, observer)
     service.record_new_thesis("UNH", "stop", [FalsifierRule("F", "current_price", "<", Decimal("339.47"))])
