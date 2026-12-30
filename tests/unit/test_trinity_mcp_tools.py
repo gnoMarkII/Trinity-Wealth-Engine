@@ -375,7 +375,7 @@ def test_opportunities_tell_failure_from_nothing_found(monkeypatch):
     )
     assert not get_portfolio_opportunities.invoke({}).startswith("Error:")
 
-    stock = NS(candidate=NS(symbol="MSFT", company_name="Microsoft"), composite_score=80, valuation_upside_pct=5, is_actionable=True)
+    stock = NS(candidate=NS(symbol="MSFT", company_name="Microsoft"), composite_score=80, valuation_upside_pct=5, target_price_basis="Reverse DCF, 12-month target", is_actionable=True)
     service.get_opportunities.return_value = NS(candidates=[stock] * 6, missing_requirements=["no confirmed rules"], warnings=["partial"])
     answer = json.loads(get_portfolio_opportunities.invoke({}))
     assert len(answer["stocks"]) == 5 and answer["total_found"] == 6 and answer["warnings"] == ["no confirmed rules", "partial"]

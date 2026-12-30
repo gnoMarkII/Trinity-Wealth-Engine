@@ -3410,6 +3410,7 @@ def get_manager_chat_service(request: Request = None):
                     "company_name": c.candidate.company_name,
                     "composite_score": c.composite_score,
                     "valuation_upside_pct": c.valuation_upside_pct,
+                    "valuation_method": c.target_price_basis,
                     "is_actionable": c.is_actionable,
                 }
                 for c in found.candidates[:5]

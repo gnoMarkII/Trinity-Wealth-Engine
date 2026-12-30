@@ -299,3 +299,20 @@ class EarningsBridgeEngine:
             "THESIS_CONFIRMED",
             "Performance strictly inline with consensus expectations, supporting baseline holding allocation.",
         )
+
+
+def eps_beats(history: Any) -> tuple[int, int]:
+    """Quarters that beat the estimate, and quarters with both a result and an estimate."""
+    def figure(value: Any) -> Decimal | None:
+        try:
+            number = Decimal(str(value))
+        except (ArithmeticError, ValueError):
+            return None
+        return number if number.is_finite() else None
+
+    pairs = [
+        (figure(e.get("eps_actual", e.get("actual"))), figure(e.get("eps_estimate", e.get("estimate"))))
+        for e in (history if isinstance(history, list) else []) if isinstance(e, dict)
+    ]
+    known = [(actual, estimate) for actual, estimate in pairs if actual is not None and estimate is not None]
+    return sum(actual > estimate for actual, estimate in known), len(known)

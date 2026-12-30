@@ -42,14 +42,6 @@ def _to_decimal(val: Any) -> Optional[Decimal]:
         return None
 
 
-def _first_present(*values: Any) -> Any:
-    """First value that is not None (a genuine 0 upside/target must not be skipped)."""
-    for v in values:
-        if v is not None:
-            return v
-    return None
-
-
 # Only a stale price series makes the whole sidecar stale. Policy-table and context flags that merely
 # contain the word (erp_policy_stale, industry_beta_stale, stale_earnings_transcript, ...) do not.
 _STALE_PRICE_FLAG_PREFIXES = ("stale_ohlcv", "stale_eod", "stale_multiple_sessions")
@@ -89,6 +81,32 @@ def _resolve_opportunity_sidecar(
             continue
         return sc
     return None
+
+
+def _own_valuation(quant: Dict[str, Any]) -> Tuple[Optional[Decimal], Optional[Decimal], Optional[str]]:
+    """Upside, target price and method, all three from one model of ours; nothing when no model could value the stock.
+
+    quant["upside_pct"] is the upside to the analysts' target, not a valuation, so it never stands in.
+    """
+    reverse_dcf = quant.get("reverse_dcf_result")
+    reverse_dcf = reverse_dcf if isinstance(reverse_dcf, dict) else {}
+    dcf = quant.get("dcf_result")
+    dcf = dcf if isinstance(dcf, dict) else {}
+    base_case = (dcf.get("scenarios") or {}).get("base") or {}
+
+    models = (
+        (reverse_dcf, "upside_12m_pct", "target_price_12m", reverse_dcf, "Reverse DCF, 12-month target"),
+        (
+            reverse_dcf, "alternative_upside_12m_pct", "alternative_target_price_12m", reverse_dcf,
+            f"{reverse_dcf.get('alternative_valuation_model')}, 12-month target",
+        ),
+        (base_case, "upside_pct", "target_price", dcf, "DCF base case, value today"),
+    )
+    for figures, upside_name, target_name, model, method in models:
+        upside, target = _to_decimal(figures.get(upside_name)), _to_decimal(figures.get(target_name))
+        if model.get("is_actionable") is not False and upside is not None and target is not None:
+            return upside, target, method
+    return None, None, None
 
 
 def _resolve_candidate_adtv_thb(
@@ -204,10 +222,6 @@ class OpportunityEvaluator:
             quant = sidecar_data.get("quant_signals")
             if not isinstance(quant, dict):
                 quant = {}
-            val_workbench = sidecar_data.get("valuation_workbench")
-            if not isinstance(val_workbench, dict):
-                val_workbench = {}
-
             raw_score = quant.get("composite_score")
             if raw_score is None:
                 raw_score = sidecar_data.get("composite_score")
@@ -215,35 +229,7 @@ class OpportunityEvaluator:
             if score_dec is not None:
                 composite_score = float(score_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
-            reverse_dcf = quant.get("reverse_dcf_result") if isinstance(quant.get("reverse_dcf_result"), dict) else {}
-            dcf_res = quant.get("dcf_result") if isinstance(quant.get("dcf_result"), dict) else {}
-
-            # Same source order as the target price below, so upside and target describe one model.
-            # quant["upside_pct"] is the Street-consensus upside: last resort, not a valuation.
-            raw_upside = _first_present(
-                val_workbench.get("upside_pct"),
-                reverse_dcf.get("upside_12m_pct"),
-                dcf_res.get("upside_12m_pct"),
-                dcf_res.get("upside_pct"),
-                quant.get("upside_pct"),
-            )
-            valuation_upside_pct = _to_decimal(raw_upside)
-
-            raw_target = _first_present(
-                val_workbench.get("target_price"),
-                quant.get("target_price"),
-                reverse_dcf.get("target_price_12m"),
-                reverse_dcf.get("intrinsic_value_today"),
-                dcf_res.get("target_price_12m"),
-                dcf_res.get("fair_value_per_share"),
-                dcf_res.get("target_price"),
-            )
-            target_price = _to_decimal(raw_target)
-            target_price_basis = (
-                val_workbench.get("valuation_method")
-                or reverse_dcf.get("actionability_reason")
-                or "Base Case DCF / Multiples"
-            )
+            valuation_upside_pct, target_price, target_price_basis = _own_valuation(quant)
 
             # Check Freshness
             analysis_date = str(sidecar_data.get("analysis_date") or "").strip()
@@ -279,7 +265,7 @@ class OpportunityEvaluator:
                     evidence_readiness = "sufficient"
                     evidence_reasons.append(
                         f"Active Equity Sidecar found (Score: {composite_score or 'N/A'}, "
-                        f"Upside: {valuation_upside_pct or 0.0:.1f}%, Date: {analysis_date})."
+                        f"Upside: {'N/A' if valuation_upside_pct is None else f'{valuation_upside_pct:.1f}%'}, Date: {analysis_date})."
                     )
             else:
                 evidence_readiness = "partial"

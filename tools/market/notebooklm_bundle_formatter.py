@@ -19,6 +19,7 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
+from core.equity_analytics.earnings_bridge import eps_beats
 from core.equity_analytics.net_position import net_position
 from schemas.micro_quant_schemas import has_sentiment
 from tools.market.notebooklm_history import analysis_fingerprint
@@ -115,16 +116,6 @@ def _gross_margin_trend(years: Any, improved: Any) -> str:
     if improved is None:
         return "N/A"
     return "Improved" if improved else "Not improved"
-
-
-def _eps_beats(history: Any) -> tuple[int, int]:
-    """Quarters that beat the estimate, and quarters with both a result and an estimate."""
-    pairs = [
-        (e.get("eps_actual", e.get("actual")), e.get("eps_estimate", e.get("estimate")))
-        for e in (history if isinstance(history, list) else []) if isinstance(e, dict)
-    ]
-    known = [(Decimal(str(a)), Decimal(str(e))) for a, e in pairs if _is_finite_num(a) and _is_finite_num(e)]
-    return sum(actual > estimate for actual, estimate in known), len(known)
 
 
 def _debt_and_tax(dcf: dict) -> str:
@@ -1145,7 +1136,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     div_yield = _present(quant.get("dividend_yield_pct"))
 
     # Guidance & Revisions
-    beats, compared = _eps_beats((snapshot.analyst_context or {}).get("earnings_history"))
+    beats, compared = eps_beats((snapshot.analyst_context or {}).get("earnings_history"))
     beat_freq = f"{beats}/{compared} quarters" if compared else "N/A"
     revision_trend = (
         f"{_present(quant.get('eps_revision_net_30d'))} net revisions "
@@ -2549,7 +2540,7 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
                 and _is_finite_num(eh.get("eps_estimate", eh.get("estimate")))
                 for eh in e_hist if isinstance(eh, dict)
             )
-            beats, compared = _eps_beats(e_hist)
+            beats, compared = eps_beats(e_hist)
             if compared > 0:
                 beat_pct = Decimal(100 * beats) / compared
                 up_part = f" | Upcoming Estimates: `{upcoming}`" if upcoming else ""

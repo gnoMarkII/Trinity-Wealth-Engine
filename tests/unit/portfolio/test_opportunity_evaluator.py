@@ -8,6 +8,7 @@ Verifies:
 - Priority scoring (1: High conviction, 2: Secondary, 3: Watch, 4: Review).
 - Stable deterministic sorting with tie-breaking.
 """
+from datetime import datetime, timezone
 from decimal import Decimal
 import pytest
 
@@ -48,8 +49,10 @@ def test_evaluator_high_conviction_candidate(base_candidate):
     sidecar_data = {
         "analysis_date": "2026-03-31",
         "composite_score": 85.0,
-        "quant_signals": {"composite_score": 85.0, "upside_pct": 18.5},
-        "valuation_workbench": {"upside_pct": 18.5, "target_price": 450.0},
+        "quant_signals": {
+            "composite_score": 85.0,
+            "reverse_dcf_result": {"upside_12m_pct": 18.5, "target_price_12m": 450.0},
+        },
     }
     sector_rotation = {
         "sectors": {
@@ -153,7 +156,6 @@ def test_evaluator_robust_against_non_dict_sidecar_fields(base_candidate):
         "analysis_date": "2026-04-01",
         "narrative_analysis": "This is a raw text thesis, not a dict",
         "quant_signals": "No signals available",
-        "valuation_workbench": None,
     }
     sector_rotation = {
         "sectors": {
@@ -437,3 +439,32 @@ def test_policy_flags_containing_stale_do_not_mark_the_sidecar_stale(base_candid
 
     assert _run(["erp_policy_stale:dcf", "industry_beta_stale:dcf", "stale_earnings_transcript:250d"]) == "sufficient"
     assert _run(["stale_ohlcv:stale_multiple_sessions"]) == "stale"
+
+
+REVERSE = {"upside_12m_pct": 12.0, "target_price_12m": 112.0, "is_actionable": True}
+BANK = {"alternative_valuation_model": "justified_pbv", "alternative_upside_12m_pct": -8.0, "alternative_target_price_12m": 92.0}
+BASE = {"scenarios": {"base": {"upside_pct": 5.0, "target_price": 105.0}}}
+
+
+@pytest.mark.parametrize("quant, expected", [
+    ({"reverse_dcf_result": REVERSE, "dcf_result": BASE}, (12, 112, "Reverse DCF, 12-month target")),
+    ({"reverse_dcf_result": BANK}, (-8, 92, "justified_pbv, 12-month target")),
+    ({"reverse_dcf_result": {"upside_12m_pct": None}, "dcf_result": BASE}, (5, 105, "DCF base case, value today")),
+    ({"reverse_dcf_result": {**REVERSE, "is_actionable": False}}, (None, None, None)),
+    ({}, (None, None, None)),
+])
+def test_upside_comes_from_our_own_valuation_or_stays_empty(base_candidate, quant, expected):
+    """The upside to the analysts' target is in every analysis, and is never shown as our valuation."""
+    report = OpportunityEvaluator.evaluate_all(
+        candidates=[base_candidate],
+        total_nav_thb=Decimal("1000000.00"),
+        available_cash_thb=Decimal("100000.00"),
+        sector_exposures_thb={},
+        sidecars_map={"MSFT": {
+            "analysis_date": datetime.now(timezone.utc).date().isoformat(),
+            "quant_signals": {"composite_score": 60.0, "upside_pct": 40.0, **quant},
+        }},
+    )
+    found = report.candidates[0]
+    assert (found.valuation_upside_pct, found.target_price, found.target_price_basis) == expected
+    assert any(f"Upside: {'N/A' if expected[0] is None else f'{expected[0]}.0%'}" in r for r in found.evidence_reasons)

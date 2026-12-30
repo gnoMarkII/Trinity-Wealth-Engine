@@ -24,6 +24,7 @@ from application.roundtable.context_format import (
 from application.roundtable.context_macro import (
     _compute_macro_drift_warning,
 )
+from core.equity_analytics.earnings_bridge import eps_beats
 from core.equity_analytics.net_position import net_position
 from core.portfolio.security_identity import market_currency, resolve_market
 from core.roundtable.models import (
@@ -1296,8 +1297,7 @@ def _build_curated_equity_brief(
             f"Analysts={analyst_context.get('num_analysts') or 'N/A'} | Next Earnings={next_ed or 'N/A'}{past_due_ed}"
         )
         raw_eh = [e for e in (analyst_context.get("earnings_history") or []) if isinstance(e, dict)]
-        reported_beats = 0
-        reported_cnt = 0
+        beats, compared = eps_beats(raw_eh)
         reported_samples: List[str] = []
         upcoming_ests: List[str] = []
         for eh in raw_eh:
@@ -1308,21 +1308,14 @@ def _build_curated_equity_brief(
                 if est is not None:
                     upcoming_ests.append(f"{d_s}: est={_fmt_num(est)}")
                 continue
-            try:
-                act_d = Decimal(str(act))
-                est_d = Decimal(str(est)) if est is not None else None
-            except Exception:
-                continue
-            reported_cnt += 1
-            if est_d is not None and act_d > est_d:
-                reported_beats += 1
             if len(reported_samples) < (2 if tight else 4):
                 est_s = _fmt_num(est) if est is not None else "N/A"
                 reported_samples.append(f"{d_s}: {_fmt_num(act)} vs {est_s}")
-        if reported_cnt > 0 or upcoming_ests:
+        if reported_samples or upcoming_ests:
             hist_part = (
-                f"Beat {reported_beats}/{reported_cnt} reported ({'; '.join(reported_samples)})"
-                if reported_cnt > 0
+                (f"Beat {beats}/{compared} quarters with an estimate" if compared else "No estimate to compare with")
+                + f" ({'; '.join(reported_samples)})"
+                if reported_samples
                 else "No reported EPS history"
             )
             up_part = f" | Upcoming Est: {', '.join(upcoming_ests[:2])}" if upcoming_ests else ""
@@ -1379,25 +1372,16 @@ def _build_curated_equity_brief(
     cred_rating = _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating"), qs.get("synthetic_credit_rating"))
     cred_spread = _first_non_none(rdcf.get("credit_spread_bps"), dcf.get("credit_spread_bps"))
     cost_debt = _first_non_none(rdcf.get("benchmark_cost_of_debt_pct"), dcf.get("benchmark_cost_of_debt_pct"))
-    eff_tax = _first_non_none(rdcf.get("effective_tax_rate_pct"), dcf.get("effective_tax_rate_pct"))
-    at_cost_debt = _first_non_none(rdcf.get("after_tax_cost_of_debt_pct"), dcf.get("after_tax_cost_of_debt_pct"))
+    tax_rate = (rdcf.get("fixed_parameters") or {}).get("tax_rate_pct")
     qual_lines.append(
         f"- Solvency & Capital Return: Net Debt/EBITDA={_fmt_num(qs.get('net_debt_ebitda'), 'x')} | Interest Coverage={_fmt_num(icr_val, 'x')} | Current Ratio={_fmt_num(qs.get('current_ratio'), 'x')} | D/E={_fmt_num(qs.get('de_ratio_pct'), '%')} | "
         f"Div Yield={_fmt_num(qs.get('dividend_yield_pct'), '%')} (Payout={_fmt_num(qs.get('payout_ratio_pct'), '%')}) | Buyback Yield={_fmt_num(qs.get('net_buyback_yield_pct'), '%')} | Shareholder Yield={_fmt_num(qs.get('net_shareholder_yield_pct'), '%')}"
     )
-    if any(x is not None for x in (cred_rating, cred_spread, cost_debt, eff_tax, at_cost_debt)):
-        tax_kd_part = ""
-        if not tight and (eff_tax is not None or at_cost_debt is not None):
-            tk_items: List[str] = []
-            if at_cost_debt is not None:
-                tk_items.append(f"After-Tax Kd={_fmt_num(at_cost_debt, '%')}")
-            if eff_tax is not None:
-                tk_items.append(f"EffTax={_fmt_num(eff_tax, '%')}")
-            if tk_items:
-                tax_kd_part = " | " + " | ".join(tk_items)
+    if any(x is not None for x in (cred_rating, cred_spread, cost_debt, tax_rate)):
+        tax_part = f" | Tax Rate={_fmt_num(tax_rate, '%')}" if not tight and tax_rate is not None else ""
         qual_lines.append(
             f"- Synthetic Credit Profile (Damodaran): Rating={cred_rating or 'N/A'} | ICR={_fmt_num(icr_val, 'x')} | "
-            f"Credit Spread={_fmt_num(cred_spread, 'bps')} | Cost of Debt={_fmt_num(cost_debt, '%')}{tax_kd_part}"
+            f"Credit Spread={_fmt_num(cred_spread, 'bps')} | Pre-Tax Cost of Debt={_fmt_num(cost_debt, '%')}{tax_part}"
         )
     sec_kpis = qs.get("sector_kpis") if isinstance(qs.get("sector_kpis"), dict) else {}
     if sec_kpis:

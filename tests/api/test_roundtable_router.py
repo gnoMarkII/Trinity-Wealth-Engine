@@ -1400,7 +1400,7 @@ async def test_roundtable_composition_wires_advisory_insider_analyst_exceptions_
     assert "(Detected 2026-11-11, x2)" in eq_txt
     assert "Analyst Context Cache" in eq_txt
     assert "Target Mean=165.00" in eq_txt
-    assert "Beat 1/1 reported" in eq_txt
+    assert "Beat 1/1 quarters with an estimate" in eq_txt
     assert "2026-08-19: 0.75 vs 0.70" in eq_txt
     assert "synthetic" not in eq_txt.lower()
     assert "Insider DB Ledger (180d, Provenance=MIXED_FORM4_AND_YFINANCE):" in eq_txt

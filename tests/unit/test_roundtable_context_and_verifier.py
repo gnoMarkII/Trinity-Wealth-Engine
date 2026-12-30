@@ -2291,6 +2291,7 @@ def test_wp_s100_p2_watchdog_promise_analyst_insider_advisory_essence_and_privac
             {"date_str": past_due_date, "eps_actual": None, "eps_estimate": 0.86},
             {"date_str": "2026-07-29", "eps_actual": 0.90, "eps_estimate": 0.75},
             {"date_str": "2026-05-06", "eps_actual": 0.82, "eps_estimate": 0.62},
+            {"date_str": "2026-02-05", "eps_actual": 0.81, "eps_estimate": None},  # no estimate: not a miss
         ],
     }
 
@@ -2516,7 +2517,7 @@ def test_wp_s100_p2_watchdog_promise_analyst_insider_advisory_essence_and_privac
         "Analyst Context Cache",
         "[STALE 25d]",
         "[PAST-DUE EARNINGS DATE]",
-        "Beat 2/2 reported",
+        "Beat 2/2 quarters with an estimate",
         f"Upcoming Est: {past_due_date}: est=0.86",
         "Promise Ledger Credibility: Score=92.50/100 (Grade=A, Conf=High)",
         "without slipping core milestones.",
@@ -3802,8 +3803,7 @@ def test_macro_and_equity_complete_numeric_propagation_to_gurus():
                 "interest_coverage_ratio": 85.2,
                 "credit_spread_bps": 45.0,
                 "benchmark_cost_of_debt_pct": 4.80,
-                "effective_tax_rate_pct": 13.5,
-                "after_tax_cost_of_debt_pct": 4.15,
+                "fixed_parameters": {"tax_rate_pct": 13.5, "cost_of_debt_pct": 4.80},
             },
             "historical_financials_3y": [
                 {
@@ -3854,8 +3854,8 @@ def test_macro_and_equity_complete_numeric_propagation_to_gurus():
     # Equity composite waterfall, credit tax/after-tax Kd, and 3Y SG&A%/ROIC% in $Equity report text
     assert "Composite Waterfall:" in packet.equity_report_text
     assert "SolvencyGatePassed=True" in packet.equity_report_text
-    assert "After-Tax Kd=4.15%" in packet.equity_report_text
-    assert "EffTax=13.50%" in packet.equity_report_text
+    assert "Tax Rate=13.50%" in packet.equity_report_text
+    assert "Pre-Tax Cost of Debt=4.80%" in packet.equity_report_text
     assert "Year|Rev|GrossM|EBIT|R&D%|SG&A%|ROIC%|FCF|CapEx/D&A|Phase" in packet.equity_report_text
     assert "|4.40%|68.40%|" in packet.equity_report_text
 
