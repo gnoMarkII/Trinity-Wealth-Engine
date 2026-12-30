@@ -207,6 +207,16 @@ def test_a_dividend_in_the_currency_of_the_accounts_does_not_eat_the_target(patc
     assert target > value and (signals["dividend_yield_pct"] or 0) < 1
 
 
+def test_a_lender_filed_as_technology_is_not_valued_on_its_cash_flow(patched):
+    lender = {"interest_expense": 900_000_000_000, "current_assets": 9_000_000_000_000}
+    signals = _with_accounts(patched, lender, {"interest_expense": 1_200_000_000_000})
+    value = signals["reverse_dcf_result"]
+    assert value["status"] == "not_applicable"
+    assert value["intrinsic_value_today"] is None and signals["dcf_result"] is None and signals["ev_ebitda"] is None
+    assert signals["peer_sector"] == "Financial Services" and signals["piotroski_breakdown"]["status"] == "not_applicable"
+    assert "lends_like_a_bank:36240:32306" in signals["data_quality_flags"]
+
+
 def test_a_one_off_gain_does_not_carry_on_in_the_value(patched):
     whole = _with_accounts(patched, {}, {})
     asset, answer = _autopsy()

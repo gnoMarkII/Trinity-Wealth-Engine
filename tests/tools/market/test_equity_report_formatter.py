@@ -246,6 +246,13 @@ def test_nothing_is_said_about_the_news_when_nobody_read_it():
     assert "Sentiment & Narrative Context" in format_equity_analysis_report(_make_output())
 
 
+def test_a_hidden_lender_is_explained():
+    signals = _make_output().quant_signals
+    signals.data_quality_flags = ["lends_like_a_bank:2500:1300"]
+    report = format_equity_analysis_report(_make_output(quant_signals=signals))
+    assert "ปล่อยกู้แบบธนาคาร" in report and "ดอกเบี้ยปีละ 2,500 ล้าน" in report
+
+
 def test_a_one_off_gain_is_explained_and_the_sec_is_named():
     signals = _make_output().quant_signals
     signals.data_quality_flags = ["one_off_gain_left_out:2026-09-30:500:350", "one_off_gain_unclear:2025-12-31:120"]

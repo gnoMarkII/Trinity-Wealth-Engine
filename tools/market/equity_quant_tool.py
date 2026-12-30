@@ -57,7 +57,10 @@ from tools.market.quant_scoring import (
 from core.equity_analytics.company_facts import check_share_count, checked_book_value, ev_to_ebitda
 from core.equity_analytics.cash_earnings import amortization_addback_pct, fcf_after_sbc, operating_invested_capital
 from core.equity_analytics.management_credibility import CredibilityAssessment, assess_management_credibility
-from core.equity_analytics.sector_policy import is_asset_light_financial, is_balance_sheet_business, is_managed_care
+from core.equity_analytics.sector_policy import (
+    LENDER_SECTOR, is_asset_light_financial, is_balance_sheet_business, is_balance_sheet_sector, is_managed_care,
+    lends_like_a_bank,
+)
 from core.equity_analytics.dupont_accrual import (
     compute_dupont_3factor,
     compute_sloan_accrual_ratio,
@@ -296,6 +299,15 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         shares_out = atomic_snapshot.shares_outstanding
         # Lender = financial-sector name with a loan book; card networks/exchanges are valued like industrials.
         asset_light_financial = is_asset_light_financial(resolved.raw_symbol)
+        latest_p = autopsy.periods[0] if (autopsy and autopsy.periods) else None
+        total_debt_raw = _to_float(facts.total_debt) or (latest_p.total_debt if (latest_p and not currency_blocked) else None)
+        interest_exp, interest_period_ebit = interest_and_profit(autopsy) if latest_p else (info.get("interestExpense"), None)
+        if latest_p and not currency_blocked and not asset_light_financial and not is_balance_sheet_sector(info.get("sector")) and lends_like_a_bank(
+            *map(_to_dec, (interest_exp, interest_period_ebit, total_debt_raw, latest_p.current_assets, latest_p.total_revenue))
+        ):
+            # From here on every rule for lenders applies: no free cash flow value, no EV, financial peers.
+            info = {**info, "sector": LENDER_SECTOR}
+            company_flags.append(f"lends_like_a_bank:{abs(interest_exp) / 1e6:.0f}:{(total_debt_raw or 0.0) / 1e6:.0f}")
         is_lender = info.get("sector") in BOTTOM_UP_EXCLUDED_SECTORS and not asset_light_financial
 
         benchmark = "^SET.BK" if market == "TH" else "^GSPC"
@@ -319,9 +331,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         company_name = info.get("shortName")
         peer_sector = info.get("sector")
 
-        latest_p = autopsy.periods[0] if (autopsy and autopsy.periods) else None
         ebitda_raw, cash_raw = _to_float(facts.ebitda), _to_float(facts.cash)
-        total_debt_raw = _to_float(facts.total_debt) or (latest_p.total_debt if (latest_p and not currency_blocked) else None)
         # Book non-controlling interest from the latest balance sheet (already in trading currency).
         minority_interest_raw = (
             float(latest_p.minority_interest)
@@ -490,7 +500,6 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # GAAP Operating Income (prioritized over vendor EBIT)
         op_income_val = (latest_p.operating_income if (latest_p and latest_p.operating_income is not None) else None) or (latest_p.ebit if latest_p else None)
         ebit_val = latest_p.ebit if latest_p else None
-        interest_exp, interest_period_ebit = interest_and_profit(autopsy) if latest_p else (info.get("interestExpense"), None)
         tax_exp = latest_p.tax_expense if latest_p else None
         pretax_inc = latest_p.income_before_tax if latest_p else None
 

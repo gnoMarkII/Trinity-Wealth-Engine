@@ -152,6 +152,9 @@ def categorize_equity_flag(flag: str) -> EquityFlagCategory:
     if clean.startswith("one_off_gain_unclear:"):
         return EquityFlagCategory.ISSUE
 
+    if clean.startswith("lends_like_a_bank:"):  # ends with the interest and the counted debt in million
+        return EquityFlagCategory.ASSUMPTION
+
     # Heuristic fallback for dynamic or composite flag keys
     clean_lower = clean.lower()
     if any(k in clean_lower for k in ("exception", "error", "mismatch")):
