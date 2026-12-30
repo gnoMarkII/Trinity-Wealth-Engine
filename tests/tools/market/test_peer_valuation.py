@@ -14,7 +14,7 @@ class TestFetchPeerMetrics:
     def test_none_sector_returns_empty(self):
         assert fetch_peer_metrics(sector=None, exclude_ticker="AAPL") == []
 
-    @patch("tools.market.peer_valuation.get_company_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     def test_excludes_self_ticker_from_basket(self, mock_info):
         mock_info.return_value = {"trailingPE": 20.0, "enterpriseToEbitda": 10.0}
         results = fetch_peer_metrics(sector="Technology", exclude_ticker="MSFT")
@@ -22,7 +22,7 @@ class TestFetchPeerMetrics:
         assert "MSFT" not in symbols
         assert "AAPL" in symbols
 
-    @patch("tools.market.peer_valuation.get_company_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     def test_skips_peer_that_fails_to_fetch_without_erroring_whole_batch(self, mock_info):
 
         def side_effect(symbol):

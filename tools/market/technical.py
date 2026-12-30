@@ -5,12 +5,15 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yfinance as yf
 from langchain_core.tools import tool
-from core.data_health import check
+from core.company_data.models import Part
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from schemas.micro_quant_schemas import TacticalSetup
 from tools.market.asset_resolver import resolve_asset
-from .core import Market, _currency_for, _yf_info, _yf_news, _yf_financials, _fmt_number, _fmt_large, _fmt_fin
+from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_facts_source import note_when_old
+from tools.market.latest_price import get_latest_price
+from .core import Market, _currency_for, _fmt_number
 from core.portfolio.security_identity import bare_symbol
 
 log = get_logger(__name__)
@@ -79,9 +82,8 @@ def ingest_stock_momentum(ticker: str, market: Market = "US") -> str:
         now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         try:
-            with check("equity.quotes", yf_sym) as answer:
-                tk = yf.Ticker(yf_sym)
-                info = answer.got(_with_retry(lambda: tk.info))
+            company = get_company_data().get(yf_sym, Part.PROFILE)
+            info = company.content
         except Exception as e:
             log.warning("yfinance fetch failed | %s (%s): %s", display_sym, market, e)
             return f"ERROR: ไม่สามารถดึงข้อมูล {display_sym} ({market}) ได้: {e}"
@@ -90,7 +92,7 @@ def ingest_stock_momentum(ticker: str, market: Market = "US") -> str:
             return f"ERROR: ไม่พบข้อมูลสำหรับ ticker '{display_sym}' market={market} — ตรวจสอบว่า Symbol ถูกต้อง"
 
         short_name = info.get("shortName") or display_sym
-        cur = info.get("currentPrice")
+        cur = get_latest_price(yf_sym)
         m50 = info.get("fiftyDayAverage")
         m200 = info.get("twoHundredDayAverage")
 
@@ -113,7 +115,7 @@ def ingest_stock_momentum(ticker: str, market: Market = "US") -> str:
             insider_held_raw * 100 if insider_held_raw is not None else None,
             fmt=".2f", suffix="%"
         )
-        insider_tx_summary = _summarize_insider_transactions(tk)
+        insider_tx_summary = _summarize_insider_transactions(yf.Ticker(yf_sym))
 
         # Institution & Short Interest
         inst_held_raw = info.get("heldPercentInstitutions")
@@ -177,6 +179,7 @@ def ingest_stock_momentum(ticker: str, market: Market = "US") -> str:
             "",
             "> ข้อมูลจาก Yahoo Finance — MA = Moving Average | Insider Hold = % หุ้นที่ผู้บริหารถือครอง",
             "> Institution Hold = กองทุน/บริษัทใหญ่ | Short Ratio = Days to Cover | Short % Float = Short Interest",
+            *note_when_old(company),
             "",
         ]
 

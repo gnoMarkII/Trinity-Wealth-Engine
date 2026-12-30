@@ -8,7 +8,6 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import Depends, Request
-import yfinance as yf
 from core.logger import get_logger
 from core.portfolio.security_identity import (
     bare_symbol,
@@ -2384,7 +2383,6 @@ def get_equity_analyst_service() -> EquityAnalystApplicationService:
         resolver=MarketAssetResolverAdapter(),
         cache=SqliteAnalystCacheAdapter(),
         provider=YFinanceAnalystProviderAdapter(
-            ticker_factory=yf.Ticker,
             calendar_fetcher=get_asset_calendar,
             earnings_fetcher=fetch_earnings_dates,
         ),

@@ -8,11 +8,14 @@ import logging
 from pathlib import Path
 from typing import Dict, Mapping, Optional
 
+from application.company_data.ports import CompanyDataUnavailableError
+from core.company_data.models import Part
 from core.equity_analytics.company_facts import MIN_EPS
 from core.equity_analytics.second_source import FiguresInUse, FourQuartersInUse
 from tools._atomic_io import _atomic_write_to
 from tools.market.asset_resolver import resolve_asset
-from tools.market.company_facts_source import get_company_info, read_company_facts
+from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_facts_source import read_company_facts
 from tools.market.financial_autopsy import get_financial_autopsy
 
 log = logging.getLogger(__name__)
@@ -30,7 +33,10 @@ def figures_in_use(symbol: str) -> FiguresInUse:
         raise TimeoutError if answer.error_code == "PROVIDER_TIMEOUT" else RuntimeError(answer.error_code)
     if answer.snapshot is None or not answer.snapshot.periods:
         return FiguresInUse()  # a fund
-    facts = read_company_facts(get_company_info(asset.provider_symbol or symbol))
+    company = get_company_data().get(asset.provider_symbol or symbol, Part.PROFILE)
+    if company.is_old or answer.snapshot.old_parts:  # the SEC may have newer accounts by now, which is no fault of these
+        raise CompanyDataUnavailableError(f"no new data for {symbol}")
+    facts = read_company_facts(company.content)
     profit, by_earnings = facts.trailing_net_income, None
     if facts.one_currency and profit and facts.trailing_eps and abs(facts.trailing_eps) >= MIN_EPS:
         by_earnings = profit / facts.trailing_eps

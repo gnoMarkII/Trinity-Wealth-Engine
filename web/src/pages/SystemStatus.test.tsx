@@ -8,7 +8,7 @@ import SystemStatus from './SystemStatus'
 
 vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ logout: vi.fn() }) }))
 
-const DAY = { day: '2026-12-24', ok: 0, empty: 0, saved: 0, suspect: 0, failed: 0 }
+const DAY = { day: '2026-12-24', ok: 0, empty: 0, saved: 0, half: 0, suspect: 0, failed: 0 }
 
 function source(id: string, name: string, over: Partial<DataSourceDTO>): DataSourceDTO {
   return {
@@ -50,6 +50,18 @@ describe('Data sources', () => {
     expect(within(trouble).getByText('UNH').closest('li')).toHaveTextContent('ดึงไม่ได้ (ตอบช้าเกินกำหนด)')
     expect(within(trouble).getByText('PEP').closest('li')).toHaveTextContent('ค่าน่าสงสัย (เปลี่ยน -45% จากค่าก่อนหน้า)')
     expect(within(trouble).getByRole('img')).toHaveAccessibleName('30 วันล่าสุด มีปัญหา 1 จาก 1 วันที่ใช้งาน')
+  })
+
+  it('counts the answers that came without a part of them', async () => {
+    const halves = source('equity.quotes', 'ข้อมูลสรุปรายหุ้น', {
+      status: 'partial', history: [{ ...DAY, ok: 3, half: 1200 }, { ...DAY, day: '2026-12-25', half: 34 }],
+      problems: [{ item: 'AAA', outcome: 'half', reason: '', since: '2026-12-24T01:00:00+00:00', times: 1 }],
+    })
+    vi.spyOn(api, 'getDataHealth').mockResolvedValue({ ...HEALTH, sources: [halves] })
+    open()
+    expect((await screen.findByText('AAA')).closest('li')).toHaveTextContent('ได้มาไม่ครบ')
+    expect(screen.getByText('แหล่งข้อมูลส่งมาไม่ครบ 1,234 ครั้ง')).toBeInTheDocument()
+    expect(screen.getByRole('img')).toHaveAccessibleName('30 วันล่าสุด ใช้งาน 2 วัน ดึงได้ทุกวัน')
   })
 
   it('says which figure is far from what the company filed', async () => {

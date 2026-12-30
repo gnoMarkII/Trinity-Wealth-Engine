@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from tools.market import company_facts_source as source, yahoo_session
+from tools.market.company_data import yahoo_source
 from tools.market.yahoo_session import read_info
 
 WHOLE = {"quoteType": "EQUITY", "maxAge": 86400, "totalDebt": 5}
@@ -66,8 +67,6 @@ def test_other_failures_are_not_hidden(asked):
 
 
 def test_a_half_is_not_kept_for_hours():
-    source._INFO_CACHE.clear()
-    with patch.object(source, "_yf_info", side_effect=[HALF, WHOLE]) as ask:
+    with patch.object(yahoo_source, "read_info", side_effect=[HALF, WHOLE]) as ask:
         assert [source.get_company_info("AAA") for _ in range(3)] == [HALF, WHOLE, WHOLE]
-    source._INFO_CACHE.clear()
     assert ask.call_count == 2

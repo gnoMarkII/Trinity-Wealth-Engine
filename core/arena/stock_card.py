@@ -54,6 +54,7 @@ class Research:
     revenue_parts: Mapping[str, Decimal] = field(default_factory=dict)  # percent of the revenue of the last full year
     revenue_year: str = ""  # its last day
     headlines: Optional[Sequence[Mapping[str, str]]] = None  # date and title, latest first; None when they could not be read
+    data_ids: Sequence[str] = ()  # the kept answers of the source that this was worked out from; only for looking back
 
     @property
     def is_sparse(self) -> bool:
@@ -80,6 +81,7 @@ def filled(first: Research, second: Research) -> Research:
         revenue_parts=first.revenue_parts or second.revenue_parts,
         revenue_year=first.revenue_year or second.revenue_year,
         headlines=second.headlines if first.headlines is None else first.headlines,
+        data_ids=sorted({*first.data_ids, *second.data_ids}),
     )
 
 

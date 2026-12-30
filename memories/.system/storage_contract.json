@@ -685,6 +685,15 @@
       "expires_on": "2027-09-30"
     },
     {
+      "source": "tools/market/company_data/sqlite_store.py",
+      "profile": "derived_artifact",
+      "owner": "market-adapter",
+      "reason": "answers of outside sources about companies, outside the vault",
+      "target_pattern": "data/company_data.sqlite",
+      "test_id": "test_answers_outlive_a_restart",
+      "expires_on": "2027-09-30"
+    },
+    {
       "source": "tools/market/adapters/second_source_adapter.py",
       "profile": "derived_artifact",
       "owner": "market-adapter",

@@ -56,7 +56,7 @@ def _classify_yf_insider_row(
 @traceable(run_type="parser")
 def compute_smart_money_flags(
     ticker: str,
-    info_dict: Optional[dict[str, Any]] = None,
+    info_dict: dict[str, Any],
     has_10b51_filtered_data: bool = False,
     discretionary_buy_count: Optional[int] = None,
     discretionary_sell_count: Optional[int] = None,
@@ -68,14 +68,6 @@ def compute_smart_money_flags(
     หาก has_10b51_filtered_data=True จะไม่แนบ '10b51_unfiltered:insider_signal'
     """
     flags: list[str] = [] if has_10b51_filtered_data else ["10b51_unfiltered:insider_signal"]
-
-    if info_dict is None:
-        try:
-            with check("equity.quotes", ticker) as answer:
-                info_dict = answer.got(yf.Ticker(ticker).info or {})
-        except Exception as e:
-            log.warning("Failed to fetch info for ownership flags (%s): %s", ticker, e)
-            info_dict = {}
 
     inst_pct = info_dict.get("heldPercentInstitutions")
     if inst_pct is not None:

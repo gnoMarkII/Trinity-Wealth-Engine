@@ -7,6 +7,7 @@ def mock_yf_ticker(monkeypatch):
 
     fake_info = {
         "quoteType": "EQUITY",
+        "maxAge": 86400,
         "shortName": "Mock Company",
         "sector": "Energy",
         "industry": "Oil & Gas",
@@ -27,9 +28,10 @@ def mock_yf_ticker(monkeypatch):
     }
 
     class FakeTicker:
-        def __init__(self, ticker):
+        def __init__(self, ticker, session=None):
             captured["ticker"] = ticker
             self.info = fake_info
+            self.fast_info = {"lastPrice": 40.0}
             self.news = [{"content": {"title": "Test news", "provider": {"displayName": "Test"},
                                        "canonicalUrl": {"url": "http://test"}}}]
 

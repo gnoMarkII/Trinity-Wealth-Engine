@@ -11,6 +11,7 @@ class Outcome(str, Enum):
     OK = "ok"
     EMPTY = "empty"  # the source answered but has nothing for this item, such as accounts of an ETF
     SAVED = "saved"  # the source failed and older data is shown instead
+    HALF = "half"  # arrived without a part of it, which readers show as missing
     SUSPECT = "suspect"  # arrived, but looks wrong
     FAILED = "failed"
 
@@ -19,6 +20,8 @@ class Outcome(str, Enum):
 ITEMS_FOR_OUTAGE = 3
 EMPTY_FOR_OUTAGE = 5
 STUCK_AFTER = timedelta(days=1)
+# Something did arrive, so these do not show that the source is down.
+ARRIVED = (Outcome.HALF, Outcome.SUSPECT)
 # An accepted price becomes the new normal at the next refresh, so its warning has to stay on its own.
 KEEP_SUSPECT = timedelta(days=3)
 FORGET_AFTER = timedelta(days=7)
@@ -60,7 +63,7 @@ class SourceState:
         if r.outcome is Outcome.EMPTY:
             self.empty_in_row += 1
             return
-        if r.outcome in (Outcome.OK, Outcome.SUSPECT):
+        if r.outcome in (Outcome.OK, *ARRIVED):
             self.last_ok_at = r.at
             self.empty_in_row = 0
         known = self.problems.get(r.item)
@@ -83,9 +86,9 @@ class SourceState:
             return "unknown"
         problems = self.current_problems(now)
         whole = problems.get("")
-        if whole and whole.outcome is not Outcome.SUSPECT:
+        if whole and whole.outcome not in ARRIVED:
             return whole.outcome.value
-        failing = [p for p in problems.values() if p.outcome is not Outcome.SUSPECT]
+        failing = [p for p in problems.values() if p.outcome not in ARRIVED]
         since_ok = [p for p in failing if self.last_ok_at is None or p.at > self.last_ok_at]
         stuck = self.last_ok_at is None or now - self.last_ok_at > STUCK_AFTER
         repeated = sum(p.times for p in since_ok) >= ITEMS_FOR_OUTAGE

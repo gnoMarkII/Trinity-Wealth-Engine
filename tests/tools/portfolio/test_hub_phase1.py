@@ -18,6 +18,8 @@ def test_fetch_fundamentals_ttl_and_caching(isolated_portfolio):
     state.holdings.append(h)
 
     mock_info = {
+        "quoteType": "EQUITY",
+        "maxAge": 86400,
         "trailingPE": 25.5,
         "trailingEps": 4.12,
         "payoutRatio": 0.4,
@@ -48,9 +50,9 @@ def test_fetch_fundamentals_ttl_and_caching(isolated_portfolio):
         results2 = pt._fetch_fundamentals(state, force=False)
         assert mock_ticker.call_count == 1
 
-        # Force call should trigger yfinance call again
-        results3 = pt._fetch_fundamentals(state, force=True)
-        assert mock_ticker.call_count == 2
+        # Force reads again, from the answer that every page shares for some hours
+        assert pt._fetch_fundamentals(state, force=True)["AAPL"] == "ok"
+        assert mock_ticker.call_count == 1
 
 
 def test_dividend_yield_falls_back_to_the_trailing_fraction(isolated_portfolio):
@@ -240,7 +242,7 @@ def test_company_figures_that_are_gone_are_removed_but_an_empty_answer_keeps_the
     saved = state.model_copy(deep=True)
 
     with patch("yfinance.Ticker") as ticker:
-        ticker.return_value = MagicMock(info={"maxAge": 86400, "quoteType": "EQUITY", "symbol": "AAA", "trailingPegRatio": None})
+        ticker.return_value = MagicMock(info={"quoteType": "EQUITY", "symbol": "AAA", "trailingPegRatio": None})
         assert pt._fetch_fundamentals(state)["AAA"].startswith("error")
         assert (h.eps, h.dividend_yield, h.fundamentals_updated_at) == (5.0, 2.0, 1.0)
 

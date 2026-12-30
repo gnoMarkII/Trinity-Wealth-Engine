@@ -46,7 +46,6 @@ def test_price_source_force_intraday_mode():
     }, index=dates)
 
     info = {
-        "currentPrice": 161.85,
         "sharesOutstanding": 733713653,
     }
 
@@ -54,7 +53,8 @@ def test_price_source_force_intraday_mode():
         provider_symbol="TEST",
         df_1y=df,
         info=info,
-        force_intraday_mode=True
+        force_intraday_mode=True,
+        quote_price=161.85,
     )
 
     assert snapshot.price_source == "intraday_snapshot"

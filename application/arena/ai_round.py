@@ -754,6 +754,7 @@ def to_keep(found: Mapping[str, Research]) -> Dict[str, Any]:
             "warnings": list(r.warnings), "as_of": r.as_of, "industry": r.industry, "business": r.business,
             "revenue_parts": dict(r.revenue_parts), "revenue_year": r.revenue_year,
             "headlines": None if r.headlines is None else [dict(h) for h in r.headlines],
+            "data_ids": list(r.data_ids),
         }
         for symbol, r in found.items()
     }
@@ -778,7 +779,7 @@ def _research_from(kept: Mapping[str, Any]) -> Research:
     return Research(
         kept["values"], frozenset(kept["not_used"]), kept["topics"], kept["warnings"], kept["as_of"],
         kept.get("industry", ""), kept.get("business", ""), kept.get("revenue_parts", {}), kept.get("revenue_year", ""),
-        kept.get("headlines"),
+        kept.get("headlines"), kept.get("data_ids", ()),
     )
 
 

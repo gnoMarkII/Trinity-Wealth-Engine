@@ -18,6 +18,7 @@ const STATUS: Record<DataSourceDTO['status'], { label: string; tone: string }> =
 const OUTCOMES: Record<DataProblemDTO['outcome'], string> = {
   failed: 'ดึงไม่ได้',
   saved: 'ใช้ข้อมูลเดิม',
+  half: 'ได้มาไม่ครบ',
   suspect: 'ค่าน่าสงสัย',
 }
 const SHOWN_PROBLEMS = 6
@@ -45,10 +46,11 @@ function reasonText(reason: string): string {
   }
   if (/RateLimit/i.test(reason)) return 'แหล่งข้อมูลจำกัดจำนวนครั้ง'
   if (/Timeout/i.test(reason)) return 'ตอบช้าเกินกำหนด'
+  if (/^(Operational|Database|Permission|OS|BadGzipFile|EOF|FileNotFound|JSONDecode)/.test(reason)) return 'อ่านหรือเขียนไฟล์ในเครื่องไม่ได้'
   if (/Connect|SSL|URLError|gaierror/i.test(reason)) return 'เชื่อมต่อไม่ได้'
   const share = /^(\d+) of (\d+) stocks$/.exec(reason)
   if (share) return `ได้มา ${share[1]} จาก ${share[2]} ตัว`
-  if (reason === 'no price' || reason === 'no rate' || reason === 'no accounts') return 'แหล่งข้อมูลไม่ส่งค่ามา'
+  if (reason === 'no data' || reason === 'no price' || reason === 'no rate' || reason === 'no accounts') return 'แหล่งข้อมูลไม่ส่งค่ามา'
   return reason ? 'แหล่งข้อมูลปฏิเสธหรือตอบผิดปกติ' : ''
 }
 
@@ -60,14 +62,15 @@ function Badge({ source }: { source: DataSourceDTO }) {
 
 function History({ source }: { source: DataSourceDTO }) {
   const bad = source.history.filter((d) => d.failed + d.saved > 0).length
-  const asked = source.history.filter((d) => d.ok + d.empty + d.saved + d.suspect + d.failed > 0).length
+  const asked = source.history.filter((d) => d.ok + d.empty + d.saved + d.half + d.suspect + d.failed > 0).length
   if (asked === 0) return null
-  const summary = bad === 0 ? `ใช้งาน ${asked} วัน ไม่มีปัญหา` : `มีปัญหา ${bad} จาก ${asked} วันที่ใช้งาน`
+  const half = source.history.reduce((sum, d) => sum + d.half, 0)
+  const summary = bad === 0 ? `ใช้งาน ${asked} วัน ${half > 0 ? 'ดึงได้ทุกวัน' : 'ไม่มีปัญหา'}` : `มีปัญหา ${bad} จาก ${asked} วันที่ใช้งาน`
   return (
     <div>
       <div role="img" aria-label={`30 วันล่าสุด ${summary}`} className="flex h-5 items-stretch gap-[2px]">
         {source.history.map((d) => {
-          const good = d.ok + d.empty + d.suspect
+          const good = d.ok + d.empty + d.half + d.suspect
           const problems = d.failed + d.saved
           const tone = !good && !problems ? 'bg-slate-200' : !problems ? 'bg-emerald-500' : good ? 'bg-amber-400' : 'bg-rose-500'
           return (
@@ -80,6 +83,7 @@ function History({ source }: { source: DataSourceDTO }) {
         })}
       </div>
       <p className="mt-1 text-[11px] text-slate-600">30 วันล่าสุด: {summary}</p>
+      {half > 0 && <p className="text-[11px] text-slate-600">แหล่งข้อมูลส่งมาไม่ครบ {half.toLocaleString('en-US')} ครั้ง</p>}
     </div>
   )
 }

@@ -4,14 +4,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-import yfinance as yf
 from pydantic import ValidationError
 
+from application.company_data.ports import CompanyDataUnavailableError
+from core.company_data.models import Part
 from core.data_health import watched
 from schemas.micro_quant_schemas import MicroQuantOutput
 from tools.archivist.core import VAULT_PATH
 from tools.market.asset_resolver import resolve_asset
 from tools.market.calendar import get_asset_calendar
+from tools.market.company_data.bootstrap import get_company_data
 from tools.market.earnings import fetch_earnings_dates
 
 
@@ -23,23 +25,18 @@ class MarketAssetResolverAdapter:
 class YFinanceAnalystProviderAdapter:
     """Wrap yfinance/calendar/earnings behind one analyst provider port."""
 
-    def __init__(self, *, ticker_factory=None, calendar_fetcher=None, earnings_fetcher=None) -> None:
-        self._ticker_factory = ticker_factory or yf.Ticker
+    def __init__(self, *, calendar_fetcher=None, earnings_fetcher=None) -> None:
         self._calendar_fetcher = calendar_fetcher or get_asset_calendar
         self._earnings_fetcher = earnings_fetcher or fetch_earnings_dates
 
     @watched("equity.estimates", item="provider_symbol")
     def price_targets(self, provider_symbol: str) -> Dict[str, Any]:
-        ticker = self._ticker_factory(provider_symbol)
-        targets = ticker.get_analyst_price_targets() or {}
-        info = ticker.info or {}
-        return {
-            **targets,
-            "numberOfAnalystOpinions": info.get("numberOfAnalystOpinions"),
-            "targetMeanPrice": targets.get("targetMeanPrice") or info.get("targetMeanPrice"),
-            "targetHighPrice": targets.get("targetHighPrice") or info.get("targetHighPrice"),
-            "targetLowPrice": targets.get("targetLowPrice") or info.get("targetLowPrice"),
-        }
+        """Raises when Yahoo gives nothing new: the caller keeps the last targets with their own day."""
+        company = get_company_data().get(provider_symbol, Part.PROFILE)
+        if company.is_old:
+            raise CompanyDataUnavailableError(f"only data of {company.day} for {provider_symbol}")
+        names = ("targetMeanPrice", "targetHighPrice", "targetLowPrice", "numberOfAnalystOpinions")
+        return {name: company.content.get(name) for name in names}
 
     def calendar(self, provider_symbol: str) -> Dict[str, Any]:
         result = self._calendar_fetcher(provider_symbol)

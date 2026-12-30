@@ -96,7 +96,7 @@ def test_an_address_the_app_chose_that_is_gone_is_a_failure(notes, dataset, outc
 
 def test_looking_up_names_yahoo_does_not_know_says_nothing_about_yahoo(notes):
     for name in ("K-FIXED", "FUND1", "FUND2", "FUND3", "FUND4", "FUND5"):
-        report("equity.lookup", Outcome.EMPTY, name)
+        report("equity.insiders", Outcome.EMPTY, name)
     assert notes == []
-    report("equity.lookup", Outcome.FAILED, "NVDA", "Timeout")
+    report("equity.insiders", Outcome.FAILED, "NVDA", "Timeout")
     assert [n.item for n in notes] == ["NVDA"]

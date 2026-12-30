@@ -8,7 +8,9 @@ from typing import Any, Mapping, Optional, Tuple
 
 import yfinance as yf
 
+from core.company_data.models import Part
 from core.logger import get_logger
+from tools.market.company_data.bootstrap import get_company_data
 from tools.market.terminal_v2.application.cache import TerminalTtlCache
 from tools.market.terminal_v2.domain.errors import ProviderError
 from tools.market.terminal_v2.domain.models import (
@@ -68,7 +70,7 @@ class YFinanceConsensusAdapter(NasdaqEquityIntelligencePort):
             nonlocal incomplete
             stock = yf.Ticker(ticker, session=get_yahoo_session())
             with ThreadPoolExecutor(max_workers=2) as executor:
-                futures = (executor.submit(stock.get_earnings_history), executor.submit(self._info, stock))
+                futures = (executor.submit(stock.get_earnings_history), executor.submit(self._info, ticker))
             errors = [future.exception() for future in futures]
             for error in filter(None, errors):
                 logger.warning("Yahoo consensus request failed for %s: %s", ticker, error)
@@ -94,8 +96,8 @@ class YFinanceConsensusAdapter(NasdaqEquityIntelligencePort):
         return snapshot
 
     @staticmethod
-    def _info(stock: yf.Ticker) -> Mapping[str, Any]:
-        info = stock.info
-        if not info or not info.get("quoteType"):
-            raise ValueError("Yahoo returned no company data")
-        return info
+    def _info(ticker: str) -> Mapping[str, Any]:
+        company = get_company_data().get(ticker, Part.PROFILE)
+        if company.is_old or not company.content.get("quoteType"):  # the card has no place for the day of an old rating
+            raise ValueError("Yahoo returned no new company data")
+        return company.content

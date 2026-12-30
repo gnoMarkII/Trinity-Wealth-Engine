@@ -22,6 +22,7 @@ os.environ["NEWS_FUNNEL_STORE_PATH"] = str(_GLOBAL_TEST_TEMP / "news_funnel_stat
 os.environ["FINNOMENA_CACHE_DIR"] = str(_GLOBAL_TEST_TEMP / "finnomena_cache")
 os.environ["TELEMETRY_EVENTS_PATH"] = str(_GLOBAL_TEST_TEMP / "probe_events.jsonl")
 os.environ["AI_USAGE_DIR"] = str(_GLOBAL_TEST_TEMP / "ai_usage")
+os.environ["COMPANY_DATA_DB_PATH"] = ":memory:"  # a new, empty one for every connection
 os.environ["AUDIT_STATE_DIR"] = str(_GLOBAL_TEST_TEMP / "audit_state")
 # Errors that tests provoke must not look like real failures in logs/system.log.
 os.environ["SYSTEM_LOG_DIR"] = str(_GLOBAL_TEST_TEMP / "logs")
@@ -131,6 +132,13 @@ def equity_tmp_vault(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, "VAULT_PATH", vpath, raising=False)
 
     yield tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _no_company_data_of_an_earlier_test():
+    bootstrap = sys.modules.get("tools.market.company_data.bootstrap")
+    if bootstrap is not None:
+        bootstrap.get_company_data.cache_clear()
 
 
 @pytest.fixture(autouse=True)

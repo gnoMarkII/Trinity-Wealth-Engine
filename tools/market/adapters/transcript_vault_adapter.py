@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core.data_health import check
+from tools.market.company_facts_source import get_company_info
 from tools._atomic_io import _atomic_write_to
 
 log = logging.getLogger(__name__)
@@ -159,13 +159,10 @@ class YFinanceFiscalCalendarAdapter:
     def fiscal_year_end_month(self, ticker: str) -> Optional[int]:
         from datetime import datetime, timezone
 
-        import yfinance as yf
-
         try:
-            with check("equity.quotes", ticker) as answer:
-                epoch = answer.got(yf.Ticker(ticker.strip().upper()).info).get("lastFiscalYearEnd")
+            epoch = get_company_info(ticker.strip().upper()).get("lastFiscalYearEnd")
         except Exception as exc:  # provider outage: the service falls back to the stored / default month
-            log.warning("[FISCAL CALENDAR] | yfinance lookup failed | %s: %s", ticker, exc)
+            log.warning("[FISCAL CALENDAR] | no company data | %s: %s", ticker, exc)
             return None
         if not isinstance(epoch, (int, float)) or epoch <= 0:
             return None

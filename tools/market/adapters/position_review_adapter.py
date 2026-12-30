@@ -3,12 +3,15 @@
 Architecture Layer: tools/market/adapters/ (Layer 3 - Outbound Adapters)
 Converts external yfinance API data into a clean dictionary conforming to application port.
 """
+from datetime import date, datetime, timezone
 import logging
 from typing import Any, Dict
 import pandas as pd
 import yfinance as yf
 
-from core.data_health import check, watched
+from core.company_data.models import Part
+from core.data_health import watched
+from tools.market.company_data.bootstrap import get_company_data
 from tools.market.company_facts_source import read_company_facts
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 
@@ -53,30 +56,32 @@ class YFinancePositionReviewAdapter:
             "upcoming_earnings_date": None,
             "reported_eps": None,
             "unadjusted_closes": None,
+            "data_from": None,  # the day of the company data when newer could not be fetched
         }
 
         try:
-            tk = yf.Ticker(clean_ticker)
-            with check("equity.quotes", clean_ticker) as answer:
-                info = answer.got(tk.info or {})
+            company = get_company_data().get(clean_ticker, Part.PROFILE)
+            info = company.content
+            if company.is_old:
+                result["data_from"] = company.day
             result["company_name"] = info.get("shortName") or info.get("longName") or clean_ticker
             
             facts = read_company_facts(info)
             result["forward_eps"] = float(facts.forward_eps) if facts.forward_eps is not None else None
-            result["trailing_pe"] = float(facts.trailing_pe) if facts.trailing_pe is not None else None
-            result["forward_pe"] = float(facts.forward_pe) if facts.forward_pe is not None else None
+            if company.may_judge_price(datetime.now(timezone.utc)):
+                result["trailing_pe"] = float(facts.trailing_pe) if facts.trailing_pe is not None else None
+                result["forward_pe"] = float(facts.forward_pe) if facts.forward_pe is not None else None
 
             rev_g = info.get("revenueGrowth")
             if rev_g is not None:
                 result["revenue_growth_pct"] = float(rev_g) * 100.0
 
             # Upcoming earnings date from calendar (ignore already-elapsed dates)
-            cal = getattr(tk, "calendar", None)
+            cal = yf.Ticker(clean_ticker).calendar
             if cal is not None and not (hasattr(cal, "empty") and cal.empty):
                 if isinstance(cal, dict) and "Earnings Date" in cal:
                     ed = cal["Earnings Date"]
                     if ed and len(ed) > 0:
-                        from datetime import date, datetime
                         today_d = date.today()
                         future_dates = []
                         for item in ed:

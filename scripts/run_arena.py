@@ -63,8 +63,10 @@ def main() -> int:
 
     from api.data_health import recording_data_health
     from api.dependencies import get_arena_service
+    from tools.market.company_data.bootstrap import get_company_data
 
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    get_company_data().accept_only_from_now_on()  # what is decided now rests on what the sources say now
     with recording_data_health():
         result = get_arena_service().run()
     if result["status"] == "problem" or result.get("booked") or result.get("opened_round"):

@@ -122,6 +122,7 @@ def to_research(signals: Signals) -> Research:
         topics=_topics(signals, fair, insiders, owners, years),
         warnings=[f"ข้อมูลมีปัญหา: {f}" for f in flags if categorize_equity_flag(f) is EquityFlagCategory.ISSUE],
         as_of=str(market.get("analysis_price_as_of") or ""),
+        data_ids=sorted((_part(_part(signals, "evidence_snapshot"), "derived_features").get("company_data") or {}).values()),
     )
 
 

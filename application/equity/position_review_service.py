@@ -135,6 +135,7 @@ class PositionReviewApplicationService:
         eps_history = ReportedEpsHistory([])
         closes: List[Tuple[date, Decimal]] = []
 
+        fundamentals_from = None
         if self._fundamentals_provider:
             is_thai = resolve_market(clean_ticker, market) == "TH"
             provider_symbol = with_thai_suffix(clean_ticker) if is_thai else clean_ticker
@@ -147,6 +148,7 @@ class PositionReviewApplicationService:
                 rev_growth_d = _parse_dec(prof.get("revenue_growth_pct"))
                 then_growth_d = _parse_dec(prof.get("then_growth_pct"))
                 upcoming_earnings = prof.get("upcoming_earnings_date")
+                fundamentals_from = prof.get("data_from")
                 company_name = prof.get("company_name") or company_name
                 eps_history = ReportedEpsHistory(
                     [(day, _parse_dec(eps)) for day, eps in prof.get("reported_eps") or []]
@@ -175,6 +177,8 @@ class PositionReviewApplicationService:
             "Consensus sell-side dispersion reflects currently available public research desks.",
         ]
 
+        if fundamentals_from:
+            honest_gaps.append(f"New company data could not be fetched; growth and any quoted P/E are from {fundamentals_from}.")
         if current_price_d is None:
             honest_gaps.append(
                 "Historical OHLCV market price data is unavailable; price move decomposition and Then-vs-Now comparison are omitted."

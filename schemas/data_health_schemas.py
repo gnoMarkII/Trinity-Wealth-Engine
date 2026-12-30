@@ -11,7 +11,7 @@ class DataPageDTO(BaseModel):
 
 class DataProblemDTO(BaseModel):
     item: str  # a symbol, series or feed; empty when the whole source is affected
-    outcome: Literal["saved", "suspect", "failed"]
+    outcome: Literal["saved", "half", "suspect", "failed"]
     reason: str
     since: str
     times: int
@@ -22,6 +22,7 @@ class DataDayDTO(BaseModel):
     ok: int
     empty: int
     saved: int
+    half: int
     suspect: int
     failed: int
 

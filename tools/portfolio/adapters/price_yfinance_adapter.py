@@ -5,11 +5,14 @@ from typing import Optional, Tuple, Literal, Dict
 
 import yfinance as yf
 
+from application.company_data.ports import CompanyDataUnavailableError
+from core.company_data.models import Part
 from core.data_health import check
 from core.logger import get_logger
 from core.portfolio.price_age import bangkok_day
 from core.portfolio.security_identity import is_coop
 from core.retry import with_retry
+from tools.market.company_data.bootstrap import get_company_data
 from tools.market.company_facts_source import read_company_facts
 from tools.portfolio.domain.constants import (
     CASH_THB_SYMBOL,
@@ -246,9 +249,11 @@ class PriceYFinanceAdapter(MarketPricePort):
             ccy = "USD" if h.avg_cost_usd is not None else "THB"
             yf_sym = _yf_symbol(h.symbol, ccy)
             try:
-                tk = yf.Ticker(yf_sym)
                 with check("portfolio.fundamentals", h.symbol) as answer:
-                    info = answer.got(tk.info or {})
+                    company = get_company_data().get(yf_sym, Part.PROFILE)
+                    info = answer.got(company.content)
+                    if company.is_old:  # the holding has figures of an earlier day already, with their own time
+                        raise CompanyDataUnavailableError(f"only data of {company.day}, kept previous")
 
                 facts = read_company_facts(info, ccy)
                 market_value, pe, eps = facts.market_value, facts.trailing_pe, facts.trailing_eps

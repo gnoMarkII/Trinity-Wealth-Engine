@@ -19,13 +19,13 @@ NETWORK = {
 
 # Files that reach the network and say nothing themselves, with the reason.
 REPORTED_ELSEWHERE = {
+    "tools/market/company_data/yahoo_source.py": "application/company_data/service.py",
     "tools/market/bis_bulk_file.py": "tools/macro/adapters/bis_th_cpi_adapter.py",
     "core/llm_factory.py": "core/data_health/model_calls.py",
     "tools/macro/adapters/economic_calendar_adapter.py": "application/macro/economic_calendar_service.py",
     "tools/market/adapters/sec_frames_adapter.py": "application/equity/screener_service.py",
     "tools/market/adapters/yahoo_screener_adapter.py": "application/equity/screener_service.py",
     "tools/market/financials/adapters/thai_set_provider.py": "tools/market/financials/service.py",
-    "api/dependencies.py": "tools/market/adapters/equity_research.py",
 }
 NOT_A_SOURCE = {
     "core/discord_notifier.py": "sends a message, reads nothing",
@@ -34,9 +34,7 @@ NOT_A_SOURCE = {
     "tools/macro/evaluation.py": "imports left from a split; calls nothing",
     "tools/macro/parsers.py": "imports left from a split; calls nothing",
     "tools/market/adapters/promise_extractor_adapter.py": "only names the errors of the model client",
-    "tools/market/consensus.py": "imports left from a split; calls nothing",
     "tools/market/news.py": "imports left from a split; calls nothing",
-    "tools/market/company_facts_source.py": "asks through tools/market/core.py, which reports",
     "tools/market/yahoo_session.py": "makes the session that the readers use",
 }
 

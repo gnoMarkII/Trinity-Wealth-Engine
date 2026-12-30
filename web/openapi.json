@@ -24604,6 +24604,10 @@
             "type": "integer",
             "title": "Saved"
           },
+          "half": {
+            "type": "integer",
+            "title": "Half"
+          },
           "suspect": {
             "type": "integer",
             "title": "Suspect"
@@ -24619,6 +24623,7 @@
           "ok",
           "empty",
           "saved",
+          "half",
           "suspect",
           "failed"
         ],
@@ -24699,6 +24704,7 @@
             "type": "string",
             "enum": [
               "saved",
+              "half",
               "suspect",
               "failed"
             ],

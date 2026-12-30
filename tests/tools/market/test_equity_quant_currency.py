@@ -10,7 +10,6 @@ import pytest
 from schemas.macro_schemas import MarketObservable
 from schemas.micro_quant_schemas import SmartMoneyFlags
 from tools.market.asset_resolver import AssetClass, ResolvedAsset
-from tools.market.company_facts_source import _INFO_CACHE, _INFO_ERROR_CACHE
 from tools.market.equity_quant_tool import compute_equity_quant_signals
 from tools.market.financial_autopsy import (
     FinancialAutopsyFetchResult,
@@ -94,11 +93,9 @@ def patched(monkeypatch):
     history = pd.DataFrame({"Close": [_PRICE] * n, "High": [_PRICE + 2] * n, "Low": [_PRICE - 2] * n,
                             "Open": [_PRICE] * n, "Volume": [5_000_000] * n}, index=dates)
     m = "tools.market.equity_quant_tool."
-    _INFO_CACHE.clear()
-    _INFO_ERROR_CACHE.clear()
     monkeypatch.setattr(m + "resolve_asset", lambda *a, **k: asset)
     monkeypatch.setattr(m + "get_financial_autopsy", lambda *a, **k: autopsy)
-    monkeypatch.setattr("tools.market.company_facts_source._yf_info", lambda *a, **k: dict(_INFO))
+    monkeypatch.setattr("tools.market.company_data.yahoo_source.read_info", lambda *a, **k: dict(_INFO))
     monkeypatch.setattr(m + "_get_price_history", lambda *a, **k: history)
     monkeypatch.setattr(m + "compute_beta", lambda *a, **k: (1.2, good_q))
     monkeypatch.setattr(m + "compute_volatility", lambda *a, **k: (30.0, good_q))
@@ -165,7 +162,7 @@ def test_a_company_without_accounts_still_gets_its_newest_quarter(patched):
     asset, _ = _autopsy()
     m = "tools.market.equity_quant_tool."
     patched.setattr(m + "get_financial_autopsy", lambda *a, **k: FinancialAutopsyFetchResult(asset=asset, status="unavailable", snapshot=None))
-    patched.setattr("tools.market.company_facts_source._yf_info", lambda *a, **k: {**_INFO, "mostRecentQuarter": 1790726400, "revenueGrowth": 0.68})
+    patched.setattr("tools.market.company_data.yahoo_source.read_info", lambda *a, **k: {**_INFO, "mostRecentQuarter": 1790726400, "revenueGrowth": 0.68})
     signals = json.loads(compute_equity_quant_signals.invoke({"ticker": "TSM", "market": "US"}))
     assert signals["recent_revenue_growth_yoy_pct"] == 68.0
     assert signals["revenue_growth_yoy_pct"] is None

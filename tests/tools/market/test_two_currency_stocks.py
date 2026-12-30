@@ -30,7 +30,6 @@ END = "2025-12-31"
 
 def _autopsy(monkeypatch, symbol, market, trading, claimed, stated):
     frame = lambda **rows: pd.DataFrame({END: list(rows.values())}, index=[k.replace("_", " ") for k in rows])
-    monkeypatch.setattr(financial_autopsy, "_AUTOPSY_SUCCESS_CACHE", {})
     monkeypatch.setattr(financial_autopsy, "_AUTOPSY_ERROR_CACHE", {})
     monkeypatch.setattr(financial_autopsy, "_fetch_autopsy_raw", lambda *a: (
         {"currency": trading, "financialCurrency": claimed, "marketCap": 5000.0},

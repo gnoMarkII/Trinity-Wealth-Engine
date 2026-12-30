@@ -5,11 +5,10 @@ from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from threading import BoundedSemaphore
 import time
-import requests
 from pydantic import BaseModel
-from core.data_health import Outcome, report, watched
+from core.company_data.models import Part
 from core.logger import get_logger
-from tools.market.yahoo_session import get_yahoo_session, read_info
+from tools.market.company_data.bootstrap import get_company_data
 
 log = get_logger(__name__)
 
@@ -109,9 +108,9 @@ _VERIFY_FAILED_CACHE: Dict[str, float] = {}
 _FAILED_CACHE_TTL_SECONDS = 60.0
 
 
-@watched("equity.lookup", item="symbol")
 def _fetch_yf_info_blocking(symbol: str) -> dict:
-    return read_info(symbol, get_yahoo_session())
+    """What kind of asset it is does not change, so an answer of an earlier day will do."""
+    return get_company_data().get(symbol, Part.PROFILE).content
 
 
 def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
@@ -142,7 +141,6 @@ def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
         return None
     except (FuturesTimeoutError, TimeoutError) as e:
         log.debug("verify_asset_metadata timeout for %s: %s", clean_sym, e)
-        report("equity.lookup", Outcome.FAILED, clean_sym, "Timeout")
         _VERIFY_FAILED_CACHE[clean_sym] = now
         return None
     except Exception as e:

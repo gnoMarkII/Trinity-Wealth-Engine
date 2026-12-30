@@ -96,6 +96,10 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "share_count_unchecked:market_data": EquityFlagCategory.DATA_GAP,
     "share_count_conflict:dcf": EquityFlagCategory.DATA_GAP,
     "share_count_conflict:reverse_dcf": EquityFlagCategory.DATA_GAP,
+    "company_data_half:profile": EquityFlagCategory.DATA_GAP,
+    "company_data_too_old:valuation": EquityFlagCategory.DATA_GAP,
+    "company_data_too_old:dcf": EquityFlagCategory.DATA_GAP,
+    "company_data_too_old:reverse_dcf": EquityFlagCategory.DATA_GAP,
     "erp_policy_stale:dcf": EquityFlagCategory.DATA_GAP,
     "erp_observable_stale:dcf": EquityFlagCategory.DATA_GAP,
     "industry_beta_unmapped:dcf": EquityFlagCategory.DATA_GAP,
@@ -135,6 +139,9 @@ def categorize_equity_flag(flag: str) -> EquityFlagCategory:
     clean = str(flag or "").strip()
     if clean in EQUITY_FLAG_CATEGORIES:
         return EQUITY_FLAG_CATEGORIES[clean]
+
+    if clean.startswith("company_data_old:"):  # ends with the part and its day
+        return EquityFlagCategory.DATA_GAP
 
     # Heuristic fallback for dynamic or composite flag keys
     clean_lower = clean.lower()

@@ -1,20 +1,20 @@
 """Typed Financial Autopsy สำหรับดึงและคำนวณข้อมูลการเงินย้อนหลัง 3-5 ปีจริง (FCF, Debt, Payout Ratio)"""
 from typing import Optional, Literal, Dict, Tuple, List, Any
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import time
-import requests
-from core.data_health import check
+from core.company_data.models import Part
 from core.equity_analytics.sector_policy import is_balance_sheet_business
 import pandas as pd
-import yfinance as yf
 from pydantic import BaseModel, model_validator
 from langchain_core.tools import tool
 from core.logger import get_logger
 from schemas.micro_quant_schemas import PiotroskiFScoreBreakdown, DataStatus
 from tools.market.asset_resolver import ResolvedAsset, resolve_asset, AssetClass
-from tools.market.yahoo_session import read_info
+from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_data.tables import unpack
+from tools.market.company_data.yahoo_source import QUARTERLY, TRAILING, YEARLY
 from tools.market.company_facts_source import (
     FILED_OPERATING_INCOME,
     OPERATING_INCOME_BEFORE_SPECIAL,
@@ -109,6 +109,9 @@ class FinancialAutopsySnapshot(BaseModel):
     source: str = "Yahoo Finance (yfinance)"
     source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
     retrieval_timestamp: str
+    data_ids: Dict[str, str] = {}  # the kept answers that this was made from
+    old_parts: Dict[str, str] = {}  # those of an earlier day, because nothing newer could be fetched, with that day
+    may_judge_price: bool = True  # False when they are too old to say whether the stock is cheap
     periods: List[FinancialAutopsyPeriod]
     ttm_period: Optional[FinancialAutopsyPeriod] = None
     current_pe: Optional[float] = None
@@ -167,9 +170,7 @@ class FinancialAutopsyFetchResult(BaseModel):
 
 
 # --- Caches ---
-_AUTOPSY_SUCCESS_CACHE: Dict[str, Tuple[FinancialAutopsyFetchResult, float]] = {}
 _AUTOPSY_ERROR_CACHE: Dict[str, Tuple[FinancialAutopsyFetchResult, float]] = {}
-_SUCCESS_TTL_SECONDS = 12 * 3600
 _ERROR_TTL_SECONDS = 60.0
 
 
@@ -541,45 +542,22 @@ def _sum_periods(periods: List[Dict[str, Any]], q_financials: Any, q_cashflow: A
         period_type="ttm",
     )
 
-def _fetch_autopsy_raw(provider_symbol: str, timeout: float = 10.0) -> Tuple[dict, Any, Any, Any, Any, Any, Any, Any, Any]:
-    from tools.market.financials.adapters.yahoo_currency_source import fetch_currencies
-
-    session = None
-    try:
-        from curl_cffi import requests as c_requests
-        # impersonate="chrome" จำเป็น — Session เปล่าไม่มี browser TLS fingerprint ทำให้ Yahoo
-        # ตรวจจับเป็น bot และคืน YFRateLimitError ทันทีตั้งแต่ request แรก (ไม่เกี่ยวกับจำนวนครั้งที่ยิงจริง)
-        session = c_requests.Session(timeout=timeout, impersonate="chrome")
-    except Exception:
-        pass
-    
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            if session is not None:
-                tk = yf.Ticker(provider_symbol, session=session)
-            else:
-                tk = yf.Ticker(provider_symbol)
-            info = read_info(provider_symbol, session)
-            with check("equity.accounts_yahoo", provider_symbol) as answer:
-                financials = tk.financials
-                cashflow = tk.cashflow
-                balance_sheet = tk.balance_sheet
-                answer.got((financials, cashflow, balance_sheet))
-            q_financials = getattr(tk, "quarterly_financials", None)
-            q_cashflow = getattr(tk, "quarterly_cashflow", None)
-            q_balance_sheet = getattr(tk, "quarterly_balance_sheet", None)
-            trailing = None
-            if _quarters_lag(info, q_financials) or _lacks_a_quarter(_build_rolling_ttm_period(q_financials, q_cashflow)):
-                trailing = getattr(tk, "ttm_income_stmt", None), getattr(tk, "ttm_cashflow", None)
-            currencies = fetch_currencies(provider_symbol, timeout=3)
-            return info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies, q_balance_sheet, trailing
-        except Exception as e:
-            if "Too Many Requests" in str(e) or "Rate limited" in str(e):
-                if attempt < max_retries - 1:
-                    time.sleep(2 ** attempt)
-                    continue
-            raise
+def _fetch_autopsy_raw(provider_symbol: str) -> Tuple[Any, ...]:
+    """The company's data as every reader gets it, last the answers that it comes from."""
+    data = get_company_data()
+    profile = data.get(provider_symbol, Part.PROFILE)
+    statements = data.get(provider_symbol, Part.STATEMENTS)
+    answers = [profile, statements]
+    tables = {name: unpack(statements.content[name]) for name in (*YEARLY, *QUARTERLY)}
+    q_financials, q_cashflow = tables["quarterly_financials"], tables["quarterly_cashflow"]
+    trailing = None
+    if _quarters_lag(profile.content, q_financials) or _lacks_a_quarter(_build_rolling_ttm_period(q_financials, q_cashflow)):
+        answers.append(data.get(provider_symbol, Part.TRAILING))
+        trailing = tuple(unpack(answers[-1].content[name]) for name in TRAILING)
+    return (
+        profile.content, *(tables[name] for name in YEARLY), q_financials, q_cashflow, statements.content["currencies"],
+        tables["quarterly_balance_sheet"], trailing, answers,
+    )
 
 
 def _resolve_statement_currency(
@@ -608,14 +586,6 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             error_message=f"Symbol {resolved_asset.raw_symbol} ({resolved_asset.asset_class}) is not eligible for financial autopsy",
         )
 
-    # Check success cache
-    if prov_sym in _AUTOPSY_SUCCESS_CACHE:
-        res, ts = _AUTOPSY_SUCCESS_CACHE[prov_sym]
-        if now - ts < _SUCCESS_TTL_SECONDS:
-            return res
-        else:
-            del _AUTOPSY_SUCCESS_CACHE[prov_sym]
-
     # Check error cache
     if prov_sym in _AUTOPSY_ERROR_CACHE:
         res, ts = _AUTOPSY_ERROR_CACHE[prov_sym]
@@ -625,7 +595,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             del _AUTOPSY_ERROR_CACHE[prov_sym]
 
     try:
-        raw_res = _run_with_deadline(_fetch_autopsy_raw, (prov_sym, 10.0), timeout_sec=10.0, admission_timeout=10.0)
+        raw_res = _run_with_deadline(_fetch_autopsy_raw, (prov_sym,), timeout_sec=10.0, admission_timeout=10.0)
         if isinstance(raw_res, (tuple, list)):
             info = raw_res[0] if len(raw_res) > 0 else {}
             financials = raw_res[1] if len(raw_res) > 1 else None
@@ -636,9 +606,11 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
             currencies = raw_res[6] if len(raw_res) > 6 else None
             q_balance_sheet = raw_res[7] if len(raw_res) > 7 else None
             trailing_income, trailing_cashflow = (raw_res[8] if len(raw_res) > 8 else None) or (None, None)
+            answers = raw_res[9] if len(raw_res) > 9 else []
         else:
             info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies, q_balance_sheet = {}, *[None] * 7
             trailing_income = trailing_cashflow = None
+            answers = []
     except ProviderBusyError as e:
         log.warning("get_financial_autopsy busy for %s: %s", prov_sym, e)
         err_res = FinancialAutopsyFetchResult(
@@ -884,7 +856,10 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         unit="raw",
         source="Yahoo Finance (yfinance)",
         source_tier="primary_best_effort",
-        retrieval_timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        retrieval_timestamp=min((a.fetched_at.astimezone() for a in answers), default=datetime.now()).strftime("%Y-%m-%d %H:%M:%S"),
+        data_ids={answer.part.value: answer.id for answer in answers},
+        old_parts={answer.part.value: answer.day for answer in answers if answer.is_old},
+        may_judge_price=all(answer.may_judge_price(datetime.now(timezone.utc)) for answer in answers),
         periods=periods,
         ttm_period=ttm_period,
         trailing_quarters_growth=_trailing_quarters_yoy(q_financials),
@@ -894,13 +869,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         health_summary=health_summary,
     )
 
-    succ_res = FinancialAutopsyFetchResult(
-        asset=resolved_asset,
-        status="success",
-        snapshot=snapshot,
-    )
-    _AUTOPSY_SUCCESS_CACHE[prov_sym] = (succ_res, now)
-    return succ_res
+    return FinancialAutopsyFetchResult(asset=resolved_asset, status="success", snapshot=snapshot)
 
 
 def calculate_piotroski_f_score(

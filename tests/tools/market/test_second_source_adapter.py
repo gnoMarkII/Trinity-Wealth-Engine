@@ -1,10 +1,12 @@
 """The figures the stock analysis uses, read for the comparison with the SEC, and the file with the days."""
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal as D
 from types import SimpleNamespace as NS
 
 import pytest
 
+from application.company_data.ports import CompanyDataUnavailableError
+from core.company_data.models import CompanyAnswer
 from core.equity_analytics.second_source import FiguresInUse, FourQuartersInUse
 from tools.market.adapters import second_source_adapter as adapter
 from tools.market.adapters.second_source_adapter import ComparedDaysFile, figures_in_use
@@ -13,12 +15,17 @@ INFO = {"currency": "USD", "financialCurrency": "USD", "impliedSharesOutstanding
 YEAR = NS(fiscal_period_end="2025-12-31", total_revenue=100.0, net_income=20.0, operating_income=30.0, operating_income_is_filed=True, operating_cash_flow=25.0)
 
 
+def _accounts(periods, ttm_period=None):
+    return NS(status="success", error_code=None, snapshot=NS(statement_currency="USD", periods=periods, ttm_period=ttm_period, old_parts={}))
+
+
 @pytest.fixture
 def source(monkeypatch):
-    answers = NS(info=dict(INFO), accounts=NS(status="success", error_code=None, snapshot=NS(statement_currency="USD", periods=[YEAR], ttm_period=None)))
+    answers = NS(info=dict(INFO), accounts=_accounts([YEAR]), is_old=False)
     monkeypatch.setattr(adapter, "resolve_asset", lambda symbol, market_hint: NS(provider_symbol=symbol))
     monkeypatch.setattr(adapter, "get_financial_autopsy", lambda asset: answers.accounts)
-    monkeypatch.setattr(adapter, "get_company_info", lambda symbol: answers.info)
+    data = NS(get=lambda symbol, part: CompanyAnswer(symbol, part, "test", datetime.now(timezone.utc), True, answers.info, answers.is_old))
+    monkeypatch.setattr(adapter, "get_company_data", lambda: data)
     return answers
 
 
@@ -31,7 +38,7 @@ def test_the_newest_year_and_the_share_count(source):
 
 def test_an_operating_profit_that_the_source_worked_out_is_not_compared(source):
     year = NS(**{**vars(YEAR), "operating_income_is_filed": False})
-    source.accounts = NS(status="success", error_code=None, snapshot=NS(statement_currency="USD", periods=[year], ttm_period=year))
+    source.accounts = _accounts([year], year)
     used = figures_in_use("AAA")
     assert (used.operating_profit, used.last_four_quarters.operating_profit) == (None, None)
 
@@ -53,6 +60,15 @@ def test_earnings_confirm_a_share_count_only_when_they_can(source, change):
 def test_no_answer_is_not_taken_for_no_figures(source, code, error):
     source.accounts = NS(status="error", error_code=code, snapshot=None)
     with pytest.raises(error):
+        figures_in_use("AAA")
+
+
+@pytest.mark.parametrize("profile_is_old", [True, False])
+def test_figures_of_an_earlier_day_are_not_compared(source, profile_is_old):
+    """The company may have filed newer accounts since, which would look like a wrong figure."""
+    source.is_old = profile_is_old
+    source.accounts.snapshot.old_parts = {} if profile_is_old else {"statements": "2026-05-04"}
+    with pytest.raises(CompanyDataUnavailableError):
         figures_in_use("AAA")
 
 

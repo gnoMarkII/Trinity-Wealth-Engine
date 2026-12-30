@@ -12,7 +12,7 @@ from tools.market.financial_autopsy import (
     FinancialAutopsyPeriod,
 )
 from tools.market.quant_engine import PriceSeriesQuality
-from tools.market.company_facts_source import _INFO_CACHE, _INFO_ERROR_CACHE, get_company_info
+from tools.market.company_facts_source import get_company_info
 from tools.market.equity_quant_tool import compute_equity_quant_signals
 from schemas.macro_schemas import MarketObservable
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
@@ -124,15 +124,13 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.company_facts_source._yf_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_returns_valid_quant_signals_json(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_peers, mock_pctile,
         mock_revisions, mock_macro_reg, mock_dcf, mock_smart_money, mock_history,
     ):
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         mock_resolve.return_value = _resolved_asset()
         mock_autopsy.return_value = _autopsy_result(two_periods=True)
         dates = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=250, freq="B")
@@ -145,6 +143,7 @@ class TestComputeEquityQuantSignalsHappyPath:
             "Volume": [5_000_000] * n,
         }, index=dates)
         mock_info.return_value = {
+            "quoteType": "EQUITY", "maxAge": 1,
             "shortName": "Apple Inc.",
             "currency": "USD",
             "financialCurrency": "USD",
@@ -250,15 +249,13 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.company_facts_source._yf_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_th_market_uses_set_benchmark_not_gspc(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
     ):
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         mock_resolve.return_value = _resolved_asset(ticker="PTT", market="TH")
         mock_autopsy.return_value = _autopsy_result(ticker="PTT", market="TH")
         mock_info.return_value = {"currentPrice": 35.0}
@@ -279,15 +276,13 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.company_facts_source._yf_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_us_market_uses_gspc_benchmark(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
     ):
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         mock_resolve.return_value = _resolved_asset()
         mock_autopsy.return_value = _autopsy_result()
         mock_info.return_value = {"currentPrice": 200.0}
@@ -308,7 +303,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.company_facts_source._yf_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_low_solvency_score_flagged_and_excluded_from_composite(
@@ -317,8 +312,6 @@ class TestComputeEquityQuantSignalsHappyPath:
     ):
         """solvency_score ต่ำต้องแนบ flag high_leverage_risk แต่ต้องไม่ทำให้ composite_score เปลี่ยนไป
         (solvency ไม่ได้ถูกใช้ในสูตร composite เลย)"""
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         mock_resolve.return_value = _resolved_asset(ticker="LEVERAGED")
         mock_autopsy.return_value = _autopsy_result(ticker="LEVERAGED")
         info_high_leverage = {
@@ -337,8 +330,6 @@ class TestComputeEquityQuantSignalsHappyPath:
         result_high = compute_equity_quant_signals.invoke({"ticker": "LEVERAGED", "market": "US"})
         signals_high = QuantSignals.model_validate(json.loads(result_high))
 
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         mock_info.return_value = info_low_leverage
         result_low = compute_equity_quant_signals.invoke({"ticker": "LEVERAGED", "market": "US"})
         signals_low = QuantSignals.model_validate(json.loads(result_low))
@@ -354,15 +345,13 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.company_facts_source._yf_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_negative_pe_flags_instead_of_scoring(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
     ):
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         mock_resolve.return_value = _resolved_asset(ticker="LOSSCO")
         autopsy = _autopsy_result(ticker="LOSSCO")
         autopsy.snapshot.current_pe = -5.0
@@ -390,7 +379,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     @patch("tools.market.equity_quant_tool.compute_mdd")
     @patch("tools.market.equity_quant_tool.compute_volatility")
     @patch("tools.market.equity_quant_tool.compute_beta")
-    @patch("tools.market.company_facts_source._yf_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     @patch("tools.market.equity_quant_tool.get_financial_autopsy")
     @patch("tools.market.equity_quant_tool.resolve_asset")
     def test_zero_pe_is_kept_and_not_replaced_by_another_source(
@@ -398,8 +387,6 @@ class TestComputeEquityQuantSignalsHappyPath:
         mock_revisions,
     ):
         """P/E 0.0 เป็นค่า falsy ใน Python — ต้องไม่ถูกมองข้ามไปใช้ค่าอื่นแทน และ P/E มาจากทางเข้าเดียว"""
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         mock_resolve.return_value = _resolved_asset(ticker="ZEROPE")
         autopsy = _autopsy_result(ticker="ZEROPE")
         autopsy.snapshot.current_pe = 15.0
@@ -420,20 +407,16 @@ class TestComputeEquityQuantSignalsHappyPath:
 
 class TestGetInfoCached:
     def test_caches_successful_result(self):
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
-        with patch("tools.market.company_facts_source._yf_info") as mock_yf_info:
-            mock_yf_info.return_value = {"shortName": "Test Co"}
+        with patch("tools.market.company_data.yahoo_source.read_info") as mock_yf_info:
+            mock_yf_info.return_value = {"shortName": "Test Co", "quoteType": "EQUITY", "maxAge": 1}
             result1 = get_company_info("TESTCO")
             result2 = get_company_info("TESTCO")
-            assert result1 == {"shortName": "Test Co"}
-            assert result2 == {"shortName": "Test Co"}
+            assert result1 == {"shortName": "Test Co", "quoteType": "EQUITY", "maxAge": 1}
+            assert result2 == {"shortName": "Test Co", "quoteType": "EQUITY", "maxAge": 1}
             mock_yf_info.assert_called_once()
 
     def test_caches_failure_short_ttl(self):
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
-        with patch("tools.market.company_facts_source._yf_info") as mock_yf_info:
+        with patch("tools.market.company_data.yahoo_source.read_info") as mock_yf_info:
             mock_yf_info.side_effect = RuntimeError("network down")
             with pytest.raises(Exception):
                 get_company_info("BADCO")
@@ -454,8 +437,6 @@ class TestDuPontAndSloanAutopsyIntegration:
     """W05: Exercise DuPont/Sloan through real FinancialAutopsyPeriod models & verify provenance/flags."""
 
     def _run_with_periods(self, monkeypatch, periods):
-        _INFO_CACHE.clear()
-        _INFO_ERROR_CACHE.clear()
         monkeypatch.setattr(
             "tools.market.equity_quant_tool.resolve_asset",
             lambda ticker, market_hint="US": _resolved_asset(ticker, market_hint),
@@ -477,7 +458,7 @@ class TestDuPontAndSloanAutopsyIntegration:
             lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=snapshot),
         )
         monkeypatch.setattr(
-            "tools.market.company_facts_source._yf_info",
+            "tools.market.company_data.yahoo_source.read_info",
             lambda sym: {"shortName": "DuPont Co", "currentPrice": 100.0, "numberOfAnalystOpinions": 5},
         )
         monkeypatch.setattr("tools.market.equity_quant_tool._get_price_history", lambda *args, **kwargs: pd.DataFrame())
@@ -610,8 +591,6 @@ class TestDuPontAndSloanAutopsyIntegration:
 
 def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
     """Step 3.4: Signal maturity embargo guard, consensus gap, and PIT bands are wired into quant tool."""
-    _INFO_CACHE.clear()
-    _INFO_ERROR_CACHE.clear()
     monkeypatch.setattr("tools.market.equity_quant_tool.resolve_asset", lambda ticker, market_hint="US": _resolved_asset(ticker, market_hint))
     immature_snapshot = FinancialAutopsySnapshot(
         ticker="IMMATURE",
@@ -639,7 +618,7 @@ def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
         "tools.market.equity_quant_tool.get_financial_autopsy",
         lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=immature_snapshot),
     )
-    monkeypatch.setattr("tools.market.company_facts_source._yf_info", lambda sym: {"shortName": "Immature Co", "currentPrice": 50.0})
+    monkeypatch.setattr("tools.market.company_data.yahoo_source.read_info", lambda sym: {"shortName": "Immature Co", "currentPrice": 50.0})
     dates = pd.date_range(end=pd.Timestamp("2026-07-01", tz="UTC"), periods=10, freq="B")
     monkeypatch.setattr(
         "tools.market.equity_quant_tool._get_price_history",
@@ -682,6 +661,7 @@ def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
     assert "immature_financial_disclosure:signal_audit" in signals.data_quality_flags
     assert signals.evidence_snapshot is not None
     assert signals.evidence_snapshot.derived_features["signal_maturity_passed"] is False
+    assert set(signals.evidence_snapshot.derived_features["company_data"]) == {"profile"}  # the accounts are made up here
 
     # Consensus expectation gap: market_implied 18.0 - consensus 12.0 = +6.0
     assert signals.metric_basis["consensus_expectation"] == "available"
@@ -739,8 +719,6 @@ def test_dupont_and_sloan_scan_past_incomplete_latest_period(monkeypatch):
 
 def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(monkeypatch):
     """Outlier tax rates (>35% or <5%) normalize to statutory 21% US and wire industry/ttm to sector KPIs."""
-    _INFO_CACHE.clear()
-    _INFO_ERROR_CACHE.clear()
     monkeypatch.setattr(
         "tools.market.equity_quant_tool.resolve_asset",
         lambda ticker, market_hint="US": _resolved_asset(ticker, market_hint),
@@ -793,7 +771,7 @@ def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(m
         lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=snapshot),
     )
     monkeypatch.setattr(
-        "tools.market.company_facts_source._yf_info",
+        "tools.market.company_data.yahoo_source.read_info",
         lambda sym: {
             "shortName": "Intel Corp",
             "sector": "Technology",

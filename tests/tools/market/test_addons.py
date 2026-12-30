@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import patch, MagicMock, PropertyMock
 from tools.market.consensus import ingest_stock_consensus
 from tools.market.news import ingest_stock_news, save_company_news_to_vault
-from tools.market.core import _normalize_yf_ticker, _currency_for, _yf_info, _yf_financials, _yf_news, _fmt_number, _fmt_large, _fmt_fin
+from tools.market.core import _normalize_yf_ticker, _currency_for, _yf_news, _fmt_number, _fmt_large, _fmt_fin
 
 class TestMarketCoreAddons:
     def test_normalize_yf_ticker(self):
@@ -14,20 +14,6 @@ class TestMarketCoreAddons:
         assert _currency_for("TH") == "THB"
         assert _currency_for("US") == "USD"
         assert _currency_for("OTHER") == "USD"
-
-    @patch("tools.market.core.yf.Ticker")
-    def test_yf_info(self, mock_ticker):
-        mock_instance = MagicMock()
-        mock_instance.info = {"test": 1}
-        mock_ticker.return_value = mock_instance
-        assert _yf_info("AAPL") == {"test": 1}
-        
-    @patch("tools.market.core.yf.Ticker")
-    def test_yf_financials(self, mock_ticker):
-        mock_instance = MagicMock()
-        mock_instance.financials = {"test": 1}
-        mock_ticker.return_value = mock_instance
-        assert _yf_financials("AAPL") == {"test": 1}
 
     @patch("tools.market.core.yf.Ticker")
     def test_yf_news(self, mock_ticker):
@@ -50,29 +36,21 @@ class TestMarketCoreAddons:
         assert _fmt_fin(None, "USD") == "N/A"
 
 class TestConsensusAddons:
-    @patch("tools.market.consensus._yf_info")
+    @patch("tools.market.company_data.yahoo_source.read_info")
     def test_consensus_exception(self, mock_info):
         mock_info.side_effect = Exception("yf error")
         
         res = ingest_stock_consensus.func("AAPL", "US")
         assert "ERROR: ไม่สามารถดึงข้อมูล AAPL (US) ได้:" in res
 
-    @patch("tools.market.consensus.yf.Ticker")
-    def test_consensus_no_info(self, mock_ticker):
-        mock_instance = MagicMock()
-        mock_instance.info = {}
-        mock_ticker.return_value = mock_instance
-        
+    @patch("tools.market.company_data.yahoo_source.read_info", return_value={})
+    def test_consensus_no_info(self, mock_info):
         res = ingest_stock_consensus.func("AAPL", "US")
         assert "ERROR: ไม่พบข้อมูลสำหรับ ticker" in res
         
-    @patch("tools.market.consensus.yf.Ticker")
-    def test_consensus_no_recommendations(self, mock_ticker):
-        mock_instance = MagicMock()
-        mock_instance.info = {"quoteType": "EQUITY", "shortName": "Apple"}
-        mock_instance.recommendations = None
-        mock_ticker.return_value = mock_instance
-        
+    @patch("tools.market.consensus.get_latest_price", return_value=None)
+    @patch("tools.market.company_data.yahoo_source.read_info", return_value={"quoteType": "EQUITY", "shortName": "Apple"})
+    def test_consensus_no_recommendations(self, mock_info, mock_price):
         res = ingest_stock_consensus.func("AAPL", "US")
         assert "## 2. คำแนะนำนักวิเคราะห์ (Recommendations)" not in res
 

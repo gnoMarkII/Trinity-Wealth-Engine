@@ -10,6 +10,7 @@ from schemas.micro_quant_schemas import (
     TacticalSetup,
     EarningsGuidanceContext,
 )
+from core.market_calendar import get_last_completed_regular_session
 from tools.market.quant_engine import create_atomic_market_snapshot
 from tools.market.technical import compute_tactical_setup
 from tools.market.dcf_valuation import compute_institutional_reverse_dcf
@@ -46,15 +47,23 @@ def test_atomic_market_snapshot_quote_ohlcv_mismatch_negative_regression():
     """
     dates = pd.bdate_range(end=pd.Timestamp.now(tz="UTC").normalize() - pd.offsets.BDay(1), periods=10)
     df = pd.DataFrame({"Close": [172.78] * 10}, index=dates)
-    info = {"currentPrice": 166.00, "sharesOutstanding": 733713653}
-    
-    snapshot, flags = create_atomic_market_snapshot("FTNT", df, info, market="US")
+    info = {"sharesOutstanding": 733713653}
+
+    snapshot, flags = create_atomic_market_snapshot("FTNT", df, info, market="US", quote_price=166.00)
     
     assert snapshot.analysis_price == 172.78
     assert snapshot.latest_ohlcv_close == 172.78
     assert snapshot.price_sync_status == "quote_ohlcv_mismatch"
     assert "quote_ohlcv_mismatch:market_data" in flags
     assert snapshot.market_cap == pytest.approx(172.78 * 733713653, abs=1.0)
+
+
+def test_the_running_bar_stands_for_the_price_of_now():
+    """While the market is open the last bar moves away from the last close, which stays the price of the analysis."""
+    last_close = pd.Timestamp(get_last_completed_regular_session(datetime.now(timezone.utc)), tz="UTC")
+    df = pd.DataFrame({"Close": [170.0, 175.0]}, index=[last_close, last_close + pd.Timedelta(days=1)])
+    snapshot, flags = create_atomic_market_snapshot("FTNT", df, {}, market="US")
+    assert (snapshot.analysis_price, snapshot.price_sync_status) == (170.0, "quote_ohlcv_mismatch")
 
 
 def test_atomic_market_snapshot_stale_ohlcv():
@@ -69,9 +78,9 @@ def test_atomic_market_snapshot_stale_ohlcv():
 
 
 def test_atomic_market_snapshot_fallback_when_ohlcv_missing():
-    info = {"currentPrice": 172.78, "sharesOutstanding": 733713653}
-    
-    snapshot, flags = create_atomic_market_snapshot("FTNT", pd.DataFrame(), info, market="US")
+    info = {"currentPrice": 150.0, "sharesOutstanding": 733713653}  # hours old, so not the price of now
+
+    snapshot, flags = create_atomic_market_snapshot("FTNT", pd.DataFrame(), info, market="US", quote_price=172.78)
     
     assert snapshot.analysis_price == 172.78
     assert snapshot.price_source == "verified_live_quote"

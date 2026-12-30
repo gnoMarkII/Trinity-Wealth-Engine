@@ -8,6 +8,7 @@ import pytest
 from core.equity_analytics.company_facts import CompanyFacts, Money
 from tests.tools.market.test_equity_quant_currency import _INFO, _run, patched  # noqa: F401
 from tools.market import company_facts_source as source
+from tools.market.company_data import yahoo_source
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 from tools.market.equity_report_formatter import build_data_quality_flag_labels
 from tools.market.peer_valuation import fetch_peer_metrics
@@ -39,12 +40,9 @@ def test_a_figure_that_is_not_one_is_missing_not_zero(bad):
 
 def test_stock_page_and_peers_read_yahoo_once(monkeypatch):
     calls = []
-    source._INFO_CACHE.clear()
-    source._INFO_ERROR_CACHE.clear()
-    monkeypatch.setattr(source, "_yf_info", lambda s: calls.append(s) or {"trailingPE": 20.0, "enterpriseToEbitda": 10.0})
+    monkeypatch.setattr(yahoo_source, "read_info", lambda s: calls.append(s) or {"quoteType": "EQUITY", "maxAge": 1, "trailingPE": 20.0, "enterpriseToEbitda": 10.0})
     source.get_company_info("AAPL")
     fetch_peer_metrics("Technology", "ZZZZ")
-    source._INFO_CACHE.clear()
     assert calls.count("AAPL") == 1 and len(calls) > 1
 
 
@@ -72,8 +70,7 @@ def _with_accounts(patched, *, count, balance_sheet, **changed):  # noqa: F811
         "freeCashflow": 900 * million, "operatingCashflow": 1100 * million, "totalDebt": 500 * million, "totalCash": 700 * million,
         **changed,
     }
-    source._INFO_CACHE.clear()
-    patched.setattr(source, "_yf_info", lambda *a, **k: dict(info))
+    patched.setattr(yahoo_source, "read_info", lambda *a, **k: dict(info))
 
 
 def test_wrong_share_count_gives_no_company_value_and_no_verdict(patched):  # noqa: F811

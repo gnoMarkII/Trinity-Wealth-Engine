@@ -20,7 +20,10 @@ from tools.market.financial_autopsy import get_financial_autopsy, calculate_piot
 from core.equity_analytics.erp_policy import us_erp_policy
 from core.equity_analytics.industry_betas import bottom_up_beta
 from tools.market.industry_beta_map import BOTTOM_UP_EXCLUDED_SECTORS, resolve_damodaran_industry
-from tools.market.company_facts_source import get_company_info, read_company_facts
+from core.company_data.models import Part
+from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_facts_source import read_company_facts
+from tools.market.latest_price import get_latest_price
 from tools.market.fundamentals_currency import normalize_fundamentals
 from tools.market.quant_engine import (
     compute_beta,
@@ -84,6 +87,7 @@ LOW_BETA_CORRELATION = 0.30
 TH_BETA_PROXY_BENCHMARK = "TDEX.BK"
 
 SHARE_COUNT_CONFLICT_REASON = "จำนวนหุ้นจาก Yahoo ไม่ตรงทั้งกับงบดุลและกับกำไรต่อหุ้น จึงประเมินมูลค่าต่อหุ้นไม่ได้"
+COMPANY_DATA_TOO_OLD_REASON = "ดึงข้อมูลบริษัทใหม่จาก Yahoo ไม่ได้ และของเดิมเก่าเกินกว่าจะบอกว่าหุ้นถูกหรือแพง"
 SHARE_COUNT_FLAGS = {
     "conflict": "share_count_conflict:market_data",
     "partly_confirmed": "share_count_partly_confirmed:market_data",
@@ -198,11 +202,26 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         autopsy_result = get_financial_autopsy(resolved)
         autopsy = autopsy_result.snapshot
 
+        data_ids = dict(autopsy.data_ids) if autopsy else {}
+        old_parts = dict(autopsy.old_parts) if autopsy else {}
+        may_judge_price = autopsy.may_judge_price if autopsy else True
+        company_flags: list[str] = []
         try:
-            info = get_company_info(provider_symbol)
+            profile = get_company_data().get(provider_symbol, Part.PROFILE)
+            info = profile.content
+            data_ids[Part.PROFILE.value] = profile.id
+            if profile.is_old:
+                old_parts[Part.PROFILE.value] = profile.day
+                may_judge_price = may_judge_price and profile.may_judge_price(datetime.now(timezone.utc))
+            elif not profile.is_whole:
+                company_flags.append("company_data_half:profile")
         except Exception as e:
-            log.warning("compute_equity_quant_signals: get_company_info failed for %s: %s", provider_symbol, e)
+            log.warning("compute_equity_quant_signals: no company data for %s: %s", provider_symbol, e)
             info = {}
+
+        company_flags += [f"company_data_old:{part}:{day}" for part, day in sorted(old_parts.items())]
+        if not may_judge_price:
+            company_flags.append("company_data_too_old:valuation")
 
         # Reporting-currency basis: every money figure must be in the trading
         # currency before it meets price/market cap (ADRs, USD-reporting SET names).
@@ -226,6 +245,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             df_1y=df_1y,
             info=info,
             market=market,
+            quote_price=get_latest_price(provider_symbol) if df_1y is None or df_1y.empty else None,
         )
         analysis_price = atomic_snapshot.analysis_price
         share_check = check_share_count(
@@ -247,8 +267,13 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         valuation_block = (
             f"currency_basis_unusable:{fundamentals_ccy.basis.status}" if currency_blocked
             else "share_count_conflict" if share_check.status == "conflict"
+            else "company_data_too_old" if not may_judge_price
             else None
         )
+        # Withheld for a figure that is wrong, not for one that is missing: the price may not be rated on P/E either.
+        no_rating_reason = {
+            "share_count_conflict": SHARE_COUNT_CONFLICT_REASON, "company_data_too_old": COMPANY_DATA_TOO_OLD_REASON,
+        }.get(valuation_block)
         analysis_mcap = atomic_snapshot.market_cap
         shares_out = atomic_snapshot.shares_outstanding
         # Lender = financial-sector name with a loan book; card networks/exchanges are valued like industrials.
@@ -303,8 +328,9 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             _to_dec(analysis_mcap), _to_dec(total_debt_raw), facts.cash, _to_dec(minority_interest_raw), facts.ebitda,
         )
         ev_ebitda = round(float(ev_ratio), 2) if ev_ratio is not None else None
+        judged_pe = pe if may_judge_price else None
         value_score, value_flag = compute_value_score(
-            pe, pb, ev_ebitda,
+            judged_pe, *((pb, ev_ebitda) if may_judge_price else (None, None)),
             # Bank P/E 7-18 and P/B bands do not fit fee-based networks/exchanges: use the general bands.
             sector=None if asset_light_financial else peer_sector, market=market,
         )
@@ -397,7 +423,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # Peer/Sector Relative Valuation — Contextual เท่านั้น ไม่รวมใน composite_score
         peer_metrics = fetch_peer_metrics(peer_sector, exclude_ticker=resolved.raw_symbol, market=market)
-        peer_relative_score, pe_vs_peer_avg_pct, peer_count, peer_flag = compute_peer_relative_score(pe, peer_metrics)
+        peer_relative_score, pe_vs_peer_avg_pct, peer_count, peer_flag = compute_peer_relative_score(judged_pe, peer_metrics)
 
         # Historical Price Context — Contextual เท่านั้น ไม่รวมใน composite_score (ดู docstring
         # compute_price_percentile: เป็น percentile ของราคา ไม่ใช่ Valuation Multiple)
@@ -556,9 +582,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                     import yfinance as yf
                     with check("macro.markets", "^TNX") as answer:
                         tnx_ticker = yf.Ticker("^TNX")
-                        live_tnx = answer.got(
-                            tnx_ticker.fast_info.get("lastPrice") or tnx_ticker.info.get("regularMarketPrice")
-                        )
+                        live_tnx = answer.got(tnx_ticker.fast_info.get("lastPrice"))
                     if live_tnx and float(live_tnx) > 0:
                         today_str = now_dt.strftime("%Y-%m-%d")
                         macro_registry["obs_dgs10_live"] = MarketObservable(
@@ -957,8 +981,8 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 is_eligible=True,
                 exclusion_reason=valuation_block,
                 # Without this the scorecard would still rate the price on P/E alone.
-                is_actionable=share_check.status != "conflict",
-                actionability_reason=SHARE_COUNT_CONFLICT_REASON if share_check.status == "conflict" else None,
+                is_actionable=no_rating_reason is None,
+                actionability_reason=no_rating_reason,
                 solver_status="no_solution",
                 valuation_verdict="unavailable",
                 consensus_target_price=info.get("targetMeanPrice"),
@@ -1033,7 +1057,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             )
 
         if valuation_block:
-            # Fundamentals in another currency than the price, or an unreliable share count: no target price.
+            # Fundamentals in another currency than the price, an unreliable share count or old figures: no target price.
             dcf_result, dcf_flags = None, [f"{valuation_block.split(':')[0]}:dcf"]
         elif th_dcf_disabled:
             dcf_result, dcf_flags = None, ["th_dcf_disabled:dcf"]
@@ -1119,7 +1143,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         try:
             pit_bands = compute_pit_multiple_bands(
                 resolved.raw_symbol.strip().upper(),
-                current_pe=pe,
+                current_pe=judged_pe,
             )
             pit_bands_status = pit_bands.status
             pit_observations_count = pit_bands.observations_count
@@ -1129,10 +1153,10 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         flags = [
             f for f in [
-                *snapshot_flags, share_count_flag,
+                *company_flags, *snapshot_flags, share_count_flag,
                 "book_value_from_accounts:market_data" if (book_value_from_accounts and pb is not None) else None,
-                value_flag, quality_flag, momentum_flag, *growth_flags, growth_score_flag,
-                dividend_flag, solvency_flag, liquidity_flag, composite_flag, peer_flag,
+                value_flag if may_judge_price else None, quality_flag, momentum_flag, *growth_flags, growth_score_flag,
+                dividend_flag, solvency_flag, liquidity_flag, composite_flag, peer_flag if may_judge_price else None,
                 revision_fetch_flag or revision_score_flag, fcf_q_flag, debt_q_flag,
                 fundamentals_ccy.flag, *dcf_flags, *ownership_flags, *rdcf_flags, *tac_flags, *ins_flags, *margin_flags, *beta_basis_flags, *beta_benchmark_flags, *financials_flags,
                 tax_policy_flag, dilution_flag, *dupont_sloan_flags, *signal_audit_flags, roic_basis_flag, *cash_earnings_flags,
@@ -1458,6 +1482,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                     "flags": consensus_flags,
                 },
                 "pit_multiple_bands": pit_bands_dict,
+                "company_data": data_ids,
             },
             data_quality_flags=flags,
         )

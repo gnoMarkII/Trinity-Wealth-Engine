@@ -9732,6 +9732,8 @@ export interface components {
             empty: number;
             /** Saved */
             saved: number;
+            /** Half */
+            half: number;
             /** Suspect */
             suspect: number;
             /** Failed */
@@ -9768,7 +9770,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "saved" | "suspect" | "failed";
+            outcome: "saved" | "half" | "suspect" | "failed";
             /** Reason */
             reason: string;
             /** Since */

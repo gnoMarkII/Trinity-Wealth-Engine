@@ -5,21 +5,15 @@ A test keeps those names out of every other file (tests/architecture/test_compan
 """
 from __future__ import annotations
 
-import time
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Optional
 
 import pandas as pd
 
+from core.company_data.models import CompanyAnswer, Part
 from core.equity_analytics.company_facts import CompanyFacts, Money
-from tools.market.core import _yf_info
-from tools.market.yahoo_session import is_whole_info
-
-_INFO_CACHE: dict[str, tuple[dict, float]] = {}
-_INFO_ERROR_CACHE: dict[str, float] = {}
-_INFO_SUCCESS_TTL_SECONDS = 6 * 3600
-_INFO_ERROR_TTL_SECONDS = 60.0
+from tools.market.company_data.bootstrap import get_company_data
 
 FILED_OPERATING_INCOME = "Total Operating Income As Reported"
 OPERATING_INCOME_BEFORE_SPECIAL = "Operating Income Before Special Items"
@@ -53,29 +47,13 @@ INFO_MIXED_CURRENCY_FIELDS: tuple[str, ...] = (
 
 
 def get_company_info(provider_symbol: str) -> dict:
-    """Yahoo's company data, one copy for the stock page, its peers and the arena."""
-    now = time.time()
-    if provider_symbol in _INFO_CACHE:
-        info, ts = _INFO_CACHE[provider_symbol]
-        if now - ts < _INFO_SUCCESS_TTL_SECONDS:
-            return info
-        _INFO_CACHE.pop(provider_symbol, None)
+    """Yahoo's company data for readers of what hardly changes, such as the business: it may be of an earlier day."""
+    return get_company_data().get(provider_symbol, Part.PROFILE).content
 
-    failed_at = _INFO_ERROR_CACHE.get(provider_symbol)
-    if failed_at is not None:
-        if now - failed_at < _INFO_ERROR_TTL_SECONDS:
-            raise RuntimeError(f"cached failure for {provider_symbol}")
-        _INFO_ERROR_CACHE.pop(provider_symbol, None)
 
-    try:
-        info = _yf_info(provider_symbol)
-    except Exception:
-        _INFO_ERROR_CACHE[provider_symbol] = now
-        raise
-
-    if is_whole_info(info):
-        _INFO_CACHE[provider_symbol] = (info, now)
-    return info
+def note_when_old(company: CompanyAnswer) -> list[str]:
+    """A line for a text made from it, or none."""
+    return [f"> ดึงข้อมูลบริษัทใหม่ไม่ได้ ทุกค่านอกจากราคาปัจจุบันเป็นของวันที่ {company.day}"] if company.is_old else []
 
 
 def read_company_facts(info: Mapping[str, Any], trading_currency: Optional[str] = None) -> CompanyFacts:

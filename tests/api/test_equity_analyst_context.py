@@ -113,19 +113,15 @@ def test_get_equity_analyst_context_endpoint(client):
     conn.commit()
 
     try:
-        with patch("api.dependencies.yf.Ticker") as mock_ticker, \
+        with patch("tools.market.company_data.yahoo_source.read_info") as mock_info, \
              patch("api.dependencies.get_asset_calendar") as mock_cal, \
              patch("api.dependencies.fetch_earnings_dates") as mock_earnings:
 
             # Mock yfinance price targets
-            instance = MagicMock()
-            instance.get_analyst_price_targets.return_value = {
-                "mean": 180.5,
-                "high": 210.0,
-                "low": 150.0,
+            mock_info.return_value = {
+                "quoteType": "EQUITY", "maxAge": 1, "exchange": "NYQ",
+                "targetMeanPrice": 180.5, "targetHighPrice": 210.0, "targetLowPrice": 150.0, "numberOfAnalystOpinions": 42,
             }
-            instance.info = {"numberOfAnalystOpinions": 42}
-            mock_ticker.return_value = instance
 
             # Mock calendar with future date
             from datetime import date, timedelta

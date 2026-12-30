@@ -1,12 +1,12 @@
-from langsmith import traceable
-from datetime import datetime, timedelta
-import pandas as pd
-import yfinance as yf
+from datetime import datetime
 from langchain_core.tools import tool
+from core.company_data.models import Part
 from core.logger import get_logger
-from core.retry import with_retry as _with_retry
 from tools.market.asset_resolver import resolve_asset
-from .core import Market, _currency_for, _yf_info, _yf_news, _yf_financials, _fmt_number, _fmt_large, _fmt_fin
+from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_facts_source import note_when_old
+from tools.market.latest_price import get_latest_price
+from .core import Market, _currency_for, _fmt_number
 from core.portfolio.security_identity import bare_symbol
 
 log = get_logger(__name__)
@@ -39,7 +39,8 @@ def ingest_stock_consensus(ticker: str, market: Market = "US") -> str:
         now_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         try:
-            info = _yf_info(yf_sym)
+            company = get_company_data().get(yf_sym, Part.PROFILE)
+            info = company.content
         except Exception as e:
             log.warning("yfinance fetch failed | %s (%s): %s", display_sym, market, e)
             return f"ERROR: ไม่สามารถดึงข้อมูล {display_sym} ({market}) ได้: {e}"
@@ -50,12 +51,12 @@ def ingest_stock_consensus(ticker: str, market: Market = "US") -> str:
         target_low = _fmt_number(info.get("targetLowPrice"), fmt=",.2f", suffix=f" {currency}")
         target_mean = _fmt_number(info.get("targetMeanPrice"), fmt=",.2f", suffix=f" {currency}")
         target_high = _fmt_number(info.get("targetHighPrice"), fmt=",.2f", suffix=f" {currency}")
-        current_price = _fmt_number(info.get("currentPrice"), fmt=",.2f", suffix=f" {currency}")
+        _cur_raw = get_latest_price(yf_sym)
+        current_price = _fmt_number(_cur_raw, fmt=",.2f", suffix=f" {currency}")
         recommendation = (info.get("recommendationKey") or "N/A").upper()
         num_analysts = info.get("numberOfAnalystOpinions")
         num_analysts_str = str(num_analysts) if num_analysts is not None else "N/A"
 
-        _cur_raw = info.get("currentPrice")
         _mean_raw = info.get("targetMeanPrice")
         if _cur_raw and _mean_raw and float(_cur_raw) != 0:
             _upside_val = (float(_mean_raw) - float(_cur_raw)) / float(_cur_raw) * 100
@@ -98,6 +99,7 @@ def ingest_stock_consensus(ticker: str, market: Market = "US") -> str:
             "## หมายเหตุ",
             "",
             "> ข้อมูลจาก Yahoo Finance — Consensus มาจากนักวิเคราะห์ Wall Street ใช้ประกอบการตัดสินใจเท่านั้น",
+            *note_when_old(company),
             "",
         ]
 

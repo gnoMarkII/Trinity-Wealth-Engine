@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from application.arena.ai_round import _research_from, to_keep
 from application.arena.ports import AiAnswer, AiSetup, AiUnavailableError, ResearchUnavailableError
 import tools.arena.adapters.llm_contestant_adapter as llm_module
 from tools.arena.adapters.llm_contestant_adapter import SCHOOLS, TASKS, LlmContestants
@@ -145,6 +146,20 @@ def test_a_half_answer_is_asked_for_once_more_and_filled():
     assert (found["HALF"].values["roic_pct"], found["HALF"].values["current_ratio"]) == (1, 5)  # not the rough figure of the half answer
     assert found["HALF"].values["beta"] == D(str(SIGNALS["beta"]))
     assert found["LATE"].values["current_ratio"] == 5
+
+
+def test_the_kept_answers_behind_a_stock_are_named_for_looking_back():
+    def signals(*ids):
+        made_from = {"evidence_snapshot": {"derived_features": {"company_data": dict(zip(("profile", "statements"), ids))}}}
+        return json.dumps({**SIGNALS, **made_from})
+
+    answers = [signals("a1", "b1"), signals("a2", "b1")]
+    found = ArenaResearch(dict, dict, dict, signals=lambda symbol: answers.pop(0), profile=lambda s: {}).fetch(["TWICE"])
+    assert found["TWICE"].data_ids == ["a1", "a2", "b1"]
+    kept = json.loads(json.dumps(to_keep(found), default=str))["TWICE"]
+    assert _research_from(kept).data_ids == ["a1", "a2", "b1"]
+    del kept["data_ids"]  # as rounds before 2027 were kept
+    assert _research_from(kept).data_ids == ()
 
 
 def report(**more):

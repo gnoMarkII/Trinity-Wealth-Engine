@@ -5,13 +5,16 @@
 
 ไม่รวมใน composite_score — เป็น contextual indicator แยกต่างหาก (ดู schemas/micro_quant_schemas.py)
 """
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, List, Optional, Tuple
 
 from langsmith import traceable
 
 from core.logger import get_logger
-from tools.market.company_facts_source import get_company_info, read_company_facts
+from core.company_data.models import Part
+from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_facts_source import read_company_facts
 from .quant_scoring import _linear_score
 from core.portfolio.security_identity import same_security
 
@@ -75,7 +78,11 @@ def fetch_peer_metrics(sector: Optional[str], exclude_ticker: str, market: str =
     results: List[dict] = []
     for peer_symbol in peers:
         try:
-            pe = read_company_facts(get_company_info(peer_symbol)).trailing_pe
+            company = get_company_data().get(peer_symbol, Part.PROFILE)
+            if not company.may_judge_price(datetime.now(timezone.utc)):
+                log.warning("fetch_peer_metrics: %s left out, its P/E is of %s", peer_symbol, company.day)
+                continue
+            pe = read_company_facts(company.content).trailing_pe
             results.append({"symbol": peer_symbol, "pe": float(pe) if pe is not None else None})
         except Exception as e:
             log.warning("fetch_peer_metrics: failed to fetch peer %s: %s", peer_symbol, e)

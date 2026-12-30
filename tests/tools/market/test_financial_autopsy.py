@@ -15,7 +15,6 @@ from tools.market.financial_autopsy import (
     FinancialAutopsyFetchResult,
     get_financial_autopsy,
     ingest_financial_autopsy,
-    _AUTOPSY_SUCCESS_CACHE,
     _AUTOPSY_ERROR_CACHE,
     _build_rolling_ttm_period,
     _fetch_autopsy_raw,
@@ -54,7 +53,6 @@ def test_fetch_result_state_invariants():
 
 
 def test_get_financial_autopsy_ineligible_asset():
-    _AUTOPSY_SUCCESS_CACHE.clear()
     _AUTOPSY_ERROR_CACHE.clear()
     asset = ResolvedAsset(
         raw_symbol="QQQ",
@@ -71,8 +69,7 @@ def test_get_financial_autopsy_ineligible_asset():
 
 
 @patch("tools.market.financial_autopsy._fetch_autopsy_raw")
-def test_get_financial_autopsy_success_and_caching(mock_fetch):
-    _AUTOPSY_SUCCESS_CACHE.clear()
+def test_get_financial_autopsy_success(mock_fetch):
     _AUTOPSY_ERROR_CACHE.clear()
     asset = ResolvedAsset(
         raw_symbol="NVDA",
@@ -109,15 +106,9 @@ def test_get_financial_autopsy_success_and_caching(mock_fetch):
     assert res.snapshot.periods[0].total_debt == 500.0
     assert res.snapshot.periods[0].payout_ratio_pct == 10.0  # (20 / 200) * 100
 
-    # Verify success caching
-    res_cached = get_financial_autopsy(asset)
-    assert res_cached == res
-    assert mock_fetch.call_count == 1
-
 
 @patch("tools.market.financial_autopsy._fetch_autopsy_raw")
 def test_get_financial_autopsy_timeout_or_error(mock_fetch):
-    _AUTOPSY_SUCCESS_CACHE.clear()
     _AUTOPSY_ERROR_CACHE.clear()
     asset = ResolvedAsset(
         raw_symbol="FAILCO",
@@ -135,7 +126,6 @@ def test_get_financial_autopsy_timeout_or_error(mock_fetch):
 
 
 def test_ingest_financial_autopsy_tool():
-    _AUTOPSY_SUCCESS_CACHE.clear()
     _AUTOPSY_ERROR_CACHE.clear()
     # Test tool with ineligible ETF symbol directly
     out_json = ingest_financial_autopsy.invoke({"symbol": "QQQ", "market": "US"})
@@ -147,7 +137,6 @@ def test_stress_resource_accumulation_under_timeout(mock_fetch):
     """Stress test assuring repeated timeouts do not crash or accumulate blocking worker pool indefinitely."""
     import time
     from concurrent.futures import TimeoutError as FuturesTimeoutError
-    _AUTOPSY_SUCCESS_CACHE.clear()
     _AUTOPSY_ERROR_CACHE.clear()
     asset = ResolvedAsset(
         raw_symbol="SLOW",
@@ -158,7 +147,7 @@ def test_stress_resource_accumulation_under_timeout(mock_fetch):
         eligible_for_financial_autopsy=True,
     )
     # Simulate a slow provider or immediate FuturesTimeoutError representing network timeout
-    def slow_or_timeout(sym, timeout):
+    def slow_or_timeout(sym):
         raise FuturesTimeoutError("Simulated network timeout")
 
     mock_fetch.side_effect = slow_or_timeout
@@ -172,9 +161,8 @@ def test_stress_resource_accumulation_under_timeout(mock_fetch):
 @patch("tools.market.financial_autopsy._fetch_autopsy_raw")
 def test_get_financial_autopsy_fiscal_alignment_and_debt_summing(mock_fetch):
     from tools.market.asset_resolver import ResolvedAsset, AssetClass
-    from tools.market.financial_autopsy import get_financial_autopsy, _AUTOPSY_SUCCESS_CACHE, _AUTOPSY_ERROR_CACHE
+    from tools.market.financial_autopsy import get_financial_autopsy, _AUTOPSY_ERROR_CACHE
 
-    _AUTOPSY_SUCCESS_CACHE.clear()
     _AUTOPSY_ERROR_CACHE.clear()
 
     info = {"currency": "THB", "trailingPE": 15.0}
@@ -288,7 +276,6 @@ def test_rolling_ttm_does_not_fill_missing_latest_income_period_from_older_quart
 
 @pytest.mark.parametrize("market, filed", [("US", True), ("TH", False)])
 def test_the_filed_operating_income_and_every_lease_reach_the_periods(market, filed):
-    _AUTOPSY_SUCCESS_CACHE.clear()
     _AUTOPSY_ERROR_CACHE.clear()
     symbol = "AAA" if market == "US" else "AAA.BK"
     asset = ResolvedAsset(
@@ -318,7 +305,6 @@ def _statement(rows, *ends):
 
 
 def _snapshot_of(quarters, trailing):
-    _AUTOPSY_SUCCESS_CACHE.clear()
     _AUTOPSY_ERROR_CACHE.clear()
     asset = ResolvedAsset(
         raw_symbol="AAA", provider_symbol="AAA", market="US", confidence="high", eligible_for_financial_autopsy=True,
@@ -382,15 +368,15 @@ def test_the_total_is_asked_for_unless_the_quarters_are_known_to_be_complete(qua
     ticker = SimpleNamespace(
         info={"mostRecentQuarter": pd.Timestamp(newest_filed).timestamp()} if newest_filed else {}, financials=income, cashflow=cash, balance_sheet=income, ttm_income_stmt=income, ttm_cashflow=cash,
         quarterly_financials=_statement({"Net Income": 10.0}, *quarters),
-        quarterly_cashflow=_statement({"Operating Cash Flow": 20.0}, *quarters),
+        quarterly_cashflow=_statement({"Operating Cash Flow": 20.0}, *quarters), quarterly_balance_sheet=None,
     )
-    with patch("tools.market.financial_autopsy.yf.Ticker", return_value=ticker), \
-            patch("tools.market.financials.adapters.yahoo_currency_source.fetch_currencies", return_value=None):
-        assert (_fetch_autopsy_raw("AAA")[-1] is not None) is asked
+    with patch("tools.market.company_data.yahoo_source.yf.Ticker", return_value=ticker), \
+            patch("tools.market.company_data.yahoo_source.fetch_currencies", return_value=None):
+        assert (_fetch_autopsy_raw("AAA")[8] is not None) is asked
 
 
 def test_more_stocks_at_once_than_places_wait_for_their_turn(monkeypatch):
-    def slow(symbol, timeout):
+    def slow(symbol):
         time.sleep(0.7)
         raise RuntimeError(symbol)
 

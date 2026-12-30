@@ -27,21 +27,15 @@ from unittest.mock import patch, MagicMock
 from tools.market.technical import ingest_stock_momentum, _summarize_insider_transactions
 
 class TestTechnicalExceptions:
-    @patch("tools.market.technical._with_retry")
-    def test_momentum_exception(self, mock_with_retry):
-        # Lines 64-66
-        mock_with_retry.side_effect = Exception("yf error")
+    @patch("tools.market.company_data.yahoo_source.read_info")
+    def test_momentum_exception(self, mock_info):
+        mock_info.side_effect = Exception("yf error")
         
         res = ingest_stock_momentum.func("AAPL", "US")
         assert "ERROR: ไม่สามารถดึงข้อมูล AAPL (US) ได้:" in res
 
-    @patch("tools.market.technical.yf.Ticker")
-    def test_momentum_no_info(self, mock_ticker):
-        # Line 69
-        mock_instance = MagicMock()
-        mock_instance.info = {}
-        mock_ticker.return_value = mock_instance
-        
+    @patch("tools.market.company_data.yahoo_source.read_info", return_value={})
+    def test_momentum_no_info(self, mock_info):
         res = ingest_stock_momentum.func("AAPL", "US")
         assert "ERROR: ไม่พบข้อมูลสำหรับ ticker" in res
 

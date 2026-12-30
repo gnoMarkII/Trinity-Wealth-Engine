@@ -49,7 +49,7 @@ def test_counts_by_day_in_bangkok_and_adds_up_between_programs(service, store, c
         s.save()
     found = source(service, "portfolio.fx")
     assert len(found["history"]) == SHOW_DAYS
-    assert found["history"][-1] == {"day": "2026-12-25", "ok": 2, "empty": 0, "saved": 0, "suspect": 0, "failed": 2}
+    assert found["history"][-1] == {"day": "2026-12-25", "ok": 2, "empty": 0, "saved": 0, "half": 0, "suspect": 0, "failed": 2}
     assert found["status"] == "failed" and found["problems"][0]["reason"] == "Timeout"
 
 

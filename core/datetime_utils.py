@@ -217,3 +217,11 @@ def extract_date_by_labels(
         return parse_thai_or_iso_date(raw_val)
     return None
 
+
+_SHORT_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.")
+
+
+def thai_day(iso_day: str) -> str:
+    """2026-12-28 as 28 ธ.ค. 2026."""
+    day = date.fromisoformat(iso_day)
+    return f"{day.day} {_SHORT_MONTHS[day.month - 1]} {day.year}"

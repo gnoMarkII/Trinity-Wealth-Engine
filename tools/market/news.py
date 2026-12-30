@@ -12,7 +12,7 @@ from core.nlp_utils import group_similar_news, select_representative_news, calcu
 from core.text_utils import strip_html_tags
 from schemas.macro_schemas import ThemeCategory
 from tools.market.asset_resolver import resolve_asset
-from .core import Market, _currency_for, _yf_info, _yf_news, _yf_financials, _fmt_number, _fmt_large, _fmt_fin
+from .core import Market, _yf_news
 from core.portfolio.security_identity import bare_symbol
 
 log = get_logger(__name__)

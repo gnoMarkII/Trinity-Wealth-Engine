@@ -4,7 +4,9 @@ Python เขียนตัวเลขทั้งหมดจาก quant_sig
 ในขั้นตอนนี้เลย มีแค่ narrative_analysis/base_case_summary ที่เป็น text จาก LLM
 """
 from datetime import datetime
+from typing import Optional
 
+from core.datetime_utils import thai_day
 from schemas.micro_quant_schemas import MicroQuantOutput
 from .core import _fmt_large
 from .equity_flag_registry import EquityFlagCategory, categorize_equity_flag
@@ -223,6 +225,23 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
     "share_count_conflict:reverse_dcf": (
         "งด Reverse DCF เพราะจำนวนหุ้นไม่น่าเชื่อถือ",
         "มูลค่าต่อหุ้นจะผิดตามจำนวนหุ้น",
+    ),
+    # core/company_data/models.py
+    "company_data_half:profile": (
+        "Yahoo ส่งข้อมูลบริษัทมาไม่ครบ",
+        "หนี้ เงินสด ประมาณการ หรือสัดส่วนผู้ถือหุ้นบางค่าจึงว่างหรือใช้ค่าจากงบแทน สั่งวิเคราะห์ใหม่ภายหลังมักได้ครบ",
+    ),
+    "company_data_too_old:valuation": (
+        "งดบอกว่าหุ้นถูกหรือแพง เพราะข้อมูลเก่าเกินไป",
+        "ดึงข้อมูลใหม่จาก Yahoo ไม่ได้ และค่าที่คิดจากราคาเก่าเกิน 1 วันทำการ หรืองบที่เก็บไว้เก่าเกิน 7 วัน",
+    ),
+    "company_data_too_old:dcf": (
+        "งด DCF เพราะข้อมูลเก่าเกินไป",
+        "จะประเมินให้อีกครั้งเมื่อดึงข้อมูลใหม่จาก Yahoo ได้",
+    ),
+    "company_data_too_old:reverse_dcf": (
+        "งด Reverse DCF เพราะข้อมูลเก่าเกินไป",
+        "จะประเมินให้อีกครั้งเมื่อดึงข้อมูลใหม่จาก Yahoo ได้",
     ),
     # dcf_valuation.py
     "negative_fcf_dcf_unavailable:dcf": (
@@ -483,6 +502,22 @@ _MARKET_WARNING_FLAGS = frozenset({
 })
 
 
+_COMPANY_DATA_PARTS = {
+    "profile": "ข้อมูลสรุปของบริษัท", "statements": "งบการเงิน", "trailing": "ยอดรวม 4 ไตรมาสล่าสุด",
+}
+
+
+def _words_of(flag: str) -> Optional[tuple[str, str]]:
+    """Label and explanation of a flag, or None for one without its own words."""
+    if flag.startswith("company_data_old:"):
+        _, part, day = flag.split(":")
+        return (
+            f"{_COMPANY_DATA_PARTS[part]}เป็นของวันที่ {thai_day(day)}",
+            "ครั้งนี้ดึงข้อมูลใหม่จาก Yahoo ไม่ได้ จึงใช้ชุดล่าสุดที่เก็บไว้",
+        )
+    return DATA_QUALITY_FLAG_TRANSLATIONS.get(flag)
+
+
 def build_data_quality_flag_labels(flags: list[str]) -> dict[str, dict[str, str]]:
     """Build UI-ready Thai labels, subtexts, and categories from the backend single source of truth."""
     from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
@@ -490,9 +525,10 @@ def build_data_quality_flag_labels(flags: list[str]) -> dict[str, dict[str, str]
     labels: dict[str, dict[str, str]] = {}
     for raw in flags or []:
         clean = str(raw or "").strip()
-        if not clean or clean not in DATA_QUALITY_FLAG_TRANSLATIONS:
+        words = _words_of(clean)
+        if words is None:
             continue
-        label, subtext = DATA_QUALITY_FLAG_TRANSLATIONS[clean]
+        label, subtext = words
         if clean in _MARKET_WARNING_FLAGS:
             ui_category = "market_warning"
         else:
@@ -528,8 +564,8 @@ _METRIC_LABELS_TH = {
 
 def _translate_flag(raw: str) -> str:
     """แปลง raw flag code ให้เป็นคำอธิบายภาษาไทยพร้อมต่อท้ายด้วย (`raw_code`)"""
-    if raw in DATA_QUALITY_FLAG_TRANSLATIONS:
-        label, subtext = DATA_QUALITY_FLAG_TRANSLATIONS[raw]
+    if (words := _words_of(raw)) is not None:
+        label, subtext = words
         return f"- **{label}**: {subtext} (`{raw}`)"
 
     if ":" in raw:

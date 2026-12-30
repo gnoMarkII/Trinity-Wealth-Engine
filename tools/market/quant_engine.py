@@ -458,9 +458,14 @@ def create_atomic_market_snapshot(
     info: Dict[str, Any],
     force_intraday_mode: bool = False,
     market: str = "US",
+    quote_price: Optional[float] = None,
     **kwargs: Any,
 ) -> Tuple[AtomicMarketSnapshot, List[str]]:
-    """สร้าง Point-in-Time Market Snapshot พร้อม Session Calibration และ Data Quality Guard"""
+    """สร้าง Point-in-Time Market Snapshot พร้อม Session Calibration และ Data Quality Guard
+
+    `quote_price` is the price of now; without it the last bar stands for it, which moves while the market is open.
+    `info` gives no price: company data is kept for hours.
+    """
     from decimal import Decimal, ROUND_HALF_UP
     from schemas.micro_quant_schemas import PriceSource
 
@@ -481,6 +486,8 @@ def create_atomic_market_snapshot(
     if df_1y is not None and not df_1y.empty and "Close" in df_1y:
         close_series = df_1y["Close"].dropna()
         if not close_series.empty:
+            if quote_price is None:
+                quote_price = float(close_series.iloc[-1])
             # Map index dates
             date_map = {}
             for idx, val in close_series.items():
@@ -506,7 +513,6 @@ def create_atomic_market_snapshot(
                     price_source = "stale_eod"
                     flags.append("stale_ohlcv:target_eod_missing")
 
-    quote_price = info.get("currentPrice") or info.get("regularMarketPrice")
     facts = read_company_facts(info, "THB" if market == "TH" else "USD")
     shares_out = facts.whole_company_shares
 

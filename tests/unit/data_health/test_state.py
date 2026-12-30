@@ -29,6 +29,14 @@ def test_an_old_good_answer_is_not_called_fine():
     assert state.status(at(24 * 8), WEEK) == "idle"
 
 
+def test_half_an_answer_shows_until_a_whole_one_and_is_no_outage():
+    halves = [(minute, Outcome.HALF, name) for minute, name in enumerate(("AAA", "BBB", "CCC", "DDD"))]
+    state = state_after(*halves)
+    assert state.status(at(10), WEEK) == "partial" and not state.needs_attention(at(10), WEEK, owned=False)
+    state = state_after(*halves, *((9, Outcome.OK, name) for name in ("AAA", "BBB", "CCC", "DDD")))
+    assert state.status(at(10), WEEK) == "ok"
+
+
 def test_a_failure_that_recovers_does_not_warn():
     failed = state_after((0, Outcome.OK, ""), (1, Outcome.FAILED, ""))
     assert failed.status(at(1.1), WEEK) == "failed"
