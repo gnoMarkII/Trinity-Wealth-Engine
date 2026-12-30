@@ -93,7 +93,7 @@ def patched(monkeypatch):
     n = len(dates)
     history = pd.DataFrame({"Close": [_PRICE] * n, "High": [_PRICE + 2] * n, "Low": [_PRICE - 2] * n,
                             "Open": [_PRICE] * n, "Volume": [5_000_000] * n}, index=dates)
-    m = "tools.market.equity_quant_tool."
+    m = "tools.market.equity_analysis.inputs."
     monkeypatch.setattr(m + "resolve_asset", lambda *a, **k: asset)
     monkeypatch.setattr(m + "get_financial_autopsy", lambda *a, **k: autopsy)
     monkeypatch.setattr("tools.market.company_data.yahoo_source.read_info", lambda *a, **k: dict(_INFO))
@@ -112,7 +112,7 @@ def patched(monkeypatch):
     monkeypatch.setattr(m + "compute_tactical_setup", lambda *a, **k: (None, []))
     monkeypatch.setattr(m + "compute_pit_multiple_bands", MagicMock(side_effect=RuntimeError("skip")))
     monkeypatch.setattr(m + "load_latest_macro_regime_context", lambda: None)
-    monkeypatch.setattr("tools.market.guidance_engine.extract_verified_earnings_guidance", lambda *a, **k: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.extract_verified_earnings_guidance", lambda *a, **k: (None, []))
     term = MagicMock()
     term.get_nasdaq_consensus.return_value = None
     monkeypatch.setattr("tools.market.terminal_v2.bootstrap.get_terminal_data_service", lambda *a, **k: term)
@@ -161,7 +161,7 @@ def test_missing_fx_blocks_price_based_valuation_but_keeps_pe(patched):
 
 def test_a_company_without_accounts_still_gets_its_newest_quarter(patched):
     asset, _ = _autopsy()
-    m = "tools.market.equity_quant_tool."
+    m = "tools.market.equity_analysis.inputs."
     patched.setattr(m + "get_financial_autopsy", lambda *a, **k: FinancialAutopsyFetchResult(asset=asset, status="unavailable", snapshot=None))
     patched.setattr("tools.market.company_data.yahoo_source.read_info", lambda *a, **k: {**_INFO, "mostRecentQuarter": 1790726400, "revenueGrowth": 0.68})
     signals = json.loads(compute_equity_quant_signals.invoke({"ticker": "TSM", "market": "US"}))
@@ -176,7 +176,7 @@ def _with_accounts(patched, year, trailing):
         "statement_currency": "TWD",
         "periods": [snapshot.periods[0].model_copy(update=year)], "ttm_period": snapshot.ttm_period.model_copy(update=trailing),
     })
-    patched.setattr("tools.market.equity_quant_tool.get_financial_autopsy", lambda *a, **k: answer.model_copy(update={"snapshot": changed}))
+    patched.setattr("tools.market.equity_analysis.inputs.get_financial_autopsy", lambda *a, **k: answer.model_copy(update={"snapshot": changed}))
     patched.setattr(
         "tools.market.fundamentals_currency.fetch_fx_close", lambda a, b: FxQuote(a, b, _FX_TWD_USD, "2026-12-18", f"{a}{b}=X"),
     )
@@ -224,7 +224,7 @@ def test_a_one_off_gain_does_not_carry_on_in_the_value(patched):
         reported=1_433_414_857_500, taken_out=1_433_414_857_500, period_end="2026-09-30", filed_on="2026-11-01", report="a report",
     )
     snapshot = answer.snapshot.model_copy(update={"statement_currency": "TWD", "one_off_gain": half})
-    patched.setattr("tools.market.equity_quant_tool.get_financial_autopsy", lambda *a, **k: answer.model_copy(update={"snapshot": snapshot}))
+    patched.setattr("tools.market.equity_analysis.inputs.get_financial_autopsy", lambda *a, **k: answer.model_copy(update={"snapshot": snapshot}))
     signals = _run()
     assert signals["gaap_operating_margin"] == whole["gaap_operating_margin"]
     assert signals["operating_margin_without_one_off_gain"]["value_pct"] == pytest.approx(whole["gaap_operating_margin"]["value_pct"] / 2, abs=0.01)

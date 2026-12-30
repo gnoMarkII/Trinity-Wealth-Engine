@@ -249,7 +249,7 @@ def test_every_kind_of_difference_is_seen():
 
 
 def test_everything_is_put_back():
-    from tools.market import equity_quant_tool as tool
+    from tools.market.equity_analysis import inputs as tool
     held = tool.get_financial_autopsy, tool.datetime, tool.compute_beta
     with outside_swapped(NOW):
         assert tool.get_financial_autopsy is not held[0] and tool.datetime.now(timezone.utc) == NOW

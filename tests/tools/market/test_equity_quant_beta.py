@@ -7,7 +7,7 @@ from tools.market.equity_quant_tool import compute_equity_quant_signals
 from tools.market.quant_engine import PriceSeriesQuality
 from tests.tools.market.test_equity_quant_currency import _INFO, patched  # noqa: F401  (fixture)
 
-_M = "tools.market.equity_quant_tool."
+_M = "tools.market.equity_analysis.inputs."
 
 
 def _usd_telecom_info():

@@ -22,7 +22,7 @@ from schemas.micro_quant_schemas import QuantSignals, SmartMoneyFlags
 @pytest.fixture(autouse=True)
 def _no_local_promise_ledger(monkeypatch):
     """Pipeline tests must not depend on earnings-call ledgers cached under data/ on this machine."""
-    monkeypatch.setattr("tools.market.equity_quant_tool._management_credibility_assessment", lambda ticker: None)
+    monkeypatch.setattr("tools.market.equity_analysis.inputs._management_credibility", lambda ticker: None)
 
 
 def _resolved_asset(ticker="AAPL", market="US"):
@@ -91,7 +91,7 @@ class TestComputeEquityQuantSignalsHappyPath:
     def _isolate_offline_providers(self, monkeypatch):
         """Isolate happy-path unit tests from live SEC Form 4, Nasdaq, and market network calls."""
         monkeypatch.setattr(
-            "tools.market.equity_quant_tool.compute_canonical_insider_conviction",
+            "tools.market.equity_analysis.inputs.compute_canonical_insider_conviction",
             lambda *args, **kwargs: (None, []),
         )
         fake_terminal_service = MagicMock()
@@ -101,32 +101,32 @@ class TestComputeEquityQuantSignalsHappyPath:
             lambda *args, **kwargs: fake_terminal_service,
         )
         monkeypatch.setattr(
-            "tools.market.equity_quant_tool.compute_tactical_setup",
+            "tools.market.equity_analysis.inputs.compute_tactical_setup",
             lambda *args, **kwargs: (None, []),
         )
         monkeypatch.setattr(
-            "tools.market.guidance_engine.extract_verified_earnings_guidance",
+            "tools.market.equity_analysis.inputs.extract_verified_earnings_guidance",
             lambda *args, **kwargs: (None, []),
         )
         monkeypatch.setattr(
-            "tools.market.equity_quant_tool.load_latest_macro_regime_context",
+            "tools.market.equity_analysis.inputs.load_latest_macro_regime_context",
             lambda: None,
         )
 
-    @patch("tools.market.equity_quant_tool._get_price_history")
-    @patch("tools.market.equity_quant_tool.compute_smart_money_flags")
+    @patch("tools.market.equity_analysis.inputs._get_price_history")
+    @patch("tools.market.equity_analysis.inputs.compute_smart_money_flags")
     @patch("tools.market.equity_quant_tool.compute_dcf_valuation")
-    @patch("tools.market.equity_quant_tool.load_latest_macro_observables")
-    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
-    @patch("tools.market.equity_quant_tool.compute_price_percentile")
-    @patch("tools.market.equity_quant_tool.fetch_peer_metrics")
-    @patch("tools.market.equity_quant_tool.compute_technical_indicators")
-    @patch("tools.market.equity_quant_tool.compute_mdd")
-    @patch("tools.market.equity_quant_tool.compute_volatility")
-    @patch("tools.market.equity_quant_tool.compute_beta")
+    @patch("tools.market.equity_analysis.inputs.load_latest_macro_observables")
+    @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data")
+    @patch("tools.market.equity_analysis.inputs.compute_price_percentile")
+    @patch("tools.market.equity_analysis.inputs.fetch_peer_metrics")
+    @patch("tools.market.equity_analysis.inputs.compute_technical_indicators")
+    @patch("tools.market.equity_analysis.inputs.compute_mdd")
+    @patch("tools.market.equity_analysis.inputs.compute_volatility")
+    @patch("tools.market.equity_analysis.inputs.compute_beta")
     @patch("tools.market.company_data.yahoo_source.read_info")
-    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
-    @patch("tools.market.equity_quant_tool.resolve_asset")
+    @patch("tools.market.equity_analysis.inputs.get_financial_autopsy")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset")
     def test_returns_valid_quant_signals_json(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_peers, mock_pctile,
         mock_revisions, mock_macro_reg, mock_dcf, mock_smart_money, mock_history,
@@ -243,15 +243,15 @@ class TestComputeEquityQuantSignalsHappyPath:
             categorize_equity_flag(f) == EquityFlagCategory.INFO for f in signals.data_quality_flags
         ), signals.data_quality_flags
 
-    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
-    @patch("tools.market.equity_quant_tool.compute_price_percentile")
-    @patch("tools.market.equity_quant_tool.compute_technical_indicators")
-    @patch("tools.market.equity_quant_tool.compute_mdd")
-    @patch("tools.market.equity_quant_tool.compute_volatility")
-    @patch("tools.market.equity_quant_tool.compute_beta")
+    @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data")
+    @patch("tools.market.equity_analysis.inputs.compute_price_percentile")
+    @patch("tools.market.equity_analysis.inputs.compute_technical_indicators")
+    @patch("tools.market.equity_analysis.inputs.compute_mdd")
+    @patch("tools.market.equity_analysis.inputs.compute_volatility")
+    @patch("tools.market.equity_analysis.inputs.compute_beta")
     @patch("tools.market.company_data.yahoo_source.read_info")
-    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
-    @patch("tools.market.equity_quant_tool.resolve_asset")
+    @patch("tools.market.equity_analysis.inputs.get_financial_autopsy")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset")
     def test_th_market_uses_set_benchmark_not_gspc(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
@@ -270,15 +270,15 @@ class TestComputeEquityQuantSignalsHappyPath:
 
         mock_beta.assert_called_once_with("PTT", benchmark="^SET.BK")
 
-    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
-    @patch("tools.market.equity_quant_tool.compute_price_percentile")
-    @patch("tools.market.equity_quant_tool.compute_technical_indicators")
-    @patch("tools.market.equity_quant_tool.compute_mdd")
-    @patch("tools.market.equity_quant_tool.compute_volatility")
-    @patch("tools.market.equity_quant_tool.compute_beta")
+    @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data")
+    @patch("tools.market.equity_analysis.inputs.compute_price_percentile")
+    @patch("tools.market.equity_analysis.inputs.compute_technical_indicators")
+    @patch("tools.market.equity_analysis.inputs.compute_mdd")
+    @patch("tools.market.equity_analysis.inputs.compute_volatility")
+    @patch("tools.market.equity_analysis.inputs.compute_beta")
     @patch("tools.market.company_data.yahoo_source.read_info")
-    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
-    @patch("tools.market.equity_quant_tool.resolve_asset")
+    @patch("tools.market.equity_analysis.inputs.get_financial_autopsy")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset")
     def test_us_market_uses_gspc_benchmark(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
@@ -297,15 +297,15 @@ class TestComputeEquityQuantSignalsHappyPath:
 
         mock_beta.assert_called_once_with("AAPL", benchmark="^GSPC")
 
-    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
-    @patch("tools.market.equity_quant_tool.compute_price_percentile")
-    @patch("tools.market.equity_quant_tool.compute_technical_indicators")
-    @patch("tools.market.equity_quant_tool.compute_mdd")
-    @patch("tools.market.equity_quant_tool.compute_volatility")
-    @patch("tools.market.equity_quant_tool.compute_beta")
+    @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data")
+    @patch("tools.market.equity_analysis.inputs.compute_price_percentile")
+    @patch("tools.market.equity_analysis.inputs.compute_technical_indicators")
+    @patch("tools.market.equity_analysis.inputs.compute_mdd")
+    @patch("tools.market.equity_analysis.inputs.compute_volatility")
+    @patch("tools.market.equity_analysis.inputs.compute_beta")
     @patch("tools.market.company_data.yahoo_source.read_info")
-    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
-    @patch("tools.market.equity_quant_tool.resolve_asset")
+    @patch("tools.market.equity_analysis.inputs.get_financial_autopsy")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset")
     def test_low_solvency_score_flagged_and_excluded_from_composite(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
@@ -340,15 +340,15 @@ class TestComputeEquityQuantSignalsHappyPath:
         # composite ต้องเท่ากันทั้งคู่ (value/quality/growth/momentum/dividend inputs เหมือนกันหมด)
         assert signals_high.composite_score == signals_low.composite_score
 
-    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data", return_value=(None, "missing_earnings_revision_data:earnings_momentum"))
-    @patch("tools.market.equity_quant_tool.compute_price_percentile", return_value=(None, None, _INVALID_QUALITY))
-    @patch("tools.market.equity_quant_tool.compute_technical_indicators", return_value=(None, _INVALID_QUALITY))
-    @patch("tools.market.equity_quant_tool.compute_mdd", return_value=(None, _INVALID_QUALITY))
-    @patch("tools.market.equity_quant_tool.compute_volatility", return_value=(None, _INVALID_QUALITY))
-    @patch("tools.market.equity_quant_tool.compute_beta", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data", return_value=(None, "missing_earnings_revision_data:earnings_momentum"))
+    @patch("tools.market.equity_analysis.inputs.compute_price_percentile", return_value=(None, None, _INVALID_QUALITY))
+    @patch("tools.market.equity_analysis.inputs.compute_technical_indicators", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.equity_analysis.inputs.compute_mdd", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.equity_analysis.inputs.compute_volatility", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.equity_analysis.inputs.compute_beta", return_value=(None, _INVALID_QUALITY))
     @patch("tools.market.company_data.yahoo_source.read_info", return_value={"quoteType": "EQUITY", "currentPrice": 200.0})
-    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
-    @patch("tools.market.equity_quant_tool.resolve_asset", return_value=_resolved_asset(ticker="COVERED"))
+    @patch("tools.market.equity_analysis.inputs.get_financial_autopsy")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset", return_value=_resolved_asset(ticker="COVERED"))
     def test_interest_coverage_is_of_the_last_four_quarters(self, mock_resolve, mock_autopsy, *_):
         accounts = _autopsy_result(ticker="COVERED")
         accounts.snapshot.ttm_period = FinancialAutopsyPeriod(
@@ -358,15 +358,15 @@ class TestComputeEquityQuantSignalsHappyPath:
         signals = json.loads(compute_equity_quant_signals.invoke({"ticker": "COVERED", "market": "US"}))
         assert signals["interest_coverage"] == 9.0  # the year: 850 over 50
 
-    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
-    @patch("tools.market.equity_quant_tool.compute_price_percentile")
-    @patch("tools.market.equity_quant_tool.compute_technical_indicators")
-    @patch("tools.market.equity_quant_tool.compute_mdd")
-    @patch("tools.market.equity_quant_tool.compute_volatility")
-    @patch("tools.market.equity_quant_tool.compute_beta")
+    @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data")
+    @patch("tools.market.equity_analysis.inputs.compute_price_percentile")
+    @patch("tools.market.equity_analysis.inputs.compute_technical_indicators")
+    @patch("tools.market.equity_analysis.inputs.compute_mdd")
+    @patch("tools.market.equity_analysis.inputs.compute_volatility")
+    @patch("tools.market.equity_analysis.inputs.compute_beta")
     @patch("tools.market.company_data.yahoo_source.read_info")
-    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
-    @patch("tools.market.equity_quant_tool.resolve_asset")
+    @patch("tools.market.equity_analysis.inputs.get_financial_autopsy")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset")
     def test_negative_pe_flags_instead_of_scoring(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
@@ -392,15 +392,15 @@ class TestComputeEquityQuantSignalsHappyPath:
         assert "insufficient_trading_history:technical_indicators" in signals.data_quality_flags
 
 
-    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
-    @patch("tools.market.equity_quant_tool.compute_price_percentile")
-    @patch("tools.market.equity_quant_tool.compute_technical_indicators")
-    @patch("tools.market.equity_quant_tool.compute_mdd")
-    @patch("tools.market.equity_quant_tool.compute_volatility")
-    @patch("tools.market.equity_quant_tool.compute_beta")
+    @patch("tools.market.equity_analysis.inputs.fetch_earnings_revision_data")
+    @patch("tools.market.equity_analysis.inputs.compute_price_percentile")
+    @patch("tools.market.equity_analysis.inputs.compute_technical_indicators")
+    @patch("tools.market.equity_analysis.inputs.compute_mdd")
+    @patch("tools.market.equity_analysis.inputs.compute_volatility")
+    @patch("tools.market.equity_analysis.inputs.compute_beta")
     @patch("tools.market.company_data.yahoo_source.read_info")
-    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
-    @patch("tools.market.equity_quant_tool.resolve_asset")
+    @patch("tools.market.equity_analysis.inputs.get_financial_autopsy")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset")
     def test_zero_pe_is_kept_and_not_replaced_by_another_source(
         self, mock_resolve, mock_autopsy, mock_info, mock_beta, mock_vol, mock_mdd, mock_tech, mock_pctile,
         mock_revisions,
@@ -445,7 +445,7 @@ class TestGetInfoCached:
 
 
 class TestComputeEquityQuantSignalsErrorPath:
-    @patch("tools.market.equity_quant_tool.resolve_asset")
+    @patch("tools.market.equity_analysis.inputs.resolve_asset")
     def test_exception_returns_error_string_not_raise(self, mock_resolve):
         mock_resolve.side_effect = RuntimeError("boom")
         result = compute_equity_quant_signals.invoke({"ticker": "BROKEN", "market": "US"})
@@ -457,7 +457,7 @@ class TestDuPontAndSloanAutopsyIntegration:
 
     def _run_with_periods(self, monkeypatch, periods):
         monkeypatch.setattr(
-            "tools.market.equity_quant_tool.resolve_asset",
+            "tools.market.equity_analysis.inputs.resolve_asset",
             lambda ticker, market_hint="US": _resolved_asset(ticker, market_hint),
         )
         snapshot = FinancialAutopsySnapshot(
@@ -473,31 +473,31 @@ class TestDuPontAndSloanAutopsyIntegration:
             period_type=periods[0].period_type if periods else "annual",
         )
         monkeypatch.setattr(
-            "tools.market.equity_quant_tool.get_financial_autopsy",
+            "tools.market.equity_analysis.inputs.get_financial_autopsy",
             lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=snapshot),
         )
         monkeypatch.setattr(
             "tools.market.company_data.yahoo_source.read_info",
             lambda sym: {"shortName": "DuPont Co", "currentPrice": 100.0, "numberOfAnalystOpinions": 5},
         )
-        monkeypatch.setattr("tools.market.equity_quant_tool._get_price_history", lambda *args, **kwargs: pd.DataFrame())
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_beta", lambda *args, **kwargs: (1.0, _VALID_QUALITY))
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_volatility", lambda *args, **kwargs: (20.0, _VALID_QUALITY))
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_mdd", lambda *args, **kwargs: (-10.0, _VALID_QUALITY))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs._get_price_history", lambda *args, **kwargs: pd.DataFrame())
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_beta", lambda *args, **kwargs: (1.0, _VALID_QUALITY))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_volatility", lambda *args, **kwargs: (20.0, _VALID_QUALITY))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_mdd", lambda *args, **kwargs: (-10.0, _VALID_QUALITY))
         monkeypatch.setattr(
-            "tools.market.equity_quant_tool.compute_technical_indicators",
+            "tools.market.equity_analysis.inputs.compute_technical_indicators",
             lambda *args, **kwargs: ({"rsi_14": 50.0, "macd_signal": "neutral"}, _VALID_QUALITY),
         )
-        monkeypatch.setattr("tools.market.equity_quant_tool.fetch_peer_metrics", lambda *args, **kwargs: [])
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_price_percentile", lambda *args, **kwargs: (50.0, 0.0, _VALID_QUALITY))
-        monkeypatch.setattr("tools.market.equity_quant_tool.fetch_earnings_revision_data", lambda *args, **kwargs: (None, None))
-        monkeypatch.setattr("tools.market.equity_quant_tool.load_latest_macro_observables", lambda: {})
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.fetch_peer_metrics", lambda *args, **kwargs: [])
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_price_percentile", lambda *args, **kwargs: (50.0, 0.0, _VALID_QUALITY))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.fetch_earnings_revision_data", lambda *args, **kwargs: (None, None))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_observables", lambda: {})
         monkeypatch.setattr("tools.market.equity_quant_tool.compute_dcf_valuation", lambda *args, **kwargs: (None, []))
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
-        monkeypatch.setattr("tools.market.equity_quant_tool.compute_tactical_setup", lambda *args, **kwargs: (None, []))
-        monkeypatch.setattr("tools.market.guidance_engine.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, []))
-        monkeypatch.setattr("tools.market.equity_quant_tool.load_latest_macro_regime_context", lambda: None)
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_tactical_setup", lambda *args, **kwargs: (None, []))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, []))
+        monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_regime_context", lambda: None)
         raw = compute_equity_quant_signals.invoke({"ticker": "DUPONTCO", "market": "US"})
         return QuantSignals.model_validate(json.loads(raw))
 
@@ -610,7 +610,7 @@ class TestDuPontAndSloanAutopsyIntegration:
 
 def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
     """Step 3.4: Signal maturity embargo guard, consensus gap, and PIT bands are wired into quant tool."""
-    monkeypatch.setattr("tools.market.equity_quant_tool.resolve_asset", lambda ticker, market_hint="US": _resolved_asset(ticker, market_hint))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.resolve_asset", lambda ticker, market_hint="US": _resolved_asset(ticker, market_hint))
     immature_snapshot = FinancialAutopsySnapshot(
         ticker="IMMATURE",
         provider_symbol="IMMATURE",
@@ -634,43 +634,43 @@ def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
         period_type="annual",
     )
     monkeypatch.setattr(
-        "tools.market.equity_quant_tool.get_financial_autopsy",
+        "tools.market.equity_analysis.inputs.get_financial_autopsy",
         lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=immature_snapshot),
     )
     monkeypatch.setattr("tools.market.company_data.yahoo_source.read_info", lambda sym: {"shortName": "Immature Co", "currentPrice": 50.0})
     dates = pd.date_range(end=pd.Timestamp("2026-07-01", tz="UTC"), periods=10, freq="B")
     monkeypatch.setattr(
-        "tools.market.equity_quant_tool._get_price_history",
+        "tools.market.equity_analysis.inputs._get_price_history",
         lambda *args, **kwargs: pd.DataFrame(
             {"Close": [50.0] * len(dates), "High": [51.0] * len(dates), "Low": [49.0] * len(dates), "Open": [50.0] * len(dates), "Volume": [1000] * len(dates)},
             index=dates,
         ),
     )
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_beta", lambda *args, **kwargs: (1.0, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_volatility", lambda *args, **kwargs: (20.0, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_mdd", lambda *args, **kwargs: (-10.0, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_technical_indicators", lambda *args, **kwargs: ({"rsi_14": 50.0, "macd_signal": "neutral"}, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.fetch_peer_metrics", lambda *args, **kwargs: [])
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_price_percentile", lambda *args, **kwargs: (50.0, 0.0, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_beta", lambda *args, **kwargs: (1.0, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_volatility", lambda *args, **kwargs: (20.0, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_mdd", lambda *args, **kwargs: (-10.0, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_technical_indicators", lambda *args, **kwargs: ({"rsi_14": 50.0, "macd_signal": "neutral"}, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.fetch_peer_metrics", lambda *args, **kwargs: [])
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_price_percentile", lambda *args, **kwargs: (50.0, 0.0, _VALID_QUALITY))
     monkeypatch.setattr(
-        "tools.market.equity_quant_tool.fetch_earnings_revision_data",
+        "tools.market.equity_analysis.inputs.fetch_earnings_revision_data",
         lambda *args, **kwargs: (
             {"up_last_30d": 3, "down_last_30d": 1, "estimate_current": 5.0, "estimate_30d_ago": 4.8, "revenue_growth_next_year_pct": 12.0},
             None,
         ),
     )
-    monkeypatch.setattr("tools.market.equity_quant_tool.load_latest_macro_observables", lambda: {})
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_observables", lambda: {})
     from schemas.micro_quant_schemas import ReverseDCFResult
     monkeypatch.setattr(
         "tools.market.equity_quant_tool.compute_institutional_reverse_dcf",
         lambda *args, **kwargs: (ReverseDCFResult(status="available", is_eligible=True, market_implied_growth_pct=18.0), []),
     )
     monkeypatch.setattr("tools.market.equity_quant_tool.compute_dcf_valuation", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_tactical_setup", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.guidance_engine.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.equity_quant_tool.load_latest_macro_regime_context", lambda: None)
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_tactical_setup", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_regime_context", lambda: None)
 
     raw = compute_equity_quant_signals.invoke({"ticker": "IMMATURE", "market": "US"})
     signals = QuantSignals.model_validate(json.loads(raw))
@@ -739,7 +739,7 @@ def test_dupont_and_sloan_scan_past_incomplete_latest_period(monkeypatch):
 def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(monkeypatch):
     """Outlier tax rates (>35% or <5%) normalize to statutory 21% US and wire industry/ttm to sector KPIs."""
     monkeypatch.setattr(
-        "tools.market.equity_quant_tool.resolve_asset",
+        "tools.market.equity_analysis.inputs.resolve_asset",
         lambda ticker, market_hint="US": _resolved_asset(ticker, market_hint),
     )
     periods = [
@@ -786,7 +786,7 @@ def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(m
         period_type="annual",
     )
     monkeypatch.setattr(
-        "tools.market.equity_quant_tool.get_financial_autopsy",
+        "tools.market.equity_analysis.inputs.get_financial_autopsy",
         lambda resolved: FinancialAutopsyFetchResult(asset=resolved, status="success", snapshot=snapshot),
     )
     monkeypatch.setattr(
@@ -800,15 +800,15 @@ def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(m
             "totalDebt": 20_000.0,
         },
     )
-    monkeypatch.setattr("tools.market.equity_quant_tool._get_price_history", lambda *args, **kwargs: pd.DataFrame())
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_beta", lambda *args, **kwargs: (1.2, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_volatility", lambda *args, **kwargs: (35.0, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_mdd", lambda *args, **kwargs: (-30.0, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_technical_indicators", lambda *args, **kwargs: ({"rsi_14": 50.0, "macd_signal": "neutral"}, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.fetch_peer_metrics", lambda *args, **kwargs: [])
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_price_percentile", lambda *args, **kwargs: (50.0, 0.0, _VALID_QUALITY))
-    monkeypatch.setattr("tools.market.equity_quant_tool.fetch_earnings_revision_data", lambda *args, **kwargs: (None, None))
-    monkeypatch.setattr("tools.market.equity_quant_tool.load_latest_macro_observables", lambda: {})
+    monkeypatch.setattr("tools.market.equity_analysis.inputs._get_price_history", lambda *args, **kwargs: pd.DataFrame())
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_beta", lambda *args, **kwargs: (1.2, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_volatility", lambda *args, **kwargs: (35.0, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_mdd", lambda *args, **kwargs: (-30.0, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_technical_indicators", lambda *args, **kwargs: ({"rsi_14": 50.0, "macd_signal": "neutral"}, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.fetch_peer_metrics", lambda *args, **kwargs: [])
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_price_percentile", lambda *args, **kwargs: (50.0, 0.0, _VALID_QUALITY))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.fetch_earnings_revision_data", lambda *args, **kwargs: (None, None))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_observables", lambda: {})
 
     captured_dcf_kwargs = {}
     def _fake_dcf(**kwargs):
@@ -816,11 +816,11 @@ def test_tax_rate_outlier_normalized_to_statutory_and_semi_industry_kpis_wired(m
         return (None, [])
 
     monkeypatch.setattr("tools.market.equity_quant_tool.compute_dcf_valuation", _fake_dcf)
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.equity_quant_tool.compute_tactical_setup", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.guidance_engine.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.equity_quant_tool.load_latest_macro_regime_context", lambda: None)
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_tactical_setup", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_regime_context", lambda: None)
 
     raw = compute_equity_quant_signals.invoke({"ticker": "INTC", "market": "US"})
     signals = QuantSignals.model_validate(json.loads(raw))

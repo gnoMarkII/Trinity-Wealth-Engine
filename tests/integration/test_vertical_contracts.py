@@ -377,7 +377,8 @@ def test_flow2_performance_service_fx_entitlement_and_csv_roundtrip(isolated_por
 
 def test_flow3_autopsy_to_dupont_sloan_waterfall_and_quant_signals_json(monkeypatch, tmp_vault):
     """FinancialAutopsySnapshot flows through real dupont_accrual + quant_scoring + QuantSignals JSON."""
-    from tools.market import equity_quant_tool as eqt
+    from tools.market.equity_analysis import inputs
+    from tools.market.equity_quant_tool import compute_equity_quant_signals
     from tools.market.company_data import yahoo_source
 
 
@@ -462,8 +463,8 @@ def test_flow3_autopsy_to_dupont_sloan_waterfall_and_quant_signals_json(monkeypa
 
     # Monkeypatch ONLY external I/O fetchers; leave dupont_accrual, quant_scoring,
     # signal_audit, evidence_manifest_builder, equity_rules_engine completely unmocked.
-    monkeypatch.setattr(eqt, "resolve_asset", lambda *args, **kwargs: resolved)
-    monkeypatch.setattr(eqt, "get_financial_autopsy", lambda *args, **kwargs: autopsy_res)
+    monkeypatch.setattr(inputs, "resolve_asset", lambda *args, **kwargs: resolved)
+    monkeypatch.setattr(inputs, "get_financial_autopsy", lambda *args, **kwargs: autopsy_res)
     monkeypatch.setattr(
         yahoo_source,
         "read_info",
@@ -495,21 +496,21 @@ def test_flow3_autopsy_to_dupont_sloan_waterfall_and_quant_signals_json(monkeypa
             "bookValue": 5.0,
         },
     )
-    monkeypatch.setattr(eqt, "_get_price_history", lambda *args, **kwargs: df_1y)
-    monkeypatch.setattr(eqt, "compute_beta", lambda *args, **kwargs: (1.15, valid_q))
-    monkeypatch.setattr(eqt, "compute_volatility", lambda *args, **kwargs: (22.5, valid_q))
-    monkeypatch.setattr(eqt, "compute_mdd", lambda *args, **kwargs: (-18.0, valid_q))
+    monkeypatch.setattr(inputs, "_get_price_history", lambda *args, **kwargs: df_1y)
+    monkeypatch.setattr(inputs, "compute_beta", lambda *args, **kwargs: (1.15, valid_q))
+    monkeypatch.setattr(inputs, "compute_volatility", lambda *args, **kwargs: (22.5, valid_q))
+    monkeypatch.setattr(inputs, "compute_mdd", lambda *args, **kwargs: (-18.0, valid_q))
     monkeypatch.setattr(
-        eqt,
+        inputs,
         "compute_technical_indicators",
         lambda *args, **kwargs: ({"rsi_14": 58.0, "macd_signal": "bullish"}, valid_q),
     )
-    monkeypatch.setattr(eqt, "compute_price_percentile", lambda *args, **kwargs: (62.0, 0.5, valid_q))
-    monkeypatch.setattr(eqt, "fetch_peer_metrics", lambda *args, **kwargs: [])
-    monkeypatch.setattr(eqt, "fetch_earnings_revision_data", lambda *args, **kwargs: (None, None))
-    monkeypatch.setattr(eqt, "load_latest_macro_observables", lambda: {})
+    monkeypatch.setattr(inputs, "compute_price_percentile", lambda *args, **kwargs: (62.0, 0.5, valid_q))
+    monkeypatch.setattr(inputs, "fetch_peer_metrics", lambda *args, **kwargs: [])
+    monkeypatch.setattr(inputs, "fetch_earnings_revision_data", lambda *args, **kwargs: (None, None))
+    monkeypatch.setattr(inputs, "load_latest_macro_observables", lambda: {})
     monkeypatch.setattr(
-        eqt,
+        inputs,
         "compute_canonical_insider_conviction",
         lambda *args, **kwargs: (
             InsiderConviction(
@@ -521,9 +522,9 @@ def test_flow3_autopsy_to_dupont_sloan_waterfall_and_quant_signals_json(monkeypa
             [],
         ),
     )
-    monkeypatch.setattr(eqt, "load_latest_macro_regime_context", lambda: None)
+    monkeypatch.setattr(inputs, "load_latest_macro_regime_context", lambda: None)
     monkeypatch.setattr(
-        "tools.market.guidance_engine.extract_verified_earnings_guidance",
+        "tools.market.equity_analysis.inputs.extract_verified_earnings_guidance",
         lambda *args, **kwargs: (None, []),
     )
     # Fail loudly if any hidden yfinance network call escapes isolation
@@ -532,7 +533,7 @@ def test_flow3_autopsy_to_dupont_sloan_waterfall_and_quant_signals_json(monkeypa
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("unexpected yfinance.Ticker call")),
     )
 
-    raw_json = eqt.compute_equity_quant_signals.func(ticker="ACME", market="US")
+    raw_json = compute_equity_quant_signals.func(ticker="ACME", market="US")
     signals = QuantSignals.model_validate_json(raw_json)
 
     assert signals.ticker == "ACME"

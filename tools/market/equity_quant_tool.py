@@ -5,39 +5,22 @@
 ticker/market จาก instruction แล้วส่งต่อผลลัพธ์ดิบกลับไปเท่านั้น (ดู prompts/skills/equity_quant/SKILL.md)
 """
 import math
-import os
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
 from langchain_core.tools import tool
 
-from core.data_health import check
 from core.logger import get_logger
 from schemas.micro_quant_schemas import QuantSignals, ReverseDCFResult
-from tools.market.asset_resolver import resolve_asset
-from tools.market.financial_autopsy import (
-    calculate_piotroski_f_score, get_financial_autopsy, interest_and_profit, lasting_operating_income,
-)
+from tools.market.financial_autopsy import calculate_piotroski_f_score, interest_and_profit, lasting_operating_income
 from core.equity_analytics.erp_policy import us_erp_policy
 from core.equity_analytics.industry_betas import bottom_up_beta
 from tools.market.industry_beta_map import BOTTOM_UP_EXCLUDED_SECTORS, resolve_damodaran_industry
-from core.company_data.models import Part
-from tools.market.company_data.bootstrap import get_company_data
 from tools.market.company_data.yearly_margins import cycle_margin
 from tools.market.company_facts_source import read_company_facts
-from tools.market.latest_price import get_latest_price
-from tools.market.fundamentals_currency import normalize_fundamentals
 from tools.market.quant_engine import (
-    compute_beta,
-    compute_volatility,
-    compute_mdd,
-    compute_technical_indicators,
-    compute_growth_rates,
-    compute_price_percentile,
-    create_atomic_market_snapshot,
-    _get_price_history,
-    compute_amihud_illiquidity_20d_with_metadata,
+    compute_growth_rates, create_atomic_market_snapshot, compute_amihud_illiquidity_20d_with_metadata,
 )
 from tools.market.quant_scoring import (
     compute_value_score,
@@ -56,7 +39,6 @@ from tools.market.quant_scoring import (
 )
 from core.equity_analytics.company_facts import check_share_count, checked_book_value, ev_to_ebitda
 from core.equity_analytics.cash_earnings import amortization_addback_pct, fcf_after_sbc, operating_invested_capital
-from core.equity_analytics.management_credibility import CredibilityAssessment, assess_management_credibility
 from core.equity_analytics.sector_policy import (
     LENDER_SECTOR, is_asset_light_financial, is_balance_sheet_business, is_balance_sheet_sector, is_managed_care,
     lends_like_a_bank,
@@ -67,12 +49,8 @@ from core.equity_analytics.dupont_accrual import (
 )
 from core.equity_analytics.signal_audit import audit_signal_maturity
 from tools.market.consensus_engine import compute_horizon_matched_expectation_gap
-from tools.market.pit_fundamentals_ledger import compute_pit_multiple_bands
-from tools.market.peer_valuation import fetch_peer_metrics, compute_peer_relative_score
-from tools.market.earnings_momentum import fetch_earnings_revision_data, compute_earnings_revision_score
-from tools.macro.evaluation import load_latest_macro_observables
-from tools.macro.valuation import _find_dgs10_in_observables
-from schemas.macro_schemas import MarketObservable
+from tools.market.peer_valuation import compute_peer_relative_score
+from tools.market.earnings_momentum import compute_earnings_revision_score
 from tools.market.dcf_valuation import (
     capm_erp_pct,
     compute_dcf_valuation,
@@ -80,17 +58,15 @@ from tools.market.dcf_valuation import (
     compute_institutional_reverse_dcf,
     is_dcf_excluded_sector,
 )
-from tools.market.ownership import compute_smart_money_flags, compute_canonical_insider_conviction
-from tools.market.technical import compute_tactical_setup
 from tools.market.sector_kpi_engine import compute_sector_kpis
-from tools.market.equity_rules_engine import compute_deterministic_scorecard, load_latest_macro_regime_context
+from tools.market.equity_analysis.inputs import fetch_company, fetch_prices, fetch_surroundings
+from tools.market.equity_analysis.numbers import to_dec, to_float, two_decimals
+from tools.market.equity_rules_engine import compute_deterministic_scorecard
 
 log = get_logger(__name__)
 
 # Below this |correlation| a daily regression beta is noise (R^2 < 9 %): use a bottom-up beta.
 LOW_BETA_CORRELATION = 0.30
-# ThaiDEX SET50 ETF: daily history exists on Yahoo while ^SET.BK returns a single bar.
-TH_BETA_PROXY_BENCHMARK = "TDEX.BK"
 
 SHARE_COUNT_CONFLICT_REASON = "จำนวนหุ้นจาก Yahoo ไม่ตรงทั้งกับงบดุลและกับกำไรต่อหุ้น จึงประเมินมูลค่าต่อหุ้นไม่ได้"
 COMPANY_DATA_TOO_OLD_REASON = "ดึงข้อมูลบริษัทใหม่จาก Yahoo ไม่ได้ และของเดิมเก่าเกินกว่าจะบอกว่าหุ้นถูกหรือแพง"
@@ -99,48 +75,6 @@ SHARE_COUNT_FLAGS = {
     "partly_confirmed": "share_count_partly_confirmed:market_data",
     "unchecked": "share_count_unchecked:market_data",
 }
-
-
-def _management_credibility_assessment(ticker: str) -> Optional[CredibilityAssessment]:
-    """Promise-ledger credibility for the scorecard (penalty only); None when no ledger is cached."""
-    from core.promise_check.scoring import compute_promise_scores
-    from tools.market.adapters.transcript_vault_adapter import read_promise_ledger_if_present
-
-    ledger = read_promise_ledger_if_present(ticker)
-    if not ledger:
-        return None
-    try:
-        scores = compute_promise_scores(ledger)
-    except Exception as exc:  # a malformed ledger must not break the analysis
-        log.warning("[CREDIBILITY] | ledger scoring failed | %s: %s", ticker, exc)
-        return None
-    call_dates = []
-    for call in ledger.get("calls") or []:
-        if call.get("retired") or call.get("status") != "ok":
-            continue
-        try:
-            call_dates.append(datetime.strptime(str(call.get("date"))[:10], "%Y-%m-%d").date())
-        except ValueError:
-            continue
-    return assess_management_credibility(
-        scores.get("credibility"), scores.get("confidence"),
-        max(call_dates) if call_dates else None, datetime.now(timezone.utc).date(),
-    )
-
-
-def _to_float(value: Optional[Decimal]) -> Optional[float]:
-    return float(value) if value is not None else None
-
-
-def _to_dec(value: Optional[float]) -> Optional[Decimal]:
-    """Statement value as Decimal; None for missing or non-finite numbers."""
-    if value is None:
-        return None
-    try:
-        d = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
-    return d if d.is_finite() else None
 
 
 def _newest_quarter_growth(info: dict, from_accounts: Optional[dict]) -> Optional[dict]:
@@ -158,12 +92,6 @@ def _newest_quarter_growth(info: dict, from_accounts: Optional[dict]) -> Optiona
         "quarters": 1,
         "period_end": ended.isoformat(),
     }
-
-
-def _two_decimals(value: Optional[float]) -> Optional[float]:
-    """Only for what is shown: scores are worked out from the figure as it came."""
-    amount = _to_dec(value)
-    return None if amount is None else float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def _ma_cross_label(ma50: Optional[float], ma200: Optional[float]) -> Optional[str]:
@@ -208,70 +136,26 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         str: JSON string ของ EquityQuantSignals ที่คำนวณแบบ deterministic หรือข้อความ Error.
     """
     try:
-        resolved = resolve_asset(ticker, market_hint=market)
-        provider_symbol = resolved.provider_symbol or ticker.strip().upper()
-
-        autopsy_result = get_financial_autopsy(resolved)
-        autopsy = autopsy_result.snapshot
-
-        data_ids = dict(autopsy.data_ids) if autopsy else {}
-        old_parts = dict(autopsy.old_parts) if autopsy else {}
-        may_judge_price = autopsy.may_judge_price if autopsy else True
-        company_flags: list[str] = []
-        try:
-            profile = get_company_data().get(provider_symbol, Part.PROFILE)
-            info = profile.content
-            data_ids[Part.PROFILE.value] = profile.id
-            if profile.is_old:
-                old_parts[Part.PROFILE.value] = profile.day
-                may_judge_price = may_judge_price and profile.may_judge_price(datetime.now(timezone.utc))
-            elif not profile.is_whole:
-                company_flags.append("company_data_half:profile")
-        except Exception as e:
-            log.warning("compute_equity_quant_signals: no company data for %s: %s", provider_symbol, e)
-            info = {}
-
-        company_flags += [f"company_data_old:{part}:{day}" for part, day in sorted(old_parts.items())]
-        if autopsy and autopsy.ttm_period and autopsy.filed_on:
-            company_flags.append(f"accounts_from_sec:{autopsy.ttm_period.fiscal_period_end[:10]}:{autopsy.filed_on}")
-        if autopsy and autopsy.one_off_gain:
-            gain = autopsy.one_off_gain
-            sizes = [gain.reported] if gain.taken_out is None else [gain.reported, gain.taken_out]
-            company_flags.append(":".join((
-                "one_off_gain_unclear" if gain.taken_out is None else "one_off_gain_left_out", gain.period_end,
-                *(f"{size / 1e6:.0f}" for size in sizes),
-            )))
-        if not may_judge_price:
-            company_flags.append("company_data_too_old:valuation")
-
-        # Reporting-currency basis: every money figure must be in the trading
-        # currency before it meets price/market cap (ADRs, USD-reporting SET names).
-        fundamentals_ccy = normalize_fundamentals(
-            info, autopsy, market_currency="THB" if market == "TH" else "USD"
-        )
-        info = fundamentals_ccy.info
-        autopsy = fundamentals_ccy.autopsy
-        currency_blocked = not fundamentals_ccy.basis.is_usable
+        company = fetch_company(ticker, market)
+        prices = fetch_prices(company)
+        info, autopsy, provider_symbol = company.info, company.autopsy, company.provider_symbol
+        may_judge_price, currency_blocked = company.may_judge_price, company.currency_blocked
+        company_flags = list(company.flags)
         facts = read_company_facts(info)
 
         # 0. Atomic Market Snapshot — Single Source of Truth for Price & Market Cap
-        df_1y = None
-        try:
-            df_1y = _get_price_history(provider_symbol, "1y")
-        except Exception as e:
-            log.warning("compute_equity_quant_signals: _get_price_history failed for %s: %s", provider_symbol, e)
 
         atomic_snapshot, snapshot_flags = create_atomic_market_snapshot(
             provider_symbol=provider_symbol,
-            df_1y=df_1y,
+            df_1y=prices.year,
             info=info,
             market=market,
-            quote_price=get_latest_price(provider_symbol) if df_1y is None or df_1y.empty else None,
+            quote_price=prices.quote_price,
         )
         analysis_price = atomic_snapshot.analysis_price
         share_check = check_share_count(
             facts.whole_company_shares,
-            _to_dec(autopsy.periods[0].shares_outstanding) if (autopsy and autopsy.periods) else None,
+            to_dec(autopsy.periods[0].shares_outstanding) if (autopsy and autopsy.periods) else None,
             None if currency_blocked else facts.trailing_net_income,
             facts.trailing_eps,
         )
@@ -286,7 +170,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 provider_symbol, share_check.balance_sheet_ratio, share_check.earnings_ratio,
             )
         valuation_block = (
-            f"currency_basis_unusable:{fundamentals_ccy.basis.status}" if currency_blocked
+            f"currency_basis_unusable:{company.currency.basis.status}" if currency_blocked
             else "share_count_conflict" if share_check.status == "conflict"
             else "company_data_too_old" if not may_judge_price
             else None
@@ -298,32 +182,20 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         analysis_mcap = atomic_snapshot.market_cap
         shares_out = atomic_snapshot.shares_outstanding
         # Lender = financial-sector name with a loan book; card networks/exchanges are valued like industrials.
-        asset_light_financial = is_asset_light_financial(resolved.raw_symbol)
+        asset_light_financial = is_asset_light_financial(company.raw_symbol)
         latest_p = autopsy.periods[0] if (autopsy and autopsy.periods) else None
-        total_debt_raw = _to_float(facts.total_debt) or (latest_p.total_debt if (latest_p and not currency_blocked) else None)
+        total_debt_raw = to_float(facts.total_debt) or (latest_p.total_debt if (latest_p and not currency_blocked) else None)
         interest_exp, interest_period_ebit = interest_and_profit(autopsy) if latest_p else (info.get("interestExpense"), None)
         if latest_p and not currency_blocked and not asset_light_financial and not is_balance_sheet_sector(info.get("sector")) and lends_like_a_bank(
-            *map(_to_dec, (interest_exp, interest_period_ebit, total_debt_raw, latest_p.current_assets, latest_p.total_revenue))
+            *map(to_dec, (interest_exp, interest_period_ebit, total_debt_raw, latest_p.current_assets, latest_p.total_revenue))
         ):
             # From here on every rule for lenders applies: no free cash flow value, no EV, financial peers.
             info = {**info, "sector": LENDER_SECTOR}
             company_flags.append(f"lends_like_a_bank:{abs(interest_exp) / 1e6:.0f}:{(total_debt_raw or 0.0) / 1e6:.0f}")
         is_lender = info.get("sector") in BOTTOM_UP_EXCLUDED_SECTORS and not asset_light_financial
 
-        benchmark = "^SET.BK" if market == "TH" else "^GSPC"
-        beta, beta_q = compute_beta(provider_symbol, benchmark=benchmark)
-        beta_benchmark_flags: list[str] = []
-        if market == "TH" and beta is None:
-            # Yahoo serves only the latest bar for ^SET.BK; the SET50 tracker ETF stands in, flagged.
-            proxy_beta, proxy_q = compute_beta(provider_symbol, benchmark=TH_BETA_PROXY_BENCHMARK)
-            if proxy_beta is not None:
-                beta, beta_q, benchmark = proxy_beta, proxy_q, TH_BETA_PROXY_BENCHMARK
-                beta_benchmark_flags.append("beta_benchmark_proxy:beta")
-        volatility_pct, vol_q = compute_volatility(provider_symbol)
-        mdd_pct, mdd_q = compute_mdd(provider_symbol)
-        tech, tech_q = compute_technical_indicators(provider_symbol)
         amihud_meta = compute_amihud_illiquidity_20d_with_metadata(
-            df_1y,
+            prices.year,
             currency="THB" if market == "TH" else "USD",
         )
         amihud_illiquidity_20d = amihud_meta["value"]
@@ -331,7 +203,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         company_name = info.get("shortName")
         peer_sector = info.get("sector")
 
-        ebitda_raw, cash_raw = _to_float(facts.ebitda), _to_float(facts.cash)
+        ebitda_raw, cash_raw = to_float(facts.ebitda), to_float(facts.cash)
         # Book non-controlling interest from the latest balance sheet (already in trading currency).
         minority_interest_raw = (
             float(latest_p.minority_interest)
@@ -340,23 +212,24 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         )
 
         pe, forward_pe, trailing_eps, forward_eps = map(
-            _to_float, (facts.trailing_pe, facts.forward_pe, facts.trailing_eps, facts.forward_eps)
+            to_float, (facts.trailing_pe, facts.forward_pe, facts.trailing_eps, facts.forward_eps)
         )
         book_value, book_value_from_accounts = checked_book_value(
             facts.book_value_per_share, facts.whole_company_shares,
-            _to_dec(latest_p.stockholders_equity) if (latest_p and not currency_blocked) else None,
+            to_dec(latest_p.stockholders_equity) if (latest_p and not currency_blocked) else None,
         )
-        pb = _to_float(facts.price_to_book)
+        pb = to_float(facts.price_to_book)
         if book_value_from_accounts:
             pb = round(analysis_price / float(book_value), 2) if analysis_price else None
         if share_check.status == "conflict" or (pb is not None and pb <= 0):
             pb = None
         # A lender's or insurer's cash belongs to its customers, so it cannot be taken off the price.
         ev_ratio = None if (currency_blocked or is_lender) else ev_to_ebitda(
-            _to_dec(analysis_mcap), _to_dec(total_debt_raw), facts.cash, _to_dec(minority_interest_raw), facts.ebitda,
+            to_dec(analysis_mcap), to_dec(total_debt_raw), facts.cash, to_dec(minority_interest_raw), facts.ebitda,
         )
         ev_ebitda = round(float(ev_ratio), 2) if ev_ratio is not None else None
         judged_pe = pe if may_judge_price else None
+        around = fetch_surroundings(company, prices, info, analysis_price, judged_pe)
         value_score, value_flag = compute_value_score(
             judged_pe, *((pb, ev_ebitda) if may_judge_price else (None, None)),
             # Bank P/E 7-18 and P/B bands do not fit fee-based networks/exchanges: use the general bands.
@@ -404,17 +277,17 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 growth_rates["revenue_growth_yoy_pct"], growth_rates["net_income_growth_yoy_pct"]
             )
 
-        if tech_q is not None and not tech_q.is_valid:
+        if prices.technicals_quality is not None and not prices.technicals_quality.is_valid:
             rsi_14 = None
             macd_signal = None
             ma_cross = None
         else:
-            rsi_14 = tech.get("rsi_14") if tech else None
-            macd_signal = tech.get("macd_signal") if tech else None
+            rsi_14 = prices.technicals.get("rsi_14") if prices.technicals else None
+            macd_signal = prices.technicals.get("macd_signal") if prices.technicals else None
             ma_cross = _ma_cross_label(info.get("fiftyDayAverage"), info.get("twoHundredDayAverage"))
         momentum_score, momentum_flag = compute_momentum_score(rsi_14, macd_signal, ma_cross)
 
-        dividend_yield_raw = _to_float(facts.dividend_yield_at(_to_dec(analysis_price)))
+        dividend_yield_raw = to_float(facts.dividend_yield_at(to_dec(analysis_price)))
         dividend_yield_pct = dividend_yield_raw * 100 if dividend_yield_raw is not None else None
         # Payout must cover the same trailing window as the TTM dividend yield; annual only as fallback.
         ttm_payout = autopsy.ttm_period.payout_ratio_pct if (autopsy and getattr(autopsy, "ttm_period", None)) else None
@@ -425,7 +298,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             payout_ratio_pct = 0.0
         dividend_score, dividend_flag = compute_dividend_score(dividend_yield_pct, payout_ratio_pct)
 
-        de_ratio_pct = _to_float(facts.debt_to_equity_pct)
+        de_ratio_pct = to_float(facts.debt_to_equity_pct)
         current_ratio = info.get("currentRatio")
         solvency_score, solvency_flag = compute_solvency_score(de_ratio_pct, current_ratio)
 
@@ -448,17 +321,12 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         )
 
         # Peer/Sector Relative Valuation — Contextual เท่านั้น ไม่รวมใน composite_score
-        peer_metrics = fetch_peer_metrics(peer_sector, exclude_ticker=resolved.raw_symbol, market=market)
-        peer_relative_score, pe_vs_peer_avg_pct, peer_count, peer_flag = compute_peer_relative_score(judged_pe, peer_metrics)
+        peer_relative_score, pe_vs_peer_avg_pct, peer_count, peer_flag = compute_peer_relative_score(judged_pe, around.peers)
 
-        # Historical Price Context — Contextual เท่านั้น ไม่รวมใน composite_score (ดู docstring
-        # compute_price_percentile: เป็น percentile ของราคา ไม่ใช่ Valuation Multiple)
-        price_percentile_5y, price_zscore_5y, price_pctile_q = compute_price_percentile(provider_symbol)
 
         # Earnings Momentum & Revisions — Contextual เท่านั้น ไม่รวมใน composite_score
-        revision_data, revision_fetch_flag = fetch_earnings_revision_data(provider_symbol)
         eps_revision_net_30d, eps_estimate_change_30d_pct, earnings_momentum_score, revision_score_flag = (
-            compute_earnings_revision_score(revision_data)
+            compute_earnings_revision_score(around.revisions)
         )
 
         # Cash Flow & Capital Quality
@@ -551,10 +419,10 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 # When acquired intangibles exceed the remaining book capital (ROP-style roll-ups),
                 # excluding them leaves nothing to divide by; fall back to excluding goodwill only.
                 op_capital = operating_invested_capital(
-                    _to_dec(roic_debt), _to_dec(roic_eq), _to_dec(roic_cash),
-                    _to_dec(latest_p.goodwill), _to_dec(latest_p.other_intangible_assets),
+                    to_dec(roic_debt), to_dec(roic_eq), to_dec(roic_cash),
+                    to_dec(latest_p.goodwill), to_dec(latest_p.other_intangible_assets),
                 ) or operating_invested_capital(
-                    _to_dec(roic_debt), _to_dec(roic_eq), _to_dec(roic_cash), _to_dec(latest_p.goodwill),
+                    to_dec(roic_debt), to_dec(roic_eq), to_dec(roic_cash), to_dec(latest_p.goodwill),
                 )
                 amort_annual = latest_p.amortization_of_intangibles or 0.0
                 if op_capital is not None:
@@ -586,46 +454,6 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # DCF Valuation Engine
         fcf_per_share = (fcf_raw / shares_out) if (fcf_raw is not None and shares_out is not None and shares_out > 0) else 0.0
-        macro_registry = load_latest_macro_observables()
-
-        # Ensure fresh 10Y yield for US equities if vault snapshot is stale (non-mock, non-test environment)
-        if market == "US" and "PYTEST_CURRENT_TEST" not in os.environ and isinstance(macro_registry, dict) and "MagicMock" not in type(macro_registry).__name__ and macro_registry:
-            now_dt = datetime.now(timezone.utc)
-            dgs10_val, dgs10_id = _find_dgs10_in_observables(list(macro_registry.values()))
-            obs_item = macro_registry.get(dgs10_id) if dgs10_id else None
-            obs_date_str = getattr(obs_item, "observed_at", None) if obs_item else None
-            is_dgs10_stale = True
-            if obs_date_str and isinstance(obs_date_str, str):
-                try:
-                    obs_d = datetime.strptime(obs_date_str[:10], "%Y-%m-%d").date()
-                    if (now_dt.date() - obs_d).days <= 7:
-                        is_dgs10_stale = False
-                except Exception:
-                    pass
-            if is_dgs10_stale and obs_item and getattr(obs_item, "source_file", "") != "mock" and "MagicMock" not in type(obs_item).__name__:
-                try:
-                    import yfinance as yf
-                    with check("macro.markets", "^TNX") as answer:
-                        tnx_ticker = yf.Ticker("^TNX")
-                        live_tnx = answer.got(tnx_ticker.fast_info.get("lastPrice"))
-                    if live_tnx and float(live_tnx) > 0:
-                        today_str = now_dt.strftime("%Y-%m-%d")
-                        macro_registry["obs_dgs10_live"] = MarketObservable(
-                            observable_id="obs_dgs10_live",
-                            asset_bucket="fixed_income",
-                            region="US",
-                            indicator="10-Year Treasury Constant Maturity Rate",
-                            value=f"{float(live_tnx):.2f}",
-                            unit="%",
-                            observed_at=today_str,
-                            source_file="live_market",
-                            provider="Yahoo Finance (^TNX)",
-                            confidence="high",
-                            is_valid=True,
-                            observable_type="economic_indicator",
-                        )
-                except Exception as tnx_err:
-                    log.warning("Could not fetch live ^TNX for fresh DCF: %s", tnx_err)
 
         # D&A from the same period as the EBIT below (TTM when TTM EBIT exists).
         ttm_ebit_present = bool(ttm_p and (ttm_p.operating_income is not None or ttm_p.ebit is not None))
@@ -647,14 +475,14 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # information, so US names with |correlation| < 0.30 (or no beta) use a bottom-up beta.
         ke_beta_override: Optional[float] = None
         beta_basis_flags: list[str] = []
-        beta_basis: dict[str, str] = {"beta_source": "blume_regression", "beta_benchmark": benchmark}
-        beta_corr = beta_q.correlation if beta_q is not None else None
+        beta_basis: dict[str, str] = {"beta_source": "blume_regression", "beta_benchmark": prices.benchmark}
+        beta_corr = prices.beta_quality.correlation if prices.beta_quality is not None else None
         if beta_corr is not None:
             beta_basis["beta_correlation"] = str(beta_corr)
         low_corr = beta_corr is not None and abs(beta_corr) < LOW_BETA_CORRELATION
         if low_corr:
             beta_basis_flags.append("beta_low_correlation:beta")
-        if market == "US" and (low_corr or beta is None):
+        if market == "US" and (low_corr or prices.beta is None):
             sector_label = info.get("sector")
             dmd_industry, match_level = resolve_damodaran_industry(info.get("industry"), sector_label)
             mcap_for_de = analysis_mcap if (analysis_mcap and analysis_mcap > 0) else None
@@ -682,23 +510,6 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # so terminal value dominates and every name reads deeply undervalued. Lenders/REITs keep
         # their P/BV alternative valuation; everyone else falls back to the multiples value score.
         th_dcf_disabled = market == "TH" and not is_dcf_excluded_sector(peer_sector or info.get("sector"))
-        # Canonical SEC Form 4 Insider Conviction & Smart Money Integration
-        insider_conviction, ins_flags = compute_canonical_insider_conviction(provider_symbol, market=market)
-        has_filtered_form4 = bool(
-            insider_conviction
-            and insider_conviction.status not in ("unavailable", "not_applicable")
-            and insider_conviction.data_status == "available"
-        )
-        if has_filtered_form4:
-            smart_money_flags, ownership_flags = compute_smart_money_flags(
-                provider_symbol,
-                info,
-                has_10b51_filtered_data=True,
-                discretionary_buy_count=insider_conviction.open_market_p_count_90d,
-                discretionary_sell_count=insider_conviction.unflagged_s_count_90d,
-            )
-        else:
-            smart_money_flags, ownership_flags = compute_smart_money_flags(provider_symbol, info)
 
         # Net Shareholder Yield (Dividend + Buyback - Dilution)
         latest_sh = (autopsy.periods[0].shares_outstanding if (autopsy and autopsy.periods) else None) or shares_out
@@ -804,7 +615,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             sl_ta0 = getattr(sl_p0, "total_assets", None)
             ta1 = getattr(sl_p1, "total_assets", None) if sl_p1 else None
 
-            sloan_not_applicable = is_balance_sheet_business(peer_sector or info.get("sector"), resolved.raw_symbol)
+            sloan_not_applicable = is_balance_sheet_business(peer_sector or info.get("sector"), company.raw_symbol)
             if sloan_not_applicable:
                 # Lenders' operating cash flow swings with loan and deposit flows: accruals mean nothing.
                 dupont_sloan_flags.append("sloan_not_applicable:financials")
@@ -846,7 +657,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # -------------------------------------------------------------
         # 1. Piotroski F-Score
         sector_name = peer_sector or info.get("sector")
-        piotroski_breakdown = calculate_piotroski_f_score(autopsy.periods if autopsy else [], sector=sector_name, ticker=resolved.raw_symbol)
+        piotroski_breakdown = calculate_piotroski_f_score(autopsy.periods if autopsy else [], sector=sector_name, ticker=company.raw_symbol)
 
         # 2. Reported EBIT Margin & Base Revenue Extraction (Harmonized to TTM Run-rate)
         margin_flags: List[str] = []
@@ -966,7 +777,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 )
 
         yearly_margins = [
-            _to_dec(p.operating_income) / _to_dec(p.total_revenue) * 100
+            to_dec(p.operating_income) / to_dec(p.total_revenue) * 100
             for p in sorted(autopsy.periods if autopsy else [], key=lambda p: str(p.fiscal_period_end or ""))
             if p.period_type == "annual" and p.operating_income is not None and p.total_revenue and p.total_revenue > 0
         ]
@@ -975,7 +786,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         reinvest_pct = 10.0
         raw_hist_growth = growth_rates.get("revenue_growth_yoy_pct")
         # Street growth = analyst revenue consensus (next FY vs current FY), not trailing quarter YoY.
-        street_growth_pct = (revision_data or {}).get("revenue_growth_next_year_pct")
+        street_growth_pct = (around.revisions or {}).get("revenue_growth_next_year_pct")
         if street_growth_pct is not None and not math.isfinite(street_growth_pct):
             street_growth_pct = None
         if street_growth_pct is None:
@@ -1045,17 +856,17 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 # Goodwill is a balance-sheet item: TTM periods carry none, so use the latest annual.
                 ce_goodwill = ce_period.goodwill if ce_period.goodwill is not None else (latest_p.goodwill if latest_p else None)
                 addback_dec = amortization_addback_pct(
-                    _to_dec(ce_period.amortization_of_intangibles), _to_dec(ce_period.total_revenue), _to_dec(ce_goodwill),
+                    to_dec(ce_period.amortization_of_intangibles), to_dec(ce_period.total_revenue), to_dec(ce_goodwill),
                 )
                 ce_addback = float(addback_dec) if addback_dec is not None else None
                 if addback_dec is None and (ce_period.amortization_of_intangibles or 0) > 0:
                     cash_earnings_flags.append("amortization_addback_rejected_no_goodwill:dcf")
-                fcf_sbc_dec = fcf_after_sbc(_to_dec(ce_period.free_cash_flow), _to_dec(ce_period.stock_based_compensation))
+                fcf_sbc_dec = fcf_after_sbc(to_dec(ce_period.free_cash_flow), to_dec(ce_period.stock_based_compensation))
                 ce_fcf_after_sbc = float(fcf_sbc_dec) if fcf_sbc_dec is not None else None
                 if fcf_sbc_dec is not None and ce_period.stock_based_compensation is None:
                     cash_earnings_flags.append("sbc_unavailable_treated_as_zero:dcf")
             reverse_dcf_result, rdcf_flags = compute_institutional_reverse_dcf(
-                ticker=resolved.raw_symbol.strip().upper(),
+                ticker=company.symbol,
                 market=market,
                 current_price=analysis_price or 0.0,
                 shares_outstanding=shares_out or 0.0,
@@ -1063,13 +874,13 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 base_ebit_margin_pct=reported_ebit_margin_pct,
                 tax_rate=tax_rate,
                 reinvestment_rate_pct=reinvest_pct,
-                beta=beta,
+                beta=prices.beta,
                 total_debt=total_debt_raw or 0.0,
                 minority_interest=minority_interest_raw,
                 cash_and_equivalents=cash_raw or 0.0,
                 interest_expense=interest_exp,
                 interest_period_ebit=interest_period_ebit,
-                macro_registry=macro_registry,
+                macro_registry=around.macro_registry,
                 sector=sector_name,
                 forecast_revenue_growth_pct=forecast_rev_growth,
                 expected_dividend_per_share=(dividend_yield_raw or 0.0) * (analysis_price or 0.0),
@@ -1082,11 +893,11 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 analyst_count=info.get("numberOfAnalystOpinions"),
                 base_revenue_period_type=base_revenue_period_type,
                 roe_pct=roe_pct,
-                book_value_per_share=_to_float(book_value),
+                book_value_per_share=to_float(book_value),
                 dividend_yield_pct=dividend_yield_pct,
                 historical_financials=historical_3y if historical_3y else None,
-                cycle_margin_pct=_to_float(cycle_margin(
-                    provider_symbol, yearly_margins, _to_dec(reported_ebit_margin_pct), market,
+                cycle_margin_pct=to_float(cycle_margin(
+                    provider_symbol, yearly_margins, to_dec(reported_ebit_margin_pct), market,
                 )) if reported_ebit_margin_pct and not is_dcf_excluded_sector(sector_name) else None,
                 base_roic_pct=reinvestment_roic_pct,
                 cost_of_equity_beta_override=ke_beta_override,
@@ -1106,10 +917,10 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             # No reverse valuation (e.g. negative EBIT): the FCF-growth model is the only forward view.
             dcf_result, dcf_flags = compute_dcf_valuation(
                 sector=peer_sector or info.get("sector"),
-                ticker=resolved.raw_symbol.strip().upper(),
+                ticker=company.symbol,
                 market=market,
                 current_price=analysis_price or 0.0,
-                beta=beta,
+                beta=prices.beta,
                 fcf_per_share=fcf_per_share,
                 market_cap=analysis_mcap or 0.0,
                 total_debt=total_debt_raw or 0.0,
@@ -1118,24 +929,18 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 interest_period_ebit=interest_period_ebit,
                 tax_rate=tax_rate,
                 fcf_cagr_3y=fcf_cagr_3y,
-                macro_registry=macro_registry,
+                macro_registry=around.macro_registry,
                 forward_eps=forward_eps,
                 trailing_eps=trailing_eps,
                 cash_and_equivalents=cash_raw or 0.0,
                 ebit=dcf_ebit,
                 depreciation=dcf_depreciation,
-                consensus_revenue_growth_pct=(revision_data or {}).get("revenue_growth_next_year_pct"),
+                consensus_revenue_growth_pct=(around.revisions or {}).get("revenue_growth_next_year_pct"),
                 cost_of_equity_beta_override=ke_beta_override,
             )
             if dcf_result is not None:
                 dcf_flags = [*dcf_flags, "generic_fcf_growth_fallback:dcf"]
 
-        # 4. Tactical Setup (S/R, ATR, Stage, Tactical R:R) with shared price history
-        tactical_setup, tac_flags = compute_tactical_setup(
-            provider_symbol, market=market, current_price=analysis_price, price_history_df=df_1y
-        )
-
-        # 5. Canonical SEC Form 4 Insider Conviction (computed above with Smart Money)
         now_iso = datetime.now(timezone.utc).isoformat()
         as_of_date = atomic_snapshot.latest_ohlcv_date or now_iso[:10]
 
@@ -1161,12 +966,12 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # 5c. Horizon-Matched Consensus Expectation Gap & Historical PIT Bands
         consensus_payload: Optional[dict] = None
-        if revision_data is not None:
-            consensus_payload = dict(revision_data)
+        if around.revisions is not None:
+            consensus_payload = dict(around.revisions)
             if "trend_0y" not in consensus_payload:
                 consensus_payload["trend_0y"] = {
-                    "current_estimate": revision_data.get("estimate_current"),
-                    "estimate_30d_ago": revision_data.get("estimate_30d_ago"),
+                    "current_estimate": around.revisions.get("estimate_current"),
+                    "estimate_30d_ago": around.revisions.get("estimate_30d_ago"),
                     "change_30d_pct": eps_estimate_change_30d_pct,
                 }
         expectation_gap_pct, consensus_eps_momentum, consensus_status, consensus_flags = (
@@ -1179,16 +984,10 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         pit_bands_dict: Optional[dict] = None
         pit_bands_status = "unavailable"
         pit_observations_count = 0
-        try:
-            pit_bands = compute_pit_multiple_bands(
-                resolved.raw_symbol.strip().upper(),
-                current_pe=judged_pe,
-            )
-            pit_bands_status = pit_bands.status
-            pit_observations_count = pit_bands.observations_count
-            pit_bands_dict = pit_bands.model_dump()
-        except Exception as pit_err:
-            log.debug("compute_pit_multiple_bands skipped for %s: %s", provider_symbol, pit_err)
+        if around.pit_bands is not None:
+            pit_bands_status = around.pit_bands.status
+            pit_observations_count = around.pit_bands.observations_count
+            pit_bands_dict = around.pit_bands.model_dump()
 
         flags = [
             f for f in [
@@ -1196,14 +995,14 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "book_value_from_accounts:market_data" if (book_value_from_accounts and pb is not None) else None,
                 value_flag if may_judge_price else None, quality_flag, momentum_flag, *growth_flags, growth_score_flag,
                 dividend_flag, solvency_flag, liquidity_flag, composite_flag, peer_flag if may_judge_price else None,
-                revision_fetch_flag or revision_score_flag, fcf_q_flag, debt_q_flag,
-                fundamentals_ccy.flag, *dcf_flags, *ownership_flags, *rdcf_flags, *tac_flags, *ins_flags, *margin_flags, *beta_basis_flags, *beta_benchmark_flags, *financials_flags,
+                around.revisions_flag or revision_score_flag, fcf_q_flag, debt_q_flag,
+                company.currency.flag, *dcf_flags, *around.smart_money_flags, *rdcf_flags, *around.tactical_flags, *around.insider_flags, *margin_flags, *beta_basis_flags, *prices.beta_benchmark_flags, *financials_flags,
                 tax_policy_flag, dilution_flag, *dupont_sloan_flags, *signal_audit_flags, roic_basis_flag, *cash_earnings_flags,
             ] if f
         ]
         for name, q in [
-            ("beta", beta_q), ("volatility", vol_q), ("mdd", mdd_q), ("technical_indicators", tech_q),
-            ("price_percentile", price_pctile_q),
+            ("beta", prices.beta_quality), ("volatility", prices.volatility_quality), ("mdd", prices.mdd_quality), ("technical_indicators", prices.technicals_quality),
+            ("price_percentile", prices.percentile_quality),
         ]:
             if not q.is_valid:
                 flags.append(f"{q.stale_reason}:{name}")
@@ -1230,32 +1029,32 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             "consensus_expectation": consensus_status,
             "pit_multiple_bands": pit_bands_status,
             "pit_observations_count": str(pit_observations_count),
-            **fundamentals_ccy.metric_basis(),
+            **company.currency.metric_basis(),
             **beta_basis,
         }
 
         signals = QuantSignals(
-            ticker=resolved.raw_symbol.strip().upper(),
+            ticker=company.symbol,
             market=market,
             company_name=company_name,
             value_score=value_score,
             quality_score=quality_score,
             momentum_score=momentum_score,
-            beta=beta,
-            volatility_pct=volatility_pct,
-            mdd_pct=mdd_pct,
+            beta=prices.beta,
+            volatility_pct=prices.volatility_pct,
+            mdd_pct=prices.mdd_pct,
             upside_pct=upside_pct,
             downside_pct=downside_pct,
-            pe_ratio=_two_decimals(pe),
-            forward_pe=_two_decimals(forward_pe),
-            pb_ratio=_two_decimals(pb),
+            pe_ratio=two_decimals(pe),
+            forward_pe=two_decimals(forward_pe),
+            pb_ratio=two_decimals(pb),
             ev_ebitda=ev_ebitda,
             revenue_growth_yoy_pct=growth_rates["revenue_growth_yoy_pct"],
             net_income_growth_yoy_pct=growth_rates["net_income_growth_yoy_pct"],
             recent_revenue_growth_yoy_pct=(recent_growth or {}).get("revenue_growth_yoy_pct"),
             recent_net_income_growth_yoy_pct=(recent_growth or {}).get("net_income_growth_yoy_pct"),
             growth_score=growth_score,
-            dividend_yield_pct=_two_decimals(dividend_yield_pct),
+            dividend_yield_pct=two_decimals(dividend_yield_pct),
             payout_ratio_pct=payout_ratio_pct,
             dividend_score=dividend_score,
             de_ratio_pct=de_ratio_pct,
@@ -1277,19 +1076,19 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             peer_count=peer_count,
             pe_vs_peer_avg_pct=pe_vs_peer_avg_pct,
             peer_relative_score=peer_relative_score,
-            price_percentile_5y=price_percentile_5y,
-            price_zscore_5y=price_zscore_5y,
+            price_percentile_5y=prices.percentile_5y,
+            price_zscore_5y=prices.zscore_5y,
             eps_revision_net_30d=eps_revision_net_30d,
             eps_estimate_change_30d_pct=eps_estimate_change_30d_pct,
             earnings_momentum_score=earnings_momentum_score,
             dcf_result=dcf_result,
-            smart_money_flags=smart_money_flags,
+            smart_money_flags=around.smart_money,
             evaluated_at=datetime.now(timezone.utc).isoformat(),
             data_quality_flags=flags,
             piotroski_breakdown=piotroski_breakdown,
             reverse_dcf_result=reverse_dcf_result,
-            tactical_setup=tactical_setup,
-            insider_conviction=insider_conviction,
+            tactical_setup=around.tactical,
+            insider_conviction=around.insiders,
             atomic_market_snapshot=atomic_snapshot,
             raw_analysis_price=atomic_snapshot.latest_ohlcv_close,
             raw_analysis_price_str=atomic_snapshot.raw_analysis_price_str,
@@ -1303,17 +1102,10 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         )
 
         # 6. Guidance Extraction & Verification (Phase 1 & v3.1)
-        autopsy_periods = autopsy.periods if autopsy and autopsy.periods else []
-
-        from tools.market.guidance_engine import extract_verified_earnings_guidance
-        guidance_context, guidance_flags = extract_verified_earnings_guidance(
-            ticker=resolved.raw_symbol.strip().upper(),
-            target_fiscal_period=autopsy_periods[0].fiscal_period_end if autopsy_periods else None,
-        )
-        for gf in guidance_flags:
+        for gf in around.guidance_flags:
             if gf not in flags:
                 flags.append(gf)
-        signals.earnings_guidance_context = guidance_context
+        signals.earnings_guidance_context = around.guidance
 
         # 3-Tier Margin Metrics & Provenance (P1.6)
         # 4-Tier Margin Metrics & Provenance
@@ -1370,15 +1162,15 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                     source_provenance="Yahoo Finance",
                 )
         non_gaap_margin_item = None
-        if guidance_context and guidance_context.verified_claims:
-            for claim in guidance_context.verified_claims:
+        if around.guidance and around.guidance.verified_claims:
+            for claim in around.guidance.verified_claims:
                 if claim.metric_name in ("non_gaap_operating_margin_midpoint_pct", "non_gaap_operating_margin_pct"):
                     non_gaap_margin_item = MarginMetricItem(
                         value_pct=claim.numeric_value,
-                        period_end=guidance_context.fiscal_quarter,
+                        period_end=around.guidance.fiscal_quarter,
                         period_type="guidance_forward",
                         definition="Non-GAAP Operating Margin Guidance",
-                        source_provenance=f"Earnings Call ({guidance_context.source_note_path})",
+                        source_provenance=f"Earnings Call ({around.guidance.source_note_path})",
                     )
                     break
         historical_gaap_item = None
@@ -1436,39 +1228,39 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "price_basis": "unadjusted_close",
                 "interval": "1d",
                 "timezone": "Asia/Bangkok" if market == "TH" else "America/New_York",
-                "count": len(df_1y) if df_1y is not None else 0,
+                "count": len(prices.year) if prices.year is not None else 0,
                 "source_as_of": as_of_date,
                 "retrieved_at": now_iso,
-                "bars": df_1y.reset_index().to_dict(orient="records") if (df_1y is not None and not df_1y.empty) else [],
-            } if (df_1y is not None and not df_1y.empty) else None,
+                "bars": prices.year.reset_index().to_dict(orient="records") if (prices.year is not None and not prices.year.empty) else [],
+            } if (prices.year is not None and not prices.year.empty) else None,
             "technical_ohlcv_1y": {
                 "provider_symbol": provider_symbol,
                 "price_basis": "unadjusted_close",
                 "interval": "1d",
                 "timezone": "America/New_York",
-                "bars_count": len(df_1y) if df_1y is not None else 0,
+                "bars_count": len(prices.year) if prices.year is not None else 0,
                 "source_as_of": as_of_date,
                 "retrieved_at": now_iso,
-                "bars": df_1y.reset_index().to_dict(orient="records") if (df_1y is not None and not df_1y.empty) else [],
-            } if (df_1y is not None and not df_1y.empty) else None,
+                "bars": prices.year.reset_index().to_dict(orient="records") if (prices.year is not None and not prices.year.empty) else [],
+            } if (prices.year is not None and not prices.year.empty) else None,
             "price_context_5y": {
-                "price_percentile_5y": price_percentile_5y,
-                "price_zscore_5y": price_zscore_5y,
-                "is_valid": price_pctile_q.is_valid if price_pctile_q else False,
-            } if price_percentile_5y is not None else None,
+                "price_percentile_5y": prices.percentile_5y,
+                "price_zscore_5y": prices.zscore_5y,
+                "is_valid": prices.percentile_quality.is_valid if prices.percentile_quality else False,
+            } if prices.percentile_5y is not None else None,
             "mdd_3y": {
-                "mdd_pct": mdd_pct,
-                "is_valid": mdd_q.is_valid if mdd_q else False,
-            } if mdd_pct is not None else None,
+                "mdd_pct": prices.mdd_pct,
+                "is_valid": prices.mdd_quality.is_valid if prices.mdd_quality else False,
+            } if prices.mdd_pct is not None else None,
             "beta_2y_stock": {
-                "beta": beta,
-                "volatility_pct": volatility_pct,
-                "is_valid": beta_q.is_valid if beta_q else False,
-            } if beta is not None else None,
+                "beta": prices.beta,
+                "volatility_pct": prices.volatility_pct,
+                "is_valid": prices.beta_quality.is_valid if prices.beta_quality else False,
+            } if prices.beta is not None else None,
             "beta_2y_benchmark": {
-                "benchmark": benchmark,
-                "is_valid": beta_q.is_valid if beta_q else False,
-            } if beta is not None else None,
+                "benchmark": prices.benchmark,
+                "is_valid": prices.beta_quality.is_valid if prices.beta_quality else False,
+            } if prices.beta is not None else None,
             "analyst_targets": {
                 "targetMeanPrice": info.get("targetMeanPrice"),
                 "targetHighPrice": info.get("targetHighPrice"),
@@ -1476,36 +1268,36 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 "upside_pct": upside_pct,
                 "downside_pct": downside_pct,
             } if (upside_pct is not None or info.get("targetMeanPrice") is not None) else None,
-            "peer_group": peer_metrics if peer_metrics and len(peer_metrics) >= 2 else None,
-            "consensus": revision_data if revision_data else None,
+            "peer_group": around.peers if around.peers and len(around.peers) >= 2 else None,
+            "consensus": around.revisions if around.revisions else None,
             "ownership": {
                 "heldPercentInstitutions": info.get("heldPercentInstitutions"),
                 "heldPercentInsiders": info.get("heldPercentInsiders"),
                 "shortPercentOfFloat": info.get("shortPercentOfFloat"),
                 "sharesShort": info.get("sharesShort"),
                 "shortRatio": info.get("shortRatio"),
-                "insider_transactions": insider_conviction.model_dump() if insider_conviction else None,
+                "insider_transactions": around.insiders.model_dump() if around.insiders else None,
             },
             "macro_valuation": {
                 "risk_free_rate_pct": (dcf_result.risk_free_rate_pct if (dcf_result and dcf_result.risk_free_rate_pct is not None) else (2.75 if market == "TH" else 4.25)),
                 "erp_pct": (dcf_result.erp_pct if (dcf_result and dcf_result.erp_pct is not None) else float(us_erp_policy().erp_pct)),
                 # Mature-market premium before country risk, so a TH replay does not add the CRP twice.
-                "capm_erp_pct": capm_erp_pct(macro_registry),
+                "capm_erp_pct": capm_erp_pct(around.macro_registry),
                 "observable_refs": (dcf_result.observable_refs if dcf_result else []),
                 "source_uri": "macro:///registry",
             },
             "valuation_parameters": {
                 "methodology_version": "2.1.0",
                 "base_revenue": None if currency_blocked else rev_base,
-                "currency_basis": fundamentals_ccy.basis.status,
+                "currency_basis": company.currency.basis.status,
                 "dcf_disabled": th_dcf_disabled,
-                "valuation_currency": fundamentals_ccy.basis.trading_currency,
+                "valuation_currency": company.currency.basis.trading_currency,
                 "base_ebit_margin_pct": reported_ebit_margin_pct or 0.0,
                 "shares_outstanding": shares_out,
                 "total_cash": cash_raw or 0.0,
                 "total_debt": total_debt_raw or 0.0,
                 "minority_interest": minority_interest_raw,
-                "beta": beta or 1.0,
+                "beta": prices.beta or 1.0,
                 "cost_of_equity_beta": ke_beta_override,
                 "base_roic_pct": reinvestment_roic_pct,
                 "reinvestment_rate_pct": 10.0,
@@ -1516,18 +1308,18 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                     "overvalued_upside_max": -15.0,
                 },
             },
-            "guidance": guidance_context.model_dump() if guidance_context else None,
+            "guidance": around.guidance.model_dump() if around.guidance else None,
         }
 
         evidence_snapshot = build_analysis_evidence_snapshot(
-            ticker=resolved.raw_symbol.strip().upper(),
+            ticker=company.symbol,
             market=market,
             as_of_date=as_of_date,
             raw_payloads=raw_payloads_dict,
             corporate_actions_info={"ticker": ticker, "market": market},
             derived_features={
-                "atr_14": tactical_setup.atr_14 if tactical_setup else None,
-                "price_stage": tactical_setup.price_stage if tactical_setup else None,
+                "atr_14": around.tactical.atr_14 if around.tactical else None,
+                "price_stage": around.tactical.price_stage if around.tactical else None,
                 "piotroski_f_score": piotroski_breakdown.f_score if piotroski_breakdown else None,
                 "reverse_dcf_implied_growth": reverse_dcf_result.market_implied_growth_pct if reverse_dcf_result else None,
                 "signal_maturity_passed": signal_maturity_passed,
@@ -1538,26 +1330,24 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                     "flags": consensus_flags,
                 },
                 "pit_multiple_bands": pit_bands_dict,
-                "company_data": data_ids,
+                "company_data": company.data_ids,
             },
             data_quality_flags=flags,
         )
         signals.evidence_snapshot = evidence_snapshot
 
         # 6. Deterministic Scorecard & Falsifiers
-        macro_context = load_latest_macro_regime_context()
-        management_credibility = _management_credibility_assessment(resolved.raw_symbol.strip().upper())
         scorecard, falsifiers, sc_flags = compute_deterministic_scorecard(
-            ticker=resolved.raw_symbol.strip().upper(),
+            ticker=company.symbol,
             market=market,
             quant_signals=signals,
             piotroski=piotroski_breakdown,
             dcf=reverse_dcf_result,
-            guidance=guidance_context,
-            tactical=tactical_setup,
-            insider=insider_conviction,
-            macro_context=macro_context,
-            management_credibility=management_credibility,
+            guidance=around.guidance,
+            tactical=around.tactical,
+            insider=around.insiders,
+            macro_context=around.macro_context,
+            management_credibility=around.credibility,
         )
         signals.deterministic_scorecard = scorecard
         signals.thesis_falsifiers = falsifiers

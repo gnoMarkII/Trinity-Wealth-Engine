@@ -64,10 +64,10 @@ def test_stock_page_and_peers_read_yahoo_once(monkeypatch):
 
 def _with_accounts(patched, *, count, balance_sheet, **changed):  # noqa: F811
     """One company in one currency: 1,000 million profit, 10 a share, so really 100 million shares."""
-    from tools.market import equity_quant_tool as eqt
+    from tools.market.equity_analysis import inputs
 
     million = 1_000_000
-    result = eqt.get_financial_autopsy(None)
+    result = inputs.get_financial_autopsy(None)
     year = result.snapshot.periods[0].model_copy(update={
         "shares_outstanding": balance_sheet * million, "net_income": 1000 * million, "total_revenue": 5000 * million,
         "operating_income": 1300 * million, "free_cash_flow": 900 * million, "total_debt": 500 * million,
@@ -79,7 +79,7 @@ def _with_accounts(patched, *, count, balance_sheet, **changed):  # noqa: F811
         "free_cash_flow": 900 * million, "operating_cash_flow": 1100 * million,
     })
     snapshot = result.snapshot.model_copy(update={"periods": [year], "ttm_period": ttm})
-    patched.setattr(eqt, "get_financial_autopsy", lambda *a, **k: result.model_copy(update={"snapshot": snapshot}))
+    patched.setattr(inputs, "get_financial_autopsy", lambda *a, **k: result.model_copy(update={"snapshot": snapshot}))
     info = {
         **_INFO, "financialCurrency": "USD", "sharesOutstanding": count * million, "marketCap": 355.06 * count * million,
         "netIncomeToCommon": 1000 * million, "trailingEps": 10.0, "totalRevenue": 5000 * million, "ebitda": 1500 * million,
