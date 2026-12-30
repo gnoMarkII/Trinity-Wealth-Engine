@@ -141,10 +141,10 @@ def fetch_company(ticker: str, market: str) -> Company:
 
     # Reporting-currency basis: every money figure must be in the trading
     # currency before it meets price/market cap (ADRs, USD-reporting SET names).
-    currency = normalize_fundamentals(info, autopsy, market_currency="THB" if market == "TH" else "USD")
+    fundamentals_ccy = normalize_fundamentals(info, autopsy, market_currency="THB" if market == "TH" else "USD")
     return Company(
-        ticker=ticker, market=market, raw_symbol=resolved.raw_symbol, provider_symbol=provider_symbol, info=currency.info,
-        autopsy=currency.autopsy, currency=currency, may_judge_price=may_judge_price, data_ids=data_ids, flags=tuple(flags),
+        ticker=ticker, market=market, raw_symbol=resolved.raw_symbol, provider_symbol=provider_symbol, info=fundamentals_ccy.info,
+        autopsy=fundamentals_ccy.autopsy, currency=fundamentals_ccy, may_judge_price=may_judge_price, data_ids=data_ids, flags=tuple(flags),
     )
 
 
