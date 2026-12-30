@@ -87,7 +87,7 @@ def to_research(signals: Signals) -> Research:
         margin = _num(_part(signals, "provider_ebit_margin").get("value_pct"))
     else:
         upside = _num(fair.get("upside_12m_pct")) if fair.get("status") == "available" and fair.get("is_actionable") else None
-        margin = _num(_part(signals, "gaap_operating_margin").get("value_pct"))
+        margin = _num((_part(signals, "operating_margin_without_one_off_gain") or _part(signals, "gaap_operating_margin")).get("value_pct"))
     years = fair.get("historical_financials_3y") or []
     margins = [_num(y.get("ebit_margin_pct")) for y in years]
     past = [m for m in margins[-PAST_YEARS:] if m is not None]

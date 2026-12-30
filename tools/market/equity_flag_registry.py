@@ -146,6 +146,12 @@ def categorize_equity_flag(flag: str) -> EquityFlagCategory:
     if clean.startswith("accounts_from_sec:"):  # ends with the last day of the accounts and the day of the report
         return EquityFlagCategory.INFO
 
+    # These two end with the last day of the gain's period and amounts in million
+    if clean.startswith("one_off_gain_left_out:"):
+        return EquityFlagCategory.ASSUMPTION
+    if clean.startswith("one_off_gain_unclear:"):
+        return EquityFlagCategory.ISSUE
+
     # Heuristic fallback for dynamic or composite flag keys
     clean_lower = clean.lower()
     if any(k in clean_lower for k in ("exception", "error", "mismatch")):

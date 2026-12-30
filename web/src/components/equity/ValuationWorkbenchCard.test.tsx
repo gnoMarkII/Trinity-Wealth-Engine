@@ -90,6 +90,20 @@ describe('ValuationWorkbenchCard', () => {
     expect(screen.getByText('Reverse DCF Verdict (12M)')).toBeInTheDocument()
   })
 
+  it('shows the value at the peak margin and the margin without a one-off gain only when there are any', () => {
+    const margin = { value_pct: 15.5, period_end: '2026-09-30', period_type: 'TTM' as const, definition: 'x' }
+    const { rerender } = render(<ValuationWorkbenchCard reverseDcf={mockReverseDcf} dcf={mockDcf} />)
+    expect(screen.queryByText(/จุดสูงสุดตลอดไป/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Without One-off Gain')).not.toBeInTheDocument()
+    rerender(<ValuationWorkbenchCard
+      reverseDcf={{ ...mockReverseDcf, intrinsic_value_at_peak_margin: 212.34 }} dcf={mockDcf}
+      gaapOperatingMargin={{ ...margin, value_pct: 20 }} marginWithoutOneOffGain={margin}
+    />)
+    expect(screen.getByText('$212.34')).toBeInTheDocument()
+    expect(screen.getByText('Without One-off Gain')).toBeInTheDocument()
+    expect(screen.getByText('15.5%')).toBeInTheDocument()
+  })
+
   it('returns null when no data provided', () => {
     const { container } = render(<ValuationWorkbenchCard />)
     expect(container.firstChild).toBeNull()

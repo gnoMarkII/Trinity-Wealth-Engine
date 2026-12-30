@@ -66,6 +66,13 @@ describe('TacticalFlowMatrixCard', () => {
     expect(screen.getByText('Firewall refresh delay')).toBeInTheDocument()
   })
 
+  it('leaves the news part out when nobody read the news', () => {
+    const { container } = render(<TacticalFlowMatrixCard sentiment={{
+      ...mockSentiment, sources_summary: 'Automated fallback: LLM narrative unavailable at run time.',
+    }} />)
+    expect(container.firstChild).toBeNull()
+  })
+
   it('returns null when no data provided', () => {
     const { container } = render(<TacticalFlowMatrixCard />)
     expect(container.firstChild).toBeNull()

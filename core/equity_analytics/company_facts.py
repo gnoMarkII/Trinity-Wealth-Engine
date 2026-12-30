@@ -57,6 +57,18 @@ class CompanyFacts:
     price_to_book: Optional[Decimal] = None
     debt_to_equity_pct: Optional[Decimal] = None
 
+    # Of a year, in the trading currency. The provider divides the dividends of the last four quarters, which are in the
+    # accounts' currency, by the price in the trading currency: with two currencies there is no trailing yield.
+    dividend_per_share: Optional[Decimal] = None
+    trailing_dividend_yield: Optional[Decimal] = None  # a fraction
+
+    def dividend_yield_at(self, price: Optional[Decimal]) -> Optional[Decimal]:
+        if self.trailing_dividend_yield is not None or self.one_currency is not False:
+            return self.trailing_dividend_yield
+        if self.dividend_per_share is None or not price or price <= 0:
+            return None
+        return self.dividend_per_share / price
+
     @property
     def one_currency(self) -> Optional[bool]:
         """Whether the accounts are in the currency the share trades in, or None when either is unknown."""

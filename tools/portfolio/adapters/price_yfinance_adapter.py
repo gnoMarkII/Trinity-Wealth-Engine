@@ -262,9 +262,9 @@ class PriceYFinanceAdapter(MarketPricePort):
                     return
 
                 payout = info.get("payoutRatio")
-                div_rate = info.get("dividendRate") or info.get("trailingAnnualDividendRate")
+                div_rate = facts.dividend_per_share
                 div_yield_raw = info.get("dividendYield")
-                trailing_yield_raw = info.get("trailingAnnualDividendYield")
+                trailing_yield_raw = facts.trailing_dividend_yield
                 long_name = info.get("longName") or info.get("shortName")
 
                 if long_name and isinstance(long_name, str):

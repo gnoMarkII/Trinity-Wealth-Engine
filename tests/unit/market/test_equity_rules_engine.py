@@ -177,3 +177,17 @@ def test_action_stance_truth_table_gating():
     )
     assert scorecard_stale.action_stance == "HOLD_WAIT"
     assert scorecard_stale.stance_mode == "wait"
+
+
+def test_a_price_below_the_stop_is_said_to_be_there_already():
+    def condition(status):
+        _, falsifiers, _ = compute_deterministic_scorecard(
+            ticker="AAA", market="US",
+            quant_signals=QuantSignals(ticker="AAA", market="US", evaluated_at="2026-08-27T10:00:00Z"),
+            piotroski=None, dcf=None,
+            tactical=TacticalSetup(current_price=98.0, invalidation_stop_loss=100.0, pullback_entry_status=status),
+        )
+        return falsifiers[0].condition, falsifiers[0].narrative_explanation
+
+    assert condition("below_stop")[0] == "Already below $100.00" and "ไปแล้ว" in condition("below_stop")[1]
+    assert condition("in_buy_zone")[0] == "Weekly close below $100.00"

@@ -1,7 +1,7 @@
 """The text about a stock against the figures it was written from. Every company here is made up."""
 import pytest
 
-from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, hidden_narrative
+from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, find_weak_points, hidden_narrative
 
 FIGURES = {
     "roic_pct": 22.01,
@@ -129,3 +129,53 @@ def test_sales_under_a_plan_are_sales(text):
 ])
 def test_what_is_true_of_planned_sales_may_be_written(text):
     assert find_mismatches(text, SELLERS) == []
+
+
+SOLD = {"insider_conviction": {
+    "open_market_s_count_90d": 40, "rule_10b5_1_s_count_90d": 12, "unflagged_s_count_90d": 28, "unflagged_s_value_usd": 55_000_000.0,
+}}
+
+
+@pytest.mark.parametrize("text, said", [
+    ("The company keeps growing, while insiders sold shares outside their plans.", "ภาษาไทย"),
+    ("บริษัทเติบโตดีและมีกระแสเงินสดแข็งแรง", "28 รายการ รวม 55.00 ล้านดอลลาร์"),
+    ("ผู้บริหารขายหุ้นรวม 40 ราย ใน 90 วัน", "40 รายการ"),
+])
+def test_weak_points_are_named(text, said):
+    found = find_weak_points(text, SOLD)
+    assert len(found) == 1 and said in found[0]
+
+
+@pytest.mark.parametrize("figures, said, enough", [
+    ({"operating_margin_without_one_off_gain": {"value_pct": 17.5}}, "17.5%", "งบมีกำไรครั้งเดียวรวมอยู่"),
+    ({"reverse_dcf_result": {"intrinsic_value_at_peak_margin": 212.34}}, "วัฏจักร", "กำไรอยู่ช่วงสูงสุดของวัฏจักร"),
+])
+def test_what_the_system_changed_in_the_value_has_to_be_told(figures, said, enough):
+    found = find_weak_points("บริษัทเติบโตดี", figures)
+    assert len(found) == 1 and said in found[0]
+    assert find_weak_points(f"บริษัทเติบโตดี แต่{enough}", figures) == []
+
+
+def test_a_stop_that_is_broken_is_told_as_broken():
+    figures = {"tactical_setup": {"pullback_entry_status": "below_stop", "invalidation_stop_loss": 100.0, "current_price": 98.0}}
+    assert "ไปแล้ว" in find_weak_points("สมมติฐานจะล้มเหลวหากราคาหลุดแนวรับสำคัญที่ 100.00 ดอลลาร์", figures)[0]
+    assert find_weak_points("ราคาหลุดแนวรับสำคัญที่ 100.00 ดอลลาร์ไปแล้ว", figures) == []
+    figures["tactical_setup"]["pullback_entry_status"] = "in_buy_zone"
+    assert find_weak_points("สมมติฐานจะล้มเหลวหากราคาหลุดแนวรับ", figures) == []
+
+
+def test_an_average_over_the_years_is_worked_out_again():
+    years = [{"fiscal_year": f"{2024 + n}A", "capex_to_depreciation_ratio": ratio} for n, ratio in enumerate((2.1, 2.3, 2.42))]
+    figures = {"reverse_dcf_result": {"historical_financials_3y": years}}
+    assert find_mismatches("CapEx/D&A เฉลี่ย 3 ปีที่ 2.27x", figures) == []
+    assert find_mismatches("CapEx/D&A เฉลี่ย 3 ปีที่ 2.57x", figures)
+    assert find_mismatches("CapEx/D&A ปีล่าสุดที่ 2.27x", figures)
+
+
+@pytest.mark.parametrize("text, figures", [
+    ("ผู้บริหารขายหุ้นนอกแผน 28 รายการ มูลค่า 55 ล้านดอลลาร์ ขณะที่ ROIC ยังสูงกว่า WACC", SOLD),
+    ("บริษัทเติบโตดี มีลูกค้า 40 รายในไทย", {}),
+    ("บริษัทเติบโตดี", {"insider_conviction": {"unflagged_s_count_90d": 3, "unflagged_s_value_usd": 900_000.0}}),
+])
+def test_texts_without_weak_points(text, figures):
+    assert find_weak_points(text, figures) == []

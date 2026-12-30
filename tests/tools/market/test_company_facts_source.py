@@ -32,6 +32,22 @@ def test_debt_cash_and_ratios_are_read_with_their_sign():
     assert source.read_company_facts({"peRatio": 9, "epsTrailingTwelveMonths": 3}).trailing_eps == 3
 
 
+@pytest.mark.parametrize("currency, accounts, rate, paid, per_share, yield_at_40", [
+    ("USD", "USD", 2.2, 2.0, "2.2", "0.05"),  # the yield of the last four quarters
+    ("USD", None, None, 2.0, "2.0", "0.05"),
+    ("USD", "JPY", 0.8, 300.0, "0.8", "0.02"),  # 300 yen are not 300 dollars
+    ("USD", "JPY", None, 300.0, None, None),
+    ("USD", "JPY", None, 0.0, "0.0", "0"),
+])
+def test_a_dividend_is_in_the_currency_of_the_price(currency, accounts, rate, paid, per_share, yield_at_40):
+    facts = source.read_company_facts({
+        "currency": currency, "financialCurrency": accounts, "dividendRate": rate,
+        "trailingAnnualDividendRate": paid, "trailingAnnualDividendYield": paid / 40,
+    })
+    assert facts.dividend_per_share == (D(per_share) if per_share else None)
+    assert facts.dividend_yield_at(D(40)) == (D(yield_at_40) if yield_at_40 else None)
+
+
 @pytest.mark.parametrize("bad", [None, 0, -5, "n/a", float("nan"), float("inf"), True])
 def test_a_figure_that_is_not_one_is_missing_not_zero(bad):
     facts = source.read_company_facts({"impliedSharesOutstanding": bad, "marketCap": bad}, "THB")

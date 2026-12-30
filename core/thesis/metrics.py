@@ -16,7 +16,8 @@ def operating_margin_pct(quant: Mapping[str, Any]) -> Optional[Any]:
     for key in ("operating_margin_pct", "operating_margin", "ebit_margin_pct"):
         if quant.get(key) is not None:
             return quant[key]
-    item = quant.get("gaap_operating_margin")
+    # A gain that comes once would hide a business that earns less
+    item = quant.get("operating_margin_without_one_off_gain") or quant.get("gaap_operating_margin")
     return item.get("value_pct") if isinstance(item, Mapping) else None
 
 

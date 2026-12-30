@@ -32,6 +32,7 @@ from core.roundtable.models import (
     PortfolioHoldingGuardState,
 )
 from core.thesis.metrics import group_alerts
+from schemas.micro_quant_schemas import has_sentiment
 
 _EQUITY_BLOAT_KEYS = frozenset(
     {
@@ -1100,7 +1101,7 @@ def _build_curated_equity_brief(
         header_lines.append(
             f"- [User Watchlist]: ${ticker} ({wl_type}) | {_format_watchlist_entry_line(watchlist_item, notes_clip=110 if tight else 260)}"
         )
-    if sent:
+    if has_sentiment(sent):
         themes = ", ".join(str(t) for t in (sent.get("key_themes") or [])[:(4 if tight else 10)])
         header_lines.append(f"- Market Sentiment: {sent.get('market_sentiment', detail.get('market_sentiment', 'N/A'))} | Key Themes: {themes or 'N/A'}")
     if dq_flags:

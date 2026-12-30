@@ -25,6 +25,11 @@ OPERATING_CASH_FLOW = (
     "CashFlowsFromUsedInOperatingActivities",
 )
 CAPITAL_EXPENDITURE = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets")
+BEFORE_TAX = (
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+)
+INTEREST = ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt")
 LONG_TERM_DEBT = (
     "LongTermDebtNoncurrent", "LongTermDebt", "LongTermDebtAndCapitalLeaseObligations",
     "LongTermNotesAndLoans", "LongTermNotesPayable", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",

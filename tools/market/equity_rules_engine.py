@@ -742,6 +742,9 @@ def compute_deterministic_scorecard(
     # 1. Operating Margin Floor Falsifier
     if dcf and dcf.fixed_parameters.get("base_ebit_margin_pct"):
         base_m = float(dcf.fixed_parameters["base_ebit_margin_pct"])
+        if dcf.intrinsic_value_at_peak_margin is not None:
+            # The value already counts on the margin going back to the middle of the cycle
+            base_m = float(dcf.normalized_mid_cycle_ebit_margin_pct)
         floor_m = round(base_m - 2.5, 1)  # 250 bps margin compression threshold
         falsifiers.append(
             ThesisFalsifier(
@@ -775,15 +778,19 @@ def compute_deterministic_scorecard(
     # 3. Technical Structure Invalidation Falsifier
     if tactical and tactical.invalidation_stop_loss is not None:
         stop_p = tactical.invalidation_stop_loss
+        # A price that is below already must not read like something that may still come
+        is_broken = tactical.pullback_entry_status == "below_stop"
         falsifiers.append(
             ThesisFalsifier(
                 falsifier_id=f"{ticker}_STOP_LOSS_BREAK",
                 metric_name="Structural Support Breakdown",
-                condition=f"Weekly close below ${stop_p:.2f}",
+                condition=f"Already below ${stop_p:.2f}" if is_broken else f"Weekly close below ${stop_p:.2f}",
                 threshold_value=stop_p,
                 source_basis="statement_baseline",
                 source_ref="json-pointer:///tactical_setup/invalidation_stop_loss",
-                narrative_explanation=f"หากราคาหลุดแนวรับโครงสร้างสำคัญที่ ${stop_p:.2f} จะถือว่ารูปแบบการสร้างฐานล้มเหลวและเข้าสู่แนวโน้มขาลง",
+                narrative_explanation=(
+                    f"ราคาหลุดแนวรับโครงสร้างสำคัญที่ ${stop_p:.2f} ไปแล้ว รูปแบบการสร้างฐานเดิมใช้ไม่ได้ จนกว่าราคาจะกลับขึ้นมายืนเหนือแนวนี้"
+                ) if is_broken else f"หากราคาหลุดแนวรับโครงสร้างสำคัญที่ ${stop_p:.2f} จะถือว่ารูปแบบการสร้างฐานล้มเหลวและเข้าสู่แนวโน้มขาลง",
             )
         )
 

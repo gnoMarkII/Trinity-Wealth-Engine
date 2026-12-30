@@ -19,6 +19,7 @@ except ImportError:  # pragma: no cover
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
 from core.equity_analytics.net_position import net_position
+from schemas.micro_quant_schemas import has_sentiment
 from tools.market.notebooklm_history import analysis_fingerprint
 
 
@@ -1168,7 +1169,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
         if _pick(rev_dcf, "analyst_count") is not None
         else (_pick(cons, "num_analysts") if _pick(cons, "num_analysts") is not None else ac.get("num_analysts"))
     )
-    sent_ctx = latest.get("sentiment_context") if isinstance(latest.get("sentiment_context"), dict) else {}
+    sent_ctx = latest.get("sentiment_context") if has_sentiment(latest.get("sentiment_context")) else {}
 
     guidance_ctx = quant.get("earnings_guidance_context") or {}
     waterfall = quant.get("composite_score_waterfall") or {}
@@ -1649,6 +1650,9 @@ def format_historical_analyses(snapshot: EquityCorpusSnapshot) -> str:
     for idx, item in enumerate(records, start=1):
         quant = item.get("quant_signals") if isinstance(item.get("quant_signals"), dict) else {}
         sent = item.get("sentiment_context") if isinstance(item.get("sentiment_context"), dict) else {}
+        read_the_news = has_sentiment(sent) or not sent
+        if not read_the_news:
+            sent = {}
         scorecard = (
             _pick(quant, "deterministic_scorecard", "scorecard")
             or _pick(item, "deterministic_scorecard", "scorecard")
@@ -1660,7 +1664,7 @@ def format_historical_analyses(snapshot: EquityCorpusSnapshot) -> str:
         dcf_scenarios = (dcf_obj.get("scenarios") if isinstance(dcf_obj, dict) else None) or {}
         fwd_base = dcf_scenarios.get("base") if isinstance(dcf_scenarios, dict) else {}
         sentiment = _present(
-            _pick(item, "market_sentiment") or _pick(sent, "market_sentiment", "sentiment")
+            (_pick(item, "market_sentiment") if read_the_news else None) or _pick(sent, "market_sentiment", "sentiment")
         )
         stance = scorecard.get("action_stance") or (sentiment if sentiment != "N/A" else "N/A")
         conviction = _present(

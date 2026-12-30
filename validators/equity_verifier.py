@@ -8,6 +8,7 @@ Compares the text an AI wrote about a stock with the figures it was sent:
 2. A DCF value must not be quoted when the system has none (or marks it as weak).
 3. Cash or debt, cheap or expensive, named figures and buy advice must agree with the figures
    (see core/equity_analytics/narrative_check.py).
+4. The language, a one-off gain, a peak or large insider sales left out, and a number of trades written as a number of people.
 Issues in ``blocking_issues`` are contradictions: a text that still has one after the rewrite is hidden.
 """
 from dataclasses import dataclass, field
@@ -15,7 +16,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.equity_analytics.narrative_check import find_mismatches, uses_missing_dcf
+from core.equity_analytics.narrative_check import find_mismatches, find_weak_points, uses_missing_dcf
 from schemas.micro_quant_schemas import EquityNarrativeOutput
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ class EquityVerificationResult:
 
         # 3. Claims that the figures contradict
         blocking.extend(find_mismatches(combined_text, quant_data, sources))
+        issues.extend(find_weak_points(combined_text, quant_data))
         issues.extend(blocking)
 
         should_retry = len(issues) > 0

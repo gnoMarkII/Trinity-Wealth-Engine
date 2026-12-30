@@ -13,7 +13,8 @@ def get_company_data() -> CompanyDataService:
     from tools.market.company_data.sqlite_store import SqliteCompanyStore
     from tools.market.company_data.yahoo_source import YahooCompanySource, has_the_newest_quarter
 
+    sec = SecCompanySource()
     return CompanyDataService(
-        YahooCompanySource(), SqliteCompanyStore(), others={Part.FILED: SecCompanySource()},
+        YahooCompanySource(), SqliteCompanyStore(), others={Part.FILED: sec, Part.YEARS: sec},
         has_the_newest_quarter=has_the_newest_quarter,
     )

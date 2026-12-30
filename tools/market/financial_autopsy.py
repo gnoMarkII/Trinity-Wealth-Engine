@@ -9,6 +9,7 @@ from core.company_data.four_quarters import (
     AccountsPeriod, better_of, growth_of_the_newest, newest_four_quarters, total_of_the_source,
 )
 from core.company_data.models import CompanyAnswer, Part
+from core.company_data.one_off import OneOffGain
 from core.equity_analytics.sector_policy import is_balance_sheet_business
 import pandas as pd
 from pydantic import BaseModel, model_validator
@@ -18,7 +19,7 @@ from schemas.micro_quant_schemas import PiotroskiFScoreBreakdown, DataStatus
 from tools.market.asset_resolver import ResolvedAsset, resolve_asset, AssetClass
 from tools.market.company_data.accounts_tables import CASH_FLOW, INCOME, table_of
 from tools.market.company_data.bootstrap import get_company_data
-from tools.market.company_data.filed_quarters import filed_four_quarters, is_on
+from tools.market.company_data.filed_quarters import filed_four_quarters, is_on, one_off_gain
 from tools.market.company_data.sec_source import CURRENCY
 from tools.market.company_data.tables import unpack
 from tools.market.company_data.yahoo_source import QUARTERLY, TRAILING, YEARLY
@@ -104,6 +105,16 @@ class FinancialAutopsyPeriod(BaseModel):
     source: Literal["yahoo", "sec"] = "yahoo"
 
 
+class OneOffGainItem(BaseModel):
+    """A gain such as from the sale of a business, in the operating profit of the last four quarters."""
+
+    reported: float
+    taken_out: Optional[float] = None  # None: how much of it is in the operating profit cannot be told
+    period_end: str
+    filed_on: str
+    report: str
+
+
 class FinancialAutopsySnapshot(BaseModel):
     ticker: str
     provider_symbol: str
@@ -116,6 +127,7 @@ class FinancialAutopsySnapshot(BaseModel):
     retrieval_timestamp: str
     data_ids: Dict[str, str] = {}  # the kept answers that this was made from; those of the SEC say so
     filed_on: Optional[str] = None  # the day of the report, where the last four quarters are from the SEC
+    one_off_gain: Optional[OneOffGainItem] = None  # in the currency of the accounts
     old_parts: Dict[str, str] = {}  # those of an earlier day, because nothing newer could be fetched, with that day
     may_judge_price: bool = True  # False when they are too old to say whether the stock is cheap
     periods: List[FinancialAutopsyPeriod]
@@ -258,12 +270,20 @@ def _as_period(four_quarters: Optional[AccountsPeriod], operating_income_is_file
     )
 
 
+def lasting_operating_income(accounts: FinancialAutopsySnapshot) -> Optional[float]:
+    """Of the last four quarters, without a gain that comes once."""
+    profit = accounts.ttm_period.operating_income if accounts.ttm_period else None
+    gain = accounts.one_off_gain.taken_out if accounts.one_off_gain else None
+    return float(Decimal(str(profit)) - Decimal(str(gain))) if profit is not None and gain else profit
+
+
 def interest_and_profit(accounts: FinancialAutopsySnapshot) -> Tuple[Optional[float], Optional[float]]:
     """Interest and the operating profit that paid it, both of the last four quarters or, where the source lacks the
     interest of one of them, both of the last year. Newer profit beside older interest makes growing debt look safe."""
     latest = accounts.periods[0] if accounts.periods else None
     for period in (accounts.ttm_period, latest):
-        profit = None if period is None else period.ebit if period.operating_income is None else period.operating_income
+        operating = lasting_operating_income(accounts) if period is accounts.ttm_period else period.operating_income if period else None
+        profit = None if period is None else period.ebit if operating is None else operating
         if profit is not None and period.interest_expense:
             return period.interest_expense, profit
     return (latest.interest_expense, None) if latest else (None, None)
@@ -283,6 +303,21 @@ def _filed_four_quarters(
     except Exception as exc:
         log.warning("get_financial_autopsy: nothing from the SEC for %s: %s", symbol, type(exc).__name__)
         return None
+
+
+def _one_off_gain(symbol: str, four_quarters: AccountsPeriod) -> Optional[Tuple[OneOffGain, CompanyAnswer]]:
+    try:
+        return _run_with_deadline(one_off_gain, (symbol, four_quarters), timeout_sec=10.0, admission_timeout=2.0)
+    except Exception as exc:
+        log.warning("get_financial_autopsy: one-off gains of %s not looked up: %s", symbol, type(exc).__name__)
+        return None
+
+
+def _as_item(gain: OneOffGain) -> OneOffGainItem:
+    return OneOffGainItem(
+        reported=float(gain.filed.amount), taken_out=None if gain.taken_out is None else float(gain.taken_out),
+        period_end=gain.filed.end.isoformat(), filed_on=gain.filed.filed, report=gain.filed.report,
+    )
 
 
 def _fetch_autopsy_raw(provider_symbol: str) -> Tuple[Any, ...]:
@@ -592,11 +627,15 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
     four_quarters = better_of(quarters, total)
     used_income = trailing_income if four_quarters is total else q_financials
     is_filed = used_income is not None and OPERATING_INCOME_BEFORE_SPECIAL in used_income.index
+    gain = None
     if is_on() and market == "US" and statement_currency == CURRENCY and four_quarters and not four_quarters.lacks_a_quarter:
         found = _filed_four_quarters(prov_sym, four_quarters, periods[0], facts.latest_quarter)
         if found is not None:
             (four_quarters, answer), is_filed = found, True
             answers = [*answers, answer]
+        gain = _one_off_gain(prov_sym, four_quarters)
+        if gain is not None and all(a.part is not Part.FILED for a in answers):
+            answers = [*answers, gain[1]]
 
     snapshot = FinancialAutopsySnapshot(
         ticker=resolved_asset.raw_symbol,
@@ -610,6 +649,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         retrieval_timestamp=min((a.fetched_at.astimezone() for a in answers), default=datetime.now()).strftime("%Y-%m-%d %H:%M:%S"),
         data_ids={a.part.value: f"{a.source}:{a.id}" if a.part is Part.FILED else a.id for a in answers},
         filed_on=four_quarters.filed_on if isinstance(four_quarters, FiledPeriod) else None,
+        one_off_gain=_as_item(gain[0]) if gain is not None else None,
         old_parts={answer.part.value: answer.day for answer in answers if answer.is_old},
         may_judge_price=all(answer.may_judge_price(datetime.now(timezone.utc)) for answer in answers),
         periods=periods,

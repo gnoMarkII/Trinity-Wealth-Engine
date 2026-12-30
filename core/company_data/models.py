@@ -25,6 +25,7 @@ class Part(str, Enum):
     STATEMENTS = "statements"  # years and quarters, with the currency of the accounts
     TRAILING = "trailing"  # the last four quarters as the source adds them up itself
     FILED = "filed"  # what the company filed at the SEC, asked for only where the usual source is late
+    YEARS = "years"  # the margins of up to ten years, from the SEC too
 
 
 MAX_AGE: Mapping[Part, timedelta] = {
@@ -32,6 +33,7 @@ MAX_AGE: Mapping[Part, timedelta] = {
     Part.STATEMENTS: timedelta(hours=12),
     Part.TRAILING: timedelta(hours=12),
     Part.FILED: timedelta(hours=12),
+    Part.YEARS: timedelta(days=30),
 }
 # When the source does not answer, older figures are shown with their day, but only for so long may they still say
 # whether a stock is cheap or expensive.

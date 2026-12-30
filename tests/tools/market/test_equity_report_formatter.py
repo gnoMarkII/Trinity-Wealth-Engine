@@ -3,6 +3,7 @@ from schemas.micro_quant_schemas import (
     QuantSignals,
     EquitySentimentContext,
     MicroQuantOutput,
+    build_unavailable_sentiment_context,
 )
 from tools.market.equity_report_formatter import format_equity_analysis_report
 
@@ -237,3 +238,18 @@ def test_th_price_levels_use_baht_symbol_not_dollar():
     report = format_equity_analysis_report(output)
     assert "฿37.10" in report or "฿37.1" in report
     assert "$37.1" not in report
+
+
+def test_nothing_is_said_about_the_news_when_nobody_read_it():
+    report = format_equity_analysis_report(_make_output(sentiment_context=build_unavailable_sentiment_context()))
+    assert "Sentiment" not in report and "Automated fallback" not in report
+    assert "Sentiment & Narrative Context" in format_equity_analysis_report(_make_output())
+
+
+def test_a_one_off_gain_is_explained_and_the_sec_is_named():
+    signals = _make_output().quant_signals
+    signals.data_quality_flags = ["one_off_gain_left_out:2026-09-30:500:350", "one_off_gain_unclear:2025-12-31:120"]
+    report = format_equity_analysis_report(_make_output(quant_signals=signals))
+    assert "หักกำไรครั้งเดียว 350 ล้าน" in report and "กำไรพิเศษ 500 ล้าน" in report
+    assert "กำไรครั้งเดียวราว 120 ล้านที่ยังไม่ได้หัก" in report
+    assert "Yahoo Finance และงบที่บริษัทยื่นต่อ SEC" in report

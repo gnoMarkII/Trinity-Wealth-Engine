@@ -173,7 +173,9 @@ export const KillSwitchProximityMeter: React.FC<KillSwitchProximityMeterProps> =
                       : 'bg-rose-100 text-rose-800 border border-rose-300'
                   }`}
                 >
-                  +{currency}{stopBuffer.toFixed(2)} ({stopBufferPct?.toFixed(1)}% buffer)
+                  {stopBuffer < 0
+                    ? `ต่ำกว่าแนวรับแล้ว ${currency}${Math.abs(stopBuffer).toFixed(2)}`
+                    : `+${currency}${stopBuffer.toFixed(2)} (${stopBufferPct?.toFixed(1)}% buffer)`}
                 </span>
               </div>
 
@@ -194,8 +196,8 @@ export const KillSwitchProximityMeter: React.FC<KillSwitchProximityMeterProps> =
                 <div className="h-2.5 w-full rounded-full bg-rose-200 overflow-hidden flex">
                   <div
                     className="h-full bg-sky-500 rounded-full"
-                    style={{ width: `${Math.min(100, Math.max(15, ((stopBufferPct || 0) / 10) * 100))}%` }}
-                    title={`Buffer to stop: +${currency}${stopBuffer.toFixed(2)}`}
+                    style={{ width: stopBuffer < 0 ? '0%' : `${Math.min(100, Math.max(15, ((stopBufferPct || 0) / 10) * 100))}%` }}
+                    title={`Buffer to stop: ${currency}${stopBuffer.toFixed(2)}`}
                   />
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-500">

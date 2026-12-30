@@ -62,9 +62,15 @@ def read_company_facts(info: Mapping[str, Any], trading_currency: Optional[str] 
     # The plain count is that of one share class; companies with several, such as GOOGL, have up to twice as many
     shares = _positive(info.get("impliedSharesOutstanding")) or _positive(info.get("sharesOutstanding"))
     value = _positive(info.get("marketCap"))
+    accounts = info.get("financialCurrency")
+    two_currencies = bool(trading and accounts and trading != accounts)
+    dividend = _number(info.get("dividendRate"))
+    paid = _number(info.get("trailingAnnualDividendRate"))
+    if not dividend and (not paid or not two_currencies):
+        dividend = paid
     return CompanyFacts(
         trading_currency=trading,
-        quoted_accounts_currency=info.get("financialCurrency"),
+        quoted_accounts_currency=accounts,
         whole_company_shares=shares,
         market_value=Money(value, trading) if value is not None and trading else None,
         total_debt=_number(info.get("totalDebt")),
@@ -79,6 +85,8 @@ def read_company_facts(info: Mapping[str, Any], trading_currency: Optional[str] 
         forward_pe=_number(info.get("forwardPE")),
         price_to_book=_number(info.get("priceToBook")),
         debt_to_equity_pct=_number(info.get("debtToEquity")),
+        dividend_per_share=dividend,
+        trailing_dividend_yield=None if two_currencies else _number(info.get("trailingAnnualDividendYield")),
     )
 
 

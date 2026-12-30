@@ -16,12 +16,15 @@ from core.data_health import check
 from core.logger import get_logger
 from schemas.micro_quant_schemas import QuantSignals, ReverseDCFResult
 from tools.market.asset_resolver import resolve_asset
-from tools.market.financial_autopsy import get_financial_autopsy, calculate_piotroski_f_score, interest_and_profit
+from tools.market.financial_autopsy import (
+    calculate_piotroski_f_score, get_financial_autopsy, interest_and_profit, lasting_operating_income,
+)
 from core.equity_analytics.erp_policy import us_erp_policy
 from core.equity_analytics.industry_betas import bottom_up_beta
 from tools.market.industry_beta_map import BOTTOM_UP_EXCLUDED_SECTORS, resolve_damodaran_industry
 from core.company_data.models import Part
 from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_data.yearly_margins import cycle_margin
 from tools.market.company_facts_source import read_company_facts
 from tools.market.latest_price import get_latest_price
 from tools.market.fundamentals_currency import normalize_fundamentals
@@ -228,6 +231,13 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         company_flags += [f"company_data_old:{part}:{day}" for part, day in sorted(old_parts.items())]
         if autopsy and autopsy.ttm_period and autopsy.filed_on:
             company_flags.append(f"accounts_from_sec:{autopsy.ttm_period.fiscal_period_end[:10]}:{autopsy.filed_on}")
+        if autopsy and autopsy.one_off_gain:
+            gain = autopsy.one_off_gain
+            sizes = [gain.reported] if gain.taken_out is None else [gain.reported, gain.taken_out]
+            company_flags.append(":".join((
+                "one_off_gain_unclear" if gain.taken_out is None else "one_off_gain_left_out", gain.period_end,
+                *(f"{size / 1e6:.0f}" for size in sizes),
+            )))
         if not may_judge_price:
             company_flags.append("company_data_too_old:valuation")
 
@@ -394,9 +404,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             ma_cross = _ma_cross_label(info.get("fiftyDayAverage"), info.get("twoHundredDayAverage"))
         momentum_score, momentum_flag = compute_momentum_score(rsi_14, macd_signal, ma_cross)
 
-        # trailingAnnualDividendYield ต้อง *100 (decimal จริง) — ต่างจาก dividendYield ที่ percent-scaled
-        # อยู่แล้ว (0.37 = 0.37%) ดู tools/market/fundamentals.py สำหรับ precedent ของ gotcha นี้
-        dividend_yield_raw = info.get("trailingAnnualDividendYield")
+        dividend_yield_raw = _to_float(facts.dividend_yield_at(_to_dec(analysis_price)))
         dividend_yield_pct = dividend_yield_raw * 100 if dividend_yield_raw is not None else None
         # Payout must cover the same trailing window as the TTM dividend yield; annual only as fallback.
         ttm_payout = autopsy.ttm_period.payout_ratio_pct if (autopsy and getattr(autopsy, "ttm_period", None)) else None
@@ -615,8 +623,9 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         dcf_depreciation = (
             ttm_p.depreciation if ttm_ebit_present else (latest_p.depreciation if latest_p else None)
         )
+        ttm_operating_income = lasting_operating_income(autopsy) if autopsy else None
         dcf_ebit = (
-            float(ttm_p.operating_income)
+            float(ttm_operating_income)
             if (ttm_p and ttm_p.operating_income is not None)
             else (
                 float(ttm_p.ebit)
@@ -851,10 +860,12 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         # Prioritize true SEC GAAP Operating Margin from ttm_p (32.44%)
         if ttm_p and ttm_p.operating_income is not None and ttm_p.total_revenue and ttm_p.total_revenue > 0:
-            reported_ebit_margin_pct = round((ttm_p.operating_income / ttm_p.total_revenue) * 100.0, 2)
+            reported_ebit_margin_pct = round((ttm_operating_income / ttm_p.total_revenue) * 100.0, 2)
             margin_source_tier = "filing_authoritative"
             margin_period_type = "ttm"
             margin_fiscal_period = "TTM (GAAP 10-Q)"
+            if ttm_operating_income != ttm_p.operating_income:
+                margin_fiscal_period = "TTM (GAAP 10-Q ไม่รวมกำไรครั้งเดียว)"
         elif base_revenue_period_type == "ttm" and info.get("operatingMargins") is not None:
             reported_ebit_margin_pct = round(info["operatingMargins"] * 100.0, 2)
             margin_source_tier = "primary_best_effort"
@@ -944,6 +955,12 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                         reinvestment_lifecycle_phase=lifecycle_phase,
                     )
                 )
+
+        yearly_margins = [
+            _to_dec(p.operating_income) / _to_dec(p.total_revenue) * 100
+            for p in sorted(autopsy.periods if autopsy else [], key=lambda p: str(p.fiscal_period_end or ""))
+            if p.period_type == "annual" and p.operating_income is not None and p.total_revenue and p.total_revenue > 0
+        ]
 
         # Fallback reinvestment rate, used by the reverse DCF only when ROIC is unavailable.
         reinvest_pct = 10.0
@@ -1059,6 +1076,9 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 book_value_per_share=_to_float(book_value),
                 dividend_yield_pct=dividend_yield_pct,
                 historical_financials=historical_3y if historical_3y else None,
+                cycle_margin_pct=_to_float(cycle_margin(
+                    provider_symbol, yearly_margins, _to_dec(reported_ebit_margin_pct), market,
+                )) if reported_ebit_margin_pct and not is_dcf_excluded_sector(sector_name) else None,
                 base_roic_pct=reinvestment_roic_pct,
                 cost_of_equity_beta_override=ke_beta_override,
                 acquired_amortization_pct=ce_addback,
@@ -1315,6 +1335,19 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 ),
                 source_provenance="Yahoo Finance, as filed" if latest_p.operating_income_is_filed else "Yahoo Finance",
             )
+        without_gain_item = None
+        if gaap_margin_item and gaap_margin_item.period_type == "ttm" and ttm_operating_income != ttm_p.operating_income:
+            gain = autopsy.one_off_gain
+            without_gain_item = MarginMetricItem(
+                value_pct=round((ttm_operating_income / ttm_p.total_revenue) * 100.0, 2),
+                period_end=ttm_p.fiscal_period_end,
+                period_type="ttm",
+                definition=(
+                    f"Operating margin used in the valuation: {gain.taken_out / 1e6:,.0f} million of a one-off gain of "
+                    f"{gain.reported / 1e6:,.0f} million in the period to {gain.period_end} is left out"
+                ),
+                source_provenance=f"SEC {gain.report}, filed {gain.filed_on}",
+            )
         before_special_item = None
         margin_p = ttm_p if (gaap_margin_item and gaap_margin_item.period_type == "ttm") else latest_p
         if gaap_margin_item and margin_p.operating_income_before_special_items is not None:
@@ -1362,10 +1395,11 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
 
         signals.gaap_operating_margin = gaap_margin_item
         signals.operating_margin_before_special_items = before_special_item
+        signals.operating_margin_without_one_off_gain = without_gain_item
         signals.non_gaap_operating_margin = non_gaap_margin_item
         signals.historical_gaap_operating_margin = historical_gaap_item
         signals.provider_ebit_margin = provider_ebit_item
-        signals.valuation_margin_source_used = "Standardized TTM GAAP Operating Margin" if gaap_margin_item else ("Non-GAAP Guidance Margin" if non_gaap_margin_item else "Vendor EBIT Proxy")
+        signals.valuation_margin_source_used = "TTM GAAP Operating Margin without a one-off gain" if without_gain_item else "Standardized TTM GAAP Operating Margin" if gaap_margin_item else ("Non-GAAP Guidance Margin" if non_gaap_margin_item else "Vendor EBIT Proxy")
 
         # Assemble Evidence Snapshot Manifest (Modularized Builder)
         from tools.market.evidence_manifest_builder import build_analysis_evidence_snapshot

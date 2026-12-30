@@ -291,6 +291,7 @@ class ReverseDCFResult(BaseModel):
     company_archetype: Optional[Literal["high_growth_tech", "mature_cash_cow", "cyclical", "turnaround", "general"]] = None
     normalized_mid_cycle_ebit_margin_pct: Optional[float] = None
     is_mid_cycle_normalized: bool = False
+    intrinsic_value_at_peak_margin: Optional[float] = None  # not used: what it would be if today's margin stayed
     archetype_rationale: Optional[str] = None
     # Margin of Safety (MoS) Entry Price Target
     margin_of_safety_pct: float = 15.0
@@ -601,6 +602,7 @@ class QuantSignals(BaseModel):
     metric_basis: dict[str, str] = Field(default_factory=dict)
     gaap_operating_margin: Optional[MarginMetricItem] = None
     operating_margin_before_special_items: Optional[MarginMetricItem] = None  # only when it differs from the filed one
+    operating_margin_without_one_off_gain: Optional[MarginMetricItem] = None  # only when a gain was left out
     non_gaap_operating_margin: Optional[MarginMetricItem] = None
     historical_gaap_operating_margin: Optional[MarginMetricItem] = None
     provider_ebit_margin: Optional[MarginMetricItem] = None
@@ -734,6 +736,16 @@ class EquitySentimentContext(BaseModel):
     tail_risks: list[str] = Field(default_factory=list)
     sources_summary: str
     report_references: list[dict[str, Any]] = Field(default_factory=list)
+
+
+# How the summary of the sources begins when nothing was read; the word "neutral" beside it means nothing then
+_NO_SENTIMENT = ("Automated fallback", "Data fetch/parse failed", "LLM synthesis pending/unavailable")
+
+
+def has_sentiment(context: Any) -> bool:
+    """Whether someone read the news for it. Takes the model or its stored dict, also of an old report."""
+    summary = context.get("sources_summary") if isinstance(context, dict) else getattr(context, "sources_summary", None)
+    return bool(context) and not str(summary or "").startswith(_NO_SENTIMENT)
 
 
 def build_unavailable_sentiment_context(evaluated_at: Optional[str] = None) -> EquitySentimentContext:

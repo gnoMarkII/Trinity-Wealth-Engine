@@ -1241,6 +1241,7 @@ export interface ReverseDCFResultDTO {
   company_archetype?: 'high_growth_tech' | 'mature_cash_cow' | 'cyclical' | 'turnaround' | 'general' | null
   normalized_mid_cycle_ebit_margin_pct?: number | null
   is_mid_cycle_normalized?: boolean
+  intrinsic_value_at_peak_margin?: number | null
   archetype_rationale?: string | null
   margin_of_safety_pct?: number | null
   mos_entry_price_today?: number | null
@@ -1419,6 +1420,7 @@ export interface QuantSignalsDTO {
   metric_basis?: Record<string, string>
   gaap_operating_margin?: MarginMetricItemDTO | null
   operating_margin_before_special_items?: MarginMetricItemDTO | null
+  operating_margin_without_one_off_gain?: MarginMetricItemDTO | null
   non_gaap_operating_margin?: MarginMetricItemDTO | null
   historical_gaap_operating_margin?: MarginMetricItemDTO | null
   provider_ebit_margin?: MarginMetricItemDTO | null

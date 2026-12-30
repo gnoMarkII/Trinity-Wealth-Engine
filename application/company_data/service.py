@@ -120,7 +120,7 @@ class CompanyDataService:
 def _note(key: Key, outcome: Outcome, reason: str = "") -> None:
     if key[1] is Part.PROFILE:
         report("equity.quotes", outcome, key[0], reason)
-    elif key[1] is Part.FILED:
+    elif key[1] in (Part.FILED, Part.YEARS):
         report("equity.accounts_sec", outcome, key[0], reason)
     else:
         report("equity.accounts_yahoo", outcome, key[0], reason)

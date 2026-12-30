@@ -15,6 +15,7 @@ from tools.market.financial_autopsy import (
     FinancialAutopsyFetchResult,
     FinancialAutopsyPeriod,
     FinancialAutopsySnapshot,
+    OneOffGainItem,
 )
 from tools.market.fx_quote import FxQuote
 from tools.market.quant_engine import PriceSeriesQuality
@@ -195,3 +196,39 @@ def test_the_margin_without_special_items_stands_next_to_the_filed_one(patched):
     assert d["gaap_operating_margin"]["value_pct"] == 57.98
     assert d["gaap_operating_margin"]["source_provenance"] == "Yahoo Finance, as filed"
     assert d["operating_margin_before_special_items"]["value_pct"] == 60.67
+
+
+def test_a_dividend_in_the_currency_of_the_accounts_does_not_eat_the_target(patched):
+    # 30 a year in the accounts' currency is under 1 in the currency of the price
+    paid = {**_INFO, "trailingAnnualDividendRate": 30.0, "trailingAnnualDividendYield": 30.0 / _PRICE}
+    patched.setattr("tools.market.company_data.yahoo_source.read_info", lambda *a, **k: dict(paid))
+    signals = _with_accounts(patched, {}, {})
+    target, value = (signals["reverse_dcf_result"][key] for key in ("target_price_12m", "intrinsic_value_today"))
+    assert target > value and (signals["dividend_yield_pct"] or 0) < 1
+
+
+def test_a_one_off_gain_does_not_carry_on_in_the_value(patched):
+    whole = _with_accounts(patched, {}, {})
+    asset, answer = _autopsy()
+    half = OneOffGainItem(
+        reported=1_433_414_857_500, taken_out=1_433_414_857_500, period_end="2026-09-30", filed_on="2026-11-01", report="a report",
+    )
+    snapshot = answer.snapshot.model_copy(update={"statement_currency": "TWD", "one_off_gain": half})
+    patched.setattr("tools.market.equity_quant_tool.get_financial_autopsy", lambda *a, **k: answer.model_copy(update={"snapshot": snapshot}))
+    signals = _run()
+    assert signals["gaap_operating_margin"] == whole["gaap_operating_margin"]
+    assert signals["operating_margin_without_one_off_gain"]["value_pct"] == pytest.approx(whole["gaap_operating_margin"]["value_pct"] / 2, abs=0.01)
+    assert signals["reverse_dcf_result"]["intrinsic_value_today"] < whole["reverse_dcf_result"]["intrinsic_value_today"]
+    assert any(flag.startswith("one_off_gain_left_out:2026-09-30:") for flag in signals["data_quality_flags"])
+    assert whole["operating_margin_without_one_off_gain"] is None
+
+
+def test_a_peak_margin_goes_back_to_the_middle_and_the_other_value_stays_beside(patched):
+    before = _with_accounts(patched, {}, {})["reverse_dcf_result"]
+    patched.setattr("tools.market.equity_quant_tool.cycle_margin", lambda *a, **k: Decimal(20))
+    signals = _with_accounts(patched, {}, {})
+    after = signals["reverse_dcf_result"]
+    assert after["intrinsic_value_today"] < before["intrinsic_value_today"] == after["intrinsic_value_at_peak_margin"]
+    assert (after["company_archetype"], after["normalized_mid_cycle_ebit_margin_pct"]) == ("cyclical", 20)
+    assert "cyclical_peak_margin_normalized:dcf" in signals["data_quality_flags"]
+    assert [f["threshold_value"] for f in signals["thesis_falsifiers"] if "MARGIN" in f["falsifier_id"]] == [17.5]

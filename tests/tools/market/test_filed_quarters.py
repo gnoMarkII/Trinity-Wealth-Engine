@@ -10,7 +10,7 @@ from tests.core.test_filed_accounts import A_QUARTER, FILED_UNDER, _filed
 from tools.market import financial_autopsy as autopsy
 from tools.market.adapters import yearly_accounts_adapter
 from tools.market.asset_resolver import AssetClass, ResolvedAsset
-from tools.market.company_data import filed_quarters
+from tools.market.company_data import filed_quarters, yearly_margins
 from tools.market.company_data.sec_source import SecCompanySource, filed_amounts, only_what_is_used
 from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 from tools.market.equity_report_formatter import _translate_flag
@@ -133,3 +133,43 @@ def test_a_quarter_that_may_be_out_is_looked_for_only_then(monkeypatch):
     recent = datetime.now(timezone.utc).date() - timedelta(days=60)
     period = autopsy.AccountsPeriod(recent, {"total_revenue": Decimal(1)})
     assert filed_quarters.filed_four_quarters("AAA", [period], recent) is None
+
+
+GAIN = {
+    "GainLossOnSaleOfBusiness": 500, "CostOfRevenue": 400, "SellingGeneralAndAdministrativeExpense": 200, "Revenues": 1100,
+    "OperatingIncomeLoss": 1000, "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": 970,
+}
+
+
+def test_a_one_off_gain_leaves_the_profit_that_is_valued_but_not_the_accounts(analysed, monkeypatch):
+    monkeypatch.setenv(filed_quarters.SWITCH, "1")
+    quarter = {"start": "2026-07-01", "end": "2026-09-30", "filed": "2026-11-01", "accn": "a report", "form": "10-Q"}
+    facts = {tag: {"units": {"USD": list(FACTS.get(tag, {"units": {"USD": []}})["units"]["USD"])}} for tag in {*FACTS, *GAIN}}
+    for tag, amount in GAIN.items():
+        facts[tag]["units"]["USD"].append({**quarter, "val": amount})
+    snapshot = analysed(facts=facts)
+    assert snapshot.one_off_gain.reported == 500 and snapshot.one_off_gain.taken_out == 500
+    assert snapshot.ttm_period.operating_income - autopsy.lasting_operating_income(snapshot) == 500
+
+
+def test_the_years_behind_a_cycle_come_from_the_sec_only_when_today_is_high(monkeypatch):
+    asked = []
+
+    class Store:
+        def get(self, symbol, part):
+            asked.append(part)
+            return CompanyAnswer(symbol, part, "sec", datetime.now(timezone.utc), True, {"margins_pct": ["30", "40", "-20", "25", "28", "30"]})
+
+    monkeypatch.setattr(yearly_margins, "get_company_data", Store)
+    known = [Decimal(m) for m in (25, 28, 30, 32)]
+    assert yearly_margins.cycle_margin("AAA", known, Decimal(35), "US") is None and asked == []
+    assert yearly_margins.cycle_margin("AAA", known, Decimal(70), "US") == 29 and asked == [Part.YEARS]
+    assert yearly_margins.cycle_margin("AAA.BK", known, Decimal(70), "TH") is None and len(asked) == 1
+
+
+def test_an_sec_without_an_answer_leaves_the_known_years(monkeypatch):
+    def down():
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(yearly_margins, "get_company_data", down)
+    assert yearly_margins.cycle_margin("AAA", [Decimal(m) for m in (40, -20, 25, 28)], Decimal(70), "US") == Decimal("26.5")

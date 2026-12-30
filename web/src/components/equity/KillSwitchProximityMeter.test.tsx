@@ -50,6 +50,11 @@ describe('KillSwitchProximityMeter', () => {
     expect(screen.getByText('📈 Weekly Pivot S1 (Technical)')).toBeInTheDocument()
   })
 
+  it('says that the price is below the stop already', () => {
+    render(<KillSwitchProximityMeter falsifiers={mockFalsifiers} currentPrice={60} currency="$" />)
+    expect(screen.getByText('ต่ำกว่าแนวรับแล้ว $3.14')).toBeInTheDocument()
+  })
+
   it('renders nothing when falsifiers list is empty', () => {
     const { container } = render(<KillSwitchProximityMeter falsifiers={[]} />)
     expect(container.firstChild).toBeNull()

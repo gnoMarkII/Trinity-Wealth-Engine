@@ -14,11 +14,16 @@ RAW_NAMES = {
     "ebitda", "enterpriseValue", "enterpriseToEbitda", "enterpriseToRevenue",
     "trailingEps", "forwardEps", "epsTrailingTwelveMonths", "bookValue", "priceToBook",
     "trailingPE", "forwardPE", "peRatio",
+    "dividendRate", "trailingAnnualDividendRate", "trailingAnnualDividendYield",
     "Operating Revenue",  # not the total: with_total_revenue adds "Total Revenue" to the table
 }
 ALLOWED = {
     "tools/macro/valuation.py": {"trailingPE", "forwardPE"},  # the P/E of a whole index, not of a company
     "core/roundtable/models.py": {"ebitda"},  # a word to look for in a text
+    # Whether an answer has any figure at all
+    "tools/portfolio/adapters/price_yfinance_adapter.py": {
+        "dividendRate", "trailingAnnualDividendRate", "trailingAnnualDividendYield",
+    },
 }
 
 

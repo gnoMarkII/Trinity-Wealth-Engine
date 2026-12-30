@@ -9,6 +9,7 @@ interface EvBridgePanelProps {
   invalidationReasons: string[]
   gaapOperatingMargin?: MarginMetricItemDTO | null
   marginBeforeSpecialItems?: MarginMetricItemDTO | null
+  marginWithoutOneOffGain?: MarginMetricItemDTO | null
   nonGaapOperatingMargin?: MarginMetricItemDTO | null
   providerEbitMargin?: MarginMetricItemDTO | null
   valuationMarginSourceUsed?: string | null
@@ -23,6 +24,7 @@ export function EvBridgePanel({
   invalidationReasons,
   gaapOperatingMargin,
   marginBeforeSpecialItems,
+  marginWithoutOneOffGain,
   nonGaapOperatingMargin,
   providerEbitMargin,
   valuationMarginSourceUsed,
@@ -212,6 +214,13 @@ export function EvBridgePanel({
                 <span className="text-[11px] text-slate-500 font-bold uppercase block">GAAP Operating Margin</span>
                 <span className="text-sm font-extrabold text-slate-900">{gaapOperatingMargin.value_pct != null ? `${gaapOperatingMargin.value_pct.toFixed(1)}%` : 'N/A'}</span>
                 <p className="text-[11px] text-slate-500">{gaapOperatingMargin.period_end} ({gaapOperatingMargin.source_provenance})</p>
+              </div>
+            )}
+            {marginWithoutOneOffGain && (
+              <div className="rounded-lg border border-edge/50 bg-white/70 p-2 space-y-0.5">
+                <span className="text-[11px] text-slate-500 font-bold uppercase block">Without One-off Gain</span>
+                <span className="text-sm font-extrabold text-slate-900">{marginWithoutOneOffGain.value_pct != null ? `${marginWithoutOneOffGain.value_pct.toFixed(1)}%` : 'N/A'}</span>
+                <p className="text-[11px] text-slate-500">ไม่รวมกำไรครั้งเดียว ใช้ค่านี้คิดมูลค่า</p>
               </div>
             )}
             {marginBeforeSpecialItems && (

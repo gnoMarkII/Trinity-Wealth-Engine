@@ -142,3 +142,13 @@ def test_an_amount_from_the_news_is_known_to_the_checker():
     said = _text("ได้คำสั่งซื้อใหม่ 3.75 พันล้านดอลลาร์")
     model = _model(said)
     assert invoke_equity_synthesizer(model, json.dumps(_sent(**INDEBTED)), news) is said
+
+
+def test_an_english_text_is_written_again_but_never_hidden():
+    english = EquityNarrativeOutput(
+        narrative_analysis="This made-up company keeps growing at a healthy pace.", base_case_summary="Hold and wait for the next report.",
+    )
+    model = _model(english, english)
+    narrative, quality = invoke_equity_with_verifier(model, [{"role": "user", "content": "x"}], _sent())
+    assert narrative is english and quality.issues and not quality.blocking_issues
+    assert model.with_structured_output.return_value.invoke.call_count == 2

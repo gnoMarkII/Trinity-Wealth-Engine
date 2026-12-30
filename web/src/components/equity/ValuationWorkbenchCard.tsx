@@ -44,6 +44,7 @@ interface Props {
   qualityMetrics?: CapitalQualityProps | null
   gaapOperatingMargin?: MarginMetricItemDTO | null
   marginBeforeSpecialItems?: MarginMetricItemDTO | null
+  marginWithoutOneOffGain?: MarginMetricItemDTO | null
   nonGaapOperatingMargin?: MarginMetricItemDTO | null
   providerEbitMargin?: MarginMetricItemDTO | null
   valuationMarginSourceUsed?: string | null
@@ -63,6 +64,7 @@ export default function ValuationWorkbenchCard({
   qualityMetrics,
   gaapOperatingMargin,
   marginBeforeSpecialItems,
+  marginWithoutOneOffGain,
   nonGaapOperatingMargin,
   providerEbitMargin,
   valuationMarginSourceUsed,
@@ -440,6 +442,7 @@ export default function ValuationWorkbenchCard({
         invalidationReasons={invalidationReasons}
         gaapOperatingMargin={gaapOperatingMargin}
         marginBeforeSpecialItems={marginBeforeSpecialItems}
+        marginWithoutOneOffGain={marginWithoutOneOffGain}
         nonGaapOperatingMargin={nonGaapOperatingMargin}
         providerEbitMargin={providerEbitMargin}
         valuationMarginSourceUsed={valuationMarginSourceUsed}
@@ -522,6 +525,12 @@ export default function ValuationWorkbenchCard({
                   )}
                 </span>
               </div>
+              {reverseDcf.intrinsic_value_at_peak_margin != null && (
+                <div className="flex justify-between gap-3 text-slate-600 border-b border-edge/30 pb-1.5">
+                  <span>ถ้าอัตรากำไรคงอยู่ที่จุดสูงสุดตลอดไป (ไม่ได้ใช้ตัดสิน):</span>
+                  <span className="text-slate-500">{currency}{reverseDcf.intrinsic_value_at_peak_margin.toFixed(2)}</span>
+                </div>
+              )}
               {reverseDcf.intrinsic_value_exit_multiple != null && (
                 <div className="flex justify-between text-slate-600 border-b border-edge/30 pb-1.5">
                   <span>มูลค่าพื้นฐาน ณ วันนี้ ({reverseDcf.exit_multiple_used || 25}x Exit Multiple):</span>

@@ -61,7 +61,7 @@ _LABELS = (
         r"(?:ราคาเป้าหมาย|เป้าหมายราคา|Target Price)\s*12\s?(?:เดือน|M\b)",
         (
             "target_price_12m", "target_price_exit_multiple_12m", "alternative_target_price_12m",
-            "mos_target_price_12m", "consensus_target_price", "target_price",
+            "mos_target_price_12m", "consensus_target_price",
         ),
         "money",
     ),
@@ -94,6 +94,17 @@ _NO_TRADES = re.compile(
     r"|\bno\s+(?:insider\s+)?(?:trad\w+|transactions?|sales?|selling)", re.I
 )
 _OUTSIDE_PLANS = re.compile(r"นอก|ดุลยพินิจ|สมัครใจ|ล่วงหน้า|10b5|discretionary|unplanned|outside", re.I)
+
+_SALES = re.compile(r"ขาย|\bs(?:old|ales?|elling)\b", re.I)
+_THAI, _LATIN = re.compile(r"[ก-๙]"), re.compile(r"[A-Za-z]")
+_LEAST_THAI = Decimal("0.4")  # of the letters; the Thai texts of 2026 had 0.72 to 0.83
+_ONE_OFF = re.compile(r"ครั้งเดียว|กำไรพิเศษ|รายการพิเศษ|ไม่เกิดซ้ำ|one[\s-]?(?:off|time)|non-?recurring", re.I)
+_CYCLE = re.compile(r"วัฏจักร|จุดสูงสุด|cycl|peak", re.I)
+_AVERAGE = re.compile(r"เฉลี่ย|average|mean", re.I)
+_BELOW_ALREADY = re.compile(
+    r"(?:หลุด|ต่ำกว่า|ใต้)(?:[^.\n]|\.(?=\d)){0,60}แล้ว|(?:ได้|เพิ่ง)หลุด|(?:ราคา|หุ้น)[^.\n]{0,40}อยู่(?:ต่ำกว่า|ใต้)แนวรับ|already\s+(?:below|broke)", re.I
+)
+_LARGE_SALES = Decimal(10_000_000)  # outside plans made in advance, in 90 days
 
 _NO_DCF_FLAGS = ("negative_fcf_dcf_unavailable:dcf", "beta_unavailable_dcf_unavailable:dcf")
 _WEAK_DCF_FLAG = "non_actionable_dcf:valuation"
@@ -139,6 +150,41 @@ def find_mismatches(text: str, figures: Mapping[str, Any], sources: str = "") ->
         *_buy_against_stance(text, figures),
         *_no_insider_trades(text, figures),
     ]
+    return list(dict.fromkeys(found))
+
+
+def find_weak_points(text: str, figures: Mapping[str, Any]) -> list[str]:
+    """What is worth one rewrite but, unlike a contradiction, does not make the text wrong: it is never hidden for these."""
+    found = []
+    thai, latin = len(_THAI.findall(text)), len(_LATIN.findall(text))
+    if thai + latin and Decimal(thai) / (thai + latin) < _LEAST_THAI:
+        found.append("ข้อความส่วนใหญ่ไม่ใช่ภาษาไทย ให้เขียนใหม่เป็นภาษาไทยทั้งหมด (คงไว้เฉพาะศัพท์การเงิน)")
+    without_gain = _decimal(_section(figures, "operating_margin_without_one_off_gain").get("value_pct"))
+    if without_gain is not None and not _ONE_OFF.search(text):
+        found.append(
+            f"ไม่ได้บอกว่างบมีกำไรครั้งเดียวรวมอยู่ และระบบหักออกก่อนคิดมูลค่าแล้ว (อัตรากำไรที่ใช้คือ {without_gain:,}%) ให้เพิ่มเข้าไป"
+        )
+    if _section(figures, "reverse_dcf_result").get("intrinsic_value_at_peak_margin") is not None and not _CYCLE.search(text):
+        found.append("ไม่ได้บอกว่าอัตรากำไรตอนนี้อยู่ช่วงสูงสุดของวัฏจักร และระบบใช้ค่ากลางของรอบคิดมูลค่า ให้เพิ่มเข้าไป")
+    tactical = _section(figures, "tactical_setup")
+    if tactical.get("pullback_entry_status") == "below_stop" and not _BELOW_ALREADY.search(text):
+        stop, price = (_decimal(tactical.get(key)) for key in ("invalidation_stop_loss", "current_price"))
+        if stop is not None and price is not None:
+            found.append(
+                f"ราคา {price:,.2f} หลุดแนวรับสำคัญ {stop:,.2f} ไปแล้ว ให้เขียนตรงๆ ว่าหลุดแล้ว ห้ามเขียนเหมือนเป็นเรื่องที่อาจเกิดขึ้น"
+            )
+    insiders = _section(figures, "insider_conviction")
+    count, value = (_decimal(insiders.get(key)) or 0 for key in ("unflagged_s_count_90d", "unflagged_s_value_usd"))
+    if value >= _LARGE_SALES and not any(
+        _SALES.search(_near(text, match, 80, 80)) for match in _INSIDERS.finditer(text)
+    ):
+        found.append(f"ไม่ได้พูดถึงคนในบริษัทที่ขายหุ้นนอกแผนล่วงหน้า {count} รายการ รวม {_amount(value)}ดอลลาร์ใน 90 วัน ให้เพิ่มเข้าไป")
+    counts = {n for n in _values(insiders, (
+        "open_market_p_count_90d", "open_market_s_count_90d", "rule_10b5_1_s_count_90d", "unflagged_s_count_90d",
+    )) if n > 1}
+    for match in re.finditer(r"(\d[\d,]*)\s*ราย(?!การ|ได้|ไตรมาส|ปี|วัน|เดือน)", text):
+        if Decimal(match.group(1).replace(",", "")) in counts and _INSIDERS.search(_near(text, match, 60, 40)):
+            found.append(f"“{match.group()}” เป็นจำนวนรายการซื้อขาย ไม่ใช่จำนวนคน ให้เขียนว่า {match.group(1)} รายการ")
     return list(dict.fromkeys(found))
 
 
@@ -304,6 +350,7 @@ def _upside_sign(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
 def _unknown_amounts(text: str, figures: Mapping[str, Any], sources: str) -> Iterator[str]:
     """Amounts with decimals and a unit that are nowhere in what the AI was sent."""
     known = {abs(n) for _, v in _walk(figures) if (n := _decimal(v)) is not None}
+    averages = _averages_of_years(figures)
     written_down = [sources, *(v for _, v in _walk(figures) if isinstance(v, str))]
     for source in written_down:
         for match in _ANY_NUMBER.finditer(source):
@@ -323,8 +370,17 @@ def _unknown_amounts(text: str, figures: Mapping[str, Any], sources: str) -> Ite
         tried = [(number, step), (number * unit, step * unit)]
         if percent:
             tried.append((number / 100, step / 100))
-        if not any(abs(value - size) < gap for size, gap in tried for value in known):
+        may_be = known | averages if _AVERAGE.search(_near(text, match, 30, 15)) else known
+        if not any(abs(value - size) < gap for size, gap in tried for value in may_be):
             yield f"ตัวเลข “{_quote(text, match.start() - 25, match.end() + 10)}” ไม่มีอยู่ในข้อมูลที่ส่งให้ AI"
+
+
+def _averages_of_years(figures: Mapping[str, Any]) -> set[Decimal]:
+    """An average over the years sent along is worked out by the AI itself, but it can be checked."""
+    years = _section(figures, "reverse_dcf_result").get("historical_financials_3y") or ()
+    lines = {key for year in years if isinstance(year, Mapping) for key in year}
+    values = [[n for year in years if (n := _decimal(year.get(line))) is not None] for line in lines]
+    return {abs(sum(line, Decimal(0)) / len(line)) for line in values if len(line) == len(years) > 1}
 
 
 def _buy_against_stance(text: str, figures: Mapping[str, Any]) -> Iterator[str]:

@@ -258,9 +258,11 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                     {getStanceBadgeStyle(summaryPreview.action_stance).label}
                   </span>
                 )}
-                <span className={`px-2.5 py-0.5 rounded-full border text-xs font-medium ${sentimentClass(summaryPreview.market_sentiment)}`}>
-                  มุมมองข่าว: {summaryPreview.market_sentiment}
-                </span>
+                {summaryPreview.market_sentiment !== 'neutral' && (
+                  <span className={`px-2.5 py-0.5 rounded-full border text-xs font-medium ${sentimentClass(summaryPreview.market_sentiment)}`}>
+                    มุมมองข่าว: {summaryPreview.market_sentiment}
+                  </span>
+                )}
                 <span className="text-xs text-slate-500">
                   ประเมินเมื่อ {formatThaiShortDate(summaryPreview.evaluated_at)}
                 </span>
@@ -376,9 +378,11 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
                 {getStanceBadgeStyle(scorecard.action_stance).label}
               </span>
             )}
-            <span className={`px-2.5 py-0.5 rounded-full border text-xs font-medium ${sentimentClass(data.market_sentiment)}`}>
-              มุมมองข่าว: {data.market_sentiment}
-            </span>
+            {data.market_sentiment !== 'neutral' && (
+              <span className={`px-2.5 py-0.5 rounded-full border text-xs font-medium ${sentimentClass(data.market_sentiment)}`}>
+                มุมมองข่าว: {data.market_sentiment}
+              </span>
+            )}
             <span className="text-xs text-slate-500">
               ประเมินเมื่อ {formatThaiShortDate(data.evaluated_at)}
             </span>
@@ -700,6 +704,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               dcfDiscrepancyWarning={quant.dcf_discrepancy_warning}
               gaapOperatingMargin={quant.gaap_operating_margin}
               marginBeforeSpecialItems={quant.operating_margin_before_special_items}
+              marginWithoutOneOffGain={quant.operating_margin_without_one_off_gain}
               nonGaapOperatingMargin={quant.non_gaap_operating_margin}
               providerEbitMargin={quant.provider_ebit_margin}
               valuationMarginSourceUsed={quant.valuation_margin_source_used}

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.datetime_utils import thai_day
-from schemas.micro_quant_schemas import MicroQuantOutput
+from schemas.micro_quant_schemas import MicroQuantOutput, has_sentiment
 from .core import _fmt_large
 from .equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 
@@ -504,7 +504,7 @@ _MARKET_WARNING_FLAGS = frozenset({
 
 _COMPANY_DATA_PARTS = {
     "profile": "ข้อมูลสรุปของบริษัท", "statements": "งบการเงิน", "trailing": "ยอดรวม 4 ไตรมาสล่าสุด",
-    "filed": "งบที่บริษัทยื่นต่อ SEC",
+    "filed": "งบที่บริษัทยื่นต่อ SEC", "years": "งบรายปีจาก SEC",
 }
 
 
@@ -514,13 +514,25 @@ def _words_of(flag: str) -> Optional[tuple[str, str]]:
         _, part, day = flag.split(":")
         return (
             f"{_COMPANY_DATA_PARTS[part]}เป็นของวันที่ {thai_day(day)}",
-            f"ครั้งนี้ดึงข้อมูลใหม่จาก {'SEC' if part == 'filed' else 'Yahoo'} ไม่ได้ จึงใช้ชุดล่าสุดที่เก็บไว้",
+            f"ครั้งนี้ดึงข้อมูลใหม่จาก {'SEC' if part in ('filed', 'years') else 'Yahoo'} ไม่ได้ จึงใช้ชุดล่าสุดที่เก็บไว้",
         )
     if flag.startswith("accounts_from_sec:"):
         _, end, filed_on = flag.split(":")
         return (
             f"งบ 4 ไตรมาสล่าสุดถึง {thai_day(end)} มาจากรายงานที่บริษัทยื่นต่อ SEC",
             f"ยื่นล่าสุดวันที่ {thai_day(filed_on)} ใช้แทน Yahoo ซึ่งยังไม่มีไตรมาสนี้ งวดก่อนหน้าของสองแหล่งต่างกันไม่เกิน 1% ทุกบรรทัดที่ใช้ ส่วนงบรายปียังเป็นของ Yahoo",
+        )
+    if flag.startswith("one_off_gain_left_out:"):
+        _, end, reported, taken_out = flag.split(":")
+        return (
+            f"หักกำไรครั้งเดียว {int(taken_out):,} ล้านออกจากการประเมินมูลค่า",
+            f"บริษัทรายงานกำไรพิเศษ {int(reported):,} ล้านในงวดที่จบ {thai_day(end)} เช่น จากการขายหรือแยกธุรกิจ ซึ่งจะไม่เกิดซ้ำทุกปี",
+        )
+    if flag.startswith("one_off_gain_unclear:"):
+        _, end, reported = flag.split(":")
+        return (
+            f"มีกำไรครั้งเดียวราว {int(reported):,} ล้านที่ยังไม่ได้หัก มูลค่าอาจสูงเกินจริง",
+            f"อยู่ในงวดที่จบ {thai_day(end)} แต่งบไม่มีรายละเอียดพอจะบอกว่าอยู่ในกำไรจากการดำเนินงานเท่าไหร่",
         )
     return DATA_QUALITY_FLAG_TRANSLATIONS.get(flag)
 
@@ -625,8 +637,9 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         ])
         if snap.price_sync_status == "quote_ohlcv_mismatch":
             lines.append(f"> ⚠️ **Price Synchronization Warning:** Live quote mismatch detected. Analysis strictly bound to EOD unadjusted Close ({cur}{snap.latest_ohlcv_close:.2f} as of {snap.latest_ohlcv_date}).")
+    if has_sentiment(s):
+        lines.append(f"> **Market Sentiment:** {_SENTIMENT_LABELS.get(s.market_sentiment, s.market_sentiment)}")
     lines.extend([
-        f"> **Market Sentiment:** {_SENTIMENT_LABELS.get(s.market_sentiment, s.market_sentiment)}",
         f"> **ประเมินเมื่อ (Evaluated At):** {q.evaluated_at}\n",
     ])
 
@@ -780,7 +793,11 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             f"- **12-Month Target Price:** **{cur}{_fmt(rd.target_price_12m)}** (Upside: {_fmt(rd.upside_12m_pct)}%){actionable_note}",
             f"- **Reverse DCF Verdict:** `{rd.valuation_verdict.upper()}`",
             f"- **Intrinsic Value Today:** {cur}{_fmt(rd.intrinsic_value_today)}",
+            *([f"- **ถ้าอัตรากำไรคงอยู่ที่ระดับสูงสุดตอนนี้ตลอดไป:** {cur}{_fmt(rd.intrinsic_value_at_peak_margin)} (แสดงไว้เทียบ ไม่ได้ใช้ตัดสิน)"]
+              if rd.intrinsic_value_at_peak_margin is not None else []),
             f"- **{ebit_label}:** **{_fmt(rd.reported_ebit_margin_pct)}%** ({ebit_meta})",
+            *([f"- **Operating Margin ตามงบ รวมกำไรครั้งเดียว:** {_fmt(q.gaap_operating_margin.value_pct)}%"]
+              if q.operating_margin_without_one_off_gain and q.gaap_operating_margin else []),
             f"- **Market Implied Revenue Growth:** **{_fmt(rd.market_implied_growth_pct)}%** (Solver Status: `{rd.solver_status}`)",
             f"- **Market Implied Operating Margin:** {_fmt(rd.market_implied_margin_pct)}%",
             f"- Enterprise Value: {_fmt_large(rd.enterprise_value, currency_label)} | Equity Value: {_fmt_large(rd.equity_value, currency_label)}",
@@ -981,9 +998,9 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             lines.extend(info_flags)
             lines.append("")
 
-    lines.append("## 📰 Sentiment & Narrative Context\n")
-
-    if s.key_themes:
+    if has_sentiment(s):
+        lines.append("## 📰 Sentiment & Narrative Context\n")
+    if has_sentiment(s) and s.key_themes:
         lines.append("**ธีมสำคัญ:** " + ", ".join(s.key_themes))
         lines.append("")
     if s.tail_risks:
@@ -997,7 +1014,11 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
                 sanitized_risk = re.sub(r"\s+", " ", sanitized_risk).strip()
             lines.append(f"- {sanitized_risk}")
         lines.append("")
-    lines.append(f"> {s.sources_summary}\n")
+    if has_sentiment(s):
+        lines.append(f"> {s.sources_summary}\n")
+
+    from_sec = any(f.startswith(("accounts_from_sec:", "one_off_gain")) for f in q.data_quality_flags or [])
+    sources = "Yahoo Finance และงบที่บริษัทยื่นต่อ SEC" if from_sec else "Yahoo Finance"
 
     lines.extend([
         "## 📝 บทวิเคราะห์ (Narrative)\n",
@@ -1010,7 +1031,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         f"- {output.ticker}",
         "",
         "## หมายเหตุ\n",
-        "> ตัวเลข Quant Signals ทั้งหมดคำนวณแบบ Deterministic จาก Yahoo Finance — LLM ไม่มีส่วนในการคำนวณตัวเลข",
+        f"> ตัวเลข Quant Signals ทั้งหมดคำนวณแบบ Deterministic จาก {sources} — LLM ไม่มีส่วนในการคำนวณตัวเลข",
         "> ใช้ประกอบการวิเคราะห์เท่านั้น ไม่ใช่คำแนะนำการลงทุน",
         "",
     ])

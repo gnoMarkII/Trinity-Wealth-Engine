@@ -38,8 +38,11 @@ export default function TacticalFlowMatrixCard({
   currency = '$',
   isHeld = false,
 }: Props) {
+  // Without a reading of the news there is nothing to show (has_sentiment in schemas/micro_quant_schemas.py)
+  const hasSentiment = sentiment != null
+    && !/^(Automated fallback|Data fetch\/parse failed|LLM synthesis pending)/.test(sentiment.sources_summary ?? '')
   // If neither tactical nor flow data exists
-  if (!tactical && !insider && !smartMoney && !sentiment) return null
+  if (!tactical && !insider && !smartMoney && !hasSentiment) return null
 
   const stage = tactical?.price_stage || 'UNKNOWN'
   const isStage2 = stage.includes('STAGE_2') || stage.includes('MARKUP')
@@ -272,7 +275,7 @@ export default function TacticalFlowMatrixCard({
       )}
 
       {/* Section 3: Sentiment & Tail Risks Warning */}
-      {sentiment && (
+      {hasSentiment && sentiment && (
         <div className="space-y-3 pt-1 border-t border-edge/60 text-xs">
           {sentiment.key_themes && sentiment.key_themes.length > 0 && (
             <div>

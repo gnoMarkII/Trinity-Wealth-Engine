@@ -8,17 +8,13 @@ from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 from core.data_health import watched
 from core.equity_analytics.advantage import FEWEST_YEARS, YearOfAccounts
 from core.equity_analytics.filed_facts import (
-    NET_INCOME, OPERATING_CASH_FLOW, OPERATING_PROFIT, REVENUE, TOTAL_REVENUE, last_four_quarters, latest_filed, read_amounts,
+    BEFORE_TAX, INTEREST, NET_INCOME, OPERATING_CASH_FLOW, OPERATING_PROFIT, REVENUE, TOTAL_REVENUE,
+    last_four_quarters, latest_filed, read_amounts,
 )
 from core.equity_analytics.second_source import FiledFigures
 from tools.market.financials.adapters.edgar_subclient import EdgarSubclient
 
 FORMS = ("10-K", "20-F", "40-F")
-BEFORE_TAX = (
-    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
-    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
-)
-INTEREST = ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt")
 # For companies that leave the lines above out. What was paid in a year is close to what it cost.
 OTHER_BEFORE_TAX = (*BEFORE_TAX, "ProfitLossBeforeTax")
 OTHER_INTEREST = (*INTEREST, "InterestPaidNet", "InterestPaid", "FinanceCosts")

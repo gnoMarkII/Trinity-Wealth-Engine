@@ -419,7 +419,7 @@ export default function Equity() {
                   <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ml-auto ${getStanceBadgeStyle(report.action_stance).bg}`}>
                     {report.action_stance.replace(/_/g, ' ')}
                   </span>
-                ) : (
+                ) : report.market_sentiment !== 'neutral' && (
                   <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ml-auto ${sentimentClass(report.market_sentiment)}`}>
                     {report.market_sentiment}
                   </span>

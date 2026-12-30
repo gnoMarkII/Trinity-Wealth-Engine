@@ -1358,6 +1358,7 @@ def classify_company_archetype_and_normalization(
     forecast_revenue_growth_pct: Optional[float],
     historical_financials: Optional[List[HistoricalFinancialItem]],
     roe_pct: Optional[float] = None,
+    cycle_margin_pct: Optional[float] = None,
 ) -> Tuple[Literal["high_growth_tech", "mature_cash_cow", "cyclical", "turnaround", "general"], Optional[float], bool, str]:
     """จำแนก Company Archetype และคำนวณ Mid-Cycle Normalized Operating Margin ตามหลักเกณฑ์สถาบัน
 
@@ -1418,6 +1419,14 @@ def classify_company_archetype_and_normalization(
                 f"Current margin ({base_ebit_margin_pct:.1f}%) is aligned with mid-cycle median ({mid_cycle_margin:.1f}%)."
             )
         return archetype, mid_cycle_margin, is_normalized, rationale
+
+    # The peak of a cycle that has ended in a loss before (core/equity_analytics/cycle.py), in whatever sector
+    if cycle_margin_pct is not None and base_ebit_margin_pct is not None:
+        return "cyclical", round(cycle_margin_pct, 2), True, (
+            f"Operating margin fell from a profit to a loss by 30 points or more within a year before. "
+            f"Current margin ({base_ebit_margin_pct:.1f}%) is far above the median of the years ({cycle_margin_pct:.1f}%). "
+            f"Projections normalize to the median."
+        )
 
     # 2. Turnaround Test
     is_turnaround = (
@@ -1502,6 +1511,7 @@ def compute_institutional_reverse_dcf(
     minority_interest: float = 0.0,
     acquired_amortization_pct: Optional[float] = None,
     ttm_fcf_after_sbc: Optional[float] = None,
+    cycle_margin_pct: Optional[float] = None,
 ) -> Tuple[ReverseDCFResult, List[str]]:
     """คำนวณ Explicit 5-Year Forward DCF และ Bounded Reverse DCF Solver พร้อม Sector Exclusion และ Robust Margin Guards"""
     flags: List[str] = []
@@ -1742,6 +1752,7 @@ def compute_institutional_reverse_dcf(
         forecast_revenue_growth_pct=forecast_revenue_growth_pct,
         historical_financials=historical_financials,
         roe_pct=roe_pct,
+        cycle_margin_pct=cycle_margin_pct,
     )
     if archetype == "turnaround" and base_roic is not None and base_roic < wacc_dec:
         # A trough-year ROIC (INTC 0.8 %) makes g / ROIC reinvest ~90 % of NOPAT forever. A
@@ -1760,7 +1771,7 @@ def compute_institutional_reverse_dcf(
     )
 
     # 5. Explicit 5-Year Forward DCF Calculation
-    intrinsic_today, projections, sum_pv_fcf, tv_pv, intrinsic_exit = _calculate_per_share_value(
+    base_case = dict(
         revenue_growth=base_growth,
         ebit_margin=base_ebit_margin,
         base_revenue=base_revenue,
@@ -1775,10 +1786,17 @@ def compute_institutional_reverse_dcf(
         scenario="base",
         base_rd_pct=base_rd_pct,
         base_sga_pct=base_sga_pct,
-        target_terminal_margin=target_term_m,
         base_da_pct=base_da_pct,
         base_roic=base_roic,
         anchor_reinvestment_rate=anchor_rr,
+    )
+    intrinsic_today, projections, sum_pv_fcf, tv_pv, intrinsic_exit = _calculate_per_share_value(
+        **base_case, target_terminal_margin=target_term_m,
+    )
+    # Beside the value, so that the reader sees how much rests on the margin going back
+    at_the_peak = (
+        _calculate_per_share_value(**base_case, target_terminal_margin=None)[0]
+        if cycle_margin_pct is not None and is_mid_cycle_norm else None
     )
 
     # Multi-Scenario 5Y Explicit Forecasts (Bear, Base, Bull)
@@ -2135,6 +2153,7 @@ def compute_institutional_reverse_dcf(
         company_archetype=archetype,
         normalized_mid_cycle_ebit_margin_pct=mid_cycle_margin_pct if is_mid_cycle_norm else None,
         is_mid_cycle_normalized=is_mid_cycle_norm,
+        intrinsic_value_at_peak_margin=round(at_the_peak, 2) if at_the_peak is not None else None,
         archetype_rationale=arch_rationale,
         margin_of_safety_pct=mos_pct,
         mos_entry_price_today=mos_entry_today,
