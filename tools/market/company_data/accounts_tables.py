@@ -28,6 +28,7 @@ INCOME: Mapping[str, Line] = {
     "ebit": (("EBIT", "Operating Income", "Total Operating Income As Reported"), _as_it_is),
     "net_income": (("Net Income", "Net Income Common Stockholders", "Net Income Loss"), _as_it_is),
     "depreciation": _DEPRECIATION,
+    "interest_expense": (("Interest Expense", "Interest Expense Non Operating"), _as_it_is),
 }
 CASH_FLOW: Mapping[str, Line] = {
     "operating_cash_flow": (

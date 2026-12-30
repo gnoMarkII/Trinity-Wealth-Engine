@@ -30,7 +30,7 @@ def _names(*tags: str) -> Tuple[Recipe, ...]:
 
 # In the order in which they are tried. Without a value for one of the first five there is no valuation.
 MUST_HAVE = ("total_revenue", "operating_income", "net_income", "operating_cash_flow", "capital_expenditure")
-MAY_BE_MISSING = ("dividends_paid",)  # takes no part in the valuation; the payout ratio is then that of the year
+MAY_BE_MISSING = ("dividends_paid", "interest_expense")  # the payout ratio and the interest cover are then those of the year
 _BESIDE_EQUIPMENT = ("PaymentsToAcquireIntangibleAssets", "PaymentsToDevelopSoftware")
 LINES: Mapping[str, Tuple[Recipe, ...]] = {
     "total_revenue": _names(*TOTAL_REVENUE),
@@ -52,6 +52,7 @@ LINES: Mapping[str, Tuple[Recipe, ...]] = {
     "stock_based_compensation": _names("ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"),
     "amortization_of_intangibles": _names("AmortizationOfIntangibleAssets", "AmortizationOfAcquiredIntangibleAssets"),
     "dividends_paid": _names("PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends"),
+    "interest_expense": _names("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"),
 }
 # The usual source counts these in where a company has them
 COUNTED_IN: Mapping[str, Tuple[str, ...]] = {
@@ -101,7 +102,8 @@ def newer_four_quarters(filed: Filed, known: Sequence[AccountsPeriod]) -> Tuple[
             continue
         if found is None:
             return None, line
-        figures[line] = found.amount
+        # Some file it with a minus
+        figures[line] = abs(found.amount) if line == "interest_expense" else found.amount
         parts += found.parts
     if not _agrees(known[0].figures.get("free_cash_flow"), _free_cash_flow(filed, known, known[0].end)):
         return None, "free_cash_flow"

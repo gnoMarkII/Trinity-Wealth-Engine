@@ -20,9 +20,12 @@ SUMMED = (
     "total_revenue", "gross_profit", "operating_income", "operating_income_before_special_items", "ebit", "net_income",
     "operating_cash_flow", "capital_expenditure", "free_cash_flow", "depreciation", "stock_based_compensation",
     "amortization_of_intangibles", "acquisitions", "dividends_paid",
+    "interest_expense",
 )
 # The source leaves these out for a company that has none
 NONE_MEANS_ZERO = ("amortization_of_intangibles", "acquisitions")
+# A quarter below zero is one that the source filled in with something else (SONY, TM), and a sum with it means nothing
+NEVER_NEGATIVE = ("interest_expense",)
 ALSO_IN_THE_NEWER = (
     "total_revenue", "operating_income", "net_income", "operating_cash_flow", "capital_expenditure", "depreciation",
 )
@@ -75,7 +78,9 @@ def add_up(end: date, quarters: Sequence[Mapping[str, Decimal]]) -> AccountsPeri
     total: Dict[str, Optional[Decimal]] = {}
     for line in SUMMED:
         amounts = [_free_cash_flow(quarter) if line == "free_cash_flow" else quarter.get(line) for quarter in quarters]
-        if None not in amounts:
+        if line in NEVER_NEGATIVE and any(amount is not None and amount < 0 for amount in amounts):
+            total[line] = None
+        elif None not in amounts:
             total[line] = sum(amounts, Decimal(0)).quantize(CENT)
         else:
             total[line] = Decimal(0) if line in NONE_MEANS_ZERO and not any(a is not None for a in amounts) else None

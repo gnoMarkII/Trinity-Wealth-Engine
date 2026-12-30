@@ -19,9 +19,9 @@ YAHOOS_NAMES = {
     "total_revenue": "Total Revenue", "operating_income": "Operating Income", "net_income": "Net Income",
     "operating_cash_flow": "Operating Cash Flow", "capital_expenditure": "Capital Expenditure",
     "depreciation": "Depreciation And Amortization", "stock_based_compensation": "Stock Based Compensation",
-    "dividends_paid": "Cash Dividends Paid",
+    "dividends_paid": "Cash Dividends Paid", "interest_expense": "Interest Expense",
 }
-INCOME = ("total_revenue", "operating_income", "net_income")
+INCOME = ("total_revenue", "operating_income", "net_income", "interest_expense")
 QUARTERS = {"2026-06-30": 1.1, "2026-03-31": 1.1, "2025-12-31": 1, "2025-09-30": 1}
 
 
@@ -84,6 +84,7 @@ def test_the_filed_quarters_stand_for_all_of_the_period_and_say_so(analysed, mon
     period = snapshot.ttm_period
     assert (period.fiscal_period_end, period.source, snapshot.filed_on) == ("2026-09-30 (TTM)", "sec", "2026-11-01")
     assert (period.total_revenue, period.free_cash_flow, period.dividends_paid) == (4300, 860, -172)
+    assert autopsy.interest_and_profit(snapshot) == (129, 1290)  # four quarters of 30 and 300, the last three a tenth up
     assert period.payout_ratio_pct == 20 and period.operating_income_is_filed
     assert snapshot.data_ids["filed"].startswith("sec:")
     assert snapshot.periods[0].source == "yahoo" and snapshot.periods[0].total_revenue == 4000

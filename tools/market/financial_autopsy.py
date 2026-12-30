@@ -258,6 +258,17 @@ def _as_period(four_quarters: Optional[AccountsPeriod], operating_income_is_file
     )
 
 
+def interest_and_profit(accounts: FinancialAutopsySnapshot) -> Tuple[Optional[float], Optional[float]]:
+    """Interest and the operating profit that paid it, both of the last four quarters or, where the source lacks the
+    interest of one of them, both of the last year. Newer profit beside older interest makes growing debt look safe."""
+    latest = accounts.periods[0] if accounts.periods else None
+    for period in (accounts.ttm_period, latest):
+        profit = None if period is None else period.ebit if period.operating_income is None else period.operating_income
+        if profit is not None and period.interest_expense:
+            return period.interest_expense, profit
+    return (latest.interest_expense, None) if latest else (None, None)
+
+
 def _filed_four_quarters(
     symbol: str, yahoos: AccountsPeriod, year: FinancialAutopsyPeriod, newest_known: Optional[date],
 ) -> Optional[Tuple[FiledPeriod, CompanyAnswer]]:

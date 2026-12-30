@@ -120,3 +120,16 @@ def test_reverse_dcf_missing_beta(mock_macro_registry):
     assert result.status == "unavailable"
     assert result.solver_status == "no_solution"
     assert any("beta_unavailable" in f for f in flags)
+
+
+def test_the_credit_rating_takes_the_profit_of_the_same_period_as_the_interest(mock_macro_registry):
+    """Interest of the last year, when profit was 100 M: four times covered, although the newer profit would be 250 M."""
+    of = dict(
+        ticker="AAA", market="US", current_price=75.0, shares_outstanding=100_000_000, base_revenue=1_000_000_000,
+        base_ebit_margin_pct=25.0, beta=1.1, total_debt=500_000_000, interest_expense=25_000_000,
+        macro_registry=mock_macro_registry, sector="Technology",
+    )
+    without, _ = compute_institutional_reverse_dcf(**of)
+    same, _ = compute_institutional_reverse_dcf(**of, interest_period_ebit=100_000_000)
+    assert (without.interest_coverage_ratio, same.interest_coverage_ratio) == (10.0, 4.0)
+    assert same.synthetic_credit_rating == "A-"

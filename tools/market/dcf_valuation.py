@@ -600,6 +600,7 @@ def compute_dcf_valuation(
     minority_interest: float = 0.0,
     sector: Optional[str] = None,
     depreciation: Optional[float] = None,
+    interest_period_ebit: Optional[float] = None,
 ) -> Tuple[Optional[DCFResult], List[str]]:
     """คำนวณ DCF Multi-Scenario (Bull/Base/Bear) ด้วย Real WACC, Observable Refs, และ Tax Policy Guards"""
     flags: List[str] = []
@@ -725,7 +726,7 @@ def compute_dcf_valuation(
 
     # Damodaran Synthetic Rating & Cost of Debt Benchmark
     approx_ebit = (fcf_per_share * (market_cap / current_price)) if (current_price > 0 and fcf_per_share > 0) else None
-    effective_ebit = ebit if ebit is not None else approx_ebit
+    effective_ebit = next((e for e in (interest_period_ebit, ebit, approx_ebit) if e is not None), None)
     synth_rating, icr_ratio, credit_spread_bps, benchmark_kd = calculate_synthetic_credit_rating(
         ebit=effective_ebit,
         interest_expense=interest_expense,
@@ -1479,6 +1480,7 @@ def compute_institutional_reverse_dcf(
     total_debt: float = 0.0,
     cash_and_equivalents: float = 0.0,
     interest_expense: Optional[float] = None,
+    interest_period_ebit: Optional[float] = None,
     macro_registry: Optional[Dict[str, MarketObservable]] = None,
     sector: Optional[str] = None,
     forecast_revenue_growth_pct: Optional[float] = None,
@@ -1604,7 +1606,9 @@ def compute_institutional_reverse_dcf(
     flags.extend(ke_beta_flags)
     flags.extend(_erp_lineage_flags(erp_id, macro_reg))
     synth_rating, icr_ratio, credit_spread_bps, benchmark_kd = calculate_synthetic_credit_rating(
-        ebit=base_revenue * (base_ebit_margin_pct / 100.0) if (base_ebit_margin_pct and base_ebit_margin_pct > 0) else None,
+        ebit=interest_period_ebit if interest_period_ebit is not None else (
+            base_revenue * (base_ebit_margin_pct / 100.0) if (base_ebit_margin_pct and base_ebit_margin_pct > 0) else None
+        ),
         interest_expense=interest_expense,
         total_debt=total_debt,
         risk_free_rate_pct=rf,

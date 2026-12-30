@@ -16,7 +16,7 @@ from core.data_health import check
 from core.logger import get_logger
 from schemas.micro_quant_schemas import QuantSignals, ReverseDCFResult
 from tools.market.asset_resolver import resolve_asset
-from tools.market.financial_autopsy import get_financial_autopsy, calculate_piotroski_f_score
+from tools.market.financial_autopsy import get_financial_autopsy, calculate_piotroski_f_score, interest_and_profit
 from core.equity_analytics.erp_policy import us_erp_policy
 from core.equity_analytics.industry_betas import bottom_up_beta
 from tools.market.industry_beta_map import BOTTOM_UP_EXCLUDED_SECTORS, resolve_damodaran_industry
@@ -476,11 +476,11 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
         # GAAP Operating Income (prioritized over vendor EBIT)
         op_income_val = (latest_p.operating_income if (latest_p and latest_p.operating_income is not None) else None) or (latest_p.ebit if latest_p else None)
         ebit_val = latest_p.ebit if latest_p else None
-        interest_exp = latest_p.interest_expense if latest_p else info.get("interestExpense")
+        interest_exp, interest_period_ebit = interest_and_profit(autopsy) if latest_p else (info.get("interestExpense"), None)
         tax_exp = latest_p.tax_expense if latest_p else None
         pretax_inc = latest_p.income_before_tax if latest_p else None
 
-        interest_coverage = round(op_income_val / interest_exp, 2) if (op_income_val is not None and interest_exp is not None and interest_exp > 0) else None
+        interest_coverage = round(interest_period_ebit / interest_exp, 2) if (interest_period_ebit is not None and interest_exp is not None and interest_exp > 0) else None
 
         # Effective Tax Rate Formula (Outlier Guard: normalize one-off distortions outside 5%-35%)
         tax_policy_flag: Optional[str] = None
@@ -1036,6 +1036,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 minority_interest=minority_interest_raw,
                 cash_and_equivalents=cash_raw or 0.0,
                 interest_expense=interest_exp,
+                interest_period_ebit=interest_period_ebit,
                 macro_registry=macro_registry,
                 sector=sector_name,
                 forecast_revenue_growth_pct=forecast_rev_growth,
@@ -1079,6 +1080,7 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                 total_debt=total_debt_raw or 0.0,
                 minority_interest=minority_interest_raw,
                 interest_expense=interest_exp,
+                interest_period_ebit=interest_period_ebit,
                 tax_rate=tax_rate,
                 fcf_cagr_3y=fcf_cagr_3y,
                 macro_registry=macro_registry,

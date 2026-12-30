@@ -36,6 +36,11 @@ def test_a_line_that_no_quarter_has_is_zero_only_where_the_source_leaves_zeros_o
     assert figures["amortization_of_intangibles"] == 0 and figures["stock_based_compensation"] is None
 
 
+def test_no_interest_from_a_quarter_below_zero():
+    assert newest_four_quarters(_table("interest_expense", [5, 6, 7, 8]), {}).figures["interest_expense"] == 26
+    assert newest_four_quarters(_table("interest_expense", [5, -6, 7, 8]), {}).figures["interest_expense"] is None
+
+
 FULL = dict.fromkeys(
     ("total_revenue", "operating_income", "net_income", "operating_cash_flow", "capital_expenditure", "depreciation"), Decimal(1),
 )

@@ -15,6 +15,7 @@ from tools.market.financial_autopsy import (
     FinancialAutopsyFetchResult,
     get_financial_autopsy,
     ingest_financial_autopsy,
+    interest_and_profit,
     _AUTOPSY_ERROR_CACHE,
     _as_period,
     _build_rolling_ttm_period,
@@ -401,3 +402,19 @@ def test_a_full_queue_is_not_remembered_as_a_failure(monkeypatch):
 
     assert answer(autopsy.ProviderBusyError()) == "PROVIDER_BUSY"
     assert answer(RuntimeError()) == "PROVIDER_ERROR"
+
+
+@pytest.mark.parametrize("quarters, expected", [
+    ({"interest_expense": 40.0, "operating_income": 120.0}, (40.0, 120.0)),
+    ({"interest_expense": None, "operating_income": 120.0}, (10.0, 100.0)),  # not 120 over 10
+    ({"interest_expense": 40.0, "operating_income": None, "ebit": 130.0}, (40.0, 130.0)),
+    ({"interest_expense": 40.0, "operating_income": -5.0}, (40.0, -5.0)),
+    (None, (10.0, 100.0)),
+])
+def test_interest_and_the_profit_that_paid_it_are_of_one_period(quarters, expected):
+    year = FinancialAutopsyPeriod(fiscal_period_end="2025-12-31", interest_expense=10.0, operating_income=100.0)
+    accounts = FinancialAutopsySnapshot(
+        ticker="AAA", provider_symbol="AAA", market="US", currency="USD", retrieval_timestamp="", periods=[year],
+        ttm_period=None if quarters is None else FinancialAutopsyPeriod(fiscal_period_end="2026-09-30 (TTM)", **quarters),
+    )
+    assert interest_and_profit(accounts) == expected

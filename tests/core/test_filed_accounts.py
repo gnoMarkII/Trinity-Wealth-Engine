@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from core.company_data.filed_accounts import LINES, newer_four_quarters
+from core.company_data.filed_accounts import LINES, MAY_BE_MISSING, newer_four_quarters
 from core.company_data.four_quarters import AccountsPeriod
 from core.equity_analytics.filed_facts import FiledAmount
 
@@ -14,10 +14,12 @@ FILED_UNDER = {
     "operating_cash_flow": "NetCashProvidedByUsedInOperatingActivities",
     "capital_expenditure": "PaymentsToAcquirePropertyPlantAndEquipment", "depreciation": "DepreciationDepletionAndAmortization",
     "stock_based_compensation": "ShareBasedCompensation", "dividends_paid": "PaymentsOfDividends",
+    "interest_expense": "InterestExpense",
 }
 A_QUARTER = {
     "total_revenue": 1000, "operating_income": 300, "net_income": 200, "operating_cash_flow": 280, "capital_expenditure": 80,
     "depreciation": 60, "stock_based_compensation": 20, "dividends_paid": 40,
+    "interest_expense": 30,
 }
 
 
@@ -66,7 +68,7 @@ def test_nothing_newer(filed):
     assert newer_four_quarters({}, KNOWN) == (None, "nothing newer")
 
 
-@pytest.mark.parametrize("line", [line for line in FILED_UNDER if line != "dividends_paid"])
+@pytest.mark.parametrize("line", [line for line in FILED_UNDER if line not in MAY_BE_MISSING])
 def test_one_line_that_is_missing_or_means_something_else_leaves_all_with_the_usual_source(filed, line):
     tag = FILED_UNDER[line]
     # Without the profit there is no telling which quarter is the newest
@@ -80,10 +82,16 @@ def test_a_difference_of_one_percent_is_rounding(filed):
     assert newer_four_quarters(filed, KNOWN)[0] is not None
 
 
-def test_dividends_take_no_part_in_the_valuation(filed):
-    del filed["PaymentsOfDividends"]
+@pytest.mark.parametrize("line", ["dividends_paid", "interest_expense"])
+def test_two_lines_may_be_missing(filed, line):
+    del filed[FILED_UNDER[line]]
     period, _ = newer_four_quarters(filed, KNOWN)
-    assert period.figures["dividends_paid"] is None and period.figures["total_revenue"] == 4300
+    assert period.figures[line] is None and period.figures["total_revenue"] == 4300
+
+
+def test_interest_filed_with_a_minus(filed):
+    filed["InterestExpense"] = [replace(item, amount=-item.amount) for item in filed["InterestExpense"]]
+    assert newer_four_quarters(filed, KNOWN)[0].figures["interest_expense"] == 30 * Decimal("4.3")
 
 
 def test_the_name_that_agrees_counts_and_not_the_first_one(filed):

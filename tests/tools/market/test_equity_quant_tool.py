@@ -340,6 +340,24 @@ class TestComputeEquityQuantSignalsHappyPath:
         # composite ต้องเท่ากันทั้งคู่ (value/quality/growth/momentum/dividend inputs เหมือนกันหมด)
         assert signals_high.composite_score == signals_low.composite_score
 
+    @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data", return_value=(None, "missing_earnings_revision_data:earnings_momentum"))
+    @patch("tools.market.equity_quant_tool.compute_price_percentile", return_value=(None, None, _INVALID_QUALITY))
+    @patch("tools.market.equity_quant_tool.compute_technical_indicators", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.equity_quant_tool.compute_mdd", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.equity_quant_tool.compute_volatility", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.equity_quant_tool.compute_beta", return_value=(None, _INVALID_QUALITY))
+    @patch("tools.market.company_data.yahoo_source.read_info", return_value={"quoteType": "EQUITY", "currentPrice": 200.0})
+    @patch("tools.market.equity_quant_tool.get_financial_autopsy")
+    @patch("tools.market.equity_quant_tool.resolve_asset", return_value=_resolved_asset(ticker="COVERED"))
+    def test_interest_coverage_is_of_the_last_four_quarters(self, mock_resolve, mock_autopsy, *_):
+        accounts = _autopsy_result(ticker="COVERED")
+        accounts.snapshot.ttm_period = FinancialAutopsyPeriod(
+            fiscal_period_end="2026-09-30 (TTM)", operating_income=900.0, interest_expense=100.0,
+        )
+        mock_autopsy.return_value = accounts
+        signals = json.loads(compute_equity_quant_signals.invoke({"ticker": "COVERED", "market": "US"}))
+        assert signals["interest_coverage"] == 9.0  # the year: 850 over 50
+
     @patch("tools.market.equity_quant_tool.fetch_earnings_revision_data")
     @patch("tools.market.equity_quant_tool.compute_price_percentile")
     @patch("tools.market.equity_quant_tool.compute_technical_indicators")
