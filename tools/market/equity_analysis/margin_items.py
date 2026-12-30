@@ -5,28 +5,21 @@ from typing import Any, Dict, Optional
 
 from schemas.micro_quant_schemas import MarginMetricItem
 from tools.market.equity_analysis.basis import Basis
+from tools.market.equity_analysis.earning_power import EarningPower
 from tools.market.financial_autopsy import FinancialAutopsyPeriod
 
 
-def margin_items(basis: Basis, guidance: Any, lasting_operating_income: Optional[float], as_of_date: str) -> Dict[str, Any]:
+def margin_items(basis: Basis, guidance: Any, power: EarningPower, as_of_date: str) -> Dict[str, Any]:
     """The fields of ``QuantSignals`` about margins, by name."""
     filed = _filed(basis)
-    without_gain = _without_one_off_gain(basis, filed, lasting_operating_income)
-    guided = _guided(guidance)
-    if without_gain:
-        used = "TTM GAAP Operating Margin without a one-off gain"
-    elif filed:
-        used = "Standardized TTM GAAP Operating Margin"
-    else:
-        used = "Non-GAAP Guidance Margin" if guided else "Vendor EBIT Proxy"
     return {
         "gaap_operating_margin": filed,
         "operating_margin_before_special_items": _before_special_items(basis, filed),
-        "operating_margin_without_one_off_gain": without_gain,
-        "non_gaap_operating_margin": guided,
+        "operating_margin_without_one_off_gain": _without_one_off_gain(basis, filed, power.trailing_operating_income),
+        "non_gaap_operating_margin": _guided(guidance),
         "historical_gaap_operating_margin": _of_a_full_year(basis),
         "provider_ebit_margin": _of_the_provider(basis, as_of_date),
-        "valuation_margin_source_used": used,
+        "valuation_margin_source_used": power.margin.name,
     }
 
 

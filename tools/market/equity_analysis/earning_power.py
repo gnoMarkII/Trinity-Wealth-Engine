@@ -22,6 +22,7 @@ class Margin:
     period_type: Optional[str] = None
     fiscal_period: Optional[str] = None
     flags: tuple[str, ...] = ()
+    name: str = ""  # as shown to people
 
 
 @dataclass(frozen=True)
@@ -76,12 +77,15 @@ def _margin(basis: Basis, lasting: Optional[float], revenue_period_type: str) ->
     latest, trailing, provider = basis.latest, basis.trailing, basis.info.get("operatingMargins")
     # Prioritize true SEC GAAP Operating Margin
     if trailing and trailing.operating_income is not None and trailing.total_revenue and trailing.total_revenue > 0:
-        return Margin(
-            round((lasting / trailing.total_revenue) * 100.0, 2), "filing_authoritative", "ttm",
-            "TTM (GAAP 10-Q ไม่รวมกำไรครั้งเดียว)" if lasting != trailing.operating_income else "TTM (GAAP 10-Q)",
-        )
+        pct = round((lasting / trailing.total_revenue) * 100.0, 2)
+        if lasting != trailing.operating_income:
+            return Margin(
+                pct, "filing_authoritative", "ttm", "TTM (GAAP 10-Q ไม่รวมกำไรครั้งเดียว)",
+                name="TTM GAAP Operating Margin without a one-off gain",
+            )
+        return Margin(pct, "filing_authoritative", "ttm", "TTM (GAAP 10-Q)", name="Standardized TTM GAAP Operating Margin")
     if revenue_period_type == "ttm" and provider is not None:
-        return Margin(round(provider * 100.0, 2), "primary_best_effort", "ttm", "TTM")
+        return Margin(round(provider * 100.0, 2), "primary_best_effort", "ttm", "TTM", name="Vendor EBIT Proxy")
     if latest and latest.total_revenue and latest.total_revenue > 0 and (latest.operating_income is not None or latest.ebit is not None):
         profit = latest.operating_income if latest.operating_income is not None else latest.ebit
         tier = latest.source_tier or basis.autopsy.source_tier or "unknown"
@@ -92,9 +96,12 @@ def _margin(basis: Basis, lasting: Optional[float], revenue_period_type: str) ->
                 *(("unknown_financial_source_tier:dcf",) if tier == "unknown" else ()),
                 *(("unknown_financial_period_type:dcf",) if period_type == "unknown" else ()),
             )
-        return Margin(round((profit / latest.total_revenue) * 100.0, 2), tier, period_type, latest.fiscal_period_end or "FY", flags)
+        return Margin(
+            round((profit / latest.total_revenue) * 100.0, 2), tier, period_type, latest.fiscal_period_end or "FY", flags,
+            name="Annual EBIT Margin" if latest.operating_income is None else "Standardized Annual GAAP Operating Margin",
+        )
     if provider is not None:
-        return Margin(round(provider * 100.0, 2), "fallback", "ttm", "TTM", ("operating_margin_proxy:dcf",))
+        return Margin(round(provider * 100.0, 2), "fallback", "ttm", "TTM", ("operating_margin_proxy:dcf",), "Vendor EBIT Proxy")
     return Margin(None, flags=("missing_operating_margin:dcf",))
 
 

@@ -606,7 +606,7 @@ class QuantSignals(BaseModel):
     non_gaap_operating_margin: Optional[MarginMetricItem] = None
     historical_gaap_operating_margin: Optional[MarginMetricItem] = None
     provider_ebit_margin: Optional[MarginMetricItem] = None
-    valuation_margin_source_used: str = "Standardized TTM GAAP Operating Margin"
+    valuation_margin_source_used: str = ""  # empty: there is no margin to use
     sector_kpis: Optional[dict[str, Any]] = None
     net_buyback_yield_pct: Optional[float] = None
     net_shareholder_yield_pct: Optional[float] = None

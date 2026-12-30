@@ -52,11 +52,14 @@ def look_ahead(basis: Basis, around: Surroundings, scores: Scores, reverse: Reve
 
 
 def _maturity(basis: Basis, as_of_date: str) -> Maturity:
-    if not (basis.latest and basis.latest.fiscal_period_end):
+    """Only the SEC tells the day of the report. Without it, the end of the period can only prove that it is too early."""
+    filed_on = basis.autopsy.filed_on if basis.autopsy else None
+    known_from = filed_on or (basis.latest.fiscal_period_end if basis.latest else None)
+    if not known_from:
         return Maturity()
-    if audit_signal_maturity(as_of_date=as_of_date, filing_date=str(basis.latest.fiscal_period_end), embargo_days=2):
-        return Maturity("mature", True)
-    return Maturity("immature_disclosure", False, ("immature_financial_disclosure:signal_audit",))
+    if not audit_signal_maturity(as_of_date=as_of_date, filing_date=str(known_from), embargo_days=2):
+        return Maturity("immature_disclosure", False, ("immature_financial_disclosure:signal_audit",))
+    return Maturity("mature", True) if filed_on else Maturity("filing_date_unknown")
 
 
 def _consensus(revisions: Optional[dict], change_30d_pct: Optional[float]) -> Optional[dict]:

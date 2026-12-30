@@ -226,6 +226,28 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "งด Reverse DCF เพราะจำนวนหุ้นไม่น่าเชื่อถือ",
         "มูลค่าต่อหุ้นจะผิดตามจำนวนหุ้น",
     ),
+    # guidance_engine.py
+    "missing_earnings_call_transcript": (
+        "ไม่มีบันทึก Earnings Call ในคลัง",
+        "จึงไม่มีเป้าหมายที่ผู้บริหารให้ไว้มาประกอบ คะแนนคาดการณ์ใช้การปรับประมาณการกำไรของนักวิเคราะห์อย่างเดียว",
+    ),
+    "unverified_candidate_quote_dropped": (
+        "ตัดคำพูดผู้บริหารที่หาไม่พบในบันทึก Earnings Call",
+        "ใช้เฉพาะคำพูดที่ตรงกับข้อความในบันทึก",
+    ),
+    "prompt_injection_detected:earnings_guidance": (
+        "พบข้อความคล้ายคำสั่งถึง AI ในบันทึก Earnings Call",
+        "ระบบตัดข้อความส่วนนั้นออกก่อนใช้ ควรเปิดบันทึกตรวจดูว่ามาจากไหน",
+    ),
+    "prompt_injection_quote_dropped:earnings_guidance": (
+        "ตัดคำพูดในบันทึก Earnings Call ที่คล้ายคำสั่งถึง AI",
+        "คำพูดนั้นไม่ถูกนำไปใช้ในการวิเคราะห์",
+    ),
+    # equity_analysis/outlook.py
+    "immature_financial_disclosure:signal_audit": (
+        "งบเพิ่งออกไม่ถึง 2 วัน",
+        "ราคาหุ้นและประมาณการของนักวิเคราะห์อาจยังไม่สะท้อนงบใหม่ ควรวิเคราะห์ซ้ำในอีกไม่กี่วัน",
+    ),
     # core/company_data/models.py
     "company_data_half:profile": (
         "Yahoo ส่งข้อมูลบริษัทมาไม่ครบ",
@@ -506,6 +528,10 @@ _COMPANY_DATA_PARTS = {
     "profile": "ข้อมูลสรุปของบริษัท", "statements": "งบการเงิน", "trailing": "ยอดรวม 4 ไตรมาสล่าสุด",
     "filed": "งบที่บริษัทยื่นต่อ SEC", "years": "งบรายปีจาก SEC",
 }
+_GUIDANCE_WORDS = {
+    "revenue_growth_guidance_pct": "การเติบโตของรายได้", "billings_growth_guidance_pct": "การเติบโตของยอดเรียกเก็บเงิน",
+    "non_gaap_operating_margin_midpoint_pct": "อัตรากำไรจากการดำเนินงาน", "operating_margin_trajectory": "ทิศทางอัตรากำไร",
+}
 
 
 def _words_of(flag: str) -> Optional[tuple[str, str]]:
@@ -539,6 +565,22 @@ def _words_of(flag: str) -> Optional[tuple[str, str]]:
         return (
             "ไม่ประเมินมูลค่าจากกระแสเงินสด เพราะบริษัทรับฝากหรือปล่อยกู้แบบธนาคาร",
             f"จ่ายดอกเบี้ยปีละ {int(interest):,} ล้าน ขณะที่หนี้ในข้อมูลมี {int(debt):,} ล้าน แปลว่ามีเงินฝากหรือเงินลูกค้าที่ไม่ถูกนับเป็นหนี้ ถ้าคิดแบบบริษัททั่วไปมูลค่าจะสูงเกินจริง",
+        )
+    if flag.startswith("transcript_lags_reported_period:"):
+        return (
+            f"บันทึก Earnings Call เก่ากว่างบงวดที่จบ {thai_day(flag.split(':')[1][:10])}",
+            "เป้าหมายที่ผู้บริหารให้ไว้เป็นของก่อนงบงวดนี้ จึงไม่นำมาคิดคะแนน",
+        )
+    if flag.startswith("stale_earnings_transcript:"):
+        return (
+            f"บันทึก Earnings Call ล่าสุดเก่า {flag.split(':')[1].removesuffix('d')} วันแล้ว",
+            "เป้าหมายที่ผู้บริหารให้ไว้อาจไม่ใช่เป้าหมายปัจจุบัน จึงไม่นำมาคิดคะแนน",
+        )
+    if flag.startswith("unverified_guidance_metric_dropped:"):
+        name = flag.split(":")[1]
+        return (
+            f"ไม่ใช้เป้าหมาย{_GUIDANCE_WORDS.get(name, name)}ที่ไม่มีคำพูดผู้บริหารยืนยัน",
+            "ตัวเลขเป้าหมายต้องมีคำพูดใน Earnings Call ที่พูดถึงเรื่องเดียวกันรองรับ",
         )
     return DATA_QUALITY_FLAG_TRANSLATIONS.get(flag)
 

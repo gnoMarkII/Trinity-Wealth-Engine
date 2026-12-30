@@ -22,7 +22,7 @@ def evidence_payloads(
     return {
         "financials": _financials(basis, quality),
         "market_data": basis.snapshot.model_dump(),
-        **_price_history(company, prices, outlook),
+        "technical_ohlcv": _price_history(company, prices, outlook),
         **_price_figures(prices),
         "analyst_targets": {
             "targetMeanPrice": info.get("targetMeanPrice"),
@@ -84,26 +84,20 @@ def _financials(basis: Basis, quality: Quality) -> Optional[Dict[str, Any]]:
     }
 
 
-def _price_history(company: Company, prices: Prices, outlook: Outlook) -> Dict[str, Any]:
+def _price_history(company: Company, prices: Prices, outlook: Outlook) -> Optional[Dict[str, Any]]:
     if prices.year is None or prices.year.empty:
-        return {"technical_ohlcv": None, "technical_ohlcv_1y": None}
-    same = {
+        return None
+    return {
+        "ticker": company.ticker,
+        "market": company.market,
         "provider_symbol": company.provider_symbol,
         "price_basis": "unadjusted_close",
         "interval": "1d",
+        "timezone": "Asia/Bangkok" if company.market == "TH" else "America/New_York",
+        "count": len(prices.year),
         "source_as_of": outlook.as_of_date,
         "retrieved_at": outlook.worked_out_at,
         "bars": prices.year.reset_index().to_dict(orient="records"),
-    }
-    return {
-        "technical_ohlcv": {
-            "ticker": company.ticker,
-            "market": company.market,
-            "timezone": "Asia/Bangkok" if company.market == "TH" else "America/New_York",
-            "count": len(prices.year),
-            **same,
-        },
-        "technical_ohlcv_1y": {"timezone": "America/New_York", "bars_count": len(prices.year), **same},
     }
 
 

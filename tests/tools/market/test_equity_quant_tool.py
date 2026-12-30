@@ -669,15 +669,16 @@ def test_signal_audit_consensus_and_pit_wiring(monkeypatch, tmp_vault):
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_smart_money_flags", lambda *args, **kwargs: (SmartMoneyFlags(), []))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_canonical_insider_conviction", lambda *args, **kwargs: (None, []))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.compute_tactical_setup", lambda *args, **kwargs: (None, []))
-    monkeypatch.setattr("tools.market.equity_analysis.inputs.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr("tools.market.equity_analysis.inputs.extract_verified_earnings_guidance", lambda *args, **kwargs: (None, ["missing_earnings_call_transcript"]))
     monkeypatch.setattr("tools.market.equity_analysis.inputs.load_latest_macro_regime_context", lambda: None)
 
     raw = compute_equity_quant_signals.invoke({"ticker": "IMMATURE", "market": "US"})
     signals = QuantSignals.model_validate(json.loads(raw))
 
-    # Filing date 2026-06-30 vs as_of 2026-07-01 (< 2 days embargo) -> flagged
+    # The period ended a day before the last price: the accounts cannot have been out for 2 days
     assert signals.metric_basis["signal_maturity"] == "immature_disclosure"
     assert "immature_financial_disclosure:signal_audit" in signals.data_quality_flags
+    assert "missing_earnings_call_transcript" in signals.data_quality_flags
     assert signals.evidence_snapshot is not None
     assert signals.evidence_snapshot.derived_features["signal_maturity_passed"] is False
     assert set(signals.evidence_snapshot.derived_features["company_data"]) == {"profile"}  # the accounts are made up here

@@ -126,9 +126,15 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "non_actionable_macro_anomaly:reverse_dcf": EquityFlagCategory.DATA_GAP,
     "quote_ohlcv_mismatch:market_data": EquityFlagCategory.DATA_GAP,
 
+    "missing_earnings_call_transcript": EquityFlagCategory.INFO,
+    "unverified_candidate_quote_dropped": EquityFlagCategory.INFO,
+    "prompt_injection_quote_dropped:earnings_guidance": EquityFlagCategory.INFO,
+    "immature_financial_disclosure:signal_audit": EquityFlagCategory.DATA_GAP,
+
     # ── ISSUE: True defects, execution failures, or math invalidations ─
     "execution_exception": EquityFlagCategory.ISSUE,
     "share_count_conflict:market_data": EquityFlagCategory.ISSUE,
+    "prompt_injection_detected:earnings_guidance": EquityFlagCategory.ISSUE,
     "wacc_below_terminal_growth:dcf": EquityFlagCategory.ISSUE,
     "wacc_below_terminal_growth:reverse_dcf": EquityFlagCategory.ISSUE,
 }
@@ -154,6 +160,12 @@ def categorize_equity_flag(flag: str) -> EquityFlagCategory:
 
     if clean.startswith("lends_like_a_bank:"):  # ends with the interest and the counted debt in million
         return EquityFlagCategory.ASSUMPTION
+
+    # These end with the period the call should cover, the age of the call, and the figure left out
+    if clean.startswith(("transcript_lags_reported_period:", "stale_earnings_transcript:")):
+        return EquityFlagCategory.DATA_GAP
+    if clean.startswith("unverified_guidance_metric_dropped:"):
+        return EquityFlagCategory.INFO
 
     # Heuristic fallback for dynamic or composite flag keys
     clean_lower = clean.lower()

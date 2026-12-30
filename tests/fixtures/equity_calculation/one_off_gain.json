@@ -2299,7 +2299,6 @@
   "financials": "available",
   "market_data": "available",
   "technical_ohlcv": "available",
-  "technical_ohlcv_1y": "available",
   "price_context_5y": "available",
   "mdd_3y": "available",
   "beta_2y_stock": "available",

@@ -36,7 +36,7 @@ def assemble(
         dcf_result=value.forward,
         reverse_dcf_result=value.reverse,
         earnings_guidance_context=around.guidance,
-        **margin_items(basis, around.guidance, power.trailing_operating_income, outlook.as_of_date),
+        **margin_items(basis, around.guidance, power, outlook.as_of_date),
     )
     signals.evidence_snapshot = build_analysis_evidence_snapshot(
         ticker=company.symbol,
@@ -45,7 +45,7 @@ def assemble(
         raw_payloads=evidence_payloads(company, basis, prices, around, scores, quality, power, value, outlook),
         corporate_actions_info={"ticker": company.ticker, "market": company.market},
         derived_features=derived_features(company, around, quality, value, outlook),
-        data_quality_flags=list(dict.fromkeys([*flags, *around.guidance_flags])),
+        data_quality_flags=flags,
     )
     signals.deterministic_scorecard, signals.thesis_falsifiers, scorecard_flags = compute_deterministic_scorecard(
         ticker=company.symbol,
@@ -77,7 +77,7 @@ def _flags(
         company.currency.flag, *value.forward_flags, *around.smart_money_flags, *value.reverse_flags,
         *around.tactical_flags, *around.insider_flags, *power.flags, *value.beta.flags, *prices.beta_benchmark_flags,
         *quality.lender_flags, quality.tax_flag, quality.dilution_flag, *quality.dupont.flags, *quality.sloan.flags,
-        *outlook.maturity.flags, quality.roic_flag, *value.cash_earnings_flags,
+        *outlook.maturity.flags, quality.roic_flag, *value.cash_earnings_flags, *around.guidance_flags,
     ]
     for name, checked in (
         ("beta", prices.beta_quality), ("volatility", prices.volatility_quality), ("mdd", prices.mdd_quality),
