@@ -1,7 +1,7 @@
 """Unit tests for Declarative Sector KPI Engine (Phase 3 & v3.1)."""
 import pandas as pd
 import pytest
-from tools.market.financial_autopsy import FinancialAutopsyPeriod, _build_rolling_ttm_period
+from tools.market.financial_autopsy import FinancialAutopsyPeriod, _as_period, _build_rolling_ttm_period
 from tools.market.sector_kpi_engine import compute_sector_kpis
 
 
@@ -128,14 +128,14 @@ def test_ttm_gross_profit_requires_all_four_quarters():
         index=["Total Revenue", "Gross Profit"],
         columns=quarters,
     )
-    partial_ttm = _build_rolling_ttm_period(partial, None)
+    partial_ttm = _as_period(_build_rolling_ttm_period(partial, None))
     assert partial_ttm is not None
     assert partial_ttm.total_revenue == 400.0
     assert partial_ttm.gross_profit is None
 
     complete = partial.copy()
     complete.loc["Gross Profit"] = [50.0, 40.0, 30.0, 20.0]
-    complete_ttm = _build_rolling_ttm_period(complete, None)
+    complete_ttm = _as_period(_build_rolling_ttm_period(complete, None))
     assert complete_ttm is not None
     assert complete_ttm.gross_profit == 140.0
 
@@ -152,7 +152,7 @@ def test_ttm_revenue_is_unavailable_when_any_of_four_quarters_is_missing(missing
         columns=quarters,
     )
 
-    ttm = _build_rolling_ttm_period(financials, None)
+    ttm = _as_period(_build_rolling_ttm_period(financials, None))
     assert ttm is not None
     assert ttm.total_revenue is None
     assert ttm.gross_profit == 200.0
@@ -249,7 +249,7 @@ def test_ttm_alignment_counts_distinct_income_quarters_when_filing_dates_drift()
         columns=cf_dates,
     )
 
-    ttm = _build_rolling_ttm_period(financials, cashflow)
+    ttm = _as_period(_build_rolling_ttm_period(financials, cashflow))
     assert ttm is not None
     assert ttm.fiscal_period_end == "2026-09-30 (TTM)"
     assert ttm.total_revenue == 440.0

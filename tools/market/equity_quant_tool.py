@@ -220,6 +220,8 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
             info = {}
 
         company_flags += [f"company_data_old:{part}:{day}" for part, day in sorted(old_parts.items())]
+        if autopsy and autopsy.ttm_period and autopsy.filed_on:
+            company_flags.append(f"accounts_from_sec:{autopsy.ttm_period.fiscal_period_end[:10]}:{autopsy.filed_on}")
         if not may_judge_price:
             company_flags.append("company_data_too_old:valuation")
 
@@ -1289,7 +1291,10 @@ def compute_equity_quant_signals(ticker: str, market: Literal["TH", "US"] = "US"
                     "Standardized Rolling 4-Quarter TTM GAAP Operating Margin" if ttm_p.operating_income_is_filed
                     else "Rolling 4-Quarter Operating Margin, special items may be left out"
                 ),
-                source_provenance="Yahoo Finance, as filed" if ttm_p.operating_income_is_filed else "Yahoo Finance",
+                source_provenance=(
+                    "SEC, as filed" if ttm_p.source == "sec"
+                    else "Yahoo Finance, as filed" if ttm_p.operating_income_is_filed else "Yahoo Finance"
+                ),
             )
         elif latest_p and latest_p.operating_income is not None and latest_p.total_revenue and latest_p.total_revenue > 0:
             gaap_margin_item = MarginMetricItem(

@@ -6,7 +6,6 @@ from tools.market.asset_resolver import (
     ResolvedAsset,
     resolve_asset,
     verify_asset_metadata,
-    _VERIFY_CACHE,
 )
 
 
@@ -85,7 +84,6 @@ def test_resolve_offline_fallback():
 
 @patch("tools.market.asset_resolver._fetch_yf_info_blocking")
 def test_verify_asset_metadata_success(mock_fetch):
-    _VERIFY_CACHE.clear()
     mock_fetch.return_value = {"quoteType": "EQUITY", "exchange": "NYQ", "symbol": "NEWCO"}
     res = verify_asset_metadata("NEWCO")
     assert res is not None
@@ -93,21 +91,14 @@ def test_verify_asset_metadata_success(mock_fetch):
     assert res.provider_symbol == "NEWCO"
     assert res.eligible_for_financial_autopsy is True
 
-    # Test caching
-    res_cached = verify_asset_metadata("NEWCO")
-    assert res_cached == res
-    assert mock_fetch.call_count == 1  # Called only once due to cache
-
 
 @patch("tools.market.asset_resolver._fetch_yf_info_blocking")
 def test_verify_asset_metadata_error_or_timeout(mock_fetch):
     from concurrent.futures import TimeoutError as FuturesTimeoutError
-    _VERIFY_CACHE.clear()
     mock_fetch.side_effect = Exception("Network error")
     res = verify_asset_metadata("FAILCO")
     assert res is None
 
-    _VERIFY_CACHE.clear()
     mock_fetch.side_effect = FuturesTimeoutError("Timed out")
     res2 = verify_asset_metadata("TIMEOUTCO")
     assert res2 is None

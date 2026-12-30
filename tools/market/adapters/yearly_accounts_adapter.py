@@ -192,8 +192,7 @@ def _lines(year: YearOfAccounts) -> int:
     return sum(amount is not None for amount in (year.operating_profit, year.current_liabilities, year.revenue))
 
 
-@watched("equity.yearly_accounts", "symbol")
-def facts_from_sec(symbol: str) -> Mapping[str, Facts]:
+def download_facts(symbol: str) -> Mapping[str, Facts]:
     """Every figure of every report by standard. Megabytes for a large company, so it is not kept. Nothing for a fund
     or a company that files no figures; raises when the SEC does not answer."""
     if not EdgarSubclient().init_identity():
@@ -208,6 +207,11 @@ def facts_from_sec(symbol: str) -> Mapping[str, Facts]:
         return download_company_facts_from_sec(company.cik).get("facts") or {}
     except CompanyFactsNotFoundError:
         return {}
+
+
+@watched("equity.yearly_accounts", "symbol")
+def facts_from_sec(symbol: str) -> Mapping[str, Facts]:
+    return download_facts(symbol)
 
 
 class YearlyAccounts:

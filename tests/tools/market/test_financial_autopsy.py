@@ -16,6 +16,7 @@ from tools.market.financial_autopsy import (
     get_financial_autopsy,
     ingest_financial_autopsy,
     _AUTOPSY_ERROR_CACHE,
+    _as_period,
     _build_rolling_ttm_period,
     _fetch_autopsy_raw,
 )
@@ -229,7 +230,7 @@ def test_rolling_ttm_accepts_off_calendar_52_53_week_quarter_ends():
         index=["Total Revenue", "Gross Profit"],
         columns=dates,
     )
-    ttm = _build_rolling_ttm_period(financials, None)
+    ttm = _as_period(_build_rolling_ttm_period(financials, None))
     assert ttm is not None
     assert ttm.period_type == "ttm"
     assert ttm.total_revenue == 440.0
@@ -250,7 +251,7 @@ def test_rolling_ttm_does_not_fill_missing_latest_income_period_from_older_quart
         columns=cashflow_dates,
     )
 
-    ttm = _build_rolling_ttm_period(financials, cashflow)
+    ttm = _as_period(_build_rolling_ttm_period(financials, cashflow))
     assert ttm is not None
     assert ttm.fiscal_period_end == "2026-09-30 (TTM)"
     assert ttm.total_revenue is None

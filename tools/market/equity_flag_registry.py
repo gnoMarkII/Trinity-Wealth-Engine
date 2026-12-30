@@ -143,6 +143,9 @@ def categorize_equity_flag(flag: str) -> EquityFlagCategory:
     if clean.startswith("company_data_old:"):  # ends with the part and its day
         return EquityFlagCategory.DATA_GAP
 
+    if clean.startswith("accounts_from_sec:"):  # ends with the last day of the accounts and the day of the report
+        return EquityFlagCategory.INFO
+
     # Heuristic fallback for dynamic or composite flag keys
     clean_lower = clean.lower()
     if any(k in clean_lower for k in ("exception", "error", "mismatch")):

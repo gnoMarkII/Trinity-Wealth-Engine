@@ -43,6 +43,7 @@ class FiledAmount:
     end: date
     amount: Decimal
     filed: str = ""
+    report: str = ""  # the number that the SEC gave it
 
     @property
     def days(self) -> int:
@@ -67,7 +68,7 @@ def read_amounts(facts: Mapping[str, Any], tag: str, unit: str) -> List[Tuple[Fi
     return [
         (FiledAmount(
             tag, date.fromisoformat(entry["start"]) if entry.get("start") else None, date.fromisoformat(entry["end"]),
-            Decimal(str(entry["val"])), str(entry.get("filed", "")),
+            Decimal(str(entry["val"])), str(entry.get("filed", "")), str(entry.get("accn", "")),
         ), entry)
         for entry in facts.get(tag, {}).get("units", {}).get(unit, ()) if entry.get("val") is not None and entry.get("end")
     ]

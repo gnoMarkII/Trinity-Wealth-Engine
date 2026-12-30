@@ -42,6 +42,14 @@ class SectorKPISummary(BaseModel):
     flags: list[str] = Field(default_factory=list)
 
 
+def _gross_margin_period(
+    ttm: Optional[FinancialAutopsyPeriod], latest: Optional[FinancialAutopsyPeriod],
+) -> Optional[FinancialAutopsyPeriod]:
+    """Not every company files a gross profit; the year has the one that the usual source works out."""
+    has_none_filed = ttm is not None and ttm.source == "sec" and ttm.gross_profit is None
+    return latest if ttm is None or has_none_filed else ttm
+
+
 def compute_sector_kpis(
     sector: str,
     periods: list[FinancialAutopsyPeriod],
@@ -151,7 +159,7 @@ def compute_sector_kpis(
     # 2. Semiconductors / Hardware
     elif any(k in san_sec for k in ("semiconductor", "semi", "hardware")):
         # Gross Margin % must use one period basis; a partial TTM GP stays unavailable.
-        gm_src = ttm_period if ttm_period is not None else latest
+        gm_src = _gross_margin_period(ttm_period, latest)
         gm = _gross_margin_percent(getattr(gm_src, "gross_profit", None), _rev(gm_src))
         gm_value = float(gm.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if gm is not None else None
         kpis.append(SectorKPIItem(
@@ -256,7 +264,7 @@ def compute_sector_kpis(
             scores.append(100.0 if rule_of_40 >= 40.0 else (80.0 if rule_of_40 >= 25.0 else 50.0))
 
         # Gross Margin uses the TTM period when present; incomplete TTM data stays unavailable.
-        gm_src = ttm_period if ttm_period is not None else latest
+        gm_src = _gross_margin_period(ttm_period, latest)
         gm = _gross_margin_percent(getattr(gm_src, "gross_profit", None), _rev(gm_src))
         gm_value = float(gm.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if gm is not None else None
         kpis.append(SectorKPIItem(

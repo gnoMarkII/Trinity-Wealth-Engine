@@ -119,3 +119,22 @@ def test_accounts_are_whole_when_the_years_and_the_currency_came(monkeypatch, em
 def test_a_profile_is_whole_when_both_halves_came(monkeypatch, info, whole):
     monkeypatch.setattr(yahoo_source, "read_info", lambda symbol: info)
     assert yahoo_source.YahooCompanySource().fetch("AAA", Part.PROFILE).is_whole is whole
+
+
+@pytest.mark.parametrize("part, tables, days, has_it", [
+    (Part.STATEMENTS, {}, {}, True),
+    (Part.STATEMENTS, {"quarterly_cashflow": "2026-06-30"}, {}, False),  # the cash flow of the newest quarter came later
+    (Part.STATEMENTS, {"balance_sheet": "2024-12-31"}, {}, False),
+    (Part.STATEMENTS, {"quarterly_financials": None}, {}, False),
+    (Part.STATEMENTS, {}, {"mostRecentQuarter": None}, False),
+    (Part.TRAILING, {}, {}, True),
+    (Part.TRAILING, {"ttm_cashflow": "2026-06-30"}, {}, False),
+])
+def test_whether_the_accounts_have_the_newest_quarter(part, tables, days, has_it):
+    newest = {**dict.fromkeys(yahoo_source.YEARLY, "2025-12-31"), **dict.fromkeys((*yahoo_source.QUARTERLY, *yahoo_source.TRAILING), "2026-09-26"), **tables}
+    accounts = answer({name: day and {"dates": [f"{day}T00:00:00", "2020-01-01T00:00:00"]} for name, day in newest.items()}, part=part)
+    seconds = {
+        "mostRecentQuarter": datetime(2026, 9, 30, tzinfo=timezone.utc).timestamp(),
+        "lastFiscalYearEnd": datetime(2025, 12, 31, tzinfo=timezone.utc).timestamp(), **days,
+    }
+    assert yahoo_source.has_the_newest_quarter(accounts, answer(seconds)) is has_it

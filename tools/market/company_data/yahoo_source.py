@@ -1,9 +1,12 @@
 """The only place that asks Yahoo for a company's profile and statements."""
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
+
 import yfinance as yf
 
-from core.company_data.models import Fetched, Part
+from core.company_data.four_quarters import SAME_END
+from core.company_data.models import CompanyAnswer, Fetched, Part
 from core.retry import with_retry
 from tools.market.company_data.tables import pack
 from tools.market.financials.adapters.yahoo_currency_source import fetch_currencies
@@ -41,3 +44,18 @@ class YahooCompanySource:
         ticker = yf.Ticker(symbol, session=get_yahoo_session())
         # Many companies have no such total, so an empty table is an answer
         return Fetched({name: pack(getattr(ticker, name)) for name in TRAILING}, is_whole=True)
+
+
+def has_the_newest_quarter(accounts: CompanyAnswer, profile: CompanyAnswer) -> bool:
+    """Whether every table goes up to the last quarter, or the last year, that Yahoo's profile knows of."""
+    names = {"mostRecentQuarter": QUARTERLY, "lastFiscalYearEnd": YEARLY} if accounts.part is Part.STATEMENTS else {"mostRecentQuarter": TRAILING}
+    for field, tables in names.items():
+        epoch = profile.content.get(field)
+        if not epoch:
+            return False
+        last = datetime.fromtimestamp(epoch, timezone.utc).date()
+        for name in tables:
+            days = [date.fromisoformat(day[:10]) for day in (accounts.content[name] or {}).get("dates", ())]
+            if not days or (last - max(days)).days > SAME_END:
+                return False
+    return True

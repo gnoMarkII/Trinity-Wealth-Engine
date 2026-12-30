@@ -1,10 +1,14 @@
 """Typed Financial Autopsy สำหรับดึงและคำนวณข้อมูลการเงินย้อนหลัง 3-5 ปีจริง (FCF, Debt, Payout Ratio)"""
 from typing import Optional, Literal, Dict, Tuple, List, Any
-from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import time
-from core.company_data.models import Part
+from core.company_data.filed_accounts import LINES, FiledPeriod
+from core.company_data.four_quarters import (
+    AccountsPeriod, better_of, growth_of_the_newest, newest_four_quarters, total_of_the_source,
+)
+from core.company_data.models import CompanyAnswer, Part
 from core.equity_analytics.sector_policy import is_balance_sheet_business
 import pandas as pd
 from pydantic import BaseModel, model_validator
@@ -12,7 +16,10 @@ from langchain_core.tools import tool
 from core.logger import get_logger
 from schemas.micro_quant_schemas import PiotroskiFScoreBreakdown, DataStatus
 from tools.market.asset_resolver import ResolvedAsset, resolve_asset, AssetClass
+from tools.market.company_data.accounts_tables import CASH_FLOW, INCOME, table_of
 from tools.market.company_data.bootstrap import get_company_data
+from tools.market.company_data.filed_quarters import filed_four_quarters, is_on
+from tools.market.company_data.sec_source import CURRENCY
 from tools.market.company_data.tables import unpack
 from tools.market.company_data.yahoo_source import QUARTERLY, TRAILING, YEARLY
 from tools.market.company_facts_source import (
@@ -55,9 +62,6 @@ def _run_with_deadline(func, args, timeout_sec: float, admission_timeout: float 
         raise FuturesTimeoutError(f"Operation timed out after {timeout_sec}s") from e
 
 
-_run_with_hard_timeout = _run_with_deadline
-
-
 class FinancialAutopsyPeriod(BaseModel):
     fiscal_period_end: str
     free_cash_flow: Optional[float] = None
@@ -97,6 +101,7 @@ class FinancialAutopsyPeriod(BaseModel):
     shares_outstanding: Optional[float] = None
     source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
     period_type: Optional[Literal["annual", "quarterly", "ttm", "unknown"]] = None
+    source: Literal["yahoo", "sec"] = "yahoo"
 
 
 class FinancialAutopsySnapshot(BaseModel):
@@ -109,7 +114,8 @@ class FinancialAutopsySnapshot(BaseModel):
     source: str = "Yahoo Finance (yfinance)"
     source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
     retrieval_timestamp: str
-    data_ids: Dict[str, str] = {}  # the kept answers that this was made from
+    data_ids: Dict[str, str] = {}  # the kept answers that this was made from; those of the SEC say so
+    filed_on: Optional[str] = None  # the day of the report, where the last four quarters are from the SEC
     old_parts: Dict[str, str] = {}  # those of an earlier day, because nothing newer could be fetched, with that day
     may_judge_price: bool = True  # False when they are too old to say whether the stock is cheap
     periods: List[FinancialAutopsyPeriod]
@@ -225,322 +231,48 @@ def _extract_df_val_aligned(df: Any, target_dt: Any, candidate_rows: List[str], 
     return None
 
 
-def _trailing_quarters_yoy(q_financials: Any) -> Optional[Dict[str, Any]]:
-    """Revenue / net income growth of the latest k quarters vs the same k quarters a year earlier.
-
-    k = min(4, quarters with revenue - 4), k >= 1 (callers decide whether one quarter is enough;
-    Yahoo usually leaves older quarters blank, so k is often 1). Each quarter
-    must have its year-ago partner 350-380 days earlier, so gaps in the series cannot misalign it.
-    """
-    if q_financials is None or not isinstance(q_financials, pd.DataFrame) or q_financials.empty:
-        return None
-    dated = []
-    if "Total Revenue" not in q_financials.index:
-        return None
-    for column in q_financials.columns:
-        ts = pd.to_datetime(column, errors="coerce")
-        if not pd.isna(ts) and pd.notna(q_financials.loc["Total Revenue", column]):
-            dated.append((ts.normalize(), column))
-    dated.sort(key=lambda item: item[0], reverse=True)
-    k = min(4, len(dated) - 4)
-    if k < 1:
-        return None
-    for i in range(k):
-        gap = (dated[i][0] - dated[i + 4][0]).days
-        if not (350 <= gap <= 380):
-            return None
-
-    def _growth(labels: List[str]) -> Optional[float]:
-        recent, prior = [], []
-        for i in range(k):
-            recent.append(_extract_df_val_aligned(q_financials, dated[i][1], labels))
-            prior.append(_extract_df_val_aligned(q_financials, dated[i + 4][1], labels))
-        if any(v is None for v in recent + prior):
-            return None
-        base = sum(prior)
-        if base <= 0:
-            return None
-        return round((sum(recent) - base) / base * 100, 2)
-
-    rev = _growth(["Total Revenue"])
-    ni = _growth(["Net Income", "Net Income Common Stockholders"])
-    if rev is None:
-        return None
-    return {
-        "revenue_growth_yoy_pct": rev,
-        "net_income_growth_yoy_pct": ni,
-        "quarters": k,
-        "period_end": dated[0][0].strftime("%Y-%m-%d"),
-    }
-
-
-def _build_rolling_ttm_period(
-    q_financials: Any,
-    q_cashflow: Any,
-    balance_sheet: Any = None,
-) -> Optional[FinancialAutopsyPeriod]:
-    """Build a rolling four-quarter period from distinct, one-to-one source periods."""
-    if q_financials is None and q_cashflow is None:
-        return None
-
-    def _columns_by_date(frame: Any) -> Dict[Any, Any]:
-        if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
-            return {}
-        by_date: Dict[Any, Any] = {}
-        for column in frame.columns:
-            try:
-                normalized = pd.to_datetime(column, errors="coerce")
-                if pd.isna(normalized):
-                    continue
-                key = normalized.normalize()
-            except Exception:
-                continue
-            by_date.setdefault(key, column)
-        return by_date
-
-    fin_by_date = _columns_by_date(q_financials)
-    cf_by_date = _columns_by_date(q_cashflow)
-    if not fin_by_date and not cf_by_date:
-        return None
-
-    # Pair nearest source dates once each so a reporting-date drift cannot create
-    # a duplicate fiscal period or match one cash-flow column to multiple quarters.
-    candidate_pairs = []
-    for fin_date in fin_by_date:
-        for cf_date in cf_by_date:
-            diff_days = abs((fin_date - cf_date).days)
-            if diff_days <= 45:
-                candidate_pairs.append((diff_days, fin_date, cf_date))
-    candidate_pairs.sort(key=lambda item: (item[0], -item[1].value, -item[2].value))
-
-    used_fin = set()
-    used_cf = set()
-    periods = []
-    for _diff, fin_date, cf_date in candidate_pairs:
-        if fin_date in used_fin or cf_date in used_cf:
-            continue
-        used_fin.add(fin_date)
-        used_cf.add(cf_date)
-        periods.append({"date": fin_date, "fin_col": fin_by_date[fin_date], "cf_col": cf_by_date[cf_date]})
-    for fin_date, fin_col in fin_by_date.items():
-        if fin_date not in used_fin:
-            periods.append({"date": fin_date, "fin_col": fin_col, "cf_col": None})
-    for cf_date, cf_col in cf_by_date.items():
-        if cf_date not in used_cf:
-            periods.append({"date": cf_date, "fin_col": None, "cf_col": cf_col})
-
-    periods.sort(key=lambda period: period["date"], reverse=True)
-    periods = periods[:4]
-    if len(periods) < 4:
-        return None
-
-    # The source provides fiscal period end dates but not quarter labels. Allow
-    # off-calendar and 52/53-week reporting cadences while rejecting a missing
-    # quarter: four consecutive quarter ends span about nine months and have
-    # three gaps near one quarter. This is separate from the 45-day statement
-    # date-alignment tolerance used above to pair income and cash-flow columns.
-    quarter_gaps = [
-        (periods[index]["date"] - periods[index + 1]["date"]).days
-        for index in range(3)
-    ]
-    four_quarter_span = (periods[0]["date"] - periods[3]["date"]).days
-    if (
-        any(gap < 70 or gap > 110 for gap in quarter_gaps)
-        or four_quarter_span < 250
-        or four_quarter_span > 330
-    ):
-        return None
-    return _sum_periods(periods, q_financials, q_cashflow)
-
-
-def _newest_column(frame: Any) -> Any:
-    if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
-        return None
-    dated = [(day, column) for column in frame.columns if not pd.isna(day := pd.to_datetime(column, errors="coerce"))]
-    return max(dated, key=lambda item: item[0])[1] if dated else None
-
-
-def _lacks_a_quarter(period: Optional[FinancialAutopsyPeriod]) -> bool:
-    return period is None or period.net_income is None or period.operating_cash_flow is None
+def _build_rolling_ttm_period(q_financials: Any, q_cashflow: Any) -> Optional[AccountsPeriod]:
+    return newest_four_quarters(table_of(q_financials, INCOME), table_of(q_cashflow, CASH_FLOW))
 
 
 def _quarters_lag(info: dict, q_financials: Any) -> bool:
     """Whether the company has filed, or may have filed, a quarter that the table of quarters does not have yet."""
-    newest, filed = _newest_column(q_financials), read_company_facts(info).latest_quarter
-    return newest is not None and (filed is None or (filed - pd.to_datetime(newest).date()).days > 10)
+    newest, filed = max(table_of(q_financials, INCOME), default=None), read_company_facts(info).latest_quarter
+    return newest is not None and (filed is None or (filed - newest).days > 10)
 
 
-def _is_newer_and_as_complete(total: FinancialAutopsyPeriod, quarters: FinancialAutopsyPeriod) -> bool:
-    ends = [pd.to_datetime(period.fiscal_period_end[:10]) for period in (total, quarters)]
-    return (ends[0] - ends[1]).days > 10 and all(
-        getattr(total, name) is not None or getattr(quarters, name) is None
-        for name in ("total_revenue", "operating_income", "net_income", "operating_cash_flow", "capital_expenditure", "depreciation")
-    )
-
-
-def _trailing_period(income: Any, cashflow: Any, not_before: Any) -> Optional[FinancialAutopsyPeriod]:
-    """The last four quarters as the source adds them up itself. It has them even where it lacks one of the quarters
-    (AMZN, second quarter of 2026) or does not have the newest one yet (NVDA, October 2026)."""
-    income_col, cashflow_col = _newest_column(income), _newest_column(cashflow)
-    if income_col is None or cashflow_col is None:
+def _as_period(four_quarters: Optional[AccountsPeriod], operating_income_is_filed: bool = False) -> Optional[FinancialAutopsyPeriod]:
+    if four_quarters is None:
         return None
-    end = pd.to_datetime(income_col).normalize()
-    if abs((end - pd.to_datetime(cashflow_col).normalize()).days) > 10:
-        return None
-    if not_before is not None and (pd.to_datetime(not_before).normalize() - end).days > 10:
-        return None  # older than the statements it would stand for
-    return _sum_periods([{"date": end, "fin_col": income_col, "cf_col": cashflow_col}], income, cashflow)
-
-
-def _sum_periods(periods: List[Dict[str, Any]], q_financials: Any, q_cashflow: Any) -> FinancialAutopsyPeriod:
-    """Four quarters, or the one column that holds all four."""
-    needed = len(periods)
-    ttm_rev = Decimal("0")
-    revenue_quarters = 0
-    ttm_gp = Decimal("0")
-    gross_profit_quarters = 0
-    ttm_op_inc = 0.0
-    ttm_ebit = 0.0
-    ttm_net_inc = 0.0
-    ttm_ocf = 0.0
-    ttm_capex = 0.0
-    ttm_fcf = 0.0
-    ttm_deprec = 0.0
-    ttm_div = 0.0
-    n_div = 0
-    ttm_sbc = 0.0
-    n_sbc = 0
-    ttm_amort = 0.0
-    n_amort = 0
-    ttm_acq = 0.0
-    n_acq = 0
-
-    n_op_inc = 0
-    before_special: List[Optional[float]] = []
-    n_ebit = 0
-    n_net_inc = 0
-    n_ocf = 0
-    n_capex = 0
-    n_fcf = 0
-    n_deprec = 0
-
-    for period in periods:
-        fin_col = period["fin_col"]
-        cf_col = period["cf_col"]
-        rev = _extract_df_val(q_financials, fin_col, ["Total Revenue"]) if fin_col is not None else None
-        if rev is not None:
-            try:
-                rev_decimal = Decimal(str(rev))
-                if rev_decimal.is_finite():
-                    ttm_rev += rev_decimal
-                    revenue_quarters += 1
-            except (InvalidOperation, ValueError):
-                pass
-
-        gp = _extract_df_val(q_financials, fin_col, ["Gross Profit"]) if fin_col is not None else None
-        if gp is not None:
-            try:
-                gp_decimal = Decimal(str(gp))
-                if gp_decimal.is_finite():
-                    ttm_gp += gp_decimal
-                    gross_profit_quarters += 1
-            except (InvalidOperation, ValueError):
-                pass
-
-        op_inc = _extract_df_val(q_financials, fin_col, ["Operating Income", "Total Operating Income As Reported"]) if fin_col is not None else None
-        if op_inc is not None:
-            ttm_op_inc += op_inc
-            n_op_inc += 1
-
-        before_special.append(_extract_df_val(q_financials, fin_col, [OPERATING_INCOME_BEFORE_SPECIAL]) if fin_col is not None else None)
-
-        ebit = _extract_df_val(q_financials, fin_col, ["EBIT", "Operating Income", "Total Operating Income As Reported"]) if fin_col is not None else None
-        if ebit is not None:
-            ttm_ebit += ebit
-            n_ebit += 1
-
-        net_inc = _extract_df_val(q_financials, fin_col, ["Net Income", "Net Income Common Stockholders", "Net Income Loss"]) if fin_col is not None else None
-        if net_inc is not None:
-            ttm_net_inc += net_inc
-            n_net_inc += 1
-
-        ocf = _extract_df_val(q_cashflow, cf_col, ["Operating Cash Flow", "Total Cash From Operating Activities", "Cash Flow From Continuing Operating Activities"]) if cf_col is not None else None
-        capex = _extract_df_val(q_cashflow, cf_col, ["Capital Expenditure", "Capital Expenditures"]) if cf_col is not None else None
-        fcf = _extract_df_val(q_cashflow, cf_col, ["Free Cash Flow"]) if cf_col is not None else None
-
-        if ocf is not None:
-            ttm_ocf += ocf
-            n_ocf += 1
-        if capex is not None:
-            ttm_capex += abs(capex)
-            n_capex += 1
-        deprec = _extract_df_val(q_cashflow, cf_col, ["Depreciation And Amortization", "Depreciation & Amortization", "Depreciation Amortization Depletion", "Depreciation"]) if cf_col is not None else None
-        if deprec is None and fin_col is not None:
-            deprec = _extract_df_val(q_financials, fin_col, ["Depreciation And Amortization", "Depreciation & Amortization", "Depreciation Amortization Depletion", "Depreciation"])
-        if deprec is not None:
-            ttm_deprec += abs(deprec)
-            n_deprec += 1
-        sbc = _extract_df_val(q_cashflow, cf_col, ["Stock Based Compensation"]) if cf_col is not None else None
-        if sbc is not None:
-            ttm_sbc += abs(sbc)
-            n_sbc += 1
-        amort = _extract_df_val(q_cashflow, cf_col, ["Amortization Of Intangibles", "Amortization Cash Flow"]) if cf_col is not None else None
-        if amort is not None:
-            ttm_amort += abs(amort)
-            n_amort += 1
-        acq = _extract_df_val(q_cashflow, cf_col, ["Purchase Of Business", "Net Business Purchase And Sale"]) if cf_col is not None else None
-        if acq is not None:
-            ttm_acq += max(0.0, -acq)
-            n_acq += 1
-        div = _extract_df_val(q_cashflow, cf_col, ["Common Stock Dividend Paid", "Cash Dividends Paid", "Dividends Paid"]) if cf_col is not None else None
-        if div is not None:
-            ttm_div += abs(div)
-            n_div += 1
-        if fcf is not None:
-            ttm_fcf += fcf
-            n_fcf += 1
-        elif ocf is not None and capex is not None:
-            ttm_fcf += (ocf - abs(capex))
-            n_fcf += 1
-
-    # A TTM figure is the sum of exactly four quarters; three quarters understate it by ~25 %.
-    has_rev = revenue_quarters == needed
-    has_gp = gross_profit_quarters == needed
-    has_op_inc, has_ebit, has_net_inc = n_op_inc == needed, n_ebit == needed, n_net_inc == needed
-    has_ocf, has_capex, has_fcf, has_deprec = n_ocf == needed, n_capex == needed, n_fcf == needed, n_deprec == needed
-    ttm_payout = (
-        round(ttm_div / ttm_net_inc * 100.0, 2)
-        if (n_div == needed and has_net_inc and ttm_net_inc > 0)
-        else None
-    )
-    latest_q = periods[0]["date"]
-    dt_str = latest_q.strftime("%Y-%m-%d")
-
+    figures, is_from_sec = four_quarters.figures, isinstance(four_quarters, FiledPeriod)
+    paid, profit = figures.get("dividends_paid"), figures["net_income"]
     return FinancialAutopsyPeriod(
-        fiscal_period_end=f"{dt_str} (TTM)",
-        free_cash_flow=round(ttm_fcf, 2) if has_fcf else None,
-        operating_cash_flow=round(ttm_ocf, 2) if has_ocf else None,
-        capital_expenditure=round(ttm_capex, 2) if has_capex else None,
-        depreciation=round(ttm_deprec, 2) if has_deprec else None,
-        total_revenue=float(ttm_rev.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if has_rev else None,
-        gross_profit=float(ttm_gp.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if has_gp else None,
-        operating_income=round(ttm_op_inc, 2) if has_op_inc else None,
-        operating_income_is_filed=has_op_inc and OPERATING_INCOME_BEFORE_SPECIAL in q_financials.index,
-        operating_income_before_special_items=(
-            round(sum(before_special), 2) if len(before_special) == needed and None not in before_special else None
-        ),
-        ebit=round(ttm_ebit, 2) if has_ebit else None,
-        net_income=round(ttm_net_inc, 2) if has_net_inc else None,
-        dividends_paid=-round(ttm_div, 2) if n_div == needed else None,
-        payout_ratio_pct=ttm_payout,
-        # A line absent in every quarter means the company does not report it (0 downstream);
-        # a line present in only some quarters cannot form a TTM figure.
-        stock_based_compensation=round(ttm_sbc, 2) if n_sbc == needed else None,
-        amortization_of_intangibles=round(ttm_amort, 2) if n_amort == needed else (0.0 if n_amort == 0 else None),
-        acquisitions=round(ttm_acq, 2) if n_acq == needed else (0.0 if n_acq == 0 else None),
+        **{name: None if amount is None else float(amount) for name, amount in figures.items() if name != "dividends_paid"},
+        fiscal_period_end=f"{four_quarters.end.isoformat()} (TTM)",
+        dividends_paid=None if paid is None else -float(paid),
+        payout_ratio_pct=float(round(paid / profit * 100, 2)) if paid is not None and profit and profit > 0 else None,
+        operating_income_is_filed=figures["operating_income"] is not None and operating_income_is_filed,
+        source="sec" if is_from_sec else "yahoo",
         source_tier="filing_authoritative",
         period_type="ttm",
     )
+
+
+def _filed_four_quarters(
+    symbol: str, yahoos: AccountsPeriod, year: FinancialAutopsyPeriod, newest_known: Optional[date],
+) -> Optional[Tuple[FiledPeriod, CompanyAnswer]]:
+    """Nothing when the SEC does not answer either: the analysis then goes on with what Yahoo has."""
+    known, year_end = [yahoos], date.fromisoformat(year.fiscal_period_end[:10])
+    if (yahoos.end - year_end).days > 10:
+        known.append(AccountsPeriod(year_end, {
+            line: Decimal(str(amount)) for line in LINES if (amount := getattr(year, line)) is not None
+        }))
+    try:
+        return _run_with_deadline(filed_four_quarters, (symbol, known, newest_known), timeout_sec=10.0, admission_timeout=2.0)
+    except Exception as exc:
+        log.warning("get_financial_autopsy: nothing from the SEC for %s: %s", symbol, type(exc).__name__)
+        return None
+
 
 def _fetch_autopsy_raw(provider_symbol: str) -> Tuple[Any, ...]:
     """The company's data as every reader gets it, last the answers that it comes from."""
@@ -551,7 +283,8 @@ def _fetch_autopsy_raw(provider_symbol: str) -> Tuple[Any, ...]:
     tables = {name: unpack(statements.content[name]) for name in (*YEARLY, *QUARTERLY)}
     q_financials, q_cashflow = tables["quarterly_financials"], tables["quarterly_cashflow"]
     trailing = None
-    if _quarters_lag(profile.content, q_financials) or _lacks_a_quarter(_build_rolling_ttm_period(q_financials, q_cashflow)):
+    quarters = _build_rolling_ttm_period(q_financials, q_cashflow)
+    if _quarters_lag(profile.content, q_financials) or quarters is None or quarters.lacks_a_quarter:
         answers.append(data.get(provider_symbol, Part.TRAILING))
         trailing = tuple(unpack(answers[-1].content[name]) for name in TRAILING)
     return (
@@ -839,13 +572,20 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         health_notes.append(f"Fwd PE: {forward_pe:.1f}")
     health_notes.extend(currency_notes)
     health_summary = "; ".join(health_notes) if health_notes else "Basic financial statements verified"
-    ttm_period = _build_rolling_ttm_period(q_financials, q_cashflow, balance_sheet)
-    newest_quarter = _newest_column(q_financials)
-    total = _trailing_period(
-        trailing_income, trailing_cashflow, not_before=sorted_cols[0] if newest_quarter is None else newest_quarter,
+    income, total_income = table_of(q_financials, INCOME), table_of(trailing_income, INCOME)
+    total = total_of_the_source(
+        total_income, table_of(trailing_cashflow, CASH_FLOW),
+        not_before=max(income, default=None) or pd.to_datetime(sorted_cols[0]).date(),
     )
-    if total is not None and (_lacks_a_quarter(ttm_period) or _is_newer_and_as_complete(total, ttm_period)):
-        ttm_period = total
+    quarters = _build_rolling_ttm_period(q_financials, q_cashflow)
+    four_quarters = better_of(quarters, total)
+    used_income = trailing_income if four_quarters is total else q_financials
+    is_filed = used_income is not None and OPERATING_INCOME_BEFORE_SPECIAL in used_income.index
+    if is_on() and market == "US" and statement_currency == CURRENCY and four_quarters and not four_quarters.lacks_a_quarter:
+        found = _filed_four_quarters(prov_sym, four_quarters, periods[0], facts.latest_quarter)
+        if found is not None:
+            (four_quarters, answer), is_filed = found, True
+            answers = [*answers, answer]
 
     snapshot = FinancialAutopsySnapshot(
         ticker=resolved_asset.raw_symbol,
@@ -857,12 +597,13 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         source="Yahoo Finance (yfinance)",
         source_tier="primary_best_effort",
         retrieval_timestamp=min((a.fetched_at.astimezone() for a in answers), default=datetime.now()).strftime("%Y-%m-%d %H:%M:%S"),
-        data_ids={answer.part.value: answer.id for answer in answers},
+        data_ids={a.part.value: f"{a.source}:{a.id}" if a.part is Part.FILED else a.id for a in answers},
+        filed_on=four_quarters.filed_on if isinstance(four_quarters, FiledPeriod) else None,
         old_parts={answer.part.value: answer.day for answer in answers if answer.is_old},
         may_judge_price=all(answer.may_judge_price(datetime.now(timezone.utc)) for answer in answers),
         periods=periods,
-        ttm_period=ttm_period,
-        trailing_quarters_growth=_trailing_quarters_yoy(q_financials),
+        ttm_period=_as_period(four_quarters, is_filed),
+        trailing_quarters_growth=growth_of_the_newest(income),
         current_pe=current_pe,
         forward_pe=forward_pe,
         market_cap=market_cap,
@@ -1030,328 +771,3 @@ def ingest_financial_autopsy(symbol: str, market: str = "US") -> str:
         return result.model_dump_json()
     except Exception as exc:
         return f"Error: {exc}"
-
-
-# ==============================================================================
-# SEC 10-Q / XBRL Financial Filings Adapter & Point-in-Time TTM Engine (P0.3)
-# ==============================================================================
-
-class XBRLFactRecord(BaseModel):
-    cik: str
-    form: str  # "10-Q", "10-K", "10-Q/A", "10-K/A"
-    accession_number: str
-    filed_date: str  # YYYY-MM-DD
-    fiscal_period_end: str  # YYYY-MM-DD
-    fiscal_period_start: Optional[str] = None
-    duration_days: int = 90  # 90, 180, 270, 365
-    concept: str  # "revenue", "operating_income", "operating_cash_flow", "capex", "tax_expense", "pretax_income"
-    tag: str
-    unit: str = "USD"
-    value: float
-    is_consolidated: bool = True
-    source_hash: Optional[str] = None
-    lineage_status: str = "as_reported"
-
-
-class SecFinancialFilingsAdapter:
-    """Institutional SEC XBRL adapter with ConceptResolver, FactSelector, and PIT Cutoffs."""
-
-    CONCEPT_TAG_MAP: Dict[str, List[str]] = {
-        "revenue": [
-            "RevenueFromContractWithCustomerExcludingAssessedTax",
-            "SalesRevenueNet",
-            "Revenues",
-            "SalesRevenueServicesGross",
-        ],
-        "operating_income": [
-            "OperatingIncomeLoss",
-            "OperatingIncome",
-        ],
-        "operating_cash_flow": [
-            "NetCashProvidedByUsedInOperatingActivities",
-            "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
-        ],
-        "capex": [
-            "PaymentsToAcquirePropertyPlantAndEquipment",
-            "PaymentsToAcquireProductiveAssets",
-            "PaymentsForPropertyPlantAndEquipment",
-        ],
-        "tax_expense": [
-            "IncomeTaxExpenseBenefit",
-            "IncomeTaxExpenseBenefitContinuingOperations",
-        ],
-        "pretax_income": [
-            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
-            "IncomeLossFromContinuingOperationsBeforeIncomeTaxes",
-            "OperatingIncomeLoss",
-        ],
-    }
-
-    @classmethod
-    def select_facts(
-        cls,
-        facts: List[XBRLFactRecord],
-        as_of_date: Optional[str] = None,
-    ) -> List[XBRLFactRecord]:
-        """Filters facts with PIT cutoff (filed_date <= as_of_date) and selects latest filed revision per period/concept."""
-        filtered = [f for f in facts if f.is_consolidated and (as_of_date is None or f.filed_date <= as_of_date)]
-        # Sort by filed_date ascending so latest supersedes
-        filtered.sort(key=lambda x: x.filed_date)
-        dedup_map: Dict[Tuple[str, str, int], XBRLFactRecord] = {}
-        for f in filtered:
-            key = (f.concept, f.fiscal_period_end, f.duration_days)
-            dedup_map[key] = f
-        return list(dedup_map.values())
-
-
-def deaccumulate_quarterly_cashflows(
-    cumulative_periods: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    """Converts cumulative YTD cash flows (10-Q 6M, 9M, 10-K FY, 52/53-week, or transition stubs) into standalone single quarters.
-
-    Prevents double-counting in TTM aggregation.
-    Formula:
-      Quarter_n = Cumulative_n - Cumulative_{n-1} (within the same fiscal year)
-    """
-    sorted_periods = sorted(cumulative_periods, key=lambda p: p.get("fiscal_period_end", ""))
-    standalone_quarters: List[Dict[str, Any]] = []
-
-    # Group by fiscal year
-    by_year: Dict[str, List[Dict[str, Any]]] = {}
-    for p in sorted_periods:
-        fy = p.get("fiscal_year") or p.get("fiscal_period_end", "")[:4]
-        by_year.setdefault(fy, []).append(p)
-
-    for fy, periods in by_year.items():
-        # Sort by duration_days ascending
-        periods.sort(key=lambda x: x.get("duration_days", 90))
-        prev_ocf_cum = 0.0
-        prev_capex_cum = 0.0
-        prev_rev_cum = 0.0
-        prev_op_inc_cum = 0.0
-        prev_net_inc_cum = 0.0
-        prev_tax_cum = 0.0
-        prev_pretax_cum = 0.0
-        prev_dur_cum = 0
-
-        for p in periods:
-            dur = p.get("duration_days", 90)
-            raw_ocf = float(p.get("operating_cash_flow") or 0.0)
-            raw_capex = float(p.get("capital_expenditure") or 0.0)
-            raw_rev = float(p.get("total_revenue") or 0.0)
-            raw_op_inc = float(p.get("operating_income") or 0.0)
-            raw_net_inc = float(p.get("net_income") or 0.0)
-            raw_tax = float(p.get("tax_expense") or 0.0)
-            raw_pretax = float(p.get("income_before_tax") or 0.0)
-
-            if dur <= 95 and prev_dur_cum == 0:
-                # Standalone first quarter or discrete quarter
-                standalone_ocf = raw_ocf
-                standalone_capex = raw_capex
-                standalone_rev = raw_rev
-                standalone_op_inc = raw_op_inc
-                standalone_net_inc = raw_net_inc
-                standalone_tax = raw_tax
-                standalone_pretax = raw_pretax
-                standalone_dur = dur
-                prev_ocf_cum = raw_ocf
-                prev_capex_cum = raw_capex
-                prev_rev_cum = raw_rev
-                prev_op_inc_cum = raw_op_inc
-                prev_net_inc_cum = raw_net_inc
-                prev_tax_cum = raw_tax
-                prev_pretax_cum = raw_pretax
-                prev_dur_cum = dur
-            else:
-                # Cumulative YTD -> Subtract previous cumulative
-                standalone_ocf = raw_ocf - prev_ocf_cum
-                standalone_capex = raw_capex - prev_capex_cum
-                standalone_rev = raw_rev - prev_rev_cum if p.get("is_revenue_cumulative", False) else raw_rev
-                standalone_op_inc = raw_op_inc - prev_op_inc_cum if p.get("is_operating_income_cumulative", False) else raw_op_inc
-                standalone_net_inc = raw_net_inc - prev_net_inc_cum if p.get("is_net_income_cumulative", False) else raw_net_inc
-                standalone_tax = raw_tax - prev_tax_cum if p.get("is_tax_cumulative", False) else raw_tax
-                standalone_pretax = raw_pretax - prev_pretax_cum if p.get("is_pretax_cumulative", False) else raw_pretax
-                standalone_dur = dur - prev_dur_cum
-
-                prev_ocf_cum = raw_ocf
-                prev_capex_cum = raw_capex
-                if p.get("is_revenue_cumulative", False):
-                    prev_rev_cum = raw_rev
-                if p.get("is_operating_income_cumulative", False):
-                    prev_op_inc_cum = raw_op_inc
-                if p.get("is_net_income_cumulative", False):
-                    prev_net_inc_cum = raw_net_inc
-                if p.get("is_tax_cumulative", False):
-                    prev_tax_cum = raw_tax
-                if p.get("is_pretax_cumulative", False):
-                    prev_pretax_cum = raw_pretax
-                prev_dur_cum = dur
-
-            standalone_fcf = standalone_ocf - standalone_capex
-            standalone_quarters.append({
-                "fiscal_period_start": p.get("fiscal_period_start"),
-                "fiscal_period_end": p.get("fiscal_period_end"),
-                "fiscal_quarter": p.get("fiscal_quarter"),
-                "fiscal_year": fy,
-                "duration_days": standalone_dur if standalone_dur > 0 else dur,
-                "total_revenue": standalone_rev,
-                "operating_income": standalone_op_inc,
-                "operating_cash_flow": standalone_ocf,
-                "capital_expenditure": standalone_capex,
-                "net_income": standalone_net_inc,
-                "free_cash_flow": standalone_fcf,
-                "tax_expense": standalone_tax,
-                "income_before_tax": standalone_pretax,
-                "total_debt": p.get("total_debt"),
-                "stockholders_equity": p.get("stockholders_equity"),
-                "cash_and_equivalents": p.get("cash_and_equivalents"),
-            })
-
-    return standalone_quarters
-
-
-def compute_ttm_standardized_fundamentals(
-    standalone_quarters: List[Dict[str, Any]],
-    issuer_reported_fcf: Optional[float] = None,
-    market: str = "US",
-    is_us_domestic: bool = True,
-) -> Dict[str, Any]:
-    """Computes Standardized TTM fundamentals from contiguous standalone quarters with duration coverage validation."""
-    if len(standalone_quarters) < 4:
-        return {
-            "status": "insufficient_quarters",
-            "exclusion_reason": "insufficient_quarters",
-            "ttm_revenue": None,
-            "ttm_operating_income": None,
-            "standardized_ttm_gaap_operating_margin_pct": None,
-            "standardized_ttm_fcf": None,
-            "issuer_reported_fcf": issuer_reported_fcf,
-            "fcf_reconciliation_delta": None,
-            "ocf_to_net_income": None,
-            "ttm_effective_tax_rate_pct": None,
-            "effective_tax_rate_used_dec": 0.21 if (market == "US" and is_us_domestic) else None,
-            "tax_policy_note": "default_statutory_due_to_insufficient_quarters",
-        }
-
-    # Sort chronological
-    sorted_q = sorted(standalone_quarters, key=lambda q: q.get("fiscal_period_end", ""))
-    latest_4 = sorted_q[-4:]
-
-    # Validate Contiguous Date Ranges & Annual Duration Coverage (364-371 days)
-    total_duration_days = sum(q.get("duration_days", 90) for q in latest_4)
-    has_gap_or_overlap = False
-
-    for i in range(len(latest_4) - 1):
-        end_str = latest_4[i].get("fiscal_period_end")
-        start_next_str = latest_4[i + 1].get("fiscal_period_start")
-        end_next_str = latest_4[i + 1].get("fiscal_period_end")
-        if end_str and end_next_str:
-            try:
-                d_end = datetime.strptime(end_str[:10], "%Y-%m-%d").date()
-                d_end_next = datetime.strptime(end_next_str[:10], "%Y-%m-%d").date()
-                if d_end >= d_end_next:  # Overlap
-                    has_gap_or_overlap = True
-                    break
-                if start_next_str:
-                    d_start_next = datetime.strptime(start_next_str[:10], "%Y-%m-%d").date()
-                    if (d_start_next - d_end).days > 2:  # Gap > 1 day
-                        has_gap_or_overlap = True
-                        break
-            except Exception:
-                pass
-
-    if has_gap_or_overlap or not (350 <= total_duration_days <= 380):
-        return {
-            "status": "partial",
-            "exclusion_reason": "incomplete_trailing_duration_coverage",
-            "total_duration_days": total_duration_days,
-            "has_gap_or_overlap": has_gap_or_overlap,
-            "ttm_revenue": None,
-            "ttm_operating_income": None,
-            "standardized_ttm_gaap_operating_margin_pct": None,
-            "standardized_ttm_fcf": None,
-            "issuer_reported_fcf": issuer_reported_fcf,
-            "fcf_reconciliation_delta": None,
-            "ocf_to_net_income": None,
-            "ttm_effective_tax_rate_pct": None,
-            "effective_tax_rate_used_dec": 0.21 if (market == "US" and is_us_domestic) else None,
-            "tax_policy_note": "incomplete_trailing_duration_coverage",
-        }
-
-    ttm_rev = sum(q.get("total_revenue", 0.0) for q in latest_4)
-    ttm_op_inc = sum(q.get("operating_income", 0.0) for q in latest_4)
-    ttm_ocf = sum(q.get("operating_cash_flow", 0.0) for q in latest_4)
-    ttm_capex = sum(q.get("capital_expenditure", 0.0) for q in latest_4)
-    ttm_net_inc = sum(q.get("net_income", 0.0) for q in latest_4)
-    standardized_fcf = ttm_ocf - ttm_capex
-
-    gaap_margin_pct = (ttm_op_inc / ttm_rev * 100.0) if ttm_rev > 0 else None
-    ocf_to_ni = (ttm_ocf / ttm_net_inc) if ttm_net_inc > 0 else None
-
-    ttm_tax = sum(q.get("tax_expense", 0.0) for q in latest_4)
-    ttm_pretax = sum(q.get("income_before_tax", 0.0) for q in latest_4)
-
-    # Effective Tax Rate Policy: GAAP normalized statutory fallback (21% US Federal)
-    if ttm_pretax > 0 and 0.05 <= (ttm_tax / ttm_pretax) <= 0.45:
-        tax_rate_dec = ttm_tax / ttm_pretax
-        tax_policy_note = "standardized_ttm_effective_tax_rate"
-    elif market == "US" and is_us_domestic:
-        tax_rate_dec = 0.21  # Normalized US federal statutory fallback
-        tax_policy_note = "US_FEDERAL_STATUTORY_21PCT"
-    else:
-        tax_rate_dec = 0.20
-        tax_policy_note = "jurisdiction_normalized_tax_policy"
-
-    recon_delta = (issuer_reported_fcf - standardized_fcf) if issuer_reported_fcf is not None else 0.0
-
-    return {
-        "status": "complete",
-        "latest_fiscal_period_end": latest_4[-1].get("fiscal_period_end"),
-        "total_duration_days": total_duration_days,
-        "ttm_revenue": round(ttm_rev, 2),
-        "ttm_operating_income": round(ttm_op_inc, 2),
-        "ttm_operating_cash_flow": round(ttm_ocf, 2),
-        "ttm_capital_expenditure": round(ttm_capex, 2),
-        "ttm_net_income": round(ttm_net_inc, 2),
-        "standardized_ttm_gaap_operating_margin_pct": round(gaap_margin_pct, 2) if gaap_margin_pct is not None else None,
-        "standardized_ttm_fcf": round(standardized_fcf, 2),
-        "issuer_reported_fcf": round(issuer_reported_fcf, 2) if issuer_reported_fcf is not None else None,
-        "fcf_reconciliation_delta": round(recon_delta, 2),
-        "ocf_to_net_income": round(ocf_to_ni, 2) if ocf_to_ni is not None else None,
-        "ttm_effective_tax_rate_pct": round(tax_rate_dec * 100.0, 2),
-        "effective_tax_rate_used_dec": round(tax_rate_dec, 4),
-        "tax_policy_note": tax_policy_note,
-    }
-
-
-def compute_roic_average_invested_capital(
-    nopat_ttm: float,
-    beginning_balance_sheet: Dict[str, Any],
-    ending_balance_sheet: Dict[str, Any],
-) -> Tuple[Optional[float], Dict[str, Any]]:
-    """Calculates ROIC using NOPAT TTM / Average Invested Capital across beginning and ending periods."""
-    def _inv_cap(bs: Dict[str, Any]) -> float:
-        debt = float(bs.get("total_debt") or 0.0)
-        equity = float(bs.get("stockholders_equity") or bs.get("total_equity") or 0.0)
-        cash = float(bs.get("cash_and_equivalents") or bs.get("total_cash") or 0.0)
-        return debt + equity - cash
-
-    ic_beg = _inv_cap(beginning_balance_sheet)
-    ic_end = _inv_cap(ending_balance_sheet)
-    ic_avg = (ic_beg + ic_end) / 2.0
-
-    if ic_avg <= 0:
-        return None, {
-            "ic_beginning": ic_beg,
-            "ic_ending": ic_end,
-            "ic_average": ic_avg,
-            "status": "non_positive_invested_capital",
-        }
-
-    roic_pct = (nopat_ttm / ic_avg) * 100.0
-    return round(roic_pct, 2), {
-        "ic_beginning": round(ic_beg, 2),
-        "ic_ending": round(ic_end, 2),
-        "ic_average": round(ic_avg, 2),
-        "status": "calculated",
-    }

@@ -504,6 +504,7 @@ _MARKET_WARNING_FLAGS = frozenset({
 
 _COMPANY_DATA_PARTS = {
     "profile": "ข้อมูลสรุปของบริษัท", "statements": "งบการเงิน", "trailing": "ยอดรวม 4 ไตรมาสล่าสุด",
+    "filed": "งบที่บริษัทยื่นต่อ SEC",
 }
 
 
@@ -513,7 +514,13 @@ def _words_of(flag: str) -> Optional[tuple[str, str]]:
         _, part, day = flag.split(":")
         return (
             f"{_COMPANY_DATA_PARTS[part]}เป็นของวันที่ {thai_day(day)}",
-            "ครั้งนี้ดึงข้อมูลใหม่จาก Yahoo ไม่ได้ จึงใช้ชุดล่าสุดที่เก็บไว้",
+            f"ครั้งนี้ดึงข้อมูลใหม่จาก {'SEC' if part == 'filed' else 'Yahoo'} ไม่ได้ จึงใช้ชุดล่าสุดที่เก็บไว้",
+        )
+    if flag.startswith("accounts_from_sec:"):
+        _, end, filed_on = flag.split(":")
+        return (
+            f"งบ 4 ไตรมาสล่าสุดถึง {thai_day(end)} มาจากรายงานที่บริษัทยื่นต่อ SEC",
+            f"ยื่นล่าสุดวันที่ {thai_day(filed_on)} ใช้แทน Yahoo ซึ่งยังไม่มีไตรมาสนี้ งวดก่อนหน้าของสองแหล่งต่างกันไม่เกิน 1% ทุกบรรทัดที่ใช้ ส่วนงบรายปียังเป็นของ Yahoo",
         )
     return DATA_QUALITY_FLAG_TRANSLATIONS.get(flag)
 

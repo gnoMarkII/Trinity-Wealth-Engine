@@ -315,6 +315,7 @@ class TestComputeEquityQuantSignalsHappyPath:
         mock_resolve.return_value = _resolved_asset(ticker="LEVERAGED")
         mock_autopsy.return_value = _autopsy_result(ticker="LEVERAGED")
         info_high_leverage = {
+            "quoteType": "EQUITY",  # a name without one is not asked for again at once
             "trailingPE": 18.0, "priceToBook": 5.0, "returnOnEquity": 0.25, "profitMargins": 0.18,
             "currentPrice": 200.0, "debtToEquity": 500.0, "currentRatio": 0.2,
         }

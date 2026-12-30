@@ -11,7 +11,7 @@ from schemas.macro_schemas import MarketObservable
 from schemas.micro_quant_schemas import QuantSignals
 from tools.market.dcf_valuation import _th_risk_free_observable, compute_dcf_valuation
 from tools.market.equity_rules_engine import compute_deterministic_scorecard
-from tools.market.financial_autopsy import _build_rolling_ttm_period
+from tools.market.financial_autopsy import _as_period, _build_rolling_ttm_period
 from tools.market.peer_valuation import compute_peer_relative_score
 from tools.market.quant_engine import compute_mdd
 from tools.market.sec_form4_pipeline import parse_form4_xml
@@ -55,7 +55,7 @@ def test_ttm_metric_missing_a_quarter_is_none_and_payout_is_trailing():
                      "Operating Income": [15.0, 15.0, 15.0, np.nan]})
     cf = _quarters({"Operating Cash Flow": [12.0] * 4, "Free Cash Flow": [8.0] * 4,
                     "Cash Dividends Paid": [-5.0] * 4})
-    ttm = _build_rolling_ttm_period(fin, cf)
+    ttm = _as_period(_build_rolling_ttm_period(fin, cf))
     assert ttm.operating_income is None  # 3 of 4 quarters would understate TTM by 25 %
     assert ttm.net_income == 40.0
     assert ttm.payout_ratio_pct == 50.0  # 20 / 40

@@ -71,7 +71,55 @@ def test_an_answer_is_used_until_it_is_too_old(parts, part, hours):
     clock.go(hours=hours, seconds=-1)
     assert data.get("AAA", part) == first and len(source.asked) == 1
     clock.go(seconds=1)
-    assert data.get("AAA", part).content == {"count": 2}
+    assert data.get("AAA", part).fetched_at == clock.now and source.asked[-1] == ("AAA", part)
+
+
+def test_accounts_with_the_newest_quarter_are_asked_for_again_only_when_the_company_files(parts):
+    source, _, clock = parts
+    filed, answers = {"quarter": 1}, []
+    source.answer = lambda count: Fetched(dict(filed), True)
+    data = CompanyDataService(*parts, has_the_newest_quarter=lambda accounts, profile: accounts.content == profile.content)
+
+    def asked_after(**time_passed):
+        clock.go(**time_passed)
+        answers.append(data.get("AAA", Part.STATEMENTS))
+        return sum(part is Part.STATEMENTS for _, part in source.asked)
+
+    assert [asked_after(), asked_after(days=2), asked_after(days=2)] == [1, 1, 1] and not answers[-1].is_old
+    filed["quarter"] = 2
+    assert asked_after(hours=13) == 2 and answers[-1].content == {"quarter": 2}
+    assert asked_after(days=7) == 3  # the source can correct a figure later
+
+
+@pytest.mark.parametrize("profile", ["down", "old"])
+def test_accounts_are_asked_for_again_when_nobody_can_say_whether_there_are_new_ones(parts, profile):
+    source, store, clock = parts
+    data = CompanyDataService(*parts, has_the_newest_quarter=lambda accounts, _: True)
+    data.get("AAA", Part.STATEMENTS)
+    if profile == "old":
+        store.save(CompanyAnswer("AAA", Part.PROFILE, "test", START, True, {}))
+    clock.go(hours=13)
+    whole = source.answer
+    source.answer = lambda count: down(count) if source.asked[-1][1] is Part.PROFILE else whole(count)
+    assert data.get("AAA", Part.STATEMENTS).fetched_at == clock.now
+
+
+def test_a_part_of_another_source(parts, told):
+    other = Source()
+    other.name = "other"
+    data = CompanyDataService(*parts, others={Part.FILED: other})
+    assert [data.get("AAA", part).source for part in (Part.FILED, Part.PROFILE)] == ["other", "test"]
+    assert told[0] == ("equity.accounts_sec", Outcome.OK, "")
+
+
+def test_a_name_that_nobody_knows_is_not_asked_for_again_at_once(parts):
+    source, _, clock = parts
+    source.answer = lambda count: Fetched({}, is_whole=False, is_known=False)
+    data = CompanyDataService(*parts)
+    assert [data.get("NONE", Part.PROFILE).content for _ in range(3)] == [{}] * 3 and len(source.asked) == 1
+    clock.go(seconds=60)
+    data.get("NONE", Part.PROFILE)
+    assert len(source.asked) == 2
 
 
 def test_after_a_restart_the_kept_answer_is_used(parts):

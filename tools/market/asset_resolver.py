@@ -1,10 +1,8 @@
 """Typed Asset Resolver สำหรับตรวจสอบและจำแนกประเภทสินทรัพย์ (Stock, ETF, Macro, etc.) ก่อนเข้าถึงข้อมูลพื้นฐาน"""
 from enum import Enum
 from typing import Optional, Literal, Dict, Tuple, Any
-from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from threading import BoundedSemaphore
-import time
 from pydantic import BaseModel
 from core.company_data.models import Part
 from core.logger import get_logger
@@ -35,9 +33,6 @@ def _run_with_deadline(func, args, timeout_sec: float, admission_timeout: float 
     except (FuturesTimeoutError, TimeoutError) as e:
         future.cancel()
         raise FuturesTimeoutError(f"Operation timed out after {timeout_sec}s") from e
-
-
-_run_with_hard_timeout = _run_with_deadline
 
 
 class AssetClass(str, Enum):
@@ -101,38 +96,14 @@ _CURATED_FX = {
 
 _US_EQUITY_EXCHANGES = {"NYQ", "NMS", "NGM", "ASE", "NASDAQ", "NYSE", "AMEX", "BATS", "PCX", "PNK", "OOTC"}
 
-# --- Cache สำหรับ verify_asset_metadata (12 ชม. สำเร็จ, 60 วินาที ไม่สำเร็จ) ---
-_VERIFY_CACHE: Dict[str, Tuple[ResolvedAsset, float]] = {}
-_CACHE_TTL_SECONDS = 12 * 3600
-_VERIFY_FAILED_CACHE: Dict[str, float] = {}
-_FAILED_CACHE_TTL_SECONDS = 60.0
-
-
 def _fetch_yf_info_blocking(symbol: str) -> dict:
     """What kind of asset it is does not change, so an answer of an earlier day will do."""
     return get_company_data().get(symbol, Part.PROFILE).content
 
 
 def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
-    """ตรวจสอบข้อมูล metadata ของสินทรัพย์จาก Yahoo Finance ภายใต้ deadline พร้อม Cache สำเร็จ/ไม่สำเร็จ"""
+    """ตรวจสอบข้อมูล metadata ของสินทรัพย์จาก Yahoo Finance ภายใต้ deadline"""
     clean_sym = symbol.strip().upper()
-    now = time.time()
-
-    # check success cache
-    if clean_sym in _VERIFY_CACHE:
-        cached_res, timestamp = _VERIFY_CACHE[clean_sym]
-        if now - timestamp < _CACHE_TTL_SECONDS:
-            return cached_res
-        else:
-            del _VERIFY_CACHE[clean_sym]
-
-    # check failure cache
-    if clean_sym in _VERIFY_FAILED_CACHE:
-        failed_ts = _VERIFY_FAILED_CACHE[clean_sym]
-        if now - failed_ts < _FAILED_CACHE_TTL_SECONDS:
-            return None
-        else:
-            del _VERIFY_FAILED_CACHE[clean_sym]
 
     try:
         info = _run_with_deadline(_fetch_yf_info_blocking, (clean_sym,), timeout_sec=6.0, admission_timeout=6.0)
@@ -141,20 +112,16 @@ def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
         return None
     except (FuturesTimeoutError, TimeoutError) as e:
         log.debug("verify_asset_metadata timeout for %s: %s", clean_sym, e)
-        _VERIFY_FAILED_CACHE[clean_sym] = now
         return None
     except Exception as e:
         log.debug("verify_asset_metadata error for %s: %s", clean_sym, e)
-        _VERIFY_FAILED_CACHE[clean_sym] = now
         return None
 
     if not info or not isinstance(info, dict):
-        _VERIFY_FAILED_CACHE[clean_sym] = now
         return None
 
     quote_type = info.get("quoteType")
     if not quote_type:
-        _VERIFY_FAILED_CACHE[clean_sym] = now
         return None
 
     qt = str(quote_type).upper()
@@ -234,12 +201,8 @@ def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
             eligible_for_financial_autopsy=False,
         )
     else:
-        _VERIFY_FAILED_CACHE[clean_sym] = now
         return None
 
-    _VERIFY_CACHE[clean_sym] = (res, now)
-    if clean_sym in _VERIFY_FAILED_CACHE:
-        del _VERIFY_FAILED_CACHE[clean_sym]
     return res
 
 

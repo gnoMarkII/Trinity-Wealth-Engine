@@ -168,7 +168,9 @@ from zoneinfo import ZoneInfo
 
 from core.equity_analytics.sector_policy import is_balance_sheet_sector
 from tools.market.dcf_valuation import TV_DISCOUNT_YEARS, is_dcf_excluded_sector
-from tools.market.financial_autopsy import _trailing_quarters_yoy, calculate_piotroski_f_score
+from core.company_data.four_quarters import growth_of_the_newest
+from tools.market.company_data.accounts_tables import INCOME, table_of
+from tools.market.financial_autopsy import calculate_piotroski_f_score
 from tools.market.quant_scoring import _rsi_momentum_score
 from tools.market.technical import _last_bar_is_unclosed
 
@@ -194,14 +196,14 @@ def _quarters(values, ni=None):
 
 def test_trailing_quarters_growth_matches_same_quarters_a_year_earlier():
     q = _quarters([130, 120, 110, 100, 100, 100, 100])  # 3 matched pairs
-    g = _trailing_quarters_yoy(q)
+    g = growth_of_the_newest(table_of(q, INCOME))
     assert g["quarters"] == 3
     assert g["revenue_growth_yoy_pct"] == pytest.approx(20.0)  # 360 vs 300
 
 
 def test_trailing_quarters_growth_skips_blank_older_quarters():
     q = _quarters([110, 100, 100, 100, 100, np.nan, np.nan])  # Yahoo-style blanks -> 1 pair
-    g = _trailing_quarters_yoy(q)
+    g = growth_of_the_newest(table_of(q, INCOME))
     assert g["quarters"] == 1 and g["revenue_growth_yoy_pct"] == pytest.approx(10.0)
 
 
