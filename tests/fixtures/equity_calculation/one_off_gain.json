@@ -1,0 +1,2315 @@
+{
+ "ticker": "EXMP",
+ "market": "US",
+ "company_name": "Example Company",
+ "value_score": 14.6,
+ "quality_score": 90.8,
+ "momentum_score": 66.7,
+ "beta": 2.5,
+ "volatility_pct": 19.88,
+ "mdd_pct": -6.41,
+ "upside_pct": 12.95,
+ "downside_pct": -22.1,
+ "raw_analysis_price": 51.3488,
+ "raw_analysis_price_str": "51.3488",
+ "pe_ratio": 30.3,
+ "forward_pe": 27.0,
+ "pb_ratio": 6.1,
+ "ev_ebitda": 18.62,
+ "revenue_growth_yoy_pct": 10.0,
+ "net_income_growth_yoy_pct": 10.0,
+ "recent_revenue_growth_yoy_pct": 11.0,
+ "recent_net_income_growth_yoy_pct": 14.0,
+ "growth_score": 73.3,
+ "dividend_yield_pct": 0.9,
+ "payout_ratio_pct": 30.0,
+ "dividend_score": 18.0,
+ "de_ratio_pct": 34.0,
+ "current_ratio": 1.8,
+ "solvency_score": 93.3,
+ "fcf_yield_pct": 3.21,
+ "fcf_margin_pct": 15.0,
+ "fcf_cagr_3y": 10.0,
+ "interest_coverage": 15.0,
+ "net_debt_ebitda": 0.31,
+ "roic_pct": 19.02,
+ "ocf_to_net_income": 1.4,
+ "fcf_quality_score": 76.8,
+ "debt_quality_score": 100.0,
+ "adtv_local_currency": 154046400.0,
+ "amihud_illiquidity_20d": 6.8e-05,
+ "composite_score": 56.5,
+ "peer_sector": "Industrials",
+ "peer_count": 3,
+ "pe_vs_peer_avg_pct": 16.54,
+ "peer_relative_score": 47.8,
+ "price_percentile_5y": 100.0,
+ "price_zscore_5y": 1.85,
+ "eps_revision_net_30d": 4,
+ "eps_estimate_change_30d_pct": 2.78,
+ "earnings_momentum_score": 77.8,
+ "dcf_result": {
+  "wacc_pct": 12.86,
+  "cost_of_equity_pct": 13.4,
+  "cost_of_debt_pct": 4.8,
+  "risk_free_rate_pct": 4.2,
+  "erp_pct": 4.6,
+  "observable_refs": [
+   "obs_dgs10",
+   "obs_us_damodaran_erp"
+  ],
+  "scenarios": {
+   "bear": {
+    "target_price": 8.68,
+    "upside_pct": -83.1,
+    "margin_of_safety_pct": -491.6,
+    "implied_exit_ebitda_multiple": null,
+    "terminal_ebitda": null
+   },
+   "base": {
+    "target_price": 13.44,
+    "upside_pct": -73.8,
+    "margin_of_safety_pct": -282.1,
+    "implied_exit_ebitda_multiple": 5.2,
+    "terminal_ebitda": 588260829.0
+   },
+   "bull": {
+    "target_price": 17.71,
+    "upside_pct": -65.5,
+    "margin_of_safety_pct": -189.9,
+    "implied_exit_ebitda_multiple": null,
+    "terminal_ebitda": null
+   }
+  },
+  "valuation_verdict": "overvalued",
+  "is_actionable": true,
+  "actionability_reason": null,
+  "invalidation_reasons": [],
+  "valuation_sanity_audit": {
+   "terminal_value_pct_of_ev": 61.6,
+   "implied_exit_fcf_multiple": 9.8,
+   "implied_exit_ebitda_multiple": 5.2,
+   "benchmark_sector_multiple": 12.0,
+   "model_reliability_tier": "high",
+   "reliability_score": 100,
+   "is_terminal_dependent": false,
+   "is_growth_capped": false,
+   "sanity_warnings": []
+  },
+  "sensitivity_matrix": {
+   "wacc_values": [
+    11.86,
+    12.36,
+    12.86,
+    13.36,
+    13.86
+   ],
+   "terminal_growth_values": [
+    1.9,
+    2.2,
+    2.5,
+    2.8,
+    3.1
+   ],
+   "grid": [
+    [
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 1.9,
+      "target_price": 15.95,
+      "upside_pct": -68.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 2.2,
+      "target_price": 16.16,
+      "upside_pct": -68.5,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 2.5,
+      "target_price": 16.37,
+      "upside_pct": -68.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 2.8,
+      "target_price": 16.6,
+      "upside_pct": -67.7,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 3.1,
+      "target_price": 16.84,
+      "upside_pct": -67.2,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 1.9,
+      "target_price": 15.17,
+      "upside_pct": -70.5,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 2.2,
+      "target_price": 15.35,
+      "upside_pct": -70.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 2.5,
+      "target_price": 15.53,
+      "upside_pct": -69.8,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 2.8,
+      "target_price": 15.73,
+      "upside_pct": -69.4,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 3.1,
+      "target_price": 15.94,
+      "upside_pct": -69.0,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 1.9,
+      "target_price": 14.45,
+      "upside_pct": -71.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 2.2,
+      "target_price": 14.61,
+      "upside_pct": -71.5,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 2.5,
+      "target_price": 14.77,
+      "upside_pct": -71.2,
+      "verdict": "overvalued",
+      "is_base": true
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 2.8,
+      "target_price": 14.94,
+      "upside_pct": -70.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 3.1,
+      "target_price": 15.12,
+      "upside_pct": -70.6,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 1.9,
+      "target_price": 13.8,
+      "upside_pct": -73.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 2.2,
+      "target_price": 13.94,
+      "upside_pct": -72.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 2.5,
+      "target_price": 14.08,
+      "upside_pct": -72.6,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 2.8,
+      "target_price": 14.23,
+      "upside_pct": -72.3,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 3.1,
+      "target_price": 14.39,
+      "upside_pct": -72.0,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 1.9,
+      "target_price": 13.2,
+      "upside_pct": -74.3,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 2.2,
+      "target_price": 13.32,
+      "upside_pct": -74.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 2.5,
+      "target_price": 13.45,
+      "upside_pct": -73.8,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 2.8,
+      "target_price": 13.58,
+      "upside_pct": -73.6,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 3.1,
+      "target_price": 13.72,
+      "upside_pct": -73.3,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ]
+   ],
+   "current_price": 51.3488
+  },
+  "sensitivity_summary": {
+   "min_target_price": 13.2,
+   "max_target_price": 16.84,
+   "min_upside_pct": -74.3,
+   "max_upside_pct": -67.2,
+   "wacc_spread_pct": [
+    11.86,
+    13.86
+   ],
+   "growth_spread_pct": [
+    1.9,
+    3.1
+   ],
+   "growth_delta_per_1pct": 0.38,
+   "margin_delta_per_1pct": 1.0,
+   "primary_operating_driver": "operating_leverage",
+   "macro_yield_shock_50bps_delta": -0.59,
+   "macro_yield_shock_100bps_delta": -1.13
+  },
+  "discounting_convention": "mid_year",
+  "synthetic_credit_rating": "AAA",
+  "interest_coverage_ratio": 15.0,
+  "credit_spread_bps": 60.0,
+  "benchmark_cost_of_debt_pct": 4.8,
+  "terminal_ebitda": 588260829.0,
+  "implied_exit_ebitda_multiple": 5.2,
+  "implied_exit_fcf_multiple": 9.8,
+  "implied_perpetual_growth_from_exit_pct": 8.1
+ },
+ "smart_money_flags": {
+  "insider_signal": "neutral",
+  "insider_buy_count_90d": 0,
+  "insider_sell_count_90d": 0,
+  "institutional_ownership_pct": 70.0,
+  "insider_ownership_pct": null,
+  "short_interest_pct": 3.0,
+  "short_squeeze_risk": false,
+  "overall_smart_money_flag": "neutral"
+ },
+ "evaluated_at": "2026-12-18T22:00:00+00:00",
+ "data_quality_flags": [
+  "accounts_from_sec:2026-09-30:2026-11-02",
+  "one_off_gain_left_out:2026-09-30:150:110",
+  "dcf_unified_with_reverse:dcf",
+  "blume_adjusted_beta:dcf",
+  "ebita_margin_basis:dcf",
+  "reinvestment_cash_anchored:dcf",
+  "implied_growth_above_upper_bound:dcf",
+  "revenue_consensus_unavailable:growth",
+  "roic_operating_capital_reinvestment:dcf"
+ ],
+ "piotroski_breakdown": {
+  "roa_positive": true,
+  "cfo_positive": true,
+  "delta_roa_positive": false,
+  "accrual_quality": true,
+  "delta_leverage_improved": false,
+  "delta_liquidity_improved": false,
+  "no_share_dilution": true,
+  "delta_gross_margin_improved": true,
+  "delta_asset_turnover_improved": false,
+  "f_score": 5,
+  "status": "available",
+  "is_eligible": true,
+  "exclusion_reason": null
+ },
+ "reverse_dcf_result": {
+  "historical_financials_3y": [
+   {
+    "fiscal_year": "2023A",
+    "revenue": 1652892560.0,
+    "revenue_growth_pct": null,
+    "ebit": 330578512.0,
+    "ebit_margin_pct": 20.0,
+    "depreciation": 82644628.1,
+    "capex": 99173553.7,
+    "fcf": 247933884.0,
+    "gross_profit": 743801653.0,
+    "gross_margin_pct": 45.0,
+    "research_and_development": 123966942.0,
+    "rd_pct_of_rev": 7.5,
+    "selling_general_admin": 289256198.0,
+    "sga_pct_of_rev": 17.5,
+    "sales_and_marketing": null,
+    "general_and_administrative": null,
+    "capex_to_depreciation_ratio": 1.2,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   },
+   {
+    "fiscal_year": "2024A",
+    "revenue": 1818181820.0,
+    "revenue_growth_pct": 10.0,
+    "ebit": 363636364.0,
+    "ebit_margin_pct": 20.0,
+    "depreciation": 90909090.9,
+    "capex": 109090909.0,
+    "fcf": 272727273.0,
+    "gross_profit": 818181818.0,
+    "gross_margin_pct": 45.0,
+    "research_and_development": 136363636.0,
+    "rd_pct_of_rev": 7.5,
+    "selling_general_admin": 318181818.0,
+    "sga_pct_of_rev": 17.5,
+    "sales_and_marketing": null,
+    "general_and_administrative": null,
+    "capex_to_depreciation_ratio": 1.2,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   },
+   {
+    "fiscal_year": "2025A",
+    "revenue": 2000000000.0,
+    "revenue_growth_pct": 10.0,
+    "ebit": 400000000.0,
+    "ebit_margin_pct": 20.0,
+    "depreciation": 100000000.0,
+    "capex": 120000000.0,
+    "fcf": 300000000.0,
+    "gross_profit": 900000000.0,
+    "gross_margin_pct": 45.0,
+    "research_and_development": 150000000.0,
+    "rd_pct_of_rev": 7.5,
+    "selling_general_admin": 350000000.0,
+    "sga_pct_of_rev": 17.5,
+    "sales_and_marketing": null,
+    "general_and_administrative": null,
+    "capex_to_depreciation_ratio": 1.2,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   }
+  ],
+  "explicit_forecast_5y": [
+   {
+    "year_index": 1,
+    "projected_revenue": 2323200000.0,
+    "projected_revenue_growth_pct": 5.6,
+    "projected_gross_profit": 940896000.0,
+    "projected_gross_margin_pct": 40.5,
+    "projected_rd": 174240000.0,
+    "projected_rd_pct_of_rev": 7.5,
+    "projected_sga": 406560000.0,
+    "projected_sga_pct_of_rev": 17.5,
+    "projected_ebit": 360096000.0,
+    "projected_ebit_margin_pct": 15.5,
+    "projected_nopat": 284286316.0,
+    "projected_depreciation": 116160000.0,
+    "projected_capex": 116160000.0,
+    "projected_net_capex": 0.0,
+    "projected_delta_nwc": 2464000.0,
+    "projected_reinvestment_currency": 2464000.0,
+    "projected_fcf": 281822316.0,
+    "discount_factor": 0.9413,
+    "pv_fcf": 265280518.0,
+    "capex_to_depreciation_ratio": 1.0,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   },
+   {
+    "year_index": 2,
+    "projected_revenue": 2453299200.0,
+    "projected_revenue_growth_pct": 5.6,
+    "projected_gross_profit": 991132877.0,
+    "projected_gross_margin_pct": 40.4,
+    "projected_rd": 181544141.0,
+    "projected_rd_pct_of_rev": 7.4,
+    "projected_sga": 423194112.0,
+    "projected_sga_pct_of_rev": 17.25,
+    "projected_ebit": 386394624.0,
+    "projected_ebit_margin_pct": 15.75,
+    "projected_nopat": 305048387.0,
+    "projected_depreciation": 122664960.0,
+    "projected_capex": 138274365.0,
+    "projected_net_capex": 15609404.7,
+    "projected_delta_nwc": 2601984.0,
+    "projected_reinvestment_currency": 18211388.7,
+    "projected_fcf": 286836999.0,
+    "discount_factor": 0.834,
+    "pv_fcf": 239235211.0,
+    "capex_to_depreciation_ratio": 1.13,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   },
+   {
+    "year_index": 3,
+    "projected_revenue": 2565333200.0,
+    "projected_revenue_growth_pct": 4.57,
+    "projected_gross_profit": 1033829280.0,
+    "projected_gross_margin_pct": 40.3,
+    "projected_rd": 187269323.0,
+    "projected_rd_pct_of_rev": 7.3,
+    "projected_sga": 436106643.0,
+    "projected_sga_pct_of_rev": 17.0,
+    "projected_ebit": 410453311.0,
+    "projected_ebit_margin_pct": 16.0,
+    "projected_nopat": 324042088.0,
+    "projected_depreciation": 128266660.0,
+    "projected_capex": 157555275.0,
+    "projected_net_capex": 29288615.2,
+    "projected_delta_nwc": 2240679.94,
+    "projected_reinvestment_currency": 31529295.2,
+    "projected_fcf": 292512793.0,
+    "discount_factor": 0.739,
+    "pv_fcf": 216169665.0,
+    "capex_to_depreciation_ratio": 1.23,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   },
+   {
+    "year_index": 4,
+    "projected_revenue": 2655974970.0,
+    "projected_revenue_growth_pct": 3.53,
+    "projected_gross_profit": 1067701940.0,
+    "projected_gross_margin_pct": 40.2,
+    "projected_rd": 191230198.0,
+    "projected_rd_pct_of_rev": 7.2,
+    "projected_sga": 444875807.0,
+    "projected_sga_pct_of_rev": 16.75,
+    "projected_ebit": 431595933.0,
+    "projected_ebit_margin_pct": 16.25,
+    "projected_nopat": 340733631.0,
+    "projected_depreciation": 132798748.0,
+    "projected_capex": 169488813.0,
+    "projected_net_capex": 36690064.8,
+    "projected_delta_nwc": 1812835.46,
+    "projected_reinvestment_currency": 38502900.3,
+    "projected_fcf": 302230731.0,
+    "discount_factor": 0.6548,
+    "pv_fcf": 197901215.0,
+    "capex_to_depreciation_ratio": 1.28,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   },
+   {
+    "year_index": 5,
+    "projected_revenue": 2736096880.0,
+    "projected_revenue_growth_pct": 3.02,
+    "projected_gross_profit": 1097174850.0,
+    "projected_gross_margin_pct": 40.1,
+    "projected_rd": 194262879.0,
+    "projected_rd_pct_of_rev": 7.1,
+    "projected_sga": 451455985.0,
+    "projected_sga_pct_of_rev": 16.5,
+    "projected_ebit": 451455985.0,
+    "projected_ebit_margin_pct": 16.5,
+    "projected_nopat": 356412620.0,
+    "projected_depreciation": 136804844.0,
+    "projected_capex": 181032673.0,
+    "projected_net_capex": 44227829.1,
+    "projected_delta_nwc": 1602438.23,
+    "projected_reinvestment_currency": 45830267.3,
+    "projected_fcf": 310582353.0,
+    "discount_factor": 0.5802,
+    "pv_fcf": 180196590.0,
+    "capex_to_depreciation_ratio": 1.32,
+    "reinvestment_lifecycle_phase": "sustainable_maintenance"
+   }
+  ],
+  "explicit_forecast_5y_scenarios": {
+   "bear": [
+    {
+     "year_index": 1,
+     "projected_revenue": 2235200000.0,
+     "projected_revenue_growth_pct": 1.6,
+     "projected_gross_profit": 853175840.0,
+     "projected_gross_margin_pct": 38.17,
+     "projected_rd": 167640000.0,
+     "projected_rd_pct_of_rev": 7.5,
+     "projected_sga": 391160000.0,
+     "projected_sga_pct_of_rev": 17.5,
+     "projected_ebit": 294375840.0,
+     "projected_ebit_margin_pct": 13.17,
+     "projected_nopat": 232401979.0,
+     "projected_depreciation": 111760000.0,
+     "projected_capex": 111760000.0,
+     "projected_net_capex": 0.0,
+     "projected_delta_nwc": 704000.0,
+     "projected_reinvestment_currency": 704000.0,
+     "projected_fcf": 231697979.0,
+     "discount_factor": 0.9413,
+     "pv_fcf": 218098271.0,
+     "capex_to_depreciation_ratio": 1.0,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 2,
+     "projected_revenue": 2270963200.0,
+     "projected_revenue_growth_pct": 1.6,
+     "projected_gross_profit": 862549673.0,
+     "projected_gross_margin_pct": 37.98,
+     "projected_rd": 168051277.0,
+     "projected_rd_pct_of_rev": 7.4,
+     "projected_sga": 404231450.0,
+     "projected_sga_pct_of_rev": 17.8,
+     "projected_ebit": 290266946.0,
+     "projected_ebit_margin_pct": 12.78,
+     "projected_nopat": 229158116.0,
+     "projected_depreciation": 113548160.0,
+     "projected_capex": 116751500.0,
+     "projected_net_capex": 3203339.78,
+     "projected_delta_nwc": 715264.0,
+     "projected_reinvestment_currency": 3918603.78,
+     "projected_fcf": 225239512.0,
+     "discount_factor": 0.834,
+     "pv_fcf": 187860082.0,
+     "capex_to_depreciation_ratio": 1.03,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 3,
+     "projected_revenue": 2314111500.0,
+     "projected_revenue_growth_pct": 1.9,
+     "projected_gross_profit": 874579873.0,
+     "projected_gross_margin_pct": 37.79,
+     "projected_rd": 168930140.0,
+     "projected_rd_pct_of_rev": 7.3,
+     "projected_sga": 418854182.0,
+     "projected_sga_pct_of_rev": 18.1,
+     "projected_ebit": 286795552.0,
+     "projected_ebit_margin_pct": 12.39,
+     "projected_nopat": 226417541.0,
+     "projected_depreciation": 115705575.0,
+     "projected_capex": 124012519.0,
+     "projected_net_capex": 8306944.39,
+     "projected_delta_nwc": 862966.02,
+     "projected_reinvestment_currency": 9169910.41,
+     "projected_fcf": 217247631.0,
+     "discount_factor": 0.739,
+     "pv_fcf": 160548013.0,
+     "capex_to_depreciation_ratio": 1.07,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 4,
+     "projected_revenue": 2365021950.0,
+     "projected_revenue_growth_pct": 2.2,
+     "projected_gross_profit": 889366506.0,
+     "projected_gross_margin_pct": 37.6,
+     "projected_rd": 170281581.0,
+     "projected_rd_pct_of_rev": 7.2,
+     "projected_sga": 435164040.0,
+     "projected_sga_pct_of_rev": 18.4,
+     "projected_ebit": 283920886.0,
+     "projected_ebit_margin_pct": 12.0,
+     "projected_nopat": 224148068.0,
+     "projected_depreciation": 118251098.0,
+     "projected_capex": 132990498.0,
+     "projected_net_capex": 14739400.1,
+     "projected_delta_nwc": 1018209.06,
+     "projected_reinvestment_currency": 15757609.2,
+     "projected_fcf": 208390458.0,
+     "discount_factor": 0.6548,
+     "pv_fcf": 136454439.0,
+     "capex_to_depreciation_ratio": 1.12,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 5,
+     "projected_revenue": 2402862310.0,
+     "projected_revenue_growth_pct": 1.6,
+     "projected_gross_profit": 899070979.0,
+     "projected_gross_margin_pct": 37.42,
+     "projected_rd": 170603224.0,
+     "projected_rd_pct_of_rev": 7.1,
+     "projected_sga": 449335251.0,
+     "projected_sga_pct_of_rev": 18.7,
+     "projected_ebit": 279132504.0,
+     "projected_ebit_margin_pct": 11.62,
+     "projected_nopat": 220367767.0,
+     "projected_depreciation": 120143115.0,
+     "projected_capex": 134415653.0,
+     "projected_net_capex": 14272537.7,
+     "projected_delta_nwc": 756807.03,
+     "projected_reinvestment_currency": 15029344.7,
+     "projected_fcf": 205338422.0,
+     "discount_factor": 0.5802,
+     "pv_fcf": 119135177.0,
+     "capex_to_depreciation_ratio": 1.12,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    }
+   ],
+   "base": [
+    {
+     "year_index": 1,
+     "projected_revenue": 2323200000.0,
+     "projected_revenue_growth_pct": 5.6,
+     "projected_gross_profit": 940896000.0,
+     "projected_gross_margin_pct": 40.5,
+     "projected_rd": 174240000.0,
+     "projected_rd_pct_of_rev": 7.5,
+     "projected_sga": 406560000.0,
+     "projected_sga_pct_of_rev": 17.5,
+     "projected_ebit": 360096000.0,
+     "projected_ebit_margin_pct": 15.5,
+     "projected_nopat": 284286316.0,
+     "projected_depreciation": 116160000.0,
+     "projected_capex": 116160000.0,
+     "projected_net_capex": 0.0,
+     "projected_delta_nwc": 2464000.0,
+     "projected_reinvestment_currency": 2464000.0,
+     "projected_fcf": 281822316.0,
+     "discount_factor": 0.9413,
+     "pv_fcf": 265280518.0,
+     "capex_to_depreciation_ratio": 1.0,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 2,
+     "projected_revenue": 2453299200.0,
+     "projected_revenue_growth_pct": 5.6,
+     "projected_gross_profit": 991132877.0,
+     "projected_gross_margin_pct": 40.4,
+     "projected_rd": 181544141.0,
+     "projected_rd_pct_of_rev": 7.4,
+     "projected_sga": 423194112.0,
+     "projected_sga_pct_of_rev": 17.25,
+     "projected_ebit": 386394624.0,
+     "projected_ebit_margin_pct": 15.75,
+     "projected_nopat": 305048387.0,
+     "projected_depreciation": 122664960.0,
+     "projected_capex": 138274365.0,
+     "projected_net_capex": 15609404.7,
+     "projected_delta_nwc": 2601984.0,
+     "projected_reinvestment_currency": 18211388.7,
+     "projected_fcf": 286836999.0,
+     "discount_factor": 0.834,
+     "pv_fcf": 239235211.0,
+     "capex_to_depreciation_ratio": 1.13,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 3,
+     "projected_revenue": 2565333200.0,
+     "projected_revenue_growth_pct": 4.57,
+     "projected_gross_profit": 1033829280.0,
+     "projected_gross_margin_pct": 40.3,
+     "projected_rd": 187269323.0,
+     "projected_rd_pct_of_rev": 7.3,
+     "projected_sga": 436106643.0,
+     "projected_sga_pct_of_rev": 17.0,
+     "projected_ebit": 410453311.0,
+     "projected_ebit_margin_pct": 16.0,
+     "projected_nopat": 324042088.0,
+     "projected_depreciation": 128266660.0,
+     "projected_capex": 157555275.0,
+     "projected_net_capex": 29288615.2,
+     "projected_delta_nwc": 2240679.94,
+     "projected_reinvestment_currency": 31529295.2,
+     "projected_fcf": 292512793.0,
+     "discount_factor": 0.739,
+     "pv_fcf": 216169665.0,
+     "capex_to_depreciation_ratio": 1.23,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 4,
+     "projected_revenue": 2655974970.0,
+     "projected_revenue_growth_pct": 3.53,
+     "projected_gross_profit": 1067701940.0,
+     "projected_gross_margin_pct": 40.2,
+     "projected_rd": 191230198.0,
+     "projected_rd_pct_of_rev": 7.2,
+     "projected_sga": 444875807.0,
+     "projected_sga_pct_of_rev": 16.75,
+     "projected_ebit": 431595933.0,
+     "projected_ebit_margin_pct": 16.25,
+     "projected_nopat": 340733631.0,
+     "projected_depreciation": 132798748.0,
+     "projected_capex": 169488813.0,
+     "projected_net_capex": 36690064.8,
+     "projected_delta_nwc": 1812835.46,
+     "projected_reinvestment_currency": 38502900.3,
+     "projected_fcf": 302230731.0,
+     "discount_factor": 0.6548,
+     "pv_fcf": 197901215.0,
+     "capex_to_depreciation_ratio": 1.28,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 5,
+     "projected_revenue": 2736096880.0,
+     "projected_revenue_growth_pct": 3.02,
+     "projected_gross_profit": 1097174850.0,
+     "projected_gross_margin_pct": 40.1,
+     "projected_rd": 194262879.0,
+     "projected_rd_pct_of_rev": 7.1,
+     "projected_sga": 451455985.0,
+     "projected_sga_pct_of_rev": 16.5,
+     "projected_ebit": 451455985.0,
+     "projected_ebit_margin_pct": 16.5,
+     "projected_nopat": 356412620.0,
+     "projected_depreciation": 136804844.0,
+     "projected_capex": 181032673.0,
+     "projected_net_capex": 44227829.1,
+     "projected_delta_nwc": 1602438.23,
+     "projected_reinvestment_currency": 45830267.3,
+     "projected_fcf": 310582353.0,
+     "discount_factor": 0.5802,
+     "pv_fcf": 180196590.0,
+     "capex_to_depreciation_ratio": 1.32,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    }
+   ],
+   "bull": [
+    {
+     "year_index": 1,
+     "projected_revenue": 2411200000.0,
+     "projected_revenue_growth_pct": 9.6,
+     "projected_gross_profit": 1032716960.0,
+     "projected_gross_margin_pct": 42.83,
+     "projected_rd": 180840000.0,
+     "projected_rd_pct_of_rev": 7.5,
+     "projected_sga": 421960000.0,
+     "projected_sga_pct_of_rev": 17.5,
+     "projected_ebit": 429916960.0,
+     "projected_ebit_margin_pct": 17.83,
+     "projected_nopat": 339408126.0,
+     "projected_depreciation": 120560000.0,
+     "projected_capex": 120560000.0,
+     "projected_net_capex": 0.0,
+     "projected_delta_nwc": 4224000.0,
+     "projected_reinvestment_currency": 4224000.0,
+     "projected_fcf": 335184126.0,
+     "discount_factor": 0.9413,
+     "pv_fcf": 315510212.0,
+     "capex_to_depreciation_ratio": 1.0,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 2,
+     "projected_revenue": 2642675200.0,
+     "projected_revenue_growth_pct": 9.6,
+     "projected_gross_profit": 1130959280.0,
+     "projected_gross_margin_pct": 42.8,
+     "projected_rd": 195557965.0,
+     "projected_rd_pct_of_rev": 7.4,
+     "projected_sga": 451897459.0,
+     "projected_sga_pct_of_rev": 17.1,
+     "projected_ebit": 483503855.0,
+     "projected_ebit_margin_pct": 18.3,
+     "projected_nopat": 381713569.0,
+     "projected_depreciation": 132133760.0,
+     "projected_capex": 166553554.0,
+     "projected_net_capex": 34419794.1,
+     "projected_delta_nwc": 4629504.0,
+     "projected_reinvestment_currency": 39049298.1,
+     "projected_fcf": 342664271.0,
+     "discount_factor": 0.834,
+     "pv_fcf": 285797717.0,
+     "capex_to_depreciation_ratio": 1.26,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 3,
+     "projected_revenue": 2833828710.0,
+     "projected_revenue_growth_pct": 7.23,
+     "projected_gross_profit": 1211801830.0,
+     "projected_gross_margin_pct": 42.76,
+     "projected_rd": 206869496.0,
+     "projected_rd_pct_of_rev": 7.3,
+     "projected_sga": 473249394.0,
+     "projected_sga_pct_of_rev": 16.7,
+     "projected_ebit": 531682942.0,
+     "projected_ebit_margin_pct": 18.76,
+     "projected_nopat": 419749691.0,
+     "projected_depreciation": 141691435.0,
+     "projected_capex": 202593768.0,
+     "projected_net_capex": 60902332.2,
+     "projected_delta_nwc": 3823070.12,
+     "projected_reinvestment_currency": 64725402.3,
+     "projected_fcf": 355024289.0,
+     "discount_factor": 0.739,
+     "pv_fcf": 262366240.0,
+     "capex_to_depreciation_ratio": 1.43,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 4,
+     "projected_revenue": 2971741700.0,
+     "projected_revenue_growth_pct": 4.87,
+     "projected_gross_profit": 1269765790.0,
+     "projected_gross_margin_pct": 42.73,
+     "projected_rd": 213965403.0,
+     "projected_rd_pct_of_rev": 7.2,
+     "projected_sga": 484393898.0,
+     "projected_sga_pct_of_rev": 16.3,
+     "projected_ebit": 571406495.0,
+     "projected_ebit_margin_pct": 19.23,
+     "projected_nopat": 451110391.0,
+     "projected_depreciation": 148587085.0,
+     "projected_capex": 216021602.0,
+     "projected_net_capex": 67434516.8,
+     "projected_delta_nwc": 2758259.94,
+     "projected_reinvestment_currency": 70192776.8,
+     "projected_fcf": 380917614.0,
+     "discount_factor": 0.6548,
+     "pv_fcf": 249425525.0,
+     "capex_to_depreciation_ratio": 1.45,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    },
+    {
+     "year_index": 5,
+     "projected_revenue": 3081200860.0,
+     "projected_revenue_growth_pct": 3.68,
+     "projected_gross_profit": 1315487890.0,
+     "projected_gross_margin_pct": 42.69,
+     "projected_rd": 218765261.0,
+     "projected_rd_pct_of_rev": 7.1,
+     "projected_sga": 489910936.0,
+     "projected_sga_pct_of_rev": 15.9,
+     "projected_ebit": 606811697.0,
+     "projected_ebit_margin_pct": 19.69,
+     "projected_nopat": 479061866.0,
+     "projected_depreciation": 154060043.0,
+     "projected_capex": 227085887.0,
+     "projected_net_capex": 73025844.2,
+     "projected_delta_nwc": 2189183.05,
+     "projected_reinvestment_currency": 75215027.2,
+     "projected_fcf": 403846838.0,
+     "discount_factor": 0.5802,
+     "pv_fcf": 234307657.0,
+     "capex_to_depreciation_ratio": 1.47,
+     "reinvestment_lifecycle_phase": "sustainable_maintenance"
+    }
+   ]
+  },
+  "sum_pv_5y_fcf": 1098783200.0,
+  "terminal_value_undiscounted": 3040836690.0,
+  "terminal_value_pv": 1764261230.0,
+  "enterprise_value": 2863044430.0,
+  "net_cash_debt": -176000000.0,
+  "equity_value": 2687044430.0,
+  "intrinsic_value_today": 13.44,
+  "target_price_12m": 14.77,
+  "upside_12m_pct": -71.2,
+  "current_stock_price": 51.35,
+  "shares_outstanding": 200000000.0,
+  "terminal_growth_pct": 2.5,
+  "beta": 2.5,
+  "market_implied_growth_pct": 60.0,
+  "market_implied_margin_pct": 58.59,
+  "solver_status": "bounded_extreme",
+  "fixed_parameters": {
+   "wacc_pct": 12.86,
+   "cost_of_equity_pct": 13.4,
+   "cost_of_debt_pct": 4.8,
+   "synthetic_credit_rating": "AAA",
+   "interest_coverage_ratio": 15.0,
+   "credit_spread_bps": 60.0,
+   "benchmark_cost_of_debt_pct": 4.8,
+   "terminal_growth_pct": 2.5,
+   "tax_rate_pct": 21.05,
+   "amounts_currency": "USD",
+   "base_revenue_usd": 2200000000.0,
+   "base_ebit_margin_pct": 15.0,
+   "projection_margin_pct": 15.5,
+   "acquired_amortization_pct": 0.5,
+   "anchor_reinvestment_rate_pct": 0.0,
+   "net_cash_debt_usd": -176000000.0,
+   "risk_free_rate_pct": 4.2,
+   "erp_pct": 4.6,
+   "observable_refs": [
+    "obs_dgs10",
+    "obs_us_damodaran_erp"
+   ],
+   "scenario_intrinsic_today": {
+    "bear": 8.68,
+    "base": 13.44,
+    "bull": 17.71
+   }
+  },
+  "valuation_horizon_months": 12,
+  "status": "available",
+  "is_eligible": true,
+  "exclusion_reason": null,
+  "valuation_verdict": "overvalued",
+  "is_actionable": true,
+  "actionability_reason": null,
+  "raw_wacc_pct": 12.86,
+  "effective_wacc_pct": 12.86,
+  "wacc_adjustment_reason": null,
+  "reported_ebit_margin_pct": 15.0,
+  "ebit_margin_fiscal_period": "TTM (GAAP 10-Q ไม่รวมกำไรครั้งเดียว)",
+  "ebit_margin_period_type": "ttm",
+  "ebit_margin_source_tier": "filing_authoritative",
+  "target_price_exit_multiple_12m": 26.63,
+  "exit_multiple_used": 12.0,
+  "intrinsic_value_exit_multiple": 23.89,
+  "consensus_target_price": 58.0,
+  "consensus_target_high": 70.0,
+  "consensus_target_low": 40.0,
+  "analyst_count": 12,
+  "base_revenue": 2200000000.0,
+  "base_revenue_period_type": "ttm",
+  "alternative_valuation_model": null,
+  "alternative_intrinsic_value": null,
+  "alternative_target_price_12m": null,
+  "alternative_upside_12m_pct": null,
+  "market_implied_roe_pct": null,
+  "valuation_sanity_audit": {
+   "terminal_value_pct_of_ev": 61.6,
+   "implied_exit_fcf_multiple": 9.8,
+   "implied_exit_ebitda_multiple": 5.2,
+   "benchmark_sector_multiple": 12.0,
+   "model_reliability_tier": "high",
+   "reliability_score": 100,
+   "is_terminal_dependent": false,
+   "is_growth_capped": false,
+   "sanity_warnings": []
+  },
+  "sensitivity_matrix": {
+   "wacc_values": [
+    11.86,
+    12.36,
+    12.86,
+    13.36,
+    13.86
+   ],
+   "terminal_growth_values": [
+    1.9,
+    2.2,
+    2.5,
+    2.8,
+    3.1
+   ],
+   "grid": [
+    [
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 1.9,
+      "target_price": 15.95,
+      "upside_pct": -68.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 2.2,
+      "target_price": 16.16,
+      "upside_pct": -68.5,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 2.5,
+      "target_price": 16.37,
+      "upside_pct": -68.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 2.8,
+      "target_price": 16.6,
+      "upside_pct": -67.7,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 11.86,
+      "terminal_growth_pct": 3.1,
+      "target_price": 16.84,
+      "upside_pct": -67.2,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 1.9,
+      "target_price": 15.17,
+      "upside_pct": -70.5,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 2.2,
+      "target_price": 15.35,
+      "upside_pct": -70.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 2.5,
+      "target_price": 15.53,
+      "upside_pct": -69.8,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 2.8,
+      "target_price": 15.73,
+      "upside_pct": -69.4,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.36,
+      "terminal_growth_pct": 3.1,
+      "target_price": 15.94,
+      "upside_pct": -69.0,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 1.9,
+      "target_price": 14.45,
+      "upside_pct": -71.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 2.2,
+      "target_price": 14.61,
+      "upside_pct": -71.5,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 2.5,
+      "target_price": 14.77,
+      "upside_pct": -71.2,
+      "verdict": "overvalued",
+      "is_base": true
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 2.8,
+      "target_price": 14.94,
+      "upside_pct": -70.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 12.86,
+      "terminal_growth_pct": 3.1,
+      "target_price": 15.12,
+      "upside_pct": -70.6,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 1.9,
+      "target_price": 13.8,
+      "upside_pct": -73.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 2.2,
+      "target_price": 13.94,
+      "upside_pct": -72.9,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 2.5,
+      "target_price": 14.08,
+      "upside_pct": -72.6,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 2.8,
+      "target_price": 14.23,
+      "upside_pct": -72.3,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.36,
+      "terminal_growth_pct": 3.1,
+      "target_price": 14.39,
+      "upside_pct": -72.0,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ],
+    [
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 1.9,
+      "target_price": 13.2,
+      "upside_pct": -74.3,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 2.2,
+      "target_price": 13.32,
+      "upside_pct": -74.1,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 2.5,
+      "target_price": 13.45,
+      "upside_pct": -73.8,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 2.8,
+      "target_price": 13.58,
+      "upside_pct": -73.6,
+      "verdict": "overvalued",
+      "is_base": false
+     },
+     {
+      "wacc_pct": 13.86,
+      "terminal_growth_pct": 3.1,
+      "target_price": 13.72,
+      "upside_pct": -73.3,
+      "verdict": "overvalued",
+      "is_base": false
+     }
+    ]
+   ],
+   "current_price": 51.3488
+  },
+  "sensitivity_matrices": {
+   "valuation": {
+    "wacc_values": [
+     11.86,
+     12.36,
+     12.86,
+     13.36,
+     13.86
+    ],
+    "terminal_growth_values": [
+     1.9,
+     2.2,
+     2.5,
+     2.8,
+     3.1
+    ],
+    "grid": [
+     [
+      {
+       "wacc_pct": 11.86,
+       "terminal_growth_pct": 1.9,
+       "target_price": 15.95,
+       "upside_pct": -68.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 11.86,
+       "terminal_growth_pct": 2.2,
+       "target_price": 16.16,
+       "upside_pct": -68.5,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 11.86,
+       "terminal_growth_pct": 2.5,
+       "target_price": 16.37,
+       "upside_pct": -68.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 11.86,
+       "terminal_growth_pct": 2.8,
+       "target_price": 16.6,
+       "upside_pct": -67.7,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 11.86,
+       "terminal_growth_pct": 3.1,
+       "target_price": 16.84,
+       "upside_pct": -67.2,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "wacc_pct": 12.36,
+       "terminal_growth_pct": 1.9,
+       "target_price": 15.17,
+       "upside_pct": -70.5,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 12.36,
+       "terminal_growth_pct": 2.2,
+       "target_price": 15.35,
+       "upside_pct": -70.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 12.36,
+       "terminal_growth_pct": 2.5,
+       "target_price": 15.53,
+       "upside_pct": -69.8,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 12.36,
+       "terminal_growth_pct": 2.8,
+       "target_price": 15.73,
+       "upside_pct": -69.4,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 12.36,
+       "terminal_growth_pct": 3.1,
+       "target_price": 15.94,
+       "upside_pct": -69.0,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "wacc_pct": 12.86,
+       "terminal_growth_pct": 1.9,
+       "target_price": 14.45,
+       "upside_pct": -71.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 12.86,
+       "terminal_growth_pct": 2.2,
+       "target_price": 14.61,
+       "upside_pct": -71.5,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 12.86,
+       "terminal_growth_pct": 2.5,
+       "target_price": 14.77,
+       "upside_pct": -71.2,
+       "verdict": "overvalued",
+       "is_base": true
+      },
+      {
+       "wacc_pct": 12.86,
+       "terminal_growth_pct": 2.8,
+       "target_price": 14.94,
+       "upside_pct": -70.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 12.86,
+       "terminal_growth_pct": 3.1,
+       "target_price": 15.12,
+       "upside_pct": -70.6,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "wacc_pct": 13.36,
+       "terminal_growth_pct": 1.9,
+       "target_price": 13.8,
+       "upside_pct": -73.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.36,
+       "terminal_growth_pct": 2.2,
+       "target_price": 13.94,
+       "upside_pct": -72.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.36,
+       "terminal_growth_pct": 2.5,
+       "target_price": 14.08,
+       "upside_pct": -72.6,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.36,
+       "terminal_growth_pct": 2.8,
+       "target_price": 14.23,
+       "upside_pct": -72.3,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.36,
+       "terminal_growth_pct": 3.1,
+       "target_price": 14.39,
+       "upside_pct": -72.0,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "wacc_pct": 13.86,
+       "terminal_growth_pct": 1.9,
+       "target_price": 13.2,
+       "upside_pct": -74.3,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.86,
+       "terminal_growth_pct": 2.2,
+       "target_price": 13.32,
+       "upside_pct": -74.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.86,
+       "terminal_growth_pct": 2.5,
+       "target_price": 13.45,
+       "upside_pct": -73.8,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.86,
+       "terminal_growth_pct": 2.8,
+       "target_price": 13.58,
+       "upside_pct": -73.6,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "wacc_pct": 13.86,
+       "terminal_growth_pct": 3.1,
+       "target_price": 13.72,
+       "upside_pct": -73.3,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ]
+    ],
+    "current_price": 51.3488
+   },
+   "operating": {
+    "growth_values": [
+     1.6,
+     3.6,
+     5.6,
+     7.6,
+     9.6
+    ],
+    "margin_values": [
+     11.0,
+     13.0,
+     15.0,
+     17.0,
+     19.0
+    ],
+    "grid": [
+     [
+      {
+       "revenue_growth_pct": 1.6,
+       "ebit_margin_pct": 11.0,
+       "target_price": 9.65,
+       "upside_pct": -81.2,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 1.6,
+       "ebit_margin_pct": 13.0,
+       "target_price": 11.46,
+       "upside_pct": -77.7,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 1.6,
+       "ebit_margin_pct": 15.0,
+       "target_price": 13.28,
+       "upside_pct": -74.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 1.6,
+       "ebit_margin_pct": 17.0,
+       "target_price": 15.09,
+       "upside_pct": -70.6,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 1.6,
+       "ebit_margin_pct": 19.0,
+       "target_price": 16.9,
+       "upside_pct": -67.1,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "revenue_growth_pct": 3.6,
+       "ebit_margin_pct": 11.0,
+       "target_price": 10.22,
+       "upside_pct": -80.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 3.6,
+       "ebit_margin_pct": 13.0,
+       "target_price": 12.13,
+       "upside_pct": -76.4,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 3.6,
+       "ebit_margin_pct": 15.0,
+       "target_price": 14.03,
+       "upside_pct": -72.7,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 3.6,
+       "ebit_margin_pct": 17.0,
+       "target_price": 15.94,
+       "upside_pct": -69.0,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 3.6,
+       "ebit_margin_pct": 19.0,
+       "target_price": 17.84,
+       "upside_pct": -65.3,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "revenue_growth_pct": 5.6,
+       "ebit_margin_pct": 11.0,
+       "target_price": 10.78,
+       "upside_pct": -79.0,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 5.6,
+       "ebit_margin_pct": 13.0,
+       "target_price": 12.78,
+       "upside_pct": -75.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 5.6,
+       "ebit_margin_pct": 15.0,
+       "target_price": 14.77,
+       "upside_pct": -71.2,
+       "verdict": "overvalued",
+       "is_base": true
+      },
+      {
+       "revenue_growth_pct": 5.6,
+       "ebit_margin_pct": 17.0,
+       "target_price": 16.77,
+       "upside_pct": -67.3,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 5.6,
+       "ebit_margin_pct": 19.0,
+       "target_price": 18.76,
+       "upside_pct": -63.5,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "revenue_growth_pct": 7.6,
+       "ebit_margin_pct": 11.0,
+       "target_price": 11.36,
+       "upside_pct": -77.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 7.6,
+       "ebit_margin_pct": 13.0,
+       "target_price": 13.45,
+       "upside_pct": -73.8,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 7.6,
+       "ebit_margin_pct": 15.0,
+       "target_price": 15.54,
+       "upside_pct": -69.7,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 7.6,
+       "ebit_margin_pct": 17.0,
+       "target_price": 17.63,
+       "upside_pct": -65.7,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 7.6,
+       "ebit_margin_pct": 19.0,
+       "target_price": 19.72,
+       "upside_pct": -61.6,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "revenue_growth_pct": 9.6,
+       "ebit_margin_pct": 11.0,
+       "target_price": 11.96,
+       "upside_pct": -76.7,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 9.6,
+       "ebit_margin_pct": 13.0,
+       "target_price": 14.14,
+       "upside_pct": -72.5,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 9.6,
+       "ebit_margin_pct": 15.0,
+       "target_price": 16.33,
+       "upside_pct": -68.2,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 9.6,
+       "ebit_margin_pct": 17.0,
+       "target_price": 18.52,
+       "upside_pct": -63.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "revenue_growth_pct": 9.6,
+       "ebit_margin_pct": 19.0,
+       "target_price": 20.7,
+       "upside_pct": -59.7,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ]
+    ],
+    "current_price": 51.3488
+   },
+   "macro": {
+    "beta_values": [
+     1.7,
+     1.85,
+     2.0,
+     2.15,
+     2.3
+    ],
+    "yield_values": [
+     3.2,
+     3.7,
+     4.2,
+     4.7,
+     5.2
+    ],
+    "grid": [
+     [
+      {
+       "beta": 1.7,
+       "risk_free_rate_pct": 3.2,
+       "effective_wacc_pct": 10.61,
+       "target_price": 18.53,
+       "upside_pct": -63.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.7,
+       "risk_free_rate_pct": 3.7,
+       "effective_wacc_pct": 11.08,
+       "target_price": 17.58,
+       "upside_pct": -65.8,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.7,
+       "risk_free_rate_pct": 4.2,
+       "effective_wacc_pct": 11.55,
+       "target_price": 16.74,
+       "upside_pct": -67.4,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.7,
+       "risk_free_rate_pct": 4.7,
+       "effective_wacc_pct": 12.03,
+       "target_price": 15.96,
+       "upside_pct": -68.9,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.7,
+       "risk_free_rate_pct": 5.2,
+       "effective_wacc_pct": 12.5,
+       "target_price": 15.26,
+       "upside_pct": -70.3,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "beta": 1.85,
+       "risk_free_rate_pct": 3.2,
+       "effective_wacc_pct": 11.26,
+       "target_price": 17.25,
+       "upside_pct": -66.4,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.85,
+       "risk_free_rate_pct": 3.7,
+       "effective_wacc_pct": 11.73,
+       "target_price": 16.43,
+       "upside_pct": -68.0,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.85,
+       "risk_free_rate_pct": 4.2,
+       "effective_wacc_pct": 12.21,
+       "target_price": 15.68,
+       "upside_pct": -69.5,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.85,
+       "risk_free_rate_pct": 4.7,
+       "effective_wacc_pct": 12.68,
+       "target_price": 15.01,
+       "upside_pct": -70.8,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 1.85,
+       "risk_free_rate_pct": 5.2,
+       "effective_wacc_pct": 13.15,
+       "target_price": 14.4,
+       "upside_pct": -72.0,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "beta": 2.0,
+       "risk_free_rate_pct": 3.2,
+       "effective_wacc_pct": 11.91,
+       "target_price": 16.14,
+       "upside_pct": -68.6,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.0,
+       "risk_free_rate_pct": 3.7,
+       "effective_wacc_pct": 12.38,
+       "target_price": 15.43,
+       "upside_pct": -70.0,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.0,
+       "risk_free_rate_pct": 4.2,
+       "effective_wacc_pct": 12.86,
+       "target_price": 14.77,
+       "upside_pct": -71.2,
+       "verdict": "overvalued",
+       "is_base": true
+      },
+      {
+       "beta": 2.0,
+       "risk_free_rate_pct": 4.7,
+       "effective_wacc_pct": 13.33,
+       "target_price": 14.18,
+       "upside_pct": -72.4,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.0,
+       "risk_free_rate_pct": 5.2,
+       "effective_wacc_pct": 13.8,
+       "target_price": 13.64,
+       "upside_pct": -73.4,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "beta": 2.15,
+       "risk_free_rate_pct": 3.2,
+       "effective_wacc_pct": 12.56,
+       "target_price": 15.18,
+       "upside_pct": -70.4,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.15,
+       "risk_free_rate_pct": 3.7,
+       "effective_wacc_pct": 13.04,
+       "target_price": 14.54,
+       "upside_pct": -71.7,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.15,
+       "risk_free_rate_pct": 4.2,
+       "effective_wacc_pct": 13.51,
+       "target_price": 13.97,
+       "upside_pct": -72.8,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.15,
+       "risk_free_rate_pct": 4.7,
+       "effective_wacc_pct": 13.98,
+       "target_price": 13.44,
+       "upside_pct": -73.8,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.15,
+       "risk_free_rate_pct": 5.2,
+       "effective_wacc_pct": 14.45,
+       "target_price": 12.96,
+       "upside_pct": -74.8,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ],
+     [
+      {
+       "beta": 2.3,
+       "risk_free_rate_pct": 3.2,
+       "effective_wacc_pct": 13.21,
+       "target_price": 14.33,
+       "upside_pct": -72.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.3,
+       "risk_free_rate_pct": 3.7,
+       "effective_wacc_pct": 13.69,
+       "target_price": 13.76,
+       "upside_pct": -73.2,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.3,
+       "risk_free_rate_pct": 4.2,
+       "effective_wacc_pct": 14.16,
+       "target_price": 13.25,
+       "upside_pct": -74.2,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.3,
+       "risk_free_rate_pct": 4.7,
+       "effective_wacc_pct": 14.63,
+       "target_price": 12.78,
+       "upside_pct": -75.1,
+       "verdict": "overvalued",
+       "is_base": false
+      },
+      {
+       "beta": 2.3,
+       "risk_free_rate_pct": 5.2,
+       "effective_wacc_pct": 15.1,
+       "target_price": 12.34,
+       "upside_pct": -76.0,
+       "verdict": "overvalued",
+       "is_base": false
+      }
+     ]
+    ],
+    "current_price": 51.3488
+   }
+  },
+  "sensitivity_summary": {
+   "min_target_price": 13.2,
+   "max_target_price": 16.84,
+   "min_upside_pct": -74.3,
+   "max_upside_pct": -67.2,
+   "wacc_spread_pct": [
+    11.86,
+    13.86
+   ],
+   "growth_spread_pct": [
+    1.9,
+    3.1
+   ],
+   "growth_delta_per_1pct": 0.38,
+   "margin_delta_per_1pct": 1.0,
+   "primary_operating_driver": "operating_leverage",
+   "macro_yield_shock_50bps_delta": -0.59,
+   "macro_yield_shock_100bps_delta": -1.13
+  },
+  "discounting_convention": "mid_year",
+  "synthetic_credit_rating": "AAA",
+  "interest_coverage_ratio": 15.0,
+  "credit_spread_bps": 60.0,
+  "benchmark_cost_of_debt_pct": 4.8,
+  "terminal_ebitda": 588260829.0,
+  "implied_exit_ebitda_multiple": 5.2,
+  "implied_exit_fcf_multiple": 9.8,
+  "implied_perpetual_growth_from_exit_pct": 8.1,
+  "exit_multiple_tv_undiscounted": 7059129950.0,
+  "company_archetype": "mature_cash_cow",
+  "normalized_mid_cycle_ebit_margin_pct": null,
+  "is_mid_cycle_normalized": false,
+  "intrinsic_value_at_peak_margin": null,
+  "archetype_rationale": "Moderate revenue expansion (5.6%) with robust operating margins (15.0%) and cash flow visibility.",
+  "margin_of_safety_pct": 15.0,
+  "mos_entry_price_today": 11.42,
+  "mos_target_price_12m": 12.55,
+  "current_margin_of_safety_pct": -282.2,
+  "is_in_buy_zone": false,
+  "required_pullback_pct": 77.8
+ },
+ "tactical_setup": {
+  "price_stage": "STAGE_2_MARKUP",
+  "current_price": 51.35,
+  "sma_50": 49.48,
+  "sma_200": 48.11,
+  "atr_14": 1.3,
+  "key_support_level": 49.03,
+  "key_resistance_level": 52.23,
+  "buy_zone_min": 48.38,
+  "buy_zone_max": 50.32,
+  "invalidation_stop_loss": 48.05,
+  "tactical_target_price": 52.23,
+  "tactical_risk_reward_ratio": 0.27,
+  "current_rr_ratio": 0.27,
+  "buy_zone_rr_min": 0.84,
+  "buy_zone_rr_max": 11.67,
+  "is_in_buy_zone": false,
+  "pullback_entry_status": "between_zone_and_target",
+  "breakout_trigger_price": 52.36,
+  "breakout_target_price": 55.22,
+  "breakout_stop_loss": 50.94,
+  "breakout_planned_rr": 2.01,
+  "breakout_current_rr": null,
+  "max_breakout_chase_price": 53.01,
+  "breakout_entry_status": "pre_trigger",
+  "breakout_entry_eligible": false,
+  "breakout_volume_ratio": 1.0,
+  "breakout_volume_baseline": 3000000.0,
+  "breakout_volume_confirmed": false,
+  "horizon_timeframe": "1-3M",
+  "status": "available"
+ },
+ "insider_conviction": {
+  "open_market_p_count_90d": 0,
+  "open_market_p_value_usd": 0.0,
+  "open_market_p_value_cents": 0,
+  "open_market_p_value_usd_str": "0.00",
+  "open_market_s_count_90d": 4,
+  "open_market_s_value_usd": 2000000.0,
+  "open_market_s_value_cents": 0,
+  "open_market_s_value_usd_str": "0.00",
+  "rule_10b5_1_s_count_90d": 3,
+  "rule_10b5_1_s_value_usd": 1500000.0,
+  "rule_10b5_1_s_value_cents": 0,
+  "rule_10b5_1_s_value_usd_str": "0.00",
+  "unflagged_s_count_90d": 1,
+  "unflagged_s_value_usd": 500000.0,
+  "unflagged_s_value_cents": 0,
+  "unflagged_s_value_usd_str": "0.00",
+  "tax_withholding_count_90d": 0,
+  "tax_withholding_value_usd": 0.0,
+  "tax_withholding_value_cents": 0,
+  "tax_withholding_value_usd_str": "0.00",
+  "exercise_count_90d": 0,
+  "c_suite_p_count": 0,
+  "filing_count_90d": 0,
+  "transaction_lot_count_90d": 0,
+  "rule_10b5_1_filing_count_90d": 0,
+  "rule_10b5_1_lot_count_90d": 0,
+  "quarantined_filing_count_90d": 0,
+  "quarantined_lot_count_90d": 0,
+  "insider_buy_range_min": null,
+  "insider_buy_range_max": null,
+  "signal_confidence": "neutral",
+  "amendment_unresolved": false,
+  "status": "selling_activity",
+  "data_status": "available"
+ },
+ "earnings_guidance_context": null,
+ "deterministic_scorecard": {
+  "core_conviction_score": 6.4,
+  "business_conviction_score": 7.8,
+  "investment_conviction_score": 6.4,
+  "execution_readiness_score": 6.3,
+  "action_stance": "HOLD_WAIT",
+  "action_stance_reason": "Business Conviction 7.8/10 แต่ Reverse DCF 12M upside (-71.2%) ต่ำกว่าเกณฑ์ -15% (overvalued) — รอราคาหรือ valuation ดีขึ้นก่อนวางแผนซื้อ (ราคาสูงเกินกว่าที่ DCF อธิบายได้ แม้สมมติโตปีละ 60% — ส่วนที่เกินคือความคาดหวังที่โมเดลไม่ได้รวม)",
+  "stance_mode": "wait",
+  "setup_readiness_score": 55.0,
+  "execution_score_breakdown": {
+   "stage": 85.0,
+   "setup": 55.0,
+   "insider": 50.0,
+   "setup_reason": "pre_trigger_structure_intact"
+  },
+  "fundamental_quality_score": 78.5,
+  "guidance_expectation_score": 77.8,
+  "analyst_expectations_score": 77.8,
+  "management_guidance_score": null,
+  "management_credibility_score": null,
+  "valuation_margin_score": 30.0,
+  "coverage_pct": 100.0,
+  "usable_coverage_pct": 100.0,
+  "verified_coverage_pct": 75.0,
+  "applicable_pillars_count": 4,
+  "methodology_version": "2.1.0",
+  "reweighting_metadata": null,
+  "data_quality_flags": [
+   "accounts_from_sec:2026-09-30:2026-11-02",
+   "one_off_gain_left_out:2026-09-30:150:110",
+   "dcf_unified_with_reverse:dcf",
+   "blume_adjusted_beta:dcf",
+   "ebita_margin_basis:dcf",
+   "reinvestment_cash_anchored:dcf",
+   "implied_growth_above_upper_bound:dcf",
+   "revenue_consensus_unavailable:growth",
+   "roic_operating_capital_reinvestment:dcf",
+   "price_above_dcf_range:scorecard"
+  ],
+  "macro_regime": null,
+  "macro_alignment_status": "unavailable",
+  "macro_alignment_note": null
+ },
+ "thesis_falsifiers": [
+  {
+   "falsifier_id": "EXMP_MARGIN_FLOOR",
+   "metric_name": "Operating Margin (EBIT %)",
+   "condition": "EBIT margin falls below 12.5%",
+   "threshold_value": 12.5,
+   "source_basis": "forecast_driver_delta",
+   "source_ref": "json-pointer:///fixed_parameters/base_ebit_margin_pct",
+   "source_quote": null,
+   "narrative_explanation": "หากอัตรากำไรจากการดำเนินงานลดลงต่ำกว่า 12.5% (ลดลงเกิน 250 bps จากฐานเดิม) แสดงว่าสูญเสีย Pricing Power หรือต้นทุนโครงสร้างเร่งตัวเกินคาด ซึ่งจะลบล้างสมมติฐาน DCF ทันที"
+  },
+  {
+   "falsifier_id": "EXMP_STOP_LOSS_BREAK",
+   "metric_name": "Structural Support Breakdown",
+   "condition": "Weekly close below $48.05",
+   "threshold_value": 48.05,
+   "source_basis": "statement_baseline",
+   "source_ref": "json-pointer:///tactical_setup/invalidation_stop_loss",
+   "source_quote": null,
+   "narrative_explanation": "หากราคาหลุดแนวรับโครงสร้างสำคัญที่ $48.05 จะถือว่ารูปแบบการสร้างฐานล้มเหลวและเข้าสู่แนวโน้มขาลง"
+  }
+ ],
+ "dcf_discrepancy_warning": null,
+ "atomic_market_snapshot": {
+  "analysis_price": 51.3488,
+  "analysis_price_as_of": "2026-12-18",
+  "price_source": "ohlcv_close",
+  "latest_ohlcv_close": 51.3488,
+  "latest_ohlcv_date": "2026-12-18",
+  "shares_outstanding": 200000000.0,
+  "market_cap": 10269760000.0,
+  "raw_analysis_price": "51.3488",
+  "raw_analysis_price_str": "51.3488",
+  "market_cap_str": "10269760000.00",
+  "market_cap_cents": 1026976000000,
+  "is_provisional": false,
+  "volume_confirmation": "confirmed",
+  "price_sync_status": "synced",
+  "freshness_status": "fresh",
+  "market_session_status": "after_hours",
+  "data_freshness_status": "fresh",
+  "expected_latest_session_date": "2026-12-18",
+  "actual_latest_session_date": "2026-12-18",
+  "missing_trading_sessions": 0,
+  "retrieved_at": "2026-12-18T22:00:00+00:00"
+ },
+ "metric_basis": {
+  "de_ratio": "provider_point_in_time",
+  "current_ratio": "provider_point_in_time",
+  "fcf_margin": "ttm",
+  "growth_score": "trailing_3q_yoy",
+  "fcf_yield": "ttm",
+  "ebit_margin": "ttm",
+  "amihud_return_price_basis": "close",
+  "amihud_sample_window_days": "20",
+  "amihud_valid_days": "20",
+  "amihud_quality_status": "available",
+  "amihud_currency": "USD",
+  "dupont_3factor": "annual:2025-12-31",
+  "sloan_accrual": "two_period_average:annual:2025-12-31",
+  "signal_maturity": "mature",
+  "consensus_expectation": "partial",
+  "pit_multiple_bands": "unavailable",
+  "pit_observations_count": "0",
+  "currency_basis": "same",
+  "trading_currency": "USD",
+  "financial_currency": "USD",
+  "statement_currency": "USD",
+  "beta_source": "blume_regression",
+  "beta_benchmark": "^GSPC",
+  "beta_correlation": "1.0"
+ },
+ "gaap_operating_margin": {
+  "value_pct": 20.0,
+  "period_end": "2026-09-30 (TTM)",
+  "period_type": "ttm",
+  "definition": "Standardized Rolling 4-Quarter TTM GAAP Operating Margin",
+  "source_provenance": "Yahoo Finance, as filed"
+ },
+ "operating_margin_before_special_items": null,
+ "operating_margin_without_one_off_gain": {
+  "value_pct": 15.0,
+  "period_end": "2026-09-30 (TTM)",
+  "period_type": "ttm",
+  "definition": "Operating margin used in the valuation: 110 million of a one-off gain of 150 million in the period to 2026-09-30 is left out",
+  "source_provenance": "SEC a report, filed 2026-11-02"
+ },
+ "non_gaap_operating_margin": null,
+ "historical_gaap_operating_margin": {
+  "value_pct": 20.0,
+  "period_end": "2025-12-31",
+  "period_type": "annual",
+  "definition": "Historical Annual Operating Margin",
+  "source_provenance": "Yahoo Finance, as filed"
+ },
+ "provider_ebit_margin": {
+  "value_pct": 20.0,
+  "period_end": "2026-12-18",
+  "period_type": "ttm",
+  "definition": "Vendor Reported EBIT/Operating Margin Proxy",
+  "source_provenance": "Vendor Market Data"
+ },
+ "valuation_margin_source_used": "TTM GAAP Operating Margin without a one-off gain",
+ "sector_kpis": {
+  "sector_name": "Industrials",
+  "kpis": [
+   {
+    "name": "FCF Conversion (FCF / OCF)",
+    "value": 71.4,
+    "unit": "%",
+    "benchmark": ">= 60% indicates disciplined CapEx",
+    "status": "available",
+    "period_basis": null
+   },
+   {
+    "name": "CapEx Intensity (CapEx / Revenue)",
+    "value": 6.0,
+    "unit": "%",
+    "benchmark": "10-25% typical for E&P",
+    "status": "available",
+    "period_basis": null
+   }
+  ],
+  "sector_health_score": 95.0,
+  "status": "available",
+  "flags": []
+ },
+ "net_buyback_yield_pct": 0.0,
+ "net_shareholder_yield_pct": 0.9,
+ "dupont_breakdown": {
+  "net_profit_margin_pct": 15.0,
+  "asset_turnover": 0.6667,
+  "equity_multiplier": 2.0,
+  "roe_pct": 20.0,
+  "closure_error": 0.001,
+  "internal_closure_error": 0.0,
+  "published_roe_reconstructed_pct": 20.001,
+  "is_published_reconciled": true,
+  "fiscal_period_end": "2025-12-31",
+  "period_type": "annual"
+ },
+ "sloan_accrual": {
+  "sloan_accrual_ratio": -0.0419,
+  "raw_sloan_accrual_ratio": -0.0419047619,
+  "earnings_quality_rating": "NEUTRAL",
+  "assets_basis": "two_period_average",
+  "interpretation": "Moderate accruals (-0.0419 [raw -0.041905]): Cash flow reasonably tracks reported net income.",
+  "fiscal_period_end": "2025-12-31",
+  "period_type": "annual",
+  "prior_fiscal_period_end": "2024-12-31"
+ },
+ "composite_score_waterfall": {
+  "composite_score": 56.5,
+  "base_weight_normalized_pct": {
+   "value": 25.0,
+   "quality": 25.0,
+   "growth": 25.0,
+   "momentum": 15.0,
+   "dividend": 10.0
+  },
+  "pillar_contributions": {
+   "value": 3.65,
+   "quality": 22.7,
+   "growth": 18.33,
+   "momentum": 10.01,
+   "dividend": 1.8
+  },
+  "pillar_contributions_sum": 56.49,
+  "rounding_reconciliation_delta": 0.01,
+  "available_dimensions_count": 5
+ },
+ "evidence": {
+  "financials": "available",
+  "market_data": "available",
+  "technical_ohlcv": "available",
+  "technical_ohlcv_1y": "available",
+  "price_context_5y": "available",
+  "mdd_3y": "available",
+  "beta_2y_stock": "available",
+  "beta_2y_benchmark": "available",
+  "analyst_targets": "available",
+  "peer_group": "available",
+  "consensus": "available",
+  "ownership": "available",
+  "macro_valuation": "available",
+  "valuation_parameters": "available",
+  "guidance": "unavailable"
+ }
+}
