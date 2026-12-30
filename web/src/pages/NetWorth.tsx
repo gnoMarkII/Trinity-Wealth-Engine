@@ -133,8 +133,8 @@ function Totals({ data, onChange }: { data: NetWorthDTO; onChange: (worth: NetWo
         </ul>
       </section>
 
-      <ItemList kind="asset" items={data.items} onChange={onChange} />
-      <ItemList kind="debt" items={data.items} onChange={onChange} />
+      <ItemList kind="asset" items={data.items} goldPrice={data.gold_price} onChange={onChange} />
+      <ItemList kind="debt" items={data.items} goldPrice={data.gold_price} onChange={onChange} />
     </>
   )
 }

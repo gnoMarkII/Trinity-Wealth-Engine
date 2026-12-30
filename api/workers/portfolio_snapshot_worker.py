@@ -40,7 +40,9 @@ class PortfolioDailySnapshotWorker:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         refresh_statements: Optional[Callable[[], None]] = None,
         rebuild_yearly_reports: Optional[Callable[[], None]] = None,
+        record_gold_price: Optional[Callable[[], None]] = None,
     ) -> None:
+        self._record_gold_price = record_gold_price
         self._rebuild_yearly_reports = rebuild_yearly_reports
         self._refresh_statements = refresh_statements
         self._statements_day = ""
@@ -136,6 +138,15 @@ class PortfolioDailySnapshotWorker:
         self._statements_day = today_str
         self._refresh_statements()
 
+    def record_gold_price(self) -> None:
+        """The price that gold on the net worth page follows; the last one of a day is kept for that day."""
+        if self._record_gold_price is None:
+            return
+        try:
+            self._record_gold_price()
+        except Exception as exc:
+            log.warning("[GOLD PRICE] | not recorded: %s | will retry at the next check", exc)
+
     @staticmethod
     def _covers_today(row: Mapping[str, Any], today_str: str) -> bool:
         """Whether a snapshot is today's and was not taken in the night, before the closing prices."""
@@ -195,6 +206,7 @@ class PortfolioDailySnapshotWorker:
         while self._running:
             try:
                 loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, self.record_gold_price)
                 # Run synchronous filesystem/portfolio work in threadpool executor
                 await loop.run_in_executor(None, self.snapshot_all_portfolios, True, False)
                 await loop.run_in_executor(None, self.sync_dividends_once_a_day)

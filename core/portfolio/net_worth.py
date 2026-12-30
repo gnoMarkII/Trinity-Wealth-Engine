@@ -1,7 +1,7 @@
 """Everything owned, added up over all portfolios: how much, how soon it can be used, how old the figures are."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable, Literal, Optional, Sequence
@@ -15,8 +15,10 @@ ACCESS_ORDER: tuple[Access, ...] = ("now", "days", "tied")
 
 # What a typed-in asset is, and how soon it can be used
 ASSET_CATEGORIES: dict[str, Access] = {
-    "bank": "now", "deposit": "tied", "home": "tied", "car": "tied", "other_asset": "tied",
+    "bank": "now", "deposit": "tied", "gold_ornament": "days", "home": "tied", "car": "tied", "other_asset": "tied",
 }
+# Entered by weight and worth what shops pay for it; everything else is entered in baht
+GOLD_CATEGORY = "gold_ornament"
 DEBT_CATEGORIES = ("home_loan", "car_loan", "card", "coop_loan", "other_debt")
 ItemKind = Literal["asset", "debt"]
 # A typed-in amount is worth a new look after three months
@@ -50,6 +52,16 @@ class OwnedPortfolio:
 class DatedAmount:
     day: date
     amount_thb: Decimal
+    # Weight of the gold in baht-weight, for gold only
+    gold_baht: Optional[Decimal] = None
+
+
+@dataclass(frozen=True)
+class GoldPrice:
+    """What shops paid on a day for one baht-weight of 96.5% gold ornaments."""
+
+    day: date
+    buy_thb: Decimal
 
 
 @dataclass(frozen=True)
@@ -60,12 +72,20 @@ class NetWorthItem:
     kind: ItemKind
     name: str
     category: str
-    amounts: Sequence[DatedAmount]  # oldest first, never empty
+    amounts: Sequence[DatedAmount]  # as entered, oldest first, never empty
     closed_on: Optional[date] = None
+    # Worth of gold on the days its price is known, oldest first
+    priced: Sequence[DatedAmount] = ()
+
+    @property
+    def worth_by_day(self) -> list[DatedAmount]:
+        """What was entered and what followed from a price, oldest first; on the same day the price counts."""
+        by_day = {a.day: a for a in (*self.amounts, *self.priced)}
+        return [by_day[day] for day in sorted(by_day)]
 
     @property
     def latest(self) -> DatedAmount:
-        return self.amounts[-1]
+        return self.worth_by_day[-1]
 
 
 @dataclass(frozen=True)
@@ -146,6 +166,33 @@ def is_out_of_date(asset: OwnedAsset, today: date) -> bool:
     return (today - asset.valued_on).days > limit
 
 
+def gold_worth(gold_baht: Decimal, price: GoldPrice) -> DatedAmount:
+    worth = (gold_baht * price.buy_thb).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return DatedAmount(price.day, worth, gold_baht)
+
+
+def with_gold_prices(item: NetWorthItem, prices: Sequence[GoldPrice]) -> NetWorthItem:
+    """The item with its worth on every day a price is known, from the weight held that day until it was closed."""
+    if item.category != GOLD_CATEGORY:
+        return item
+    priced = []
+    for price in sorted(prices, key=lambda p: p.day):
+        if item.closed_on is not None and price.day >= item.closed_on:
+            break
+        held = next((a.gold_baht for a in reversed(item.amounts) if a.day <= price.day), None)
+        if held is not None:
+            priced.append(gold_worth(held, price))
+    return replace(item, priced=tuple(priced))
+
+
+GOLD_PRICE_DAYS = max_price_age_days("Gold", "THB")
+
+
+def _item_out_of_date(item: NetWorthItem, today: date) -> bool:
+    limit = GOLD_PRICE_DAYS if item.category == GOLD_CATEGORY else TYPED_IN_DAYS
+    return item.closed_on is None and (today - item.latest.day).days > limit
+
+
 def _share(value: Decimal, total: Decimal) -> Decimal:
     return (value / total * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if total > 0 else _ZERO
 
@@ -193,7 +240,7 @@ def add_up(
         assets_thb=total,
         debts_thb=sum((i.latest.amount_thb for i in counted if i.kind == "debt"), _ZERO),
         items=[
-            ItemLine(i, i.closed_on is None and (today - i.latest.day).days > TYPED_IN_DAYS)
+            ItemLine(i, _item_out_of_date(i, today))
             for i in sorted(items, key=lambda item: -item.latest.amount_thb)
         ],
         portfolios=sorted(lines, key=lambda line: -line.value_thb),

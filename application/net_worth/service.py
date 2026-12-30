@@ -8,18 +8,23 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Callable, Optional, Sequence
 
-from application.net_worth.ports import NetWorthItemsPort, PortfoliosReaderPort
+from application.net_worth.ports import GoldBuybackPort, GoldPriceUnavailableError, NetWorthItemsPort, PortfoliosReaderPort
 from core.market_calendar import BANGKOK_TZ
 from core.portfolio.net_worth import (
     ASSET_CATEGORIES,
     DEBT_CATEGORIES,
+    GOLD_CATEGORY,
+    GOLD_PRICE_DAYS,
     DatedAmount,
+    GoldPrice,
     ItemKind,
     NetWorth,
     NetWorthItem,
     OwnedAsset,
     OwnedPortfolio,
     add_up,
+    gold_worth,
+    with_gold_prices,
 )
 from core.portfolio.net_worth_history import MonthlyWorth, Track, by_month, coop_amounts, item_track
 from core.portfolio.price_age import bangkok_day
@@ -32,6 +37,7 @@ log = logging.getLogger(__name__)
 
 _LONGEST_NAME = 80
 _LARGEST_AMOUNT = Decimal("1000000000000")
+_LARGEST_WEIGHT = Decimal("100000")
 
 
 class ItemNotFoundError(LookupError):
@@ -43,6 +49,8 @@ class NetWorthReport:
     worth: NetWorth
     # None when the past could not be read, or today's total is short of a portfolio
     history: Optional[MonthlyWorth]
+    # The latest one recorded; None until there is gold
+    gold_price: Optional[GoldPrice] = None
 
 
 def _today() -> date:
@@ -63,9 +71,12 @@ def _asset(holding: Any) -> OwnedAsset:
 
 
 class NetWorthService:
-    def __init__(self, portfolios: PortfoliosReaderPort, items: NetWorthItemsPort, today: Callable[[], date] = _today) -> None:
+    def __init__(
+        self, portfolios: PortfoliosReaderPort, items: NetWorthItemsPort, gold: GoldBuybackPort, today: Callable[[], date] = _today
+    ) -> None:
         self._portfolios = portfolios
         self._items = items
+        self._gold = gold
         self._today = today
 
     def get(self) -> NetWorthReport:
@@ -80,9 +91,10 @@ class NetWorthService:
                 unreadable.append(meta.name)
                 continue
             read.append(OwnedPortfolio(portfolio_id=meta.id, name=meta.name, assets=held))
-        today, items = self._today(), self._items.items()
+        today, prices = self._today(), self._items.gold_prices()
+        items = [with_gold_prices(item, prices) for item in self._items.items()]
         worth = add_up(read, today, unreadable, items)
-        return NetWorthReport(worth, None if unreadable else self._history(worth, items, today))
+        return NetWorthReport(worth, None if unreadable else self._history(worth, items, today), prices[-1] if prices else None)
 
     def _history(self, worth: NetWorth, items: Sequence[NetWorthItem], today: date) -> Optional[MonthlyWorth]:
         tracks = [item_track(item) for item in items]
@@ -132,20 +144,60 @@ class NetWorthService:
         )
 
     def add_item(self, kind: ItemKind, name: str, category: str, amount_thb: Decimal, day: date) -> NetWorthReport:
+        if category == GOLD_CATEGORY:
+            raise ValueError("ทองให้ใส่เป็นน้ำหนัก")
         first = DatedAmount(self._past_day(day), _money(amount_thb))
         self._items.add(NetWorthItem(uuid.uuid4().hex, kind, self._free_name(name), _category(kind, category), (first,)))
         return self.get()
 
+    def add_gold(self, name: str, gold_baht: Decimal) -> NetWorthReport:
+        """Gold ornaments held from today on. Earlier prices are not known, so it has no earlier worth."""
+        clean, weight = self._free_name(name), _weight(gold_baht)
+        first = gold_worth(weight, self._gold_price_now())
+        self._items.add(NetWorthItem(uuid.uuid4().hex, "asset", clean, GOLD_CATEGORY, (first,)))
+        return self.get()
+
+    def set_gold(self, item_id: str, gold_baht: Decimal) -> NetWorthReport:
+        """The weight held from today on."""
+        item = self._open_item(item_id)
+        if item.category != GOLD_CATEGORY:
+            raise ValueError("รายการนี้ไม่ใช่ทอง ให้ใส่เป็นยอดเงิน")
+        weight = _weight(gold_baht)
+        self._items.set_amount(item_id, gold_worth(weight, self._gold_price_now()))
+        return self.get()
+
+    def record_gold_price(self) -> None:
+        """Keep today's price, so that gold follows it and month ends can be looked back at. Nothing without gold."""
+        if any(i.category == GOLD_CATEGORY and i.closed_on is None for i in self._items.items()):
+            self._fetch_gold_price()
+
+    def _fetch_gold_price(self) -> GoldPrice:
+        price = GoldPrice(self._today(), self._gold.ornament_buy_thb())
+        self._items.record_gold_price(price)
+        return price
+
+    def _gold_price_now(self) -> GoldPrice:
+        """Today's price, or the latest one recorded while the source does not answer."""
+        try:
+            return self._fetch_gold_price()
+        except GoldPriceUnavailableError:
+            known = self._items.gold_prices()
+            if not known or (self._today() - known[-1].day).days > GOLD_PRICE_DAYS:
+                raise
+            return GoldPrice(self._today(), known[-1].buy_thb)
+
     def describe_item(self, item_id: str, name: str, category: str) -> NetWorthReport:
         item = self._find(item_id)
+        if (item.category == GOLD_CATEGORY) != (category == GOLD_CATEGORY):
+            raise ValueError("เปลี่ยนระหว่างทองกับประเภทอื่นไม่ได้ เพราะทองใส่เป็นน้ำหนัก ให้เพิ่มรายการใหม่แทน")
         self._items.describe(item_id, self._free_name(name, besides=item_id), _category(item.kind, category))
         return self.get()
 
     def set_amount(self, item_id: str, day: date, amount_thb: Decimal) -> NetWorthReport:
         """The amount as of a day; a second one for the same day corrects the first."""
-        if self._find(item_id).closed_on is not None:
-            raise ValueError("รายการนี้ปิดแล้ว เปิดใหม่ก่อนจึงใส่ยอดได้")
-        self._items.set_amount(item_id, self._past_day(day), _money(amount_thb))
+        if self._open_item(item_id).category == GOLD_CATEGORY:
+            raise ValueError("ทองให้ใส่เป็นน้ำหนัก")
+        self._items.set_amount(item_id, DatedAmount(self._past_day(day), _money(amount_thb)))
         return self.get()
 
     def remove_amount(self, item_id: str, day: date) -> NetWorthReport:
@@ -162,9 +214,15 @@ class NetWorthService:
         item = self._find(item_id)
         if day is None:
             self._free_name(item.name, besides=item_id)
-        elif self._past_day(day) < item.latest.day:
+        elif self._past_day(day) < item.amounts[-1].day:
             raise ValueError("วันที่ปิดต้องไม่ก่อนวันที่ของยอดล่าสุด")
         self._items.set_closed(item_id, day)
+        if day is None:
+            # Prices are not kept while there is no gold
+            try:
+                self.record_gold_price()
+            except GoldPriceUnavailableError as exc:
+                log.warning("[GOLD PRICE] | not read: %s | the worker will retry", exc)
         return self.get()
 
     def delete_item(self, item_id: str) -> NetWorthReport:
@@ -178,6 +236,12 @@ class NetWorthService:
             if item.item_id == item_id:
                 return item
         raise ItemNotFoundError("ไม่พบรายการนี้")
+
+    def _open_item(self, item_id: str) -> NetWorthItem:
+        item = self._find(item_id)
+        if item.closed_on is not None:
+            raise ValueError("รายการนี้ปิดแล้ว เปิดใหม่ก่อนจึงใส่ยอดได้")
+        return item
 
     def _free_name(self, name: str, besides: Optional[str] = None) -> str:
         clean = " ".join(name.split())
@@ -198,6 +262,15 @@ def _money(amount: Decimal) -> Decimal:
     if not amount.is_finite() or not 0 <= amount < _LARGEST_AMOUNT:
         raise ValueError("ยอดเงินต้องเป็นศูนย์ขึ้นไป")
     return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _weight(gold_baht: Decimal) -> Decimal:
+    if not gold_baht.is_finite() or not 0 < gold_baht < _LARGEST_WEIGHT:
+        raise ValueError("น้ำหนักทองต้องมากกว่าศูนย์")
+    weight = gold_baht.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    if not weight:
+        raise ValueError("น้ำหนักทองน้อยเกินไป")
+    return weight
 
 
 def _category(kind: ItemKind, category: str) -> str:

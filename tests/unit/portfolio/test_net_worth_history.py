@@ -88,7 +88,7 @@ def _service(history, trades, unreadable=()):
         get_structured_portfolio_state=state,
         get_structured_performance_history=recorded,
         get_structured_trades_log=lambda portfolio_id: trades.get(portfolio_id, []),
-    ), SimpleNamespace(items=list), lambda: TODAY)
+    ), SimpleNamespace(items=list, gold_prices=list), None, lambda: TODAY)
 
 
 def test_the_chart_starts_when_daily_recording_began_and_ends_at_the_total_shown():

@@ -10,7 +10,7 @@ const line = (over: Partial<NetWorthDTO['portfolios'][number]>) => ({
   from_statement: false, out_of_date: [], without_price: [], ...over,
 })
 const DATA: NetWorthDTO = {
-  net_thb: 1000, assets_thb: 1000, debts_thb: 0, items: [], months: null, change_thb: null, is_complete: true, unreadable: [],
+  net_thb: 1000, assets_thb: 1000, debts_thb: 0, items: [], gold_price: null, months: null, change_thb: null, is_complete: true, unreadable: [],
   portfolios: [
     line({}),
     line({ portfolio_id: 'pvd', name: 'กองทุน', value_thb: 300, share_pct: 30, oldest_day: '2026-06-30', newest_day: '2026-06-30', from_statement: true }),
@@ -76,7 +76,8 @@ describe('NetWorth', () => {
 
   const item = (over: Partial<NetWorthItemDTO> = {}): NetWorthItemDTO => ({
     item_id: 'i1', kind: 'debt', name: 'Demo loan', category: 'car_loan', closed_on: null, out_of_date: true,
-    amounts: [{ day: '2026-08-01', amount_thb: 300 }, { day: '2026-09-01', amount_thb: 250 }], ...over,
+    amounts: [{ day: '2026-08-01', amount_thb: 300, gold_baht: null }, { day: '2026-09-01', amount_thb: 250, gold_baht: null }],
+    latest: { day: '2026-09-01', amount_thb: 250, gold_baht: null }, ...over,
   })
 
   it('adds an asset and shows the new totals', async () => {
@@ -104,6 +105,41 @@ describe('NetWorth', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'บันทึก' }))
     expect(await dialog.findByText('วันที่ต้องไม่อยู่ในอนาคต')).toBeInTheDocument()
     expect(set).toHaveBeenCalledWith('i1', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), 200)
+  })
+
+  const ring = item({
+    kind: 'asset', name: 'Demo ring', category: 'gold_ornament', out_of_date: false,
+    amounts: [{ day: '2026-12-01', amount_thb: 25000, gold_baht: 0.5 }], latest: { day: '2026-12-28', amount_thb: 26000, gold_baht: 0.5 },
+  })
+
+  it('takes gold by its weight', async () => {
+    const add = vi.spyOn(api, 'addNetWorthGold').mockResolvedValue({ ...DATA, items: [ring], gold_price: { day: '2026-12-28', buy_thb: 52000 } })
+    const set = vi.spyOn(api, 'setNetWorthGold').mockResolvedValue(DATA)
+    open(DATA)
+    fireEvent.click(await screen.findByRole('button', { name: 'เพิ่มทรัพย์สิน' }))
+    let dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('ชื่อ'), { target: { value: 'Demo ring' } })
+    fireEvent.change(dialog.getByLabelText('ประเภท'), { target: { value: 'gold_ornament' } })
+    expect(dialog.queryByLabelText('ยอด ณ วันที่')).not.toBeInTheDocument()
+    fireEvent.change(dialog.getByLabelText('น้ำหนัก (บาททอง)'), { target: { value: '0.5' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'บันทึก' }))
+    const assets = within(await screen.findByRole('region', { name: 'ทรัพย์สินอื่น' }))
+    expect(await assets.findByText('0.5 บาททอง × ฿52,000.00')).toBeInTheDocument()
+    expect(assets.getByText('฿26,000.00')).toBeInTheDocument()
+    expect(assets.getByText('ทองรูปพรรณ · ราคารับซื้อ 28 ธ.ค. 2026')).toBeInTheDocument()
+    expect(add).toHaveBeenCalledWith('Demo ring', 0.5)
+
+    fireEvent.click(assets.getByRole('button', { name: 'แก้น้ำหนัก Demo ring' }))
+    dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('น้ำหนัก (บาททอง)'), { target: { value: '1' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'บันทึก' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('i1', 1))
+  })
+
+  it('does not turn gold into something counted in baht', async () => {
+    open({ ...DATA, items: [ring] })
+    fireEvent.click(await screen.findByRole('button', { name: 'แก้ชื่อหรือประเภท', hidden: true }))
+    expect(within(screen.getByRole('dialog')).getAllByRole('option').map((o) => o.textContent)).toEqual(['ทองรูปพรรณ'])
   })
 
   it('asks before an amount or an item is deleted', async () => {

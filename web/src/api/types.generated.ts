@@ -5065,6 +5065,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/net-worth/gold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Gold
+         * @description ทองรูปพรรณ 96.5% ใส่เป็นน้ำหนัก มูลค่าคิดจากราคารับซื้อของสมาคมค้าทองคำ
+         */
+        post: operations["add_gold_api_net_worth_gold_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/net-worth/items/{item_id}/gold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Gold */
+        put: operations["set_gold_api_net_worth_items__item_id__gold_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/net-worth/items/{item_id}": {
         parameters: {
             query?: never;
@@ -5786,6 +5823,13 @@ export interface components {
              */
             items: components["schemas"]["ActualWatchlistItemDTO"][];
         };
+        /** AddGoldDTO */
+        AddGoldDTO: {
+            /** Name */
+            name: string;
+            /** Gold Baht */
+            gold_baht: number | string;
+        };
         /** AddNetWorthItemDTO */
         AddNetWorthItemDTO: {
             /**
@@ -5799,7 +5843,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "bank" | "deposit" | "home" | "car" | "other_asset" | "home_loan" | "car_loan" | "card" | "coop_loan" | "other_debt";
+            category: "bank" | "deposit" | "gold_ornament" | "home" | "car" | "other_asset" | "home_loan" | "car_loan" | "card" | "coop_loan" | "other_debt";
             /** Amount Thb */
             amount_thb: number | string;
             /**
@@ -9813,7 +9857,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "bank" | "deposit" | "home" | "car" | "other_asset" | "home_loan" | "car_loan" | "card" | "coop_loan" | "other_debt";
+            category: "bank" | "deposit" | "gold_ornament" | "home" | "car" | "other_asset" | "home_loan" | "car_loan" | "card" | "coop_loan" | "other_debt";
         };
         /** DigestCandidatesResponseDTO */
         DigestCandidatesResponseDTO: {
@@ -12484,6 +12528,11 @@ export interface components {
              */
             sell: number;
         };
+        /** GoldWeightDTO */
+        GoldWeightDTO: {
+            /** Gold Baht */
+            gold_baht: number | string;
+        };
         /**
          * GuidanceBiasDTO
          * @description Categorization of management guidance tendencies.
@@ -14474,6 +14523,8 @@ export interface components {
             day: string;
             /** Amount Thb */
             amount_thb: number;
+            /** Gold Baht */
+            gold_baht?: number | null;
         };
         /** NetWorthDTO */
         NetWorthDTO: {
@@ -14493,10 +14544,24 @@ export interface components {
             access: components["schemas"]["NetWorthAccessDTO"][];
             /** Items */
             items: components["schemas"]["NetWorthItemDTO"][];
+            gold_price?: components["schemas"]["NetWorthGoldPriceDTO"] | null;
             /** Months */
             months: components["schemas"]["NetWorthMonthDTO"][] | null;
             /** Change Thb */
             change_thb: number | null;
+        };
+        /**
+         * NetWorthGoldPriceDTO
+         * @description What shops paid on a day for one baht-weight of 96.5% gold ornaments.
+         */
+        NetWorthGoldPriceDTO: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Buy Thb */
+            buy_thb: number;
         };
         /** NetWorthItemAmountDTO */
         NetWorthItemAmountDTO: {
@@ -14521,6 +14586,7 @@ export interface components {
             category: string;
             /** Amounts */
             amounts: components["schemas"]["NetWorthAmountDTO"][];
+            latest: components["schemas"]["NetWorthAmountDTO"];
             /** Closed On */
             closed_on?: string | null;
             /** Out Of Date */
@@ -29467,6 +29533,74 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AddNetWorthItemDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_gold_api_net_worth_gold_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddGoldDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetWorthDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_gold_api_net_worth_items__item_id__gold_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoldWeightDTO"];
             };
         };
         responses: {

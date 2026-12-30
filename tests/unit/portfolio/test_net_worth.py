@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from api.db.adapters import SqliteNetWorthItemsAdapter
+from application.net_worth.ports import GoldPriceUnavailableError
 from application.net_worth.service import ItemNotFoundError, NetWorthService
 from core.portfolio.net_worth import (
     DatedAmount,
@@ -64,7 +65,10 @@ def test_nothing_owned_is_zero_and_not_an_error():
     assert (worth.assets_thb, worth.is_complete, [g.share_pct for g in worth.access]) == (0, True, [0, 0, 0])
 
 
-def _service(states, items=None, history=None, trades=None):
+NO_GOLD = SimpleNamespace(ornament_buy_thb=None)
+
+
+def _service(states, items=None, history=None, trades=None, gold=NO_GOLD, today=lambda: TODAY):
     def read(refresh_prices, portfolio_id):
         assert refresh_prices is False
         if isinstance(states[portfolio_id], Exception):
@@ -78,7 +82,7 @@ def _service(states, items=None, history=None, trades=None):
         get_structured_performance_history=lambda portfolio_id: (history or {}).get(portfolio_id, []),
         get_structured_trades_log=lambda portfolio_id: (trades or {}).get(portfolio_id, []),
     )
-    return NetWorthService(portfolios, items or SimpleNamespace(items=list), lambda: TODAY)
+    return NetWorthService(portfolios, items or SimpleNamespace(items=list, gold_prices=list), gold, today)
 
 
 def _state(*holdings):
@@ -192,3 +196,102 @@ def test_an_unknown_item_is_not_found(desk):
                    lambda: desk.set_closed("x", None), lambda: desk.delete_item("x")):
         with pytest.raises(ItemNotFoundError):
             change()
+
+
+class GoldDesk:
+    """A desk whose day and gold price can be moved; a price of None means the source does not answer."""
+
+    def __init__(self, path):
+        self.day, self.price, self.asked = TODAY, "50000", 0
+        self.desk = _service({}, SqliteNetWorthItemsAdapter(db_path=path), gold=self, today=lambda: self.day)
+
+    def ornament_buy_thb(self):
+        self.asked += 1
+        if self.price is None:
+            raise GoldPriceUnavailableError("down")
+        return Decimal(self.price)
+
+    def on(self, day, price):
+        self.day, self.price = day, price
+        self.desk.record_gold_price()
+        return self.desk.get()
+
+
+@pytest.fixture
+def gold(tmp_path):
+    return GoldDesk(str(tmp_path / "state.sqlite"))
+
+
+def test_gold_is_worth_its_weight_at_the_latest_price(gold):
+    report = gold.desk.add_gold("Demo ring", Decimal("0.25"))
+    assert (report.worth.net_thb, report.gold_price.buy_thb) == (Decimal("12500.00"), 50000)
+    assert [g.value_thb for g in report.worth.access] == [0, 12500, 0]
+
+    report = gold.on(date(2026, 12, 31), "52000.40")
+    assert _only(report).latest == DatedAmount(date(2026, 12, 31), Decimal("13000.10"), Decimal("0.25"))
+    # A later price of the same day replaces the earlier one
+    assert gold.on(date(2026, 12, 31), "52400").worth.net_thb == 13100
+    # The end of December keeps its own price and weight
+    gold.on(date(2027, 1, 5), "60000")
+    report = gold.desk.set_gold(_only(report).item_id, Decimal("1"))
+    assert [(p.day, p.net_thb) for p in report.history.points][-1] == (date(2027, 1, 5), 60000)
+    assert report.history.points == report.history.points[-1:]  # no portfolio was recorded before today
+    held = _only(report)
+    assert [(a.day, a.amount_thb) for a in held.worth_by_day] == [(TODAY, 12500), (date(2026, 12, 31), 13100), (date(2027, 1, 5), 60000)]
+    assert [a.gold_baht for a in held.amounts] == [Decimal("0.2500"), Decimal("1.0000")]
+
+
+def test_gold_is_worth_the_last_price_while_the_source_is_down(gold):
+    gold.price = None
+    with pytest.raises(GoldPriceUnavailableError):
+        gold.desk.add_gold("Demo ring", Decimal("1"))
+    assert gold.desk.get().worth.items == []
+
+    gold.price = "50000"
+    gold.desk.add_gold("Demo ring", Decimal("1"))
+    gold.day, gold.price = date(2026, 12, 30), None
+    assert gold.desk.add_gold("Demo chain", Decimal("2")).worth.net_thb == 150000
+    gold.day = date(2027, 1, 1)
+    assert [line.out_of_date for line in gold.desk.get().worth.items] == [False, True]
+    with pytest.raises(GoldPriceUnavailableError):
+        gold.desk.add_gold("Demo coin", Decimal("1"))
+
+
+def test_gold_sold_stops_following_the_price(gold):
+    item_id = _only(gold.desk.add_gold("Demo ring", Decimal("1"))).item_id
+    gold.on(date(2026, 12, 30), "51000")
+    assert gold.desk.set_closed(item_id, date(2026, 12, 30)).worth.net_thb == 0
+    asked = gold.asked
+    report = gold.on(date(2026, 12, 31), "90000")
+    assert gold.asked == asked  # nobody needs the price without gold
+    assert _only(report).latest.amount_thb == 50000
+    assert gold.desk.set_closed(item_id, None).worth.net_thb == 90000
+    gold.desk.set_closed(item_id, gold.day)
+    gold.price = None
+    assert gold.desk.set_closed(item_id, None).worth.net_thb == 90000
+
+
+def test_the_price_is_not_asked_for_without_gold(desk):
+    desk.add_item("asset", "Demo bank", "bank", Decimal("1"), TODAY)
+    desk.record_gold_price()  # NO_GOLD cannot be called
+    assert desk.get().gold_price is None
+
+
+def test_gold_takes_a_weight_and_nothing_else_does(gold):
+    desk = gold.desk
+    ring = _only(desk.add_gold("Demo ring", Decimal("1"))).item_id
+    bank = desk.add_item("asset", "Demo bank", "bank", Decimal("5"), TODAY)
+    bank_id = next(line.item.item_id for line in bank.worth.items if line.item.category == "bank")
+    for wrong in (
+        lambda: desk.add_item("asset", "New", "gold_ornament", Decimal("1"), TODAY),
+        lambda: desk.set_amount(ring, TODAY, Decimal("1")),
+        lambda: desk.set_gold(bank_id, Decimal("1")),
+        lambda: desk.describe_item(bank_id, "Demo bank", "gold_ornament"),
+        lambda: desk.describe_item(ring, "Demo ring", "bank"),
+        lambda: desk.add_gold("demo RING", Decimal("1")),
+        *(lambda weight=weight: desk.add_gold("New", Decimal(weight)) for weight in ("0", "-1", "NaN", "0.00001", "100000")),
+    ):
+        with pytest.raises(ValueError):
+            wrong()
+    assert desk.get().worth.net_thb == 50005
+    assert desk.describe_item(ring, "Demo band", "gold_ornament").worth.net_thb == 50005

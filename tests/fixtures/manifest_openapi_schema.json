@@ -3213,6 +3213,21 @@
         ]
       }
     },
+    "/api/net-worth/gold": {
+      "post": {
+        "operationId": "add_gold_api_net_worth_gold_post",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Add Gold",
+        "parameters": [],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/net-worth/items": {
       "post": {
         "operationId": "add_item_api_net_worth_items_post",
@@ -3351,6 +3366,31 @@
           "net-worth"
         ],
         "summary": "Close Item",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "has_request_body": true,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
+    "/api/net-worth/items/{item_id}/gold": {
+      "put": {
+        "operationId": "set_gold_api_net_worth_items__item_id__gold_put",
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Set Gold",
         "parameters": [
           {
             "name": "item_id",

@@ -48,7 +48,7 @@ class MonthlyWorth:
 def item_track(item: NetWorthItem) -> Track:
     end = [DatedAmount(item.closed_on, _ZERO)] if item.closed_on else []
     # Closed on the day of its last amount: that day it no longer counts
-    return Track(item.name, item.kind, [a for a in item.amounts if a.day != item.closed_on] + end)
+    return Track(item.name, item.kind, [a for a in item.worth_by_day if a.day != item.closed_on] + end)
 
 
 def coop_amounts(trades: Iterable[tuple[date, str, Decimal, Decimal]], before: date) -> list[DatedAmount]:

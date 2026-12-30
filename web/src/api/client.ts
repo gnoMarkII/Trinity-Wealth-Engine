@@ -783,6 +783,12 @@ export const api = {
   addNetWorthItem: (payload: { kind: 'asset' | 'debt'; name: string; category: string; amount_thb: number; day: string }) =>
     request<NetWorthDTO>('/api/net-worth/items', { method: 'POST', body: JSON.stringify(payload) }),
 
+  addNetWorthGold: (name: string, goldBaht: number) =>
+    request<NetWorthDTO>('/api/net-worth/gold', { method: 'POST', body: JSON.stringify({ name, gold_baht: goldBaht }) }),
+
+  setNetWorthGold: (itemId: string, goldBaht: number) =>
+    request<NetWorthDTO>(`/api/net-worth/items/${itemId}/gold`, { method: 'PUT', body: JSON.stringify({ gold_baht: goldBaht }) }),
+
   describeNetWorthItem: (itemId: string, payload: { name: string; category: string }) =>
     request<NetWorthDTO>(`/api/net-worth/items/${itemId}`, { method: 'PUT', body: JSON.stringify(payload) }),
 

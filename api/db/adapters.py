@@ -68,7 +68,7 @@ from core.arena.models import (
     Trade,
 )
 from core.data_health.state import Report, SourceState
-from core.portfolio.net_worth import DatedAmount, NetWorthItem
+from core.portfolio.net_worth import DatedAmount, GoldPrice, NetWorthItem
 from core.roundtable.models import RoundtableSession, RoundtableTurn
 from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
 import api.db.repositories.advisor_chat_repository as advisor_chat_repo_dao
@@ -1525,7 +1525,8 @@ class SqliteNetWorthItemsAdapter(_SqliteAdapterBase, NetWorthItemsPort):
         amounts: Dict[str, List[DatedAmount]] = {}
         with self._connection() as conn:
             for row in net_worth_repo_dao.amounts(conn):
-                amount = DatedAmount(date.fromisoformat(row["day"]), Decimal(row["amount_thb"]))
+                weight = Decimal(row["gold_baht"]) if row["gold_baht"] is not None else None
+                amount = DatedAmount(date.fromisoformat(row["day"]), Decimal(row["amount_thb"]), weight)
                 amounts.setdefault(row["item_id"], []).append(amount)
             rows = net_worth_repo_dao.items(conn)
         return [
@@ -1541,15 +1542,28 @@ class SqliteNetWorthItemsAdapter(_SqliteAdapterBase, NetWorthItemsPort):
         with self._connection(write=True) as conn:
             net_worth_repo_dao.insert_item(conn, item.item_id, item.kind, item.name, item.category)
             for amount in item.amounts:
-                net_worth_repo_dao.put_amount(conn, item.item_id, amount.day.isoformat(), str(amount.amount_thb))
+                self._put(conn, item.item_id, amount)
 
     def describe(self, item_id: str, name: str, category: str) -> None:
         with self._connection(write=True) as conn:
             net_worth_repo_dao.describe(conn, item_id, name, category)
 
-    def set_amount(self, item_id: str, day: date, amount_thb: Decimal) -> None:
+    @staticmethod
+    def _put(conn: sqlite3.Connection, item_id: str, amount: DatedAmount) -> None:
+        weight = None if amount.gold_baht is None else str(amount.gold_baht)
+        net_worth_repo_dao.put_amount(conn, item_id, amount.day.isoformat(), str(amount.amount_thb), weight)
+
+    def set_amount(self, item_id: str, amount: DatedAmount) -> None:
         with self._connection(write=True) as conn:
-            net_worth_repo_dao.put_amount(conn, item_id, day.isoformat(), str(amount_thb))
+            self._put(conn, item_id, amount)
+
+    def gold_prices(self) -> List[GoldPrice]:
+        with self._connection() as conn:
+            return [GoldPrice(date.fromisoformat(r["day"]), Decimal(r["buy_thb"])) for r in net_worth_repo_dao.gold_prices(conn)]
+
+    def record_gold_price(self, price: GoldPrice) -> None:
+        with self._connection(write=True) as conn:
+            net_worth_repo_dao.put_gold_price(conn, price.day.isoformat(), str(price.buy_thb))
 
     def remove_amount(self, item_id: str, day: date) -> None:
         with self._connection(write=True) as conn:

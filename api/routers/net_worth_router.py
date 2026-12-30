@@ -9,13 +9,16 @@ from api.auth import require_session
 from api.dependencies import get_net_worth_service
 from api.error_mapping import handle_domain_exceptions
 from api.schemas.net_worth import (
+    AddGoldDTO,
     AddNetWorthItemDTO,
     CloseNetWorthItemDTO,
     DescribeNetWorthItemDTO,
+    GoldWeightDTO,
     NetWorthDTO,
     NetWorthItemAmountDTO,
     NetWorthItemDTO,
 )
+from application.net_worth.ports import GoldPriceUnavailableError
 from application.net_worth.service import ItemNotFoundError, NetWorthReport, NetWorthService
 from core.portfolio.net_worth import ItemLine
 
@@ -29,13 +32,17 @@ def _errors() -> Iterator[None]:
             yield
         except ItemNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except GoldPriceUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ดึงราคารับซื้อทองไม่ได้ตอนนี้ ลองใหม่อีกครั้ง"
+            ) from exc
 
 
 def _item(line: ItemLine) -> NetWorthItemDTO:
     item = line.item
     return NetWorthItemDTO(
         item_id=item.item_id, kind=item.kind, name=item.name, category=item.category,
-        amounts=list(item.amounts), closed_on=item.closed_on, out_of_date=line.out_of_date,
+        amounts=list(item.amounts), latest=item.latest, closed_on=item.closed_on, out_of_date=line.out_of_date,
     )
 
 
@@ -45,6 +52,7 @@ def _dto(report: NetWorthReport) -> NetWorthDTO:
         net_thb=worth.net_thb, assets_thb=worth.assets_thb, debts_thb=worth.debts_thb,
         is_complete=worth.is_complete, unreadable=worth.unreadable,
         portfolios=worth.portfolios, access=worth.access, items=[_item(line) for line in worth.items],
+        gold_price=report.gold_price,
         months=history.points if history else None,
         change_thb=history.change_thb if history and worth.is_complete else None,
     )
@@ -61,6 +69,21 @@ def get_net_worth(service: NetWorthService = Depends(get_net_worth_service)) -> 
 def add_item(payload: AddNetWorthItemDTO, service: NetWorthService = Depends(get_net_worth_service)) -> NetWorthDTO:
     with _errors():
         return _dto(service.add_item(payload.kind, payload.name, payload.category, payload.amount_thb, payload.day))
+
+
+@router.post("/gold", response_model=NetWorthDTO)
+def add_gold(payload: AddGoldDTO, service: NetWorthService = Depends(get_net_worth_service)) -> NetWorthDTO:
+    """ทองรูปพรรณ 96.5% ใส่เป็นน้ำหนัก มูลค่าคิดจากราคารับซื้อของสมาคมค้าทองคำ"""
+    with _errors():
+        return _dto(service.add_gold(payload.name, payload.gold_baht))
+
+
+@router.put("/items/{item_id}/gold", response_model=NetWorthDTO)
+def set_gold(
+    item_id: str, payload: GoldWeightDTO, service: NetWorthService = Depends(get_net_worth_service)
+) -> NetWorthDTO:
+    with _errors():
+        return _dto(service.set_gold(item_id, payload.gold_baht))
 
 
 @router.put("/items/{item_id}", response_model=NetWorthDTO)

@@ -530,7 +530,13 @@ CREATE TABLE IF NOT EXISTS net_worth_amounts (
     item_id TEXT NOT NULL REFERENCES net_worth_items(item_id),
     day TEXT NOT NULL,
     amount_thb TEXT NOT NULL,
+    gold_baht TEXT, -- the weight, for gold only
     PRIMARY KEY (item_id, day)
+);
+-- What shops paid each day for one baht-weight of 96.5% gold ornaments
+CREATE TABLE IF NOT EXISTS net_worth_gold_prices (
+    day TEXT PRIMARY KEY,
+    buy_thb TEXT NOT NULL
 );
 
 -- Simulated stock league. Money, shares and prices are text so that no digit is lost.
@@ -762,6 +768,9 @@ _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
     "job_logs": {
         "role": "role TEXT NOT NULL DEFAULT 'reply'",
         "label": "label TEXT",
+    },
+    "net_worth_amounts": {
+        "gold_baht": "gold_baht TEXT",
     },
     "kanban_cards": {
         "flow": "flow TEXT NOT NULL DEFAULT 'manager'",

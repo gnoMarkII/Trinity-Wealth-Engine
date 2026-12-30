@@ -2051,13 +2051,19 @@ export interface DividendRoundDTO {
   coop_year?: { year_end: string; rate_percent: number; pay_date: string } | null
 }
 
-/** An asset or a debt typed in by the user; the last amount counts. */
+/** `gold_baht` is the weight in baht-weight, for gold only. */
+export interface NetWorthAmountDTO { day: string; amount_thb: number; gold_baht: number | null }
+
+/** An asset or a debt typed in by the user. */
 export interface NetWorthItemDTO {
   item_id: string
   kind: 'asset' | 'debt'
   name: string
   category: string
-  amounts: { day: string; amount_thb: number }[]
+  /** As entered, oldest first. */
+  amounts: NetWorthAmountDTO[]
+  /** What counts now: the last one entered, or for gold its weight at the latest price. */
+  latest: NetWorthAmountDTO
   closed_on: string | null
   out_of_date: boolean
 }
@@ -2078,6 +2084,8 @@ export interface NetWorthDTO {
   assets_thb: number
   debts_thb: number
   items: NetWorthItemDTO[]
+  /** What shops paid for one baht-weight of 96.5% gold ornaments; null until there is gold. */
+  gold_price: { day: string; buy_thb: number } | null
   /** Oldest first; null when the past could not be read. */
   months: NetWorthMonthDTO[] | null
   /** Since the end of last month, without what started this month; null when that is not known. */

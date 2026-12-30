@@ -309,3 +309,16 @@ def test_a_failed_dividend_sync_is_retried_without_holding_back_other_portfolios
     asked = [c.kwargs["portfolio_id"] for c in service.sync_dividends_from_history.call_args_list]
     assert (asked.count("default"), asked.count("other")) == (3, 1)
     assert "attempt 3/3" in caplog.text
+
+
+def test_a_gold_price_that_cannot_be_read_does_not_stop_the_worker(caplog):
+    asked = []
+
+    def down():
+        asked.append(1)
+        raise RuntimeError("down")
+
+    PortfolioDailySnapshotWorker(service=MagicMock(), record_gold_price=down).record_gold_price()
+    PortfolioDailySnapshotWorker(service=MagicMock()).record_gold_price()
+    assert asked == [1]
+    assert "will retry at the next check" in caplog.text

@@ -13100,6 +13100,100 @@
         }
       }
     },
+    "/api/net-worth/gold": {
+      "post": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Add Gold",
+        "description": "\u0e17\u0e2d\u0e07\u0e23\u0e39\u0e1b\u0e1e\u0e23\u0e23\u0e13 96.5% \u0e43\u0e2a\u0e48\u0e40\u0e1b\u0e47\u0e19\u0e19\u0e49\u0e33\u0e2b\u0e19\u0e31\u0e01 \u0e21\u0e39\u0e25\u0e04\u0e48\u0e32\u0e04\u0e34\u0e14\u0e08\u0e32\u0e01\u0e23\u0e32\u0e04\u0e32\u0e23\u0e31\u0e1a\u0e0b\u0e37\u0e49\u0e2d\u0e02\u0e2d\u0e07\u0e2a\u0e21\u0e32\u0e04\u0e21\u0e04\u0e49\u0e32\u0e17\u0e2d\u0e07\u0e04\u0e33",
+        "operationId": "add_gold_api_net_worth_gold_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddGoldDTO"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/net-worth/items/{item_id}/gold": {
+      "put": {
+        "tags": [
+          "net-worth"
+        ],
+        "summary": "Set Gold",
+        "operationId": "set_gold_api_net_worth_items__item_id__gold_put",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoldWeightDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/net-worth/items/{item_id}": {
       "put": {
         "tags": [
@@ -15094,6 +15188,33 @@
         "type": "object",
         "title": "ActualWatchlistStateDTO"
       },
+      "AddGoldDTO": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "gold_baht": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Gold Baht"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "gold_baht"
+        ],
+        "title": "AddGoldDTO"
+      },
       "AddNetWorthItemDTO": {
         "properties": {
           "kind": {
@@ -15113,6 +15234,7 @@
             "enum": [
               "bank",
               "deposit",
+              "gold_ornament",
               "home",
               "car",
               "other_asset",
@@ -24813,6 +24935,7 @@
             "enum": [
               "bank",
               "deposit",
+              "gold_ornament",
               "home",
               "car",
               "other_asset",
@@ -31271,6 +31394,28 @@
         ],
         "title": "GoldPriceDetailSchema"
       },
+      "GoldWeightDTO": {
+        "properties": {
+          "gold_baht": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              }
+            ],
+            "title": "Gold Baht"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gold_baht"
+        ],
+        "title": "GoldWeightDTO"
+      },
       "GuidanceBiasDTO": {
         "properties": {
           "label": {
@@ -35800,6 +35945,17 @@
           "amount_thb": {
             "type": "number",
             "title": "Amount Thb"
+          },
+          "gold_baht": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gold Baht"
           }
         },
         "type": "object",
@@ -35855,6 +36011,16 @@
             "type": "array",
             "title": "Items"
           },
+          "gold_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetWorthGoldPriceDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "months": {
             "anyOf": [
               {
@@ -35895,6 +36061,26 @@
           "change_thb"
         ],
         "title": "NetWorthDTO"
+      },
+      "NetWorthGoldPriceDTO": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "buy_thb": {
+            "type": "number",
+            "title": "Buy Thb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "buy_thb"
+        ],
+        "title": "NetWorthGoldPriceDTO",
+        "description": "What shops paid on a day for one baht-weight of 96.5% gold ornaments."
       },
       "NetWorthItemAmountDTO": {
         "properties": {
@@ -35947,6 +36133,9 @@
             "type": "array",
             "title": "Amounts"
           },
+          "latest": {
+            "$ref": "#/components/schemas/NetWorthAmountDTO"
+          },
           "closed_on": {
             "anyOf": [
               {
@@ -35971,6 +36160,7 @@
           "name",
           "category",
           "amounts",
+          "latest",
           "out_of_date"
         ],
         "title": "NetWorthItemDTO",

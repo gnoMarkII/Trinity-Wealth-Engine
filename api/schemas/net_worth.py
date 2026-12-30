@@ -42,6 +42,17 @@ class NetWorthAmountDTO(BaseModel):
 
     day: date
     amount_thb: float
+    # Weight in baht-weight, for gold only
+    gold_baht: Optional[float] = None
+
+
+class NetWorthGoldPriceDTO(BaseModel):
+    """What shops paid on a day for one baht-weight of 96.5% gold ornaments."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    day: date
+    buy_thb: float
 
 
 class NetWorthItemDTO(BaseModel):
@@ -51,8 +62,10 @@ class NetWorthItemDTO(BaseModel):
     kind: Literal["asset", "debt"]
     name: str
     category: str
-    # Oldest first; the last one counts
+    # As entered, oldest first
     amounts: List[NetWorthAmountDTO]
+    # What counts now: the last one entered, or for gold its weight at the latest price
+    latest: NetWorthAmountDTO
     closed_on: Optional[date] = None
     out_of_date: bool
 
@@ -80,6 +93,7 @@ class NetWorthDTO(BaseModel):
     portfolios: List[NetWorthPortfolioDTO]
     access: List[NetWorthAccessDTO]
     items: List[NetWorthItemDTO]
+    gold_price: Optional[NetWorthGoldPriceDTO] = None
     # Oldest first; null when the past could not be read
     months: Optional[List[NetWorthMonthDTO]]
     # Since the end of last month, without what started this month; null when that is not known
@@ -87,7 +101,7 @@ class NetWorthDTO(BaseModel):
 
 
 AssetOrDebtCategory = Literal[
-    "bank", "deposit", "home", "car", "other_asset", "home_loan", "car_loan", "card", "coop_loan", "other_debt"
+    "bank", "deposit", "gold_ornament", "home", "car", "other_asset", "home_loan", "car_loan", "card", "coop_loan", "other_debt"
 ]
 
 
@@ -106,6 +120,15 @@ class DescribeNetWorthItemDTO(BaseModel):
 
 class NetWorthItemAmountDTO(BaseModel):
     amount_thb: Decimal = Field(ge=0)
+
+
+class AddGoldDTO(BaseModel):
+    name: str
+    gold_baht: Decimal = Field(gt=0)
+
+
+class GoldWeightDTO(BaseModel):
+    gold_baht: Decimal = Field(gt=0)
 
 
 class CloseNetWorthItemDTO(BaseModel):

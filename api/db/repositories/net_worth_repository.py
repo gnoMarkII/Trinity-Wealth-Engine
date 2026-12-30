@@ -23,11 +23,23 @@ def describe(conn: sqlite3.Connection, item_id: str, name: str, category: str) -
     conn.execute("UPDATE net_worth_items SET name = ?, category = ? WHERE item_id = ?", (name, category, item_id))
 
 
-def put_amount(conn: sqlite3.Connection, item_id: str, day: str, amount_thb: str) -> None:
+def put_amount(conn: sqlite3.Connection, item_id: str, day: str, amount_thb: str, gold_baht: Optional[str]) -> None:
     conn.execute(
-        "INSERT INTO net_worth_amounts(item_id, day, amount_thb) VALUES (?, ?, ?)"
-        " ON CONFLICT(item_id, day) DO UPDATE SET amount_thb = excluded.amount_thb",
-        (item_id, day, amount_thb),
+        "INSERT INTO net_worth_amounts(item_id, day, amount_thb, gold_baht) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT(item_id, day) DO UPDATE SET amount_thb = excluded.amount_thb, gold_baht = excluded.gold_baht",
+        (item_id, day, amount_thb, gold_baht),
+    )
+
+
+def gold_prices(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    return conn.execute("SELECT day, buy_thb FROM net_worth_gold_prices ORDER BY day").fetchall()
+
+
+def put_gold_price(conn: sqlite3.Connection, day: str, buy_thb: str) -> None:
+    conn.execute(
+        "INSERT INTO net_worth_gold_prices(day, buy_thb) VALUES (?, ?)"
+        " ON CONFLICT(day) DO UPDATE SET buy_thb = excluded.buy_thb",
+        (day, buy_thb),
     )
 
 
