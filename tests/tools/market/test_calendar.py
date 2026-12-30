@@ -5,6 +5,8 @@ Earnings Date และ Ex-Dividend Date) ต้อง cache ด้วย TTL �
 แทน TTL ยาว 4 ชม. เพราะอาจเป็นแค่ transient hiccup (เช่น yfinance session/crumb
 เสียเงียบๆ) ไม่ใช่ "ไม่มีกิจกรรมจริง" เสมอไป
 """
+from datetime import date, datetime, timezone
+
 import pytest
 
 import tools.market.calendar as calendar_mod
@@ -80,3 +82,34 @@ def test_is_empty_calendar():
     assert calendar_mod._is_empty_calendar({"Dividend Date": "2026-08-17"}) is True
     assert calendar_mod._is_empty_calendar({"Earnings Date": ["2026-10-22"]}) is False
     assert calendar_mod._is_empty_calendar({"Ex-Dividend Date": "2026-07-24"}) is False
+
+
+def _real_ticker_answering(symbol, stamps, monkeypatch):
+    """yfinance's own class with only the network answer made up, so an upgrade that breaks us fails here."""
+    import yfinance as yf
+
+    ticker = yf.Ticker(symbol)
+    answer = {"quoteSummary": {"result": [{"calendarEvents": {"earnings": {"earningsDate": stamps}}}]}}
+    monkeypatch.setattr(ticker._quote, "_fetch", lambda modules: answer)
+    return ticker
+
+
+@pytest.mark.parametrize(
+    "symbol, utc, day",
+    [
+        ("TEST", datetime(2027, 1, 28, 1, 0), date(2027, 1, 27)),  # evening in New York, next day in Bangkok and London
+        ("TEST", datetime(2027, 1, 14, 13, 30), date(2027, 1, 14)),
+        ("TEST.BK", datetime(2027, 2, 23, 20, 0), date(2027, 2, 24)),
+    ],
+)
+def test_earnings_day_is_the_day_in_the_companys_market(symbol, utc, day, monkeypatch):
+    ticker = _real_ticker_answering(symbol, [int(utc.replace(tzinfo=timezone.utc).timestamp())], monkeypatch)
+    assert calendar_mod._read_calendar(ticker, symbol)["Earnings Date"] == [day]
+
+
+def test_calendar_without_earnings_stays_as_it_is():
+    from types import SimpleNamespace
+
+    assert calendar_mod._read_calendar(SimpleNamespace(calendar=None), "TEST") == {}
+    only_dividend = {"Ex-Dividend Date": date(2027, 1, 5)}
+    assert calendar_mod._read_calendar(SimpleNamespace(calendar=only_dividend), "TEST") == only_dividend

@@ -90,19 +90,20 @@ def test_yfinance_position_review_adapter_ignores_elapsed_earnings_dates(monkeyp
 
     class _FakeTicker:
         info = {"shortName": "Alphabet Inc.", "trailingEps": 7.5}
-        calendar = {"Earnings Date": [past_dt, future_late, future_early]}
         income_stmt = None
 
     monkeypatch.setattr("tools.market.adapters.position_review_adapter.yf.Ticker", lambda _sym: _FakeTicker())
+    calendar = {"Earnings Date": [past_dt, future_late, future_early]}
+    monkeypatch.setattr("tools.market.adapters.position_review_adapter.get_asset_calendar", lambda _sym: calendar)
     profile = YFinancePositionReviewAdapter().get_stock_profile("GOOGL")
     assert profile["upcoming_earnings_date"] == future_early
 
     # When only past dates exist, upcoming_earnings_date stays None instead of leaking elapsed dates
     class _PastOnlyTicker:
         info = {"shortName": "Alphabet Inc."}
-        calendar = {"Earnings Date": [past_dt]}
         income_stmt = None
 
     monkeypatch.setattr("tools.market.adapters.position_review_adapter.yf.Ticker", lambda _sym: _PastOnlyTicker())
+    calendar["Earnings Date"] = [past_dt]
     past_only_profile = YFinancePositionReviewAdapter().get_stock_profile("GOOGL")
     assert past_only_profile["upcoming_earnings_date"] is None

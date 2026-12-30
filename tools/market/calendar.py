@@ -3,13 +3,21 @@
 Uses curl_cffi Chrome impersonation session to bypass YFRateLimitError, wrapped with core.retry.with_retry,
 and provides in-memory success (4 hrs) & failure (60 secs) caching.
 """
+from datetime import datetime
+import logging
 import threading
 import time
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
+from zoneinfo import ZoneInfo
+
 import yfinance as yf
+
 from core.data_health import check
+from core.portfolio.security_identity import resolve_market
 from core.retry import with_retry as _with_retry
 from tools.market.yahoo_session import get_yahoo_session
+
+log = logging.getLogger(__name__)
 
 # yfinance ใช้ crumb/session แบบ global ต่อ process ที่ไม่ thread-safe — ยิง .calendar
 # พร้อมกันมากกว่า 1 ตัว (แม้ ticker จะถูกต้องทั้งคู่) มีโอกาส race กันจน Yahoo ตอบ
@@ -33,12 +41,37 @@ def _is_empty_calendar(cal: dict) -> bool:
     return not cal.get("Earnings Date") and not cal.get("Ex-Dividend Date")
 
 
+def _read_calendar(ticker: Any, provider_symbol: str) -> dict:
+    """The company calendar with earnings on the day of the company's own market.
+
+    yfinance turns Yahoo's time into a day on this computer's clock. Results out after the US close
+    are already the next day in Bangkok, so the day is taken again from the time Yahoo sent.
+    """
+    answers = []
+    quote = getattr(ticker, "_quote", None)
+    fetch = getattr(quote, "_fetch", None)
+    if fetch is not None:
+        def keep(*args: Any, **kwargs: Any) -> Any:
+            answers.append(fetch(*args, **kwargs))
+            return answers[-1]
+
+        quote._fetch = keep
+    calendar = ticker.calendar
+    if not isinstance(calendar, dict) or not calendar.get("Earnings Date"):
+        return calendar if isinstance(calendar, dict) else {}
+    try:
+        stamps = answers[-1]["quoteSummary"]["result"][0]["calendarEvents"]["earnings"]["earningsDate"]
+        zone = ZoneInfo("Asia/Bangkok" if resolve_market(provider_symbol) == "TH" else "America/New_York")
+        return {**calendar, "Earnings Date": [datetime.fromtimestamp(stamp, zone).date() for stamp in stamps]}
+    except (IndexError, KeyError, TypeError) as exc:
+        log.warning("Earnings day of %s may be a day late, Yahoo's own time was not found: %r", provider_symbol, exc)
+        return calendar
+
+
 def _fetch_yf_calendar_blocking(provider_symbol: str) -> dict:
     """Fetch calendar dict with curl_cffi to bypass YFRateLimitError"""
     def _call():
-        t = yf.Ticker(provider_symbol, session=get_yahoo_session())
-        cal = t.calendar
-        return cal if isinstance(cal, dict) else {}
+        return _read_calendar(yf.Ticker(provider_symbol, session=get_yahoo_session()), provider_symbol)
 
     with _FETCH_LOCK:
         return _with_retry(_call)

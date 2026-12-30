@@ -53,8 +53,10 @@ class ThesisSynthesisApplicationService:
         thesis_service: ThesisApplicationService,
         sidecar_reader: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
         portfolio_reader: Optional[Callable[..., Any]] = None,
+        earnings_date_reader: Optional[Callable[[str], Optional[str]]] = None,
     ) -> None:
         self._thesis_service = thesis_service
+        self._earnings_date_reader = earnings_date_reader
         self._sidecar_reader = sidecar_reader
         self._portfolio_reader = portfolio_reader
 
@@ -229,16 +231,16 @@ class ThesisSynthesisApplicationService:
             )
 
         # 7. Formulate Catalyst Event (Check real calendar if available)
-        catalyst_date_str = str(quant.get("next_earnings_date") or quant.get("next_reporting_date") or "")
+        catalyst_date_str = self._next_earnings_date(clean_ticker) if is_company else None
         catalysts: List[CatalystEvent] = []
-        if is_company and catalyst_date_str:
+        if catalyst_date_str:
             catalysts = [
                 CatalystEvent(
                     catalyst_id=f"CAT-{clean_ticker}-EARNINGS",
                     event_name=f"{clean_ticker} Quarterly Earnings Release",
                     expected_date_str=catalyst_date_str,
                     confidence_window_days=7,
-                    source_locator=f"{clean_ticker} IR Calendar",
+                    source_locator="Yahoo Finance calendar (estimate)",
                     status="PENDING",
                     direction="N/A",
                 )
@@ -408,6 +410,16 @@ class ThesisSynthesisApplicationService:
             f"{ticker} is held as {asset_class.lower()} and is watched by price only; "
             "revenue, margin and earnings rules do not apply. Its share of the portfolio is governed by the bucket targets."
         )
+
+    def _next_earnings_date(self, ticker: str) -> Optional[str]:
+        """The next results day, or None when it is unknown or could not be read."""
+        if not self._earnings_date_reader:
+            return None
+        try:
+            return self._earnings_date_reader(ticker) or None
+        except Exception as exc:
+            log.warning("Could not read the next earnings date for %s: %s", ticker, exc)
+            return None
 
     def _find_holding(self, ticker: str, portfolio_id: str) -> Optional[Any]:
         """Returns the holding for a ticker, or None when it is not held or the portfolio is unreadable."""

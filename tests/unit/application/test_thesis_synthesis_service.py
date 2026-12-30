@@ -171,3 +171,33 @@ def test_hostile_input_downgrades_to_unverified():
     assert len(res.get("sanitization_exceptions", [])) > 0
 
 
+def _broken_reader(_ticker):
+    raise OSError("no network")
+
+
+@pytest.mark.parametrize(
+    "reader, expected",
+    [
+        (lambda _t: "2027-02-03", "2027-02-03"),
+        (lambda _t: None, "UNSCHEDULED"),
+        (_broken_reader, "UNSCHEDULED"),
+        (None, "UNSCHEDULED"),
+    ],
+)
+def test_new_thesis_waits_for_the_next_earnings_date(reader, expected):
+    t_svc = ThesisApplicationService(store=InMemoryThesisStore(), exception_store=InMemoryExceptionStore())
+    synth = ThesisSynthesisApplicationService(t_svc, earnings_date_reader=reader)
+    result = synth.synthesize_thesis_for_ticker("TEST", custom_growth_floor=5.0, dry_run=True)
+    assert [c["expected_date_str"] for c in result["catalysts"]] == [expected]
+
+
+def test_gold_and_funds_do_not_ask_for_an_earnings_date():
+    gold = SimpleNamespace(symbol="GOLD-99.99", asset_type="Gold", current_price_thb=100000.0)
+    asked = []
+    synth = ThesisSynthesisApplicationService(
+        ThesisApplicationService(store=InMemoryThesisStore(), exception_store=InMemoryExceptionStore()),
+        portfolio_reader=lambda **_: SimpleNamespace(holdings=[gold]),
+        earnings_date_reader=asked.append,
+    )
+    assert synth.synthesize_thesis_for_ticker("GOLD-99.99", dry_run=True)["catalysts"] == []
+    assert asked == []

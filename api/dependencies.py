@@ -3000,9 +3000,15 @@ def get_thesis_synthesis_service():
         clean = ticker.strip().upper()
         return sidecars.get(clean) or sidecars.get(bare_symbol(clean))
 
+    def _earnings_date_reader(ticker: str) -> Optional[str]:
+        context = get_equity_analyst_service().get_context(ticker)
+        # A saved answer can be older than the results; a day that has passed is not the next one.
+        return context["next_earnings_date"] if context["days_to_earnings"] is not None else None
+
     return ThesisSynthesisApplicationService(
         thesis_service=get_thesis_service(),
         sidecar_reader=_sidecar_reader,
+        earnings_date_reader=_earnings_date_reader,
         portfolio_reader=lambda portfolio_id="default", refresh_prices=False: get_structured_portfolio_state(
             portfolio_id=portfolio_id, refresh_prices=refresh_prices
         ),

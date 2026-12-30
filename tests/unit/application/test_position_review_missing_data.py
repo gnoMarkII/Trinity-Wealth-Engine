@@ -44,6 +44,7 @@ def _closes(start=100.0, last=100.0):
 @pytest.fixture(autouse=True)
 def _empty_history_cache(monkeypatch):
     monkeypatch.setattr(adapter_module, "_history_cache", ThreadSafeTTLCache())
+    monkeypatch.setattr(adapter_module, "get_asset_calendar", lambda _symbol: {})
 
 
 @pytest.mark.parametrize("failure", ["raises", "empty"])
@@ -51,7 +52,7 @@ def test_adapter_returns_none_when_yahoo_has_no_data(monkeypatch, failure):
     def ticker(_symbol):
         if failure == "raises":
             raise RuntimeError("offline")
-        return SimpleNamespace(info={}, calendar=None)
+        return SimpleNamespace(info={})
 
     monkeypatch.setattr(adapter_module.yf, "Ticker", ticker)
     profile = adapter_module.YFinancePositionReviewAdapter().get_stock_profile("ACME")
@@ -69,7 +70,7 @@ def test_adapter_loads_eps_history_once_and_only_in_the_trading_currency(monkeyp
         return pd.DataFrame({"Close": [10.0, 11.0]}, index=stamps)
 
     monkeypatch.setattr(adapter_module.yf, "Ticker", lambda _symbol: SimpleNamespace(
-        info={"currency": "USD", "financialCurrency": reporting_currency}, calendar=None, history=history,
+        info={"currency": "USD", "financialCurrency": reporting_currency}, history=history,
         get_earnings_dates=lambda limit: pd.DataFrame({"Reported EPS": [float("nan"), 1.5]}, index=stamps),
     ))
     adapter = adapter_module.YFinancePositionReviewAdapter()

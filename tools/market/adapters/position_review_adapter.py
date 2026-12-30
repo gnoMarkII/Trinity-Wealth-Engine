@@ -11,6 +11,7 @@ import yfinance as yf
 
 from core.company_data.models import Part
 from core.data_health import watched
+from tools.market.calendar import get_asset_calendar
 from tools.market.company_data.bootstrap import get_company_data
 from tools.market.company_facts_source import read_company_facts
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
@@ -77,23 +78,12 @@ class YFinancePositionReviewAdapter:
                 result["revenue_growth_pct"] = float(rev_g) * 100.0
 
             # Upcoming earnings date from calendar (ignore already-elapsed dates)
-            cal = yf.Ticker(clean_ticker).calendar
-            if cal is not None and not (hasattr(cal, "empty") and cal.empty):
-                if isinstance(cal, dict) and "Earnings Date" in cal:
-                    ed = cal["Earnings Date"]
-                    if ed and len(ed) > 0:
-                        today_d = date.today()
-                        future_dates = []
-                        for item in ed:
-                            try:
-                                item_str = str(item)[:10]
-                                item_d = datetime.strptime(item_str, "%Y-%m-%d").date()
-                                if item_d >= today_d:
-                                    future_dates.append(item_str)
-                            except Exception:
-                                pass
-                        if future_dates:
-                            result["upcoming_earnings_date"] = min(future_dates)
+            try:
+                today = date.today().isoformat()
+                days = [str(day)[:10] for day in get_asset_calendar(clean_ticker).get("Earnings Date") or []]
+                result["upcoming_earnings_date"] = min((day for day in days if day >= today), default=None)
+            except Exception as exc:
+                log.warning("Calendar unavailable for %s: %s", clean_ticker, exc)
 
             # Yahoo does not say which currency reported EPS is in, so it can only be compared with
             # the price when the company reports in the currency it trades in.
