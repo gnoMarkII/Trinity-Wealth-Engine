@@ -198,3 +198,45 @@ def test_insufficient_data_when_tactical_unavailable():
         tactical=None,
     )
     assert scorecard.action_stance == "INSUFFICIENT_DATA"
+
+
+def _stage_two(price=50.0):
+    return TacticalSetup(
+        status="available", price_stage="STAGE_2_MARKUP", current_price=price, atr_14=1.0, key_support_level=45.0,
+        key_resistance_level=52.0, buy_zone_min=45.0, buy_zone_max=46.0, invalidation_stop_loss=43.0,
+        tactical_target_price=52.0, current_rr_ratio=0.3, is_in_buy_zone=False,
+    )
+
+
+def _scorecard_with(dcf, **other):
+    signals = _mock_quant_signals("EXMP").model_copy(update=other)
+    guidance = EarningsGuidanceContext(status="available", guidance_status="provided", management_stance="confident")
+    return compute_deterministic_scorecard(
+        "EXMP", "US", signals, PiotroskiFScoreBreakdown(status="available", f_score=8), dcf, guidance, _stage_two(),
+    )[0]
+
+
+@pytest.mark.parametrize("model, name", [("justified_pbv", "Justified P/BV"), ("ddm_yield_spread", "DDM")])
+def test_a_bank_or_property_company_far_above_its_value_is_no_dip_plan(model, name):
+    def stance(upside):
+        return _scorecard_with(ReverseDCFResult(
+            status="not_applicable", is_eligible=False, alternative_valuation_model=model, alternative_upside_12m_pct=upside,
+        ))
+
+    dear = stance(-70.0)
+    assert (dear.action_stance, dear.stance_mode) == ("HOLD_WAIT", "wait")
+    assert name in dear.action_stance_reason and "-70.0%" in dear.action_stance_reason and "Reverse DCF" not in dear.action_stance_reason
+    assert stance(-15.0).action_stance == stance(10.0).action_stance == "ACCUMULATE_ON_DIP"
+
+
+@pytest.mark.parametrize("dcf, reason", [
+    (ReverseDCFResult(status="unavailable", is_actionable=False, actionability_reason="งบเก่าเกินไป"), "งบเก่าเกินไป"),
+    (ReverseDCFResult(status="unavailable", exclusion_reason="missing_or_non_positive_ebit_margin"), "ไม่มีกำไรจากการดำเนินงาน"),
+    (ReverseDCFResult(status="not_applicable", exclusion_reason="Sector 'Real Estate' is excluded"), "ข้อมูลไม่พอสำหรับวิธีที่ใช้แทน"),
+    (ReverseDCFResult(status="unavailable", exclusion_reason="something new"), "ข้อมูลไม่พอสำหรับประเมินมูลค่า"),
+    (None, "ข้อมูลไม่พอสำหรับประเมินมูลค่า"),
+])
+def test_a_missing_value_says_why(dcf, reason):
+    card = _scorecard_with(dcf, value_score=None)
+    assert reason in card.action_stance_reason and "Macro Anomaly" not in card.action_stance_reason
+    assert reason in card.reweighting_metadata["reason"]

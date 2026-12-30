@@ -117,6 +117,21 @@ def load_latest_macro_regime_context(vault_path: Optional[Path] = None) -> Optio
         return None
 
 
+_OTHER_VALUE_NAMES = {"justified_pbv": "มูลค่าจากทุนต่อหุ้น (Justified P/BV)", "ddm_yield_spread": "มูลค่าจากเงินปันผล (DDM)"}
+_NO_VALUE_REASONS = {
+    "missing_or_non_positive_ebit_margin": "ไม่มีกำไรจากการดำเนินงานให้ใช้ประเมินมูลค่า",
+    "th_dcf_disabled": "ระบบยังไม่ประเมินมูลค่าหุ้นไทยจากกระแสเงินสด",
+}
+
+
+def _why_no_value(dcf: Optional[ReverseDCFResult]) -> str:
+    if dcf and dcf.actionability_reason:
+        return dcf.actionability_reason
+    if dcf and dcf.status == "not_applicable":
+        return "กลุ่มธุรกิจนี้ไม่ประเมินจากกระแสเงินสด และข้อมูลไม่พอสำหรับวิธีที่ใช้แทน"
+    return _NO_VALUE_REASONS.get((dcf and dcf.exclusion_reason) or "", "ข้อมูลไม่พอสำหรับประเมินมูลค่า")
+
+
 def compute_deterministic_scorecard(
     ticker: str,
     market: str,
@@ -363,7 +378,7 @@ def compute_deterministic_scorecard(
         reweighting_metadata = {
             "excluded_pillars": ["valuation", *excluded_pillars],
             "weights_used": business_weights,
-            "reason": dcf.actionability_reason if (dcf and getattr(dcf, "actionability_reason", None)) else "non_actionable_macro_anomaly",
+            "reason": _why_no_value(dcf),
         }
         core_conviction = business_conviction
     if core_conviction is None:
@@ -518,6 +533,11 @@ def compute_deterministic_scorecard(
         if (dcf and dcf.is_eligible and dcf.status == "available" and dcf_is_actionable)
         else None
     )
+    value_name = "Reverse DCF"
+    if reverse_dcf_upside is None and dcf and dcf.status == "not_applicable":
+        # Banks, insurers and property companies are valued in another way, and it says "too expensive" just as well.
+        reverse_dcf_upside = dcf.alternative_upside_12m_pct
+        value_name = _OTHER_VALUE_NAMES.get(dcf.alternative_valuation_model or "", "มูลค่าทางเลือก")
     price_stage_labels = {
         "STAGE_1_BASE": "Stage 1 (สะสมฐาน)",
         "STAGE_3_DISTRIBUTION": "Stage 3 (ระยะแจกจ่าย)",
@@ -561,11 +581,11 @@ def compute_deterministic_scorecard(
         if business_conviction >= 6.5 and tactical.price_stage == "STAGE_2_MARKUP":
             action_stance = "ACCUMULATE_ON_DIP"
             stance_mode = "conditional"
-            stance_reason = "Valuation ไม่เป็น Actionable (Macro Anomaly) แต่ Business Conviction แข็งแกร่งและอยู่ใน Stage 2 — กำหนดเป็นแผนตั้งรับเมื่อย่อตัว (Conditional Plan) ไม่ใช่คำสั่งซื้อทันที"
+            stance_reason = f"Valuation ไม่เป็น Actionable ({_why_no_value(dcf)}) แต่ Business Conviction แข็งแกร่งและอยู่ใน Stage 2 — กำหนดเป็นแผนตั้งรับเมื่อย่อตัว (Conditional Plan) ไม่ใช่คำสั่งซื้อทันที"
         elif business_conviction >= 5.0:
             action_stance = "HOLD_WAIT"
             stance_mode = "wait"
-            stance_reason = f"Valuation ไม่เป็น Actionable — {_hold_wait_reason()}"
+            stance_reason = f"Valuation ไม่เป็น Actionable ({_why_no_value(dcf)}) — {_hold_wait_reason()}"
         else:
             action_stance = "REDUCE"
             stance_mode = "reduce"
@@ -576,7 +596,7 @@ def compute_deterministic_scorecard(
         action_stance = "HOLD_WAIT"
         stance_mode = "wait"
         stance_reason = (
-            f"Business Conviction {business_conviction:.1f}/10 แต่ Reverse DCF 12M upside ({reverse_dcf_upside:+.1f}%) "
+            f"Business Conviction {business_conviction:.1f}/10 แต่ {value_name} 12M upside ({reverse_dcf_upside:+.1f}%) "
             f"ต่ำกว่าเกณฑ์ {MIN_BUY_UPSIDE_PCT:+.0f}% (overvalued) — รอราคาหรือ valuation ดีขึ้นก่อนวางแผนซื้อ"
         )
         if price_above_dcf_range:
@@ -634,7 +654,7 @@ def compute_deterministic_scorecard(
     warnings_list = []
     if dcf and dcf.is_actionable is False:
         warnings_list.append(
-            f"Reverse DCF model flagged informational-only: {dcf.actionability_reason or 'Macro parameter anomaly'}"
+            f"Reverse DCF model flagged informational-only: {_why_no_value(dcf)}"
         )
         if "non_actionable_dcf:valuation" not in data_quality_flags:
             data_quality_flags.append("non_actionable_dcf:valuation")
