@@ -117,7 +117,7 @@ def patched(monkeypatch):
     term.get_nasdaq_consensus.return_value = None
     monkeypatch.setattr("tools.market.terminal_v2.bootstrap.get_terminal_data_service", lambda *a, **k: term)
     monkeypatch.setattr(
-        "tools.market.evidence_manifest_builder.build_analysis_evidence_snapshot", lambda *a, **k: None
+        "tools.market.equity_analysis.assemble.build_analysis_evidence_snapshot", lambda *a, **k: None
     )
     return monkeypatch
 
