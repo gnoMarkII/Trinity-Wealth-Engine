@@ -574,6 +574,9 @@ def test_equity_guru_parity_formatting_and_pillar4_fix(tmp_path):
     assert "Demand exceeds supply through next year." in part01
     assert "Bear Case:** Fair Value Today `$110.00`" in part01
     assert "MoS Entry Price Today (15% Buffer):** `$122.40`" in part01
+    assert "| Net Cash `$28,000,000,000.00` -> Equity Value" in part01
+    snap.latest_analysis["quant_signals"]["reverse_dcf_result"]["net_cash_debt"] = -28e9
+    assert "| Net Debt `$28,000,000,000.00` -> Equity Value" in format_latest_analysis(snap)
     assert "TH-NVDA-01" in part01
     assert "Are hyperscalers still expanding AI capex?" in part01
     assert "HOLD_CORE" in part01

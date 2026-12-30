@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from application.equity.refresh_ports import EquityRefreshPorts
 from application.jobs.ports import JobRepositoryPort
+from core.equity_analytics.net_position import net_position
 from schemas.micro_quant_schemas import (
     MicroQuantOutput,
     QuantSignals,
@@ -67,6 +68,7 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
     - Replaces NaN, Inf, and -Inf with None
     - Quantizes floats to clean decimals (2-4 decimal places) to prevent 15-decimal token bloat
     - Preserves scorecard, thesis falsifiers, and valuation structures
+    - Names cash less debt ``net_cash`` or ``net_debt`` instead of leaving it to a minus sign
     """
     if hasattr(signals, "model_dump"):
         data = signals.model_dump(mode="json")
@@ -81,6 +83,9 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
                 return None
             return round(obj, 4)
         if isinstance(obj, dict):
+            if obj.get("net_cash_debt") is not None:
+                name, size = net_position(obj["net_cash_debt"])
+                obj = {name if k == "net_cash_debt" else k: size if k == "net_cash_debt" else v for k, v in obj.items()}
             return {
                 k: _sanitize(v)
                 for k, v in obj.items()

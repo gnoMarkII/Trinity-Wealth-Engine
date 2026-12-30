@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
+from core.equity_analytics.net_position import net_position
 from tools.market.notebooklm_history import analysis_fingerprint
 
 
@@ -1381,6 +1382,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
 
     # Deeper Reverse DCF details (MoS, PV breakdown, Exit Multiple, Archetype, Sanity Audit, Sensitivity)
     if rev_dcf:
+        net_name, net_size = net_position(rev_dcf.get("net_cash_debt"))
         lines.extend([
             "",
             "### Reverse DCF Forensics, Margin-of-Safety & PV Breakdown",
@@ -1388,7 +1390,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             f"- **Exit-Multiple 12M Target:** `{_fmt_num(rev_dcf.get('target_price_exit_multiple_12m'), prefix=ccy)}` (Intrinsic Exit Multiple: `{_fmt_num(rev_dcf.get('intrinsic_value_exit_multiple'), prefix=ccy)}` | Exit Multiple Used: `{rev_dcf.get('exit_multiple_used', 'N/A')}x` | Implied Exit EV/EBITDA: `{rev_dcf.get('implied_exit_ebitda_multiple', 'N/A')}x` | Implied Perpetual g: `{rev_dcf.get('implied_perpetual_growth_from_exit_pct', 'N/A')}%`)",
             f"- **Valuation Verdict:** `{rev_dcf.get('valuation_verdict', 'unavailable')}` | **Actionable:** `{rev_dcf.get('is_actionable', True)}`"
             + (f" ({rev_dcf.get('actionability_reason')})" if rev_dcf.get("actionability_reason") else ""),
-            f"- **Present Value Waterfall:** Sum PV 5Y FCF `{_fmt_num(rev_dcf.get('sum_pv_5y_fcf'), prefix=ccy)}` + Terminal Value PV `{_fmt_num(rev_dcf.get('terminal_value_pv'), prefix=ccy)}` = EV `{_fmt_num(rev_dcf.get('enterprise_value'), prefix=ccy)}` | Net Cash/(Debt) `{_fmt_num(rev_dcf.get('net_cash_debt'), prefix=ccy)}` -> Equity Value `{_fmt_num(rev_dcf.get('equity_value'), prefix=ccy)}` (Base Rev: `{_fmt_num(rev_dcf.get('base_revenue'), prefix=ccy)}`)",
+            f"- **Present Value Waterfall:** Sum PV 5Y FCF `{_fmt_num(rev_dcf.get('sum_pv_5y_fcf'), prefix=ccy)}` + Terminal Value PV `{_fmt_num(rev_dcf.get('terminal_value_pv'), prefix=ccy)}` = EV `{_fmt_num(rev_dcf.get('enterprise_value'), prefix=ccy)}` | {net_name.replace('_', ' ').title()} `{_fmt_num(net_size, prefix=ccy)}` -> Equity Value `{_fmt_num(rev_dcf.get('equity_value'), prefix=ccy)}` (Base Rev: `{_fmt_num(rev_dcf.get('base_revenue'), prefix=ccy)}`)",
             f"- **WACC & Archetype Basis:** Effective WACC `{rev_dcf.get('effective_wacc_pct', wacc)}%` (Raw: `{rev_dcf.get('raw_wacc_pct', wacc)}%` {rev_dcf.get('wacc_adjustment_reason') or ''}) | Archetype: `{rev_dcf.get('company_archetype', 'general')}` | Mid-Cycle Normalized: `{rev_dcf.get('is_mid_cycle_normalized', False)}` (Normalized Margin: `{rev_dcf.get('normalized_mid_cycle_ebit_margin_pct', 'N/A')}%` vs Reported `{rev_dcf.get('reported_ebit_margin_pct', 'N/A')}%`) | Source: `{quant.get('valuation_margin_source_used', 'N/A')}`",
         ])
         eff_tax = rev_dcf.get("effective_tax_rate_pct") if rev_dcf.get("effective_tax_rate_pct") is not None else dcf_res.get("effective_tax_rate_pct")

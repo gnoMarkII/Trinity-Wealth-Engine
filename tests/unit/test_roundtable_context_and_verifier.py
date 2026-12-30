@@ -1650,7 +1650,7 @@ def test_wp_b_full_single_stock_vault_180d_guidance_wacc_ohlcv_unclipping_macro_
     )
     qs["reverse_dcf_result"].update(
         {
-            "net_cash_debt": 75600000000,
+            "net_cash_debt": -75600000000,
             "terminal_growth_pct": 2.5,
             "implied_perpetual_growth_from_exit_pct": 4.8,
             "risk_free_rate_pct": 4.25,
@@ -1807,7 +1807,7 @@ def test_wp_b_full_single_stock_vault_180d_guidance_wacc_ohlcv_unclipping_macro_
     assert ("FTNT", 180) in recorded_days
     eq = pkt.equity_report_text
     assert "OHLCV: 2026-10-29 | Sync: quote_ohlcv_mismatch" in eq
-    assert "Capital Structure & WACC Assumptions: Net Cash/Debt=$75.60B | Terminal Gr=2.50% | Implied Perpetual Gr=4.80% | WACC Inputs(Rf=4.25%, ERP=4.40%, Ke=8.65%)" in eq
+    assert "Capital Structure & WACC Assumptions: Net Debt=$75.60B | Terminal Gr=2.50% | Implied Perpetual Gr=4.80% | WACC Inputs(Rf=4.25%, ERP=4.40%, Ke=8.65%)" in eq
     assert "mb5_extra=GAAP LTM Verified" in eq and "mb6_extra=ROIC Ex-Goodwill" in eq
     assert "KPI_4=14.00%" in eq and "KPI_5=15.00%" in eq
     assert "TailRisk_5:" in eq
@@ -1828,7 +1828,7 @@ def test_wp_b_full_single_stock_vault_180d_guidance_wacc_ohlcv_unclipping_macro_
     # 3. Verified numeric facts include Capital Structure & WACC
     facts_joined = " | ".join(pkt.verified_numeric_facts)
     for fk in (
-        "net_cash_debt=$75.60B",
+        "net_debt=$75.60B",
         "terminal_growth_pct=2.5",
         "implied_perpetual_growth_from_exit_pct=4.8",
         "cost_of_equity_pct=8.65",

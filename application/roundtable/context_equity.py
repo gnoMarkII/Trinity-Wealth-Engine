@@ -24,6 +24,7 @@ from application.roundtable.context_format import (
 from application.roundtable.context_macro import (
     _compute_macro_drift_warning,
 )
+from core.equity_analytics.net_position import net_position
 from core.portfolio.security_identity import market_currency, resolve_market
 from core.roundtable.models import (
     ContextAttachmentState,
@@ -448,6 +449,7 @@ def _extract_numeric_facts_and_flags(
         raw_adtv = _first_non_none(ams.get("adtv_local_currency"), qs.get("adtv_local_currency"))
         adtv_fmt = _fmt_compact_money(raw_adtv, prefix=mcap_ccy_prefix)
         gaap_op_val, _ = _extract_margin_entry(qs.get("gaap_operating_margin"))
+        net_name, net_size = net_position(_first_non_none(rdcf.get("net_cash_debt"), dcf.get("net_cash_debt")))
 
         extracted_map: List[Tuple[str, Any]] = [
             ("composite_score", _first_non_none(qs.get("composite_score"), equity_data.get("composite_score"))),
@@ -511,12 +513,7 @@ def _extract_numeric_facts_and_flags(
                 _first_non_none(rdcf.get("implied_exit_ebitda_multiple"), dcf.get("implied_exit_ebitda_multiple"), qs.get("ev_ebitda"), equity_data.get("ev_ebitda")),
             ),
             ("pe_ratio", _first_non_none(qs.get("pe_ratio"), equity_data.get("pe_ratio"))),
-            (
-                "net_cash_debt",
-                _fmt_compact_money(_first_non_none(rdcf.get("net_cash_debt"), dcf.get("net_cash_debt")), prefix=mcap_ccy_prefix)
-                if _first_non_none(rdcf.get("net_cash_debt"), dcf.get("net_cash_debt")) is not None
-                else None,
-            ),
+            (net_name, _fmt_compact_money(net_size, prefix=mcap_ccy_prefix) if net_size is not None else None),
             ("terminal_growth_pct", _first_non_none(rdcf.get("terminal_growth_pct"), dcf.get("terminal_growth_pct"))),
             (
                 "implied_perpetual_growth_from_exit_pct",
@@ -1225,8 +1222,9 @@ def _build_curated_equity_brief(
     if any(x is not None for x in (net_cash_val, tg_val, imp_tg_val, ke_val, rf_val, erp_val)):
         cap_wacc_parts: List[str] = []
         if net_cash_val is not None:
+            net_name, net_size = net_position(net_cash_val)
             cap_wacc_parts.append(
-                f"Net Cash/Debt={_fmt_compact_money(net_cash_val, prefix=money_prefix, suffix=money_suffix)}"
+                f"{net_name.replace('_', ' ').title()}={_fmt_compact_money(net_size, prefix=money_prefix, suffix=money_suffix)}"
             )
         if tg_val is not None:
             cap_wacc_parts.append(f"Terminal Gr={_fmt_num(tg_val, '%')}")
