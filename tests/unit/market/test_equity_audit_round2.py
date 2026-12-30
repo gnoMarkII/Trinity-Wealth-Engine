@@ -12,7 +12,7 @@ from schemas.micro_quant_schemas import QuantSignals
 from tools.market.consensus_engine import probe_consensus_runtime
 from tools.market.dcf_valuation import compute_dcf_valuation, compute_sector_alternative_valuation
 from tools.market.equity_rules_engine import compute_deterministic_scorecard
-from tools.market.equity_quant_tool import _newest_quarter_growth
+from tools.market.equity_analysis.scores import newest_quarter_growth
 from tools.market.financial_autopsy import FinancialAutopsyPeriod, PiotroskiFScoreBreakdown
 from tools.market.quant_engine import compute_technical_indicators
 from tools.market.quant_scoring import compute_momentum_score, compute_value_score
@@ -210,12 +210,12 @@ def test_trailing_quarters_growth_skips_blank_older_quarters():
 def test_growth_of_the_newest_quarter_when_the_accounts_are_behind():
     accounts = {"revenue_growth_yoy_pct": 5.0, "net_income_growth_yoy_pct": 190.0, "quarters": 1, "period_end": "2026-06-30"}
     summary = {"mostRecentQuarter": 1790726400, "revenueGrowth": -0.044, "earningsQuarterlyGrowth": -0.137}  # 2026-09-30
-    newest = _newest_quarter_growth(summary, accounts)
+    newest = newest_quarter_growth(summary, accounts)
     assert (newest["revenue_growth_yoy_pct"], newest["net_income_growth_yoy_pct"], newest["period_end"]) == (-4.4, -13.7, "2026-09-30")
-    assert _newest_quarter_growth(summary, None) == newest
+    assert newest_quarter_growth(summary, None) == newest
     up_to_date = {**accounts, "period_end": "2026-09-30"}
-    assert _newest_quarter_growth(summary, up_to_date) == up_to_date
-    assert _newest_quarter_growth({}, accounts) == accounts
+    assert newest_quarter_growth(summary, up_to_date) == up_to_date
+    assert newest_quarter_growth({}, accounts) == accounts
 
 
 def test_piotroski_leverage_compares_like_for_like_debt():
