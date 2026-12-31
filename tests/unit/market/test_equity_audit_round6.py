@@ -222,10 +222,10 @@ def test_fairly_valued_stage2_name_keeps_dip_buy_plan():
 
 def test_overvalued_name_in_buy_zone_does_not_get_buy_now():
     # Stage E: the valuation gate covers ACCUMULATE_NOW too (it used to cover the dip plan only).
-    import tools.market.equity_rules_engine as engine
+    import tools.market.scorecard.stance as rules
     from core.equity_analytics.valuation_bands import OVERVALUED_UPSIDE_PCT, upside_verdict
 
-    assert engine.OVERVALUED_UPSIDE_PCT == OVERVALUED_UPSIDE_PCT == -15.0
+    assert rules.MIN_BUY_UPSIDE_PCT == OVERVALUED_UPSIDE_PCT == -15.0
     assert upside_verdict(-15.1) == "overvalued" and upside_verdict(-15.0) == "fairly_valued"
     signals = QuantSignals(
         ticker="TST", market="US", currency="USD", company_name="Test Co", as_of_date="2026-12-19",
