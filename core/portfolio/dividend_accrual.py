@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
 from core.portfolio.security_identity import split_listing_suffix
 
 _TWO_DP = Decimal("0.01")
@@ -529,6 +529,130 @@ def _parse_settlement_records(
     return parsed
 
 
+def _unique_schedules(dividend_schedules: List[Any]) -> List[DividendScheduleEntry]:
+    """The same announcement from two places counts once."""
+    # Deduplicate announcement schedules by canonical event key
+    dedup_schedules: List[DividendScheduleEntry] = []
+    seen_events: set[Tuple[str, str, str, str, Decimal, str]] = set()
+    for raw_sched in dividend_schedules or ():
+        sched = normalize_dividend_schedule_entry(raw_sched)
+        base, norm_mkt = _security_identity(sched.ticker, sched.market)
+        dedup_key = (base, norm_mkt, sched.ex_date, sched.pay_date, sched.dps_native, sched.currency)
+        if dedup_key in seen_events:
+            continue
+        seen_events.add(dedup_key)
+        dedup_schedules.append(sched)
+    return dedup_schedules
+
+
+def _entitled_units(
+    require_verified_entitlement: bool, base_holdings, snapshot_map, timelines, norm_mkt: str, base: str,
+    warnings: List[str], fallback_warned: bool, unavailable_warned: bool, ex_d: str,
+) -> Tuple[Decimal, str, bool, bool]:
+    """Units held before the ex-date and where that number comes from."""
+    # Determine ex-date entitled units
+    entitled_units = Decimal("0")
+    entitlement_source = "unavailable"
+
+    snap_hit = snapshot_map.get((base, norm_mkt, ex_d)) or snapshot_map.get((base, "", ex_d))
+    if snap_hit is not None:
+        entitled_units, entitlement_source = snap_hit
+    elif timelines is not None:
+        entitled_units = _entitled_units_from_timeline(timelines, base, norm_mkt, ex_d)
+        entitlement_source = "trade_history"
+    elif require_verified_entitlement:
+        entitled_units = Decimal("0")
+        entitlement_source = "unavailable"
+        if not unavailable_warned:
+            warnings.append(
+                "Ex-date entitlement history is unavailable and fail-closed verification is enabled; "
+                "unverified holdings fallback skipped."
+            )
+            unavailable_warned = True
+    else:
+        entitlement_source = "holdings_fallback_unverified"
+        candidates = [
+            u for mkt, u in base_holdings.get(base, []) if not norm_mkt or mkt in ("", norm_mkt)
+        ]
+        entitled_units = sum(candidates, Decimal("0"))
+        if entitled_units > Decimal("0") and not fallback_warned:
+            warnings.append(
+                "Ex-date entitlement history unavailable; fell back to current aggregated "
+                "holdings units without ex-date verification."
+            )
+            fallback_warned = True
+    return entitled_units, entitlement_source, unavailable_warned, fallback_warned
+
+
+def _settled_amount(
+    clean_as_of: str, _require_fx: Callable[[str], Decimal], parsed_settlements,
+    consumed_settlement_indices: set[int], sched: DividendScheduleEntry, norm_mkt: str, base: str, ex_d: str,
+) -> Tuple[Decimal, bool, str]:
+    """What was already paid of this dividend; each payment is used once."""
+    settled_native = Decimal("0.00")
+    fully_settled = False
+    settlement_status = "ACCRUED_UNSETTLED"
+    for s_idx, (s_base, s_mkt, sr) in enumerate(parsed_settlements):
+        if s_idx in consumed_settlement_indices:
+            continue
+        if s_base != base:
+            continue
+        if s_mkt and norm_mkt and s_mkt != norm_mkt:
+            continue
+        if sr.settled_date > clean_as_of:
+            continue
+        if sr.ex_date is not None:
+            if sr.ex_date != ex_d:
+                continue
+        elif sr.settled_date < ex_d:
+            continue
+
+        sr_status = sr.status.strip().lower()
+        consumed_settlement_indices.add(s_idx)
+        if sr.settled_amount_native is not None:
+            settled_native += sr.settled_amount_native
+        elif sr.settled_amount_thb is not None:
+            if sched.currency == "USD":
+                settled_native += (sr.settled_amount_thb / _require_fx(sched.ticker)).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+            else:
+                settled_native += sr.settled_amount_thb
+        elif sr_status in ("settled", "received", "paid", "completed"):
+            fully_settled = True
+            break
+    return settled_native, fully_settled, settlement_status
+
+
+def _entitlement_basis(
+    snapshot_map, timelines, items: List[AccruedDividendItem], sources_used: set[str], unavailable_warned: bool,
+) -> Tuple[str, bool]:
+    if not items:
+        if unavailable_warned:
+            entitlement_basis = "unavailable"
+            entitlement_verified = False
+        elif timelines is not None or snapshot_map:
+            entitlement_basis = "entitlement_snapshot" if snapshot_map and timelines is None else "trade_history"
+            entitlement_verified = True
+        else:
+            entitlement_basis = "none"
+            entitlement_verified = True
+    elif sources_used == {"holdings_fallback_unverified"}:
+        entitlement_basis = "holdings_fallback_unverified"
+        entitlement_verified = False
+    elif "holdings_fallback_unverified" in sources_used:
+        entitlement_basis = "mixed"
+        entitlement_verified = False
+    elif sources_used == {"entitlement_snapshot"}:
+        entitlement_basis = "entitlement_snapshot"
+        entitlement_verified = True
+    elif sources_used == {"trade_history"}:
+        entitlement_basis = "trade_history"
+        entitlement_verified = True
+    else:
+        entitlement_basis = "mixed"
+        entitlement_verified = True
+    return entitlement_basis, entitlement_verified
+
+
 def compute_accrued_dividend_receivable(
     holdings: List[Any],
     dividend_schedules: List[Any],
@@ -577,17 +701,7 @@ def compute_accrued_dividend_receivable(
     parsed_settlements = _parse_settlement_records(settlement_records)
     consumed_settlement_indices: set[int] = set()
 
-    # Deduplicate announcement schedules by canonical event key
-    dedup_schedules: List[DividendScheduleEntry] = []
-    seen_events: set[Tuple[str, str, str, str, Decimal, str]] = set()
-    for raw_sched in dividend_schedules or ():
-        sched = normalize_dividend_schedule_entry(raw_sched)
-        base, norm_mkt = _security_identity(sched.ticker, sched.market)
-        dedup_key = (base, norm_mkt, sched.ex_date, sched.pay_date, sched.dps_native, sched.currency)
-        if dedup_key in seen_events:
-            continue
-        seen_events.add(dedup_key)
-        dedup_schedules.append(sched)
+    dedup_schedules = _unique_schedules(dividend_schedules)
 
     total_thb = Decimal("0.00")
     total_usd = Decimal("0.00")
@@ -612,37 +726,10 @@ def compute_accrued_dividend_receivable(
         if sched.settlement_confirmed is not False and clean_as_of >= end_d:
             continue
 
-        # Determine ex-date entitled units
-        entitled_units = Decimal("0")
-        entitlement_source = "unavailable"
-
-        snap_hit = snapshot_map.get((base, norm_mkt, ex_d)) or snapshot_map.get((base, "", ex_d))
-        if snap_hit is not None:
-            entitled_units, entitlement_source = snap_hit
-        elif timelines is not None:
-            entitled_units = _entitled_units_from_timeline(timelines, base, norm_mkt, ex_d)
-            entitlement_source = "trade_history"
-        elif require_verified_entitlement:
-            entitled_units = Decimal("0")
-            entitlement_source = "unavailable"
-            if not unavailable_warned:
-                warnings.append(
-                    "Ex-date entitlement history is unavailable and fail-closed verification is enabled; "
-                    "unverified holdings fallback skipped."
-                )
-                unavailable_warned = True
-        else:
-            entitlement_source = "holdings_fallback_unverified"
-            candidates = [
-                u for mkt, u in base_holdings.get(base, []) if not norm_mkt or mkt in ("", norm_mkt)
-            ]
-            entitled_units = sum(candidates, Decimal("0"))
-            if entitled_units > Decimal("0") and not fallback_warned:
-                warnings.append(
-                    "Ex-date entitlement history unavailable; fell back to current aggregated "
-                    "holdings units without ex-date verification."
-                )
-                fallback_warned = True
+        entitled_units, entitlement_source, unavailable_warned, fallback_warned = _entitled_units(
+            require_verified_entitlement, base_holdings, snapshot_map, timelines, norm_mkt, base, warnings,
+            fallback_warned, unavailable_warned, ex_d,
+        )
 
         if entitled_units <= Decimal("0") or sched.dps_native <= Decimal("0"):
             continue
@@ -655,36 +742,9 @@ def compute_accrued_dividend_receivable(
             continue
 
         # Clear against settlement evidence up to clean_as_of (prevents early-settlement double counting)
-        settled_native = Decimal("0.00")
-        fully_settled = False
-        settlement_status = "ACCRUED_UNSETTLED"
-        for s_idx, (s_base, s_mkt, sr) in enumerate(parsed_settlements):
-            if s_idx in consumed_settlement_indices:
-                continue
-            if s_base != base:
-                continue
-            if s_mkt and norm_mkt and s_mkt != norm_mkt:
-                continue
-            if sr.settled_date > clean_as_of:
-                continue
-            if sr.ex_date is not None:
-                if sr.ex_date != ex_d:
-                    continue
-            elif sr.settled_date < ex_d:
-                continue
-
-            sr_status = sr.status.strip().lower()
-            consumed_settlement_indices.add(s_idx)
-            if sr.settled_amount_native is not None:
-                settled_native += sr.settled_amount_native
-            elif sr.settled_amount_thb is not None:
-                if sched.currency == "USD":
-                    settled_native += (sr.settled_amount_thb / _require_fx(sched.ticker)).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
-                else:
-                    settled_native += sr.settled_amount_thb
-            elif sr_status in ("settled", "received", "paid", "completed"):
-                fully_settled = True
-                break
+        settled_native, fully_settled, settlement_status = _settled_amount(
+            clean_as_of, _require_fx, parsed_settlements, consumed_settlement_indices, sched, norm_mkt, base, ex_d,
+        )
 
         if fully_settled or settled_native >= net_native:
             continue
@@ -730,31 +790,9 @@ def compute_accrued_dividend_receivable(
             )
         )
 
-    if not items:
-        if unavailable_warned:
-            entitlement_basis = "unavailable"
-            entitlement_verified = False
-        elif timelines is not None or snapshot_map:
-            entitlement_basis = "entitlement_snapshot" if snapshot_map and timelines is None else "trade_history"
-            entitlement_verified = True
-        else:
-            entitlement_basis = "none"
-            entitlement_verified = True
-    elif sources_used == {"holdings_fallback_unverified"}:
-        entitlement_basis = "holdings_fallback_unverified"
-        entitlement_verified = False
-    elif "holdings_fallback_unverified" in sources_used:
-        entitlement_basis = "mixed"
-        entitlement_verified = False
-    elif sources_used == {"entitlement_snapshot"}:
-        entitlement_basis = "entitlement_snapshot"
-        entitlement_verified = True
-    elif sources_used == {"trade_history"}:
-        entitlement_basis = "trade_history"
-        entitlement_verified = True
-    else:
-        entitlement_basis = "mixed"
-        entitlement_verified = True
+    entitlement_basis, entitlement_verified = _entitlement_basis(
+        snapshot_map, timelines, items, sources_used, unavailable_warned,
+    )
 
     return AccruedDividendSummary(
         accrued_receivable_thb=total_thb.quantize(_TWO_DP, rounding=ROUND_HALF_UP),

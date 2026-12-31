@@ -89,13 +89,7 @@ RESERVED_DOC_WORDS = {
 }
 
 
-def _parse_wealthx_text_to_dicts(text: str) -> List[Dict[str, Any]]:
-    """Parse extracted WealthX confirmation note text into dictionary rows.
-    
-    Supports:
-    1. Table Format with multi-row confirmation (e.g. DN 2026xxxxxxx)
-    2. Single Form Format (Confirmation Note with colon-separated key-values)
-    """
+def _find_confirmation_no(text: str) -> str:
     # 1. Settlement No. (Confirmation No. - supports DN for Buy, CN for Sell/Credit)
     conf_no = ""
     settle_match = re.search(
@@ -115,7 +109,10 @@ def _parse_wealthx_text_to_dicts(text: str) -> List[Dict[str, Any]]:
             conf_no = doc_match
         else:
             raise ValueError("ไม่พบเลขที่ใบยืนยัน (Settlement No.) ในเอกสาร PDF ของ WealthX")
+    return conf_no
 
+
+def _find_dates(text: str) -> tuple[str, Optional[str]]:
     # 2. Dates (supports both DD/MM/YYYY and YYYY-MM-DD ISO formats)
     trade_date = ""
     settlement_date = None
@@ -143,15 +140,19 @@ def _parse_wealthx_text_to_dicts(text: str) -> List[Dict[str, Any]]:
             trade_date = format_iso_date(trade_d)
         else:
             raise ValueError("ไม่พบวันที่ส่งคำสั่ง (Trade Date) ในเอกสาร PDF ของ WealthX")
+    return trade_date, settlement_date
 
+
+def _split_table_rows(text: str) -> tuple[re.Pattern, List[List[str]]]:
+    """A trade can run over several lines; one list of lines per trade."""
     # 3. Try Table Parsing (Multi-row line-based chunking)
     lines = text.split("\n")
     num_pattern = re.compile(r"([\d,]+\.\d{4})\s+([\d,]+\.\d{4})\s+([\d\.,]+)\s+([\d\.,]+)")
-    
+
     row_chunks = []
     current_chunk = []
     in_table = False
-    
+
     for line in lines:
         if num_pattern.search(line):
             if current_chunk:
@@ -166,121 +167,80 @@ def _parse_wealthx_text_to_dicts(text: str) -> List[Dict[str, Any]]:
                 break
             else:
                 current_chunk.append(line)
-                
+
     if current_chunk:
         row_chunks.append(current_chunk)
-        
-    items = []
-    curr = "THB"
-    
-    if row_chunks:
-        for line_idx, chunk in enumerate(row_chunks):
-            header_line = chunk[0]
-            m = num_pattern.search(header_line)
-            units = extract_financial_decimal(m.group(1)) or Decimal("0")
-            price = extract_financial_decimal(m.group(2)) or Decimal("0")
-            fee = extract_financial_decimal(m.group(3)) or Decimal("0")
-            net_amount = extract_financial_decimal(m.group(4)) or Decimal("0")
-            gross_amount = net_amount
-            
-            full_chunk_text = "\n".join(chunk)
-            
-            # Action
-            action = "BUY"
-            if any(w in full_chunk_text for w in ["SELL", "RED", "SWO", "ขายคืน", "สับเปลี่ยนออก"]) or (
-                "ขาย" in full_chunk_text and "ซื้อ" not in full_chunk_text
-            ):
-                action = "SELL"
-                
-            # Order ID (Reference No.) - 16 digits starting with 239 or fallback
-            order_id = ""
-            tokens = full_chunk_text.split()
-            for idx, tok in enumerate(tokens):
-                tok_clean = re.sub(r"\D", "", tok)
-                if tok_clean.startswith("239"):
-                    curr_id = tok_clean
-                    j = idx + 1
-                    while len(curr_id) < 16 and j < len(tokens):
-                        next_clean = re.sub(r"\D", "", tokens[j])
-                        if next_clean:
-                            curr_id += next_clean
-                        j += 1
-                    if len(curr_id) >= 16:
-                        order_id = curr_id[:16]
-                        break
-                    elif len(curr_id) >= 10:
-                        order_id = curr_id
-                        break
-                        
-            if not order_id:
-                digits_m = re.search(r"(?<!\d)(\d{14,18})(?!\d)", full_chunk_text)
-                if digits_m:
-                    order_id = digits_m.group(1)
-                else:
-                    order_id = f"{conf_no}_{line_idx}"
+    return num_pattern, row_chunks
 
-            # Symbol reconstruction
-            amc_pattern = r"(" + "|".join(KNOWN_AMCS) + r")"
-            amc_match = re.search(amc_pattern, header_line, re.IGNORECASE)
-            sym_part1 = ""
-            if amc_match:
-                before_amc = header_line[:amc_match.start()].strip()
-                sym_part1 = before_amc.split()[-1] if before_amc.split() else ""
-            else:
-                act_match = re.search(r"(?<![A-Za-z0-9])(BUY|SELL|SUB|RED)(?![A-Za-z0-9])", header_line)
-                if act_match:
-                    before_act = header_line[:act_match.start()].strip()
-                    sym_part1 = before_act.split()[-1] if before_act.split() else ""
 
-            sym_part2 = ""
-            for subsequent_line in chunk[1:]:
-                line_tokens = subsequent_line.split()
-                if line_tokens:
-                    cand = line_tokens[0]
-                    if any(c.isalpha() for c in cand) and not any(k in cand for k in KNOWN_AMCS + ["BUY", "SELL", "SUB"]):
-                        sym_part2 += cand
+def _find_order_id(conf_no: str, line_idx: int, full_chunk_text: str) -> str:
+    # Order ID (Reference No.) - 16 digits starting with 239 or fallback
+    order_id = ""
+    tokens = full_chunk_text.split()
+    for idx, tok in enumerate(tokens):
+        tok_clean = re.sub(r"\D", "", tok)
+        if tok_clean.startswith("239"):
+            curr_id = tok_clean
+            j = idx + 1
+            while len(curr_id) < 16 and j < len(tokens):
+                next_clean = re.sub(r"\D", "", tokens[j])
+                if next_clean:
+                    curr_id += next_clean
+                j += 1
+            if len(curr_id) >= 16:
+                order_id = curr_id[:16]
+                break
+            elif len(curr_id) >= 10:
+                order_id = curr_id
+                break
 
-            symbol = (sym_part1 + sym_part2).strip()
-            if not symbol or len(symbol) < 3:
-                for broad_m in re.finditer(r"(?<![A-Za-z0-9])(TLWORLD-X|TLNDQINCOME-UH-X|TLWORLDXUS-X|LHGRID|[A-Z0-9\-]{4,20})(?![A-Za-z0-9])", full_chunk_text):
-                    cand = broad_m.group(1).upper()
-                    if cand not in RESERVED_DOC_WORDS:
-                        symbol = cand
-                        break
-                if not symbol:
-                    symbol = "UNKNOWN"
+    if not order_id:
+        digits_m = re.search(r"(?<!\d)(\d{14,18})(?!\d)", full_chunk_text)
+        if digits_m:
+            order_id = digits_m.group(1)
+        else:
+            order_id = f"{conf_no}_{line_idx}"
+    return order_id
 
-            fp_raw = f"{conf_no}|{order_id}|{symbol}|{action}|{units}|{price}|{trade_date}|{net_amount}"
-            fingerprint = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
 
-            items.append({
-                "item_id": f"item_{uuid.uuid4().hex[:8]}",
-                "trade_date": trade_date,
-                "settlement_date": settlement_date,
-                "symbol": symbol,
-                "action": action,
-                "units": str(units),
-                "price": str(price),
-                "gross_amount": str(gross_amount),
-                "fees": {
-                    "commission": "0.00",
-                    "vat": "0.00",
-                    "other_fees": "0.00",
-                    "fee_currency": curr,
-                },
-                "net_amount": str(net_amount),
-                "currency": curr,
-                "exchange_rate": "1.0",
-                "confirmation_no": conf_no,
-                "order_id": order_id,
-                "source": "WEALTHX",
-                "fingerprint": fingerprint,
-                "line_index": line_idx,
-                "cash_adjusted": True,
-                "asset_type": "Fund",
-            })
-        return items
+def _find_symbol(chunk: List[str], header_line: str, full_chunk_text: str) -> str:
+    # Symbol reconstruction
+    amc_pattern = r"(" + "|".join(KNOWN_AMCS) + r")"
+    amc_match = re.search(amc_pattern, header_line, re.IGNORECASE)
+    sym_part1 = ""
+    if amc_match:
+        before_amc = header_line[:amc_match.start()].strip()
+        sym_part1 = before_amc.split()[-1] if before_amc.split() else ""
+    else:
+        act_match = re.search(r"(?<![A-Za-z0-9])(BUY|SELL|SUB|RED)(?![A-Za-z0-9])", header_line)
+        if act_match:
+            before_act = header_line[:act_match.start()].strip()
+            sym_part1 = before_act.split()[-1] if before_act.split() else ""
 
+    sym_part2 = ""
+    for subsequent_line in chunk[1:]:
+        line_tokens = subsequent_line.split()
+        if line_tokens:
+            cand = line_tokens[0]
+            if any(c.isalpha() for c in cand) and not any(k in cand for k in KNOWN_AMCS + ["BUY", "SELL", "SUB"]):
+                sym_part2 += cand
+
+    symbol = (sym_part1 + sym_part2).strip()
+    if not symbol or len(symbol) < 3:
+        for broad_m in re.finditer(r"(?<![A-Za-z0-9])(TLWORLD-X|TLNDQINCOME-UH-X|TLWORLDXUS-X|LHGRID|[A-Z0-9\-]{4,20})(?![A-Za-z0-9])", full_chunk_text):
+            cand = broad_m.group(1).upper()
+            if cand not in RESERVED_DOC_WORDS:
+                symbol = cand
+                break
+        if not symbol:
+            symbol = "UNKNOWN"
+    return symbol
+
+
+def _parse_form(
+    text: str, conf_no: str, trade_date: str, settlement_date: Optional[str], curr: str,
+) -> List[Dict[str, Any]]:
+    """One trade per PDF, written as labels and values."""
     # Fallback for Form Format (Single trade per PDF with explicit key-value fields)
     action = "BUY"
     tx_type_m = re.search(r"(?:ประเภทรายการ|Transaction\s*Type)[^:\n]*:?\s*([^\n]+)", text, re.IGNORECASE)
@@ -380,6 +340,76 @@ def _parse_wealthx_text_to_dicts(text: str) -> List[Dict[str, Any]]:
     }
 
     return [item_dict]
+
+
+def _parse_wealthx_text_to_dicts(text: str) -> List[Dict[str, Any]]:
+    """Parse extracted WealthX confirmation note text into dictionary rows.
+
+    Supports:
+    1. Table Format with multi-row confirmation (e.g. DN 2026xxxxxxx)
+    2. Single Form Format (Confirmation Note with colon-separated key-values)
+    """
+    conf_no = _find_confirmation_no(text)
+    trade_date, settlement_date = _find_dates(text)
+    num_pattern, row_chunks = _split_table_rows(text)
+
+    items = []
+    curr = "THB"
+
+    if row_chunks:
+        for line_idx, chunk in enumerate(row_chunks):
+            header_line = chunk[0]
+            m = num_pattern.search(header_line)
+            units = extract_financial_decimal(m.group(1)) or Decimal("0")
+            price = extract_financial_decimal(m.group(2)) or Decimal("0")
+            fee = extract_financial_decimal(m.group(3)) or Decimal("0")
+            net_amount = extract_financial_decimal(m.group(4)) or Decimal("0")
+            gross_amount = net_amount
+
+            full_chunk_text = "\n".join(chunk)
+
+            # Action
+            action = "BUY"
+            if any(w in full_chunk_text for w in ["SELL", "RED", "SWO", "ขายคืน", "สับเปลี่ยนออก"]) or (
+                "ขาย" in full_chunk_text and "ซื้อ" not in full_chunk_text
+            ):
+                action = "SELL"
+
+            order_id = _find_order_id(conf_no, line_idx, full_chunk_text)
+            symbol = _find_symbol(chunk, header_line, full_chunk_text)
+
+            fp_raw = f"{conf_no}|{order_id}|{symbol}|{action}|{units}|{price}|{trade_date}|{net_amount}"
+            fingerprint = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
+
+            items.append({
+                "item_id": f"item_{uuid.uuid4().hex[:8]}",
+                "trade_date": trade_date,
+                "settlement_date": settlement_date,
+                "symbol": symbol,
+                "action": action,
+                "units": str(units),
+                "price": str(price),
+                "gross_amount": str(gross_amount),
+                "fees": {
+                    "commission": "0.00",
+                    "vat": "0.00",
+                    "other_fees": "0.00",
+                    "fee_currency": curr,
+                },
+                "net_amount": str(net_amount),
+                "currency": curr,
+                "exchange_rate": "1.0",
+                "confirmation_no": conf_no,
+                "order_id": order_id,
+                "source": "WEALTHX",
+                "fingerprint": fingerprint,
+                "line_index": line_idx,
+                "cash_adjusted": True,
+                "asset_type": "Fund",
+            })
+        return items
+
+    return _parse_form(text, conf_no, trade_date, settlement_date, curr)
 
 
 class WealthXPdfParserAdapter(TradeDocumentParserPort):

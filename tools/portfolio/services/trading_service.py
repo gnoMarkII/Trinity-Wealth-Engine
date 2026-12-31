@@ -94,6 +94,227 @@ def _require_cash(state: PortfolioState, currency: Literal["THB", "USD"] = "THB"
     return cash
 
 
+def _new_ledger_row(
+    asset_type: str, action: str, units: float, price: float, currency: str, notes: str, paid_outside_cash: bool,
+    clean_sym: str, trade_fx: float, cost_native: Decimal, tx_id: str, ts_str: str,
+) -> Dict:
+    gross_str = f"{quantize_decimal(cost_native, MONEY_QUANTUM):f}"
+    net_str = gross_str
+    price_str = f"{Decimal(str(price)):f}" if "." in str(price) else f"{price:.2f}"
+
+    ledger_row: Dict = {
+        "Transaction_ID": tx_id,
+        "Timestamp": ts_str,
+        "Symbol": clean_sym,
+        "Action": action.upper(),
+        "Units": units_text(units),
+        "Price": price_str,
+        "Currency": currency,
+        "FX_Rate": f"{trade_fx:.4f}" if currency == "USD" else "",
+        "Cost_THB": "",
+        "Realized_PnL_THB": "",
+        "Notes": notes or "",
+        "Gross_Amount": gross_str,
+        "Commission": "0.00",
+        "VAT": "0.00",
+        "Other_Fees": "0.00",
+        "Net_Amount": net_str,
+        "Fee_Currency": currency,
+        "Confirmation_No": "",
+        "Settlement_Date": "",
+        "Source": "MANUAL",
+        "Fingerprint": "",
+        "Cash_Adjusted": "NO" if paid_outside_cash else "YES",
+        "Related_Transaction_ID": "",
+        "Asset_Type": asset_type,
+    }
+    return ledger_row
+
+
+def _buy(
+    asset_type: str, units: float, price: float, currency: str, bucket_id: Optional[str], paid_outside_cash: bool,
+    clean_sym: str, state: PortfolioState, trade_fx: float, cash: Holding, cost_native: Decimal,
+    total_cost_native: float, fx_rate_for_log: float, ts_str: str, ledger_row: Dict, holding: Optional[Holding],
+) -> str:
+    """Pay for it, open or enlarge the holding, and say what was done."""
+    if holding is not None and holding.status == "active":
+        holding_ccy = "USD" if (holding.avg_cost_usd is not None and holding.avg_cost_usd > 0) else "THB"
+        if currency == "USD" and holding_ccy == "THB":
+            raise ValueError(f"สินทรัพย์ {clean_sym} เป็นสินทรัพย์ THB อยู่แล้ว ไม่สามารถซื้อด้วย USD ได้")
+        if currency == "THB" and holding_ccy == "USD":
+            raise ValueError(f"สินทรัพย์ {clean_sym} มีสกุลเงินเป็น USD อยู่แล้ว ไม่สามารถทำรายการด้วย THB ได้")
+
+    if not paid_outside_cash:
+        if quantize_decimal(cash.units, MONEY_QUANTUM) < quantize_decimal(cost_native, MONEY_QUANTUM):
+            raise ValueError(f"Insufficient cash in CASH_{currency} (required: {total_cost_native:,.2f}, available: {cash.units:,.2f})")
+        cash.units = apply_cash_delta(cash.units, -quantize_decimal(cost_native, MONEY_QUANTUM))
+    cost_thb = quantize_decimal(cost_native * Decimal(str(fx_rate_for_log)), MONEY_QUANTUM)
+    ledger_row["Cost_THB"] = f"{cost_thb:.2f}"
+
+    if holding is None or holding.status == "archived":
+        if holding is None:
+            holding = Holding(
+                symbol=clean_sym,
+                asset_type=asset_type,
+                units=0.0,
+                bucket_id=bucket_id,
+            )
+            state.holdings.append(holding)
+        else:
+            holding.status = "active"
+            holding.archived_at = None
+            holding.units = 0.0
+            holding.price_as_of = None  # the price from before it was sold no longer counts
+
+        if currency == "USD":
+            holding.avg_cost_usd = price
+            holding.current_price_usd = price
+            holding.current_price_thb = round(price * trade_fx, _MONEY_DP)
+        else:
+            global_fx = state.fx_rates.get("USDTHB") or 0.0
+            holding.avg_cost_thb = price
+            holding.current_price_thb = price
+            holding.current_price_usd = round(price / global_fx, _MONEY_DP) if global_fx > 0 else None
+
+    old_units = holding.units
+    old_cost = (holding.avg_cost_usd if currency == "USD" else holding.avg_cost_thb) or 0.0
+    new_avg = calc_weighted_avg_cost(old_units, old_cost, units, price)
+    holding.units = to_decimal(holding.units) + to_decimal(units)
+
+    # A trade entered late must not replace a market price from after it
+    trade_day = ts_str[:10]
+    if currency == "USD":
+        holding.avg_cost_usd = new_avg
+    else:
+        holding.avg_cost_thb = new_avg
+    if holding.price_as_of is None or trade_day >= holding.price_as_of:
+        if currency == "USD":
+            holding.current_price_usd = price
+        else:
+            holding.current_price_thb = price
+        holding.price_as_of = trade_day
+
+    curr_prefix = "$" if currency == "USD" else "฿"
+    avg_text = f" (Avg cost updated to {curr_prefix}{new_avg:,.2f})" if old_units > _FLOAT_EPS else ""
+    res_str = f"[BUY] {clean_sym} {units_text(units)} units @ {curr_prefix}{price:,.2f}{avg_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+    return res_str
+
+
+def _sell(
+    units: float, price: float, currency: str, clean_sym: str, state: PortfolioState, cash: Holding,
+    cost_native: Decimal, fx_rate_for_log: float, ledger_row: Dict, holding: Optional[Holding],
+) -> str:
+    """Take the money in, make the holding smaller or close it, and say what was done."""
+    if holding is None or holding.status == "archived" or holding.units <= _FLOAT_EPS:
+        raise ValueError(f"สินทรัพย์ {clean_sym} ไม่มีในพอร์ต หรือจำนวนหน่วยเป็น 0")
+
+    holding_ccy = "USD" if (holding.avg_cost_usd is not None and holding.avg_cost_usd > 0) else "THB"
+    if currency == "USD" and holding_ccy == "THB":
+        raise ValueError(f"สินทรัพย์ {clean_sym} มี cost เป็น THB ไม่สามารถขายด้วย USD ได้")
+    if currency == "THB" and holding_ccy == "USD":
+        raise ValueError(f"สินทรัพย์ {clean_sym} มี cost เป็น USD ไม่สามารถขายด้วย THB ได้")
+
+    if to_decimal(units) > holding.units + _DEC_EPS:
+        raise ValueError(f"{clean_sym} มีไม่พอขาย (ต้องการขาย {units_text(units)} หน่วย มีอยู่ {units_text(holding.units)} หน่วย)")
+
+    cash.units = apply_cash_delta(cash.units, quantize_decimal(cost_native, MONEY_QUANTUM))
+    avg_cost = (holding.avg_cost_usd if currency == "USD" else holding.avg_cost_thb) or 0.0
+    realized_pnl = calc_realized_pnl(avg_cost, units, price, fx_rate=fx_rate_for_log)
+    cost_basis_thb = quantize_decimal(
+        to_decimal(avg_cost) * to_decimal(units) * to_decimal(fx_rate_for_log), MONEY_QUANTUM
+    )
+
+    ledger_row["Cost_THB"] = f"{cost_basis_thb:.2f}"
+    ledger_row["Realized_PnL_THB"] = f"{realized_pnl:.2f}"
+
+    holding.units = max(Decimal("0"), holding.units - to_decimal(units))
+    if holding.units <= _FLOAT_EPS:
+        close_holding(state, clean_sym)
+
+    sign = "+" if realized_pnl >= 0 else ""
+    res_str = f"[SELL] {clean_sym} {units_text(units)} units @ {price:,.2f} {currency} | Realized P/L: {sign}{realized_pnl:,.2f} {currency} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+    return res_str
+
+
+def _compare_with_ledger(
+    currency: str, clean_sym: str, existing_rows: List[Dict], ts_str: str, pre_trade_units: float,
+) -> Tuple[bool, bool]:
+    """Whether a later row of the symbol exists, and whether the rows explain the units held."""
+    # A trade dated before any existing row of the same symbol changes the
+    # chronological avg cost / realized P/L of later rows: replay the symbol.
+    # USD trades always replay so the holding's THB cost basis (historical FX)
+    # and a SELL's FX-inclusive realized P/L come from one code path (C1/C2).
+    is_out_of_order = any(
+        str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
+        and str(r.get("Timestamp") or r.get("timestamp") or "") > ts_str
+        for r in existing_rows
+    )
+    sym_existing = [
+        r for r in existing_rows
+        if str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
+    ]
+    # Replay only when the ledger fully backs the pre-trade holding; holdings from
+    # manual import/correction or pre-ledger history would otherwise be overwritten
+    # (or deleted) by a ledger-only replay. Those keep the incremental path and are
+    # valued at current FX (cost_basis_thb=None -> CURRENT_FX flag).
+    try:
+        _, ledger_units, *_ = replay_symbol_ledger(
+            [dict(r) for r in sym_existing], clean_sym, currency
+        )
+        ledger_backed = abs(to_decimal(ledger_units) - to_decimal(pre_trade_units)) <= _DEC_EPS
+    except ValueError:
+        ledger_backed = False
+    return is_out_of_order, ledger_backed
+
+
+def _replay_symbol(
+    action: str, units: float, price: float, currency: str, clean_sym: str, state: PortfolioState,
+    existing_rows: List[Dict], cash: Holding, tx_id: str, ledger_row: Dict, res_str, is_out_of_order: bool,
+) -> Tuple[List[Dict], Dict, str, LedgerChange]:
+    """Work the symbol out again from its rows, this trade included."""
+    all_rows = list(existing_rows) + [ledger_row]
+    sym_rows = [
+        r for r in all_rows
+        if str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
+    ]
+    updated_sym_rows, final_units, final_avg, _, final_cost_thb = replay_symbol_ledger(sym_rows, clean_sym, currency)
+    row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
+    all_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in all_rows]
+    ledger_row = row_map[tx_id]
+    holding = _find_holding(state, clean_sym)
+    if final_units > _FLOAT_EPS:
+        if holding is not None:
+            holding.units = final_units
+            if currency == "USD":
+                holding.avg_cost_usd = final_avg
+                holding.cost_basis_thb = final_cost_thb
+            else:
+                holding.avg_cost_thb = final_avg
+    elif holding is not None:
+        close_holding(state, clean_sym)
+    replay_tag = " (backdated, replayed)" if is_out_of_order else ""
+    if action == "buy":
+        curr_prefix = "$" if currency == "USD" else "฿"
+        avg_text = (
+            f" (Avg cost updated to {curr_prefix}{final_avg:,.2f})" if final_units > units + _FLOAT_EPS else ""
+        )
+        res_str = (
+            f"[BUY] {clean_sym} {units_text(units)} units @ {curr_prefix}{price:,.2f}{replay_tag}{avg_text} | "
+            f"CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+        )
+    if action == "sell":
+        replayed_pnl = float(ledger_row.get("Realized_PnL_THB") or 0.0)
+        fx_part = str(ledger_row.get("Realized_FX_PnL_THB") or "").strip()
+        fx_text = f" (FX {float(fx_part):+,.2f})" if fx_part else ""
+        sign = "+" if replayed_pnl >= 0 else ""
+        res_str = (
+            f"[SELL] {clean_sym} {units_text(units)} units @ {price:,.2f} {currency}{replay_tag} | "
+            f"Realized P/L: {sign}{replayed_pnl:,.2f} THB{fx_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+        )
+    ledger_change = LedgerChange(kind="replace_all", rows=all_rows, tx_id=tx_id)
+    return all_rows, ledger_row, res_str, ledger_change
+
+
 class PortfolioTradingService:
     """Handles Trade execution, Batch holdings import, Holding edits/removals, and Price/FX sync."""
 
@@ -178,6 +399,29 @@ class PortfolioTradingService:
         )
         return state
 
+    def _trade_fx_rate(
+        self, currency: str, exchange_rate: Optional[float], date: Optional[str], state: PortfolioState,
+        is_backdate: bool,
+    ) -> float:
+        """The rate of this trade: given, else from the market; a guess is never used."""
+        if exchange_rate is not None and exchange_rate > 0:
+            trade_fx = float(exchange_rate)
+            if not is_backdate:
+                state.fx_rates["USDTHB"] = trade_fx
+        elif currency == "USD":
+            rate_val, fx_source = self.price_provider.fetch_fx_rate(date_str=date, fallback_rate=None)
+            if fx_source not in ("historical", "live") or not rate_val or rate_val <= 0:
+                raise ValueError(
+                    "ดึงอัตรา USDTHB จากตลาดไม่สำเร็จ (source=fallback) — "
+                    "กรุณาระบุ exchange_rate ของรายการนี้ด้วยตนเอง"
+                )
+            trade_fx = float(rate_val)
+            if not is_backdate:
+                state.fx_rates["USDTHB"] = trade_fx
+        else:
+            trade_fx = 1.0
+        return trade_fx
+
     def _execute_trade_internal(
         self,
         symbol: str,
@@ -220,22 +464,7 @@ class PortfolioTradingService:
             today_str = _now_iso()[:10]
             is_backdate = bool(date and date.strip() and date.strip() < today_str)
 
-            if exchange_rate is not None and exchange_rate > 0:
-                trade_fx = float(exchange_rate)
-                if not is_backdate:
-                    state.fx_rates["USDTHB"] = trade_fx
-            elif currency == "USD":
-                rate_val, fx_source = self.price_provider.fetch_fx_rate(date_str=date, fallback_rate=None)
-                if fx_source not in ("historical", "live") or not rate_val or rate_val <= 0:
-                    raise ValueError(
-                        "ดึงอัตรา USDTHB จากตลาดไม่สำเร็จ (source=fallback) — "
-                        "กรุณาระบุ exchange_rate ของรายการนี้ด้วยตนเอง"
-                    )
-                trade_fx = float(rate_val)
-                if not is_backdate:
-                    state.fx_rates["USDTHB"] = trade_fx
-            else:
-                trade_fx = 1.0
+            trade_fx = self._trade_fx_rate(currency, exchange_rate, date, state, is_backdate)
 
             if currency == "USD":
                 seed_fx_if_missing(state, trade_fx)
@@ -247,202 +476,38 @@ class PortfolioTradingService:
             tx_id = f"tx_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
             ts_str = f"{date.strip()} 12:00:00" if date and date.strip() else _now_iso().replace("T", " ")
 
-            gross_str = f"{quantize_decimal(cost_native, MONEY_QUANTUM):f}"
-            net_str = gross_str
-            price_str = f"{Decimal(str(price)):f}" if "." in str(price) else f"{price:.2f}"
-
-            ledger_row: Dict = {
-                "Transaction_ID": tx_id,
-                "Timestamp": ts_str,
-                "Symbol": clean_sym,
-                "Action": action.upper(),
-                "Units": units_text(units),
-                "Price": price_str,
-                "Currency": currency,
-                "FX_Rate": f"{trade_fx:.4f}" if currency == "USD" else "",
-                "Cost_THB": "",
-                "Realized_PnL_THB": "",
-                "Notes": notes or "",
-                "Gross_Amount": gross_str,
-                "Commission": "0.00",
-                "VAT": "0.00",
-                "Other_Fees": "0.00",
-                "Net_Amount": net_str,
-                "Fee_Currency": currency,
-                "Confirmation_No": "",
-                "Settlement_Date": "",
-                "Source": "MANUAL",
-                "Fingerprint": "",
-                "Cash_Adjusted": "NO" if paid_outside_cash else "YES",
-                "Related_Transaction_ID": "",
-                "Asset_Type": asset_type,
-            }
+            ledger_row = _new_ledger_row(
+                asset_type, action, units, price, currency, notes, paid_outside_cash, clean_sym, trade_fx,
+                cost_native, tx_id, ts_str,
+            )
 
             holding = _find_holding(state, clean_sym)
             pre_trade_units = holding.units if holding is not None and holding.status == "active" else 0.0
 
             if action == "buy":
-                if holding is not None and holding.status == "active":
-                    holding_ccy = "USD" if (holding.avg_cost_usd is not None and holding.avg_cost_usd > 0) else "THB"
-                    if currency == "USD" and holding_ccy == "THB":
-                        raise ValueError(f"สินทรัพย์ {clean_sym} เป็นสินทรัพย์ THB อยู่แล้ว ไม่สามารถซื้อด้วย USD ได้")
-                    if currency == "THB" and holding_ccy == "USD":
-                        raise ValueError(f"สินทรัพย์ {clean_sym} มีสกุลเงินเป็น USD อยู่แล้ว ไม่สามารถทำรายการด้วย THB ได้")
-
-                if not paid_outside_cash:
-                    if quantize_decimal(cash.units, MONEY_QUANTUM) < quantize_decimal(cost_native, MONEY_QUANTUM):
-                        raise ValueError(f"Insufficient cash in CASH_{currency} (required: {total_cost_native:,.2f}, available: {cash.units:,.2f})")
-                    cash.units = apply_cash_delta(cash.units, -quantize_decimal(cost_native, MONEY_QUANTUM))
-                cost_thb = quantize_decimal(cost_native * Decimal(str(fx_rate_for_log)), MONEY_QUANTUM)
-                ledger_row["Cost_THB"] = f"{cost_thb:.2f}"
-
-                if holding is None or holding.status == "archived":
-                    if holding is None:
-                        holding = Holding(
-                            symbol=clean_sym,
-                            asset_type=asset_type,
-                            units=0.0,
-                            bucket_id=bucket_id,
-                        )
-                        state.holdings.append(holding)
-                    else:
-                        holding.status = "active"
-                        holding.archived_at = None
-                        holding.units = 0.0
-                        holding.price_as_of = None  # the price from before it was sold no longer counts
-
-                    if currency == "USD":
-                        holding.avg_cost_usd = price
-                        holding.current_price_usd = price
-                        holding.current_price_thb = round(price * trade_fx, _MONEY_DP)
-                    else:
-                        global_fx = state.fx_rates.get("USDTHB") or 0.0
-                        holding.avg_cost_thb = price
-                        holding.current_price_thb = price
-                        holding.current_price_usd = round(price / global_fx, _MONEY_DP) if global_fx > 0 else None
-
-                old_units = holding.units
-                old_cost = (holding.avg_cost_usd if currency == "USD" else holding.avg_cost_thb) or 0.0
-                new_avg = calc_weighted_avg_cost(old_units, old_cost, units, price)
-                holding.units = to_decimal(holding.units) + to_decimal(units)
-
-                # A trade entered late must not replace a market price from after it
-                trade_day = ts_str[:10]
-                if currency == "USD":
-                    holding.avg_cost_usd = new_avg
-                else:
-                    holding.avg_cost_thb = new_avg
-                if holding.price_as_of is None or trade_day >= holding.price_as_of:
-                    if currency == "USD":
-                        holding.current_price_usd = price
-                    else:
-                        holding.current_price_thb = price
-                    holding.price_as_of = trade_day
-
-                curr_prefix = "$" if currency == "USD" else "฿"
-                avg_text = f" (Avg cost updated to {curr_prefix}{new_avg:,.2f})" if old_units > _FLOAT_EPS else ""
-                res_str = f"[BUY] {clean_sym} {units_text(units)} units @ {curr_prefix}{price:,.2f}{avg_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
+                res_str = _buy(
+                    asset_type, units, price, currency, bucket_id, paid_outside_cash, clean_sym, state, trade_fx,
+                    cash, cost_native, total_cost_native, fx_rate_for_log, ts_str, ledger_row, holding,
+                )
 
             elif action == "sell":
-                if holding is None or holding.status == "archived" or holding.units <= _FLOAT_EPS:
-                    raise ValueError(f"สินทรัพย์ {clean_sym} ไม่มีในพอร์ต หรือจำนวนหน่วยเป็น 0")
-
-                holding_ccy = "USD" if (holding.avg_cost_usd is not None and holding.avg_cost_usd > 0) else "THB"
-                if currency == "USD" and holding_ccy == "THB":
-                    raise ValueError(f"สินทรัพย์ {clean_sym} มี cost เป็น THB ไม่สามารถขายด้วย USD ได้")
-                if currency == "THB" and holding_ccy == "USD":
-                    raise ValueError(f"สินทรัพย์ {clean_sym} มี cost เป็น USD ไม่สามารถขายด้วย THB ได้")
-
-                if to_decimal(units) > holding.units + _DEC_EPS:
-                    raise ValueError(f"{clean_sym} มีไม่พอขาย (ต้องการขาย {units_text(units)} หน่วย มีอยู่ {units_text(holding.units)} หน่วย)")
-
-                cash.units = apply_cash_delta(cash.units, quantize_decimal(cost_native, MONEY_QUANTUM))
-                avg_cost = (holding.avg_cost_usd if currency == "USD" else holding.avg_cost_thb) or 0.0
-                realized_pnl = calc_realized_pnl(avg_cost, units, price, fx_rate=fx_rate_for_log)
-                cost_basis_thb = quantize_decimal(
-                    to_decimal(avg_cost) * to_decimal(units) * to_decimal(fx_rate_for_log), MONEY_QUANTUM
+                res_str = _sell(
+                    units, price, currency, clean_sym, state, cash, cost_native, fx_rate_for_log, ledger_row,
+                    holding,
                 )
-
-                ledger_row["Cost_THB"] = f"{cost_basis_thb:.2f}"
-                ledger_row["Realized_PnL_THB"] = f"{realized_pnl:.2f}"
-
-                holding.units = max(Decimal("0"), holding.units - to_decimal(units))
-                if holding.units <= _FLOAT_EPS:
-                    close_holding(state, clean_sym)
-
-                sign = "+" if realized_pnl >= 0 else ""
-                res_str = f"[SELL] {clean_sym} {units_text(units)} units @ {price:,.2f} {currency} | Realized P/L: {sign}{realized_pnl:,.2f} {currency} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
-
-            # A trade dated before any existing row of the same symbol changes the
-            # chronological avg cost / realized P/L of later rows: replay the symbol.
-            # USD trades always replay so the holding's THB cost basis (historical FX)
-            # and a SELL's FX-inclusive realized P/L come from one code path (C1/C2).
-            is_out_of_order = any(
-                str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
-                and str(r.get("Timestamp") or r.get("timestamp") or "") > ts_str
-                for r in existing_rows
+            is_out_of_order, ledger_backed = _compare_with_ledger(
+                currency, clean_sym, existing_rows, ts_str, pre_trade_units,
             )
-            sym_existing = [
-                r for r in existing_rows
-                if str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
-            ]
-            # Replay only when the ledger fully backs the pre-trade holding; holdings from
-            # manual import/correction or pre-ledger history would otherwise be overwritten
-            # (or deleted) by a ledger-only replay. Those keep the incremental path and are
-            # valued at current FX (cost_basis_thb=None -> CURRENT_FX flag).
-            try:
-                _, ledger_units, *_ = replay_symbol_ledger(
-                    [dict(r) for r in sym_existing], clean_sym, currency
-                )
-                ledger_backed = abs(to_decimal(ledger_units) - to_decimal(pre_trade_units)) <= _DEC_EPS
-            except ValueError:
-                ledger_backed = False
             needs_replay = ledger_backed and (currency == "USD" or is_out_of_order)
             if not ledger_backed and currency == "USD":
                 live_holding = _find_holding(state, clean_sym)
                 if live_holding is not None:
                     live_holding.cost_basis_thb = None
             if needs_replay:
-                all_rows = list(existing_rows) + [ledger_row]
-                sym_rows = [
-                    r for r in all_rows
-                    if str(r.get("Symbol") or r.get("symbol") or "").strip().upper() == clean_sym
-                ]
-                updated_sym_rows, final_units, final_avg, _, final_cost_thb = replay_symbol_ledger(sym_rows, clean_sym, currency)
-                row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
-                all_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in all_rows]
-                ledger_row = row_map[tx_id]
-                holding = _find_holding(state, clean_sym)
-                if final_units > _FLOAT_EPS:
-                    if holding is not None:
-                        holding.units = final_units
-                        if currency == "USD":
-                            holding.avg_cost_usd = final_avg
-                            holding.cost_basis_thb = final_cost_thb
-                        else:
-                            holding.avg_cost_thb = final_avg
-                elif holding is not None:
-                    close_holding(state, clean_sym)
-                replay_tag = " (backdated, replayed)" if is_out_of_order else ""
-                if action == "buy":
-                    curr_prefix = "$" if currency == "USD" else "฿"
-                    avg_text = (
-                        f" (Avg cost updated to {curr_prefix}{final_avg:,.2f})" if final_units > units + _FLOAT_EPS else ""
-                    )
-                    res_str = (
-                        f"[BUY] {clean_sym} {units_text(units)} units @ {curr_prefix}{price:,.2f}{replay_tag}{avg_text} | "
-                        f"CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
-                    )
-                if action == "sell":
-                    replayed_pnl = float(ledger_row.get("Realized_PnL_THB") or 0.0)
-                    fx_part = str(ledger_row.get("Realized_FX_PnL_THB") or "").strip()
-                    fx_text = f" (FX {float(fx_part):+,.2f})" if fx_part else ""
-                    sign = "+" if replayed_pnl >= 0 else ""
-                    res_str = (
-                        f"[SELL] {clean_sym} {units_text(units)} units @ {price:,.2f} {currency}{replay_tag} | "
-                        f"Realized P/L: {sign}{replayed_pnl:,.2f} THB{fx_text} | CASH_{currency} คงเหลือ: {cash.units:,.2f} {currency}"
-                    )
-                ledger_change = LedgerChange(kind="replace_all", rows=all_rows, tx_id=tx_id)
+                all_rows, ledger_row, res_str, ledger_change = _replay_symbol(
+                    action, units, price, currency, clean_sym, state, existing_rows, cash, tx_id, ledger_row,
+                    res_str, is_out_of_order,
+                )
             else:
                 all_rows = list(existing_rows) + [ledger_row]
                 ledger_change = LedgerChange(kind="append", row=ledger_row, tx_id=tx_id)

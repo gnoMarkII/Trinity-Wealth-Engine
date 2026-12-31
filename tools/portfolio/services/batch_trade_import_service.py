@@ -48,6 +48,223 @@ def _require_cash(state: PortfolioState, currency: str) -> Holding:
     return h
 
 
+def _known_trades(existing_rows: List[dict]) -> Tuple[dict, set[tuple], Set[str]]:
+    """Trades already in the ledger, by order, by the old natural key and by fingerprint. Voided ones do not count."""
+    # 1. Map existing active transactions by (Confirmation_No, Order_ID)
+    # Voided transactions and reversal records are excluded so deleted/voided trades can be re-imported
+    existing_identity_map = extract_active_ledger_identities(existing_rows)
+
+    voided_target_ids = {
+        str(r.get("Related_Transaction_ID") or "").strip()
+        for r in existing_rows
+        if str(r.get("Action") or "").strip().upper().startswith("VOID_") and r.get("Related_Transaction_ID")
+    }
+
+    # Legacy natural key map for active rows migrated from old ledgers without Order_ID
+    legacy_existing_keys = {
+        (
+            str(r.get("Confirmation_No") or "").strip(),
+            str(r.get("Symbol") or "").strip().upper(),
+            str(r.get("Action") or "").strip().upper(),
+            str(r.get("Units") or "").strip(),
+            str(r.get("Price") or "").strip(),
+            str(r.get("Timestamp") or "")[:10].strip(),
+        )
+        for r in existing_rows
+        if r.get("Confirmation_No")
+        and not str(r.get("Order_ID") or "").strip()
+        and not str(r.get("Action") or "").strip().upper().startswith("VOID_")
+        and str(r.get("Transaction_ID") or "").strip() not in voided_target_ids
+    }
+
+    existing_fps = {
+        str(r.get("Fingerprint") or "").strip()
+        for r in existing_rows
+        if r.get("Fingerprint")
+        and not str(r.get("Action") or "").strip().upper().startswith("VOID_")
+        and str(r.get("Transaction_ID") or "").strip() not in voided_target_ids
+    }
+    return existing_identity_map, legacy_existing_keys, existing_fps
+
+
+def _find_new_items(
+    items: List[TradeImportItem], existing_identity_map: dict, legacy_existing_keys: set[tuple],
+    existing_fps: Set[str],
+) -> List[TradeImportItem]:
+    """Leave out what is known already; the same order with other figures is an error."""
+    # 2. Check for intra-batch duplicates and conflicts
+    batch_identity_map: dict = {}
+    batch_fps: Set[str] = set()
+    valid_items: List[TradeImportItem] = []
+
+    for item in items:
+        c_no = item.confirmation_no.strip()
+        o_id = (item.order_id or "").strip()
+
+        if not o_id and item.source.upper() in ("DIME", "WEALTHX"):
+            src_label = "WealthX" if item.source.upper() == "WEALTHX" else "Dime"
+            raise ValueError(f"รายการ {item.symbol} ขาด Order ID ไม่สามารถระบุตัวตนของธุรกรรมได้ (ห้ามใช้ fallback line_index สำหรับ {src_label})")
+
+        identity_key = (c_no, o_id) if o_id else None
+
+        # Intra-batch conflict and deduplication
+        if identity_key and identity_key in batch_identity_map:
+            prev = batch_identity_map[identity_key]
+            # Check for financial conflict on identical order ID
+            if (
+                prev.symbol.strip().upper() != item.symbol.strip().upper()
+                or prev.action.strip().upper() != item.action.strip().upper()
+                or prev.units != item.units
+                or prev.price != item.price
+                or prev.net_amount != item.net_amount
+                or prev.fees.commission != item.fees.commission
+            ):
+                raise TradeReconciliationError(
+                    f"ตรวจพบ Conflict: มีคำสั่งซื้อขายซ้ำกันในเอกสาร (Confirmation: {c_no}, Order: {o_id}) แต่มียอดเงินหรือค่าธรรมเนียมขัดแย้งกัน"
+                )
+            # Exact duplicate across emails -> consolidate safely
+            log.info("Consolidating intra-batch duplicate trade %s (Conf: %s, Order: %s)", item.symbol, c_no, o_id)
+            continue
+
+        # Cross-check against existing ledger rows
+        if identity_key and identity_key in existing_identity_map:
+            ex = existing_identity_map[identity_key]
+            ex_sym = str(ex.get("Symbol") or "").strip().upper()
+            ex_act = str(ex.get("Action") or "").strip().upper()
+            ex_units = str(ex.get("Units") or "").strip()
+            ex_price = str(ex.get("Price") or "").strip()
+            ex_net = str(ex.get("Net_Amount") or "").strip()
+
+            if (
+                ex_sym != item.symbol.strip().upper()
+                or ex_act != item.action.strip().upper()
+                or (ex_units and ex_units != f"{item.units:g}")
+                or (ex_price and float(ex_price) != float(item.price))
+                or (ex_net and float(ex_net) != float(item.net_amount))
+            ):
+                raise TradeReconciliationError(
+                    f"ตรวจพบ Conflict กับ Ledger เดิม: คำสั่งซื้อขาย (Confirmation: {c_no}, Order: {o_id}) มีใน Ledger แล้วแต่ตัวเลขขัดแย้งกัน"
+                )
+            log.info("Skipping already imported identical trade %s (Conf: %s, Order: %s)", item.symbol, c_no, o_id)
+            continue
+
+        # Check if fingerprint or legacy natural key already present
+        if item.fingerprint in existing_fps:
+            log.info("Skipping already imported item %s (Conf: %s, FP: %s)", item.symbol, item.confirmation_no, item.fingerprint)
+            continue
+
+        legacy_k = (
+            c_no,
+            item.symbol.strip().upper(),
+            item.action.strip().upper(),
+            str(item.units).strip(),
+            str(item.price).strip(),
+            item.trade_date[:10].strip(),
+        )
+        if not o_id and legacy_k in legacy_existing_keys:
+            log.info("Skipping already imported legacy item %s (Conf: %s)", item.symbol, item.confirmation_no)
+            continue
+
+        if identity_key:
+            batch_identity_map[identity_key] = item
+        batch_fps.add(item.fingerprint)
+        valid_items.append(item)
+    return valid_items
+
+
+def _book_items(state: PortfolioState, valid_items: List[TradeImportItem]) -> Tuple[List[dict], Set[str]]:
+    """One ledger row per trade, and its money out of or into the cash."""
+    new_ledger_rows = []
+    touched_symbols: Set[str] = set()
+
+    for item in valid_items:
+        tx_id = f"tx_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        ts_str = f"{item.trade_date} 12:00:00" if len(item.trade_date) <= 10 else item.trade_date
+        clean_sym = item.symbol.strip().upper()
+        touched_symbols.add(clean_sym)
+
+        price_str = f"{item.price:f}".rstrip("0").rstrip(".") if "." in f"{item.price:f}" else f"{item.price:f}"
+        row_dict = {
+            "Transaction_ID": tx_id,
+            "Timestamp": ts_str,
+            "Symbol": clean_sym,
+            "Action": item.action.upper(),
+            "Units": f"{item.units:g}",
+            "Price": price_str,
+            "Currency": item.currency.upper(),
+            "FX_Rate": f"{item.exchange_rate:.4f}" if item.exchange_rate else "",
+            "Cost_THB": "",
+            "Realized_PnL_THB": "",
+            "Notes": f"{item.source} confirmation {item.confirmation_no}" if item.source else f"Confirmation {item.confirmation_no}",
+            "Gross_Amount": f"{item.gross_amount:.2f}",
+            "Commission": f"{item.fees.commission:.2f}",
+            "VAT": f"{item.fees.vat:.2f}",
+            "Other_Fees": f"{item.fees.other_fees:.2f}",
+            "Net_Amount": f"{item.net_amount:.2f}",
+            "Fee_Currency": item.fees.fee_currency.upper(),
+            "Confirmation_No": item.confirmation_no,
+            "Order_ID": item.order_id or "",
+            "Settlement_Date": item.settlement_date or "",
+            "Source": item.source,
+            "Fingerprint": item.fingerprint,
+            "Cash_Adjusted": "YES" if item.cash_adjusted else "NO",
+            "Related_Transaction_ID": "",
+        }
+        new_ledger_rows.append(row_dict)
+
+        # Cash adjustment by Net_Amount (incorporating fees)
+        if item.cash_adjusted:
+            cash = _require_cash(state, item.currency)
+            net_cash = Decimal(str(item.net_amount))
+            if item.action.upper() == "BUY":
+                cash.units = apply_cash_delta(cash.units, -net_cash)
+            elif item.action.upper() == "SELL":
+                cash.units = apply_cash_delta(cash.units, net_cash)
+    return new_ledger_rows, touched_symbols
+
+
+def _rebuild_holdings(
+    state: PortfolioState, valid_items: List[TradeImportItem], touched_symbols: Set[str],
+    all_ledger_rows: List[dict],
+) -> List[dict]:
+    """Work every touched symbol out again from its rows."""
+    # Replay all trades for touched symbols
+    for sym in touched_symbols:
+        sym_rows = [r for r in all_ledger_rows if (r.get("Symbol") or r.get("symbol")) == sym]
+        ccy = sym_rows[0].get("Currency") or sym_rows[0].get("currency") or "THB"
+        updated_sym_rows, final_units, final_avg, total_realized, final_cost_thb = replay_symbol_ledger(sym_rows, sym, ccy)
+
+        # Update row map
+        row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
+        all_ledger_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in all_ledger_rows]
+
+        h = _find_holding(state, sym)
+        item_asset_type = next((getattr(it, "asset_type", None) for it in valid_items if it.symbol.strip().upper() == sym and getattr(it, "asset_type", None)), None)
+        if not item_asset_type:
+            c_no = sym_rows[0].get("Confirmation_No") or sym_rows[0].get("confirmation_no") or ""
+            if str(c_no).startswith("DIMEMF"):
+                item_asset_type = "Fund"
+            else:
+                item_asset_type = "Stock"
+
+        if final_units > _FLOAT_EPS:
+            if h is None:
+                h = Holding(symbol=sym, asset_type=item_asset_type, units=final_units)
+                state.holdings.append(h)
+            h.units = final_units
+            h.status = "active"
+            h.archived_at = None
+            if ccy == "USD":
+                h.avg_cost_usd = final_avg
+                h.cost_basis_thb = final_cost_thb
+            else:
+                h.avg_cost_thb = final_avg
+        else:
+            if h:
+                close_holding(state, sym)
+    return all_ledger_rows
+
+
 class BatchTradeImportService:
     """Service for batch-importing external trades into the authoritative ledger."""
 
@@ -109,118 +326,8 @@ class BatchTradeImportService:
             state = uow.load_state()
             existing_rows = uow.read_trade_log_locked()
 
-            # 1. Map existing active transactions by (Confirmation_No, Order_ID)
-            # Voided transactions and reversal records are excluded so deleted/voided trades can be re-imported
-            existing_identity_map = extract_active_ledger_identities(existing_rows)
-
-            voided_target_ids = {
-                str(r.get("Related_Transaction_ID") or "").strip()
-                for r in existing_rows
-                if str(r.get("Action") or "").strip().upper().startswith("VOID_") and r.get("Related_Transaction_ID")
-            }
-
-            # Legacy natural key map for active rows migrated from old ledgers without Order_ID
-            legacy_existing_keys = {
-                (
-                    str(r.get("Confirmation_No") or "").strip(),
-                    str(r.get("Symbol") or "").strip().upper(),
-                    str(r.get("Action") or "").strip().upper(),
-                    str(r.get("Units") or "").strip(),
-                    str(r.get("Price") or "").strip(),
-                    str(r.get("Timestamp") or "")[:10].strip(),
-                )
-                for r in existing_rows
-                if r.get("Confirmation_No")
-                and not str(r.get("Order_ID") or "").strip()
-                and not str(r.get("Action") or "").strip().upper().startswith("VOID_")
-                and str(r.get("Transaction_ID") or "").strip() not in voided_target_ids
-            }
-
-            existing_fps = {
-                str(r.get("Fingerprint") or "").strip()
-                for r in existing_rows
-                if r.get("Fingerprint")
-                and not str(r.get("Action") or "").strip().upper().startswith("VOID_")
-                and str(r.get("Transaction_ID") or "").strip() not in voided_target_ids
-            }
-
-            # 2. Check for intra-batch duplicates and conflicts
-            batch_identity_map: dict = {}
-            batch_fps: Set[str] = set()
-            valid_items: List[TradeImportItem] = []
-
-            for item in items:
-                c_no = item.confirmation_no.strip()
-                o_id = (item.order_id or "").strip()
-
-                if not o_id and item.source.upper() in ("DIME", "WEALTHX"):
-                    src_label = "WealthX" if item.source.upper() == "WEALTHX" else "Dime"
-                    raise ValueError(f"รายการ {item.symbol} ขาด Order ID ไม่สามารถระบุตัวตนของธุรกรรมได้ (ห้ามใช้ fallback line_index สำหรับ {src_label})")
-
-                identity_key = (c_no, o_id) if o_id else None
-
-                # Intra-batch conflict and deduplication
-                if identity_key and identity_key in batch_identity_map:
-                    prev = batch_identity_map[identity_key]
-                    # Check for financial conflict on identical order ID
-                    if (
-                        prev.symbol.strip().upper() != item.symbol.strip().upper()
-                        or prev.action.strip().upper() != item.action.strip().upper()
-                        or prev.units != item.units
-                        or prev.price != item.price
-                        or prev.net_amount != item.net_amount
-                        or prev.fees.commission != item.fees.commission
-                    ):
-                        raise TradeReconciliationError(
-                            f"ตรวจพบ Conflict: มีคำสั่งซื้อขายซ้ำกันในเอกสาร (Confirmation: {c_no}, Order: {o_id}) แต่มียอดเงินหรือค่าธรรมเนียมขัดแย้งกัน"
-                        )
-                    # Exact duplicate across emails -> consolidate safely
-                    log.info("Consolidating intra-batch duplicate trade %s (Conf: %s, Order: %s)", item.symbol, c_no, o_id)
-                    continue
-
-                # Cross-check against existing ledger rows
-                if identity_key and identity_key in existing_identity_map:
-                    ex = existing_identity_map[identity_key]
-                    ex_sym = str(ex.get("Symbol") or "").strip().upper()
-                    ex_act = str(ex.get("Action") or "").strip().upper()
-                    ex_units = str(ex.get("Units") or "").strip()
-                    ex_price = str(ex.get("Price") or "").strip()
-                    ex_net = str(ex.get("Net_Amount") or "").strip()
-
-                    if (
-                        ex_sym != item.symbol.strip().upper()
-                        or ex_act != item.action.strip().upper()
-                        or (ex_units and ex_units != f"{item.units:g}")
-                        or (ex_price and float(ex_price) != float(item.price))
-                        or (ex_net and float(ex_net) != float(item.net_amount))
-                    ):
-                        raise TradeReconciliationError(
-                            f"ตรวจพบ Conflict กับ Ledger เดิม: คำสั่งซื้อขาย (Confirmation: {c_no}, Order: {o_id}) มีใน Ledger แล้วแต่ตัวเลขขัดแย้งกัน"
-                        )
-                    log.info("Skipping already imported identical trade %s (Conf: %s, Order: %s)", item.symbol, c_no, o_id)
-                    continue
-
-                # Check if fingerprint or legacy natural key already present
-                if item.fingerprint in existing_fps:
-                    log.info("Skipping already imported item %s (Conf: %s, FP: %s)", item.symbol, item.confirmation_no, item.fingerprint)
-                    continue
-
-                legacy_k = (
-                    c_no,
-                    item.symbol.strip().upper(),
-                    item.action.strip().upper(),
-                    str(item.units).strip(),
-                    str(item.price).strip(),
-                    item.trade_date[:10].strip(),
-                )
-                if not o_id and legacy_k in legacy_existing_keys:
-                    log.info("Skipping already imported legacy item %s (Conf: %s)", item.symbol, item.confirmation_no)
-                    continue
-
-                if identity_key:
-                    batch_identity_map[identity_key] = item
-                batch_fps.add(item.fingerprint)
-                valid_items.append(item)
+            existing_identity_map, legacy_existing_keys, existing_fps = _known_trades(existing_rows)
+            valid_items = _find_new_items(items, existing_identity_map, legacy_existing_keys, existing_fps)
 
             if not valid_items:
                 log.info("All %d items in batch are duplicates or already imported.", len(items))
@@ -243,89 +350,11 @@ class BatchTradeImportService:
                     _find_holding(state, batch_sym),
                 )
 
-            new_ledger_rows = []
-            touched_symbols: Set[str] = set()
-
-            for item in valid_items:
-                tx_id = f"tx_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
-                ts_str = f"{item.trade_date} 12:00:00" if len(item.trade_date) <= 10 else item.trade_date
-                clean_sym = item.symbol.strip().upper()
-                touched_symbols.add(clean_sym)
-
-                price_str = f"{item.price:f}".rstrip("0").rstrip(".") if "." in f"{item.price:f}" else f"{item.price:f}"
-                row_dict = {
-                    "Transaction_ID": tx_id,
-                    "Timestamp": ts_str,
-                    "Symbol": clean_sym,
-                    "Action": item.action.upper(),
-                    "Units": f"{item.units:g}",
-                    "Price": price_str,
-                    "Currency": item.currency.upper(),
-                    "FX_Rate": f"{item.exchange_rate:.4f}" if item.exchange_rate else "",
-                    "Cost_THB": "",
-                    "Realized_PnL_THB": "",
-                    "Notes": f"{item.source} confirmation {item.confirmation_no}" if item.source else f"Confirmation {item.confirmation_no}",
-                    "Gross_Amount": f"{item.gross_amount:.2f}",
-                    "Commission": f"{item.fees.commission:.2f}",
-                    "VAT": f"{item.fees.vat:.2f}",
-                    "Other_Fees": f"{item.fees.other_fees:.2f}",
-                    "Net_Amount": f"{item.net_amount:.2f}",
-                    "Fee_Currency": item.fees.fee_currency.upper(),
-                    "Confirmation_No": item.confirmation_no,
-                    "Order_ID": item.order_id or "",
-                    "Settlement_Date": item.settlement_date or "",
-                    "Source": item.source,
-                    "Fingerprint": item.fingerprint,
-                    "Cash_Adjusted": "YES" if item.cash_adjusted else "NO",
-                    "Related_Transaction_ID": "",
-                }
-                new_ledger_rows.append(row_dict)
-
-                # Cash adjustment by Net_Amount (incorporating fees)
-                if item.cash_adjusted:
-                    cash = _require_cash(state, item.currency)
-                    net_cash = Decimal(str(item.net_amount))
-                    if item.action.upper() == "BUY":
-                        cash.units = apply_cash_delta(cash.units, -net_cash)
-                    elif item.action.upper() == "SELL":
-                        cash.units = apply_cash_delta(cash.units, net_cash)
+            new_ledger_rows, touched_symbols = _book_items(state, valid_items)
 
             all_ledger_rows = list(existing_rows) + new_ledger_rows
 
-            # Replay all trades for touched symbols
-            for sym in touched_symbols:
-                sym_rows = [r for r in all_ledger_rows if (r.get("Symbol") or r.get("symbol")) == sym]
-                ccy = sym_rows[0].get("Currency") or sym_rows[0].get("currency") or "THB"
-                updated_sym_rows, final_units, final_avg, total_realized, final_cost_thb = replay_symbol_ledger(sym_rows, sym, ccy)
-
-                # Update row map
-                row_map = {r.get("Transaction_ID") or r.get("transaction_id"): r for r in updated_sym_rows}
-                all_ledger_rows = [row_map.get(r.get("Transaction_ID") or r.get("transaction_id"), r) for r in all_ledger_rows]
-
-                h = _find_holding(state, sym)
-                item_asset_type = next((getattr(it, "asset_type", None) for it in valid_items if it.symbol.strip().upper() == sym and getattr(it, "asset_type", None)), None)
-                if not item_asset_type:
-                    c_no = sym_rows[0].get("Confirmation_No") or sym_rows[0].get("confirmation_no") or ""
-                    if str(c_no).startswith("DIMEMF"):
-                        item_asset_type = "Fund"
-                    else:
-                        item_asset_type = "Stock"
-
-                if final_units > _FLOAT_EPS:
-                    if h is None:
-                        h = Holding(symbol=sym, asset_type=item_asset_type, units=final_units)
-                        state.holdings.append(h)
-                    h.units = final_units
-                    h.status = "active"
-                    h.archived_at = None
-                    if ccy == "USD":
-                        h.avg_cost_usd = final_avg
-                        h.cost_basis_thb = final_cost_thb
-                    else:
-                        h.avg_cost_thb = final_avg
-                else:
-                    if h:
-                        close_holding(state, sym)
+            all_ledger_rows = _rebuild_holdings(state, valid_items, touched_symbols, all_ledger_rows)
 
             state.summary.total_realized_profit_ytd = compute_realized_pnl_ytd(all_ledger_rows, _now_iso())
             recalc_all(state)

@@ -12,7 +12,6 @@ import logging
 from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 import uuid
 
-from tools.portfolio.domain.calculations import extract_active_ledger_identities
 from tools.portfolio.domain.models import (
     PortfolioState,
     TradeImportItem,
@@ -31,32 +30,129 @@ from tools.portfolio.ports.trade_ingestion_port import (
     TradeStagingPort,
 )
 from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort
+from ._confirmation_sync import _load_existing_ledger_identities
 from .batch_trade_import_service import BatchTradeImportService
 
 log = logging.getLogger(__name__)
 
 
-def _load_existing_ledger_identities(
-    portfolio_id: str,
-    repo: Optional[Any] = None,
-    history_store: Optional[SyncHistoryStorePort] = None,
-) -> Dict[Tuple[str, str], Dict[str, str]]:
-    """Load active, non-voided transactions keyed by (Confirmation_No, Order_ID)."""
-    if repo is not None:
-        try:
-            with repo.unit_of_work(portfolio_id) as uow:
-                rows = uow.read_trade_log_locked()
-                return extract_active_ledger_identities(rows)
-        except Exception as e:
-            log.warning("Could not load identities from repository unit of work for %s: %s", portfolio_id, e)
+def _item_to_dict(it: TradeImportItem) -> Dict[str, Any]:
+    price_str = f"{it.price:f}"
+    if "." in price_str:
+        price_str = price_str.rstrip("0").rstrip(".")
+    return {
+        "item_id": it.item_id,
+        "trade_date": it.trade_date,
+        "settlement_date": it.settlement_date,
+        "symbol": it.symbol,
+        "action": it.action,
+        "units": f"{it.units:g}",
+        "price": price_str,
+        "gross_amount": f"{it.gross_amount:.2f}",
+        "fees": {
+            "commission": f"{it.fees.commission:.2f}",
+            "vat": f"{it.fees.vat:.2f}",
+            "other_fees": f"{it.fees.other_fees:.2f}",
+            "fee_currency": it.fees.fee_currency,
+        },
+        "net_amount": f"{it.net_amount:.2f}",
+        "currency": it.currency,
+        "exchange_rate": f"{it.exchange_rate:.4f}" if it.exchange_rate else None,
+        "confirmation_no": it.confirmation_no,
+        "order_id": it.order_id,
+        "source": it.source,
+        "fingerprint": it.fingerprint,
+        "line_index": it.line_index,
+        "cash_adjusted": it.cash_adjusted,
+        "asset_type": getattr(it, "asset_type", "Fund"),
+    }
 
-    if history_store is not None:
-        try:
-            rows = history_store.read_trade_log_rows(portfolio_id)
-            return extract_active_ledger_identities(rows)
-        except Exception as e:
-            log.warning("Could not load existing trade log identities for %s: %s", portfolio_id, e)
-    return {}
+
+def _warning_for(meta: TradeDocumentMetadata, reason: str) -> Dict[str, Any]:
+    return {
+        "subject": meta.subject,
+        "message_id": meta.message_id,
+        "filename": "SCBAM Confirmation Email",
+        "received_at": meta.received_at,
+        "reason": reason,
+        "can_preview": True,
+    }
+
+
+def _reason_to_hold_back(raw_order: Any) -> str:
+    """Why an order must not be imported by itself; empty when it may."""
+    # Quarantine cancelled/failed or switch orders so they are never imported as BUY
+    if raw_order.action == "CANCEL":
+        return (
+            f"รายการถูกยกเลิกหรือไม่สำเร็จ ({raw_order.transaction_no}) "
+            "ระบบข้ามการนำเข้าโดยอัตโนมัติ"
+        )
+
+    if raw_order.action == "SWITCH" or raw_order.action not in ("BUY", "SELL"):
+        return (
+            f"รายการสับเปลี่ยนกองทุนหรือประเภทรายการที่ไม่รองรับ ({raw_order.action}: {raw_order.transaction_no}) "
+            "ถูกกักกันไม่นำเข้าอัตโนมัติ โปรดตรวจสอบและบันทึกจากรายงานทางการของ SCB Registrar"
+        )
+
+    # Always quarantine advance orders (ADV-): SCBAM Fund Click HTML emails only confirm
+    # order receipt (not execution/ATS debit) and SCBAM does not send cancellation emails.
+    if raw_order.transaction_no.upper().startswith("ADV-"):
+        return (
+            f"รายการคำสั่งล่วงหน้า (Advance Order: {raw_order.transaction_no}, วันที่มีผล {raw_order.effective_date}) "
+            "ถูกกักกัน (Quarantine) ไม่นำเข้าโดยอัตโนมัติ เนื่องจากอาจถูกยกเลิกหรือไม่มีการตัดเงินจริง "
+            "โปรดตรวจสอบกับรายงานทางการจาก SCB Registrar"
+        )
+    return ""
+
+
+def _import_item(raw_order: Any, nav_val: Any) -> TradeImportItem:
+    """The trade of an order: units are the amount paid divided by the fund's price."""
+    dec_nav = quantize_decimal(Decimal(str(nav_val)), PRICE_QUANTUM)
+    dec_amount = quantize_decimal(raw_order.amount, MONEY_QUANTUM)
+    dec_units = quantize_decimal(dec_amount / dec_nav, UNITS_QUANTUM)
+
+    return TradeImportItem(
+        item_id=str(uuid.uuid4()),
+        trade_date=raw_order.tx_date,
+        settlement_date=raw_order.effective_date,
+        symbol=raw_order.fund_code,
+        action=raw_order.action,
+        units=dec_units,
+        price=dec_nav,
+        gross_amount=dec_amount,
+        fees=TradeFeeBreakdown(commission=Decimal("0.00"), vat=Decimal("0.00"), other_fees=Decimal("0.00"), fee_currency="THB"),
+        net_amount=dec_amount,
+        currency="THB",
+        confirmation_no=f"SCB-FC-{raw_order.account_no}-{raw_order.effective_date.replace('-', '')}",
+        order_id=f"SCB-{raw_order.transaction_no}",
+        source="SCB",
+        fingerprint=f"scb_{raw_order.transaction_no}",
+        cash_adjusted=True,
+        asset_type="Fund",
+    )
+
+
+def _order_payload(meta: TradeDocumentMetadata, item: TradeImportItem, status_label: str, account_no: str) -> Dict[str, Any]:
+    return {
+        "item_id": item.item_id,
+        "email_id": meta.message_id,
+        "email_uid": meta.uid,
+        "email_subject": meta.subject,
+        "trade_date": item.trade_date,
+        "settlement_date": item.settlement_date,
+        "symbol": item.symbol,
+        "action": item.action,
+        "units": float(item.units),
+        "price": float(item.price),
+        "gross_amount": float(item.gross_amount),
+        "fees": float(item.fees.total_fees),
+        "net_amount": float(item.net_amount),
+        "currency": item.currency,
+        "order_id": item.order_id,
+        "confirmation_no": item.confirmation_no,
+        "status": status_label,
+        "account_no": account_no,
+    }
 
 
 class SCBAMSyncService:
@@ -126,37 +222,6 @@ class SCBAMSyncService:
         processed_emails = 0
         seen_order_ids: Set[str] = set()
 
-        def _item_to_dict(it: TradeImportItem) -> Dict[str, Any]:
-            price_str = f"{it.price:f}"
-            if "." in price_str:
-                price_str = price_str.rstrip("0").rstrip(".")
-            return {
-                "item_id": it.item_id,
-                "trade_date": it.trade_date,
-                "settlement_date": it.settlement_date,
-                "symbol": it.symbol,
-                "action": it.action,
-                "units": f"{it.units:g}",
-                "price": price_str,
-                "gross_amount": f"{it.gross_amount:.2f}",
-                "fees": {
-                    "commission": f"{it.fees.commission:.2f}",
-                    "vat": f"{it.fees.vat:.2f}",
-                    "other_fees": f"{it.fees.other_fees:.2f}",
-                    "fee_currency": it.fees.fee_currency,
-                },
-                "net_amount": f"{it.net_amount:.2f}",
-                "currency": it.currency,
-                "exchange_rate": f"{it.exchange_rate:.4f}" if it.exchange_rate else None,
-                "confirmation_no": it.confirmation_no,
-                "order_id": it.order_id,
-                "source": it.source,
-                "fingerprint": it.fingerprint,
-                "line_index": it.line_index,
-                "cash_adjusted": it.cash_adjusted,
-                "asset_type": getattr(it, "asset_type", "Fund"),
-            }
-
         for idx, meta in enumerate(email_metas):
             processed_emails += 1
             progress_pct = int((processed_emails / total_emails) * 100)
@@ -166,14 +231,7 @@ class SCBAMSyncService:
                 html_body = self.email_source.fetch_email_html_body(meta.uid or meta.message_id)
             except Exception as e:
                 log.warning("Could not fetch email body for %s: %s", meta.message_id, e)
-                w_payload = {
-                    "subject": meta.subject,
-                    "message_id": meta.message_id,
-                    "filename": "SCBAM Confirmation Email",
-                    "received_at": meta.received_at,
-                    "reason": f"ไม่สามารถอ่านอีเมล {meta.subject}: {str(e)}",
-                    "can_preview": True,
-                }
+                w_payload = _warning_for(meta, f"ไม่สามารถอ่านอีเมล {meta.subject}: {str(e)}")
                 accumulated_warnings.append(w_payload)
                 yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
                 continue
@@ -181,67 +239,9 @@ class SCBAMSyncService:
             if self.scbam_parser is None:
                 raise RuntimeError("ScbamHtmlParserPort is not configured on SCBAMSyncService")
             raw_order = self.scbam_parser.parse_html(html_body)
-            if not raw_order:
-                w_payload = {
-                    "subject": meta.subject,
-                    "message_id": meta.message_id,
-                    "filename": "SCBAM Confirmation Email",
-                    "received_at": meta.received_at,
-                    "reason": f"ไม่สามารถสกัดข้อมูลจากอีเมล: {meta.subject}",
-                    "can_preview": True,
-                }
-                accumulated_warnings.append(w_payload)
-                yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
-                continue
-
-            # Quarantine cancelled/failed or switch orders so they are never imported as BUY
-            if raw_order.action == "CANCEL":
-                w_payload = {
-                    "subject": meta.subject,
-                    "message_id": meta.message_id,
-                    "filename": "SCBAM Confirmation Email",
-                    "received_at": meta.received_at,
-                    "reason": (
-                        f"รายการถูกยกเลิกหรือไม่สำเร็จ ({raw_order.transaction_no}) "
-                        "ระบบข้ามการนำเข้าโดยอัตโนมัติ"
-                    ),
-                    "can_preview": True,
-                }
-                accumulated_warnings.append(w_payload)
-                yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
-                continue
-
-            if raw_order.action == "SWITCH" or raw_order.action not in ("BUY", "SELL"):
-                w_payload = {
-                    "subject": meta.subject,
-                    "message_id": meta.message_id,
-                    "filename": "SCBAM Confirmation Email",
-                    "received_at": meta.received_at,
-                    "reason": (
-                        f"รายการสับเปลี่ยนกองทุนหรือประเภทรายการที่ไม่รองรับ ({raw_order.action}: {raw_order.transaction_no}) "
-                        "ถูกกักกันไม่นำเข้าอัตโนมัติ โปรดตรวจสอบและบันทึกจากรายงานทางการของ SCB Registrar"
-                    ),
-                    "can_preview": True,
-                }
-                accumulated_warnings.append(w_payload)
-                yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
-                continue
-
-            # Always quarantine advance orders (ADV-): SCBAM Fund Click HTML emails only confirm
-            # order receipt (not execution/ATS debit) and SCBAM does not send cancellation emails.
-            if raw_order.transaction_no.upper().startswith("ADV-"):
-                w_payload = {
-                    "subject": meta.subject,
-                    "message_id": meta.message_id,
-                    "filename": "SCBAM Confirmation Email",
-                    "received_at": meta.received_at,
-                    "reason": (
-                        f"รายการคำสั่งล่วงหน้า (Advance Order: {raw_order.transaction_no}, วันที่มีผล {raw_order.effective_date}) "
-                        "ถูกกักกัน (Quarantine) ไม่นำเข้าโดยอัตโนมัติ เนื่องจากอาจถูกยกเลิกหรือไม่มีการตัดเงินจริง "
-                        "โปรดตรวจสอบกับรายงานทางการจาก SCB Registrar"
-                    ),
-                    "can_preview": True,
-                }
+            reason = _reason_to_hold_back(raw_order) if raw_order else f"ไม่สามารถสกัดข้อมูลจากอีเมล: {meta.subject}"
+            if reason:
+                w_payload = _warning_for(meta, reason)
                 accumulated_warnings.append(w_payload)
                 yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
                 continue
@@ -261,59 +261,22 @@ class SCBAMSyncService:
                 latest_nav_data = self.price_port.fetch_nav(fund_sym)
                 if latest_nav_data and latest_nav_data.nav > 0:
                     nav_val = latest_nav_data.nav
-                    w_payload = {
-                        "subject": meta.subject,
-                        "message_id": meta.message_id,
-                        "filename": "SCBAM Confirmation Email",
-                        "received_at": meta.received_at,
-                        "reason": f"ไม่พบราคา NAV วันที่ {eff_date} สำหรับ {fund_sym} จึงใช้ราคาล่าสุด {nav_val} แทน",
-                        "can_preview": True,
-                    }
+                    w_payload = _warning_for(
+                        meta, f"ไม่พบราคา NAV วันที่ {eff_date} สำหรับ {fund_sym} จึงใช้ราคาล่าสุด {nav_val} แทน"
+                    )
                     accumulated_warnings.append(w_payload)
                     yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
                 else:
-                    w_payload = {
-                        "subject": meta.subject,
-                        "message_id": meta.message_id,
-                        "filename": "SCBAM Confirmation Email",
-                        "received_at": meta.received_at,
-                        "reason": f"ไม่สามารถค้นหาราคา NAV สำหรับ {fund_sym} ในวันที่ {eff_date} ได้ ข้ามรายการนี้",
-                        "can_preview": True,
-                    }
+                    w_payload = _warning_for(
+                        meta, f"ไม่สามารถค้นหาราคา NAV สำหรับ {fund_sym} ในวันที่ {eff_date} ได้ ข้ามรายการนี้"
+                    )
                     accumulated_warnings.append(w_payload)
                     yield f"event: warning\ndata: {json.dumps(w_payload)}\n\n"
                     continue
 
-            dec_nav = quantize_decimal(Decimal(str(nav_val)), PRICE_QUANTUM)
-            dec_amount = quantize_decimal(raw_order.amount, MONEY_QUANTUM)
-            dec_units = quantize_decimal(dec_amount / dec_nav, UNITS_QUANTUM)
-
-            order_id = f"SCB-{raw_order.transaction_no}"
-            conf_no = f"SCB-FC-{raw_order.account_no}-{raw_order.effective_date.replace('-', '')}"
-
+            item = _import_item(raw_order, nav_val)
             # Check if exists in ledger
-            identity_key = (conf_no, order_id)
-            is_duplicate = identity_key in existing_identities
-
-            item = TradeImportItem(
-                item_id=str(uuid.uuid4()),
-                trade_date=raw_order.tx_date,
-                settlement_date=raw_order.effective_date,
-                symbol=fund_sym,
-                action=raw_order.action,
-                units=dec_units,
-                price=dec_nav,
-                gross_amount=dec_amount,
-                fees=TradeFeeBreakdown(commission=Decimal("0.00"), vat=Decimal("0.00"), other_fees=Decimal("0.00"), fee_currency="THB"),
-                net_amount=dec_amount,
-                currency="THB",
-                confirmation_no=conf_no,
-                order_id=order_id,
-                source="SCB",
-                fingerprint=f"scb_{raw_order.transaction_no}",
-                cash_adjusted=True,
-                asset_type="Fund",
-            )
+            is_duplicate = (item.confirmation_no, item.order_id) in existing_identities
 
             if is_duplicate:
                 dup_count += 1
@@ -323,26 +286,7 @@ class SCBAMSyncService:
                 status_label = "NEW"
                 staged_items.append(item)
 
-            order_payload = {
-                "item_id": item.item_id,
-                "email_id": meta.message_id,
-                "email_uid": meta.uid,
-                "email_subject": meta.subject,
-                "trade_date": item.trade_date,
-                "settlement_date": item.settlement_date,
-                "symbol": item.symbol,
-                "action": item.action,
-                "units": float(item.units),
-                "price": float(item.price),
-                "gross_amount": float(item.gross_amount),
-                "fees": float(item.fees.total_fees),
-                "net_amount": float(item.net_amount),
-                "currency": item.currency,
-                "order_id": item.order_id,
-                "confirmation_no": item.confirmation_no,
-                "status": status_label,
-                "account_no": raw_order.account_no,
-            }
+            order_payload = _order_payload(meta, item, status_label, raw_order.account_no)
             yield f"event: order\ndata: {json.dumps(order_payload)}\n\n"
 
         # Stage items for user commit review
@@ -402,33 +346,7 @@ class SCBAMSyncService:
             else:
                 raise ValueError(f"ไม่สามารถค้นหาราคา NAV สำหรับกองทุน {fund_sym} ในวันที่ {eff_date} ได้")
 
-        dec_nav = quantize_decimal(Decimal(str(nav_val)), PRICE_QUANTUM)
-        dec_amount = quantize_decimal(raw_order.amount, MONEY_QUANTUM)
-        dec_units = quantize_decimal(dec_amount / dec_nav, UNITS_QUANTUM)
-
-        order_id = f"SCB-{raw_order.transaction_no}"
-        conf_no = f"SCB-FC-{raw_order.account_no}-{raw_order.effective_date.replace('-', '')}"
-
-        item = TradeImportItem(
-            item_id=str(uuid.uuid4()),
-            trade_date=raw_order.tx_date,
-            settlement_date=raw_order.effective_date,
-            symbol=fund_sym,
-            action=raw_order.action,
-            units=dec_units,
-            price=dec_nav,
-            gross_amount=dec_amount,
-            fees=TradeFeeBreakdown(commission=Decimal("0.00"), vat=Decimal("0.00"), other_fees=Decimal("0.00"), fee_currency="THB"),
-            net_amount=dec_amount,
-            currency="THB",
-            confirmation_no=conf_no,
-            order_id=order_id,
-            source="SCB",
-            fingerprint=f"scb_{raw_order.transaction_no}",
-            cash_adjusted=True,
-            asset_type="Fund",
-        )
-
+        item = _import_item(raw_order, nav_val)
         scan_id = self.staging.stage_items([item], session_id=session_id)
         return scan_id, [item]
 

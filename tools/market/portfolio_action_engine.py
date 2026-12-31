@@ -179,6 +179,126 @@ class PortfolioActionVerdict(BaseModel):
     status: DataStatus = "available"
 
 
+def _reduce_or_stay_out(
+    scorecard: DeterministicScorecard, policy: PortfolioPolicy, current_price: float, san_ticker: str, stance: str,
+    local_currency: str, current_holding_value: float, current_weight_pct: float,
+) -> PortfolioActionVerdict:
+    if current_holding_value > 0:
+        shares = int(current_holding_value / current_price)
+        action_type = "EXIT_FULL" if scorecard.core_conviction_score < 4.0 else "TRIM_REDUCE"
+        return PortfolioActionVerdict(
+            ticker=san_ticker,
+            portfolio_id=policy.portfolio_id,
+            action=action_type,
+            security_stance=stance,
+            target_weight_pct=0.0,
+            current_weight_pct=round(current_weight_pct, 2),
+            proposed_order_weight_pct=round(-current_weight_pct, 2),
+            proposed_order_notional=round(current_holding_value, 2),
+            proposed_order_shares=shares,
+            currency=local_currency,
+            binding_constraints=["negative_security_stance:reduce_mandate"],
+            constraint_results=[
+                ConstraintCheckResult(
+                    constraint_name="security_stance_gate",
+                    passed=False,
+                    actual_value=scorecard.core_conviction_score,
+                    unit="score",
+                    binding_effect="reduce_or_exit_holding",
+                )
+            ],
+            action_reasoning=f"สัญญาณ Security Stance เป็น REDUCE — ปรับลดน้ำหนักหรือปิดสถานะทั้งหมดตามนโยบายควบคุมความเสี่ยง",
+        )
+    else:
+        return PortfolioActionVerdict(
+            ticker=san_ticker,
+            portfolio_id=policy.portfolio_id,
+            action="HOLD_UNCHANGED",
+            security_stance=stance,
+            target_weight_pct=0.0,
+            current_weight_pct=0.0,
+            currency=local_currency,
+            action_reasoning="ไม่มีสถานะถือครองเดิม และ Security Stance เป็น REDUCE — คงการไม่ลงทุน",
+        )
+
+
+def _limit_by_cash(
+    policy: PortfolioPolicy, total_portfolio_nav: float, current_cash: float, binding_constraints: list[str],
+    constraint_results: list[ConstraintCheckResult], weight_delta: float,
+) -> float:
+    # Constraint 1: Cash Buffer Constraint
+    min_cash_required = total_portfolio_nav * (policy.minimum_cash_buffer_pct / 100.0)
+    max_allocatable_cash = max(0.0, current_cash - min_cash_required)
+    raw_desired_notional = total_portfolio_nav * (weight_delta / 100.0)
+    capped_notional = min(raw_desired_notional, max_allocatable_cash)
+
+    cash_passed = capped_notional == raw_desired_notional
+    constraint_results.append(
+        ConstraintCheckResult(
+            constraint_name="minimum_cash_buffer",
+            passed=cash_passed,
+            limit_value=policy.minimum_cash_buffer_pct,
+            actual_value=round(current_cash / max(1.0, total_portfolio_nav) * 100.0, 1),
+            unit="%",
+            binding_effect="scaled_to_available_cash" if not cash_passed else None,
+        )
+    )
+    if not cash_passed:
+        binding_constraints.append(f"cash_buffer_constraint:min_{policy.minimum_cash_buffer_pct}%_required")
+    return capped_notional
+
+
+def _limit_by_sector(
+    policy: PortfolioPolicy, total_portfolio_nav: float, current_sector_value: float, binding_constraints: list[str],
+    constraint_results: list[ConstraintCheckResult], capped_notional: float,
+) -> float:
+    # Constraint 2: Sector Concentration Limit
+    max_sector_add = max(0.0, (total_portfolio_nav * (policy.max_sector_exposure_pct / 100.0)) - current_sector_value)
+    sector_passed = capped_notional <= max_sector_add
+    if capped_notional > max_sector_add:
+        capped_notional = max_sector_add
+        binding_constraints.append(f"sector_cap_constraint:max_{policy.max_sector_exposure_pct}%_sector_exposure")
+    constraint_results.append(
+        ConstraintCheckResult(
+            constraint_name="sector_concentration_cap",
+            passed=sector_passed,
+            limit_value=policy.max_sector_exposure_pct,
+            actual_value=round(current_sector_value / max(1.0, total_portfolio_nav) * 100.0, 1),
+            unit="%",
+            binding_effect="capped_at_sector_headroom" if not sector_passed else None,
+        )
+    )
+    return capped_notional
+
+
+def _limit_by_liquidity(
+    quant_signals: QuantSignals, policy: PortfolioPolicy, binding_constraints: list[str],
+    constraint_results: list[ConstraintCheckResult], capped_notional: float,
+) -> float:
+    """Proposed order / 20-day average traded value must stay under the policy limit."""
+    # Constraint 3: 20D ADTV Liquidity Constraint (Proposed Order Notional / 20D ADTV <= Limit)
+    adtv = quant_signals.adtv_local_currency
+    if adtv and adtv > 0:
+        max_adtv_order = adtv * policy.max_adtv_participation_rate
+        adtv_passed = capped_notional <= max_adtv_order
+        if capped_notional > max_adtv_order:
+            capped_notional = max_adtv_order
+            binding_constraints.append(
+                f"adtv_liquidity_cap:order_capped_at_{round(policy.max_adtv_participation_rate*100, 1)}%_of_20D_ADTV"
+            )
+        constraint_results.append(
+            ConstraintCheckResult(
+                constraint_name="adtv_participation_limit",
+                passed=adtv_passed,
+                limit_value=round(policy.max_adtv_participation_rate * 100, 1),
+                actual_value=round((capped_notional / adtv) * 100, 2),
+                unit="%",
+                binding_effect="scaled_to_adtv_limit" if not adtv_passed else None,
+            )
+        )
+    return capped_notional
+
+
 def compute_portfolio_action(
     ticker: str,
     market: Literal["TH", "US"],
@@ -262,43 +382,10 @@ def compute_portfolio_action(
 
     # 5. Stance Gate: If Security Stance is Negative (REDUCE)
     if stance == "REDUCE":
-        if current_holding_value > 0:
-            shares = int(current_holding_value / current_price)
-            action_type = "EXIT_FULL" if scorecard.core_conviction_score < 4.0 else "TRIM_REDUCE"
-            return PortfolioActionVerdict(
-                ticker=san_ticker,
-                portfolio_id=policy.portfolio_id,
-                action=action_type,
-                security_stance=stance,
-                target_weight_pct=0.0,
-                current_weight_pct=round(current_weight_pct, 2),
-                proposed_order_weight_pct=round(-current_weight_pct, 2),
-                proposed_order_notional=round(current_holding_value, 2),
-                proposed_order_shares=shares,
-                currency=local_currency,
-                binding_constraints=["negative_security_stance:reduce_mandate"],
-                constraint_results=[
-                    ConstraintCheckResult(
-                        constraint_name="security_stance_gate",
-                        passed=False,
-                        actual_value=scorecard.core_conviction_score,
-                        unit="score",
-                        binding_effect="reduce_or_exit_holding",
-                    )
-                ],
-                action_reasoning=f"สัญญาณ Security Stance เป็น REDUCE — ปรับลดน้ำหนักหรือปิดสถานะทั้งหมดตามนโยบายควบคุมความเสี่ยง",
-            )
-        else:
-            return PortfolioActionVerdict(
-                ticker=san_ticker,
-                portfolio_id=policy.portfolio_id,
-                action="HOLD_UNCHANGED",
-                security_stance=stance,
-                target_weight_pct=0.0,
-                current_weight_pct=0.0,
-                currency=local_currency,
-                action_reasoning="ไม่มีสถานะถือครองเดิม และ Security Stance เป็น REDUCE — คงการไม่ลงทุน",
-            )
+        return _reduce_or_stay_out(
+            scorecard, policy, current_price, san_ticker, stance, local_currency, current_holding_value,
+            current_weight_pct,
+        )
 
     # 6. Stance Gate: If Security Stance is Neutral / Non-Buyable (HOLD_WAIT, INSUFFICIENT_DATA)
     if stance not in ("ACCUMULATE_NOW", "ACCUMULATE_ON_DIP", "BREAKOUT_BUY"):
@@ -336,63 +423,15 @@ def compute_portfolio_action(
             action_reasoning=f"สัดส่วนปัจจุบัน ({current_weight_pct:.1f}%) บรรลุเป้าหมายตาม Policy ({target_weight:.1f}%) เรียบร้อยแล้ว",
         )
 
-    # Constraint 1: Cash Buffer Constraint
-    min_cash_required = total_portfolio_nav * (policy.minimum_cash_buffer_pct / 100.0)
-    max_allocatable_cash = max(0.0, current_cash - min_cash_required)
-    raw_desired_notional = total_portfolio_nav * (weight_delta / 100.0)
-    capped_notional = min(raw_desired_notional, max_allocatable_cash)
-    
-    cash_passed = capped_notional == raw_desired_notional
-    constraint_results.append(
-        ConstraintCheckResult(
-            constraint_name="minimum_cash_buffer",
-            passed=cash_passed,
-            limit_value=policy.minimum_cash_buffer_pct,
-            actual_value=round(current_cash / max(1.0, total_portfolio_nav) * 100.0, 1),
-            unit="%",
-            binding_effect="scaled_to_available_cash" if not cash_passed else None,
-        )
+    capped_notional = _limit_by_cash(
+        policy, total_portfolio_nav, current_cash, binding_constraints, constraint_results, weight_delta,
     )
-    if not cash_passed:
-        binding_constraints.append(f"cash_buffer_constraint:min_{policy.minimum_cash_buffer_pct}%_required")
-
-    # Constraint 2: Sector Concentration Limit
-    max_sector_add = max(0.0, (total_portfolio_nav * (policy.max_sector_exposure_pct / 100.0)) - current_sector_value)
-    sector_passed = capped_notional <= max_sector_add
-    if capped_notional > max_sector_add:
-        capped_notional = max_sector_add
-        binding_constraints.append(f"sector_cap_constraint:max_{policy.max_sector_exposure_pct}%_sector_exposure")
-    constraint_results.append(
-        ConstraintCheckResult(
-            constraint_name="sector_concentration_cap",
-            passed=sector_passed,
-            limit_value=policy.max_sector_exposure_pct,
-            actual_value=round(current_sector_value / max(1.0, total_portfolio_nav) * 100.0, 1),
-            unit="%",
-            binding_effect="capped_at_sector_headroom" if not sector_passed else None,
-        )
+    capped_notional = _limit_by_sector(
+        policy, total_portfolio_nav, current_sector_value, binding_constraints, constraint_results, capped_notional,
     )
-
-    # Constraint 3: 20D ADTV Liquidity Constraint (Proposed Order Notional / 20D ADTV <= Limit)
-    adtv = quant_signals.adtv_local_currency
-    if adtv and adtv > 0:
-        max_adtv_order = adtv * policy.max_adtv_participation_rate
-        adtv_passed = capped_notional <= max_adtv_order
-        if capped_notional > max_adtv_order:
-            capped_notional = max_adtv_order
-            binding_constraints.append(
-                f"adtv_liquidity_cap:order_capped_at_{round(policy.max_adtv_participation_rate*100, 1)}%_of_20D_ADTV"
-            )
-        constraint_results.append(
-            ConstraintCheckResult(
-                constraint_name="adtv_participation_limit",
-                passed=adtv_passed,
-                limit_value=round(policy.max_adtv_participation_rate * 100, 1),
-                actual_value=round((capped_notional / adtv) * 100, 2),
-                unit="%",
-                binding_effect="scaled_to_adtv_limit" if not adtv_passed else None,
-            )
-        )
+    capped_notional = _limit_by_liquidity(
+        quant_signals, policy, binding_constraints, constraint_results, capped_notional,
+    )
 
     proposed_shares = int(capped_notional / current_price)
     proposed_notional = round(proposed_shares * current_price, 2)
