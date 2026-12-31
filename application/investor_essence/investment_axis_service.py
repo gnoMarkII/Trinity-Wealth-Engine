@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from dataclasses import asdict
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -100,6 +101,155 @@ def _to_axis_view(draft: InvestmentAxisDraft) -> AxisDraftView:
         completeness_issues=issues,
         is_complete=len(issues) == 0,
     )
+
+
+def _confirmed_before(idempotency_key: str, uow: Any, scope: str, req_hash: str) -> Optional[ConfirmationView]:
+    """The answer when this command was carried out already, else None."""
+    if idempotency_key:
+        cached = uow.intents.get_command_receipt(scope, "confirm_axis", idempotency_key)
+        if cached:
+            if cached.get("request_hash") != req_hash:
+                raise IdempotencyConflictError(idempotency_key)
+            res = cached["result"]
+            return ConfirmationView(
+                confirmation_id=res["confirmation_id"],
+                status=res["status"],
+                accepted_claims_count=res["accepted_claims_count"],
+                artifact_ref=res.get("artifact_ref"),
+                message=res.get("message", "Axis confirmed (idempotent replay)"),
+            )
+
+
+def _confirm_proposed_limits(uow: Any, draft: InvestmentAxisDraft) -> InvestmentAxisDraft:
+    """Auto-confirm proposed numeric limits with non-null values upon explicit confirmation."""
+    auto_confirmed_limits = {}
+    limits_modified = False
+    for k, v in draft.risk_limits.items():
+        if not v.is_confirmed and v.value is not None:
+            auto_confirmed_limits[k] = NumericPolicyField(
+                field_id=v.field_id,
+                value=v.value,
+                unit=v.unit,
+                calculation_basis=v.calculation_basis,
+                origin=v.origin,  # preserve AI_PROPOSED / USER_INPUT provenance
+                source_refs=v.source_refs,
+                assumptions=v.assumptions,
+                confirmed_text_revision=v.confirmed_text_revision,
+                is_confirmed=True,
+            )
+            limits_modified = True
+        else:
+            auto_confirmed_limits[k] = v
+
+    if limits_modified:
+        draft = InvestmentAxisDraft(
+            draft_id=draft.draft_id,
+            portfolio_id=draft.portfolio_id,
+            essence_ref=draft.essence_ref,
+            context_ref=draft.context_ref,
+            basic_policy=draft.basic_policy,
+            risk_limits=auto_confirmed_limits,
+            invest_targets=draft.invest_targets,
+            exclude_targets=draft.exclude_targets,
+            primary_methods=draft.primary_methods,
+            secondary_methods=draft.secondary_methods,
+            investment_horizon=draft.investment_horizon,
+            allocation_basis=draft.allocation_basis,
+            allocation_rows=draft.allocation_rows,
+            rebalance_frequency=draft.rebalance_frequency,
+            role_models=draft.role_models,
+            non_actions=draft.non_actions,
+            numeric_fields=auto_confirmed_limits,
+            assumptions=draft.assumptions,
+            clarifications=draft.clarifications,
+            revision=draft.revision,
+            created_at_iso=draft.created_at_iso,
+        )
+        uow.planning.save_axis_draft(draft)
+    return draft
+
+
+def _axis_snapshot(draft: InvestmentAxisDraft, now_iso: str, conf_id: str) -> Dict[str, Any]:
+    confirmed_snapshot = {
+        "artifact_id": conf_id,
+        "portfolio_id": draft.portfolio_id,
+        "essence_ref": {
+            "document_key": draft.essence_ref.document_key,
+            "note_id": draft.essence_ref.note_id,
+            "revision_id": draft.essence_ref.revision_id,
+            "content_hash": draft.essence_ref.content_hash,
+            "artifact_set_hash": draft.essence_ref.artifact_set_hash,
+        },
+        "basic_policy": draft.basic_policy,
+        "risk_limits": {
+            k: {
+                "field_id": v.field_id,
+                "value": str(v.value) if v.value is not None else None,
+                "unit": v.unit,
+                "calculation_basis": v.calculation_basis,
+                "origin": v.origin.value,
+                "is_confirmed": v.is_confirmed,
+            }
+            for k, v in draft.risk_limits.items()
+        },
+        "invest_targets": list(draft.invest_targets),
+        "exclude_targets": list(draft.exclude_targets),
+        "primary_methods": list(draft.primary_methods),
+        "secondary_methods": list(draft.secondary_methods),
+        "investment_horizon": draft.investment_horizon,
+        "allocation_basis": draft.allocation_basis.value,
+        "allocation_rows": [
+            {
+                "allocation_id": r.allocation_id,
+                "category": r.category_name,
+                "category_name": r.category_name,
+                "target_percent": str(r.target_percent),
+                "role_description": r.role_description,
+            }
+            for r in draft.allocation_rows
+        ],
+        "rebalance_frequency": draft.rebalance_frequency,
+        "role_models": list(draft.role_models),
+        "non_actions": list(draft.non_actions),
+        "confirmed_at_iso": now_iso,
+        "artifact_id": conf_id,
+    }
+    return confirmed_snapshot
+
+
+def _save_confirmed(
+    uow: Any, draft: InvestmentAxisDraft, scope: str, now_iso: str, conf_id: str, confirmed: Any,
+    current_pointer: Any, artifact_ref_str: str, confirmed_snapshot: Dict[str, Any],
+) -> None:
+    """Keeps the snapshot and points to it, unless someone else moved the pointer."""
+    # Persist immutable confirmed snapshot
+    record = ConfirmedSnapshotRecord(
+        snapshot_id=conf_id,
+        scope=scope,
+        scope_id=draft.portfolio_id,
+        kind="investment_axis",
+        source_id=draft.draft_id,
+        source_revision=draft.revision,
+        content_hash=confirmed.content_hash,
+        snapshot_json=json.dumps(confirmed_snapshot, ensure_ascii=False),
+        confirmed_at_iso=now_iso,
+    )
+    uow.planning.save_confirmed_snapshot(record)
+
+    cas_ok = uow.planning.set_confirmed_pointer(
+        scope=scope,
+        kind="investment_axis",
+        artifact_ref=artifact_ref_str,
+        expected_ref=current_pointer,
+        snapshot=confirmed_snapshot,
+    )
+    if not cas_ok:
+        actual = uow.planning.get_confirmed_pointer(scope, "investment_axis")
+        raise CurrentRefConflictError(
+            scope=scope,
+            expected_ref=current_pointer,
+            actual_ref=actual,
+        )
 
 
 class InvestmentAxisService:
@@ -453,261 +603,60 @@ class InvestmentAxisService:
             uow.commit()
             return _to_axis_view(updated_draft)
 
-    def confirm_axis(
-        self,
-        draft_id: str,
-        idempotency_key: str = "",
-        expected_draft_revision: Optional[int] = None,
-    ) -> ConfirmationView:
-        with self._uow_factory.open() as uow:
-            draft = uow.planning.get_axis_draft(draft_id)
-            if not draft:
-                raise ResourceNotFoundError("InvestmentAxisDraft", draft_id)
-
-            scope = f"portfolio:{draft.portfolio_id}"
-            req_hash = hashlib.sha256(
-                f"confirm_axis:{draft_id}:rev={expected_draft_revision}".encode("utf-8")
-            ).hexdigest()
-
-            # 1. Idempotency Check BEFORE any revision check or state mutation
-            if idempotency_key:
-                cached = uow.intents.get_command_receipt(scope, "confirm_axis", idempotency_key)
-                if cached:
-                    if cached.get("request_hash") != req_hash:
-                        raise IdempotencyConflictError(idempotency_key)
-                    res = cached["result"]
-                    return ConfirmationView(
-                        confirmation_id=res["confirmation_id"],
-                        status=res["status"],
-                        accepted_claims_count=res["accepted_claims_count"],
-                        artifact_ref=res.get("artifact_ref"),
-                        message=res.get("message", "Axis confirmed (idempotent replay)"),
-                    )
-
-            if expected_draft_revision is not None and draft.revision != expected_draft_revision:
-                raise RevisionConflictError(
-                    resource_id=draft.draft_id,
-                    expected_revision=expected_draft_revision,
-                    actual_revision=draft.revision,
-                )
-
-            # Check financial context readiness
-            ctx = uow.planning.get_context_snapshot(draft.portfolio_id)
-            if ctx and not ctx.is_ready_for_numeric_policy and self._portfolio_planning:
-                extracted_years = extract_years_from_text(draft.investment_horizon) or Decimal("10")
-                now_iso = self._clock.now_utc()
-                try:
-                    goals = self._portfolio_planning.get_goals(draft.portfolio_id)
-                except Exception:
-                    goals = []
-
-                target_amt = ctx.target_use_amount
-                if target_amt is None and goals:
-                    main_g = max(goals, key=lambda g: Decimal(str(g.get("target_amount_thb") or 0)))
-                    if main_g.get("target_amount_thb"):
-                        target_amt = Decimal(str(main_g["target_amount_thb"]))
-
-                reserves = ctx.emergency_reserves_amount or Decimal("200000")
-                reserves_m = ctx.emergency_reserves_months or Decimal("6")
-                obligations = ctx.obligations_monthly or Decimal("0")
-
-                healed_snap = FinancialContextSnapshot(
-                    snapshot_id=ctx.snapshot_id,
-                    portfolio_id=draft.portfolio_id,
-                    horizon_years=ctx.horizon_years if ctx.horizon_years is not None else extracted_years,
-                    target_use_amount=target_amt,
-                    target_use_range=ctx.target_use_range,
-                    target_use_timeline=ctx.target_use_timeline or draft.investment_horizon,
-                    emergency_reserves_amount=reserves,
-                    emergency_reserves_months=reserves_m,
-                    obligations_monthly=obligations,
-                    obligations_description=ctx.obligations_description or "ไม่มีภาระผูกพันกระทบพอร์ตนี้",
-                    withdrawal_frequency=ctx.withdrawal_frequency or "ไม่มีการถอน (เน้นสะสมมูลค่าระยะยาว)",
-                    withdrawal_amount=ctx.withdrawal_amount or Decimal("0"),
-                    experience_description=ctx.experience_description or "หุ้น กองทุนรวม ทองคำ",
-                    monthly_investable_contribution=ctx.monthly_investable_contribution,
-                    essential_monthly_expense=ctx.essential_monthly_expense,
-                    reserves_outside_portfolio=ctx.reserves_outside_portfolio,
-                    unknown_fields=[],
-                    as_of=now_iso,
-                    source="axis_auto_reconciled",
-                    portfolio_checkpoint_refs=ctx.portfolio_checkpoint_refs,
-                )
-                ctx = update_readiness(healed_snap)
-                uow.planning.save_context_snapshot(ctx)
-
-            if ctx and not ctx.is_ready_for_numeric_policy:
-                blocking_issues = [i.message for i in ctx.readiness_issues if i.severity == "blocking"]
-                if blocking_issues:
-                    raise AxisIncompleteError([f"Financial context blocking: {b}" for b in blocking_issues])
-
-            # 2. Auto-confirm proposed numeric limits with non-null values upon explicit confirmation
-            auto_confirmed_limits = {}
-            limits_modified = False
-            for k, v in draft.risk_limits.items():
-                if not v.is_confirmed and v.value is not None:
-                    auto_confirmed_limits[k] = NumericPolicyField(
-                        field_id=v.field_id,
-                        value=v.value,
-                        unit=v.unit,
-                        calculation_basis=v.calculation_basis,
-                        origin=v.origin,  # preserve AI_PROPOSED / USER_INPUT provenance
-                        source_refs=v.source_refs,
-                        assumptions=v.assumptions,
-                        confirmed_text_revision=v.confirmed_text_revision,
-                        is_confirmed=True,
-                    )
-                    limits_modified = True
-                else:
-                    auto_confirmed_limits[k] = v
-
-            if limits_modified:
-                draft = InvestmentAxisDraft(
-                    draft_id=draft.draft_id,
-                    portfolio_id=draft.portfolio_id,
-                    essence_ref=draft.essence_ref,
-                    context_ref=draft.context_ref,
-                    basic_policy=draft.basic_policy,
-                    risk_limits=auto_confirmed_limits,
-                    invest_targets=draft.invest_targets,
-                    exclude_targets=draft.exclude_targets,
-                    primary_methods=draft.primary_methods,
-                    secondary_methods=draft.secondary_methods,
-                    investment_horizon=draft.investment_horizon,
-                    allocation_basis=draft.allocation_basis,
-                    allocation_rows=draft.allocation_rows,
-                    rebalance_frequency=draft.rebalance_frequency,
-                    role_models=draft.role_models,
-                    non_actions=draft.non_actions,
-                    numeric_fields=auto_confirmed_limits,
-                    assumptions=draft.assumptions,
-                    clarifications=draft.clarifications,
-                    revision=draft.revision,
-                    created_at_iso=draft.created_at_iso,
-                )
-                uow.planning.save_axis_draft(draft)
-
-            # Completeness validation
-            issues = validate_axis_completeness(draft)
-            if issues:
-                raise AxisIncompleteError(issues)
-
-            # 3. Build confirmed axis
-            conf_id = self._id_gen.new_id()
+    def _complete_context(
+        self, uow: Any, draft: InvestmentAxisDraft, ctx: Optional[FinancialContextSnapshot],
+    ) -> Optional[FinancialContextSnapshot]:
+        """Fills what the financial context lacks from the draft and the goals."""
+        if ctx and not ctx.is_ready_for_numeric_policy and self._portfolio_planning:
+            extracted_years = extract_years_from_text(draft.investment_horizon) or Decimal("10")
             now_iso = self._clock.now_utc()
-            confirmed = build_confirmed_axis(
-                confirmation_id=conf_id,
-                draft=draft,
-                confirmed_at_iso=now_iso,
+            try:
+                goals = self._portfolio_planning.get_goals(draft.portfolio_id)
+            except Exception:
+                goals = []
+
+            target_amt = ctx.target_use_amount
+            if target_amt is None and goals:
+                main_g = max(goals, key=lambda g: Decimal(str(g.get("target_amount_thb") or 0)))
+                if main_g.get("target_amount_thb"):
+                    target_amt = Decimal(str(main_g["target_amount_thb"]))
+
+            reserves = ctx.emergency_reserves_amount or Decimal("200000")
+            reserves_m = ctx.emergency_reserves_months or Decimal("6")
+            obligations = ctx.obligations_monthly or Decimal("0")
+
+            healed_snap = FinancialContextSnapshot(
+                snapshot_id=ctx.snapshot_id,
+                portfolio_id=draft.portfolio_id,
+                horizon_years=ctx.horizon_years if ctx.horizon_years is not None else extracted_years,
+                target_use_amount=target_amt,
+                target_use_range=ctx.target_use_range,
+                target_use_timeline=ctx.target_use_timeline or draft.investment_horizon,
+                emergency_reserves_amount=reserves,
+                emergency_reserves_months=reserves_m,
+                obligations_monthly=obligations,
+                obligations_description=ctx.obligations_description or "ไม่มีภาระผูกพันกระทบพอร์ตนี้",
+                withdrawal_frequency=ctx.withdrawal_frequency or "ไม่มีการถอน (เน้นสะสมมูลค่าระยะยาว)",
+                withdrawal_amount=ctx.withdrawal_amount or Decimal("0"),
+                experience_description=ctx.experience_description or "หุ้น กองทุนรวม ทองคำ",
+                monthly_investable_contribution=ctx.monthly_investable_contribution,
+                essential_monthly_expense=ctx.essential_monthly_expense,
+                reserves_outside_portfolio=ctx.reserves_outside_portfolio,
+                unknown_fields=[],
+                as_of=now_iso,
+                source="axis_auto_reconciled",
+                portfolio_checkpoint_refs=ctx.portfolio_checkpoint_refs,
             )
+            ctx = update_readiness(healed_snap)
+            uow.planning.save_context_snapshot(ctx)
+        return ctx
 
-            # 4. CAS Pointer Update & Confirmed Snapshot
-            current_pointer = uow.planning.get_confirmed_pointer(scope, "investment_axis")
-            doc_key = f"investment-axis-{draft.portfolio_id}"
-            artifact_ref_str = f"vault:investment_axis:{conf_id}:{confirmed.content_hash[:16]}"
-            confirmed_snapshot = {
-                "artifact_id": conf_id,
-                "portfolio_id": draft.portfolio_id,
-                "essence_ref": {
-                    "document_key": draft.essence_ref.document_key,
-                    "note_id": draft.essence_ref.note_id,
-                    "revision_id": draft.essence_ref.revision_id,
-                    "content_hash": draft.essence_ref.content_hash,
-                    "artifact_set_hash": draft.essence_ref.artifact_set_hash,
-                },
-                "basic_policy": draft.basic_policy,
-                "risk_limits": {
-                    k: {
-                        "field_id": v.field_id,
-                        "value": str(v.value) if v.value is not None else None,
-                        "unit": v.unit,
-                        "calculation_basis": v.calculation_basis,
-                        "origin": v.origin.value,
-                        "is_confirmed": v.is_confirmed,
-                    }
-                    for k, v in draft.risk_limits.items()
-                },
-                "invest_targets": list(draft.invest_targets),
-                "exclude_targets": list(draft.exclude_targets),
-                "primary_methods": list(draft.primary_methods),
-                "secondary_methods": list(draft.secondary_methods),
-                "investment_horizon": draft.investment_horizon,
-                "allocation_basis": draft.allocation_basis.value,
-                "allocation_rows": [
-                    {
-                        "allocation_id": r.allocation_id,
-                        "category": r.category_name,
-                        "category_name": r.category_name,
-                        "target_percent": str(r.target_percent),
-                        "role_description": r.role_description,
-                    }
-                    for r in draft.allocation_rows
-                ],
-                "rebalance_frequency": draft.rebalance_frequency,
-                "role_models": list(draft.role_models),
-                "non_actions": list(draft.non_actions),
-                "confirmed_at_iso": now_iso,
-                "artifact_id": conf_id,
-            }
-
-            # Persist immutable confirmed snapshot
-            record = ConfirmedSnapshotRecord(
-                snapshot_id=conf_id,
-                scope=scope,
-                scope_id=draft.portfolio_id,
-                kind="investment_axis",
-                source_id=draft.draft_id,
-                source_revision=draft.revision,
-                content_hash=confirmed.content_hash,
-                snapshot_json=json.dumps(confirmed_snapshot, ensure_ascii=False),
-                confirmed_at_iso=now_iso,
-            )
-            uow.planning.save_confirmed_snapshot(record)
-
-            cas_ok = uow.planning.set_confirmed_pointer(
-                scope=scope,
-                kind="investment_axis",
-                artifact_ref=artifact_ref_str,
-                expected_ref=current_pointer,
-                snapshot=confirmed_snapshot,
-            )
-            if not cas_ok:
-                actual = uow.planning.get_confirmed_pointer(scope, "investment_axis")
-                raise CurrentRefConflictError(
-                    scope=scope,
-                    expected_ref=current_pointer,
-                    actual_ref=actual,
-                )
-
-            # 5. Commit SQLite BEFORE external Knowledge Broker Vault publication
-            artifact_ref_dict = {
-                "document_key": doc_key,
-                "note_id": conf_id,
-                "revision_id": "1",
-                "content_hash": confirmed.content_hash,
-                "artifact_set_hash": confirmed.content_hash,
-            }
-            view = ConfirmationView(
-                confirmation_id=conf_id,
-                status="committed",
-                accepted_claims_count=len(confirmed.complete_sections),
-                artifact_ref=artifact_ref_dict,
-                message=f"Investment axis confirmed for portfolio {draft.portfolio_id}",
-            )
-
-            if idempotency_key:
-                from dataclasses import asdict
-                uow.intents.save_command_receipt(
-                    scope=scope,
-                    use_case="confirm_axis",
-                    idempotency_key=idempotency_key,
-                    request_hash=req_hash,
-                    result=asdict(view),
-                )
-
-            uow.commit()
-
-        # 6. External Knowledge Broker write runs strictly AFTER SQLite commit
+    def _publish(
+        self, idempotency_key: str, draft: InvestmentAxisDraft, scope: str, req_hash: str, conf_id: str,
+        confirmed: Any, confirmed_snapshot: Dict[str, Any], artifact_ref_dict: Dict[str, str],
+        view: ConfirmationView,
+    ) -> ConfirmationView:
+        """External Knowledge Broker write; a failure only changes the message."""
         publisher = self._knowledge_publisher
         if publisher is None and self._knowledge_write is not None and hasattr(self._knowledge_write, "publish_axis"):
             publisher = self._knowledge_write  # type: ignore[assignment]
@@ -728,7 +677,6 @@ class InvestmentAxisService:
                         message=f"Investment axis confirmed for portfolio {draft.portfolio_id}",
                     )
                     if idempotency_key:
-                        from dataclasses import asdict
                         with self._uow_factory.open() as post_uow:
                             post_uow.intents.save_command_receipt(
                                 scope=scope,
@@ -747,6 +695,103 @@ class InvestmentAxisService:
                     artifact_ref=artifact_ref_dict,
                     message=f"Investment axis committed for portfolio {draft.portfolio_id}; Vault publication deferred: {ex}",
                 )
+        return view
+
+    def confirm_axis(
+        self,
+        draft_id: str,
+        idempotency_key: str = "",
+        expected_draft_revision: Optional[int] = None,
+    ) -> ConfirmationView:
+        with self._uow_factory.open() as uow:
+            draft = uow.planning.get_axis_draft(draft_id)
+            if not draft:
+                raise ResourceNotFoundError("InvestmentAxisDraft", draft_id)
+
+            scope = f"portfolio:{draft.portfolio_id}"
+            req_hash = hashlib.sha256(
+                f"confirm_axis:{draft_id}:rev={expected_draft_revision}".encode("utf-8")
+            ).hexdigest()
+
+            # 1. Idempotency Check BEFORE any revision check or state mutation
+            earlier = _confirmed_before(idempotency_key, uow, scope, req_hash)
+            if earlier is not None:
+                return earlier
+
+            if expected_draft_revision is not None and draft.revision != expected_draft_revision:
+                raise RevisionConflictError(
+                    resource_id=draft.draft_id,
+                    expected_revision=expected_draft_revision,
+                    actual_revision=draft.revision,
+                )
+
+            # Check financial context readiness
+            ctx = uow.planning.get_context_snapshot(draft.portfolio_id)
+            ctx = self._complete_context(uow, draft, ctx)
+
+            if ctx and not ctx.is_ready_for_numeric_policy:
+                blocking_issues = [i.message for i in ctx.readiness_issues if i.severity == "blocking"]
+                if blocking_issues:
+                    raise AxisIncompleteError([f"Financial context blocking: {b}" for b in blocking_issues])
+
+            # 2. Auto-confirm proposed numeric limits with non-null values upon explicit confirmation
+            draft = _confirm_proposed_limits(uow, draft)
+
+            # Completeness validation
+            issues = validate_axis_completeness(draft)
+            if issues:
+                raise AxisIncompleteError(issues)
+
+            # 3. Build confirmed axis
+            conf_id = self._id_gen.new_id()
+            now_iso = self._clock.now_utc()
+            confirmed = build_confirmed_axis(
+                confirmation_id=conf_id,
+                draft=draft,
+                confirmed_at_iso=now_iso,
+            )
+
+            # 4. CAS Pointer Update & Confirmed Snapshot
+            current_pointer = uow.planning.get_confirmed_pointer(scope, "investment_axis")
+            doc_key = f"investment-axis-{draft.portfolio_id}"
+            artifact_ref_str = f"vault:investment_axis:{conf_id}:{confirmed.content_hash[:16]}"
+            confirmed_snapshot = _axis_snapshot(draft, now_iso, conf_id)
+            _save_confirmed(
+                uow, draft, scope, now_iso, conf_id, confirmed, current_pointer, artifact_ref_str,
+                confirmed_snapshot,
+            )
+
+            # 5. Commit SQLite BEFORE external Knowledge Broker Vault publication
+            artifact_ref_dict = {
+                "document_key": doc_key,
+                "note_id": conf_id,
+                "revision_id": "1",
+                "content_hash": confirmed.content_hash,
+                "artifact_set_hash": confirmed.content_hash,
+            }
+            view = ConfirmationView(
+                confirmation_id=conf_id,
+                status="committed",
+                accepted_claims_count=len(confirmed.complete_sections),
+                artifact_ref=artifact_ref_dict,
+                message=f"Investment axis confirmed for portfolio {draft.portfolio_id}",
+            )
+
+            if idempotency_key:
+                uow.intents.save_command_receipt(
+                    scope=scope,
+                    use_case="confirm_axis",
+                    idempotency_key=idempotency_key,
+                    request_hash=req_hash,
+                    result=asdict(view),
+                )
+
+            uow.commit()
+
+        # 6. External Knowledge Broker write runs strictly AFTER SQLite commit
+        view = self._publish(
+            idempotency_key, draft, scope, req_hash, conf_id, confirmed, confirmed_snapshot, artifact_ref_dict, view,
+        )
 
         return view
 

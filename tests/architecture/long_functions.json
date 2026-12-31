@@ -1,10 +1,3 @@
 {
-  "application/investor_essence/bucket_planning_service.py::apply_bucket_plan": 262,
-  "application/investor_essence/bucket_planning_service.py::create_bucket_plan_draft": 208,
-  "application/investor_essence/confirmation_service.py::confirm_essence": 219,
-  "application/investor_essence/investment_axis_service.py::confirm_axis": 296,
-  "scripts/apply_live_file_repairs_r3.py::_main": 405,
-  "tools/archivist/artifact_writer.py::write_note": 423,
-  "tools/archivist/concepts_cleanup_executor.py::apply_cleanup": 224,
-  "tools/archivist/vault_audit.py::scan_vault": 279
+  "scripts/apply_live_file_repairs_r3.py::_main": 405
 }

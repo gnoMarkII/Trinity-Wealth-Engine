@@ -159,6 +159,210 @@ def _extract_links_from_text(text: str) -> list[str]:
     return links
 
 
+def _read_file(
+    root_path: Path, issues: list[AuditIssue], file_path: Path, rel_posix: str, ext: str, is_excluded: bool,
+    exclusion_reason: Optional[str],
+) -> FileAuditRecord:
+    """One file with its hash, properties and links; what is wrong with it goes into the issues."""
+    size_bytes = 0
+    sha256_hex = ""
+    error_msg: Optional[str] = None
+    has_fm = False
+    props: dict[str, Any] = {}
+    links: list[str] = []
+    artifact_candidates: list[str] = []
+
+    try:
+        size_bytes = file_path.stat().st_size
+        sha256_hex = _compute_sha256(file_path)
+    except Exception as e:
+        error_msg = f"Failed to read file: {e}"
+        issues.append(
+            AuditIssue(
+                issue_type="read_error",
+                severity="error",
+                relative_path=rel_posix,
+                details=error_msg,
+            )
+        )
+
+    if not error_msg and ext == ".md":
+        try:
+            raw_bytes = file_path.read_bytes()
+            try:
+                text_content = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                text_content = raw_bytes.decode("latin-1")
+                issues.append(
+                    AuditIssue(
+                        issue_type="encoding_warning",
+                        severity="warning",
+                        relative_path=rel_posix,
+                        details="File not valid UTF-8, decoded with latin-1",
+                    )
+                )
+
+            # Parse frontmatter
+            try:
+                parsed = fm.loads(text_content)
+                if parsed.metadata:
+                    has_fm = True
+                    props = dict(parsed.metadata)
+                body = parsed.content
+            except Exception as fe:
+                issues.append(
+                    AuditIssue(
+                        issue_type="parse_error",
+                        severity="error",
+                        relative_path=rel_posix,
+                        details=f"Malformed YAML frontmatter: {fe}",
+                    )
+                )
+                body = text_content
+
+            # Extract links
+            links = _extract_links_from_text(body)
+
+            # Check companion sidecar candidate (.json with same stem)
+            companion_json = file_path.with_suffix(".json")
+            if companion_json.exists():
+                artifact_candidates.append(companion_json.relative_to(root_path).as_posix())
+
+            # Check companion canvas
+            companion_canvas = file_path.with_suffix(".canvas")
+            if companion_canvas.exists():
+                artifact_candidates.append(companion_canvas.relative_to(root_path).as_posix())
+
+            # Check quality companion (.quality.json)
+            companion_quality = file_path.parent / f"{file_path.name}.quality.json"
+            if companion_quality.exists():
+                artifact_candidates.append(companion_quality.relative_to(root_path).as_posix())
+
+        except Exception as e:
+            error_msg = f"Error processing markdown: {e}"
+            issues.append(
+                AuditIssue(
+                    issue_type="read_error",
+                    severity="error",
+                    relative_path=rel_posix,
+                    details=error_msg,
+                )
+            )
+
+    elif not error_msg and ext == ".json":
+        try:
+            content = file_path.read_text(encoding="utf-8")
+            json.loads(content)
+        except Exception as je:
+            issues.append(
+                AuditIssue(
+                    issue_type="parse_error",
+                    severity="error",
+                    relative_path=rel_posix,
+                    details=f"Malformed JSON: {je}",
+                )
+            )
+
+    record = FileAuditRecord(
+        relative_path=rel_posix,
+        size_bytes=size_bytes,
+        sha256=sha256_hex,
+        extension=ext,
+        is_excluded=is_excluded,
+        exclusion_reason=exclusion_reason,
+        has_frontmatter=has_fm,
+        properties=props,
+        links=links,
+        artifact_candidates=artifact_candidates,
+        error=error_msg,
+    )
+    return record
+
+
+def _check_name_and_properties(
+    issues: list[AuditIssue], stem_to_paths: dict[str, list[str]], r: FileAuditRecord,
+) -> None:
+    stem_key = Path(r.relative_path).stem.lower()
+    paths_with_stem = stem_to_paths.get(stem_key, [])
+    if len(paths_with_stem) > 1 and stem_key not in _PORTFOLIO_DUPLICATE_ALLOWLIST:
+        # Add duplicate warning once per path
+        issues.append(
+            AuditIssue(
+                issue_type="duplicate_filename",
+                severity="warning",
+                relative_path=r.relative_path,
+                details=f"Stem '{stem_key}' appears in multiple active files: {paths_with_stem}",
+            )
+        )
+
+    # 2. Check missing required properties
+    p = r.properties
+    missing_props = []
+    if "schema_version" not in p:
+        missing_props.append("schema_version")
+    if "note_id" not in p:
+        missing_props.append("note_id")
+    if "title" not in p:
+        missing_props.append("title")
+    if "entity_type" not in p and "type" not in p:
+        missing_props.append("entity_type")
+    if (
+        "date" not in p
+        and "published_date" not in p
+        and "analysis_date" not in p
+        and "as_of" not in p
+        and p.get("date_status") not in {"unknown", "not_applicable"}
+    ):
+        missing_props.append("date")
+
+    if missing_props:
+        issues.append(
+            AuditIssue(
+                issue_type="missing_metadata",
+                severity="info",
+                relative_path=r.relative_path,
+                details=f"Missing recommended properties: {', '.join(missing_props)}",
+            )
+        )
+
+
+def _check_links(root_path: Path, issues: list[AuditIssue], r: FileAuditRecord) -> None:
+    for target in r.links:
+        # The shared resolver applies source-relative Markdown
+        # semantics and only accepts a unique target.
+        clean_target = target.split("#", 1)[0].split("^", 1)[0].strip()
+        if not clean_target or _BROKEN_LINK_SUPPRESS_RE.search(clean_target):
+            continue
+
+        resolution = resolve_vault_target_detailed(
+            root_path,
+            clean_target,
+            source=r.relative_path,
+        )
+        if resolution.status == "missing":
+            issues.append(
+                AuditIssue(
+                    issue_type="broken_link",
+                    severity="warning",
+                    relative_path=r.relative_path,
+                    details=f"Target not found: [[{target}]]",
+                )
+            )
+        elif resolution.status == "ambiguous":
+            candidates = [
+                candidate.relative_to(root_path).as_posix()
+                for candidate in resolution.candidates
+            ]
+            issues.append(
+                AuditIssue(
+                    issue_type="ambiguous_link",
+                    severity="warning",
+                    relative_path=r.relative_path,
+                    details=f"Ambiguous target [[{target}]] matches {len(candidates)} files: {candidates}",
+                )
+            )
+
+
 def scan_vault(root: Path | str) -> VaultAuditResult:
     """Read-only scan of the vault directory.
     
@@ -212,118 +416,7 @@ def scan_vault(root: Path | str) -> VaultAuditResult:
                 stem_key = file_path.stem.lower()
                 stem_to_paths.setdefault(stem_key, []).append(rel_posix)
 
-        size_bytes = 0
-        sha256_hex = ""
-        error_msg: Optional[str] = None
-        has_fm = False
-        props: dict[str, Any] = {}
-        links: list[str] = []
-        artifact_candidates: list[str] = []
-
-        try:
-            size_bytes = file_path.stat().st_size
-            sha256_hex = _compute_sha256(file_path)
-        except Exception as e:
-            error_msg = f"Failed to read file: {e}"
-            issues.append(
-                AuditIssue(
-                    issue_type="read_error",
-                    severity="error",
-                    relative_path=rel_posix,
-                    details=error_msg,
-                )
-            )
-
-        if not error_msg and ext == ".md":
-            try:
-                raw_bytes = file_path.read_bytes()
-                try:
-                    text_content = raw_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    text_content = raw_bytes.decode("latin-1")
-                    issues.append(
-                        AuditIssue(
-                            issue_type="encoding_warning",
-                            severity="warning",
-                            relative_path=rel_posix,
-                            details="File not valid UTF-8, decoded with latin-1",
-                        )
-                    )
-
-                # Parse frontmatter
-                try:
-                    parsed = fm.loads(text_content)
-                    if parsed.metadata:
-                        has_fm = True
-                        props = dict(parsed.metadata)
-                    body = parsed.content
-                except Exception as fe:
-                    issues.append(
-                        AuditIssue(
-                            issue_type="parse_error",
-                            severity="error",
-                            relative_path=rel_posix,
-                            details=f"Malformed YAML frontmatter: {fe}",
-                        )
-                    )
-                    body = text_content
-
-                # Extract links
-                links = _extract_links_from_text(body)
-
-                # Check companion sidecar candidate (.json with same stem)
-                companion_json = file_path.with_suffix(".json")
-                if companion_json.exists():
-                    artifact_candidates.append(companion_json.relative_to(root_path).as_posix())
-
-                # Check companion canvas
-                companion_canvas = file_path.with_suffix(".canvas")
-                if companion_canvas.exists():
-                    artifact_candidates.append(companion_canvas.relative_to(root_path).as_posix())
-
-                # Check quality companion (.quality.json)
-                companion_quality = file_path.parent / f"{file_path.name}.quality.json"
-                if companion_quality.exists():
-                    artifact_candidates.append(companion_quality.relative_to(root_path).as_posix())
-
-            except Exception as e:
-                error_msg = f"Error processing markdown: {e}"
-                issues.append(
-                    AuditIssue(
-                        issue_type="read_error",
-                        severity="error",
-                        relative_path=rel_posix,
-                        details=error_msg,
-                    )
-                )
-
-        elif not error_msg and ext == ".json":
-            try:
-                content = file_path.read_text(encoding="utf-8")
-                json.loads(content)
-            except Exception as je:
-                issues.append(
-                    AuditIssue(
-                        issue_type="parse_error",
-                        severity="error",
-                        relative_path=rel_posix,
-                        details=f"Malformed JSON: {je}",
-                    )
-                )
-
-        record = FileAuditRecord(
-            relative_path=rel_posix,
-            size_bytes=size_bytes,
-            sha256=sha256_hex,
-            extension=ext,
-            is_excluded=is_excluded,
-            exclusion_reason=exclusion_reason,
-            has_frontmatter=has_fm,
-            properties=props,
-            links=links,
-            artifact_candidates=artifact_candidates,
-            error=error_msg,
-        )
+        record = _read_file(root_path, issues, file_path, rel_posix, ext, is_excluded, exclusion_reason)
         records.append(record)
 
     # Secondary analysis for active (non-excluded) markdown files
@@ -333,88 +426,14 @@ def scan_vault(root: Path | str) -> VaultAuditResult:
 
         # 1. Check duplicate filenames
         if r.extension == ".md":
-            stem_key = Path(r.relative_path).stem.lower()
-            paths_with_stem = stem_to_paths.get(stem_key, [])
-            if len(paths_with_stem) > 1 and stem_key not in _PORTFOLIO_DUPLICATE_ALLOWLIST:
-                # Add duplicate warning once per path
-                issues.append(
-                    AuditIssue(
-                        issue_type="duplicate_filename",
-                        severity="warning",
-                        relative_path=r.relative_path,
-                        details=f"Stem '{stem_key}' appears in multiple active files: {paths_with_stem}",
-                    )
-                )
-
-            # 2. Check missing required properties
-            p = r.properties
-            missing_props = []
-            if "schema_version" not in p:
-                missing_props.append("schema_version")
-            if "note_id" not in p:
-                missing_props.append("note_id")
-            if "title" not in p:
-                missing_props.append("title")
-            if "entity_type" not in p and "type" not in p:
-                missing_props.append("entity_type")
-            if (
-                "date" not in p
-                and "published_date" not in p
-                and "analysis_date" not in p
-                and "as_of" not in p
-                and p.get("date_status") not in {"unknown", "not_applicable"}
-            ):
-                missing_props.append("date")
-
-            if missing_props:
-                issues.append(
-                    AuditIssue(
-                        issue_type="missing_metadata",
-                        severity="info",
-                        relative_path=r.relative_path,
-                        details=f"Missing recommended properties: {', '.join(missing_props)}",
-                    )
-                )
+            _check_name_and_properties(issues, stem_to_paths, r)
 
             # 3. Check broken and ambiguous links
             # Skip link checks for system-generated index files (T14-C)
             if r.relative_path in _LINK_CHECK_SKIP_FILES:
                 continue
 
-            for target in r.links:
-                # The shared resolver applies source-relative Markdown
-                # semantics and only accepts a unique target.
-                clean_target = target.split("#", 1)[0].split("^", 1)[0].strip()
-                if not clean_target or _BROKEN_LINK_SUPPRESS_RE.search(clean_target):
-                    continue
-
-                resolution = resolve_vault_target_detailed(
-                    root_path,
-                    clean_target,
-                    source=r.relative_path,
-                )
-                if resolution.status == "missing":
-                    issues.append(
-                        AuditIssue(
-                            issue_type="broken_link",
-                            severity="warning",
-                            relative_path=r.relative_path,
-                            details=f"Target not found: [[{target}]]",
-                        )
-                    )
-                elif resolution.status == "ambiguous":
-                    candidates = [
-                        candidate.relative_to(root_path).as_posix()
-                        for candidate in resolution.candidates
-                    ]
-                    issues.append(
-                        AuditIssue(
-                            issue_type="ambiguous_link",
-                            severity="warning",
-                            relative_path=r.relative_path,
-                            details=f"Ambiguous target [[{target}]] matches {len(candidates)} files: {candidates}",
-                        )
-                    )
+            _check_links(root_path, issues, r)
 
     # Aggregate stats
     stats: dict[str, Any] = {

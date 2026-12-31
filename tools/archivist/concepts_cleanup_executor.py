@@ -234,6 +234,153 @@ def _policy_fix_rows(root: Path, snapshot: Mapping[str, Any]) -> list[dict[str, 
     return rows
 
 
+def _apply_policy_fixes(
+    run_id: str, root: Path, snapshot: dict[str, Any], quarantine: Path, journal_path: Path, journal: dict[str, Any],
+) -> dict[str, Any]:
+    rows = _policy_fix_rows(root, snapshot)
+    preimages = {str(row["path"]): str(row["original_text"]) for row in rows}
+    preimage_paths = _copy_preimages(root, quarantine, preimages)
+    entries = [
+        {
+            "path": row["path"],
+            "disposition": "POLICY_FIX",
+            "target_path": None,
+            "quarantine_path": None,
+            "note_id": row.get("note_id"),
+            "document_key": row.get("document_key"),
+            "pre_content_sha256": row["pre_content_sha256"],
+            "post_content_sha256": row["post_content_sha256"],
+            "preimage_path": preimage_paths[str(row["path"])],
+        }
+        for row in rows
+    ]
+    changed_files = [
+        {
+            "path": row["path"],
+            "post_path": row["path"],
+            "pre_content_sha256": row["pre_content_sha256"],
+            "post_content_sha256": row["post_content_sha256"],
+            "preimage_path": preimage_paths[str(row["path"])],
+        }
+        for row in rows
+    ]
+    manifest = {
+        "manifest_version": 1,
+        "run_id": run_id,
+        "mode": "policy_only",
+        "snapshot_fingerprint": snapshot.get("snapshot_fingerprint"),
+        "entries": entries,
+        "changed_files": changed_files,
+        "created_at": _utc_now(),
+    }
+    _write_json(quarantine / "manifest-pre.json", manifest)
+    for row in rows:
+        _atomic_write_text(root / str(row["path"]), str(row["updated_text"]))
+    clear_vault_link_cache()
+    manifest["status"] = "APPLIED"
+    _write_json(quarantine / "manifest.json", manifest)
+    journal.update({"status": "applied", "changed_files": len(rows), "finished_at": _utc_now()})
+    _write_json(journal_path, journal)
+    return {"status": "PASS", "mode": "policy_only", "changed_files": len(rows), "quarantine": str(quarantine)}
+
+
+def _approved_moves(root: Path, plan: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, Optional[str]]]:
+    """The rows to carry out, and where each file goes (None: retired)."""
+    selected_rows = {
+        str(row["path"]): row
+        for row in plan["concepts"]
+        if row.get("apply_eligible")
+        and str(row.get("disposition") or "") in {"RETIRE", "RELOCATE"}
+    }
+    if not selected_rows:
+        raise RuntimeError("R10 plan has no approved high-confidence apply items")
+    move_map: dict[str, Optional[str]] = {
+        path: (str(row.get("target_path")) if str(row.get("disposition")) == "RELOCATE" else None)
+        for path, row in selected_rows.items()
+    }
+    for old_rel, new_rel in move_map.items():
+        source = root / old_rel
+        if not source.is_file() or _sha256_file(source) != str(selected_rows[old_rel].get("content_sha256")):
+            raise RuntimeError(f"source changed since plan: {old_rel}")
+        if new_rel:
+            target = root / new_rel
+            if target.exists() or target.is_symlink():
+                raise RuntimeError(f"relocation target collision: {new_rel}")
+    return selected_rows, move_map
+
+
+def _manifest_rows(
+    preimages: dict[str, str], preimage_paths: dict[str, str], selected_rows: dict[str, dict[str, Any]],
+    move_map: dict[str, Optional[str]], updates: dict[str, str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    entries: list[dict[str, Any]] = []
+    for old_rel, row in sorted(selected_rows.items()):
+        new_rel = move_map[old_rel]
+        destination = new_rel or f"files/{old_rel}"
+        post_text = updates.get(old_rel, preimages[old_rel]) if new_rel else None
+        entries.append(
+            {
+                "path": old_rel,
+                "disposition": row.get("disposition"),
+                "target_path": new_rel,
+                "quarantine_path": destination,
+                "note_id": row.get("note_id"),
+                "document_key": row.get("document_key"),
+                "pre_content_sha256": _sha256_text(preimages[old_rel]),
+                "post_content_sha256": _sha256_text(post_text) if post_text is not None else None,
+                "preimage_path": preimage_paths[old_rel],
+            }
+        )
+    changed_files = []
+    for rel, original in sorted(preimages.items()):
+        changed_path = move_map.get(rel) or rel
+        if rel in move_map and move_map[rel] is None:
+            post_hash = None
+        else:
+            post_hash = _sha256_text(updates.get(rel, original))
+        changed_files.append(
+            {
+                "path": rel,
+                "post_path": changed_path,
+                "pre_content_sha256": _sha256_text(original),
+                "post_content_sha256": post_hash,
+                "preimage_path": preimage_paths[rel],
+            }
+        )
+    return entries, changed_files
+
+
+def _move_and_rewrite(
+    root: Path, quarantine: Path, preimages: dict[str, str], move_map: dict[str, Optional[str]],
+    updates: dict[str, str],
+) -> None:
+    # Move canonical files first.  All preimages and collision checks are
+    # complete, and the maintenance lease fences other Vault writers.
+    for old_rel, new_rel in sorted(move_map.items()):
+        source = root / old_rel
+        if new_rel:
+            target = root / new_rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+        else:
+            target = quarantine / "files" / old_rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+
+    # Re-render relocated content at its new source path and update active
+    # inbound/generated notes.  Link changes are limited to targets that
+    # resolved in the pre-apply snapshot.
+    for old_rel, new_rel in sorted(move_map.items()):
+        if not new_rel:
+            continue
+        target = root / new_rel
+        _atomic_write_text(target, updates.get(old_rel, preimages[old_rel]))
+    for rel, content in sorted(updates.items()):
+        if rel in move_map:
+            continue
+        _atomic_write_text(root / rel, content)
+
+
 def apply_cleanup(
     vault_root: str | Path,
     plan_path: str | Path,
@@ -276,72 +423,8 @@ def apply_cleanup(
     _write_json(journal_path, journal)
     try:
         if policy_only:
-            rows = _policy_fix_rows(root, snapshot)
-            preimages = {str(row["path"]): str(row["original_text"]) for row in rows}
-            preimage_paths = _copy_preimages(root, quarantine, preimages)
-            entries = [
-                {
-                    "path": row["path"],
-                    "disposition": "POLICY_FIX",
-                    "target_path": None,
-                    "quarantine_path": None,
-                    "note_id": row.get("note_id"),
-                    "document_key": row.get("document_key"),
-                    "pre_content_sha256": row["pre_content_sha256"],
-                    "post_content_sha256": row["post_content_sha256"],
-                    "preimage_path": preimage_paths[str(row["path"])],
-                }
-                for row in rows
-            ]
-            changed_files = [
-                {
-                    "path": row["path"],
-                    "post_path": row["path"],
-                    "pre_content_sha256": row["pre_content_sha256"],
-                    "post_content_sha256": row["post_content_sha256"],
-                    "preimage_path": preimage_paths[str(row["path"])],
-                }
-                for row in rows
-            ]
-            manifest = {
-                "manifest_version": 1,
-                "run_id": run_id,
-                "mode": "policy_only",
-                "snapshot_fingerprint": snapshot.get("snapshot_fingerprint"),
-                "entries": entries,
-                "changed_files": changed_files,
-                "created_at": _utc_now(),
-            }
-            _write_json(quarantine / "manifest-pre.json", manifest)
-            for row in rows:
-                _atomic_write_text(root / str(row["path"]), str(row["updated_text"]))
-            clear_vault_link_cache()
-            manifest["status"] = "APPLIED"
-            _write_json(quarantine / "manifest.json", manifest)
-            journal.update({"status": "applied", "changed_files": len(rows), "finished_at": _utc_now()})
-            _write_json(journal_path, journal)
-            return {"status": "PASS", "mode": "policy_only", "changed_files": len(rows), "quarantine": str(quarantine)}
-
-        selected_rows = {
-            str(row["path"]): row
-            for row in plan["concepts"]
-            if row.get("apply_eligible")
-            and str(row.get("disposition") or "") in {"RETIRE", "RELOCATE"}
-        }
-        if not selected_rows:
-            raise RuntimeError("R10 plan has no approved high-confidence apply items")
-        move_map: dict[str, Optional[str]] = {
-            path: (str(row.get("target_path")) if str(row.get("disposition")) == "RELOCATE" else None)
-            for path, row in selected_rows.items()
-        }
-        for old_rel, new_rel in move_map.items():
-            source = root / old_rel
-            if not source.is_file() or _sha256_file(source) != str(selected_rows[old_rel].get("content_sha256")):
-                raise RuntimeError(f"source changed since plan: {old_rel}")
-            if new_rel:
-                target = root / new_rel
-                if target.exists() or target.is_symlink():
-                    raise RuntimeError(f"relocation target collision: {new_rel}")
+            return _apply_policy_fixes(run_id, root, snapshot, quarantine, journal_path, journal)
+        selected_rows, move_map = _approved_moves(root, plan)
 
         updates, preimages = _build_rewrites(root, move_map, selected_rows)
         # Every moved source is a preimage even when its body has no links.
@@ -349,40 +432,7 @@ def apply_cleanup(
             if old_rel not in preimages:
                 preimages[old_rel] = (root / old_rel).read_text(encoding="utf-8")
         preimage_paths = _copy_preimages(root, quarantine, preimages)
-        entries: list[dict[str, Any]] = []
-        for old_rel, row in sorted(selected_rows.items()):
-            new_rel = move_map[old_rel]
-            destination = new_rel or f"files/{old_rel}"
-            post_text = updates.get(old_rel, preimages[old_rel]) if new_rel else None
-            entries.append(
-                {
-                    "path": old_rel,
-                    "disposition": row.get("disposition"),
-                    "target_path": new_rel,
-                    "quarantine_path": destination,
-                    "note_id": row.get("note_id"),
-                    "document_key": row.get("document_key"),
-                    "pre_content_sha256": _sha256_text(preimages[old_rel]),
-                    "post_content_sha256": _sha256_text(post_text) if post_text is not None else None,
-                    "preimage_path": preimage_paths[old_rel],
-                }
-            )
-        changed_files = []
-        for rel, original in sorted(preimages.items()):
-            changed_path = move_map.get(rel) or rel
-            if rel in move_map and move_map[rel] is None:
-                post_hash = None
-            else:
-                post_hash = _sha256_text(updates.get(rel, original))
-            changed_files.append(
-                {
-                    "path": rel,
-                    "post_path": changed_path,
-                    "pre_content_sha256": _sha256_text(original),
-                    "post_content_sha256": post_hash,
-                    "preimage_path": preimage_paths[rel],
-                }
-            )
+        entries, changed_files = _manifest_rows(preimages, preimage_paths, selected_rows, move_map, updates)
         manifest = {
             "manifest_version": 1,
             "run_id": run_id,
@@ -396,31 +446,7 @@ def apply_cleanup(
         }
         _write_json(quarantine / "manifest-pre.json", manifest)
 
-        # Move canonical files first.  All preimages and collision checks are
-        # complete, and the maintenance lease fences other Vault writers.
-        for old_rel, new_rel in sorted(move_map.items()):
-            source = root / old_rel
-            if new_rel:
-                target = root / new_rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(source), str(target))
-            else:
-                target = quarantine / "files" / old_rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(source), str(target))
-
-        # Re-render relocated content at its new source path and update active
-        # inbound/generated notes.  Link changes are limited to targets that
-        # resolved in the pre-apply snapshot.
-        for old_rel, new_rel in sorted(move_map.items()):
-            if not new_rel:
-                continue
-            target = root / new_rel
-            _atomic_write_text(target, updates.get(old_rel, preimages[old_rel]))
-        for rel, content in sorted(updates.items()):
-            if rel in move_map:
-                continue
-            _atomic_write_text(root / rel, content)
+        _move_and_rewrite(root, quarantine, preimages, move_map, updates)
 
         clear_vault_link_cache()
 

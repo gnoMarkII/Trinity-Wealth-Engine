@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, NamedTuple, Optional, Union
 
 from filelock import FileLock
 
@@ -54,6 +54,16 @@ class CommittedArtifactSet:
     is_reused: bool = False
     manifest_path: Optional[Path] = None
     artifact_set_hash: Optional[str] = None
+
+
+class _NextRevision(NamedTuple):
+    current_revision: int
+    is_reused: bool
+    existing_content: str
+    effective_companions: Optional[dict[str, Union[str, bytes]]]
+    removed_companions: list[Path]
+    incoming_set_hash: str
+    revision_id: str
 
 
 def _compute_content_hash(text: str) -> str:
@@ -106,6 +116,120 @@ def _compute_artifact_set_hash(
             else:
                 hasher.update(str(comp_data).strip().encode("utf-8"))
     return hasher.hexdigest()
+
+
+def _document_key(meta: dict[str, Any], entity_type: str, ticker: Optional[str], title: str) -> str:
+    """The key of the metadata; a new one is written into it."""
+    doc_key = meta.get("document_key")
+    if not doc_key:
+        source_id = (
+            ticker
+            or meta.get("video_id")
+            or meta.get("source_url")
+            or meta.get("url")
+            or meta.get("event_id")
+            or meta.get("period")
+            or title
+        )
+        as_of = meta.get("date") or meta.get("as_of")
+        scope = meta.get("scope")
+        doc_key = build_document_key(
+            kind=entity_type,
+            source_identity=source_id,
+            role="primary",
+            as_of=as_of,
+            scope=scope,
+        )
+        meta["document_key"] = doc_key
+    return doc_key
+
+
+def _provenance(commit_context: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    safe_commit_context = None
+    if commit_context:
+        safe_commit_context = {
+            key: commit_context[key]
+            for key in (
+                "command_id",
+                "actor",
+                "producer",
+                "registry_digest",
+                "fencing_token",
+                "correlation_id",
+            )
+            if commit_context.get(key) is not None
+        }
+    return safe_commit_context
+
+
+def _stage_companions(
+    companion_artifacts: Optional[dict[str, Union[str, bytes]]], stage_dir: Path,
+) -> tuple[list[Path], dict[str, str]]:
+    staged_companions: list[Path] = []
+    companion_hashes: dict[str, str] = {}
+
+    if companion_artifacts:
+        for comp_name, comp_data in companion_artifacts.items():
+            staged_comp = stage_dir / comp_name
+            if isinstance(comp_data, bytes):
+                staged_comp.write_bytes(comp_data)
+                companion_hashes[comp_name] = _compute_exact_hash(comp_data)
+            else:
+                str_data = str(comp_data)
+                _atomic_write_text(staged_comp, str_data)
+                # Hash the bytes that were actually persisted. On
+                # Windows TextIO may normalize line endings.
+                companion_hashes[comp_name] = _compute_exact_hash(staged_comp.read_bytes())
+            staged_companions.append(staged_comp)
+    return staged_companions, companion_hashes
+
+
+def _write_journal(
+    target_path: Path, identity: Any, current_revision: int, existing_content: str, removed_companions: list[Path],
+    revision_id: str, target_companions: list[Path], content_hash: str,
+    safe_commit_context: Optional[dict[str, Any]], write_id: str, stage_dir: Path, companion_hashes: dict[str, str],
+    primary_sha256: str,
+) -> tuple[dict[str, Any], Path]:
+    # Write journal marker BEFORE any mutations.  It names exact
+    # bytes and the predecessor so recovery can distinguish a user
+    # edit from an interrupted projection update.
+    journal_data = {
+        "journal_version": 2,
+        "write_id": write_id,
+        "target": str(target_path),
+        "note_id": identity.note_id,
+        "revision_id": revision_id,
+        "revision": current_revision,
+        "content_hash": content_hash,
+        "primary_sha256": primary_sha256,
+        "companion_hashes": companion_hashes,
+        "companions": [str(p) for p in target_companions],
+        "removed_companions": [str(p) for p in removed_companions],
+        "previous_primary_sha256": _compute_exact_hash(existing_content.encode("utf-8")) if existing_content else None,
+        "phase": "staged",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    if safe_commit_context:
+        journal_data["commit_context"] = safe_commit_context
+    journal_file = stage_dir / "journal.json"
+    _atomic_write_text(journal_file, json.dumps(journal_data, indent=2))
+    return journal_data, journal_file
+
+
+def _switch_projection(
+    target_path: Path, companion_artifacts: Optional[dict[str, Union[str, bytes]]], removed_companions: list[Path],
+    target_companions: list[Path], new_content: str, staged_companions: list[Path],
+) -> None:
+    """Atomic pointer switch into target locations."""
+    _atomic_write_text(target_path, new_content)
+    for s_comp, t_comp in zip(staged_companions, target_companions):
+        if s_comp.suffix.lower() == ".json" or not isinstance(companion_artifacts[s_comp.name], bytes):
+            _atomic_write_text(t_comp, s_comp.read_text(encoding="utf-8"))
+        else:
+            _atomic_write_bytes(t_comp, s_comp.read_bytes())
+    for removed in removed_companions:
+        if removed.exists():
+            removed.unlink()
 
 
 class ArtifactWriter:
@@ -255,6 +379,294 @@ class ArtifactWriter:
             document_key=doc_key, entity_id=meta.get("entity_id")
         )
 
+    def _refuse_bad_metadata(self, meta: dict[str, Any], doc_key: str) -> None:
+        """Validates before an identity is reserved, so a malformed payload leaves none behind."""
+        # Validate before reserving/importing an identity, then validate again
+        # after the durable note_id is attached.  This prevents malformed
+        # domain payloads from leaving an identity allocation behind.
+        candidate_meta = dict(meta)
+        candidate_meta.setdefault("note_id", "pending")
+        candidate_model, candidate_issues = validate_note(candidate_meta, mode="strict")
+        if candidate_model is None:
+            raise ValueError(f"Invalid V2 metadata: {candidate_issues}")
+        if is_retired_note(
+            self._vault_paths.root,
+            note_id=meta.get("note_id"),
+            document_key=str(doc_key),
+        ):
+            raise ValueError(
+                "Refusing to materialize a retired note identity/document_key: "
+                f"{meta.get('note_id') or doc_key}"
+            )
+
+    def _attach_identity(self, target_path: Path, meta: dict[str, Any], doc_key: str) -> Any:
+        identity = self._identity_for_write(meta, target_path, str(doc_key))
+        meta["note_id"] = identity.note_id
+        if identity.entity_id and not meta.get("entity_id"):
+            meta["entity_id"] = identity.entity_id
+        validated_meta, validation_issues = validate_note(meta, mode="strict")
+        if validated_meta is None:
+            raise ValueError(f"Invalid V2 metadata: {validation_issues}")
+        return identity
+
+    def _next_revision(
+        self, body: str, target_path: Path, expected_current_hash: Optional[str],
+        companion_artifacts: Optional[dict[str, Union[str, bytes]]], force_new_revision: bool, meta: dict[str, Any],
+        identity: Any, target_dir: Path,
+    ) -> _NextRevision:
+        """Compares with the current projection, under the lock."""
+        current_revision = 1
+        is_reused = False
+        existing_content = ""
+        effective_companions: Optional[dict[str, Union[str, bytes]]] = companion_artifacts
+        removed_companions: list[Path] = []
+
+        # Check existing file under lock
+        if target_path.exists():
+            try:
+                existing_content = target_path.read_text(encoding="utf-8")
+                existing_meta, existing_body, _ = parse_note(existing_content)
+                current_revision = int(existing_meta.get("revision", 1))
+                current_manifest = self._current_manifest(identity.note_id)
+                if current_manifest:
+                    current_revision = max(
+                        current_revision, int(current_manifest.get("revision", current_revision))
+                    )
+
+                # If the caller omits companions, preserve the current set.
+                # If it supplies a set, that set is the complete next set;
+                # deleting a companion is therefore an explicit revision.
+                existing_companion_names = list(
+                    (current_manifest or {}).get("required_companions", [])
+                )
+                if not existing_companion_names and current_manifest:
+                    existing_companion_names = list(
+                        (current_manifest or {}).get("companions", {}).keys()
+                    )
+                existing_companions: dict[str, Union[str, bytes]] = {}
+                for comp_name in existing_companion_names:
+                    comp_p = target_dir / comp_name
+                    if comp_p.exists():
+                        existing_companions[comp_name] = comp_p.read_bytes()
+                effective_companions = (
+                    companion_artifacts
+                    if companion_artifacts is not None
+                    else existing_companions
+                )
+                if companion_artifacts is not None:
+                    removed_companions = [
+                        target_dir / name
+                        for name in existing_companion_names
+                        if name not in companion_artifacts
+                    ]
+
+                existing_set_hash = _compute_artifact_set_hash(
+                    existing_body,
+                    existing_companions if existing_companions else None,
+                    metadata=existing_meta,
+                )
+                existing_body_hash = _compute_content_hash(existing_body)
+
+                # Check for stale competing write
+                if expected_current_hash is not None and expected_current_hash not in (existing_set_hash, existing_body_hash):
+                    raise StaleWriteConflictError(
+                        f"Stale write conflict for {target_path}: expected hash "
+                        f"{expected_current_hash[:10]}, actual {existing_set_hash[:10]}"
+                    )
+
+                incoming_set_hash = _compute_artifact_set_hash(
+                    body, effective_companions, metadata=meta
+                )
+                if incoming_set_hash == existing_set_hash and not force_new_revision:
+                    is_reused = True
+                    # No-op reuse: preserve the exact revision ID registered
+                    # by the current head.  A hash-derived fallback is only a
+                    # legacy compatibility path and is never written as a new
+                    # revision ID.
+                    revision_id = (
+                        (current_manifest or {}).get("revision_id")
+                        or (self._read_head(identity.note_id) or {}).get("revision_id")
+                        or existing_meta.get("_revision_id")
+                    )
+                    if not revision_id:
+                        raise OSError(
+                            "Cannot reuse current payload without a registered current revision"
+                        )
+                    meta["revision"] = current_revision
+                else:
+                    current_revision += 1
+                    meta["revision"] = current_revision
+                    # Use opaque UUID so A→B→A yields three distinct revision_ids,
+                    # not a collision between revision-1 and revision-3.
+                    revision_id = f"rev_{uuid.uuid4().hex[:16]}"
+            except (StaleWriteConflictError, ArtifactStateCorruptError):
+                raise
+            except Exception as e:
+                log.warning("Could not parse existing note for revision check: %s", e)
+                current_revision += 1
+                meta["revision"] = current_revision
+                incoming_set_hash = _compute_artifact_set_hash(
+                    body,
+                    companion_artifacts,
+                    metadata=meta,
+                )
+                revision_id = f"rev_{uuid.uuid4().hex[:16]}"
+        else:
+            meta["revision"] = 1
+            incoming_set_hash = _compute_artifact_set_hash(body, companion_artifacts, metadata=meta)
+            revision_id = f"rev_{uuid.uuid4().hex[:16]}"
+        return _NextRevision(
+            current_revision, is_reused, existing_content, effective_companions, removed_companions, incoming_set_hash, revision_id,
+        )
+
+    def _artifact_manifest(
+        self, target_path: Path, identity: Any, current_revision: int, revision_id: str, content_hash: str,
+        safe_commit_context: Optional[dict[str, Any]], staged_primary: Any, companion_hashes: dict[str, str],
+    ) -> dict[str, Any]:
+        # Hash the staged bytes, not the pre-write Python string, so the
+        # manifest describes the exact filesystem representation.
+        primary_sha256 = _compute_exact_hash(staged_primary.read_bytes())
+        artifact_manifest = {
+            "manifest_version": 1,
+            "committed": True,
+            "note_id": identity.note_id,
+            "revision_id": revision_id,
+            "revision": current_revision,
+            "artifact_set_hash": content_hash,
+            "primary_file": target_path.name,
+            "projection_path": target_path.relative_to(self._vault_paths.root).as_posix(),
+            "primary_sha256": primary_sha256,
+            "companions": companion_hashes,
+            "required_companions": sorted(companion_hashes),
+            "committed_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if safe_commit_context:
+            artifact_manifest["commit_context"] = safe_commit_context
+        return primary_sha256, artifact_manifest
+
+    def _freeze_revision(
+        self, target_path: Path, companion_artifacts: Optional[dict[str, Union[str, bytes]]], identity: Any,
+        revision_id: str, target_companions: list[Path], new_content: str, staged_companions: list[Path],
+        artifact_manifest: dict[str, Any],
+    ) -> tuple[Path, Path]:
+        """Freezes snapshot and manifest into 40_Archive/Revisions/NOTE_ID/REVISION_ID/."""
+        rev_file = self._vault_paths.revision_path(
+            note_id=identity.note_id,
+            revision_id=revision_id,
+            filename=target_path.name,
+        )
+        rev_dir = rev_file.parent
+        rev_dir.mkdir(parents=True, exist_ok=True)
+
+        # Only write frozen files if not already existing (immutable past revisions)
+        if not rev_file.exists():
+            _atomic_write_text(rev_file, new_content)
+        for t_comp, s_comp in zip(target_companions, staged_companions):
+            comp_rev_file = rev_dir / t_comp.name
+            if not comp_rev_file.exists():
+                if t_comp.suffix.lower() == ".json" or not isinstance(companion_artifacts[s_comp.name], bytes):
+                    _atomic_write_text(comp_rev_file, s_comp.read_text(encoding="utf-8"))
+                else:
+                    _atomic_write_bytes(comp_rev_file, s_comp.read_bytes())
+
+        # Write the complete immutable manifest.  The manifest itself
+        # is not included in its own digest, avoiding a hash cycle.
+        rev_manifest = rev_dir / "manifest.json"
+        if not rev_manifest.exists():
+            _atomic_write_text(
+                rev_manifest,
+                json.dumps(artifact_manifest, indent=2, ensure_ascii=False),
+            )
+        else:
+            existing_manifest = json.loads(rev_manifest.read_text(encoding="utf-8"))
+            if _manifest_digest(existing_manifest) != _manifest_digest(artifact_manifest):
+                raise OSError(f"Immutable revision already exists with different bytes: {rev_dir}")
+        return rev_dir, rev_manifest
+
+    def _commit_revision(
+        self, target_path: Path, companion_artifacts: Optional[dict[str, Union[str, bytes]]],
+        commit_guard: Optional[Callable[[], None]], identity: Any, revision_id: str, is_reused: Any,
+        existing_content: str, removed_companions: list[Path], current_revision: int, target_companions: list[Path],
+        new_content: str, content_hash: str, safe_commit_context: Optional[dict[str, Any]],
+    ) -> CommittedArtifactSet:
+        """Stages, freezes and activates the revision, then switches the projection."""
+        # Stage files into .system/pending_writes/{write_id}/
+        if commit_guard is not None:
+            commit_guard()
+        write_id = uuid.uuid4().hex[:8]
+        stage_dir = self._vault_paths.root / ".system" / "pending_writes" / write_id
+        stage_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            staged_primary = stage_dir / target_path.name
+            _atomic_write_text(staged_primary, new_content)
+
+            staged_companions, companion_hashes = _stage_companions(companion_artifacts, stage_dir)
+            primary_sha256, artifact_manifest = self._artifact_manifest(
+                target_path, identity, current_revision, revision_id, content_hash, safe_commit_context,
+                staged_primary, companion_hashes,
+            )
+            journal_data, journal_file = _write_journal(
+                target_path, identity, current_revision, existing_content, removed_companions, revision_id,
+                target_companions, content_hash, safe_commit_context, write_id, stage_dir, companion_hashes,
+                primary_sha256,
+            )
+
+            # PHASE 1: Freeze revision snapshot and manifest into 40_Archive/Revisions/NOTE_ID/REVISION_ID/
+            if commit_guard is not None:
+                commit_guard()
+            rev_dir, rev_manifest = self._freeze_revision(
+                target_path, companion_artifacts, identity, revision_id, target_companions, new_content,
+                staged_companions, artifact_manifest,
+            )
+
+            # Register and activate the durable head before projection. A
+            # reader can therefore always choose a complete frozen set even
+            # if the current Markdown refresh is interrupted.
+            if commit_guard is not None:
+                commit_guard()
+            self._register_revision(artifact_manifest)
+            self._activate_head(artifact_manifest)
+            journal_data["revision_dir"] = str(rev_dir)
+            journal_data["manifest_digest"] = _manifest_digest(artifact_manifest)
+            journal_data["phase"] = "head_activated"
+            _atomic_write_text(journal_file, json.dumps(journal_data, indent=2, ensure_ascii=False))
+
+            # PHASE 2: Atomic pointer switch into target locations
+            if commit_guard is not None:
+                commit_guard()
+            _switch_projection(
+                target_path, companion_artifacts, removed_companions, target_companions, new_content,
+                staged_companions,
+            )
+
+            journal_data["phase"] = "complete"
+            _atomic_write_text(journal_file, json.dumps(journal_data, indent=2, ensure_ascii=False))
+
+            # Success! Remove staging directory now.  A reader never needs
+            # this staging directory after the committed head exists.
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+            return CommittedArtifactSet(
+                note_id=identity.note_id,
+                revision_id=revision_id,
+                revision=current_revision,
+                primary_file=target_path,
+                companion_files=target_companions,
+                content_hash=content_hash,
+                is_reused=is_reused,
+                manifest_path=rev_manifest,
+                artifact_set_hash=content_hash,
+            )
+        except Exception:
+            # Do NOT clean up staging or journal on failure so recover_pending_writes can handle it
+            raise
+        finally:
+            # FileLock owns lock lifecycle.  Do not unlink the lock path:
+            # another process may have opened the same lock between release
+            # and this finally block.
+            pass
+
     def write_note(
         self,
         metadata: dict[str, Any],
@@ -312,44 +724,8 @@ class ArtifactWriter:
 
         # 1. Determine document_key and target path.  The path itself is not an
         # identity, but it lets an import preserve an existing legacy note_id.
-        doc_key = meta.get("document_key")
-        if not doc_key:
-            source_id = (
-                ticker
-                or meta.get("video_id")
-                or meta.get("source_url")
-                or meta.get("url")
-                or meta.get("event_id")
-                or meta.get("period")
-                or title
-            )
-            as_of = meta.get("date") or meta.get("as_of")
-            scope = meta.get("scope")
-            doc_key = build_document_key(
-                kind=entity_type,
-                source_identity=source_id,
-                role="primary",
-                as_of=as_of,
-                scope=scope,
-            )
-            meta["document_key"] = doc_key
-        # Validate before reserving/importing an identity, then validate again
-        # after the durable note_id is attached.  This prevents malformed
-        # domain payloads from leaving an identity allocation behind.
-        candidate_meta = dict(meta)
-        candidate_meta.setdefault("note_id", "pending")
-        candidate_model, candidate_issues = validate_note(candidate_meta, mode="strict")
-        if candidate_model is None:
-            raise ValueError(f"Invalid V2 metadata: {candidate_issues}")
-        if is_retired_note(
-            self._vault_paths.root,
-            note_id=meta.get("note_id"),
-            document_key=str(doc_key),
-        ):
-            raise ValueError(
-                "Refusing to materialize a retired note identity/document_key: "
-                f"{meta.get('note_id') or doc_key}"
-            )
+        doc_key = _document_key(meta, entity_type, ticker, title)
+        self._refuse_bad_metadata(meta, doc_key)
         # Resolve the canonical target before identity import; note_id is not part
         # of the path contract.
         target_path = (
@@ -357,13 +733,7 @@ class ArtifactWriter:
             if target_path is not None
             else self._vault_paths.note_path(meta, filename=filename)
         )
-        identity = self._identity_for_write(meta, target_path, str(doc_key))
-        meta["note_id"] = identity.note_id
-        if identity.entity_id and not meta.get("entity_id"):
-            meta["entity_id"] = identity.entity_id
-        validated_meta, validation_issues = validate_note(meta, mode="strict")
-        if validated_meta is None:
-            raise ValueError(f"Invalid V2 metadata: {validation_issues}")
+        identity = self._attach_identity(target_path, meta, doc_key)
 
         # 2. Compare current projection and calculate the next revision.
         target_dir = target_path.parent
@@ -375,106 +745,13 @@ class ArtifactWriter:
         with lock:
             if commit_guard is not None:
                 commit_guard()
-            current_revision = 1
-            is_reused = False
-            existing_content = ""
-            effective_companions: Optional[dict[str, Union[str, bytes]]] = companion_artifacts
-            removed_companions: list[Path] = []
-
-            # Check existing file under lock
-            if target_path.exists():
-                try:
-                    existing_content = target_path.read_text(encoding="utf-8")
-                    existing_meta, existing_body, _ = parse_note(existing_content)
-                    current_revision = int(existing_meta.get("revision", 1))
-                    current_manifest = self._current_manifest(identity.note_id)
-                    if current_manifest:
-                        current_revision = max(
-                            current_revision, int(current_manifest.get("revision", current_revision))
-                        )
-
-                    # If the caller omits companions, preserve the current set.
-                    # If it supplies a set, that set is the complete next set;
-                    # deleting a companion is therefore an explicit revision.
-                    existing_companion_names = list(
-                        (current_manifest or {}).get("required_companions", [])
-                    )
-                    if not existing_companion_names and current_manifest:
-                        existing_companion_names = list(
-                            (current_manifest or {}).get("companions", {}).keys()
-                        )
-                    existing_companions: dict[str, Union[str, bytes]] = {}
-                    for comp_name in existing_companion_names:
-                        comp_p = target_dir / comp_name
-                        if comp_p.exists():
-                            existing_companions[comp_name] = comp_p.read_bytes()
-                    effective_companions = (
-                        companion_artifacts
-                        if companion_artifacts is not None
-                        else existing_companions
-                    )
-                    if companion_artifacts is not None:
-                        removed_companions = [
-                            target_dir / name
-                            for name in existing_companion_names
-                            if name not in companion_artifacts
-                        ]
-
-                    existing_set_hash = _compute_artifact_set_hash(
-                        existing_body,
-                        existing_companions if existing_companions else None,
-                        metadata=existing_meta,
-                    )
-                    existing_body_hash = _compute_content_hash(existing_body)
-
-                    # Check for stale competing write
-                    if expected_current_hash is not None and expected_current_hash not in (existing_set_hash, existing_body_hash):
-                        raise StaleWriteConflictError(
-                            f"Stale write conflict for {target_path}: expected hash "
-                            f"{expected_current_hash[:10]}, actual {existing_set_hash[:10]}"
-                        )
-
-                    incoming_set_hash = _compute_artifact_set_hash(
-                        body, effective_companions, metadata=meta
-                    )
-                    if incoming_set_hash == existing_set_hash and not force_new_revision:
-                        is_reused = True
-                        # No-op reuse: preserve the exact revision ID registered
-                        # by the current head.  A hash-derived fallback is only a
-                        # legacy compatibility path and is never written as a new
-                        # revision ID.
-                        revision_id = (
-                            (current_manifest or {}).get("revision_id")
-                            or (self._read_head(identity.note_id) or {}).get("revision_id")
-                            or existing_meta.get("_revision_id")
-                        )
-                        if not revision_id:
-                            raise OSError(
-                                "Cannot reuse current payload without a registered current revision"
-                            )
-                        meta["revision"] = current_revision
-                    else:
-                        current_revision += 1
-                        meta["revision"] = current_revision
-                        # Use opaque UUID so A→B→A yields three distinct revision_ids,
-                        # not a collision between revision-1 and revision-3.
-                        revision_id = f"rev_{uuid.uuid4().hex[:16]}"
-                except (StaleWriteConflictError, ArtifactStateCorruptError):
-                    raise
-                except Exception as e:
-                    log.warning("Could not parse existing note for revision check: %s", e)
-                    current_revision += 1
-                    meta["revision"] = current_revision
-                    incoming_set_hash = _compute_artifact_set_hash(
-                        body,
-                        companion_artifacts,
-                        metadata=meta,
-                    )
-                    revision_id = f"rev_{uuid.uuid4().hex[:16]}"
-            else:
-                meta["revision"] = 1
-                incoming_set_hash = _compute_artifact_set_hash(body, companion_artifacts, metadata=meta)
-                revision_id = f"rev_{uuid.uuid4().hex[:16]}"
+            (
+                current_revision, is_reused, existing_content, effective_companions, removed_companions,
+                incoming_set_hash, revision_id,
+            ) = self._next_revision(
+                body, target_path, expected_current_hash, companion_artifacts, force_new_revision, meta, identity,
+                target_dir,
+            )
 
             # The rest of the commit uses the exact set that participated in the
             # comparison, so the frozen snapshot and current projection cannot
@@ -486,20 +763,7 @@ class ArtifactWriter:
             new_content = dump_note(meta, body)
             content_hash = incoming_set_hash
 
-            safe_commit_context = None
-            if commit_context:
-                safe_commit_context = {
-                    key: commit_context[key]
-                    for key in (
-                        "command_id",
-                        "actor",
-                        "producer",
-                        "registry_digest",
-                        "fencing_token",
-                        "correlation_id",
-                    )
-                    if commit_context.get(key) is not None
-                }
+            safe_commit_context = _provenance(commit_context)
 
             if is_reused:
                 # A successful idempotent retry must not rewrite either the
@@ -520,164 +784,11 @@ class ArtifactWriter:
                     artifact_set_hash=content_hash,
                 )
 
-            # Stage files into .system/pending_writes/{write_id}/
-            if commit_guard is not None:
-                commit_guard()
-            write_id = uuid.uuid4().hex[:8]
-            stage_dir = self._vault_paths.root / ".system" / "pending_writes" / write_id
-            stage_dir.mkdir(parents=True, exist_ok=True)
-
-            try:
-                staged_primary = stage_dir / target_path.name
-                _atomic_write_text(staged_primary, new_content)
-
-                staged_companions: list[Path] = []
-                companion_hashes: dict[str, str] = {}
-
-                if companion_artifacts:
-                    for comp_name, comp_data in companion_artifacts.items():
-                        staged_comp = stage_dir / comp_name
-                        if isinstance(comp_data, bytes):
-                            staged_comp.write_bytes(comp_data)
-                            companion_hashes[comp_name] = _compute_exact_hash(comp_data)
-                        else:
-                            str_data = str(comp_data)
-                            _atomic_write_text(staged_comp, str_data)
-                            # Hash the bytes that were actually persisted. On
-                            # Windows TextIO may normalize line endings.
-                            companion_hashes[comp_name] = _compute_exact_hash(staged_comp.read_bytes())
-                        staged_companions.append(staged_comp)
-
-                # Hash the staged bytes, not the pre-write Python string, so the
-                # manifest describes the exact filesystem representation.
-                primary_sha256 = _compute_exact_hash(staged_primary.read_bytes())
-                artifact_manifest = {
-                    "manifest_version": 1,
-                    "committed": True,
-                    "note_id": identity.note_id,
-                    "revision_id": revision_id,
-                    "revision": current_revision,
-                    "artifact_set_hash": content_hash,
-                    "primary_file": target_path.name,
-                    "projection_path": target_path.relative_to(self._vault_paths.root).as_posix(),
-                    "primary_sha256": primary_sha256,
-                    "companions": companion_hashes,
-                    "required_companions": sorted(companion_hashes),
-                    "committed_at": datetime.now(timezone.utc).isoformat(),
-                }
-                if safe_commit_context:
-                    artifact_manifest["commit_context"] = safe_commit_context
-
-                # Write journal marker BEFORE any mutations.  It names exact
-                # bytes and the predecessor so recovery can distinguish a user
-                # edit from an interrupted projection update.
-                journal_data = {
-                    "journal_version": 2,
-                    "write_id": write_id,
-                    "target": str(target_path),
-                    "note_id": identity.note_id,
-                    "revision_id": revision_id,
-                    "revision": current_revision,
-                    "content_hash": content_hash,
-                    "primary_sha256": primary_sha256,
-                    "companion_hashes": companion_hashes,
-                    "companions": [str(p) for p in target_companions],
-                    "removed_companions": [str(p) for p in removed_companions],
-                    "previous_primary_sha256": _compute_exact_hash(existing_content.encode("utf-8")) if existing_content else None,
-                    "phase": "staged",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-                if safe_commit_context:
-                    journal_data["commit_context"] = safe_commit_context
-                journal_file = stage_dir / "journal.json"
-                _atomic_write_text(journal_file, json.dumps(journal_data, indent=2))
-
-                # PHASE 1: Freeze revision snapshot and manifest into 40_Archive/Revisions/NOTE_ID/REVISION_ID/
-                if commit_guard is not None:
-                    commit_guard()
-                rev_file = self._vault_paths.revision_path(
-                    note_id=identity.note_id,
-                    revision_id=revision_id,
-                    filename=target_path.name,
-                )
-                rev_dir = rev_file.parent
-                rev_dir.mkdir(parents=True, exist_ok=True)
-
-                # Only write frozen files if not already existing (immutable past revisions)
-                if not rev_file.exists():
-                    _atomic_write_text(rev_file, new_content)
-                for t_comp, s_comp in zip(target_companions, staged_companions):
-                    comp_rev_file = rev_dir / t_comp.name
-                    if not comp_rev_file.exists():
-                        if t_comp.suffix.lower() == ".json" or not isinstance(companion_artifacts[s_comp.name], bytes):
-                            _atomic_write_text(comp_rev_file, s_comp.read_text(encoding="utf-8"))
-                        else:
-                            _atomic_write_bytes(comp_rev_file, s_comp.read_bytes())
-
-                # Write the complete immutable manifest.  The manifest itself
-                # is not included in its own digest, avoiding a hash cycle.
-                rev_manifest = rev_dir / "manifest.json"
-                if not rev_manifest.exists():
-                    _atomic_write_text(
-                        rev_manifest,
-                        json.dumps(artifact_manifest, indent=2, ensure_ascii=False),
-                    )
-                else:
-                    existing_manifest = json.loads(rev_manifest.read_text(encoding="utf-8"))
-                    if _manifest_digest(existing_manifest) != _manifest_digest(artifact_manifest):
-                        raise OSError(f"Immutable revision already exists with different bytes: {rev_dir}")
-
-                # Register and activate the durable head before projection. A
-                # reader can therefore always choose a complete frozen set even
-                # if the current Markdown refresh is interrupted.
-                if commit_guard is not None:
-                    commit_guard()
-                self._register_revision(artifact_manifest)
-                self._activate_head(artifact_manifest)
-                journal_data["revision_dir"] = str(rev_dir)
-                journal_data["manifest_digest"] = _manifest_digest(artifact_manifest)
-                journal_data["phase"] = "head_activated"
-                _atomic_write_text(journal_file, json.dumps(journal_data, indent=2, ensure_ascii=False))
-
-                # PHASE 2: Atomic pointer switch into target locations
-                if commit_guard is not None:
-                    commit_guard()
-                _atomic_write_text(target_path, new_content)
-                for s_comp, t_comp in zip(staged_companions, target_companions):
-                    if s_comp.suffix.lower() == ".json" or not isinstance(companion_artifacts[s_comp.name], bytes):
-                        _atomic_write_text(t_comp, s_comp.read_text(encoding="utf-8"))
-                    else:
-                        _atomic_write_bytes(t_comp, s_comp.read_bytes())
-                for removed in removed_companions:
-                    if removed.exists():
-                        removed.unlink()
-
-                journal_data["phase"] = "complete"
-                _atomic_write_text(journal_file, json.dumps(journal_data, indent=2, ensure_ascii=False))
-
-                # Success! Remove staging directory now.  A reader never needs
-                # this staging directory after the committed head exists.
-                shutil.rmtree(stage_dir, ignore_errors=True)
-
-                return CommittedArtifactSet(
-                    note_id=identity.note_id,
-                    revision_id=revision_id,
-                    revision=current_revision,
-                    primary_file=target_path,
-                    companion_files=target_companions,
-                    content_hash=content_hash,
-                    is_reused=is_reused,
-                    manifest_path=rev_manifest,
-                    artifact_set_hash=content_hash,
-                )
-            except Exception:
-                # Do NOT clean up staging or journal on failure so recover_pending_writes can handle it
-                raise
-            finally:
-                # FileLock owns lock lifecycle.  Do not unlink the lock path:
-                # another process may have opened the same lock between release
-                # and this finally block.
-                pass
+            return self._commit_revision(
+                target_path, companion_artifacts, commit_guard, identity, revision_id, is_reused, existing_content,
+                removed_companions, current_revision, target_companions, new_content, content_hash,
+                safe_commit_context,
+            )
 
 
 def recover_pending_writes(root: Union[str, Path, None] = None) -> list[str]:
