@@ -226,7 +226,7 @@ def test_ytd_excludes_other_years_and_future_rows():
     assert compute_realized_pnl_ytd(rows, "2027-01-10") == 30.0
 
 
-def test_state_read_resets_stale_ytd_in_new_year(isolated_portfolio, monkeypatch):
+def test_state_read_resets_stale_ytd_in_new_year(isolated_portfolio, in_2026, monkeypatch):
     import tools.portfolio.services.portfolio_state_service as state_mod
     import tools.portfolio.trading as trading_mod
 

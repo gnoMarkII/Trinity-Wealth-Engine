@@ -542,7 +542,7 @@ def test_edit_recorded_dividend_moves_cash_by_difference_and_rebuilds(clean_port
     _ledger_buy("tx-ptt", "2023-01-01T10:00:00Z", "PTT", 1000.0, 35.0, "THB", None)
     this_year = _now_iso()[:4]
     state = svc.structured_record_income(income_type="Dividend", amount_thb=1000.0, source_symbol="PTT",
-                                         date=f"{this_year}-01-02")
+                                         date=f"{this_year}-01-01")
     inc_id = state.income_records[-1].income_id
     cash0 = Decimal(str(next(h for h in state.holdings if h.symbol == "CASH_THB").units))
     assert Decimal(str(state.summary.passive_income_ytd)) == Decimal("1000")
@@ -579,7 +579,9 @@ def _sell_all(pt, symbol, units, price, currency="USD"):
     )
 
 
-def _aapl_with_two_rounds(pt, monkeypatch):
+def _aapl_with_two_rounds(pt, monkeypatch, confirmed_from="9999-12-31"):
+    """Paid last year and on this year's first day; from ``confirmed_from`` on a dividend waits for the user."""
+    monkeypatch.setattr("tools.portfolio.domain.calculations.DIVIDENDS_CONFIRMED_FROM", confirmed_from)
     this_year = date.today().year
     _add_holding(pt, Holding(symbol="AAPL", asset_type="Stock", units=10.0, avg_cost_usd=150.0))
     _ledger_buy("tx-a", "2023-01-01T10:00:00Z", "AAPL", 10.0, 150.0, "USD", 35.0)
@@ -709,10 +711,9 @@ def test_adapter_leaves_out_a_symbol_it_could_not_look_up(monkeypatch):
 def test_a_confirmed_dividend_survives_a_sync_and_waits_again_once_undone(clean_portfolio, monkeypatch, sold):
     import tools.portfolio as tp
 
-    monkeypatch.setattr("tools.portfolio.domain.calculations.DIVIDENDS_CONFIRMED_FROM", "2000-01-01")
     pt = clean_portfolio
     svc = tp.get_default_service()._cash_flow_service
-    _aapl_with_two_rounds(pt, monkeypatch)
+    _aapl_with_two_rounds(pt, monkeypatch, confirmed_from="2000-01-01")
     if sold:
         _sell_all(pt, "AAPL", 10.0, 200.0)
 
@@ -746,9 +747,8 @@ def test_a_confirmed_dividend_survives_a_sync_and_waits_again_once_undone(clean_
 def test_income_typed_in_by_hand_settles_a_dividend_that_was_waiting(clean_portfolio, monkeypatch):
     import tools.portfolio as tp
 
-    monkeypatch.setattr("tools.portfolio.domain.calculations.DIVIDENDS_CONFIRMED_FROM", "2000-01-01")
     pt = clean_portfolio
-    _aapl_with_two_rounds(pt, monkeypatch)
+    _aapl_with_two_rounds(pt, monkeypatch, confirmed_from="2000-01-01")
     tp.get_default_service().structured_record_income(
         income_type="Dividend", amount_thb=70.0, source_symbol="AAPL", date=f"{date.today().year - 1}-05-21"
     )

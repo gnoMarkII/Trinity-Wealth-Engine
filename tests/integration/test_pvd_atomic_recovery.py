@@ -145,7 +145,7 @@ def _seed_mixed_portfolio(repo):
     return trading
 
 
-def test_two_pvd_imports_preserve_existing_thb_usd_trades_cash_and_state_contract(pvd_runtime):
+def test_two_pvd_imports_preserve_existing_thb_usd_trades_cash_and_state_contract(pvd_runtime, in_2026):
     from api.schemas.portfolio import ActualPortfolioStateDTO, TransactionItemDTO
     from tools.portfolio.domain.calculations import recalc_all
     from tools.portfolio.services.pvd_sync_service import PvdSyncService
@@ -190,7 +190,7 @@ def test_two_pvd_imports_preserve_existing_thb_usd_trades_cash_and_state_contrac
         assert all(TransactionItemDTO.model_validate(row) for row in rows)
 
 
-def test_existing_note_edit_void_and_cash_flow_preserve_committed_pvd(pvd_runtime):
+def test_existing_note_edit_void_and_cash_flow_preserve_committed_pvd(pvd_runtime, in_2026):
     from tools.portfolio.services.cash_flow_service import PortfolioCashFlowService
     from tools.portfolio.services.ledger_service import PortfolioLedgerService
     from tools.portfolio.services.pvd_sync_service import PvdSyncService

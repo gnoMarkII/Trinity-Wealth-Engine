@@ -47,7 +47,7 @@ def test_pure_replay_rejects_negative_units():
         _replay_symbol_trades(rows, "TEST", "THB")
 
 
-def test_edit_transaction_recalculates_downstream_realized_pnl(isolated_portfolio, tmp_vault):
+def test_edit_transaction_recalculates_downstream_realized_pnl(isolated_portfolio, tmp_vault, in_2026):
     """Test editing a BUY trade recalculates subsequent SELL realized PnL and updates state."""
     pt = isolated_portfolio
     pt._manage_cash_flow_locked(100_000.0, "deposit", "THB")
@@ -94,7 +94,7 @@ def test_edit_transaction_recalculates_downstream_realized_pnl(isolated_portfoli
     assert cash.units == 97500.0
 
 
-def test_edit_transaction_rejects_negative_units_atomically(isolated_portfolio, tmp_vault):
+def test_edit_transaction_rejects_negative_units_atomically(isolated_portfolio, tmp_vault, in_2026):
     """Test that editing transaction timestamp/units to invalid sequence raises ValueError and keeps original state."""
     pt = isolated_portfolio
     pt._manage_cash_flow_locked(100_000.0, "deposit", "THB")

@@ -334,6 +334,22 @@ def _reset_portfolio_modules(tmp_vault, monkeypatch):
 
 
 @pytest.fixture
+def in_2026(monkeypatch):
+    """The portfolio services take 30 December 2026 as today, so trades dated 2026 stay this year's.
+
+    Name it after the portfolio fixture, which loads the modules anew.
+    """
+    import tools.portfolio.services.cash_flow_service  # noqa: F401
+    import tools.portfolio.services.ledger_service  # noqa: F401
+    import tools.portfolio.services.portfolio_state_service  # noqa: F401
+    import tools.portfolio.services.trading_service  # noqa: F401
+
+    for name, module in list(sys.modules.items()):
+        if name.startswith("tools.portfolio") and hasattr(module, "_now_iso"):
+            monkeypatch.setattr(module, "_now_iso", lambda: "2026-12-30T12:00:00")
+
+
+@pytest.fixture
 def isolated_portfolio(tmp_vault, monkeypatch):
     """โหลด portfolio submodules fresh ทุกครั้ง"""
     from types import SimpleNamespace
