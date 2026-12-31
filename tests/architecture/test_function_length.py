@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LAYERS = ("agents", "api", "application", "core", "schemas", "scripts", "tools", "validators")
+LAYERS = ("agents", "api", "application", "cli", "core", "prompts", "schemas", "scripts", "tools", "validators")
 LIMIT = 200
 KNOWN = Path(__file__).with_name("long_functions.json")
 
