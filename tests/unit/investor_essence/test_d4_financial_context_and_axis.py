@@ -4,6 +4,7 @@
 - InvestmentAxis: completeness checks, risk limit ranges, not_applicable limit, non-negative allocations
 - InvestmentAxisService.confirm_axis: draft revision check, readiness check, origin retention
 """
+from dataclasses import replace
 from decimal import Decimal
 import pytest
 
@@ -262,7 +263,7 @@ def test_investment_axis_confirm_checks_revision_readiness_and_provenance():
         )
 
     # 2. Financial context not ready raises AxisIncompleteError
-    with pytest.raises(AxisIncompleteError, match="Financial context blocking"):
+    with pytest.raises(AxisIncompleteError, match="บริบททางการเงินของพอร์ตยังไม่ครบ"):
         service.confirm_axis(
             draft_id="draft-axis-1",
             expected_draft_revision=2,
@@ -290,3 +291,71 @@ def test_investment_axis_confirm_checks_revision_readiness_and_provenance():
     confirmed_axis = service.get_current_confirmed_axis("port-test")
     assert confirmed_axis is not None
     assert confirmed_axis["risk_limits"]["mdd_max_annual"]["origin"] == "ai_proposal"
+
+
+class _GoalsOnly:
+    def __init__(self, goals):
+        self._goals = goals
+
+    def get_goals(self, portfolio_id):
+        return self._goals
+
+
+def _service_with_context(context, *, horizon="10 years", goals=()):
+    uow_factory = FakeInvestorRuntimeUowFactory()
+    service = InvestmentAxisService(
+        uow_factory=uow_factory,
+        axis_generator=FakeAxisGenerator(),
+        clock=FakeClock(),
+        id_gen=FakeIdGenerator(),
+        portfolio_planning=_GoalsOnly(list(goals)),
+    )
+    with uow_factory.open() as uow:
+        uow.planning.save_axis_draft(replace(_make_sample_axis_draft(), investment_horizon=horizon))
+        uow.planning.save_context_snapshot(update_readiness(context))
+        uow.commit()
+    return service, uow_factory
+
+
+@pytest.mark.parametrize(
+    "known, unknown, horizon, missing",
+    [
+        ({}, ["horizon_years", "emergency_reserves", "obligations"], "10 years", "เงินสำรองฉุกเฉิน"),
+        ({"emergency_reserves_amount": Decimal("0")}, ["obligations"], "10 years", "ภาระผูกพัน"),
+        ({"emergency_reserves_amount": Decimal("0")}, ["horizon_years"], "ระยะยาว", "กรอบเวลาการลงทุน"),
+    ],
+)
+def test_confirming_an_axis_never_makes_up_what_the_user_did_not_say(known, unknown, horizon, missing):
+    context = FinancialContextSnapshot(
+        snapshot_id="ctx-1", portfolio_id="port-test", unknown_fields=unknown, **known,
+    )
+    service, uow_factory = _service_with_context(context, horizon=horizon)
+
+    with pytest.raises(AxisIncompleteError, match=missing):
+        service.confirm_axis(draft_id="draft-axis-1", expected_draft_revision=1)
+
+    assert service.get_current_confirmed_axis("port-test") is None
+
+
+def test_confirming_an_axis_takes_horizon_and_target_from_the_user_and_leaves_the_rest_empty():
+    context = FinancialContextSnapshot(
+        snapshot_id="ctx-1", portfolio_id="port-test", emergency_reserves_amount=Decimal("0"),
+        unknown_fields=["horizon_years", "withdrawal_plan"],
+    )
+    service, uow_factory = _service_with_context(
+        context, horizon="12 ปี", goals=[{"target_amount_thb": "500000"}, {"target_amount_thb": "900000"}],
+    )
+
+    assert service.confirm_axis(draft_id="draft-axis-1", expected_draft_revision=1).status == "committed"
+
+    with uow_factory.open() as uow:
+        saved = uow.planning.get_context_snapshot("port-test")
+    assert saved.horizon_years == Decimal("12")
+    assert saved.target_use_amount == Decimal("900000")
+    assert saved.emergency_reserves_amount == Decimal("0")
+    assert saved.unknown_fields == ["withdrawal_plan"]
+    for never_said in (
+        "emergency_reserves_months", "obligations_monthly", "obligations_description", "withdrawal_frequency",
+        "withdrawal_amount", "experience_description",
+    ):
+        assert getattr(saved, never_said) is None, never_said

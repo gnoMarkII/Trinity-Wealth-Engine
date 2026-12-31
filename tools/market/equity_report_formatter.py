@@ -574,10 +574,6 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "Terminal Exit EBITDA Multiple ต่ำผิดปกติ",
         "ตัวคูณ EBITDA ในปีสุดท้ายต่ำกว่าค่าเฉลี่ยอุตสาหกรรม",
     ),
-    "wacc_below_terminal_growth:dcf": (
-        "WACC ต่ำกว่า Terminal Growth ใน DCF",
-        "ต้นทุนทางการเงินต่ำกว่าสมมติฐานการเติบโตระยะยาว (WACC <= g)",
-    ),
     "wacc_below_terminal_growth:reverse_dcf": (
         "WACC ต่ำกว่า Terminal Growth ใน Reverse DCF",
         "ต้นทุนทางการเงินต่ำกว่าสมมติฐานการเติบโตระยะยาวในการถอดรหัสราคาตลาด",

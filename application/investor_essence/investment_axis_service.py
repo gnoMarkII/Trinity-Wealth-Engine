@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -212,7 +212,6 @@ def _axis_snapshot(draft: InvestmentAxisDraft, now_iso: str, conf_id: str) -> Di
         "role_models": list(draft.role_models),
         "non_actions": list(draft.non_actions),
         "confirmed_at_iso": now_iso,
-        "artifact_id": conf_id,
     }
     return confirmed_snapshot
 
@@ -606,49 +605,36 @@ class InvestmentAxisService:
     def _complete_context(
         self, uow: Any, draft: InvestmentAxisDraft, ctx: Optional[FinancialContextSnapshot],
     ) -> Optional[FinancialContextSnapshot]:
-        """Fills what the financial context lacks from the draft and the goals."""
-        if ctx and not ctx.is_ready_for_numeric_policy and self._portfolio_planning:
-            extracted_years = extract_years_from_text(draft.investment_horizon) or Decimal("10")
-            now_iso = self._clock.now_utc()
+        """Takes the horizon and the target amount from the draft and the goals.
+
+        Nothing else is filled: a reserve, an obligation or a withdrawal the user never stated stays missing.
+        """
+        if not ctx or ctx.is_ready_for_numeric_policy or not self._portfolio_planning:
+            return ctx
+        found: Dict[str, Any] = {}
+        if ctx.horizon_years is None:
+            years = extract_years_from_text(draft.investment_horizon)
+            if years is not None:
+                found["horizon_years"] = years
+        if ctx.target_use_amount is None:
             try:
                 goals = self._portfolio_planning.get_goals(draft.portfolio_id)
             except Exception:
                 goals = []
-
-            target_amt = ctx.target_use_amount
-            if target_amt is None and goals:
-                main_g = max(goals, key=lambda g: Decimal(str(g.get("target_amount_thb") or 0)))
-                if main_g.get("target_amount_thb"):
-                    target_amt = Decimal(str(main_g["target_amount_thb"]))
-
-            reserves = ctx.emergency_reserves_amount or Decimal("200000")
-            reserves_m = ctx.emergency_reserves_months or Decimal("6")
-            obligations = ctx.obligations_monthly or Decimal("0")
-
-            healed_snap = FinancialContextSnapshot(
-                snapshot_id=ctx.snapshot_id,
-                portfolio_id=draft.portfolio_id,
-                horizon_years=ctx.horizon_years if ctx.horizon_years is not None else extracted_years,
-                target_use_amount=target_amt,
-                target_use_range=ctx.target_use_range,
-                target_use_timeline=ctx.target_use_timeline or draft.investment_horizon,
-                emergency_reserves_amount=reserves,
-                emergency_reserves_months=reserves_m,
-                obligations_monthly=obligations,
-                obligations_description=ctx.obligations_description or "ไม่มีภาระผูกพันกระทบพอร์ตนี้",
-                withdrawal_frequency=ctx.withdrawal_frequency or "ไม่มีการถอน (เน้นสะสมมูลค่าระยะยาว)",
-                withdrawal_amount=ctx.withdrawal_amount or Decimal("0"),
-                experience_description=ctx.experience_description or "หุ้น กองทุนรวม ทองคำ",
-                monthly_investable_contribution=ctx.monthly_investable_contribution,
-                essential_monthly_expense=ctx.essential_monthly_expense,
-                reserves_outside_portfolio=ctx.reserves_outside_portfolio,
-                unknown_fields=[],
-                as_of=now_iso,
-                source="axis_auto_reconciled",
-                portfolio_checkpoint_refs=ctx.portfolio_checkpoint_refs,
-            )
-            ctx = update_readiness(healed_snap)
-            uow.planning.save_context_snapshot(ctx)
+            biggest = max((Decimal(str(g.get("target_amount_thb") or 0)) for g in goals), default=Decimal("0"))
+            if biggest > 0:
+                found["target_use_amount"] = biggest
+        if not found:
+            return ctx
+        ctx = update_readiness(replace(
+            ctx,
+            **found,
+            target_use_timeline=ctx.target_use_timeline or draft.investment_horizon,
+            unknown_fields=[name for name in ctx.unknown_fields if name not in found],
+            as_of=self._clock.now_utc(),
+            source="axis_auto_reconciled",
+        ))
+        uow.planning.save_context_snapshot(ctx)
         return ctx
 
     def _publish(
@@ -732,7 +718,7 @@ class InvestmentAxisService:
             if ctx and not ctx.is_ready_for_numeric_policy:
                 blocking_issues = [i.message for i in ctx.readiness_issues if i.severity == "blocking"]
                 if blocking_issues:
-                    raise AxisIncompleteError([f"Financial context blocking: {b}" for b in blocking_issues])
+                    raise AxisIncompleteError([f"บริบททางการเงินของพอร์ตยังไม่ครบ: {b}" for b in blocking_issues])
 
             # 2. Auto-confirm proposed numeric limits with non-null values upon explicit confirmation
             draft = _confirm_proposed_limits(uow, draft)

@@ -135,3 +135,66 @@ def test_replay_skips_reverse_dcf_when_live_currency_basis_was_unusable(tmp_path
         assert (replayed["reverse_dcf_target_12m"] is not None) is expect_target
     finally:
         ev_store._DEFAULT_CAS_DIR = orig_dir
+
+
+def test_replay_reads_what_an_analysis_really_saves(tmp_path):
+    """Times with a changing exchange offset, the market snapshot, and single figures instead of price series."""
+    days = pd.bdate_range(end="2026-12-18", periods=250)
+    closes = [100.0 + i * 0.1 for i in range(250)]
+    bars = [
+        {
+            "Date": f"{day:%Y-%m-%d} 00:00:00{'-04:00' if 4 <= day.month <= 10 else '-05:00'}",
+            "Open": c, "High": c + 2.0, "Low": c - 2.0, "Close": c, "Adj Close": c * 0.9, "Volume": 1_000_000,
+        }
+        for day, c in zip(days, closes)
+    ]
+    last = round(closes[-1], 4)
+    raw_payloads = {
+        "market_data": {
+            "analysis_price": last, "analysis_price_as_of": "2026-12-18", "shares_outstanding": 1_000_000.0,
+            "market_cap": last * 1_000_000, "price_sync_status": "stale", "retrieved_at": "2026-12-20T00:00:00+00:00",
+        },
+        "technical_ohlcv": {"ticker": "DEMO", "bars": bars},
+        "price_context_5y": {"price_percentile_5y": 91.5, "price_zscore_5y": 1.4, "is_valid": True},
+        "mdd_3y": {"mdd_pct": -21.5, "is_valid": True},
+        "analyst_targets": {"targetMeanPrice": last * 1.1, "targetHighPrice": last * 1.5},
+        "valuation_parameters": {
+            "base_revenue": 50_000_000, "base_ebit_margin_pct": 30.0, "total_cash": 1e6, "total_debt": 1e6,
+            "beta": 1.1, "currency_basis": "same",
+        },
+    }
+    snapshot = build_analysis_evidence_snapshot(
+        ticker="DEMO", market="US", as_of_date="2026-12-18", raw_payloads=raw_payloads,
+        derived_features={"atr_14": 4.0, "price_stage": "unknown"},
+    )
+    replayed, is_reconciled, diffs = replay_analysis_from_manifest(snapshot)
+
+    assert replayed["analysis_price"] == last
+    assert replayed["market_cap"] == pytest.approx(last * 1_000_000)
+    assert replayed["price_sync_status"] == "stale"  # as it was on the day, not as it is now
+    assert (replayed["price_percentile_5y"], replayed["price_zscore_5y"], replayed["mdd_pct"]) == (91.5, 1.4, -21.5)
+    assert replayed["analyst_upside_pct"] == 10.0
+    # Its tax rate, interest and sector are not saved, so no target is given instead of another one.
+    assert replayed["reverse_dcf_target_12m"] is None
+    assert replayed["atr_14"] == 4.0
+    assert is_reconciled is (diffs == {})
+    assert set(diffs) <= {"price_stage"}
+
+
+def test_replay_tells_when_the_saved_price_is_not_in_the_saved_bars(tmp_path):
+    day = "2026-12-18"
+    bars = [
+        {"Date": f"{d:%Y-%m-%d} 00:00:00-05:00", "Open": 50.0, "High": 51.0, "Low": 49.0, "Close": 50.0, "Volume": 1000}
+        for d in pd.bdate_range(end=day, periods=30)
+    ]
+    snapshot = build_analysis_evidence_snapshot(
+        ticker="DEMO", market="US", as_of_date=day,
+        raw_payloads={
+            "market_data": {"analysis_price": 60.0, "analysis_price_as_of": day, "retrieved_at": "2026-12-20T00:00:00+00:00"},
+            "technical_ohlcv": {"bars": bars},
+        },
+        derived_features={"analysis_price": 60.0},
+    )
+    replayed, is_reconciled, diffs = replay_analysis_from_manifest(snapshot)
+    assert replayed["analysis_price"] == 50.0
+    assert not is_reconciled and set(diffs) == {"analysis_price"}

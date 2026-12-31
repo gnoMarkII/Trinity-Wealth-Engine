@@ -8,10 +8,12 @@ import hashlib
 import json
 import math
 import uuid
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from schemas.micro_quant_schemas import (
     AnalysisEvidenceSnapshot,
+    AtomicMarketSnapshot,
     CorporateActionsEvidence,
     EvidenceItemMetadata,
     EvidenceManifestItem,
@@ -151,6 +153,24 @@ def _load_payloads(snapshot: AnalysisEvidenceSnapshot, base_dir: Any) -> Dict[st
     return loaded_payloads
 
 
+def _replay_market_snapshot(market_info: Any, df_1y: Any) -> Optional[AtomicMarketSnapshot]:
+    """The saved market snapshot with its price read from the bars again; None when company data was saved instead."""
+    if not isinstance(market_info, dict) or "analysis_price_as_of" not in market_info:
+        return None
+    recorded = AtomicMarketSnapshot.model_validate(market_info)
+    if df_1y.empty or "Close" not in df_1y.columns:
+        return recorded
+    closes = df_1y["Close"].dropna()
+    of_the_day = closes[closes.index.strftime("%Y-%m-%d") == recorded.analysis_price_as_of]
+    if of_the_day.empty:
+        return recorded
+    price = round(float(of_the_day.iloc[-1]), 4)
+    market_cap = recorded.market_cap
+    if recorded.shares_outstanding and market_cap is not None:
+        market_cap = float(Decimal(str(price)) * Decimal(str(recorded.shares_outstanding)))
+    return recorded.model_copy(update={"analysis_price": price, "market_cap": market_cap})
+
+
 def _replay_reverse_dcf(
     as_of_date: str, ticker: str, market: str, atomic_snap: Any, val_params: Dict[str, Any], rf_pct: Any,
     erp_pct: Any, rev: Any, ebit_margin: Any, shares: Any, cash: Any, debt: Any, beta: Any, currency_usable: Any,
@@ -212,6 +232,7 @@ def _replay_price_risk(
     loaded_payloads: Dict[str, Any], df_1y: Any, atomic_snap: Any,
 ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
     import pandas as pd
+    from tools.market.quant_engine import _select_return_price_series
 
     volatility_pct: Optional[float] = None
     adtv_val: Optional[float] = None
@@ -221,7 +242,7 @@ def _replay_price_risk(
 
     if not df_1y.empty and "Close" in df_1y.columns and len(df_1y["Close"].dropna()) >= 20:
         c_1y = df_1y["Close"].dropna()
-        ret = c_1y.pct_change().dropna()
+        ret = _select_return_price_series(df_1y).pct_change().dropna()
         if len(ret) >= 20:
             volatility_pct = round(float(ret.std() * math.sqrt(252) * 100.0), 2)
 
@@ -230,9 +251,11 @@ def _replay_price_risk(
             val_series = c_1y * v_1y
             adtv_val = round(float(val_series.tail(20).mean()), 2)
 
-        # 3Y / 5Y series if available
+        # 3Y / 5Y series if available; an analysis saves only the figures made from them
         ohlcv_5y = loaded_payloads.get("price_context_5y")
-        if ohlcv_5y:
+        if isinstance(ohlcv_5y, dict) and "price_percentile_5y" in ohlcv_5y:
+            price_pctle, price_z = ohlcv_5y["price_percentile_5y"], ohlcv_5y.get("price_zscore_5y")
+        elif ohlcv_5y:
             df_5y = pd.DataFrame(ohlcv_5y)
             if not df_5y.empty and "Close" in df_5y.columns:
                 c_5y = df_5y["Close"].dropna()
@@ -245,7 +268,9 @@ def _replay_price_risk(
 
         # MDD 3Y
         ohlcv_3y = loaded_payloads.get("mdd_3y")
-        if ohlcv_3y:
+        if isinstance(ohlcv_3y, dict) and "mdd_pct" in ohlcv_3y:
+            mdd_pct = ohlcv_3y["mdd_pct"]
+        elif ohlcv_3y:
             df_3y = pd.DataFrame(ohlcv_3y)
             if not df_3y.empty and "Close" in df_3y.columns:
                 c_3y = df_3y["Close"].dropna()
@@ -296,7 +321,8 @@ def replay_analysis_from_manifest(
         df_1y = pd.DataFrame()
 
     if not df_1y.empty and "Date" in df_1y.columns:
-        df_1y["Date"] = pd.to_datetime(df_1y["Date"])
+        # The day of the session: saved times carry the offset of the exchange, which changes with summer time.
+        df_1y["Date"] = pd.to_datetime(df_1y["Date"].astype(str).str[:10])
         df_1y.set_index("Date", inplace=True)
 
     # 1. Replay Atomic Market Snapshot
@@ -307,12 +333,15 @@ def replay_analysis_from_manifest(
     run_ticker = with_thai_suffix(ticker[:-3]) if ticker.endswith("_BK") else ticker
     market = resolve_market(run_ticker) or "US"
 
-    atomic_snap, _ = create_atomic_market_snapshot(
-        provider_symbol=ticker,
-        df_1y=df_1y,
-        info=market_info if isinstance(market_info, dict) else {},
-        market=market,
-    )
+    recorded_snap = _replay_market_snapshot(market_info, df_1y)
+    atomic_snap = recorded_snap
+    if atomic_snap is None:
+        atomic_snap, _ = create_atomic_market_snapshot(
+            provider_symbol=ticker,
+            df_1y=df_1y,
+            info=market_info if isinstance(market_info, dict) else {},
+            market=market,
+        )
 
     # 2. Replay Tactical Setup
     tactical_setup, _ = compute_tactical_setup(
@@ -342,7 +371,8 @@ def replay_analysis_from_manifest(
     currency_basis = val_params.get("currency_basis")
     currency_usable = currency_basis in (None, "same", "converted", "financial_currency_unreported")
 
-    reverse_dcf = _replay_reverse_dcf(
+    # An analysis does not save its tax rate, interest, sector or margin history: without them the target is another one.
+    reverse_dcf = None if recorded_snap is not None else _replay_reverse_dcf(
         as_of_date, ticker, market, atomic_snap, val_params, rf_pct, erp_pct, rev, ebit_margin, shares, cash, debt,
         beta, currency_usable,
     )
@@ -352,7 +382,7 @@ def replay_analysis_from_manifest(
 
     # 5. Analyst Upside & Peer metrics
     analyst_payload = loaded_payloads.get("analyst_targets") or {}
-    analyst_mean = analyst_payload.get("targetMean") or analyst_payload.get("mean")
+    analyst_mean = analyst_payload.get("targetMeanPrice") or analyst_payload.get("targetMean") or analyst_payload.get("mean")
     analyst_upside_pct: Optional[float] = None
     if analyst_mean and atomic_snap.analysis_price > 0:
         analyst_upside_pct = round(((float(analyst_mean) - atomic_snap.analysis_price) / atomic_snap.analysis_price) * 100.0, 2)
@@ -365,6 +395,7 @@ def replay_analysis_from_manifest(
         "sma_50": tactical_setup.sma_50,
         "sma_200": tactical_setup.sma_200,
         "atr_14": tactical_setup.atr_14,
+        "price_stage": tactical_setup.price_stage,
         "key_support": tactical_setup.key_support_level,
         "key_resistance": tactical_setup.key_resistance_level,
         "pullback_rr": tactical_setup.tactical_risk_reward_ratio,
