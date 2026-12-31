@@ -89,6 +89,7 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "valuation_capped_values_disagree:scorecard": EquityFlagCategory.ASSUMPTION,
     "valuation_capped_value_far_above_price:scorecard": EquityFlagCategory.ASSUMPTION,
     "valuation_capped_unusual_return:scorecard": EquityFlagCategory.ASSUMPTION,
+    "valuation_scored_on_careful_value:scorecard": EquityFlagCategory.ASSUMPTION,
     "country_risk_table_old:dcf": EquityFlagCategory.ASSUMPTION,
     "non_actionable_dcf:valuation": EquityFlagCategory.INFO,
     "macro_regime_headwind:scorecard": EquityFlagCategory.INFO,

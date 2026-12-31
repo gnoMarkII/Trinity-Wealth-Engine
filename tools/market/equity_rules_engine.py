@@ -19,7 +19,7 @@ from schemas.micro_quant_schemas import (
     TacticalSetup,
     ThesisFalsifier,
 )
-from core.equity_analytics.bank_value import is_far_above_the_price
+from core.equity_analytics.bank_value import careful_upside_pct, is_far_above_the_price
 from core.equity_analytics.management_credibility import CredibilityAssessment
 from core.equity_analytics.no_value import OTHER_VALUE_NAMES, why_no_value
 from core.equity_analytics.valuation_bands import (
@@ -27,7 +27,7 @@ from core.equity_analytics.valuation_bands import (
     IMPLIED_GROWTH_LOWER_BOUND_PCT,
     IMPLIED_GROWTH_UPPER_BOUND_PCT,
     OVERVALUED_UPSIDE_PCT,
-    VALUES_DISAGREE_MIN_VALUATION_SCORE,
+    UNCERTAIN_VALUE_MIN_VALUATION_SCORE,
 )
 from core.portfolio_advisory.sector_mapping import (
     normalize_to_canonical_sector,
@@ -119,6 +119,16 @@ def load_latest_macro_regime_context(vault_path: Optional[Path] = None) -> Optio
         }
     except Exception:
         return None
+
+
+def _score_of_upside(upside_pct: float) -> float:
+    if upside_pct >= 30.0:
+        return 95.0
+    if upside_pct >= 15.0:
+        return 80.0
+    if upside_pct >= 0.0:
+        return 60.0
+    return 40.0 if upside_pct >= -15.0 else 20.0
 
 
 def compute_deterministic_scorecard(
@@ -271,17 +281,7 @@ def compute_deterministic_scorecard(
     price_above_dcf_range = solver_bounded and implied_g_val is not None and implied_g_val >= IMPLIED_GROWTH_UPPER_BOUND_PCT
     price_below_dcf_range = solver_bounded and implied_g_val is not None and implied_g_val <= IMPLIED_GROWTH_LOWER_BOUND_PCT
     if dcf and dcf.is_eligible and dcf.status == "available" and dcf.upside_12m_pct is not None and dcf_is_actionable:
-        upside = dcf.upside_12m_pct
-        if upside >= 30.0:
-            val_scores.append(95.0)
-        elif upside >= 15.0:
-            val_scores.append(80.0)
-        elif upside >= 0.0:
-            val_scores.append(60.0)
-        elif upside >= -15.0:
-            val_scores.append(40.0)
-        else:
-            val_scores.append(20.0)
+        val_scores.append(_score_of_upside(dcf.upside_12m_pct))
 
         if dcf.market_implied_growth_pct is not None:
             imp_g = dcf.market_implied_growth_pct
@@ -300,32 +300,30 @@ def compute_deterministic_scorecard(
         elif price_above_dcf_range:
             data_quality_flags.append("price_above_dcf_range:scorecard")
     elif dcf and dcf.status == "not_applicable" and getattr(dcf, "alternative_upside_12m_pct", None) is not None:
-        alt_upside = dcf.alternative_upside_12m_pct
-        if alt_upside >= 30.0:
-            val_scores.append(95.0)
-        elif alt_upside >= 15.0:
-            val_scores.append(80.0)
-        elif alt_upside >= 0.0:
-            val_scores.append(60.0)
-        elif alt_upside >= -15.0:
-            val_scores.append(40.0)
-        else:
-            val_scores.append(20.0)
-        if dcf.bank_value_basis and dcf.bank_value_basis.values_disagree:
-            # Cheap, or dear, only if this year's profit lasts: no reason to buy or to sell on its own.
-            val_scores = [max(VALUES_DISAGREE_MIN_VALUATION_SCORE, min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE)) for s in val_scores]
-            data_quality_flags.append("valuation_capped_values_disagree:scorecard")
         price = quant_signals.atomic_market_snapshot and quant_signals.atomic_market_snapshot.analysis_price
-        value = dcf.alternative_intrinsic_value
-        if dcf.bank_value_basis and price and value and is_far_above_the_price(Decimal(str(price)), Decimal(str(value))):
+        value, target, basis = dcf.alternative_intrinsic_value, dcf.alternative_target_price_12m, dcf.bank_value_basis
+        by_this_year = _score_of_upside(dcf.alternative_upside_12m_pct)
+        val_scores.append(by_this_year)
+        figures = (price, target, value, basis.value_on_average_roe, basis.cost_of_equity_pct) if basis else ()
+        if figures and all(figures):
+            careful = careful_upside_pct(*(Decimal(str(f)) for f in (dcf.alternative_upside_12m_pct, *figures)))
+            val_scores = [_score_of_upside(float(careful))]
+            if val_scores != [by_this_year]:
+                data_quality_flags.append("valuation_scored_on_careful_value:scorecard")
+        if basis and basis.values_disagree:
+            # Cheap, or dear, only if this year's profit lasts: no reason to buy or to sell on its own.
+            val_scores = [max(UNCERTAIN_VALUE_MIN_VALUATION_SCORE, min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE)) for s in val_scores]
+            data_quality_flags.append("valuation_capped_values_disagree:scorecard")
+        if basis and price and value and is_far_above_the_price(Decimal(str(price)), Decimal(str(value))):
             val_scores = [min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE) for s in val_scores]
             data_quality_flags.append("valuation_capped_value_far_above_price:scorecard")
     elif quant_signals.value_score is not None and dcf_is_actionable:
         val_scores.append(quant_signals.value_score)
         withheld = dcf and dcf.bank_value_basis and dcf.alternative_withheld_reason
-        if withheld and quant_signals.value_score > BELOW_DCF_RANGE_MAX_VALUATION_SCORE:
-            # The same unusual profit makes the P/E low.
-            val_scores = [BELOW_DCF_RANGE_MAX_VALUATION_SCORE]
+        # The same unusual profit makes the P/E low and the price to book high.
+        neutral = max(UNCERTAIN_VALUE_MIN_VALUATION_SCORE, min(quant_signals.value_score, BELOW_DCF_RANGE_MAX_VALUATION_SCORE))
+        if withheld and quant_signals.value_score != neutral:
+            val_scores = [neutral]
             data_quality_flags.append("valuation_capped_unusual_return:scorecard")
 
     has_actionable_valuation = len(val_scores) > 0

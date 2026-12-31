@@ -95,6 +95,14 @@ def is_far_above_the_price(price: Decimal, today: Optional[Decimal]) -> bool:
     return today is not None and price > 0 and today > price * MOST_VALUE_TO_PRICE
 
 
+def careful_upside_pct(
+    upside_pct: Decimal, price: Decimal, target_12m: Decimal, today: Decimal, on_average_return: Decimal, cost_pct: Decimal,
+) -> Decimal:
+    """The upside by this year's profit, or by the average one where that is nearer to the price on the same side."""
+    on_average = ((target_12m + (on_average_return - today) * (1 + cost_pct / 100)) / price - 1) * 100
+    return min(upside_pct, on_average, key=abs) if upside_pct * on_average > 0 else upside_pct
+
+
 def values_disagree(price: Decimal, today: Optional[Decimal], on_average_return: Optional[Decimal]) -> bool:
     """One says cheap and the other dear."""
     if today is None or on_average_return is None:

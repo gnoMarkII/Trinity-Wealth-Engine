@@ -55,7 +55,102 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
     ),
     "valuation_capped_unusual_return:scorecard": (
         "คะแนน valuation ถูกจำกัดไว้ที่ระดับกลาง",
-        "กำไรต่อทุนสูงผิดปกติจนประเมินมูลค่าไม่ได้ P/E ก็ต่ำเพราะกำไรก้อนเดียวกัน จึงไม่ให้คะแนน valuation หนุนการซื้อ",
+        "กำไรต่อทุนสูงผิดปกติจนประเมินมูลค่าไม่ได้ P/E ที่ต่ำและ P/BV ที่สูงก็มาจากกำไรก้อนเดียวกัน จึงไม่ให้คะแนน valuation หนุนการซื้อหรือการขาย",
+    ),
+    "valuation_scored_on_careful_value:scorecard": (
+        "คะแนน valuation คิดจากมูลค่าตัวที่ใกล้ราคากว่า",
+        "กำไรปีล่าสุดกับกำไรเฉลี่ย 3 ปีให้มูลค่าไม่เท่ากัน จึงใช้ตัวที่ใกล้ราคากว่า เพื่อไม่ให้กำไรปีเดียวดันคะแนนสูงหรือต่ำเกินไป",
+    ),
+    "sector_excluded_from_dcf:dcf": (
+        "ไม่ใช้ DCF กับหุ้นกลุ่มนี้",
+        "กระแสเงินสดของธนาคาร ประกัน และอสังหาริมทรัพย์ไม่บอกมูลค่าแบบบริษัททั่วไป จึงใช้วิธีอื่นแทนเมื่อข้อมูลพอ",
+    ),
+    "dupont_display_reconciliation_gap:quality": (
+        "ตัวเลข DuPont ที่แสดงคูณกันแล้วไม่ตรงกับ ROE พอดี",
+        "ต่างกันเพราะปัดเศษก่อนแสดงเท่านั้น ROE คำนวณจากตัวเลขเต็มในงบ",
+    ),
+    "dupont_unavailable:non_positive_denominator": (
+        "แยก ROE แบบ DuPont ไม่ได้",
+        "รายได้ สินทรัพย์ หรือส่วนของผู้ถือหุ้นเป็นศูนย์หรือติดลบ",
+    ),
+    "base_year_negative:net_income_growth": (
+        "คิดอัตราโตของกำไรไม่ได้",
+        "ปีก่อนหน้าขาดทุนหรือไม่มีกำไร การเทียบเป็นเปอร์เซ็นต์จึงไม่มีความหมาย",
+    ),
+    "base_year_negative:revenue_growth": (
+        "คิดอัตราโตของรายได้ไม่ได้",
+        "รายได้ปีก่อนหน้าเป็นศูนย์หรือติดลบ การเทียบเป็นเปอร์เซ็นต์จึงไม่มีความหมาย",
+    ),
+    "form4_data_unavailable:insider": (
+        "ไม่มีข้อมูลการซื้อขายของผู้บริหาร",
+        "แหล่งข้อมูลไม่มีรายการ Form 4 ของหุ้นนี้ จึงไม่รู้ว่าผู้บริหารซื้อหรือขาย",
+    ),
+    "form4_not_applicable_th_market:insider": (
+        "ไม่ใช้ Form 4 กับหุ้นไทย",
+        "Form 4 เป็นแบบรายงานการซื้อขายของผู้บริหารบริษัทในสหรัฐฯ",
+    ),
+    "missing_earnings_revision_data:earnings_momentum": (
+        "ไม่มีข้อมูลการปรับประมาณการกำไร",
+        "แหล่งข้อมูลไม่มีประมาณการของนักวิเคราะห์พอจะคิดคะแนนส่วนนี้",
+    ),
+    "missing_valuation_metrics": (
+        "คิดคะแนน Value ไม่ได้",
+        "ไม่มี P/E, P/BV หรือ EV/EBITDA ที่ใช้ได้",
+    ),
+    "insufficient_technical_data:momentum": (
+        "คิดคะแนน Momentum ไม่ได้",
+        "ไม่มีทั้ง RSI และ MACD มักเป็นเพราะประวัติราคาสั้นเกินไป",
+    ),
+    "insufficient_bars_for_tactical:tactical": (
+        "หาจุดซื้อขายจากกราฟไม่ได้",
+        "มีราคาย้อนหลังไม่ถึง 20 วัน",
+    ),
+    "capex_underinvestment_risk:dcf": (
+        "เงินลงทุนต่ำกว่าค่าเสื่อม",
+        "ลงทุนไม่ถึง 85% ของค่าเสื่อมราคา กระแสเงินสดวันนี้จึงอาจดูดีกว่าที่จะรักษาไว้ได้นาน",
+    ),
+    "invalid_rate_scale:dcf": (
+        "ไม่คำนวณ DCF เพราะอัตราที่ใช้ผิดปกติ",
+        "ดอกเบี้ย ERP หรืออัตราภาษีอยู่นอกช่วงที่เป็นไปได้ มักเกิดจากหน่วยผิด",
+    ),
+    "rate_out_of_domain:rf": ("ดอกเบี้ยพันธบัตรผิดปกติ", "อยู่นอกช่วง 0–20%"),
+    "rate_out_of_domain:erp": ("ค่า ERP ผิดปกติ", "อยู่นอกช่วง -10% ถึง 20%"),
+    "rate_out_of_domain:tax_rate": ("อัตราภาษีผิดปกติ", "อยู่นอกช่วง 0–60%"),
+    "dupont_calculation_failed:quality": (
+        "แยก ROE แบบ DuPont ไม่สำเร็จ",
+        "ตัวเลขในงบมีค่าที่คำนวณต่อไม่ได้",
+    ),
+    "sloan_calculation_failed:quality": (
+        "ตรวจกำไรเทียบเงินสด (Sloan) ไม่สำเร็จ",
+        "ตัวเลขในงบมีค่าที่คำนวณต่อไม่ได้",
+    ),
+    "sloan_unavailable:non_positive_assets": (
+        "ตรวจกำไรเทียบเงินสด (Sloan) ไม่ได้",
+        "สินทรัพย์รวมในงบเป็นศูนย์หรือติดลบ",
+    ),
+    "unmatched_consensus_horizon:expectation_gap_unavailable": (
+        "เทียบความคาดหวังของตลาดกับนักวิเคราะห์ไม่ได้",
+        "ตัวเลขของสองฝั่งเป็นคนละช่วงเวลา",
+    ),
+    "fetch_error:earnings_momentum": (
+        "ดึงข้อมูลการปรับประมาณการกำไรไม่สำเร็จ",
+        "ครั้งนี้ติดต่อแหล่งข้อมูลไม่ได้ จึงไม่คิดคะแนนส่วนนี้",
+    ),
+    "form4_fetch_failed:insider": (
+        "ดึงข้อมูลการซื้อขายของผู้บริหารไม่สำเร็จ",
+        "ครั้งนี้ติดต่อแหล่งข้อมูลไม่ได้ จึงไม่รู้ว่าผู้บริหารซื้อหรือขาย",
+    ),
+    "ohlcv_unavailable_fallback:market_data": (
+        "ใช้ราคาเสนอล่าสุดแทนราคาปิด",
+        "ไม่มีราคาปิดย้อนหลังที่ใช้ได้",
+    ),
+    "price_history_unavailable:tactical": (
+        "ดึงราคาย้อนหลังไม่สำเร็จ",
+        "ครั้งนี้จึงหาจุดซื้อขายจากกราฟไม่ได้",
+    ),
+    "stale_ohlcv:stale_multiple_sessions": (
+        "ข้อมูลราคา OHLCV ล่าช้าหลายรอบซื้อขาย",
+        "ราคาปิดล่าสุดเก่ากว่า 1 วันทำการ ระบบจึงระงับสัญญาณซื้อเชิงรุกชั่วคราว",
     ),
     "country_risk_table_old:dcf": (
         "ตารางความเสี่ยงประเทศเก่าเกิน 13 เดือน",
@@ -607,6 +702,9 @@ def _words_of(flag: str) -> Optional[tuple[str, str]]:
             f"ไม่ใช้เป้าหมาย{_GUIDANCE_WORDS.get(name, name)}ที่ไม่มีคำพูดผู้บริหารยืนยัน",
             "ตัวเลขเป้าหมายต้องมีคำพูดใน Earnings Call ที่พูดถึงเรื่องเดียวกันรองรับ",
         )
+    code, _, metric = flag.partition(":")
+    if code in _STALE_REASON_LABELS and metric in _METRIC_LABELS_TH:
+        return f"ไม่สามารถคำนวณ {_METRIC_LABELS_TH[metric]} ได้", _STALE_REASON_LABELS[code]
     return DATA_QUALITY_FLAG_TRANSLATIONS.get(flag)
 
 
@@ -662,11 +760,6 @@ def _translate_flag(raw: str) -> str:
 
     if ":" in raw:
         code, domain = raw.split(":", 1)
-        reason_th = _STALE_REASON_LABELS.get(code)
-        metric_th = _METRIC_LABELS_TH.get(domain)
-        if reason_th and metric_th:
-            return f"- **ไม่สามารถคำนวณ {metric_th} ได้**: {reason_th} (`{raw}`)"
-
         clean_code = code.replace("_", " ").title()
         return f"- **{clean_code}** ({domain.upper()}) (`{raw}`)"
 

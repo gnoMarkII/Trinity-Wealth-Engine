@@ -6,7 +6,7 @@ from decimal import Decimal as D
 import pytest
 
 from core.equity_analytics.bank_value import (
-    UNKNOWN_COUNTRY, Lender, in_dollars, is_far_above_the_price, value_lender, values_disagree,
+    UNKNOWN_COUNTRY, Lender, careful_upside_pct, in_dollars, is_far_above_the_price, value_lender, values_disagree,
 )
 from core.equity_analytics.country_risk import THAILAND, UNITED_STATES, US_INFLATION_PCT, CountryRisk, is_table_old
 
@@ -91,6 +91,12 @@ def test_more_than_twice_the_price(price, today, is_far):
 ])
 def test_one_cheap_and_one_dear(price, today, average, disagree):
     assert values_disagree(price, today, average) is disagree
+
+
+@pytest.mark.parametrize("average, upside", [(D(120), D(40)), (D(100), D("18")), (D(70), D(40))])
+def test_the_value_nearer_to_the_price_is_used_where_both_are_on_one_side(average, upside):
+    # A price of 100, worth 120 now and 140 in a year at a cost of 10%, so 20 less now is 22 less in a year
+    assert careful_upside_pct(D(40), D(100), D(140), D(120), average, D(10)) == upside
 
 
 def test_the_table_is_old_after_the_next_one_has_come():

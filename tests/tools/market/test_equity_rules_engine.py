@@ -254,6 +254,22 @@ def test_a_bank_that_is_cheap_or_dear_only_by_this_years_profit_gets_no_extreme_
     assert ("valuation_capped_values_disagree:scorecard" in card.data_quality_flags) is disagree
 
 
+@pytest.mark.parametrize("upside, on_average, score", [
+    (40.0, 104.0, 60.0),  # 134 in a year on this year's profit, 104 on the average one, and a price of 100
+    (40.0, 150.0, 95.0), (16.0, 160.0, 80.0), (-20.0, 92.0, 40.0), (-20.0, 40.0, 20.0),
+])
+def test_a_bank_is_scored_on_the_value_nearer_to_its_price(upside, on_average, score):
+    lender = _lender(upside=upside, value=100 + upside)
+    lender.alternative_target_price_12m = 100 + upside
+    lender.bank_value_basis.value_on_average_roe = on_average
+    lender.bank_value_basis.cost_of_equity_pct = 0.01
+    snapshot = AtomicMarketSnapshot(analysis_price=100.0, analysis_price_as_of="2026-12-30", retrieved_at="2026-12-30T21:00:00+00:00")
+    card = _scorecard_with(lender, atomic_market_snapshot=snapshot)
+    by_this_year = 95.0 if upside == 40.0 else 80.0 if upside > 0 else 20.0
+    assert card.valuation_margin_score == score
+    assert ("valuation_scored_on_careful_value:scorecard" in card.data_quality_flags) is (score != by_this_year)
+
+
 def test_the_reasons_of_a_score_leave_with_it():
     """The page and the check of the AI's text read the flags of the analysis, not those of the score."""
     card, _, reasons = _scored(_lender(upside=40.0, value=140.0, disagree=True), data_quality_flags=["known_before:dcf"])
@@ -269,11 +285,11 @@ def test_a_bank_worth_more_than_twice_its_price_is_not_scored_as_cheap(value, is
     assert ("valuation_capped_value_far_above_price:scorecard" in card.data_quality_flags) is is_capped
 
 
-@pytest.mark.parametrize("by_price_to_earnings, score", [(92.0, 60.0), (46.0, 46.0)])
-def test_an_unusual_return_does_not_make_a_low_price_to_earnings_a_reason_to_buy(by_price_to_earnings, score):
+@pytest.mark.parametrize("by_price_to_earnings, score", [(92.0, 60.0), (46.0, 46.0), (31.0, 40.0)])
+def test_an_unusual_return_makes_the_price_no_reason_to_buy_or_to_sell(by_price_to_earnings, score):
     card = _scorecard_with(_lender(withheld="กำไรสูงผิดปกติ"), value_score=by_price_to_earnings)
     assert card.valuation_margin_score == score
-    assert ("valuation_capped_unusual_return:scorecard" in card.data_quality_flags) is (score < by_price_to_earnings)
+    assert ("valuation_capped_unusual_return:scorecard" in card.data_quality_flags) is (score != by_price_to_earnings)
 
 
 @pytest.mark.parametrize("dcf, reason", [

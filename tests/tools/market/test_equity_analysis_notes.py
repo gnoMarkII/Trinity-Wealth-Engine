@@ -1,4 +1,6 @@
 """What the analysis says about its own figures: how fresh they are, which margin was used, and what the call lacked."""
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -7,7 +9,7 @@ import pytest
 from tools.market.equity_analysis.earning_power import find_earning_power
 from tools.market.equity_analysis.evidence_payloads import _price_history
 from tools.market.equity_analysis.outlook import _maturity
-from tools.market.equity_flag_registry import EquityFlagCategory, categorize_equity_flag
+from tools.market.equity_flag_registry import EQUITY_FLAG_CATEGORIES, EquityFlagCategory, categorize_equity_flag
 from tools.market.equity_report_formatter import build_data_quality_flag_labels
 from tools.market.financial_autopsy import FinancialAutopsyPeriod
 
@@ -66,6 +68,16 @@ CALL_NOTES = {
     "prompt_injection_quote_dropped:earnings_guidance": EquityFlagCategory.INFO,
     "prompt_injection_detected:earnings_guidance": EquityFlagCategory.ISSUE,
 }
+
+
+def test_every_note_in_the_code_has_thai_words():
+    about = {flag.split(":")[1] for flag in EQUITY_FLAG_CATEGORIES if ":" in flag}
+    written = {
+        found for file in Path("tools/market").rglob("*.py")
+        for found in re.findall(r'"([a-z0-9_]+:[a-z0-9_]+)"', file.read_text(encoding="utf-8")) if found.split(":")[1] in about
+    } | set(EQUITY_FLAG_CATEGORIES)
+    assert len(written) > 100
+    assert written - set(build_data_quality_flag_labels(sorted(written))) == set()
 
 
 def test_every_note_about_the_call_has_thai_words_and_a_place():
