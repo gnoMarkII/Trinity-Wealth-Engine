@@ -8,14 +8,11 @@
   "application/investor_essence/investment_axis_service.py::confirm_axis": 296,
   "application/manager/pm_review_service.py::build_morning_packet": 648,
   "application/manager/pm_review_service.py::sign_off": 208,
-  "application/roundtable/service.py::_stream_debate_locked": 450,
   "application/thesis/thesis_synthesis_service.py::synthesize_thesis_for_ticker": 290,
-  "core/roundtable/youtube_export.py::build_youtube_production_pack": 259,
   "scripts/apply_live_file_repairs_r3.py::_main": 405,
   "tools/archivist/artifact_writer.py::write_note": 423,
   "tools/archivist/concepts_cleanup_executor.py::apply_cleanup": 224,
   "tools/archivist/vault_audit.py::scan_vault": 279,
-  "tools/hermes_bridge/gemini_stream_engine.py::stream_reply": 243,
   "tools/macro/notebooklm_bundle_formatter.py::format_current_macro_report": 518,
   "tools/macro/notebooklm_bundle_formatter.py::format_global_and_catalog_notes": 338,
   "tools/macro/notebooklm_bundle_formatter.py::format_news_and_references": 202,
@@ -30,7 +27,5 @@
   "tools/market/notebooklm_bundle_formatter.py::format_latest_analysis": 513,
   "tools/market/notebooklm_bundle_formatter.py::format_market_derivatives": 327,
   "tools/portfolio/adapters/pvd_notebooklm_adapter.py::_format_pvd_total_wealth_and_context": 260,
-  "tools/portfolio/adapters/pvd_notebooklm_adapter.py::capture_snapshot": 352,
-  "tools/roundtable/adapters.py::run_what_if_calculation": 423,
-  "tools/roundtable/debate_engine.py::generate_hermes_synthesis": 259
+  "tools/portfolio/adapters/pvd_notebooklm_adapter.py::capture_snapshot": 352
 }

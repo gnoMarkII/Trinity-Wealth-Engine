@@ -8,6 +8,7 @@ Architecture Rule:
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 from dataclasses import replace
 from datetime import datetime
 import json
@@ -17,8 +18,8 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 import uuid
 
 from application.roundtable.context_assembler import RoundtableContextAssembler
+from application.roundtable.debate_run import DebateRun, DebateVoices
 from application.roundtable.ports import (
-    AudioSynthesisResult,
     ContextDataProvidersPort,
     RoundtableDebateEnginePort,
     RoundtableSessionRepoPort,
@@ -41,23 +42,18 @@ from core.roundtable.models import (
     RoundtableSession,
     RoundtableTurn,
     SpeakerId,
-    analyze_debate_pillar_coverage,
     get_seat_ui_context,
     match_prioritized_speakers,
     merge_persona_overrides,
     normalize_debate_depth,
     normalize_debate_intensity,
     resolve_personas_from_packet,
-    select_crossfire_duels,
     suggest_opening_order_for_agenda,
 )
 from core.roundtable.youtube_export import build_youtube_production_pack
 from schemas.roundtable_schemas import (
     CreateRoundtableSessionRequest,
-    DebatePillarCoverageDTO,
-    DebatePillarStatusDTO,
     DistilledDecisionPlaybook,
-    GuruPersonaDTO,
     GuruPresetItemDTO,
     InterjectRequest,
     PastScorecardDTO,
@@ -66,8 +62,6 @@ from schemas.roundtable_schemas import (
     RoundtableSessionDetailDTO,
     RoundtableSessionSummaryDTO,
     RoundtableToolCallEventDTO,
-    RoundtableTurnDTO,
-    RoundtableTurnPayload,
     SaveToVaultRequest,
     SaveToVaultResponseDTO,
     UpdateGuruProfilesRequest,
@@ -75,6 +69,13 @@ from schemas.roundtable_schemas import (
     VoiceCatalogItemDTO,
     VoicePreviewRequest,
     VoicePreviewResponseDTO,
+)
+from application.roundtable.turn_dtos import (  # noqa: F401
+    _build_persona_dtos,
+    _build_pillar_coverage_dto,
+    _session_to_summary_dto,
+    _turn_model_to_dto,
+    _turn_model_to_payload,
 )
 
 log = logging.getLogger(__name__)
@@ -130,121 +131,6 @@ def _should_run_sandbox_math(message: str, explicit_flag: bool) -> bool:
     if explicit_flag:
         return True
     return bool(_MATH_TRIGGER_RE.search(message or ""))
-
-
-def _turn_model_to_dto(
-    turn: RoundtableTurn,
-    audio_status: Optional[str] = None,
-) -> RoundtableTurnDTO:
-    status = audio_status or ("ready" if turn.audio_cache_key else "disabled")
-    return RoundtableTurnDTO(
-        turn_id=turn.turn_id,
-        session_id=turn.session_id,
-        seq=turn.seq,
-        speaker_id=turn.speaker_id,
-        round_stage=turn.round_stage,
-        replying_to=turn.replying_to,
-        spoken_dialogue=turn.spoken_dialogue,
-        evidence_bullets=list(turn.evidence_bullets),
-        stance_tag=turn.stance_tag,  # type: ignore[arg-type]
-        sizing_posture=turn.sizing_posture,
-        audio_cache_key=turn.audio_cache_key,
-        audio_status=status,  # type: ignore[arg-type]
-        created_at=turn.created_at,
-    )
-
-
-def _turn_model_to_payload(turn: RoundtableTurn) -> RoundtableTurnPayload:
-    return RoundtableTurnPayload(
-        speaker_id=turn.speaker_id,  # type: ignore[arg-type]
-        round_stage=turn.round_stage,  # type: ignore[arg-type]
-        replying_to_speaker_id=turn.replying_to,
-        spoken_dialogue=turn.spoken_dialogue,
-        evidence_bullets=list(turn.evidence_bullets),
-        stance_tag=turn.stance_tag,  # type: ignore[arg-type]
-        sizing_posture=turn.sizing_posture,
-        audio_cache_key=turn.audio_cache_key,
-        audio_status="ready" if turn.audio_cache_key else "disabled",
-    )
-
-
-def _session_to_summary_dto(session: RoundtableSession) -> RoundtableSessionSummaryDTO:
-    return RoundtableSessionSummaryDTO(
-        session_id=session.session_id,
-        title=session.title,
-        primary_ticker=session.primary_ticker,
-        benchmark_ticker=session.benchmark_ticker,
-        agenda_prompt=session.agenda_prompt,
-        context_refs=list(session.context_refs),
-        final_rating=session.final_rating,  # type: ignore[arg-type]
-        settlement_status=session.settlement_status,
-        settled_return_pct=session.settled_return_pct,
-        settled_alpha_pct=session.settled_alpha_pct,
-        status=session.status,
-        created_at=session.created_at,
-        updated_at=session.updated_at,
-    )
-
-
-def _build_persona_dtos(
-    prioritized_speakers: Sequence[str],
-    personas: Optional[Sequence[GuruPersonaSpec]] = None,
-) -> List[GuruPersonaDTO]:
-    prio_set = set(prioritized_speakers)
-    catalog = list(personas if personas is not None else GURU_PERSONA_CATALOG)
-    dtos: List[GuruPersonaDTO] = []
-    for spec in sorted(catalog, key=lambda s: s.debate_order):
-        ui_ctx = get_seat_ui_context(spec.speaker_id.value, spec.preset_id)
-        preset_tmpl = PRESET_BY_SEAT_AND_ID.get((spec.speaker_id.value, spec.preset_id))
-        dtos.append(
-            GuruPersonaDTO(
-                speaker_id=spec.speaker_id.value,
-                display_name=spec.display_name,
-                short_name=spec.short_name,
-                archetype=spec.archetype,
-                voice_name=spec.voice_name,
-                accent_color=spec.accent_color,
-                is_prioritized_role_model=spec.speaker_id.value in prio_set,
-                emoji=spec.emoji,
-                pitch=spec.pitch,
-                rate=spec.rate,
-                enabled=spec.enabled,
-                debate_order=spec.debate_order,
-                preset_id=spec.preset_id,
-                preset_label=preset_tmpl.label_th if preset_tmpl else "",
-                speaking_style=spec.speaking_style,
-                custom_directive=spec.custom_directive,
-                role_lens_label=ui_ctx["role_lens_label"],
-                focus_summary=ui_ctx["focus_summary"],
-                primary_evidence_labels=ui_ctx["primary_evidence_labels"],
-                analytical_rubric=ui_ctx["analytical_rubric"],
-            )
-        )
-    return dtos
-
-
-def _build_pillar_coverage_dto(turns: Sequence[Any]) -> Optional[DebatePillarCoverageDTO]:
-    if not turns:
-        return None
-    cov = analyze_debate_pillar_coverage(turns)
-    raised_by: Dict[str, List[str]] = cov.get("raised_by") or {}
-    challenged_by: Dict[str, List[str]] = cov.get("challenged_by") or {}
-    unchallenged = list(cov.get("unchallenged_pillars") or [])
-    pillars = [
-        DebatePillarStatusDTO(
-            pillar=pillar,
-            raised_by=list(raised_by.get(pillar) or []),
-            challenged_by=list(challenged_by.get(pillar) or []),
-            is_challenged=bool(challenged_by.get(pillar)),
-        )
-        for pillar in raised_by
-    ]
-    return DebatePillarCoverageDTO(
-        pillars=pillars,
-        raised_count=sum(1 for p in pillars if p.raised_by),
-        challenged_count=sum(1 for p in pillars if p.is_challenged),
-        unchallenged_pillars=unchallenged,
-    )
 
 
 class RoundtableApplicationService:
@@ -567,404 +453,22 @@ class RoundtableApplicationService:
         )
 
         existing_turns = self._repo.get_turns(session_id)
-        history_payloads: List[RoundtableTurnPayload] = [_turn_model_to_payload(t) for t in existing_turns]
-        ordered_gurus = self._ordered_guru_speakers(packet)
-
-        completed_intro = any(t.round_stage == RoundStage.STAGE_INTRO.value for t in existing_turns)
-        completed_opening = {
-            t.speaker_id for t in existing_turns if t.round_stage == RoundStage.OPENING.value
-        }
-        completed_rebuttal = {
-            t.speaker_id for t in existing_turns if t.round_stage == RoundStage.REBUTTAL.value
-        }
-        completed_crossfire_count = sum(
-            1 for t in existing_turns if t.round_stage == RoundStage.CROSSFIRE.value
+        run = DebateRun(
+            session_id=session_id,
+            packet=packet,
+            existing_turns=existing_turns,
+            ordered_gurus=self._ordered_guru_speakers(packet),
+            repo=self._repo,
+            engine=self._engine,
+            verifier=self._verifier,
+            voices=DebateVoices(self._tts, self._repo, persona_map, voice_enabled),
+            voice_enabled=voice_enabled,
+            cancel_ev=cancel_ev,
+            get_lock=self._get_lock,
         )
-        has_synthesis = any(t.round_stage == RoundStage.SYNTHESIS.value for t in existing_turns)
-
-        eff_depth = normalize_debate_depth(packet.debate_depth, default="concise")
-        eff_intensity = normalize_debate_intensity(packet.debate_intensity, default="balanced")
-
-        pending_audio_tasks: Dict[asyncio.Task[AudioSynthesisResult], Tuple[str, str]] = {}
-        audio_done_signal: asyncio.Queue[None] = asyncio.Queue()
-        _result_sentinel = object()
-
-        def _notify_audio_done(_task: asyncio.Task[AudioSynthesisResult]) -> None:
-            try:
-                audio_done_signal.put_nowait(None)
-            except Exception:
-                pass
-
-        def _schedule_tts(turn_id: str, speaker_id: str, text: str) -> None:
-            if not voice_enabled:
-                return
-            voice_override = persona_map[speaker_id].voice_name if speaker_id in persona_map else None
-            task = asyncio.create_task(
-                self._tts.synthesize_turn_audio(
-                    text=text,
-                    speaker_id=speaker_id,
-                    enabled=True,
-                    voice_name=voice_override,
-                )
-            )
-            pending_audio_tasks[task] = (turn_id, speaker_id)
-            task.add_done_callback(_notify_audio_done)
-
-        def _drain_finished_audio() -> List[Tuple[str, Dict[str, Any]]]:
-            events: List[Tuple[str, Dict[str, Any]]] = []
-            done_tasks = [t for t in list(pending_audio_tasks.keys()) if t.done()]
-            for task in done_tasks:
-                turn_id, speaker_id = pending_audio_tasks.pop(task)
-                try:
-                    res = task.result()
-                except Exception as exc:
-                    res = AudioSynthesisResult(
-                        audio_cache_key=None,
-                        audio_status="fallback_web_speech",
-                        error_message=str(exc),
-                    )
-                if res.audio_cache_key:
-                    self._repo.update_turn_audio_key(turn_id, res.audio_cache_key)
-                events.append(
-                    (
-                        "audio_ready",
-                        {
-                            "turn_id": turn_id,
-                            "speaker_id": speaker_id,
-                            "audio_cache_key": res.audio_cache_key,
-                            "audio_status": res.audio_status,
-                            "error_message": res.error_message,
-                        },
-                    )
-                )
-            return events
-
-        async def _await_llm_draining_audio(
-            coro: Any,
-        ) -> AsyncIterator[Tuple[str, Any]]:
-            """Run an LLM turn coroutine while emitting finished TTS audio_ready events immediately."""
-            llm_task = asyncio.create_task(coro)
-            try:
-                while True:
-                    while not audio_done_signal.empty():
-                        audio_done_signal.get_nowait()
-                    for audio_ev in _drain_finished_audio():
-                        yield audio_ev
-                    if llm_task.done():
-                        break
-                    if not pending_audio_tasks:
-                        await asyncio.wait({llm_task})
-                        break
-                    sig_task = asyncio.create_task(audio_done_signal.get())
-                    try:
-                        await asyncio.wait({llm_task, sig_task}, return_when=asyncio.FIRST_COMPLETED)
-                    finally:
-                        if not sig_task.done():
-                            sig_task.cancel()
-                            try:
-                                await sig_task
-                            except asyncio.CancelledError:
-                                pass
-                for audio_ev in _drain_finished_audio():
-                    yield audio_ev
-                yield ("_result", await llm_task)
-            finally:
-                if not llm_task.done():
-                    llm_task.cancel()
-                    try:
-                        await llm_task
-                    except (asyncio.CancelledError, Exception):
-                        pass
-
-        try:
-            # Stage Intro (YouTube / Deep Debate Cold Open Hook by Hermes)
-            if eff_depth == "deep_youtube" and not completed_intro and not has_synthesis:
-                if cancel_ev.is_set():
-                    yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                    return
-
-                yield (
-                    "speaker_started",
-                    {
-                        "speaker_id": SpeakerId.HERMES_MODERATOR.value,
-                        "round_stage": RoundStage.STAGE_INTRO.value,
-                    },
-                )
-                if hasattr(self._engine, "generate_hermes_stage_intro"):
-                    intro_payload = await self._engine.generate_hermes_stage_intro(
-                        packet=packet,
-                        ordered_gurus=ordered_gurus,
-                        verifier=self._verifier,
-                    )
-                else:
-                    intro_payload = None
-                if intro_payload is None:
-                    intro_payload = await self._engine.generate_guru_turn(
-                        speaker_id=SpeakerId.HERMES_MODERATOR.value,
-                        round_stage=RoundStage.STAGE_INTRO.value,
-                        packet=packet,
-                        prior_turns=history_payloads,
-                        unspoken_speakers=ordered_gurus,
-                        verifier=self._verifier,
-                    )
-
-                if cancel_ev.is_set():
-                    yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                    return
-
-                async with self._get_lock(session_id):
-                    seq = self._repo.get_next_seq(session_id)
-                    turn_id = f"turn_{uuid.uuid4().hex[:12]}"
-                    saved_intro = self._repo.append_turn(
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        seq=seq,
-                        speaker_id=SpeakerId.HERMES_MODERATOR.value,
-                        round_stage=RoundStage.STAGE_INTRO.value,
-                        replying_to=None,
-                        spoken_dialogue=intro_payload.spoken_dialogue,
-                        evidence_bullets=intro_payload.evidence_bullets,
-                        stance_tag=intro_payload.stance_tag,
-                        audio_cache_key=None,
-                        sizing_posture=intro_payload.sizing_posture,
-                    )
-                    history_payloads.append(intro_payload)
-
-                intro_dto = _turn_model_to_dto(
-                    saved_intro,
-                    audio_status="disabled" if not voice_enabled else "fallback_web_speech",
-                )
-                yield ("turn_completed", intro_dto.model_dump())
-                _schedule_tts(saved_intro.turn_id, saved_intro.speaker_id, saved_intro.spoken_dialogue)
-                for audio_ev in _drain_finished_audio():
-                    yield audio_ev
-
-            # Round 1 (Opening Thesis) & Round 2 (Cross-Exam + Sizing Posture)
-            stage_plans = [
-                (RoundStage.OPENING.value, completed_opening),
-                (RoundStage.REBUTTAL.value, completed_rebuttal),
-            ]
-            for round_stage, completed_set in stage_plans:
-                remaining_speakers = [s for s in ordered_gurus if s not in completed_set]
-                for idx, speaker_id in enumerate(remaining_speakers):
-                    if cancel_ev.is_set():
-                        yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                        return
-
-                    unspoken = remaining_speakers[idx + 1 :]
-                    yield ("speaker_started", {"speaker_id": speaker_id, "round_stage": round_stage})
-
-                    payload = _result_sentinel
-                    async for ev_kind, ev_val in _await_llm_draining_audio(
-                        self._engine.generate_guru_turn(
-                            speaker_id=speaker_id,
-                            round_stage=round_stage,
-                            packet=packet,
-                            prior_turns=history_payloads,
-                            unspoken_speakers=unspoken,
-                            verifier=self._verifier,
-                        )
-                    ):
-                        if ev_kind == "_result":
-                            payload = ev_val
-                        else:
-                            yield (ev_kind, ev_val)
-                    assert payload is not _result_sentinel
-
-                    if cancel_ev.is_set():
-                        yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                        return
-
-                    async with self._get_lock(session_id):
-                        seq = self._repo.get_next_seq(session_id)
-                        turn_id = f"turn_{uuid.uuid4().hex[:12]}"
-                        saved_turn = self._repo.append_turn(
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            seq=seq,
-                            speaker_id=payload.speaker_id,
-                            round_stage=round_stage,
-                            replying_to=payload.replying_to_speaker_id,
-                            spoken_dialogue=payload.spoken_dialogue,
-                            evidence_bullets=payload.evidence_bullets,
-                            stance_tag=payload.stance_tag,
-                            audio_cache_key=None,
-                            sizing_posture=payload.sizing_posture,
-                        )
-                        history_payloads.append(payload)
-
-                    dto = _turn_model_to_dto(
-                        saved_turn,
-                        audio_status="disabled" if not voice_enabled else "fallback_web_speech",
-                    )
-                    yield ("turn_completed", dto.model_dump())
-                    _schedule_tts(saved_turn.turn_id, saved_turn.speaker_id, saved_turn.spoken_dialogue)
-                    for audio_ev in _drain_finished_audio():
-                        yield audio_ev
-
-            # Round 2.5: Crossfire Duel Stage (Head-to-Head Right-of-Reply Clash)
-            if eff_intensity in ("heated", "crossfire") and not has_synthesis:
-                max_duels = 1 if eff_intensity == "heated" else 2
-                base_turns = [t for t in history_payloads if t.round_stage != RoundStage.CROSSFIRE.value]
-                duel_plan = select_crossfire_duels(base_turns, ordered_gurus, max_duels=max_duels)
-                remaining_duel_turns = duel_plan[completed_crossfire_count:]
-                for speaker_id, target_id in remaining_duel_turns:
-                    if cancel_ev.is_set():
-                        yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                        return
-
-                    yield (
-                        "speaker_started",
-                        {
-                            "speaker_id": speaker_id,
-                            "round_stage": RoundStage.CROSSFIRE.value,
-                            "replying_to": target_id,
-                        },
-                    )
-                    async def _gen_crossfire(sp_id: str = speaker_id, tgt_id: str = target_id) -> Any:
-                        try:
-                            return await self._engine.generate_guru_turn(
-                                speaker_id=sp_id,
-                                round_stage=RoundStage.CROSSFIRE.value,
-                                packet=packet,
-                                prior_turns=history_payloads,
-                                unspoken_speakers=[],
-                                verifier=self._verifier,
-                                crossfire_target=tgt_id,
-                            )
-                        except TypeError:
-                            return await self._engine.generate_guru_turn(
-                                speaker_id=sp_id,
-                                round_stage=RoundStage.CROSSFIRE.value,
-                                packet=packet,
-                                prior_turns=history_payloads,
-                                unspoken_speakers=[],
-                                verifier=self._verifier,
-                            )
-
-                    payload = _result_sentinel
-                    async for ev_kind, ev_val in _await_llm_draining_audio(_gen_crossfire()):
-                        if ev_kind == "_result":
-                            payload = ev_val
-                        else:
-                            yield (ev_kind, ev_val)
-                    assert payload is not _result_sentinel
-
-                    if cancel_ev.is_set():
-                        yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                        return
-
-                    reply_target = payload.replying_to_speaker_id or target_id
-                    payload_recorded = payload.model_copy(
-                        update={
-                            "round_stage": RoundStage.CROSSFIRE.value,
-                            "replying_to_speaker_id": reply_target,
-                        }
-                    )
-                    async with self._get_lock(session_id):
-                        seq = self._repo.get_next_seq(session_id)
-                        turn_id = f"turn_{uuid.uuid4().hex[:12]}"
-                        saved_cf = self._repo.append_turn(
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            seq=seq,
-                            speaker_id=payload_recorded.speaker_id,
-                            round_stage=RoundStage.CROSSFIRE.value,
-                            replying_to=reply_target,
-                            spoken_dialogue=payload_recorded.spoken_dialogue,
-                            evidence_bullets=payload_recorded.evidence_bullets,
-                            stance_tag=payload_recorded.stance_tag,
-                            audio_cache_key=None,
-                            sizing_posture=payload_recorded.sizing_posture,
-                        )
-                        history_payloads.append(payload_recorded)
-
-                    cf_dto = _turn_model_to_dto(
-                        saved_cf,
-                        audio_status="disabled" if not voice_enabled else "fallback_web_speech",
-                    )
-                    yield ("turn_completed", cf_dto.model_dump())
-                    _schedule_tts(saved_cf.turn_id, saved_cf.speaker_id, saved_cf.spoken_dialogue)
-                    for audio_ev in _drain_finished_audio():
-                        yield audio_ev
-
-            # Round 3: Hermes Distillation Synthesis
-            if not has_synthesis:
-                if cancel_ev.is_set():
-                    yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                    return
-
-                yield (
-                    "speaker_started",
-                    {"speaker_id": SpeakerId.HERMES_MODERATOR.value, "round_stage": RoundStage.SYNTHESIS.value},
-                )
-                synth_res: Any = _result_sentinel
-                async for ev_kind, ev_val in _await_llm_draining_audio(
-                    self._engine.generate_hermes_synthesis(
-                        packet=packet,
-                        all_turns=history_payloads,
-                        verifier=self._verifier,
-                    )
-                ):
-                    if ev_kind == "_result":
-                        synth_res = ev_val
-                    else:
-                        yield (ev_kind, ev_val)
-                assert synth_res is not _result_sentinel
-                closing_payload, playbook = synth_res
-
-                if cancel_ev.is_set():
-                    yield ("paused", {"session_id": session_id, "reason": "user_interjection"})
-                    return
-
-                async with self._get_lock(session_id):
-                    seq = self._repo.get_next_seq(session_id)
-                    turn_id = f"turn_{uuid.uuid4().hex[:12]}"
-                    saved_closing = self._repo.append_turn(
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        seq=seq,
-                        speaker_id=SpeakerId.HERMES_MODERATOR.value,
-                        round_stage=RoundStage.SYNTHESIS.value,
-                        replying_to=closing_payload.replying_to_speaker_id,
-                        spoken_dialogue=closing_payload.spoken_dialogue,
-                        evidence_bullets=closing_payload.evidence_bullets,
-                        stance_tag=playbook.final_rating,
-                        audio_cache_key=None,
-                        sizing_posture=closing_payload.sizing_posture,
-                    )
-                    self._repo.update_session_playbook(
-                        session_id=session_id,
-                        decision_playbook_json=playbook.model_dump_json(),
-                        final_rating=playbook.final_rating,
-                        status="completed",
-                    )
-
-                closing_dto = _turn_model_to_dto(
-                    saved_closing,
-                    audio_status="disabled" if not voice_enabled else "fallback_web_speech",
-                )
-                yield ("turn_completed", closing_dto.model_dump())
-                yield ("playbook_updated", playbook.model_dump())
-                cov_dto = _build_pillar_coverage_dto(history_payloads)
-                if cov_dto is not None:
-                    yield ("pillar_coverage", cov_dto.model_dump())
-                _schedule_tts(
-                    saved_closing.turn_id, saved_closing.speaker_id, saved_closing.spoken_dialogue
-                )
-
-            # Flush any remaining in-flight audio synthesis tasks progressively as each completes
-            while pending_audio_tasks:
-                await asyncio.wait(list(pending_audio_tasks.keys()), return_when=asyncio.FIRST_COMPLETED)
-                for audio_ev in _drain_finished_audio():
-                    yield audio_ev
-
-            yield ("done", {"session_id": session_id, "status": "completed"})
-        finally:
-            for t in list(pending_audio_tasks.keys()):
-                if not t.done():
-                    t.cancel()
-            # The public stream wrapper clears its cancel token and releases the stream lock.
+        async with aclosing(run.events()) as events:
+            async for event in events:
+                yield event
 
     async def handle_interjection(self, session_id: str, req: InterjectRequest) -> Optional[Dict[str, Any]]:
         """Pause any running debate stream, persist user question, run optional Decimal sandbox math & reply."""
@@ -1361,4 +865,3 @@ class RoundtableApplicationService:
             rate=req.rate,
             error_message=res.error_message,
         )
-

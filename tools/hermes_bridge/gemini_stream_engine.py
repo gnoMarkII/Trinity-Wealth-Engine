@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
+from dataclasses import dataclass, field
 import json
 import logging
 from pathlib import Path
@@ -223,6 +225,36 @@ def run_readonly_subagents_sync(
     with ThreadPoolExecutor(max_workers=max(1, min(3, len(capped)))) as pool:
         results = list(pool.map(_run_one, capped))
     return json.dumps(results, ensure_ascii=False, indent=2)
+
+
+@dataclass
+class _ReplyTurn:
+    """What one reply has done so far."""
+
+    dispatched_jobs: list[tuple[str, str]] = field(default_factory=list)
+    final_text: str = ""
+    total_tool_calls: int = 0
+    evolved_this_turn: bool = False
+    streamed_live: bool = False
+    response: Any = None
+
+
+def _name_jobs(final_text: str, dispatched_jobs: Sequence[tuple[str, str]]) -> str:
+    """Guarantee Job ID presence in text for UI card rendering."""
+    for j_id, t_sym in dispatched_jobs:
+        stale_match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", final_text)
+        if stale_match and stale_match.group(1) != j_id:
+            final_text = final_text.replace(stale_match.group(1), j_id)
+            final_text = re.sub(r"\(อ้างอิงตามคำสั่งล่าสุด\)", "(งานวิเคราะห์ฉบับใหม่)", final_text)
+
+        if j_id and j_id not in final_text and "Job ID" not in final_text:
+            suffix = (
+                f"\n\n(Job ID: {j_id} สำหรับวิเคราะห์หุ้น {t_sym})"
+                if t_sym
+                else f"\n\n(Job ID: {j_id} สำหรับอัปเดตสภาวะเศรษฐกิจมหภาค Macro Strategy)"
+            )
+            final_text += suffix
+    return final_text
 
 
 class GeminiStreamEngine:
@@ -606,6 +638,177 @@ class GeminiStreamEngine:
 
         return False, "", user_message
 
+    async def _user_turn_text(
+        self, session_id: str, effective_query: str, context_refs: Sequence[str], is_run_order: bool, history_msgs: list[Any],
+    ) -> str:
+        """The question with the saved facts it points to and the open checklist."""
+        if context_refs:
+            cues = ", ".join(context_refs)
+            enriched_facts = await asyncio.to_thread(self._enrich_from_context_refs, context_refs)
+            if enriched_facts:
+                if is_run_order:
+                    effective_content = (
+                        f"[บริบทที่ผู้ใช้ระบุ: {cues}]\n\n{enriched_facts}\n\n"
+                        f"[คำสั่งของผู้ใช้ (สำคัญ: เป็นคำสั่งสั่งรันงานวิจัยใหม่)]: {effective_query}\n"
+                        f"[คำแนะนำ: เรียก trigger_deep_research_job ทันที และยืนยันการสร้างการ์ดรอผู้ใช้กดยอมรับก่อนเริ่มรัน ห้ามนำข้อมูลรายงานเก่าในอดีตมาสรุปตอบล่วงหน้า]"
+                    )
+                else:
+                    effective_content = f"[บริบทที่ผู้ใช้ระบุ: {cues}]\n\n{enriched_facts}\n\n[คำถามของผู้ใช้]: {effective_query}"
+            else:
+                effective_content = f"[บริบทที่ผู้ใช้ระบุ: {cues}]\n{effective_query}"
+        else:
+            effective_content = effective_query
+
+        # Inject preserved todos in current prompt turn if any exist and weren't just compressed into history
+        todo_reminder = ADVISOR_TODO_STORE.format_for_injection(session_id)
+        if todo_reminder and not any("[Active Task Checklist]" in _extract_text_from_content(m.content) for m in history_msgs):
+            effective_content = f"{todo_reminder}\n\n{effective_content}"
+        return effective_content
+
+    def _open_llm(self) -> tuple[Any, int]:
+        primary_model, aux_model, temp, max_tool_turns = self._resolve_models()
+        provider = detect_provider(primary_model)
+        try:
+            llm = get_llm(provider=provider, model_name=primary_model, temperature=temp, task="sandbox_default")
+        except Exception as exc:
+            log.warning("Primary model %s init failed (%s), falling back to %s", primary_model, exc, aux_model)
+            llm = get_llm(provider=detect_provider(aux_model), model_name=aux_model, temperature=temp, task="sandbox_default")
+        return llm, max_tool_turns
+
+    async def _ask_once(self, llm_with_tools: Any, messages: list[Any], turn: _ReplyTurn) -> AsyncIterator[str]:
+        """One answer of the model; its text goes out as it comes unless it is asking for tools."""
+        from core.security import sanitize_messages_for_llm
+
+        safe_outbound_messages = sanitize_messages_for_llm(messages)
+        response: Any = None
+        can_stream = isinstance(llm_with_tools, Runnable)
+        if can_stream:
+            aggregated: Any = None
+            buffered_deltas: list[str] = []
+            streamed_this_step = False
+            async for chunk in llm_with_tools.astream(safe_outbound_messages):
+                aggregated = chunk if aggregated is None else (aggregated + chunk)
+                has_tc_chunks = bool(getattr(aggregated, "tool_call_chunks", None) or getattr(aggregated, "tool_calls", None))
+                delta = _extract_text_from_content(getattr(chunk, "content", ""))
+                if delta:
+                    if has_tc_chunks:
+                        continue
+                    if not streamed_this_step and len(buffered_deltas) < 2:
+                        buffered_deltas.append(delta)
+                    else:
+                        if buffered_deltas:
+                            for bd in buffered_deltas:
+                                clean_bd, _ = redact_for_egress(bd)
+                                yield clean_bd
+                            buffered_deltas.clear()
+                        streamed_this_step = True
+                        clean_delta, _ = redact_for_egress(delta)
+                        yield clean_delta
+            response = aggregated if aggregated is not None else AIMessage(content="")
+            if not (getattr(response, "tool_calls", None)) and buffered_deltas:
+                for bd in buffered_deltas:
+                    clean_bd, _ = redact_for_egress(bd)
+                    yield clean_bd
+                streamed_this_step = True
+            if streamed_this_step and not getattr(response, "tool_calls", None):
+                turn.streamed_live = True
+        else:
+            response = await llm_with_tools.ainvoke(safe_outbound_messages)
+        turn.response = response
+
+    async def _run_tool(
+        self, session_id: str, tool_call: Any, turn: _ReplyTurn, is_read_intent: bool, is_explicit_run: bool,
+    ) -> ToolMessage:
+        turn.total_tool_calls += 1
+        name = str(tool_call.get("name") or "")
+        args = tool_call.get("args", {}) or {}
+        tool_id = str(tool_call.get("id") or f"call_{turn.total_tool_calls}")
+        self._record_tool_activity(session_id, name, "running")
+
+        tool_fn = self._tool_map.get(name)
+        if name == "trigger_deep_research_job" and is_read_intent and not is_explicit_run:
+            result_str = (
+                "ไม่อนุญาตให้เรียก trigger_deep_research_job ในคำถามโหมดอ่าน/อธิบายบทวิเคราะห์ "
+                "กรุณาเรียก get_equity_report_summary(ticker=...) หรือ get_latest_macro_summary() "
+                "เพื่ออ่านบทวิเคราะห์ที่มีอยู่แล้วมาอธิบายให้ผู้ใช้แทน"
+            )
+        elif tool_fn is not None:
+            try:
+                result = await asyncio.to_thread(tool_fn.invoke, args)
+                result_str = str(result)
+                if name in ("save_sandbox_skill", "patch_sandbox_skill", "update_advisor_memory"):
+                    turn.evolved_this_turn = True
+                    target = str(args.get("skill_name") or args.get("target") or "sandbox")
+                    self._record_evolution(session_id, name, target, result_str[:160])
+
+                if name == "trigger_deep_research_job":
+                    m = re.search(r"Job ID:\s*([a-zA-Z0-9_\-]+)", result_str, re.IGNORECASE)
+                    j_id = m.group(1) if m else result_str.strip()
+                    raw_ticker_arg = str(args.get("ticker", "")).strip()
+                    ticker_arg = resolve_equity_ticker(raw_ticker_arg) if raw_ticker_arg else ""
+                    r_type = str(args.get("research_type", "equity_intel" if ticker_arg else "macro_intel")).strip()
+                    turn.dispatched_jobs.append((j_id, ticker_arg))
+                    self._dispatched_jobs.setdefault(session_id, []).append({
+                        "job_id": j_id,
+                        "ticker": ticker_arg,
+                        "job_type": r_type,
+                    })
+            except Exception as exc:
+                result_str = f"Tool Error: {exc}"
+                self._record_tool_activity(session_id, name, "error", str(exc))
+        else:
+            result_str = f"Error: Tool '{name}' not found."
+
+        self._record_tool_activity(session_id, name, "completed")
+        return ToolMessage(content=result_str, tool_call_id=tool_id)
+
+    async def _dispatch_ordered_run(
+        self, session_id: str, user_message: str, context_refs: Sequence[str], turn: _ReplyTurn,
+    ) -> None:
+        """Fallback safety net ONLY when user explicitly ordered a new research run and LLM failed to invoke tool."""
+        user_msg_lower = user_message.lower()
+        macro_cues = ["macro_intel", "อัพเดท macro", "อัปเดต macro", "รันรายงานเศรษฐกิจ", "สั่งรันงานวิจัย", "วิเคราะห์ภาพรวมเศรษฐกิจ"]
+        has_macro_run_intent = any(c in user_msg_lower for c in macro_cues) or ("@macro" in " ".join(context_refs).lower() and any(k in user_message for k in ["รัน", "อัปเดต", "อัพเดท", "ประมวลผล"]))
+        equity_match = re.search(r"(?:วิเคราะห์หุ้น|อัปเดตหุ้น|อัพเดตหุ้น|หุ้น)\s*([A-Za-z0-9.\-]{1,12})\b", user_message)
+        alias_matches = find_company_alias_matches(user_message)
+        has_equity_run_intent = bool(equity_match or alias_matches or "equity_intel" in user_msg_lower)
+
+        trigger_tool = self._tool_map.get("trigger_deep_research_job")
+        if trigger_tool:
+            if has_macro_run_intent and not has_equity_run_intent:
+                try:
+                    res = await asyncio.to_thread(trigger_tool.invoke, {"research_type": "macro_intel", "ticker": ""})
+                    m = re.search(r"Job ID:\s*([a-zA-Z0-9_\-]+)", str(res), re.IGNORECASE)
+                    j_id = m.group(1) if m else str(res).strip()
+                    turn.dispatched_jobs.append((j_id, ""))
+                    self._dispatched_jobs.setdefault(session_id, []).append({
+                        "job_id": j_id,
+                        "ticker": "",
+                        "job_type": "macro_intel",
+                    })
+                except Exception as e:
+                    log.warning("Fallback macro research dispatch failed: %s", e)
+            elif has_equity_run_intent:
+                raw_sym = equity_match.group(1) if equity_match else (alias_matches[0] if alias_matches else "")
+                target_sym = resolve_equity_ticker(raw_sym) if raw_sym else ""
+                if not target_sym:
+                    for ref in context_refs:
+                        if ref.startswith("$"):
+                            target_sym = resolve_equity_ticker(ref[1:])
+                            break
+                try:
+                    res = await asyncio.to_thread(trigger_tool.invoke, {"research_type": "equity_intel", "ticker": target_sym})
+                    m = re.search(r"Job ID:\s*([a-zA-Z0-9_\-]+)", str(res), re.IGNORECASE)
+                    j_id = m.group(1) if m else str(res).strip()
+                    turn.dispatched_jobs.append((j_id, target_sym))
+                    self._dispatched_jobs.setdefault(session_id, []).append({
+                        "job_id": j_id,
+                        "ticker": target_sym,
+                        "job_type": "equity_intel",
+                    })
+                except Exception as e:
+                    log.warning("Fallback equity research dispatch failed: %s", e)
+
     async def stream_reply(
         self,
         session_id: str,
@@ -635,215 +838,56 @@ class GeminiStreamEngine:
             is_explicit_run = intent["is_explicit_run"]
             is_run_order = intent["is_run_order"]
 
-            if context_refs:
-                cues = ", ".join(context_refs)
-                enriched_facts = await asyncio.to_thread(self._enrich_from_context_refs, context_refs)
-                if enriched_facts:
-                    if is_run_order:
-                        effective_content = (
-                            f"[บริบทที่ผู้ใช้ระบุ: {cues}]\n\n{enriched_facts}\n\n"
-                            f"[คำสั่งของผู้ใช้ (สำคัญ: เป็นคำสั่งสั่งรันงานวิจัยใหม่)]: {effective_query}\n"
-                            f"[คำแนะนำ: เรียก trigger_deep_research_job ทันที และยืนยันการสร้างการ์ดรอผู้ใช้กดยอมรับก่อนเริ่มรัน ห้ามนำข้อมูลรายงานเก่าในอดีตมาสรุปตอบล่วงหน้า]"
-                        )
-                    else:
-                        effective_content = f"[บริบทที่ผู้ใช้ระบุ: {cues}]\n\n{enriched_facts}\n\n[คำถามของผู้ใช้]: {effective_query}"
-                else:
-                    effective_content = f"[บริบทที่ผู้ใช้ระบุ: {cues}]\n{effective_query}"
-            else:
-                effective_content = effective_query
-
-            # Inject preserved todos in current prompt turn if any exist and weren't just compressed into history
-            todo_reminder = ADVISOR_TODO_STORE.format_for_injection(session_id)
-            if todo_reminder and not any("[Active Task Checklist]" in _extract_text_from_content(m.content) for m in history_msgs):
-                effective_content = f"{todo_reminder}\n\n{effective_content}"
-
+            effective_content = await self._user_turn_text(session_id, effective_query, context_refs, is_run_order, history_msgs)
             messages.append(HumanMessage(content=effective_content))
             messages = sanitize_message_alternation(messages)
 
-            primary_model, aux_model, temp, max_tool_turns = self._resolve_models()
-            provider = detect_provider(primary_model)
-            try:
-                llm = get_llm(provider=provider, model_name=primary_model, temperature=temp, task="sandbox_default")
-            except Exception as exc:
-                log.warning("Primary model %s init failed (%s), falling back to %s", primary_model, exc, aux_model)
-                llm = get_llm(provider=detect_provider(aux_model), model_name=aux_model, temperature=temp, task="sandbox_default")
-
+            llm, max_tool_turns = self._open_llm()
             llm_with_tools = llm.bind_tools(self._tools)
 
-            dispatched_jobs: list[tuple[str, str]] = []
-            final_text = ""
-            total_tool_calls = 0
-            evolved_this_turn = False
-            streamed_live = False
+            turn = _ReplyTurn()
 
             from core.security import sanitize_messages_for_llm
 
             for _ in range(max_tool_turns):
-                safe_outbound_messages = sanitize_messages_for_llm(messages)
-                response: Any = None
-                can_stream = isinstance(llm_with_tools, Runnable)
-                if can_stream:
-                    aggregated: Any = None
-                    buffered_deltas: list[str] = []
-                    streamed_this_step = False
-                    async for chunk in llm_with_tools.astream(safe_outbound_messages):
-                        aggregated = chunk if aggregated is None else (aggregated + chunk)
-                        has_tc_chunks = bool(getattr(aggregated, "tool_call_chunks", None) or getattr(aggregated, "tool_calls", None))
-                        delta = _extract_text_from_content(getattr(chunk, "content", ""))
-                        if delta:
-                            if has_tc_chunks:
-                                continue
-                            if not streamed_this_step and len(buffered_deltas) < 2:
-                                buffered_deltas.append(delta)
-                            else:
-                                if buffered_deltas:
-                                    for bd in buffered_deltas:
-                                        clean_bd, _ = redact_for_egress(bd)
-                                        yield clean_bd
-                                    buffered_deltas.clear()
-                                streamed_this_step = True
-                                clean_delta, _ = redact_for_egress(delta)
-                                yield clean_delta
-                    response = aggregated if aggregated is not None else AIMessage(content="")
-                    if not (getattr(response, "tool_calls", None)) and buffered_deltas:
-                        for bd in buffered_deltas:
-                            clean_bd, _ = redact_for_egress(bd)
-                            yield clean_bd
-                        streamed_this_step = True
-                    if streamed_this_step and not getattr(response, "tool_calls", None):
-                        streamed_live = True
-                else:
-                    response = await llm_with_tools.ainvoke(safe_outbound_messages)
-
+                async with aclosing(self._ask_once(llm_with_tools, messages, turn)) as deltas:
+                    async for delta in deltas:
+                        yield delta
+                response = turn.response
                 messages.append(response)
 
                 if getattr(response, "tool_calls", None) and len(response.tool_calls) > 0:
                     for tool_call in response.tool_calls:
-                        total_tool_calls += 1
-                        name = str(tool_call.get("name") or "")
-                        args = tool_call.get("args", {}) or {}
-                        tool_id = str(tool_call.get("id") or f"call_{total_tool_calls}")
-                        self._record_tool_activity(session_id, name, "running")
-
-                        tool_fn = self._tool_map.get(name)
-                        if name == "trigger_deep_research_job" and is_read_intent and not is_explicit_run:
-                            result_str = (
-                                "ไม่อนุญาตให้เรียก trigger_deep_research_job ในคำถามโหมดอ่าน/อธิบายบทวิเคราะห์ "
-                                "กรุณาเรียก get_equity_report_summary(ticker=...) หรือ get_latest_macro_summary() "
-                                "เพื่ออ่านบทวิเคราะห์ที่มีอยู่แล้วมาอธิบายให้ผู้ใช้แทน"
-                            )
-                        elif tool_fn is not None:
-                            try:
-                                result = await asyncio.to_thread(tool_fn.invoke, args)
-                                result_str = str(result)
-                                if name in ("save_sandbox_skill", "patch_sandbox_skill", "update_advisor_memory"):
-                                    evolved_this_turn = True
-                                    target = str(args.get("skill_name") or args.get("target") or "sandbox")
-                                    self._record_evolution(session_id, name, target, result_str[:160])
-
-                                if name == "trigger_deep_research_job":
-                                    m = re.search(r"Job ID:\s*([a-zA-Z0-9_\-]+)", result_str, re.IGNORECASE)
-                                    j_id = m.group(1) if m else result_str.strip()
-                                    raw_ticker_arg = str(args.get("ticker", "")).strip()
-                                    ticker_arg = resolve_equity_ticker(raw_ticker_arg) if raw_ticker_arg else ""
-                                    r_type = str(args.get("research_type", "equity_intel" if ticker_arg else "macro_intel")).strip()
-                                    dispatched_jobs.append((j_id, ticker_arg))
-                                    self._dispatched_jobs.setdefault(session_id, []).append({
-                                        "job_id": j_id,
-                                        "ticker": ticker_arg,
-                                        "job_type": r_type,
-                                    })
-                            except Exception as exc:
-                                result_str = f"Tool Error: {exc}"
-                                self._record_tool_activity(session_id, name, "error", str(exc))
-                        else:
-                            result_str = f"Error: Tool '{name}' not found."
-
-                        self._record_tool_activity(session_id, name, "completed")
-                        messages.append(ToolMessage(content=result_str, tool_call_id=tool_id))
+                        messages.append(await self._run_tool(session_id, tool_call, turn, is_read_intent, is_explicit_run))
                 else:
-                    final_text = _extract_text_from_content(response.content).strip()
+                    turn.final_text = _extract_text_from_content(response.content).strip()
                     break
 
-            if not final_text and not streamed_live:
+            if not turn.final_text and not turn.streamed_live:
                 final_res = await llm.ainvoke(sanitize_messages_for_llm(messages))
                 messages.append(final_res)
-                final_text = _extract_text_from_content(final_res.content).strip()
+                turn.final_text = _extract_text_from_content(final_res.content).strip()
 
-            # Fallback safety net ONLY when user explicitly ordered a new research run and LLM failed to invoke tool
-            if not dispatched_jobs and is_run_order:
-                user_msg_lower = user_message.lower()
-                macro_cues = ["macro_intel", "อัพเดท macro", "อัปเดต macro", "รันรายงานเศรษฐกิจ", "สั่งรันงานวิจัย", "วิเคราะห์ภาพรวมเศรษฐกิจ"]
-                has_macro_run_intent = any(c in user_msg_lower for c in macro_cues) or ("@macro" in " ".join(context_refs).lower() and any(k in user_message for k in ["รัน", "อัปเดต", "อัพเดท", "ประมวลผล"]))
-                equity_match = re.search(r"(?:วิเคราะห์หุ้น|อัปเดตหุ้น|อัพเดตหุ้น|หุ้น)\s*([A-Za-z0-9.\-]{1,12})\b", user_message)
-                alias_matches = find_company_alias_matches(user_message)
-                has_equity_run_intent = bool(equity_match or alias_matches or "equity_intel" in user_msg_lower)
-
-                trigger_tool = self._tool_map.get("trigger_deep_research_job")
-                if trigger_tool:
-                    if has_macro_run_intent and not has_equity_run_intent:
-                        try:
-                            res = await asyncio.to_thread(trigger_tool.invoke, {"research_type": "macro_intel", "ticker": ""})
-                            m = re.search(r"Job ID:\s*([a-zA-Z0-9_\-]+)", str(res), re.IGNORECASE)
-                            j_id = m.group(1) if m else str(res).strip()
-                            dispatched_jobs.append((j_id, ""))
-                            self._dispatched_jobs.setdefault(session_id, []).append({
-                                "job_id": j_id,
-                                "ticker": "",
-                                "job_type": "macro_intel",
-                            })
-                        except Exception as e:
-                            log.warning("Fallback macro research dispatch failed: %s", e)
-                    elif has_equity_run_intent:
-                        raw_sym = equity_match.group(1) if equity_match else (alias_matches[0] if alias_matches else "")
-                        target_sym = resolve_equity_ticker(raw_sym) if raw_sym else ""
-                        if not target_sym:
-                            for ref in context_refs:
-                                if ref.startswith("$"):
-                                    target_sym = resolve_equity_ticker(ref[1:])
-                                    break
-                        try:
-                            res = await asyncio.to_thread(trigger_tool.invoke, {"research_type": "equity_intel", "ticker": target_sym})
-                            m = re.search(r"Job ID:\s*([a-zA-Z0-9_\-]+)", str(res), re.IGNORECASE)
-                            j_id = m.group(1) if m else str(res).strip()
-                            dispatched_jobs.append((j_id, target_sym))
-                            self._dispatched_jobs.setdefault(session_id, []).append({
-                                "job_id": j_id,
-                                "ticker": target_sym,
-                                "job_type": "equity_intel",
-                            })
-                        except Exception as e:
-                            log.warning("Fallback equity research dispatch failed: %s", e)
+            if not turn.dispatched_jobs and is_run_order:
+                await self._dispatch_ordered_run(session_id, user_message, context_refs, turn)
 
             # Guarantee Job ID presence in text for UI card rendering
-            if dispatched_jobs and not streamed_live:
-                for j_id, t_sym in dispatched_jobs:
-                    stale_match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", final_text)
-                    if stale_match and stale_match.group(1) != j_id:
-                        final_text = final_text.replace(stale_match.group(1), j_id)
-                        final_text = re.sub(r"\(อ้างอิงตามคำสั่งล่าสุด\)", "(งานวิเคราะห์ฉบับใหม่)", final_text)
-
-                    if j_id and j_id not in final_text and "Job ID" not in final_text:
-                        suffix = (
-                            f"\n\n(Job ID: {j_id} สำหรับวิเคราะห์หุ้น {t_sym})"
-                            if t_sym
-                            else f"\n\n(Job ID: {j_id} สำหรับอัปเดตสภาวะเศรษฐกิจมหภาค Macro Strategy)"
-                        )
-                        final_text += suffix
+            if turn.dispatched_jobs and not turn.streamed_live:
+                turn.final_text = _name_jobs(turn.final_text, turn.dispatched_jobs)
 
             # Periodic self-learning nudge telemetry on heavy multi-tool turns (>= 3 tool calls without self-evolution)
-            if total_tool_calls >= 3 and not evolved_this_turn:
+            if turn.total_tool_calls >= 3 and not turn.evolved_this_turn:
                 self._record_evolution(
                     session_id,
                     "learning_nudge",
                     "sandbox",
-                    f"Completed {total_tool_calls}-step workflow — candidate for reusable skill or memory distillation",
+                    f"Completed {turn.total_tool_calls}-step workflow — candidate for reusable skill or memory distillation",
                 )
 
-            if not final_text or streamed_live:
+            if not turn.final_text or turn.streamed_live:
                 return
 
-            redacted_text, _ = redact_for_egress(final_text)
+            redacted_text, _ = redact_for_egress(turn.final_text)
             for chunk in _split_into_stream_chunks(redacted_text):
                 yield chunk
                 await asyncio.sleep(0.015)

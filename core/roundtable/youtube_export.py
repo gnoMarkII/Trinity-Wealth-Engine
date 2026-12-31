@@ -6,6 +6,7 @@ and shot-by-shot visual cue sheets from persisted turns and WAV buffers.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import io
 import json
 import re
@@ -16,6 +17,7 @@ import zipfile
 
 from core.roundtable.models import (
     FrozenContextPacket,
+    GuruPersonaSpec,
     RoundStage,
     resolve_personas_from_packet,
 )
@@ -23,6 +25,7 @@ from core.roundtable.models import (
 DEFAULT_WAV_CHANNELS = 1
 DEFAULT_WAV_SAMPWIDTH = 2
 DEFAULT_WAV_FRAMERATE = 24000
+BYTES_PER_SAMPLE = DEFAULT_WAV_CHANNELS * DEFAULT_WAV_SAMPWIDTH
 INTRA_STAGE_PAUSE_SEC = 0.40
 INTER_STAGE_PAUSE_SEC = 0.65
 
@@ -157,148 +160,133 @@ def _turn_attr(turn: Any, key: str, alt: str = "") -> Any:
     return val
 
 
-def build_youtube_production_pack(
-    *,
-    session_id: str,
-    title: str,
-    primary_ticker: Optional[str],
-    agenda_prompt: str,
-    final_rating: str,
-    turns: Sequence[Any],
-    audio_bytes_by_key: Dict[str, bytes],
-    packet: Optional[FrozenContextPacket] = None,
-    playbook_dict: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Assemble full-episode WAV, time-synced SRT subtitles, Chapters & Cue Sheet ZIP."""
-    persona_map = {p.speaker_id.value: p for p in resolve_personas_from_packet(packet)}
+@dataclass
+class _Timeline:
+    """What the episode holds so far; every new piece starts at the cursor."""
 
-    pcm_segments: List[bytes] = []
-    srt_entries: List[str] = []
-    chapters: List[Dict[str, Any]] = []
-    timeline_cues: List[Dict[str, Any]] = []
-    missing_audio_turn_ids: List[str] = []
-
-    cursor_ms = 0
-    srt_idx = 1
+    cursor_ms: int = 0
+    srt_idx: int = 1
     prev_stage: Optional[str] = None
-    bytes_per_sample = DEFAULT_WAV_CHANNELS * DEFAULT_WAV_SAMPWIDTH
+    pcm_segments: List[bytes] = field(default_factory=list)
+    srt_entries: List[str] = field(default_factory=list)
+    chapters: List[Dict[str, Any]] = field(default_factory=list)
+    timeline_cues: List[Dict[str, Any]] = field(default_factory=list)
+    missing_audio_turn_ids: List[str] = field(default_factory=list)
+    crossfire_start_ms: Optional[int] = None
+    crossfire_end_ms: Optional[int] = None
 
-    def _append_silence(sec: float) -> None:
-        nonlocal cursor_ms
+    def add_silence(self, sec: float) -> None:
         if sec <= 0:
             return
         n_samples = int(round(sec * DEFAULT_WAV_FRAMERATE))
         if n_samples <= 0:
             return
-        pcm_segments.append(b"\x00" * (n_samples * bytes_per_sample))
-        cursor_ms += int(round((n_samples / float(DEFAULT_WAV_FRAMERATE)) * 1000.0))
+        self.pcm_segments.append(b"\x00" * (n_samples * BYTES_PER_SAMPLE))
+        self.cursor_ms += int(round((n_samples / float(DEFAULT_WAV_FRAMERATE)) * 1000.0))
 
-    crossfire_start_ms: Optional[int] = None
-    crossfire_end_ms: Optional[int] = None
-
-    for t_idx, turn in enumerate(turns or ()):
-        speaker_id = str(_turn_attr(turn, "speaker_id") or "")
-        round_stage = str(_turn_attr(turn, "round_stage") or "")
-        turn_id = str(_turn_attr(turn, "turn_id") or f"turn_{t_idx + 1}")
-        dialogue = str(_turn_attr(turn, "spoken_dialogue") or "").strip()
-        stance = str(_turn_attr(turn, "stance_tag") or "")
-        sizing = _turn_attr(turn, "sizing_posture")
-        replying_to = _turn_attr(turn, "replying_to_speaker_id", "replying_to")
-        bullets = list(_turn_attr(turn, "evidence_bullets") or ())
-        cache_key = _turn_attr(turn, "audio_cache_key")
-
-        # Skip silent user text cards without audio if non-voice, or pace cleanly when audio missing
-        if prev_stage is not None:
-            pause_sec = INTER_STAGE_PAUSE_SEC if round_stage != prev_stage else INTRA_STAGE_PAUSE_SEC
-            _append_silence(pause_sec)
-
-        if round_stage != prev_stage:
-            chapters.append(
-                {
-                    "timestamp": _format_yt_chapter_timestamp(cursor_ms),
-                    "start_ms": cursor_ms,
-                    "round_stage": round_stage,
-                    "title": _stage_chapter_title(round_stage),
-                }
-            )
-            prev_stage = round_stage
-
-        turn_start_ms = cursor_ms
-        raw_wav = audio_bytes_by_key.get(str(cache_key)) if cache_key else None
-        if raw_wav:
-            try:
-                pcm, dur_sec = _decode_wav_pcm(raw_wav)
-            except Exception:
-                pcm, dur_sec = b"", 0.0
-        else:
-            pcm, dur_sec = b"", 0.0
-
-        if not pcm or dur_sec <= 0.0:
-            dur_sec = _estimate_spoken_duration_sec(dialogue)
-            n_samples = int(round(dur_sec * DEFAULT_WAV_FRAMERATE))
-            pcm = b"\x00" * (n_samples * bytes_per_sample)
-            if speaker_id != "user":
-                missing_audio_turn_ids.append(turn_id)
-
-        pcm_segments.append(pcm)
-        dur_ms = max(500, int(round(dur_sec * 1000.0)))
-        cursor_ms = turn_start_ms + dur_ms
-
-        if round_stage == RoundStage.CROSSFIRE.value:
-            if crossfire_start_ms is None:
-                crossfire_start_ms = turn_start_ms
-            crossfire_end_ms = cursor_ms
-
-        spec = persona_map.get(speaker_id)
-        speaker_label = spec.short_name if spec else ("คุณ (PM)" if speaker_id == "user" else speaker_id)
-
-        # Split spoken dialogue into proportional timed SRT cues
+    def add_subtitles(self, dialogue: str, speaker_label: str, turn_start_ms: int, dur_ms: int) -> None:
+        """Split spoken dialogue into proportional timed SRT cues."""
         chunks = _chunk_caption_lines(dialogue, max_chars=72)
         total_chars = sum(len(c) for c in chunks) or 1
         sub_cursor = turn_start_ms
         for c_i, chunk in enumerate(chunks):
             if c_i == len(chunks) - 1:
-                sub_end = cursor_ms
+                sub_end = self.cursor_ms
             else:
                 slice_ms = max(600, int(round(dur_ms * (len(chunk) / float(total_chars)))))
-                sub_end = min(cursor_ms, sub_cursor + slice_ms)
-            srt_entries.append(
-                f"{srt_idx}\n"
+                sub_end = min(self.cursor_ms, sub_cursor + slice_ms)
+            self.srt_entries.append(
+                f"{self.srt_idx}\n"
                 f"{_format_srt_timestamp(sub_cursor)} --> {_format_srt_timestamp(sub_end)}\n"
                 f"[{speaker_label}] {chunk}\n"
             )
-            srt_idx += 1
+            self.srt_idx += 1
             sub_cursor = sub_end
 
-        timeline_cues.append(
+
+def _add_turn(
+    tl: _Timeline, t_idx: int, turn: Any, audio_bytes_by_key: Dict[str, bytes], persona_map: Dict[str, GuruPersonaSpec],
+) -> None:
+    """The voice of one turn (or silence as long as it would take), its subtitles and its cue."""
+    speaker_id = str(_turn_attr(turn, "speaker_id") or "")
+    round_stage = str(_turn_attr(turn, "round_stage") or "")
+    turn_id = str(_turn_attr(turn, "turn_id") or f"turn_{t_idx + 1}")
+    dialogue = str(_turn_attr(turn, "spoken_dialogue") or "").strip()
+    stance = str(_turn_attr(turn, "stance_tag") or "")
+    sizing = _turn_attr(turn, "sizing_posture")
+    replying_to = _turn_attr(turn, "replying_to_speaker_id", "replying_to")
+    bullets = list(_turn_attr(turn, "evidence_bullets") or ())
+    cache_key = _turn_attr(turn, "audio_cache_key")
+
+    # Skip silent user text cards without audio if non-voice, or pace cleanly when audio missing
+    if tl.prev_stage is not None:
+        pause_sec = INTER_STAGE_PAUSE_SEC if round_stage != tl.prev_stage else INTRA_STAGE_PAUSE_SEC
+        tl.add_silence(pause_sec)
+
+    if round_stage != tl.prev_stage:
+        tl.chapters.append(
             {
-                "turn_id": turn_id,
-                "start_ms": turn_start_ms,
-                "end_ms": cursor_ms,
-                "start_tc": _format_yt_chapter_timestamp(turn_start_ms),
+                "timestamp": _format_yt_chapter_timestamp(tl.cursor_ms),
+                "start_ms": tl.cursor_ms,
                 "round_stage": round_stage,
-                "speaker_id": speaker_id,
-                "speaker_label": speaker_label,
-                "replying_to": replying_to,
-                "stance_tag": stance,
-                "sizing_posture": sizing,
-                "spoken_dialogue": dialogue,
-                "evidence_bullets": bullets,
+                "title": _stage_chapter_title(round_stage),
             }
         )
+        tl.prev_stage = round_stage
 
-    # Encode canonical stitched WAV
-    wav_buf = io.BytesIO()
-    with wave.open(wav_buf, "wb") as out_wf:
-        out_wf.setnchannels(DEFAULT_WAV_CHANNELS)
-        out_wf.setsampwidth(DEFAULT_WAV_SAMPWIDTH)
-        out_wf.setframerate(DEFAULT_WAV_FRAMERATE)
-        out_wf.writeframes(b"".join(pcm_segments))
-    full_wav_bytes = wav_buf.getvalue()
+    turn_start_ms = tl.cursor_ms
+    raw_wav = audio_bytes_by_key.get(str(cache_key)) if cache_key else None
+    if raw_wav:
+        try:
+            pcm, dur_sec = _decode_wav_pcm(raw_wav)
+        except Exception:
+            pcm, dur_sec = b"", 0.0
+    else:
+        pcm, dur_sec = b"", 0.0
 
-    srt_text = "\n".join(srt_entries).strip() + ("\n" if srt_entries else "")
-    total_duration_sec = round(cursor_ms / 1000.0, 2)
+    if not pcm or dur_sec <= 0.0:
+        dur_sec = _estimate_spoken_duration_sec(dialogue)
+        n_samples = int(round(dur_sec * DEFAULT_WAV_FRAMERATE))
+        pcm = b"\x00" * (n_samples * BYTES_PER_SAMPLE)
+        if speaker_id != "user":
+            tl.missing_audio_turn_ids.append(turn_id)
 
+    tl.pcm_segments.append(pcm)
+    dur_ms = max(500, int(round(dur_sec * 1000.0)))
+    tl.cursor_ms = turn_start_ms + dur_ms
+
+    if round_stage == RoundStage.CROSSFIRE.value:
+        if tl.crossfire_start_ms is None:
+            tl.crossfire_start_ms = turn_start_ms
+        tl.crossfire_end_ms = tl.cursor_ms
+
+    spec = persona_map.get(speaker_id)
+    speaker_label = spec.short_name if spec else ("คุณ (PM)" if speaker_id == "user" else speaker_id)
+
+    tl.add_subtitles(dialogue, speaker_label, turn_start_ms, dur_ms)
+    tl.timeline_cues.append(
+        {
+            "turn_id": turn_id,
+            "start_ms": turn_start_ms,
+            "end_ms": tl.cursor_ms,
+            "start_tc": _format_yt_chapter_timestamp(turn_start_ms),
+            "round_stage": round_stage,
+            "speaker_id": speaker_id,
+            "speaker_label": speaker_label,
+            "replying_to": replying_to,
+            "stance_tag": stance,
+            "sizing_posture": sizing,
+            "spoken_dialogue": dialogue,
+            "evidence_bullets": bullets,
+        }
+    )
+
+
+def _production_kit(
+    tl: _Timeline, *, session_id: str, title: str, primary_ticker: Optional[str], agenda_prompt: str, final_rating: str,
+    packet: Optional[FrozenContextPacket], playbook_dict: Optional[Dict[str, Any]], total_duration_sec: float,
+) -> str:
+    """Titles, chapters, description and cue sheet as one Markdown page."""
     ticker_lbl = f"${primary_ticker}" if primary_ticker else "Portfolio & Macro"
     pb = playbook_dict or {}
     verdict_text = str(pb.get("executive_verdict") or "")
@@ -310,20 +298,20 @@ def build_youtube_production_pack(
         else "N/A"
     )
 
-    chapter_lines = "\n".join(f"{ch['timestamp']} {ch['title']}" for ch in chapters) or "00:00 บทนำ"
+    chapter_lines = "\n".join(f"{ch['timestamp']} {ch['title']}" for ch in tl.chapters) or "00:00 บทนำ"
     cue_rows = "\n".join(
         f"| `{c['start_tc']}` | `{c['round_stage']}` | **{c['speaker_label']}**"
         + (f" (↩ @{c['replying_to']})" if c.get("replying_to") else "")
         + f" | `{c['stance_tag']}`"
         + (f" / `{c['sizing_posture']}`" if c.get("sizing_posture") else "")
         + f" | {' ; '.join(str(b) for b in c['evidence_bullets'][:2]) or '-'} |"
-        for c in timeline_cues
+        for c in tl.timeline_cues
     )
 
     shorts_note = (
         f"- **ช่วงแนะนำสำหรับ YouTube Shorts / Reels (Crossfire):** "
-        f"`{_format_yt_chapter_timestamp(crossfire_start_ms)}` – `{_format_yt_chapter_timestamp(crossfire_end_ms or crossfire_start_ms)}`"
-        if crossfire_start_ms is not None
+        f"`{_format_yt_chapter_timestamp(tl.crossfire_start_ms)}` – `{_format_yt_chapter_timestamp(tl.crossfire_end_ms or tl.crossfire_start_ms)}`"
+        if tl.crossfire_start_ms is not None
         else "- **ช่วงแนะนำสำหรับ Shorts:** เลือกช่วง Rebuttal ที่ Stance ขัดกันแรงสุดใน Cue Sheet"
     )
 
@@ -335,17 +323,17 @@ def build_youtube_production_pack(
 
     kill_bullets = "\n".join(f"- {ks}" for ks in kill_switches) or "- โปรดติดตามงบการเงินไตรมาสถัดไป"
     missing_warn = (
-        f"\n> ⚠️ **หมายเหตุไฟล์เสียง:** เทิร์นต่อไปนี้ยังไม่มีไฟล์เสียงจาก TTS และเติมช่วงเงียบแทนเวลาพูดชั่วคราว: `{', '.join(missing_audio_turn_ids)}`\n"
-        if missing_audio_turn_ids
+        f"\n> ⚠️ **หมายเหตุไฟล์เสียง:** เทิร์นต่อไปนี้ยังไม่มีไฟล์เสียงจาก TTS และเติมช่วงเงียบแทนเวลาพูดชั่วคราว: `{', '.join(tl.missing_audio_turn_ids)}`\n"
+        if tl.missing_audio_turn_ids
         else ""
     )
 
-    production_kit_md = f"""# YouTube Production Kit — {title}
+    return f"""# YouTube Production Kit — {title}
 
 - **Session ID:** `{session_id}`
 - **หัวข้อ / หุ้นหลัก:** `{ticker_lbl}` (Reference Price: `{ref_price}`)
 - **มติสุดท้าย (Hermes Verdict):** `{final_rating}`
-- **ความยาวเสียงรวม:** `{_format_yt_chapter_timestamp(cursor_ms)}` (`{total_duration_sec:.1f}` วินาที)
+- **ความยาวเสียงรวม:** `{_format_yt_chapter_timestamp(tl.cursor_ms)}` (`{total_duration_sec:.1f}` วินาที)
 {missing_warn}
 ---
 
@@ -387,17 +375,54 @@ def build_youtube_production_pack(
 {cue_rows}
 """
 
+
+def build_youtube_production_pack(
+    *,
+    session_id: str,
+    title: str,
+    primary_ticker: Optional[str],
+    agenda_prompt: str,
+    final_rating: str,
+    turns: Sequence[Any],
+    audio_bytes_by_key: Dict[str, bytes],
+    packet: Optional[FrozenContextPacket] = None,
+    playbook_dict: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Assemble full-episode WAV, time-synced SRT subtitles, Chapters & Cue Sheet ZIP."""
+    persona_map = {p.speaker_id.value: p for p in resolve_personas_from_packet(packet)}
+
+    tl = _Timeline()
+    for t_idx, turn in enumerate(turns or ()):
+        _add_turn(tl, t_idx, turn, audio_bytes_by_key, persona_map)
+
+    # Encode canonical stitched WAV
+    wav_buf = io.BytesIO()
+    with wave.open(wav_buf, "wb") as out_wf:
+        out_wf.setnchannels(DEFAULT_WAV_CHANNELS)
+        out_wf.setsampwidth(DEFAULT_WAV_SAMPWIDTH)
+        out_wf.setframerate(DEFAULT_WAV_FRAMERATE)
+        out_wf.writeframes(b"".join(tl.pcm_segments))
+    full_wav_bytes = wav_buf.getvalue()
+
+    srt_text = "\n".join(tl.srt_entries).strip() + ("\n" if tl.srt_entries else "")
+    total_duration_sec = round(tl.cursor_ms / 1000.0, 2)
+
+    production_kit_md = _production_kit(
+        tl, session_id=session_id, title=title, primary_ticker=primary_ticker, agenda_prompt=agenda_prompt,
+        final_rating=final_rating, packet=packet, playbook_dict=playbook_dict, total_duration_sec=total_duration_sec,
+    )
+
     timeline_manifest = {
         "session_id": session_id,
         "title": title,
         "primary_ticker": primary_ticker,
         "final_rating": final_rating,
-        "total_duration_ms": cursor_ms,
+        "total_duration_ms": tl.cursor_ms,
         "total_duration_sec": total_duration_sec,
         "sample_rate_hz": DEFAULT_WAV_FRAMERATE,
-        "chapters": chapters,
-        "missing_audio_turn_ids": missing_audio_turn_ids,
-        "cues": timeline_cues,
+        "chapters": tl.chapters,
+        "missing_audio_turn_ids": tl.missing_audio_turn_ids,
+        "cues": tl.timeline_cues,
     }
 
     zip_buf = io.BytesIO()
@@ -412,7 +437,7 @@ def build_youtube_production_pack(
         "full_wav_bytes": full_wav_bytes,
         "srt_text": srt_text,
         "production_kit_md": production_kit_md,
-        "chapters": chapters,
+        "chapters": tl.chapters,
         "total_duration_sec": total_duration_sec,
-        "missing_audio_turn_ids": missing_audio_turn_ids,
+        "missing_audio_turn_ids": tl.missing_audio_turn_ids,
     }
