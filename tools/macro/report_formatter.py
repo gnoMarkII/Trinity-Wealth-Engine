@@ -98,37 +98,7 @@ def _display_time_horizon(value: str) -> str:
     return str(value or "3-6 Months")
 
 
-def format_macro_strategy_report(
-    direction: MacroStrategyDirection,
-    *,
-    sector_analysis: dict | None = None,
-    strategy_report_id: str | None = None,
-) -> str:
-    """Build a clean markdown report without source-level mojibake literals."""
-    today = datetime.now().strftime("%Y-%m-%d")
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    display_conviction = _display_conviction_level(direction)
-
-    lines = [
-        "---",
-        f"title: Macro Strategy Direction {today}",
-        "entity_type: macro_strategy",
-        f"date: {today}",
-        f"last_updated: {now}",
-        f"generated_by: {getattr(direction, 'generated_by', 'strategic_allocator')}",
-        "tags: [macro, strategy, allocation, institutional]",
-        "---\n",
-        f"# 🧭 1. Executive View — ทิศทางกลยุทธ์การลงทุนเชิงมหภาค ({today})\n",
-        f"> **สภาวะเศรษฐกิจ (Overall Regime):** {direction.overall_regime.value}",
-        f"> **กรอบระยะเวลาลงทุน (Time Horizon):** {getattr(direction, 'time_horizon', '3-6 Months')}",
-        f"> **ระดับความมั่นใจ (Conviction):** {CONVICTION_LOW_DISPLAY if display_conviction == 'low' else display_conviction.upper()}",
-        f"> **ความสอดคล้อง Quant-Narrative:** {direction.quant_narrative_alignment}",
-        f"> **ประเมินเมื่อ (Evaluated At):** {direction.evaluated_at}\n",
-    ]
-
-    if strategy_report_id:
-        lines.insert(3, f"strategy_report_id: {strategy_report_id}")
-
+def _add_regime(direction: MacroStrategyDirection, lines: list[str]) -> None:
     reg_probs = getattr(direction, "regime_probabilities", {})
     if reg_probs:
         lines.extend(["### 🎲 ความน่าจะเป็นของสภาวะเศรษฐกิจ (Regime Probabilities)\n", "| สภาวะเศรษฐกิจ (Regime) | ความน่าจะเป็น (Probability) |", "|------------------------|---------------------------|"])
@@ -155,6 +125,8 @@ def format_macro_strategy_report(
             lines.append(f"| **{ev.dimension}** | {ev.signal} | {ev.evidence} | {conflict_str} | {ev.confidence.upper()} |")
         lines.append("")
 
+
+def _add_allocation(direction: MacroStrategyDirection, lines: list[str]) -> None:
     lines.extend([
         "## 📈 3. Cross-Asset Allocation Summary (ตารางสรุปมุมมองจัดสรรสินทรัพย์)\n",
         "| สินทรัพย์ (Asset Class) | มุมมอง (Stance) | Delta vs Benchmark | Benchmark Ref | Time Horizon | ความมั่นใจรวม | Why Not HIGH | ข้อมูลตลาดรองรับ (Key Observables) |",
@@ -196,6 +168,8 @@ def format_macro_strategy_report(
             lines.append(f"> - **เงื่อนไขยกเลิกมุมมอง (Invalidation Conditions):** {', '.join(invals)}")
         lines.append("")
 
+
+def _add_thailand(direction: MacroStrategyDirection, lines: list[str]) -> None:
     thai_stance = getattr(direction, "thailand_market_stance", None)
     if thai_stance and any(thai_stance.values()):
         flow_mb = thai_stance.get("investor_flow", {}).get("foreign_net_mb")
@@ -224,6 +198,8 @@ def format_macro_strategy_report(
             lines.append(f"> - **ส่วนต่างอัตราดอกเบี้ยนโยบาย (Fed - BOT Spread):** {sign}{spread_v:.1f} bps")
         lines.append("> - **หมายเหตุสภาวะเศรษฐกิจมหภาค (Macro Regime):** สถานะเศรษฐกิจไทยยังคงเป็น 'Unknown' ตามนโยบาย Fail-Closed เนื่องจากอยู่ระหว่างรอเชื่อมต่อ API ทางการจาก สศช. (NESDC) และ สนค. (MOC)\n")
 
+
+def _add_contradictions(direction: MacroStrategyDirection, lines: list[str]) -> None:
     has_contradictions = (
         direction.quant_narrative_alignment == "divergent"
         or direction.divergence_note
@@ -241,6 +217,8 @@ def format_macro_strategy_report(
     else:
         lines.append("> [!NOTE] ไม่พบจุดขัดแย้งสำคัญระหว่างข้อมูลเชิงปริมาณและสภาวะตลาด (Aligned)\n")
 
+
+def _add_pair_trades(direction: MacroStrategyDirection, lines: list[str]) -> None:
     pair_trades = getattr(direction, "pair_trades", [])
     lines.append("## ⚖️ 5. Relative Value & Pair Trades (Trade Ideas) — กลยุทธ์จับคู่เทรดเชิงมูลค่าสัมพัทธ์\n")
     if pair_trades:
@@ -275,6 +253,8 @@ def format_macro_strategy_report(
     else:
         lines.append("> [!NOTE] ไม่พบโอกาสจับคู่เทรดที่เข้าเกณฑ์ความมั่นใจเชิงสถิติในรอบการประเมินนี้\n")
 
+
+def _add_risk_plans(direction: MacroStrategyDirection, lines: list[str]) -> None:
     risk_scenarios = getattr(direction, "risk_scenarios", [])
     lines.append("## 🛡️ 6. Portfolio Risk Mitigation & Hedging (Hedging Plan) — แผนการบริหารความเสี่ยงและป้องกันพอร์ต\n")
     if risk_scenarios:
@@ -304,6 +284,8 @@ def format_macro_strategy_report(
     else:
         lines.append("> [!NOTE] ไม่พบแผนป้องกันความเสี่ยงที่เข้าเกณฑ์เงื่อนไขเชิงปริมาณในรอบการประเมินนี้\n")
 
+
+def _add_quality_notes(direction: MacroStrategyDirection, today: str, lines: list[str]) -> None:
     lines.append("## 📋 7. หมายเหตุด้านคุณภาพข้อมูลและระบบ\n")
     source_files = _display_source_files(direction, today)
     if source_files:
@@ -331,6 +313,8 @@ def format_macro_strategy_report(
         "ไม่ถือเป็นคำแนะนำการลงทุนรายบุคคล คำสั่งซื้อขาย หรือการชี้ชวนให้ซื้อขายหลักทรัพย์ใดๆ ผู้ใช้งานควรประเมินข้อจำกัดและความเสี่ยงของพอร์ตการลงทุนก่อนดำเนินการเสมอ"
     )
 
+
+def _add_sector_rotation(sector_analysis: dict | None, lines: list[str]) -> None:
     if sector_analysis:
         lines.extend(["## Sector Rotation Context", ""])
         lines.append(f"Analysis status: `{sector_analysis.get('analysis_status') or 'unavailable'}`")
@@ -348,6 +332,47 @@ def format_macro_strategy_report(
         if sector_analysis.get("validation_warnings"):
             lines.append("- Some LLM sector claims were rejected by deterministic reference/value validation.")
         lines.append("")
+
+
+def format_macro_strategy_report(
+    direction: MacroStrategyDirection,
+    *,
+    sector_analysis: dict | None = None,
+    strategy_report_id: str | None = None,
+) -> str:
+    """Build a clean markdown report without source-level mojibake literals."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    display_conviction = _display_conviction_level(direction)
+
+    lines = [
+        "---",
+        f"title: Macro Strategy Direction {today}",
+        "entity_type: macro_strategy",
+        f"date: {today}",
+        f"last_updated: {now}",
+        f"generated_by: {getattr(direction, 'generated_by', 'strategic_allocator')}",
+        "tags: [macro, strategy, allocation, institutional]",
+        "---\n",
+        f"# 🧭 1. Executive View — ทิศทางกลยุทธ์การลงทุนเชิงมหภาค ({today})\n",
+        f"> **สภาวะเศรษฐกิจ (Overall Regime):** {direction.overall_regime.value}",
+        f"> **กรอบระยะเวลาลงทุน (Time Horizon):** {getattr(direction, 'time_horizon', '3-6 Months')}",
+        f"> **ระดับความมั่นใจ (Conviction):** {CONVICTION_LOW_DISPLAY if display_conviction == 'low' else display_conviction.upper()}",
+        f"> **ความสอดคล้อง Quant-Narrative:** {direction.quant_narrative_alignment}",
+        f"> **ประเมินเมื่อ (Evaluated At):** {direction.evaluated_at}\n",
+    ]
+
+    if strategy_report_id:
+        lines.insert(3, f"strategy_report_id: {strategy_report_id}")
+
+    _add_regime(direction, lines)
+    _add_allocation(direction, lines)
+    _add_thailand(direction, lines)
+    _add_contradictions(direction, lines)
+    _add_pair_trades(direction, lines)
+    _add_risk_plans(direction, lines)
+    _add_quality_notes(direction, today, lines)
+    _add_sector_rotation(sector_analysis, lines)
 
     if strategy_report_id:
         lines.append(f"\n[Open canonical report](/api/macro/reports/{strategy_report_id})")

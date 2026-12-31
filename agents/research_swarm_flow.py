@@ -470,6 +470,691 @@ def _get_elapsed(meta: dict) -> float | None:
     return elapsed if elapsed >= 0 else None
 
 
+def _state_for_task(
+    state: AgentState, turn_id: str | None, macro_run_id: str | None, macro_run_started_at: str | None,
+    is_new_turn: bool, messages_update: list, replan_count_update: int, rest: list[dict], task: dict, target: str,
+    meta: RouteMeta,
+) -> dict[str, Any]:
+    """What the graph remembers for the next task; figures of an earlier task must not leak into it."""
+    instruction = task["instruction"]
+
+    # equity_save_to_vault เป็น top-level state field แยกจาก route_meta โดยตั้งใจ — post_equity_quant/
+    # post_equity_narrative/equity_synthesizer_node ทับ route_meta ใหม่ทั้งก้อนทุก hop ถ้าเก็บ
+    # save_to_vault ไว้ใน route_meta อย่างเดียวจะหายก่อนถึง post_equity_intel_node ที่ปลายทาง
+    state_update = {
+        "research_error": None,
+        "messages": messages_update + [HumanMessage(content=instruction, name="manager")],
+        "route_meta": meta,
+        "task_queue": rest,
+        "replan_count": replan_count_update,
+        "turn_id": turn_id,
+        "macro_run_id": macro_run_id or turn_id,
+        "macro_run_started_at": macro_run_started_at,
+    }
+    if is_new_turn:
+        state_update.update({
+            "macro_task_run_id": None,
+            "macro_task_started_at": None,
+            "macro_task_sequence": 0,
+            "sector_rotation_snapshot_id": None,
+            "sector_rotation_context": None,
+            "sector_context_status": None,
+            "quant_raw": None,
+            "quant_score": None,
+            "narrative_raw": None,
+            "narrative_context": None,
+        })
+    if target == "equity_intel":
+        state_update.update({
+            "equity_save_to_vault": task.get("save_to_vault", True),
+            "equity_quant_raw": None,
+            "equity_quant_score": None,
+            "equity_narrative_raw": None,
+            "equity_narrative_context": None,
+            "equity_output": None,
+            "equity_news_raw": None,
+            "equity_thesis_delta": None,
+            "equity_portfolio_context": None,
+        })
+    if target == "macro_intel":
+        from application.macro.run_identity import next_macro_task_run_id
+        task_run_id, next_sequence = next_macro_task_run_id(
+            macro_run_id or turn_id,
+            str(turn_id),
+            0 if is_new_turn else int(state.get("macro_task_sequence", 0)),
+            retry_run_id=None,
+        )
+        state_update.update({
+            "macro_task_sequence": next_sequence,
+            "macro_task_run_id": task_run_id,
+            "macro_task_started_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "sector_rotation_snapshot_id": None,
+            "sector_rotation_context": None,
+            "sector_context_status": None,
+            "quant_raw": None,
+            "quant_score": None,
+            "narrative_raw": None,
+            "narrative_context": None,
+        })
+    return state_update
+
+
+def supervisor_node(state: AgentState, config: RunnableConfig) -> Command[Literal["prepare_archivist", "macro_quant", "equity_quant", "__end__"]]:
+    messages = state["messages"]
+    turn_id = state.get("turn_id")
+    macro_run_id = state.get("macro_run_id")
+    macro_run_started_at = state.get("macro_run_started_at")
+    is_new_turn = False
+
+    if isinstance(messages[-1], HumanMessage) and getattr(messages[-1], "name", None) != "manager":
+        is_new_turn = True
+        turn_id = uuid.uuid4().hex[:8]
+        config_meta = (config or {}).get("metadata", {}) if isinstance(config, dict) else {}
+        macro_run_id = str(config_meta.get("job_id") or turn_id)
+        macro_run_started_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        user_instruction = normalize_content(messages[-1].content)
+        log_turn_start(turn_id, user_instruction)
+
+        existing_queue = state.get("task_queue")
+        if existing_queue:
+            decision = RouterDecision(tasks=[WorkerTask(**t) if isinstance(t, dict) else t for t in existing_queue])
+        else:
+            decision = classify_research_tasks(user_instruction)
+        log.info("ROUTE_PLAN | tasks=%d | turn=%s", len(decision.tasks), turn_id)
+
+        if not decision.tasks:
+            reply = decision.response_text.strip() or "ขอโทษครับ ผมยังไม่เข้าใจคำสั่ง ลองพิมพ์ใหม่อีกครั้งได้ไหมครับ"
+            log_worker_result(turn_id, "manager", reply, status="info")
+            return Command(
+                goto=END,
+                update={
+                    "research_error": None,
+                    "messages": [AIMessage(content=reply)],
+                    "route_meta": {"source": "manager", "target": "user"},
+                    "task_queue": [],
+                    "replan_count": 0,
+                    "turn_id": turn_id,
+                    "macro_run_id": macro_run_id,
+                    "macro_run_started_at": macro_run_started_at,
+                    "macro_task_run_id": None,
+                    "macro_task_started_at": None,
+                    "macro_task_sequence": 0,
+                    "sector_rotation_snapshot_id": None,
+                    "sector_rotation_context": None,
+                    "sector_context_status": None,
+                    "quant_raw": None,
+                    "quant_score": None,
+                    "narrative_raw": None,
+                    "narrative_context": None,
+                },
+            )
+        log_manager_plan(turn_id, [t.model_dump() for t in decision.tasks])
+        queue = [t.model_dump() for t in decision.tasks]
+        messages_update = []
+        replan_count_update = 0
+    else:
+        error_msg = _is_worker_error(messages)
+        replan_count = state.get("replan_count", 0)
+
+        if error_msg:
+            log.warning("worker error detected, short-circuiting: %s", error_msg[:100])
+            log_system_action(turn_id, "Worker Error Terminated", error_msg, status="warning")
+            return Command(
+                goto=END,
+                update={
+                    "messages": [AIMessage(content=f"ขออภัยครับ ระบบพยายามแก้ปัญหาแล้วแต่ยังไม่สำเร็จ: {error_msg}")],
+                    "research_error": error_msg,
+                    "route_meta": {"source": "manager", "target": "user"},
+                    "task_queue": [],
+                    "replan_count": replan_count,
+                    "turn_id": turn_id,
+                },
+            )
+        else:
+            queue = state.get("task_queue") or []
+            messages_update = []
+            replan_count_update = replan_count
+
+    if not queue:
+        return Command(
+            goto=END,
+            update={"replan_count": 0, "turn_id": turn_id}
+        )
+
+    task, rest = queue[0], queue[1:]
+    target = task["target"]
+    meta: RouteMeta = {"source": "manager", "target": target}
+    if target in ("equity_intel",):
+        meta["save_to_vault"] = task.get("save_to_vault", True)
+
+    meta["worker_started_at"] = time.monotonic()
+
+    goto_target = target
+    if target == "archivist":
+        goto_target = "prepare_archivist"
+    elif target == "macro_intel":
+        goto_target = "macro_quant"
+    elif target == "equity_intel":
+        goto_target = "equity_quant"
+
+    state_update = _state_for_task(
+        state, turn_id, macro_run_id, macro_run_started_at, is_new_turn, messages_update, replan_count_update, rest,
+        task, target, meta,
+    )
+
+    return Command(goto=goto_target, update=state_update)
+
+
+def prepare_archivist_node(state: AgentState) -> Command[Literal["archivist"]]:
+    task = build_archivist_task_instruction(
+        state,
+        extract_reply_fn=extract_worker_reply,
+        has_frontmatter_fn=_has_entity_frontmatter,
+    )
+    return Command(
+        goto="archivist",
+        update={
+            "messages": [HumanMessage(content=task, name="manager")]
+        }
+    )
+
+
+def post_archivist_node(state: AgentState) -> Command[Literal["supervisor"]]:
+    from tools.archivist.indexer import flush_index_if_dirty
+    archivist_reply = extract_worker_reply(state["messages"])
+    flush_index_if_dirty()
+
+    turn_id = state.get("turn_id", "unknown")
+    elapsed = _get_elapsed(state.get("route_meta") or {})
+
+    meta = state.get("route_meta") or {}
+    if meta.get("source") == "equity_intel" and state.get("equity_save_to_vault", True):
+        if not archivist_reply.lstrip().startswith("Error:"):
+            equity_output_data = state.get("equity_output")
+            if equity_output_data:
+                try:
+                    output = MicroQuantOutput.model_validate(equity_output_data)
+                    write_equity_sidecar(output)
+                    log.info(f"[{turn_id}] Successfully wrote equity sidecar for {output.ticker}")
+                except Exception as e:
+                    log.warning(f"[EQUITY SIDECAR WARN] Failed to write sidecar: {e}")
+            else:
+                log.warning(f"[EQUITY SIDECAR WARN] equity_output missing from state, skipping sidecar write.")
+
+    log_worker_result(turn_id, "archivist", archivist_reply, status="success", elapsed_sec=elapsed)
+
+    return Command(
+        goto="supervisor",
+        update={
+            "messages": [AIMessage(content=archivist_reply)],
+            "route_meta": {"source": "archivist", "target": "user"},
+            "turn_id": turn_id,
+        }
+    )
+
+
+def post_quant_node(state: AgentState) -> Command[Literal["macro_economist", "supervisor"]]:
+    reply = extract_worker_reply(state["messages"])
+    try:
+        parsed = json.loads(strip_json_envelope(reply))
+        from schemas.macro_schemas import QuantScore
+        validated = QuantScore.model_validate(parsed)
+        validated_json = validated.model_dump(mode="json")
+        instruction = (
+            "วิเคราะห์ปัจจัยเชิงคุณภาพ (Narrative) จากข้อมูลใน Vault\n"
+            f"ผลลัพธ์จาก Quant Agent (ใช้อ้างอิง): {json.dumps(validated_json, ensure_ascii=False)}"
+        )
+        turn_id = state.get("turn_id", "unknown")
+        elapsed = _get_elapsed(state.get("route_meta") or {})
+        log_worker_result(turn_id, "macro_quant", reply, status="success", elapsed_sec=elapsed)
+        return Command(
+            goto="macro_economist",
+            update={
+                "quant_raw": reply,
+                "quant_score": validated_json,
+                "messages": [HumanMessage(content=instruction, name="manager")],
+                "route_meta": {"source": "macro_quant", "target": "macro_economist", "worker_started_at": time.monotonic()},
+            }
+        )
+    except Exception as e:
+        # If it's not JSON, it might be an error from the tool
+        log_worker_result(state.get("turn_id", "unknown"), "macro_quant", f"Error: {e}\n{reply}", status="failure")
+        return Command(
+            goto="supervisor",
+            update={"messages": [AIMessage(content=f"Error: (Quant) {str(e)} - {reply}")]}
+        )
+
+
+def post_economist_node(state: AgentState, note_writer: KnowledgeNoteWritePort) -> Command[Literal["strategic_allocator", "supervisor"]]:
+    reply = extract_worker_reply(state["messages"])
+    try:
+        parsed = json.loads(strip_json_envelope(reply))
+        from schemas.macro_schemas import NarrativeContext
+        validated = NarrativeContext.model_validate(parsed)
+        validated_json = validated.model_dump(mode="json")
+
+        # Save deterministic baseline for future pivot comparisons
+        from tools.macro.baselines import save_macro_baseline
+        save_macro_baseline(validated_json, note_writer=note_writer)
+
+        turn_id = state.get("turn_id", "unknown")
+        elapsed = _get_elapsed(state.get("route_meta") or {})
+        log_worker_result(turn_id, "macro_economist", reply, status="success", elapsed_sec=elapsed)
+
+        return Command(
+            goto="strategic_allocator",
+            update={
+                "narrative_raw": reply,
+                "narrative_context": validated_json,
+                "route_meta": {"source": "macro_economist", "target": "strategic_allocator", "worker_started_at": time.monotonic()},
+            }
+        )
+    except Exception as e:
+        log_worker_result(state.get("turn_id", "unknown"), "macro_economist", f"Validation fallback: {e}\n{reply}", status="warning")
+        fallback_dict = build_economist_fallback_dict(e)
+        from schemas.macro_schemas import NarrativeContext
+        validated_fallback = NarrativeContext.model_validate(fallback_dict)
+        return Command(
+            goto="strategic_allocator",
+            update={"narrative_raw": reply, "narrative_context": validated_fallback.model_dump(mode="json")}
+        )
+
+
+def strategic_allocator_node(state: AgentState) -> Command[Literal["post_macro_intel", "supervisor"]]:
+    try:
+        allocator_model = get_model_name("allocator")
+        provider = detect_provider(allocator_model)
+        model = get_llm(provider=provider, model_name=allocator_model, use_fallback=True, task="allocator")
+
+        (
+            allocator_quant_data,
+            observable_registry,
+            evaluated_source_files,
+            evaluated_date,
+        ) = prepare_allocator_quant_payload(state)
+
+        quant_json = json.dumps(allocator_quant_data, ensure_ascii=False)
+        narrative_json = json.dumps(state.get("narrative_context", {}), ensure_ascii=False)
+
+        direction = invoke_strategic_allocator(
+            model,
+            quant_json,
+            narrative_json,
+            observable_registry=observable_registry,
+        )
+
+        direction = enrich_macro_direction_post_allocation(
+            direction,
+            allocator_quant_data,
+            observable_registry,
+        )
+
+        sector_analysis_data = (state.get("narrative_context", {}) or {}).get("sector_analysis")
+        sector_snapshot_id = (
+            state.get("sector_rotation_snapshot_id")
+            if isinstance(sector_analysis_data, dict)
+            else None
+        )
+
+        sidecar_result = write_strategy_json_sidecar(
+            direction,
+            evaluated_date,
+            observable_registry=observable_registry,
+            report_references=(state.get("narrative_context", {}) or {}).get("report_references", []),
+            regional_assessments=allocator_quant_data.get("regions"),
+            evaluated_sources=sorted(list(evaluated_source_files)),
+            run_id=state.get("macro_task_run_id") or state.get("macro_run_id") or state.get("turn_id"),
+            job_id=state.get("macro_run_id"),
+            run_started_at=state.get("macro_task_started_at") or state.get("macro_run_started_at"),
+            sector_snapshot_id=sector_snapshot_id,
+            sector_analysis=sector_analysis_data,
+            return_canonical_payload=True,
+        )
+
+        direction, canonical_report, sector_analysis = canonicalize_macro_report_direction(
+            direction,
+            sidecar_result,
+            sector_analysis_data,
+        )
+        report = format_macro_strategy_report(
+            direction,
+            sector_analysis=sector_analysis,
+            strategy_report_id=canonical_report.get("strategy_report_id"),
+        )
+
+        return Command(
+            goto="post_macro_intel",
+            update={"messages": [AIMessage(content=report)]}
+        )
+    except Exception as e:
+        log_worker_result(state.get("turn_id", "unknown"), "strategic_allocator", f"Error: {e}", status="failure")
+        return Command(
+            goto="supervisor",
+            update={"messages": [AIMessage(content=f"Error: (Strategic Allocator) {str(e)}")]}
+        )
+
+
+def post_macro_intel_node(state: AgentState) -> Command[Literal["supervisor", "prepare_archivist"]]:
+    report = normalize_content(state["messages"][-1].content) if state.get("messages") else ""
+    turn_id = state.get("turn_id", "unknown")
+    elapsed = _get_elapsed(state.get("route_meta") or {})
+
+    if _has_entity_frontmatter(report):
+        log_worker_result(turn_id, "strategic_allocator", report, status="success", elapsed_sec=elapsed)
+        return Command(
+            goto="prepare_archivist",
+            update={
+                "route_meta": {"source": "macro_intel", "target": "archivist", "worker_started_at": time.monotonic()}
+            }
+        )
+
+    status = "failure" if report.strip().startswith("Error:") else "info"
+    log_worker_result(turn_id, "strategic_allocator", report, status=status, elapsed_sec=elapsed)
+    return Command(
+        goto="supervisor",
+        update={
+            "route_meta": {"source": "macro_intel", "target": "user"}
+        }
+    )
+
+
+# แต่ละ wrapper invoke sub-graph ด้วยแค่ข้อความล่าสุด (task instruction ของตัวเองที่ผู้ส่ง
+# ต้นทาง — supervisor_node/prepare_archivist_node/post_quant_node — ออกแบบให้ self-contained
+# อยู่แล้ว) แทนที่จะส่ง state ทั้งก้อนที่สะสมมาทั้งเทิร์น เดิมส่ง state เต็มทำให้ instruction
+# ของ worker ตัวก่อนหน้า (เช่น "ต้องเรียก write_raw_markdown ทันที" ที่ตั้งใจส่งให้ Archivist)
+# รั่วเข้าไปในบริบทของ worker ตัวถัดไปในเทิร์นเดียวกัน (เจอจริงจาก live test) —
+# extract_worker_reply ไม่ต้องแก้ เพราะหา HumanMessage(name="manager") ตัวล่าสุดแล้วอ่านจาก
+# ตรงนั้นอยู่แล้ว พอ input มีข้อความเดียวตั้งแต่ต้นก็ยังถูกต้อง
+def archivist_wrapper(state: AgentState, config: RunnableConfig):
+    task_message = state["messages"][-1]
+    task_content = normalize_content(getattr(task_message, "content", ""))
+    req_tools, min_calls = resolve_archivist_verification_spec(
+        state.get("route_meta"),
+        task_content,
+        equity_news_raw=state.get("equity_news_raw"),
+    )
+    active_archivist = _get_archivist_graph(instruction=task_content)
+    with runaway_guard_scope():
+        result, reply = invoke_react_with_verification(
+            active_archivist,
+            sanitize_messages_for_llm([task_message]),
+            config=config,
+            extract_reply_fn=extract_worker_reply,
+            required_tools=req_tools,
+            min_tool_calls=min_calls,
+        )
+    return {"messages": [AIMessage(content=reply, name="archivist")]}
+
+
+def macro_quant_wrapper(state: AgentState, config: RunnableConfig):
+    fetch_and_save_macro_snapshots()
+    task_message = state["messages"][-1]
+    raw_instruction = normalize_content(task_message.content)
+    (
+        snapshot,
+        sector_context,
+        sector_context_status,
+        quant_instruction,
+        macro_run_id,
+        task_run_id,
+    ) = resolve_sector_context_for_quant(state, config, raw_instruction)
+    active_macro_quant = _get_macro_quant_graph(instruction=raw_instruction)
+    from tools.macro.sector_rotation.run_context import sector_run_scope
+    with sector_run_scope(str(task_run_id)):
+        with runaway_guard_scope():
+            result, reply = invoke_react_with_verification(
+                active_macro_quant,
+                sanitize_messages_for_llm([HumanMessage(content=quant_instruction)]),
+                config=config,
+                extract_reply_fn=extract_worker_reply,
+                schema_cls=QuantScore,
+            )
+    return {
+        "messages": [AIMessage(content=reply, name="macro_quant")],
+        "macro_run_id": macro_run_id,
+        "macro_task_run_id": state.get("macro_task_run_id") or f"{macro_run_id}:{state.get('turn_id', 'task')}:1",
+        "sector_rotation_snapshot_id": snapshot.snapshot_id if snapshot else None,
+        "sector_rotation_context": sector_context,
+        "sector_context_status": sector_context_status,
+    }
+
+
+def macro_economist_wrapper(state: AgentState, config: RunnableConfig, macro_economist_graph: Any):
+    task_message = state["messages"][-1]
+    sector_snapshot, sector_context, sector_context_status = resolve_sector_context_for_economist(state)
+    with runaway_guard_scope():
+        result = macro_economist_graph.invoke({
+            "messages": [task_message],
+            "quant_score": state.get("quant_score") or {},
+            "sector_rotation_context": sector_context,
+            "sector_context_status": sector_context_status,
+            "sector_rotation_snapshot": sector_snapshot.model_dump(mode="json") if sector_snapshot else None,
+        }, config=config)
+    reply = extract_worker_reply(result["messages"])
+    return {
+        "messages": [AIMessage(content=reply, name="macro_economist")],
+        "sector_rotation_snapshot_id": sector_snapshot.snapshot_id if sector_snapshot else None,
+        "sector_rotation_context": sector_context,
+        "sector_context_status": sector_context_status,
+    }
+
+
+def equity_quant_wrapper(state: AgentState, config: RunnableConfig):
+    task_message = state["messages"][-1]
+    raw_instruction = normalize_content(getattr(task_message, "content", ""))
+    active_equity_quant = _get_equity_quant_graph(instruction=raw_instruction)
+    with runaway_guard_scope():
+        result, reply = invoke_react_with_verification(
+            active_equity_quant,
+            sanitize_messages_for_llm([task_message]),
+            config=config,
+            extract_reply_fn=lambda messages: extract_worker_reply(
+                messages, preferred_tool_name="compute_equity_quant_signals"
+            ),
+            schema_cls=QuantSignals,
+        )
+    return {"messages": [AIMessage(content=reply, name="equity_quant")]}
+
+
+def equity_narrative_wrapper(state: AgentState, config: RunnableConfig, equity_narrative_graph: Any):
+    # อ่าน ticker/market/company_name จาก state ตรงๆ (ไม่ parse จากข้อความอิสระ) — equity_narrative
+    # เป็น RunnableLambda ไม่ใช่ ReAct agent จึงรับ input เป็น dict ธรรมดา ไม่ใช่ {"messages": [...]}
+    quant_score = state.get("equity_quant_score", {}) or {}
+    with runaway_guard_scope():
+        result = equity_narrative_graph.invoke(
+            {
+                "ticker": quant_score.get("ticker"),
+                "market": quant_score.get("market", "US"),
+                "company_name": quant_score.get("company_name"),
+            },
+            config=config,
+        )
+    reply = extract_worker_reply(result["messages"])
+    update_dict = {"messages": [AIMessage(content=reply, name="equity_narrative")]}
+    news_raw = result.get("equity_news_raw")
+    if news_raw:
+        update_dict["equity_news_raw"] = news_raw
+    return update_dict
+
+
+def post_equity_quant_node(state: AgentState, note_writer: KnowledgeNoteWritePort, stock_cap: StockCap) -> Command[Literal["equity_narrative", "supervisor"]]:
+    reply = extract_worker_reply(state["messages"])
+    try:
+        validated = QuantSignals.model_validate(json.loads(strip_json_envelope(reply)))
+        thesis_delta_obj = compute_thesis_delta_from_vault(validated.ticker, validated)
+        portfolio_ctx_obj = load_portfolio_holding_context(
+            validated.ticker, validated.market, validated, stock_cap=stock_cap
+        )
+
+        # Provisional sidecar and quant snapshot persistence: only when equity_save_to_vault is True
+        if state.get("equity_save_to_vault", True):
+            try:
+                save_equity_quant_snapshot(validated, note_writer=note_writer)
+            except Exception as hist_err:
+                log.warning("save_equity_quant_snapshot failed (non-fatal): %s", hist_err)
+
+            try:
+                from tools.market.equity_sidecar import write_equity_sidecar
+                partial_output = build_provisional_equity_output(
+                    validated,
+                    thesis_delta=thesis_delta_obj,
+                    portfolio_context=portfolio_ctx_obj,
+                )
+                write_equity_sidecar(partial_output)
+            except Exception as sidecar_err:
+                log.warning("Provisional equity sidecar write failed (non-fatal): %s", sidecar_err)
+
+        validated_json = validated.model_dump(mode="json")
+        turn_id = state.get("turn_id", "unknown")
+        elapsed = _get_elapsed(state.get("route_meta") or {})
+        log_worker_result(turn_id, "equity_quant", reply, status="success", elapsed_sec=elapsed)
+        return Command(
+            goto="equity_narrative",
+            update={
+                "equity_quant_raw": reply,
+                "equity_quant_score": validated_json,
+                "equity_thesis_delta": thesis_delta_obj.model_dump(mode="json") if thesis_delta_obj else None,
+                "equity_portfolio_context": portfolio_ctx_obj.model_dump(mode="json") if portfolio_ctx_obj else None,
+                "route_meta": {"source": "equity_quant", "target": "equity_narrative", "worker_started_at": time.monotonic()},
+            }
+        )
+    except Exception as e:
+        log_worker_result(state.get("turn_id", "unknown"), "equity_quant", f"Error: {e}\n{reply}", status="failure")
+        return Command(
+            goto="supervisor",
+            update={"messages": [AIMessage(content=f"Error: (Equity Quant) {str(e)} - {reply}")]}
+        )
+
+
+def post_equity_narrative_node(state: AgentState) -> Command[Literal["equity_synthesizer"]]:
+    reply = extract_worker_reply(state["messages"])
+    try:
+        validated_json = EquitySentimentContext.model_validate(json.loads(strip_json_envelope(reply))).model_dump(mode="json")
+        turn_id = state.get("turn_id", "unknown")
+        elapsed = _get_elapsed(state.get("route_meta") or {})
+        log_worker_result(turn_id, "equity_narrative", reply, status="success", elapsed_sec=elapsed)
+    except Exception as e:
+        log_worker_result(state.get("turn_id", "unknown"), "equity_narrative", f"Validation fallback: {e}\n{reply}", status="warning")
+        fallback_dict = build_equity_narrative_fallback_dict(e)
+        validated_json = EquitySentimentContext.model_validate(fallback_dict).model_dump(mode="json")
+
+    if state.get("equity_save_to_vault", True) and state.get("equity_news_raw"):
+        raw_news = state.get("equity_news_raw", "").strip()
+        if raw_news.startswith("---"):
+            try:
+                from tools.market.news import save_company_news_to_vault
+                ticker_hint = (state.get("equity_quant_score") or {}).get("ticker") or ""
+                save_company_news_to_vault(raw_news, ticker_hint)
+            except Exception as exc:
+                log.warning("Manager post-narrative save news failed: %s", exc)
+
+    return Command(
+        goto="equity_synthesizer",
+        update={
+            "equity_narrative_raw": reply,
+            "equity_narrative_context": validated_json,
+            "route_meta": {"source": "equity_narrative", "target": "equity_synthesizer", "worker_started_at": time.monotonic()},
+        }
+    )
+
+
+def equity_synthesizer_node(state: AgentState) -> Command[Literal["post_equity_intel", "supervisor"]]:
+    thesis_delta_data = state.get("equity_thesis_delta")
+    portfolio_context_data = state.get("equity_portfolio_context")
+    thesis_delta_obj = ThesisDeltaSummary.model_validate(thesis_delta_data) if thesis_delta_data else None
+    portfolio_ctx_obj = PortfolioHoldingContext.model_validate(portfolio_context_data) if portfolio_context_data else None
+
+    try:
+        eq_synth_model = get_model_name("equity_synthesizer")
+        provider = detect_provider(eq_synth_model)
+        model = get_llm(provider=provider, model_name=eq_synth_model, use_fallback=True, task="equity_synthesizer")
+
+        quant_data = state.get("equity_quant_score", {}) or {}
+        narrative_data = state.get("equity_narrative_context", {}) or {}
+        synthesizer_quant_payload = {
+            **quant_data,
+            "thesis_delta": thesis_delta_data,
+            "portfolio_context": portfolio_context_data,
+        }
+        quant_json = json.dumps(sanitize_quant_payload_for_llm(synthesizer_quant_payload), ensure_ascii=False)
+        narrative_json = json.dumps(narrative_data, ensure_ascii=False)
+
+        narrative = invoke_equity_synthesizer(model, quant_json, narrative_json)
+
+        output = build_synthesized_equity_output(
+            quant_data,
+            narrative_data,
+            narrative,
+            thesis_delta=thesis_delta_obj,
+            portfolio_context=portfolio_ctx_obj,
+        )
+        report = format_equity_analysis_report(output)
+
+        turn_id = state.get("turn_id", "unknown")
+        elapsed = _get_elapsed(state.get("route_meta") or {})
+        log_worker_result(turn_id, "equity_synthesizer", report, status="success", elapsed_sec=elapsed)
+        return Command(
+            goto="post_equity_intel",
+            update={
+                "messages": [AIMessage(content=report)],
+                "equity_output": output.model_dump(mode="json"),
+            }
+        )
+    except Exception as e:
+        log_worker_result(state.get("turn_id", "unknown"), "equity_synthesizer", f"LLM Warning/Fallback: {e}", status="warning")
+        quant_data = state.get("equity_quant_score", {}) or {}
+        narrative_data = state.get("equity_narrative_context", {}) or {}
+        output = build_fallback_equity_output(
+            quant_data,
+            narrative_data,
+            e,
+            thesis_delta=thesis_delta_obj,
+            portfolio_context=portfolio_ctx_obj,
+        )
+        if output is not None:
+            report = format_equity_analysis_report(output)
+            return Command(
+                goto="post_equity_intel",
+                update={
+                    "messages": [AIMessage(content=report)],
+                    "equity_output": output.model_dump(mode="json"),
+                }
+            )
+        return Command(
+            goto="supervisor",
+            update={"messages": [AIMessage(content=f"Error: (Equity Synthesizer) {str(e)}")]}
+        )
+
+
+def post_equity_intel_node(state: AgentState) -> Command[Literal["supervisor", "prepare_archivist"]]:
+    report = normalize_content(state["messages"][-1].content) if state.get("messages") else ""
+    turn_id = state.get("turn_id", "unknown")
+    elapsed = _get_elapsed(state.get("route_meta") or {})
+    save_to_vault = state.get("equity_save_to_vault")
+    if save_to_vault is None:
+        save_to_vault = True
+
+    if _has_entity_frontmatter(report) and save_to_vault:
+        log_worker_result(turn_id, "equity_synthesizer", report, status="success", elapsed_sec=elapsed)
+        return Command(
+            goto="prepare_archivist",
+            update={
+                "route_meta": {"source": "equity_intel", "target": "archivist", "worker_started_at": time.monotonic()}
+            }
+        )
+
+    status = "failure" if report.strip().startswith("Error:") else "info"
+    log_worker_result(turn_id, "equity_synthesizer", report, status=status, elapsed_sec=elapsed)
+    return Command(
+        goto="supervisor",
+        update={
+            "messages": [AIMessage(content=report)],
+            "route_meta": {"source": "equity_intel", "target": "user"},
+            "turn_id": turn_id,
+        }
+    )
+
+
 def build_graph(
     checkpointer=None,
     note_writer: Optional[KnowledgeNoteWritePort] = None,
@@ -479,696 +1164,40 @@ def build_graph(
     macro_economist_graph = _get_macro_economist_graph()
     equity_narrative_graph = _get_equity_narrative_graph()
 
-    def supervisor_node(state: AgentState, config: RunnableConfig) -> Command[Literal["prepare_archivist", "macro_quant", "equity_quant", "__end__"]]:
-        messages = state["messages"]
-        turn_id = state.get("turn_id")
-        macro_run_id = state.get("macro_run_id")
-        macro_run_started_at = state.get("macro_run_started_at")
-        is_new_turn = False
+    def post_economist(state: AgentState) -> Command[Literal["strategic_allocator", "supervisor"]]:
+        return post_economist_node(state, note_writer)
 
-        if isinstance(messages[-1], HumanMessage) and getattr(messages[-1], "name", None) != "manager":
-            is_new_turn = True
-            turn_id = uuid.uuid4().hex[:8]
-            config_meta = (config or {}).get("metadata", {}) if isinstance(config, dict) else {}
-            macro_run_id = str(config_meta.get("job_id") or turn_id)
-            macro_run_started_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            user_instruction = normalize_content(messages[-1].content)
-            log_turn_start(turn_id, user_instruction)
+    def post_equity_quant(state: AgentState) -> Command[Literal["equity_narrative", "supervisor"]]:
+        return post_equity_quant_node(state, note_writer, stock_cap)
 
-            existing_queue = state.get("task_queue")
-            if existing_queue:
-                decision = RouterDecision(tasks=[WorkerTask(**t) if isinstance(t, dict) else t for t in existing_queue])
-            else:
-                decision = classify_research_tasks(user_instruction)
-            log.info("ROUTE_PLAN | tasks=%d | turn=%s", len(decision.tasks), turn_id)
+    def macro_economist(state: AgentState, config: RunnableConfig):
+        return macro_economist_wrapper(state, config, macro_economist_graph)
 
-            if not decision.tasks:
-                reply = decision.response_text.strip() or "ขอโทษครับ ผมยังไม่เข้าใจคำสั่ง ลองพิมพ์ใหม่อีกครั้งได้ไหมครับ"
-                log_worker_result(turn_id, "manager", reply, status="info")
-                return Command(
-                    goto=END,
-                    update={
-                        "research_error": None,
-                        "messages": [AIMessage(content=reply)],
-                        "route_meta": {"source": "manager", "target": "user"},
-                        "task_queue": [],
-                        "replan_count": 0,
-                        "turn_id": turn_id,
-                        "macro_run_id": macro_run_id,
-                        "macro_run_started_at": macro_run_started_at,
-                        "macro_task_run_id": None,
-                        "macro_task_started_at": None,
-                        "macro_task_sequence": 0,
-                        "sector_rotation_snapshot_id": None,
-                        "sector_rotation_context": None,
-                        "sector_context_status": None,
-                        "quant_raw": None,
-                        "quant_score": None,
-                        "narrative_raw": None,
-                        "narrative_context": None,
-                    },
-                )
-            log_manager_plan(turn_id, [t.model_dump() for t in decision.tasks])
-            queue = [t.model_dump() for t in decision.tasks]
-            messages_update = []
-            replan_count_update = 0
-        else:
-            error_msg = _is_worker_error(messages)
-            replan_count = state.get("replan_count", 0)
-
-            if error_msg:
-                log.warning("worker error detected, short-circuiting: %s", error_msg[:100])
-                log_system_action(turn_id, "Worker Error Terminated", error_msg, status="warning")
-                return Command(
-                    goto=END,
-                    update={
-                        "messages": [AIMessage(content=f"ขออภัยครับ ระบบพยายามแก้ปัญหาแล้วแต่ยังไม่สำเร็จ: {error_msg}")],
-                        "research_error": error_msg,
-                        "route_meta": {"source": "manager", "target": "user"},
-                        "task_queue": [],
-                        "replan_count": replan_count,
-                        "turn_id": turn_id,
-                    },
-                )
-            else:
-                queue = state.get("task_queue") or []
-                messages_update = []
-                replan_count_update = replan_count
-
-        if not queue:
-            return Command(
-                goto=END,
-                update={"replan_count": 0, "turn_id": turn_id}
-            )
-
-        task, rest = queue[0], queue[1:]
-        target = task["target"]
-        meta: RouteMeta = {"source": "manager", "target": target}
-        if target in ("equity_intel",):
-            meta["save_to_vault"] = task.get("save_to_vault", True)
-
-        meta["worker_started_at"] = time.monotonic()
-
-        goto_target = target
-        if target == "archivist":
-            goto_target = "prepare_archivist"
-        elif target == "macro_intel":
-            goto_target = "macro_quant"
-        elif target == "equity_intel":
-            goto_target = "equity_quant"
-
-        instruction = task["instruction"]
-
-        # equity_save_to_vault เป็น top-level state field แยกจาก route_meta โดยตั้งใจ — post_equity_quant/
-        # post_equity_narrative/equity_synthesizer_node ทับ route_meta ใหม่ทั้งก้อนทุก hop ถ้าเก็บ
-        # save_to_vault ไว้ใน route_meta อย่างเดียวจะหายก่อนถึง post_equity_intel_node ที่ปลายทาง
-        state_update = {
-            "research_error": None,
-            "messages": messages_update + [HumanMessage(content=instruction, name="manager")],
-            "route_meta": meta,
-            "task_queue": rest,
-            "replan_count": replan_count_update,
-            "turn_id": turn_id,
-            "macro_run_id": macro_run_id or turn_id,
-            "macro_run_started_at": macro_run_started_at,
-        }
-        if is_new_turn:
-            state_update.update({
-                "macro_task_run_id": None,
-                "macro_task_started_at": None,
-                "macro_task_sequence": 0,
-                "sector_rotation_snapshot_id": None,
-                "sector_rotation_context": None,
-                "sector_context_status": None,
-                "quant_raw": None,
-                "quant_score": None,
-                "narrative_raw": None,
-                "narrative_context": None,
-            })
-        if target == "equity_intel":
-            state_update.update({
-                "equity_save_to_vault": task.get("save_to_vault", True),
-                "equity_quant_raw": None,
-                "equity_quant_score": None,
-                "equity_narrative_raw": None,
-                "equity_narrative_context": None,
-                "equity_output": None,
-                "equity_news_raw": None,
-                "equity_thesis_delta": None,
-                "equity_portfolio_context": None,
-            })
-        if target == "macro_intel":
-            from application.macro.run_identity import next_macro_task_run_id
-            task_run_id, next_sequence = next_macro_task_run_id(
-                macro_run_id or turn_id,
-                str(turn_id),
-                0 if is_new_turn else int(state.get("macro_task_sequence", 0)),
-                retry_run_id=None,
-            )
-            state_update.update({
-                "macro_task_sequence": next_sequence,
-                "macro_task_run_id": task_run_id,
-                "macro_task_started_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                "sector_rotation_snapshot_id": None,
-                "sector_rotation_context": None,
-                "sector_context_status": None,
-                "quant_raw": None,
-                "quant_score": None,
-                "narrative_raw": None,
-                "narrative_context": None,
-            })
-
-        return Command(goto=goto_target, update=state_update)
-
-    def prepare_archivist_node(state: AgentState) -> Command[Literal["archivist"]]:
-        task = build_archivist_task_instruction(
-            state,
-            extract_reply_fn=extract_worker_reply,
-            has_frontmatter_fn=_has_entity_frontmatter,
-        )
-        return Command(
-            goto="archivist",
-            update={
-                "messages": [HumanMessage(content=task, name="manager")]
-            }
-        )
-
-    def post_archivist_node(state: AgentState) -> Command[Literal["supervisor"]]:
-        from tools.archivist.indexer import flush_index_if_dirty
-        archivist_reply = extract_worker_reply(state["messages"])
-        flush_index_if_dirty()
-
-        turn_id = state.get("turn_id", "unknown")
-        elapsed = _get_elapsed(state.get("route_meta") or {})
-        
-        meta = state.get("route_meta") or {}
-        if meta.get("source") == "equity_intel" and state.get("equity_save_to_vault", True):
-            if not archivist_reply.lstrip().startswith("Error:"):
-                equity_output_data = state.get("equity_output")
-                if equity_output_data:
-                    try:
-                        output = MicroQuantOutput.model_validate(equity_output_data)
-                        write_equity_sidecar(output)
-                        log.info(f"[{turn_id}] Successfully wrote equity sidecar for {output.ticker}")
-                    except Exception as e:
-                        log.warning(f"[EQUITY SIDECAR WARN] Failed to write sidecar: {e}")
-                else:
-                    log.warning(f"[EQUITY SIDECAR WARN] equity_output missing from state, skipping sidecar write.")
-
-        log_worker_result(turn_id, "archivist", archivist_reply, status="success", elapsed_sec=elapsed)
-
-        return Command(
-            goto="supervisor",
-            update={
-                "messages": [AIMessage(content=archivist_reply)],
-                "route_meta": {"source": "archivist", "target": "user"},
-                "turn_id": turn_id,
-            }
-        )
-
-    # --- Macro Pipeline Sequence ---
-    def post_quant_node(state: AgentState) -> Command[Literal["macro_economist", "supervisor"]]:
-        reply = extract_worker_reply(state["messages"])
-        try:
-            parsed = json.loads(strip_json_envelope(reply))
-            from schemas.macro_schemas import QuantScore
-            validated = QuantScore.model_validate(parsed)
-            validated_json = validated.model_dump(mode="json")
-            instruction = (
-                "วิเคราะห์ปัจจัยเชิงคุณภาพ (Narrative) จากข้อมูลใน Vault\n"
-                f"ผลลัพธ์จาก Quant Agent (ใช้อ้างอิง): {json.dumps(validated_json, ensure_ascii=False)}"
-            )
-            turn_id = state.get("turn_id", "unknown")
-            elapsed = _get_elapsed(state.get("route_meta") or {})
-            log_worker_result(turn_id, "macro_quant", reply, status="success", elapsed_sec=elapsed)
-            return Command(
-                goto="macro_economist",
-                update={
-                    "quant_raw": reply,
-                    "quant_score": validated_json,
-                    "messages": [HumanMessage(content=instruction, name="manager")],
-                    "route_meta": {"source": "macro_quant", "target": "macro_economist", "worker_started_at": time.monotonic()},
-                }
-            )
-        except Exception as e:
-            # If it's not JSON, it might be an error from the tool
-            log_worker_result(state.get("turn_id", "unknown"), "macro_quant", f"Error: {e}\n{reply}", status="failure")
-            return Command(
-                goto="supervisor",
-                update={"messages": [AIMessage(content=f"Error: (Quant) {str(e)} - {reply}")]}
-            )
-
-    def post_economist_node(state: AgentState) -> Command[Literal["strategic_allocator", "supervisor"]]:
-        reply = extract_worker_reply(state["messages"])
-        try:
-            parsed = json.loads(strip_json_envelope(reply))
-            from schemas.macro_schemas import NarrativeContext
-            validated = NarrativeContext.model_validate(parsed)
-            validated_json = validated.model_dump(mode="json")
-
-            # Save deterministic baseline for future pivot comparisons
-            from tools.macro.baselines import save_macro_baseline
-            save_macro_baseline(validated_json, note_writer=note_writer)
-
-            turn_id = state.get("turn_id", "unknown")
-            elapsed = _get_elapsed(state.get("route_meta") or {})
-            log_worker_result(turn_id, "macro_economist", reply, status="success", elapsed_sec=elapsed)
-
-            return Command(
-                goto="strategic_allocator",
-                update={
-                    "narrative_raw": reply,
-                    "narrative_context": validated_json,
-                    "route_meta": {"source": "macro_economist", "target": "strategic_allocator", "worker_started_at": time.monotonic()},
-                }
-            )
-        except Exception as e:
-            log_worker_result(state.get("turn_id", "unknown"), "macro_economist", f"Validation fallback: {e}\n{reply}", status="warning")
-            fallback_dict = build_economist_fallback_dict(e)
-            from schemas.macro_schemas import NarrativeContext
-            validated_fallback = NarrativeContext.model_validate(fallback_dict)
-            return Command(
-                goto="strategic_allocator",
-                update={"narrative_raw": reply, "narrative_context": validated_fallback.model_dump(mode="json")}
-            )
-
-    def strategic_allocator_node(state: AgentState) -> Command[Literal["post_macro_intel", "supervisor"]]:
-        try:
-            allocator_model = get_model_name("allocator")
-            provider = detect_provider(allocator_model)
-            model = get_llm(provider=provider, model_name=allocator_model, use_fallback=True, task="allocator")
-
-            (
-                allocator_quant_data,
-                observable_registry,
-                evaluated_source_files,
-                evaluated_date,
-            ) = prepare_allocator_quant_payload(state)
-
-            quant_json = json.dumps(allocator_quant_data, ensure_ascii=False)
-            narrative_json = json.dumps(state.get("narrative_context", {}), ensure_ascii=False)
-
-            direction = invoke_strategic_allocator(
-                model,
-                quant_json,
-                narrative_json,
-                observable_registry=observable_registry,
-            )
-
-            direction = enrich_macro_direction_post_allocation(
-                direction,
-                allocator_quant_data,
-                observable_registry,
-            )
-
-            sector_analysis_data = (state.get("narrative_context", {}) or {}).get("sector_analysis")
-            sector_snapshot_id = (
-                state.get("sector_rotation_snapshot_id")
-                if isinstance(sector_analysis_data, dict)
-                else None
-            )
-
-            sidecar_result = write_strategy_json_sidecar(
-                direction,
-                evaluated_date,
-                observable_registry=observable_registry,
-                report_references=(state.get("narrative_context", {}) or {}).get("report_references", []),
-                regional_assessments=allocator_quant_data.get("regions"),
-                evaluated_sources=sorted(list(evaluated_source_files)),
-                run_id=state.get("macro_task_run_id") or state.get("macro_run_id") or state.get("turn_id"),
-                job_id=state.get("macro_run_id"),
-                run_started_at=state.get("macro_task_started_at") or state.get("macro_run_started_at"),
-                sector_snapshot_id=sector_snapshot_id,
-                sector_analysis=sector_analysis_data,
-                return_canonical_payload=True,
-            )
-
-            direction, canonical_report, sector_analysis = canonicalize_macro_report_direction(
-                direction,
-                sidecar_result,
-                sector_analysis_data,
-            )
-            report = format_macro_strategy_report(
-                direction,
-                sector_analysis=sector_analysis,
-                strategy_report_id=canonical_report.get("strategy_report_id"),
-            )
-
-            return Command(
-                goto="post_macro_intel",
-                update={"messages": [AIMessage(content=report)]}
-            )
-        except Exception as e:
-            log_worker_result(state.get("turn_id", "unknown"), "strategic_allocator", f"Error: {e}", status="failure")
-            return Command(
-                goto="supervisor",
-                update={"messages": [AIMessage(content=f"Error: (Strategic Allocator) {str(e)}")]}
-            )
-
-    def post_macro_intel_node(state: AgentState) -> Command[Literal["supervisor", "prepare_archivist"]]:
-        report = normalize_content(state["messages"][-1].content) if state.get("messages") else ""
-        turn_id = state.get("turn_id", "unknown")
-        elapsed = _get_elapsed(state.get("route_meta") or {})
-
-        if _has_entity_frontmatter(report):
-            log_worker_result(turn_id, "strategic_allocator", report, status="success", elapsed_sec=elapsed)
-            return Command(
-                goto="prepare_archivist",
-                update={
-                    "route_meta": {"source": "macro_intel", "target": "archivist", "worker_started_at": time.monotonic()}
-                }
-            )
-
-        status = "failure" if report.strip().startswith("Error:") else "info"
-        log_worker_result(turn_id, "strategic_allocator", report, status=status, elapsed_sec=elapsed)
-        return Command(
-            goto="supervisor",
-            update={
-                "route_meta": {"source": "macro_intel", "target": "user"}
-            }
-        )
-
+    def equity_narrative(state: AgentState, config: RunnableConfig):
+        return equity_narrative_wrapper(state, config, equity_narrative_graph)
 
     builder = StateGraph(AgentState)
     builder.add_node("supervisor", supervisor_node)
     builder.add_node("prepare_archivist", prepare_archivist_node)
-
-    # แต่ละ wrapper invoke sub-graph ด้วยแค่ข้อความล่าสุด (task instruction ของตัวเองที่ผู้ส่ง
-    # ต้นทาง — supervisor_node/prepare_archivist_node/post_quant_node — ออกแบบให้ self-contained
-    # อยู่แล้ว) แทนที่จะส่ง state ทั้งก้อนที่สะสมมาทั้งเทิร์น เดิมส่ง state เต็มทำให้ instruction
-    # ของ worker ตัวก่อนหน้า (เช่น "ต้องเรียก write_raw_markdown ทันที" ที่ตั้งใจส่งให้ Archivist)
-    # รั่วเข้าไปในบริบทของ worker ตัวถัดไปในเทิร์นเดียวกัน (เจอจริงจาก live test) —
-    # extract_worker_reply ไม่ต้องแก้ เพราะหา HumanMessage(name="manager") ตัวล่าสุดแล้วอ่านจาก
-    # ตรงนั้นอยู่แล้ว พอ input มีข้อความเดียวตั้งแต่ต้นก็ยังถูกต้อง
-    def archivist_wrapper(state: AgentState, config: RunnableConfig):
-        task_message = state["messages"][-1]
-        task_content = normalize_content(getattr(task_message, "content", ""))
-        req_tools, min_calls = resolve_archivist_verification_spec(
-            state.get("route_meta"),
-            task_content,
-            equity_news_raw=state.get("equity_news_raw"),
-        )
-        active_archivist = _get_archivist_graph(instruction=task_content)
-        with runaway_guard_scope():
-            result, reply = invoke_react_with_verification(
-                active_archivist,
-                sanitize_messages_for_llm([task_message]),
-                config=config,
-                extract_reply_fn=extract_worker_reply,
-                required_tools=req_tools,
-                min_tool_calls=min_calls,
-            )
-        return {"messages": [AIMessage(content=reply, name="archivist")]}
-
     builder.add_node("archivist", archivist_wrapper)
-
-    # Macro Intel Pipeline
-    def macro_quant_wrapper(state: AgentState, config: RunnableConfig):
-        fetch_and_save_macro_snapshots()
-        task_message = state["messages"][-1]
-        raw_instruction = normalize_content(task_message.content)
-        (
-            snapshot,
-            sector_context,
-            sector_context_status,
-            quant_instruction,
-            macro_run_id,
-            task_run_id,
-        ) = resolve_sector_context_for_quant(state, config, raw_instruction)
-        active_macro_quant = _get_macro_quant_graph(instruction=raw_instruction)
-        from tools.macro.sector_rotation.run_context import sector_run_scope
-        with sector_run_scope(str(task_run_id)):
-            with runaway_guard_scope():
-                result, reply = invoke_react_with_verification(
-                    active_macro_quant,
-                    sanitize_messages_for_llm([HumanMessage(content=quant_instruction)]),
-                    config=config,
-                    extract_reply_fn=extract_worker_reply,
-                    schema_cls=QuantScore,
-                )
-        return {
-            "messages": [AIMessage(content=reply, name="macro_quant")],
-            "macro_run_id": macro_run_id,
-            "macro_task_run_id": state.get("macro_task_run_id") or f"{macro_run_id}:{state.get('turn_id', 'task')}:1",
-            "sector_rotation_snapshot_id": snapshot.snapshot_id if snapshot else None,
-            "sector_rotation_context": sector_context,
-            "sector_context_status": sector_context_status,
-        }
-
-    def macro_economist_wrapper(state: AgentState, config: RunnableConfig):
-        task_message = state["messages"][-1]
-        sector_snapshot, sector_context, sector_context_status = resolve_sector_context_for_economist(state)
-        with runaway_guard_scope():
-            result = macro_economist_graph.invoke({
-                "messages": [task_message],
-                "quant_score": state.get("quant_score") or {},
-                "sector_rotation_context": sector_context,
-                "sector_context_status": sector_context_status,
-                "sector_rotation_snapshot": sector_snapshot.model_dump(mode="json") if sector_snapshot else None,
-            }, config=config)
-        reply = extract_worker_reply(result["messages"])
-        return {
-            "messages": [AIMessage(content=reply, name="macro_economist")],
-            "sector_rotation_snapshot_id": sector_snapshot.snapshot_id if sector_snapshot else None,
-            "sector_rotation_context": sector_context,
-            "sector_context_status": sector_context_status,
-        }
-
     builder.add_node("macro_quant", macro_quant_wrapper)
-    builder.add_node("macro_economist", macro_economist_wrapper)
+    builder.add_node("macro_economist", macro_economist)
     builder.add_node("strategic_allocator", strategic_allocator_node)
-
-    # --- Equity Intel Pipeline ---
-    def equity_quant_wrapper(state: AgentState, config: RunnableConfig):
-        task_message = state["messages"][-1]
-        raw_instruction = normalize_content(getattr(task_message, "content", ""))
-        active_equity_quant = _get_equity_quant_graph(instruction=raw_instruction)
-        with runaway_guard_scope():
-            result, reply = invoke_react_with_verification(
-                active_equity_quant,
-                sanitize_messages_for_llm([task_message]),
-                config=config,
-                extract_reply_fn=lambda messages: extract_worker_reply(
-                    messages, preferred_tool_name="compute_equity_quant_signals"
-                ),
-                schema_cls=QuantSignals,
-            )
-        return {"messages": [AIMessage(content=reply, name="equity_quant")]}
-
-    def equity_narrative_wrapper(state: AgentState, config: RunnableConfig):
-        # อ่าน ticker/market/company_name จาก state ตรงๆ (ไม่ parse จากข้อความอิสระ) — equity_narrative
-        # เป็น RunnableLambda ไม่ใช่ ReAct agent จึงรับ input เป็น dict ธรรมดา ไม่ใช่ {"messages": [...]}
-        quant_score = state.get("equity_quant_score", {}) or {}
-        with runaway_guard_scope():
-            result = equity_narrative_graph.invoke(
-                {
-                    "ticker": quant_score.get("ticker"),
-                    "market": quant_score.get("market", "US"),
-                    "company_name": quant_score.get("company_name"),
-                },
-                config=config,
-            )
-        reply = extract_worker_reply(result["messages"])
-        update_dict = {"messages": [AIMessage(content=reply, name="equity_narrative")]}
-        news_raw = result.get("equity_news_raw")
-        if news_raw:
-            update_dict["equity_news_raw"] = news_raw
-        return update_dict
-
-    def post_equity_quant_node(state: AgentState) -> Command[Literal["equity_narrative", "supervisor"]]:
-        reply = extract_worker_reply(state["messages"])
-        try:
-            validated = QuantSignals.model_validate(json.loads(strip_json_envelope(reply)))
-            thesis_delta_obj = compute_thesis_delta_from_vault(validated.ticker, validated)
-            portfolio_ctx_obj = load_portfolio_holding_context(
-                validated.ticker, validated.market, validated, stock_cap=stock_cap
-            )
-
-            # Provisional sidecar and quant snapshot persistence: only when equity_save_to_vault is True
-            if state.get("equity_save_to_vault", True):
-                try:
-                    save_equity_quant_snapshot(validated, note_writer=note_writer)
-                except Exception as hist_err:
-                    log.warning("save_equity_quant_snapshot failed (non-fatal): %s", hist_err)
-
-                try:
-                    from tools.market.equity_sidecar import write_equity_sidecar
-                    partial_output = build_provisional_equity_output(
-                        validated,
-                        thesis_delta=thesis_delta_obj,
-                        portfolio_context=portfolio_ctx_obj,
-                    )
-                    write_equity_sidecar(partial_output)
-                except Exception as sidecar_err:
-                    log.warning("Provisional equity sidecar write failed (non-fatal): %s", sidecar_err)
-
-            validated_json = validated.model_dump(mode="json")
-            turn_id = state.get("turn_id", "unknown")
-            elapsed = _get_elapsed(state.get("route_meta") or {})
-            log_worker_result(turn_id, "equity_quant", reply, status="success", elapsed_sec=elapsed)
-            return Command(
-                goto="equity_narrative",
-                update={
-                    "equity_quant_raw": reply,
-                    "equity_quant_score": validated_json,
-                    "equity_thesis_delta": thesis_delta_obj.model_dump(mode="json") if thesis_delta_obj else None,
-                    "equity_portfolio_context": portfolio_ctx_obj.model_dump(mode="json") if portfolio_ctx_obj else None,
-                    "route_meta": {"source": "equity_quant", "target": "equity_narrative", "worker_started_at": time.monotonic()},
-                }
-            )
-        except Exception as e:
-            log_worker_result(state.get("turn_id", "unknown"), "equity_quant", f"Error: {e}\n{reply}", status="failure")
-            return Command(
-                goto="supervisor",
-                update={"messages": [AIMessage(content=f"Error: (Equity Quant) {str(e)} - {reply}")]}
-            )
-
-    def post_equity_narrative_node(state: AgentState) -> Command[Literal["equity_synthesizer"]]:
-        reply = extract_worker_reply(state["messages"])
-        try:
-            validated_json = EquitySentimentContext.model_validate(json.loads(strip_json_envelope(reply))).model_dump(mode="json")
-            turn_id = state.get("turn_id", "unknown")
-            elapsed = _get_elapsed(state.get("route_meta") or {})
-            log_worker_result(turn_id, "equity_narrative", reply, status="success", elapsed_sec=elapsed)
-        except Exception as e:
-            log_worker_result(state.get("turn_id", "unknown"), "equity_narrative", f"Validation fallback: {e}\n{reply}", status="warning")
-            fallback_dict = build_equity_narrative_fallback_dict(e)
-            validated_json = EquitySentimentContext.model_validate(fallback_dict).model_dump(mode="json")
-
-        if state.get("equity_save_to_vault", True) and state.get("equity_news_raw"):
-            raw_news = state.get("equity_news_raw", "").strip()
-            if raw_news.startswith("---"):
-                try:
-                    from tools.market.news import save_company_news_to_vault
-                    ticker_hint = (state.get("equity_quant_score") or {}).get("ticker") or ""
-                    save_company_news_to_vault(raw_news, ticker_hint)
-                except Exception as exc:
-                    log.warning("Manager post-narrative save news failed: %s", exc)
-
-        return Command(
-            goto="equity_synthesizer",
-            update={
-                "equity_narrative_raw": reply,
-                "equity_narrative_context": validated_json,
-                "route_meta": {"source": "equity_narrative", "target": "equity_synthesizer", "worker_started_at": time.monotonic()},
-            }
-        )
-
-    def equity_synthesizer_node(state: AgentState) -> Command[Literal["post_equity_intel", "supervisor"]]:
-        thesis_delta_data = state.get("equity_thesis_delta")
-        portfolio_context_data = state.get("equity_portfolio_context")
-        thesis_delta_obj = ThesisDeltaSummary.model_validate(thesis_delta_data) if thesis_delta_data else None
-        portfolio_ctx_obj = PortfolioHoldingContext.model_validate(portfolio_context_data) if portfolio_context_data else None
-
-        try:
-            eq_synth_model = get_model_name("equity_synthesizer")
-            provider = detect_provider(eq_synth_model)
-            model = get_llm(provider=provider, model_name=eq_synth_model, use_fallback=True, task="equity_synthesizer")
-
-            quant_data = state.get("equity_quant_score", {}) or {}
-            narrative_data = state.get("equity_narrative_context", {}) or {}
-            synthesizer_quant_payload = {
-                **quant_data,
-                "thesis_delta": thesis_delta_data,
-                "portfolio_context": portfolio_context_data,
-            }
-            quant_json = json.dumps(sanitize_quant_payload_for_llm(synthesizer_quant_payload), ensure_ascii=False)
-            narrative_json = json.dumps(narrative_data, ensure_ascii=False)
-
-            narrative = invoke_equity_synthesizer(model, quant_json, narrative_json)
-
-            output = build_synthesized_equity_output(
-                quant_data,
-                narrative_data,
-                narrative,
-                thesis_delta=thesis_delta_obj,
-                portfolio_context=portfolio_ctx_obj,
-            )
-            report = format_equity_analysis_report(output)
-
-            turn_id = state.get("turn_id", "unknown")
-            elapsed = _get_elapsed(state.get("route_meta") or {})
-            log_worker_result(turn_id, "equity_synthesizer", report, status="success", elapsed_sec=elapsed)
-            return Command(
-                goto="post_equity_intel",
-                update={
-                    "messages": [AIMessage(content=report)],
-                    "equity_output": output.model_dump(mode="json"),
-                }
-            )
-        except Exception as e:
-            log_worker_result(state.get("turn_id", "unknown"), "equity_synthesizer", f"LLM Warning/Fallback: {e}", status="warning")
-            quant_data = state.get("equity_quant_score", {}) or {}
-            narrative_data = state.get("equity_narrative_context", {}) or {}
-            output = build_fallback_equity_output(
-                quant_data,
-                narrative_data,
-                e,
-                thesis_delta=thesis_delta_obj,
-                portfolio_context=portfolio_ctx_obj,
-            )
-            if output is not None:
-                report = format_equity_analysis_report(output)
-                return Command(
-                    goto="post_equity_intel",
-                    update={
-                        "messages": [AIMessage(content=report)],
-                        "equity_output": output.model_dump(mode="json"),
-                    }
-                )
-            return Command(
-                goto="supervisor",
-                update={"messages": [AIMessage(content=f"Error: (Equity Synthesizer) {str(e)}")]}
-            )
-
-    def post_equity_intel_node(state: AgentState) -> Command[Literal["supervisor", "prepare_archivist"]]:
-        report = normalize_content(state["messages"][-1].content) if state.get("messages") else ""
-        turn_id = state.get("turn_id", "unknown")
-        elapsed = _get_elapsed(state.get("route_meta") or {})
-        save_to_vault = state.get("equity_save_to_vault")
-        if save_to_vault is None:
-            save_to_vault = True
-
-        if _has_entity_frontmatter(report) and save_to_vault:
-            log_worker_result(turn_id, "equity_synthesizer", report, status="success", elapsed_sec=elapsed)
-            return Command(
-                goto="prepare_archivist",
-                update={
-                    "route_meta": {"source": "equity_intel", "target": "archivist", "worker_started_at": time.monotonic()}
-                }
-            )
-
-        status = "failure" if report.strip().startswith("Error:") else "info"
-        log_worker_result(turn_id, "equity_synthesizer", report, status=status, elapsed_sec=elapsed)
-        return Command(
-            goto="supervisor",
-            update={
-                "messages": [AIMessage(content=report)],
-                "route_meta": {"source": "equity_intel", "target": "user"},
-                "turn_id": turn_id,
-            }
-        )
-
     builder.add_node("equity_quant", equity_quant_wrapper)
-    builder.add_node("equity_narrative", equity_narrative_wrapper)
+    builder.add_node("equity_narrative", equity_narrative)
     builder.add_node("equity_synthesizer", equity_synthesizer_node)
-    builder.add_node("post_equity_quant", post_equity_quant_node)
+    builder.add_node("post_equity_quant", post_equity_quant)
     builder.add_node("post_equity_narrative", post_equity_narrative_node)
     builder.add_node("post_equity_intel", post_equity_intel_node)
-
     builder.add_node("post_archivist", post_archivist_node)
-
     builder.add_node("post_quant", post_quant_node)
-    builder.add_node("post_economist", post_economist_node)
+    builder.add_node("post_economist", post_economist)
     builder.add_node("post_macro_intel", post_macro_intel_node)
 
     builder.add_edge(START, "supervisor")
-
     builder.add_edge("archivist", "post_archivist")
-
     builder.add_edge("macro_quant", "post_quant")
     builder.add_edge("macro_economist", "post_economist")
-
     builder.add_edge("equity_quant", "post_equity_quant")
     builder.add_edge("equity_narrative", "post_equity_narrative")
 

@@ -404,6 +404,212 @@ def _add_relative_observables(observables: list[MarketObservable], today_str: st
         if hyg_val is not None and lqd_val not in (None, 0):
             append_relative("obs_ratio_hyg_lqd", "HYG/LQD Relative Price Ratio", hyg_val / lqd_val, "ratio", [hyg, lqd])
 
+def _add_valuation(market_observables: list[MarketObservable], is_test_env: bool) -> None:
+    """Pillar 1: valuation, credit spread and equity risk premium."""
+    # Build & merge Valuation Observables (Pillar 1)
+    try:
+        from .valuation import build_valuation_observables, build_credit_spread_observable, build_damodaran_erp_observable
+        val_info_getter = (lambda sym: {}) if is_test_env else None
+        val_obs = build_valuation_observables(
+            existing_observables=market_observables,
+            ticker_info_getter=val_info_getter,
+        )
+        market_observables.extend(val_obs)
+        hy_obs = build_credit_spread_observable(existing_observables=market_observables)
+        if hy_obs and not any(o.observable_id == hy_obs.observable_id for o in market_observables):
+            market_observables.append(hy_obs)
+        # CAPM premium: Damodaran's monthly implied ERP (no network in tests/offline runs).
+        erp_obs = build_damodaran_erp_observable(page_fetcher=(lambda url: None) if is_test_env else None)
+        if erp_obs and not any(o.observable_id == erp_obs.observable_id for o in market_observables):
+            market_observables.append(erp_obs)
+    except Exception as e:
+        log.warning(f"Could not build valuation observables: {e}")
+
+
+def _add_pair_ratios(today_str: str, market_observables: list[MarketObservable], is_test_env: bool) -> None:
+    """Pillar 3: ratios between two assets."""
+    # Build & merge Derived Pair Trade Ratios (Pillar 3)
+    try:
+        from .derived_ratios import build_derived_pair_observables, _default_price_getter
+        pair_price_getter = (lambda s: None) if is_test_env else _default_price_getter
+        pair_obs = build_derived_pair_observables(
+            existing_observables=market_observables,
+            price_getter=pair_price_getter,
+            today_str=today_str,
+            use_mock_fallback=False
+        )
+        for po in pair_obs:
+            if not any(o.observable_id == po.observable_id for o in market_observables):
+                market_observables.append(po)
+    except Exception as e:
+        log.warning(f"Could not build derived pair observables: {e}")
+
+
+def _add_risk_correlations(today_str: str, market_observables: list[MarketObservable], is_test_env: bool) -> None:
+    """Pillar 4: how assets move together."""
+    # Build & merge Risk Correlation Analytics (Pillar 4)
+    try:
+        from .risk_analytics import build_risk_correlation_observables, _default_correlation_calculator
+        corr_calc = (lambda *a, **k: None) if is_test_env else _default_correlation_calculator
+        corr_obs = build_risk_correlation_observables(
+            correlation_calculator=corr_calc,
+            today_str=today_str,
+            use_mock_fallback=False
+        )
+        for co in corr_obs:
+            if not any(o.observable_id == co.observable_id for o in market_observables):
+                market_observables.append(co)
+    except Exception as e:
+        log.warning(f"Could not build risk correlation observables: {e}")
+
+
+def _add_terminal_data(today_str: str, market_observables: list[MarketObservable], is_test_env: bool) -> None:
+    """Pillar 5: Thai market, rates and crypto liquidity from Terminal V2."""
+    # Build & merge Terminal V2 Observables (Pillar 5 / Dual-Track)
+    try:
+        from .terminal_observables import (
+            build_thai_market_observables,
+            build_rates_observables,
+            build_crypto_liquidity_observables,
+            build_thai_market_stance,
+        )
+        if not is_test_env:
+            t2_thai = build_thai_market_observables(as_of_date=today_str)
+            for to in t2_thai:
+                if not any(o.observable_id == to.observable_id for o in market_observables):
+                    market_observables.append(to)
+
+            t2_rates = build_rates_observables(as_of_date=today_str)
+            for ro in t2_rates:
+                if not any(o.observable_id == ro.observable_id for o in market_observables):
+                    market_observables.append(ro)
+
+            t2_crypto = build_crypto_liquidity_observables(as_of_date=today_str)
+            for co in t2_crypto:
+                if not any(o.observable_id == co.observable_id for o in market_observables):
+                    market_observables.append(co)
+    except Exception as e:
+        log.warning(f"Could not build Terminal V2 observables: {e}")
+
+
+def _add_thai_hard_data(today_str: str, market_observables: list[MarketObservable]) -> None:
+    """Official Thai figures; a missing one is left out, never guessed."""
+    # Build & merge Thai Hard Data Status Adapter (Fail-closed official feeds)
+    try:
+        from .adapters.thai_hard_data_adapter import ThaiHardDataAdapter, ThaiHardDataStoreAdapter
+        from tools.market.terminal_v2.adapters.thaibma_adapter import ThaiBmaPublicAdapter
+        # Refresh-on-use: score with fresh official feeds when the last sync is >24h old.
+        ThaiHardDataStoreAdapter().sync_if_stale()
+        thai_adapter = ThaiHardDataAdapter(thaibma_adapter=ThaiBmaPublicAdapter())
+        for th_obs in thai_adapter.as_observables(as_of_date=today_str):
+            if not any(o.observable_id == th_obs.observable_id for o in market_observables):
+                market_observables.append(th_obs)
+    except Exception as e:
+        log.warning(f"Could not build Thai Hard Data observables: {e}")
+
+
+def _thai_market_stance(market_observables: list[MarketObservable]) -> dict | None:
+    thai_stance = None
+    try:
+        from .terminal_observables import build_thai_market_stance
+        thai_stance = build_thai_market_stance(market_observables)
+    except Exception as e:
+        log.warning(f"Could not aggregate Thai market stance: {e}")
+    return thai_stance
+
+
+def _build_quant_score(
+    today_str: str, global_md: str, market_observables: list[MarketObservable], thai_stance: dict | None,
+) -> QuantScore:
+    """Scores come only from the checked observables."""
+    # 3. Calculate Scores strictly from validated observables
+    matrices = _calculate_matrix_scores_from_observables(market_observables)
+    geo_score = _get_global_risk_sentiment(global_md=global_md, observables=market_observables)
+    us_metrics = matrices.get("United States", {})
+    us_growth = us_metrics.get("growth")
+    us_monetary = us_metrics.get("monetary")
+    us_recession_risk = _calculate_us_recession_risk(us_growth, us_monetary, geo_score)
+    # Fail closed: no US growth/monetary data means no risk score, never a neutral 0.5.
+    recession_prob = us_recession_risk
+
+    regions_dict = {}
+    for region, m in matrices.items():
+        stance_val = thai_stance if ("thailand" in region.lower() and thai_stance and any(thai_stance.values())) else None
+        regions_dict[region] = RegionQuantMetrics(
+            growth_score=m.get("growth"),
+            inflation_score=m.get("inflation"),
+            monetary_score=m.get("monetary"),
+            economic_state=EconomicState(m.get("state", "Unknown")),
+            confidence=m.get("confidence", 0.0),
+            coverage=m.get("coverage", 0.0),
+            data_gaps=m.get("data_gaps", []),
+            market_stance=stance_val,
+            fiscal_health=m.get("fiscal_health"),
+            thai_yield_curve=m.get("thai_yield_curve"),
+        )
+
+    all_gaps = []
+    coverage_dict = {}
+    for r_name, r_metrics in regions_dict.items():
+        all_gaps.extend(r_metrics.data_gaps)
+        coverage_dict[r_name] = r_metrics.coverage
+
+    quant = QuantScore(
+        evaluated_at=datetime.now().isoformat(),
+        regions=regions_dict,
+        global_geopolitics_score=geo_score,
+        global_risk_sentiment_score=geo_score,
+        recession_probability=recession_prob,
+        us_recession_risk_score=us_recession_risk,
+        data_freshness_note=f"Snapshot: {today_str}",
+        coverage=coverage_dict,
+        data_gaps=list(dict.fromkeys(all_gaps)),
+        formula_version="2.0.0",
+        market_observables=market_observables,
+    )
+    return quant
+
+
+def _read_snapshots(snapshots_dir: Path, today_str: str) -> tuple[dict[str, str], dict[str, str], str | None]:
+    """The three daily snapshots and their file names, or what is wrong with them."""
+    files_to_check_map = {
+        "Global_Macro_Snapshot": f"Global_Macro_Snapshot_{today_str}.md",
+        "Regional_Macro_Snapshot": f"Regional_Macro_Snapshot_{today_str}.md",
+        "Country_Macro_Snapshot": f"Country_Macro_Snapshot_{today_str}.md"
+    }
+
+    contents = {}
+    resolved_files = {}
+    for key, f in files_to_check_map.items():
+        candidates = [
+            snapshots_dir / f,
+            (snapshots_dir / today_str[:4] / today_str[5:7] / f) if len(today_str) >= 7 else None,
+            snapshots_dir / today_str / f,
+            snapshots_dir / f"{key}.md",
+            snapshots_dir / today_str / f"{key}.md",
+        ]
+        found_path = None
+        for cand in candidates:
+            if cand and cand.exists():
+                found_path = cand
+                f = cand.name
+                break
+
+        if not found_path:
+            return contents, resolved_files, f"Error: ข้อมูลไม่ครบถ้วน ไม่พบไฟล์ {f}"
+
+        path = found_path
+
+        content = path.read_text(encoding="utf-8")
+        if "ไม่พบข้อมูล" in content or "ERROR:" in content:
+            return contents, resolved_files, f"Error: ข้อมูลไม่ครบถ้วนในไฟล์ {f} ระบบจะไม่สร้างรายงานเพื่อป้องกันความผิดพลาด"
+
+        contents[key] = content
+        resolved_files[key] = f
+
+    return contents, resolved_files, None
+
+
 @tool
 def evaluate_macro_matrix() -> str:
     """ประเมินข้อมูลเศรษฐกิจมหภาคและคืน QuantScore JSON
@@ -424,193 +630,25 @@ def evaluate_macro_matrix() -> str:
         snapshots_dir = vault_path / "30_Knowledge_Base" / "Macroeconomics" / "Daily_Snapshots"
         log.debug("evaluate_macro_matrix vault_path=%s snapshots_dir=%s", vault_path, snapshots_dir)
 
-        # 1. Read files
-        files_to_check_map = {
-            "Global_Macro_Snapshot": f"Global_Macro_Snapshot_{today_str}.md",
-            "Regional_Macro_Snapshot": f"Regional_Macro_Snapshot_{today_str}.md",
-            "Country_Macro_Snapshot": f"Country_Macro_Snapshot_{today_str}.md"
-        }
-
-        contents = {}
-        resolved_files = {}
-        for key, f in files_to_check_map.items():
-            candidates = [
-                snapshots_dir / f,
-                (snapshots_dir / today_str[:4] / today_str[5:7] / f) if len(today_str) >= 7 else None,
-                snapshots_dir / today_str / f,
-                snapshots_dir / f"{key}.md",
-                snapshots_dir / today_str / f"{key}.md",
-            ]
-            found_path = None
-            for cand in candidates:
-                if cand and cand.exists():
-                    found_path = cand
-                    f = cand.name
-                    break
-
-            if not found_path:
-                return f"Error: ข้อมูลไม่ครบถ้วน ไม่พบไฟล์ {f}"
-
-            path = found_path
-
-            content = path.read_text(encoding="utf-8")
-            if "ไม่พบข้อมูล" in content or "ERROR:" in content:
-                return f"Error: ข้อมูลไม่ครบถ้วนในไฟล์ {f} ระบบจะไม่สร้างรายงานเพื่อป้องกันความผิดพลาด"
-
-            contents[key] = content
-            resolved_files[key] = f
+        contents, resolved_files, problem = _read_snapshots(snapshots_dir, today_str)
+        if problem:
+            return problem
 
         # 2. Build Observables Registry (Parse -> Validate -> Score)
         try:
             global_md = contents.get("Global_Macro_Snapshot", "")
-            country_md = contents.get("Country_Macro_Snapshot", "")
-            regional_md = contents.get("Regional_Macro_Snapshot", "")
 
             market_observables = _extract_market_observables(contents, resolved_files, today_str)
 
             is_test_env = "PYTEST_CURRENT_TEST" in os.environ or os.environ.get("MACRO_OFFLINE_EVAL") == "true"
 
-            # Build & merge Valuation Observables (Pillar 1)
-            try:
-                from .valuation import build_valuation_observables, build_credit_spread_observable, build_damodaran_erp_observable
-                val_info_getter = (lambda sym: {}) if is_test_env else None
-                val_obs = build_valuation_observables(
-                    existing_observables=market_observables,
-                    ticker_info_getter=val_info_getter,
-                )
-                market_observables.extend(val_obs)
-                hy_obs = build_credit_spread_observable(existing_observables=market_observables)
-                if hy_obs and not any(o.observable_id == hy_obs.observable_id for o in market_observables):
-                    market_observables.append(hy_obs)
-                # CAPM premium: Damodaran's monthly implied ERP (no network in tests/offline runs).
-                erp_obs = build_damodaran_erp_observable(page_fetcher=(lambda url: None) if is_test_env else None)
-                if erp_obs and not any(o.observable_id == erp_obs.observable_id for o in market_observables):
-                    market_observables.append(erp_obs)
-            except Exception as e:
-                log.warning(f"Could not build valuation observables: {e}")
-
-            # Build & merge Derived Pair Trade Ratios (Pillar 3)
-            try:
-                from .derived_ratios import build_derived_pair_observables, _default_price_getter
-                pair_price_getter = (lambda s: None) if is_test_env else _default_price_getter
-                pair_obs = build_derived_pair_observables(
-                    existing_observables=market_observables,
-                    price_getter=pair_price_getter,
-                    today_str=today_str,
-                    use_mock_fallback=False
-                )
-                for po in pair_obs:
-                    if not any(o.observable_id == po.observable_id for o in market_observables):
-                        market_observables.append(po)
-            except Exception as e:
-                log.warning(f"Could not build derived pair observables: {e}")
-
-            # Build & merge Risk Correlation Analytics (Pillar 4)
-            try:
-                from .risk_analytics import build_risk_correlation_observables, _default_correlation_calculator
-                corr_calc = (lambda *a, **k: None) if is_test_env else _default_correlation_calculator
-                corr_obs = build_risk_correlation_observables(
-                    correlation_calculator=corr_calc,
-                    today_str=today_str,
-                    use_mock_fallback=False
-                )
-                for co in corr_obs:
-                    if not any(o.observable_id == co.observable_id for o in market_observables):
-                        market_observables.append(co)
-            except Exception as e:
-                log.warning(f"Could not build risk correlation observables: {e}")
-
-            # Build & merge Terminal V2 Observables (Pillar 5 / Dual-Track)
-            try:
-                from .terminal_observables import (
-                    build_thai_market_observables,
-                    build_rates_observables,
-                    build_crypto_liquidity_observables,
-                    build_thai_market_stance,
-                )
-                if not is_test_env:
-                    t2_thai = build_thai_market_observables(as_of_date=today_str)
-                    for to in t2_thai:
-                        if not any(o.observable_id == to.observable_id for o in market_observables):
-                            market_observables.append(to)
-
-                    t2_rates = build_rates_observables(as_of_date=today_str)
-                    for ro in t2_rates:
-                        if not any(o.observable_id == ro.observable_id for o in market_observables):
-                            market_observables.append(ro)
-
-                    t2_crypto = build_crypto_liquidity_observables(as_of_date=today_str)
-                    for co in t2_crypto:
-                        if not any(o.observable_id == co.observable_id for o in market_observables):
-                            market_observables.append(co)
-            except Exception as e:
-                log.warning(f"Could not build Terminal V2 observables: {e}")
-
-            # Build & merge Thai Hard Data Status Adapter (Fail-closed official feeds)
-            try:
-                from .adapters.thai_hard_data_adapter import ThaiHardDataAdapter, ThaiHardDataStoreAdapter
-                from tools.market.terminal_v2.adapters.thaibma_adapter import ThaiBmaPublicAdapter
-                # Refresh-on-use: score with fresh official feeds when the last sync is >24h old.
-                ThaiHardDataStoreAdapter().sync_if_stale()
-                thai_adapter = ThaiHardDataAdapter(thaibma_adapter=ThaiBmaPublicAdapter())
-                for th_obs in thai_adapter.as_observables(as_of_date=today_str):
-                    if not any(o.observable_id == th_obs.observable_id for o in market_observables):
-                        market_observables.append(th_obs)
-            except Exception as e:
-                log.warning(f"Could not build Thai Hard Data observables: {e}")
-
-            thai_stance = None
-            try:
-                from .terminal_observables import build_thai_market_stance
-                thai_stance = build_thai_market_stance(market_observables)
-            except Exception as e:
-                log.warning(f"Could not aggregate Thai market stance: {e}")
-
-            # 3. Calculate Scores strictly from validated observables
-            matrices = _calculate_matrix_scores_from_observables(market_observables)
-            geo_score = _get_global_risk_sentiment(global_md=global_md, observables=market_observables)
-            us_metrics = matrices.get("United States", {})
-            us_growth = us_metrics.get("growth")
-            us_monetary = us_metrics.get("monetary")
-            us_recession_risk = _calculate_us_recession_risk(us_growth, us_monetary, geo_score)
-            # Fail closed: no US growth/monetary data means no risk score, never a neutral 0.5.
-            recession_prob = us_recession_risk
-
-            regions_dict = {}
-            for region, m in matrices.items():
-                stance_val = thai_stance if ("thailand" in region.lower() and thai_stance and any(thai_stance.values())) else None
-                regions_dict[region] = RegionQuantMetrics(
-                    growth_score=m.get("growth"),
-                    inflation_score=m.get("inflation"),
-                    monetary_score=m.get("monetary"),
-                    economic_state=EconomicState(m.get("state", "Unknown")),
-                    confidence=m.get("confidence", 0.0),
-                    coverage=m.get("coverage", 0.0),
-                    data_gaps=m.get("data_gaps", []),
-                    market_stance=stance_val,
-                    fiscal_health=m.get("fiscal_health"),
-                    thai_yield_curve=m.get("thai_yield_curve"),
-                )
-
-            all_gaps = []
-            coverage_dict = {}
-            for r_name, r_metrics in regions_dict.items():
-                all_gaps.extend(r_metrics.data_gaps)
-                coverage_dict[r_name] = r_metrics.coverage
-
-            quant = QuantScore(
-                evaluated_at=datetime.now().isoformat(),
-                regions=regions_dict,
-                global_geopolitics_score=geo_score,
-                global_risk_sentiment_score=geo_score,
-                recession_probability=recession_prob,
-                us_recession_risk_score=us_recession_risk,
-                data_freshness_note=f"Snapshot: {today_str}",
-                coverage=coverage_dict,
-                data_gaps=list(dict.fromkeys(all_gaps)),
-                formula_version="2.0.0",
-                market_observables=market_observables,
-            )
+            _add_valuation(market_observables, is_test_env)
+            _add_pair_ratios(today_str, market_observables, is_test_env)
+            _add_risk_correlations(today_str, market_observables, is_test_env)
+            _add_terminal_data(today_str, market_observables, is_test_env)
+            _add_thai_hard_data(today_str, market_observables)
+            thai_stance = _thai_market_stance(market_observables)
+            quant = _build_quant_score(today_str, global_md, market_observables, thai_stance)
 
             try:
                 _write_macro_observables_json_sidecar(market_observables, today_str, snapshots_dir)

@@ -251,22 +251,10 @@ def build_thai_market_observables(
     return observables
 
 
-def build_rates_observables(
-    terminal_data_service: Optional[TerminalDataServicePort] = None,
-    as_of_date: Optional[str] = None,
-) -> list[MarketObservable]:
-    """Build typed MarketObservables for sovereign yield curves, BIS policy rates, and stress."""
-    if terminal_data_service is None:
-        try:
-            from tools.market.terminal_v2.bootstrap import get_terminal_data_service
-            terminal_data_service = get_terminal_data_service()
-        except Exception as e:
-            log.warning("Could not obtain TerminalDataServicePort instance: %s", e)
-            return []
-
-    today_str = as_of_date or datetime.now().strftime("%Y-%m-%d")
-    observables: list[MarketObservable] = []
-
+def _add_treasury_curve(
+    terminal_data_service: TerminalDataServicePort, today_str: str, observables: list[MarketObservable],
+) -> None:
+    """US Treasury yields and the two spreads people watch."""
     # 1. US Treasury Yield Curve & Spreads
     try:
         curve = terminal_data_service.get_treasury_yield_curve()
@@ -338,6 +326,11 @@ def build_rates_observables(
     except Exception as e:
         log.warning("Failed to collect Treasury curve from Terminal V2: %s", e)
 
+
+def _add_policy_rates(
+    terminal_data_service: TerminalDataServicePort, today_str: str, observables: list[MarketObservable],
+) -> None:
+    """Central bank rates from the BIS and the gap between the US and Thailand."""
     # 2. BIS Global Policy Rates & US-TH Spread
     try:
         policy = terminal_data_service.get_global_policy_rates()
@@ -433,6 +426,11 @@ def build_rates_observables(
     except Exception as e:
         log.warning("Failed to collect BIS policy rates from Terminal V2: %s", e)
 
+
+def _add_financial_stress(
+    terminal_data_service: TerminalDataServicePort, today_str: str, observables: list[MarketObservable],
+) -> None:
+    """OFR Financial Stress Index."""
     # 3. OFR Financial Stress Index
     try:
         stress = terminal_data_service.get_financial_stress()
@@ -462,6 +460,11 @@ def build_rates_observables(
     except Exception as e:
         log.warning("Failed to collect OFR financial stress from Terminal V2: %s", e)
 
+
+def _add_national_debt(
+    terminal_data_service: TerminalDataServicePort, today_str: str, observables: list[MarketObservable],
+) -> None:
+    """US national debt, for the fiscal picture."""
     # 4. US National Debt (Fiscal Context)
     try:
         debts = terminal_data_service.get_treasury_debt(limit=1)
@@ -489,6 +492,11 @@ def build_rates_observables(
     except Exception as e:
         log.warning("Failed to collect US National Debt from Terminal V2: %s", e)
 
+
+def _add_auction_demand(
+    terminal_data_service: TerminalDataServicePort, today_str: str, observables: list[MarketObservable],
+) -> None:
+    """How strongly Treasury auctions were bid for."""
     # 5. Treasury Auction Demand (10-Year Note Bid-to-Cover)
     for security_type, security_term, obs_id, label in (
         ("Note", "10-Year", "obs_treasury_auction_bid_to_cover_10y", "10-Year Treasury Note"),
@@ -524,6 +532,11 @@ def build_rates_observables(
         except Exception as e:
             log.warning("Failed to collect Treasury %s auction demand from Terminal V2: %s", security_term, e)
 
+
+def _add_gold_positions(
+    terminal_data_service: TerminalDataServicePort, today_str: str, observables: list[MarketObservable],
+) -> None:
+    """What large traders hold in gold futures (CFTC)."""
     # 6. CFTC Gold Positioning (Commitments of Traders)
     try:
         cot = terminal_data_service.get_metals_cot(commodity="gold")
@@ -549,6 +562,11 @@ def build_rates_observables(
     except Exception as e:
         log.warning("Failed to collect CFTC Metals COT from Terminal V2: %s", e)
 
+
+def _add_commodity_volatility(
+    terminal_data_service: TerminalDataServicePort, today_str: str, observables: list[MarketObservable],
+) -> None:
+    """Cboe commodity volatility shown on the Macro page."""
     # 7. All Cboe commodity volatility metrics shown on the Macro page.
     for symbol, name, obs_id in (
         ("GVZ", "Gold", "obs_cboe_gold_volatility_gvz"),
@@ -583,6 +601,31 @@ def build_rates_observables(
                 ))
         except Exception as e:
             log.warning("Failed to collect Cboe %s from Terminal V2: %s", symbol, e)
+
+
+def build_rates_observables(
+    terminal_data_service: Optional[TerminalDataServicePort] = None,
+    as_of_date: Optional[str] = None,
+) -> list[MarketObservable]:
+    """Build typed MarketObservables for sovereign yield curves, BIS policy rates, and stress."""
+    if terminal_data_service is None:
+        try:
+            from tools.market.terminal_v2.bootstrap import get_terminal_data_service
+            terminal_data_service = get_terminal_data_service()
+        except Exception as e:
+            log.warning("Could not obtain TerminalDataServicePort instance: %s", e)
+            return []
+
+    today_str = as_of_date or datetime.now().strftime("%Y-%m-%d")
+    observables: list[MarketObservable] = []
+
+    _add_treasury_curve(terminal_data_service, today_str, observables)
+    _add_policy_rates(terminal_data_service, today_str, observables)
+    _add_financial_stress(terminal_data_service, today_str, observables)
+    _add_national_debt(terminal_data_service, today_str, observables)
+    _add_auction_demand(terminal_data_service, today_str, observables)
+    _add_gold_positions(terminal_data_service, today_str, observables)
+    _add_commodity_volatility(terminal_data_service, today_str, observables)
 
     return observables
 

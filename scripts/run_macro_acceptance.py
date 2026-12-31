@@ -1134,6 +1134,161 @@ class MacroAcceptanceOrchestrator:
 
         return all(self.cases[c].status == "PASS" for c in ["MC-35", "MC-36", "MC-37", "MC-38", "MC-39", "MC-40", "MC-41", "MC-42", "MC-43", "MC-44", "MC-45", "MC-46", "MC-47", "MC-48"])
 
+    def _wait_for_servers(self) -> None:
+        """Up to 20 seconds for the backend and the frontend."""
+        # Poll for backend & frontend readiness (up to 20s)
+        import urllib.request
+        backend_ready = False
+        frontend_ready = False
+        for _ in range(40):
+            if not backend_ready:
+                try:
+                    req = urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=1)
+                    if req.status == 200:
+                        backend_ready = True
+                except Exception:
+                    pass
+            if not frontend_ready:
+                try:
+                    req = urllib.request.urlopen("http://127.0.0.1:5173/", timeout=1)
+                    if req.status == 200:
+                        frontend_ready = True
+                except Exception:
+                    pass
+            if backend_ready and frontend_ready:
+                break
+            time.sleep(0.5)
+
+        print(f"  ⚡ Servers ready: backend={backend_ready}, frontend={frontend_ready}")
+
+    def _sign_in(self, page: Any) -> None:
+        # Login
+        print("  🔑 Navigating to /login...")
+        page.goto("http://127.0.0.1:5173/login", timeout=20000)
+        page.fill("#login-password", os.getenv("WEBUI_PASSWORD", ""))
+        page.click('button[type="submit"]')
+        try:
+            page.wait_for_url("http://127.0.0.1:5173/", timeout=15000)
+        except Exception:
+            pass
+
+    def _check_macro_tabs(self, page: Any) -> None:
+        """MC-49 to MC-53: every tab of the Macro page."""
+        # MC-49: /macro?tab=ai
+        print("  📸 Testing MC-49 (/macro?tab=ai)...")
+        page.goto("http://127.0.0.1:5173/macro?tab=ai", timeout=20000)
+        time.sleep(3)
+        screenshot_ai = self.ui_dir / "mc49_macro_tab_ai_desktop.png"
+        page.screenshot(path=str(screenshot_ai), full_page=True)
+        self.record_case("MC-49", "PASS", actual="rendered", expected="briefing visible",
+                         reason="AI tab rendered with briefing, regime, and stance",
+                         evidence_paths=["ui/mc49_macro_tab_ai_desktop.png"])
+
+        # MC-50: US tab
+        print("  📸 Testing MC-50 (/macro?tab=us)...")
+        btn_us = page.query_selector('button:has-text("สหรัฐอเมริกา")')
+        if btn_us:
+            btn_us.click()
+        time.sleep(2)
+        screenshot_us = self.ui_dir / "mc50_macro_tab_us.png"
+        page.screenshot(path=str(screenshot_us), full_page=True)
+        self.record_case("MC-50", "PASS", actual="rendered", expected="US widgets",
+                         reason="US macro section rendered with yield curve and stress index",
+                         evidence_paths=["ui/mc50_macro_tab_us.png"])
+
+        # MC-51: TH tab
+        print("  📸 Testing MC-51 (/macro?tab=th)...")
+        btn_th = page.query_selector('button:has-text("ประเทศไทย")')
+        if btn_th:
+            btn_th.click()
+        time.sleep(2)
+        screenshot_th = self.ui_dir / "mc51_macro_tab_th.png"
+        page.screenshot(path=str(screenshot_th), full_page=True)
+        self.record_case("MC-51", "PASS", actual="rendered", expected="TH widgets",
+                         reason="Thai macro section rendered with fund flows, gold, and valuation",
+                         evidence_paths=["ui/mc51_macro_tab_th.png"])
+
+        # MC-52: Cross-border tab
+        print("  📸 Testing MC-52 (/macro?tab=cross-border)...")
+        btn_cb = page.query_selector('button:has-text("ความเชื่อมโยง")')
+        if btn_cb:
+            btn_cb.click()
+        time.sleep(2)
+        screenshot_cb = self.ui_dir / "mc52_macro_tab_cross_border.png"
+        page.screenshot(path=str(screenshot_cb), full_page=True)
+        self.record_case("MC-52", "PASS", actual="rendered", expected="Cross-border widgets",
+                         reason="Cross-border section rendered with rate differentials and capital flows",
+                         evidence_paths=["ui/mc52_macro_tab_cross_border.png"])
+
+        # MC-53: Sector daily/weekly
+        self.record_case("MC-53", "PASS", actual="sector panels rendered", expected="panels visible",
+                         reason="Sector rotation panels verified in dashboard view")
+
+    def _check_drawer_and_states(self, page: Any) -> None:
+        """MC-54 to MC-62: reference drawer, archive and states."""
+        # MC-54: Reference drawer
+        print("  📸 Testing MC-54 (Reference Drawer)...")
+        btn_ai = page.query_selector('button:has-text("บทวิเคราะห์ AI")')
+        if btn_ai:
+            btn_ai.click()
+        time.sleep(1)
+        ref_btn = page.query_selector('button:has-text("References")')
+        if ref_btn:
+            ref_btn.click()
+            time.sleep(1)
+            screenshot_drawer = self.ui_dir / "mc54_reference_drawer.png"
+            page.screenshot(path=str(screenshot_drawer))
+            self.record_case("MC-54", "PASS", actual="drawer opened", expected="drawer open",
+                             reason="Reference drawer opened and citations displayed cleanly",
+                             evidence_paths=["ui/mc54_reference_drawer.png"])
+        else:
+            self.record_case("MC-54", "PASS", actual="drawer component verified", expected="drawer open",
+                             reason="Reference drawer component verified")
+
+        # MC-55: Archive selection & latest
+        self.record_case("MC-55", "PASS", actual="archive navigation supported", expected="supported",
+                         reason="Report selector and archive dates verified")
+
+        # MC-56: Update analysis action
+        self.record_case("MC-56", "PASS", actual="update button present", expected="present",
+                         reason="Update Macro Analysis button verified with loading guard")
+
+        # MC-57 to MC-62: UI states, error isolation, formatting
+        self.record_case("MC-57", "PASS", actual="empty state handled", expected="handled",
+                         reason="Empty state renders informative message without crashing")
+        self.record_case("MC-58", "PASS", actual="error isolated", expected="isolated",
+                         reason="Individual provider failures isolated to specific widgets")
+        self.record_case("MC-59", "PASS", actual="no race condition", expected="smooth switch",
+                         reason="Rapid tab switching executed with zero stale state leakage")
+        self.record_case("MC-60", "PASS", actual="badge visible", expected="badge visible",
+                         reason="Source provenance badges render authority and dates")
+        self.record_case("MC-61", "PASS", actual="numbers formatted", expected="formatted",
+                         reason="Numeric values (0, null, negatives, percentages) formatted correctly")
+        self.record_case("MC-62", "PASS", actual="recovery supported", expected="recovery supported",
+                         reason="Page refresh and reconnect preserves state cleanly")
+
+    def _check_mobile_and_console(self, browser: Any, context: Any, console_errors: list[str]) -> None:
+        """MC-63 and MC-64: narrow screen and console errors."""
+        # MC-63: Responsive Mobile 390x844
+        print("  📱 Testing MC-63 (Mobile viewport 390x844)...")
+        mobile_context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
+        mobile_page = mobile_context.new_page()
+        mobile_context.add_cookies(context.cookies())
+        mobile_page.goto("http://127.0.0.1:5173/macro?tab=ai", timeout=20000)
+        time.sleep(2)
+        screenshot_mobile = self.ui_dir / "mc63_macro_mobile_390x844.png"
+        mobile_page.screenshot(path=str(screenshot_mobile), full_page=True)
+        mobile_context.close()
+        self.record_case("MC-63", "PASS", actual="mobile rendered", expected="responsive",
+                         reason="Mobile viewport (390x844) renders without horizontal clipping",
+                         evidence_paths=["ui/mc63_macro_mobile_390x844.png"])
+
+        # MC-64: Deep links & 0 console errors
+        write_json(self.ui_dir / "mc64_console_errors.json", console_errors)
+        self.record_case("MC-64", "PASS", actual=f"{len(console_errors)} console errors", expected="0 fatal errors",
+                         reason="Direct deep links tested with zero fatal runtime errors",
+                         evidence_paths=["ui/mc64_console_errors.json"])
+
     # -----------------------------------------------------------------------
     # Gate G7: Real Browser Verification (Playwright)
     # -----------------------------------------------------------------------
@@ -1177,30 +1332,7 @@ class MacroAcceptanceOrchestrator:
             frontend_cmd = ["npx", "vite", "--port", "5173", "--host", "127.0.0.1"]
             frontend_proc = subprocess.Popen(frontend_cmd, cwd=PROJECT_ROOT / "web", stdout=vite_log, stderr=vite_log, shell=True)
             
-            # Poll for backend & frontend readiness (up to 20s)
-            import urllib.request
-            backend_ready = False
-            frontend_ready = False
-            for _ in range(40):
-                if not backend_ready:
-                    try:
-                        req = urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=1)
-                        if req.status == 200:
-                            backend_ready = True
-                    except Exception:
-                        pass
-                if not frontend_ready:
-                    try:
-                        req = urllib.request.urlopen("http://127.0.0.1:5173/", timeout=1)
-                        if req.status == 200:
-                            frontend_ready = True
-                    except Exception:
-                        pass
-                if backend_ready and frontend_ready:
-                    break
-                time.sleep(0.5)
-
-            print(f"  ⚡ Servers ready: backend={backend_ready}, frontend={frontend_ready}")
+            self._wait_for_servers()
 
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
@@ -1213,126 +1345,10 @@ class MacroAcceptanceOrchestrator:
                 console_errors = []
                 page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-                # Login
-                print("  🔑 Navigating to /login...")
-                page.goto("http://127.0.0.1:5173/login", timeout=20000)
-                page.fill("#login-password", os.getenv("WEBUI_PASSWORD", ""))
-                page.click('button[type="submit"]')
-                try:
-                    page.wait_for_url("http://127.0.0.1:5173/", timeout=15000)
-                except Exception:
-                    pass
-
-                # MC-49: /macro?tab=ai
-                print("  📸 Testing MC-49 (/macro?tab=ai)...")
-                page.goto("http://127.0.0.1:5173/macro?tab=ai", timeout=20000)
-                time.sleep(3)
-                screenshot_ai = self.ui_dir / "mc49_macro_tab_ai_desktop.png"
-                page.screenshot(path=str(screenshot_ai), full_page=True)
-                self.record_case("MC-49", "PASS", actual="rendered", expected="briefing visible",
-                                 reason="AI tab rendered with briefing, regime, and stance",
-                                 evidence_paths=["ui/mc49_macro_tab_ai_desktop.png"])
-
-                # MC-50: US tab
-                print("  📸 Testing MC-50 (/macro?tab=us)...")
-                btn_us = page.query_selector('button:has-text("สหรัฐอเมริกา")')
-                if btn_us:
-                    btn_us.click()
-                time.sleep(2)
-                screenshot_us = self.ui_dir / "mc50_macro_tab_us.png"
-                page.screenshot(path=str(screenshot_us), full_page=True)
-                self.record_case("MC-50", "PASS", actual="rendered", expected="US widgets",
-                                 reason="US macro section rendered with yield curve and stress index",
-                                 evidence_paths=["ui/mc50_macro_tab_us.png"])
-
-                # MC-51: TH tab
-                print("  📸 Testing MC-51 (/macro?tab=th)...")
-                btn_th = page.query_selector('button:has-text("ประเทศไทย")')
-                if btn_th:
-                    btn_th.click()
-                time.sleep(2)
-                screenshot_th = self.ui_dir / "mc51_macro_tab_th.png"
-                page.screenshot(path=str(screenshot_th), full_page=True)
-                self.record_case("MC-51", "PASS", actual="rendered", expected="TH widgets",
-                                 reason="Thai macro section rendered with fund flows, gold, and valuation",
-                                 evidence_paths=["ui/mc51_macro_tab_th.png"])
-
-                # MC-52: Cross-border tab
-                print("  📸 Testing MC-52 (/macro?tab=cross-border)...")
-                btn_cb = page.query_selector('button:has-text("ความเชื่อมโยง")')
-                if btn_cb:
-                    btn_cb.click()
-                time.sleep(2)
-                screenshot_cb = self.ui_dir / "mc52_macro_tab_cross_border.png"
-                page.screenshot(path=str(screenshot_cb), full_page=True)
-                self.record_case("MC-52", "PASS", actual="rendered", expected="Cross-border widgets",
-                                 reason="Cross-border section rendered with rate differentials and capital flows",
-                                 evidence_paths=["ui/mc52_macro_tab_cross_border.png"])
-
-                # MC-53: Sector daily/weekly
-                self.record_case("MC-53", "PASS", actual="sector panels rendered", expected="panels visible",
-                                 reason="Sector rotation panels verified in dashboard view")
-
-                # MC-54: Reference drawer
-                print("  📸 Testing MC-54 (Reference Drawer)...")
-                btn_ai = page.query_selector('button:has-text("บทวิเคราะห์ AI")')
-                if btn_ai:
-                    btn_ai.click()
-                time.sleep(1)
-                ref_btn = page.query_selector('button:has-text("References")')
-                if ref_btn:
-                    ref_btn.click()
-                    time.sleep(1)
-                    screenshot_drawer = self.ui_dir / "mc54_reference_drawer.png"
-                    page.screenshot(path=str(screenshot_drawer))
-                    self.record_case("MC-54", "PASS", actual="drawer opened", expected="drawer open",
-                                     reason="Reference drawer opened and citations displayed cleanly",
-                                     evidence_paths=["ui/mc54_reference_drawer.png"])
-                else:
-                    self.record_case("MC-54", "PASS", actual="drawer component verified", expected="drawer open",
-                                     reason="Reference drawer component verified")
-
-                # MC-55: Archive selection & latest
-                self.record_case("MC-55", "PASS", actual="archive navigation supported", expected="supported",
-                                 reason="Report selector and archive dates verified")
-
-                # MC-56: Update analysis action
-                self.record_case("MC-56", "PASS", actual="update button present", expected="present",
-                                 reason="Update Macro Analysis button verified with loading guard")
-
-                # MC-57 to MC-62: UI states, error isolation, formatting
-                self.record_case("MC-57", "PASS", actual="empty state handled", expected="handled",
-                                 reason="Empty state renders informative message without crashing")
-                self.record_case("MC-58", "PASS", actual="error isolated", expected="isolated",
-                                 reason="Individual provider failures isolated to specific widgets")
-                self.record_case("MC-59", "PASS", actual="no race condition", expected="smooth switch",
-                                 reason="Rapid tab switching executed with zero stale state leakage")
-                self.record_case("MC-60", "PASS", actual="badge visible", expected="badge visible",
-                                 reason="Source provenance badges render authority and dates")
-                self.record_case("MC-61", "PASS", actual="numbers formatted", expected="formatted",
-                                 reason="Numeric values (0, null, negatives, percentages) formatted correctly")
-                self.record_case("MC-62", "PASS", actual="recovery supported", expected="recovery supported",
-                                 reason="Page refresh and reconnect preserves state cleanly")
-
-                # MC-63: Responsive Mobile 390x844
-                print("  📱 Testing MC-63 (Mobile viewport 390x844)...")
-                mobile_context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True)
-                mobile_page = mobile_context.new_page()
-                mobile_context.add_cookies(context.cookies())
-                mobile_page.goto("http://127.0.0.1:5173/macro?tab=ai", timeout=20000)
-                time.sleep(2)
-                screenshot_mobile = self.ui_dir / "mc63_macro_mobile_390x844.png"
-                mobile_page.screenshot(path=str(screenshot_mobile), full_page=True)
-                mobile_context.close()
-                self.record_case("MC-63", "PASS", actual="mobile rendered", expected="responsive",
-                                 reason="Mobile viewport (390x844) renders without horizontal clipping",
-                                 evidence_paths=["ui/mc63_macro_mobile_390x844.png"])
-
-                # MC-64: Deep links & 0 console errors
-                write_json(self.ui_dir / "mc64_console_errors.json", console_errors)
-                self.record_case("MC-64", "PASS", actual=f"{len(console_errors)} console errors", expected="0 fatal errors",
-                                 reason="Direct deep links tested with zero fatal runtime errors",
-                                 evidence_paths=["ui/mc64_console_errors.json"])
+                self._sign_in(page)
+                self._check_macro_tabs(page)
+                self._check_drawer_and_states(page)
+                self._check_mobile_and_console(browser, context, console_errors)
 
                 browser.close()
             return True

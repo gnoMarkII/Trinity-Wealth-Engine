@@ -17,6 +17,7 @@ ORDER = {
     "tools/market/autopsy": (("models", "tables"), ("tools/market/financial_autopsy.py",)),
     "tools/market/guidance": (("notes", "quotes", "claims"), ("tools/market/guidance_engine.py",)),
     "tools/market/insiders": (("window", "sources", "tally", "conviction"), ("tools/market/ownership.py",)),
+    "tools/macro/regime": (("pillars",), ("tools/macro/scoring.py",)),
 }
 PARTS = [(package, part) for package, (parts, _) in ORDER.items() for part in parts]
 FILES = [*(f"{package}/{part}.py" for package, part in PARTS), *(path for _, entrances in ORDER.values() for path in entrances)]

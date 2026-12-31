@@ -1097,8 +1097,8 @@ class MacroStrategyDirection(BaseModel):
             ]
         return type(self).model_validate(data)
 
-    @model_validator(mode='after')
-    def validate_portfolio_conviction(self) -> 'MacroStrategyDirection':
+    def _clean_texts(self) -> None:
+        """Take out sources the AI made up and check numbers against the observables."""
         old_cr = self.conviction_rationale
         self.conviction_rationale = _clean_hallucinated_attributions(self.conviction_rationale)
         cleaned_att = (old_cr != self.conviction_rationale)
@@ -1143,6 +1143,8 @@ class MacroStrategyDirection(BaseModel):
         if cleaned_att:
             _add_warning_idempotent(self.validation_warnings, str(WarningMessage(HALLUCINATED_ATTRIBUTION_CLEANED)))
 
+    def _check_regime_evidence(self) -> None:
+        """Evidence may cite only observables that are valid."""
         if self.observable_registry and not self.source_files:
             self.source_files = []
             for obs in self.observable_registry.values():
@@ -1185,6 +1187,8 @@ class MacroStrategyDirection(BaseModel):
                     if valid_ev_files:
                         ev.source_refs = sorted(list(set(ev.source_refs or []) | set(valid_ev_files)))
 
+    def _apply_stale_data(self) -> None:
+        """Late data lowers the conviction, unless two valid leading indicators are cited."""
         was_stale = any(
             "STALE_DATA_DEGRADATION" in str(w) or "ข้อมูลล่าช้า" in str(w) or "Stale Data Degradation:" in str(w)
             for w in self.validation_warnings
@@ -1217,6 +1221,8 @@ class MacroStrategyDirection(BaseModel):
             elif is_exempt_from_stale and was_stale and self.conviction_level == "low":
                 self.conviction_level = "medium"
 
+    def _check_asset_sources(self) -> None:
+        """Keep valid references and lift the single-source penalty when a second source agrees."""
         for a in self.asset_allocation:
             logger.debug(f"[DEBUG] asset={a.asset_class} observable_refs={a.observable_refs}")
             bucket = a.asset_bucket
@@ -1246,6 +1252,8 @@ class MacroStrategyDirection(BaseModel):
                 if was_single and a.confidence == "medium" and not _asset_has_downgrade_warning(a):
                     a.confidence = "high"
 
+    def _check_policy_rate_spread(self) -> None:
+        """A US-Thai rate gap may be named only when a valid one is in the registry."""
         # AG-215: Check whether valid policy rate spread observable exists in registry.
         # Only enforce once an observable_registry has actually been supplied (non-empty or
         # explicitly passed via model_validate/revalidate_with_registry), so initial LLM
@@ -1304,6 +1312,8 @@ class MacroStrategyDirection(BaseModel):
                         _add_warning_idempotent(self.validation_warnings, str(WarningMessage(FX_SPREAD_DATA_UNAVAILABLE)))
                         _normalize_why_not_high(a)
 
+    def _drop_unsupported_ideas(self) -> None:
+        """Pair trades and risk plans without numbers to act on are left out."""
         valid_pair_trades = []
         dropped_pair_trades = 0
         for pt in self.pair_trades:
@@ -1339,6 +1349,8 @@ class MacroStrategyDirection(BaseModel):
         if dropped_risk_scenarios > 0:
             _add_warning_idempotent(self.validation_warnings, str(WarningMessage(GRACEFUL_DROP_RISK_SCENARIOS, {"count": str(dropped_risk_scenarios)})))
 
+    def _fill_source_refs(self) -> None:
+        """Name the source files of each asset, and lower its confidence when they were only inferred."""
         for a in self.asset_allocation:
             if a.confidence != "low" and not a.observable_refs:
                 _add_warning_idempotent(
@@ -1378,9 +1390,8 @@ class MacroStrategyDirection(BaseModel):
                     _add_warning_idempotent(a.validation_warnings, msg)
                     _add_warning_idempotent(self.validation_warnings, msg)
 
-        from schemas.contradiction_hook import run_contradiction_validators
-        run_contradiction_validators(self)
-
+    def _check_coverage(self) -> None:
+        """All five asset groups should be there, and each says why it is not HIGH."""
         if self.asset_allocation is not None:
             core_buckets = {"equities", "fixed_income", "commodities", "fx", "cash"}
             present_buckets = {
@@ -1403,9 +1414,8 @@ class MacroStrategyDirection(BaseModel):
             elif _asset_has_downgrade_warning(a) or _why_not_high_is_weak(a):
                 _normalize_why_not_high(a)
 
-        if not self.asset_allocation:
-            return self
-
+    def _settle_conviction(self) -> None:
+        """Low when half of the assets are weak, and the text may not claim more than the level."""
         low_conf_count = sum(1 for a in self.asset_allocation if a.confidence == "low" or not _has_hard_data_numbers(a.supporting_data))
         if len(self.asset_allocation) > 0 and (low_conf_count / len(self.asset_allocation)) >= 0.5:
             self.conviction_level = "low"
@@ -1426,5 +1436,25 @@ class MacroStrategyDirection(BaseModel):
             for high_term in ["ความเชื่อมั่นระดับสูง", "ความมั่นใจระดับสูง", "high conviction"]:
                 if high_term in self.conviction_rationale.lower() or high_term in self.conviction_rationale:
                     _add_warning_idempotent(self.validation_warnings, str(WarningMessage(CONVICTION_CONTRADICTION)))
+
+    @model_validator(mode='after')
+    def validate_portfolio_conviction(self) -> 'MacroStrategyDirection':
+        self._clean_texts()
+        self._check_regime_evidence()
+        self._apply_stale_data()
+        self._check_asset_sources()
+        self._check_policy_rate_spread()
+        self._drop_unsupported_ideas()
+        self._fill_source_refs()
+
+        from schemas.contradiction_hook import run_contradiction_validators
+        run_contradiction_validators(self)
+
+        self._check_coverage()
+
+        if not self.asset_allocation:
+            return self
+
+        self._settle_conviction()
 
         return self

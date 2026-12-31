@@ -50,25 +50,10 @@ def _find_dgs10_in_observables(observables: list[MarketObservable]) -> tuple[Opt
     return None, None
 
 
-def build_valuation_observables(
-    existing_observables: Optional[list[MarketObservable]] = None,
-    ticker_info_getter: Optional[Callable[[str], dict[str, Any]]] = None,
-    dgs10_value: Optional[float] = None,
-) -> list[MarketObservable]:
-    """
-    Build Equity Risk Premium (ERP), Forward Earnings Yield, and isolation for Trailing P/E.
-    Strict lookup order: ^GSPC -> SPY -> VOO.
-    Only forwardPE is used for ERP and Forward Earnings Yield.
-    If forwardPE is missing, sets ERP.is_valid = False and fallback to trailingPE as a separate observable.
-    """
-    if existing_observables is None:
-        existing_observables = []
-    if ticker_info_getter is None:
-        ticker_info_getter = _default_ticker_info_getter
-
-    today_str = datetime.now().strftime("%Y-%m-%d")
-    results: list[MarketObservable] = []
-
+def _resolve_dgs10(
+    existing_observables: list[MarketObservable], dgs10_value: Optional[float],
+) -> tuple[float, str, str, bool]:
+    """The 10-year Treasury yield: given, else from the snapshot, else from FRED, else a fixed number that is marked as such."""
     # 1. Resolve 10Y Treasury Yield (DGS10)
     resolved_dgs10 = dgs10_value
     dgs10_obs_id: Optional[str] = None
@@ -98,7 +83,14 @@ def build_valuation_observables(
     dgs10_is_fallback = provider_source == "Static Fallback"
     if not dgs10_obs_id:
         dgs10_obs_id = f"obs_fred_dgs10_{datetime.now().strftime('%Y%m%d')}"
+    return resolved_dgs10, dgs10_obs_id, provider_source, dgs10_is_fallback
 
+
+def _add_dgs10(
+    existing_observables: list[MarketObservable], today_str: str, results: list[MarketObservable],
+    resolved_dgs10: float, dgs10_obs_id: str, provider_source: str,
+) -> None:
+    """Always there, so that later tools (e.g. dcf_valuation) can find it."""
     # Always ensure standalone DGS10 observable is appended so downstream tools (e.g. dcf_valuation) can find it
     if not any(o.observable_id == dgs10_obs_id for o in existing_observables):
         obs_dgs10 = MarketObservable(
@@ -119,6 +111,11 @@ def build_valuation_observables(
         )
         results.append(obs_dgs10)
 
+
+def _find_forward_pe(
+    ticker_info_getter: Callable[[str], dict[str, Any]],
+) -> tuple[Optional[float], str, bool, Optional[float], str]:
+    """Forward P/E of the index or an index fund, else of its largest companies together."""
     # 2. Strict lookup order for Forward P/E
     lookup_order = ["^GSPC", "SPY", "VOO"]
     forward_pe: Optional[float] = None
@@ -167,120 +164,165 @@ def build_valuation_observables(
             is_proxy = True
             symbol_used = f"S&P 500 Top Holdings Consensus Proxy ({len(proxy_fpes)} stocks)"
             log.info("Computed S&P 500 Consensus Proxy Forward P/E: %.2f from %d stocks", forward_pe, len(proxy_fpes))
+    return forward_pe, symbol_used, is_proxy, trailing_pe, trailing_symbol_used
+
+
+def _add_forward_yields(
+    today_str: str, results: list[MarketObservable], resolved_dgs10: float, dgs10_obs_id: str, provider_source: str,
+    dgs10_is_fallback: bool, forward_pe: float, symbol_used: str, is_proxy: bool,
+) -> None:
+    """Forward earnings yield and what it pays above the 10-year Treasury."""
+    ey_decimal = 1.0 / forward_pe
+    ey_pct = ey_decimal * 100.0
+    dgs10_decimal = resolved_dgs10 / 100.0
+    erp_decimal = ey_decimal - dgs10_decimal
+    erp_pct = erp_decimal * 100.0
+    valuation_confidence = "low" if is_proxy else "high"
+    proxy_note = "Equal-weight harmonic-mean forward P/E of top S&P 500 holdings, not the index itself" if is_proxy else ""
+
+    # Forward Earnings Yield Observable
+    obs_ey = MarketObservable(
+        observable_id="obs_ey_gspc",
+        asset_bucket="equities",
+        region="US",
+        indicator="S&P 500 Forward Earnings Yield",
+        value=f"{ey_pct:.2f}",
+        unit="%",
+        observed_at=today_str,
+        source_file="valuation.py",
+        provider=f"Yahoo Finance ({symbol_used})",
+        confidence=valuation_confidence,
+        is_valid=True,
+        observable_type="valuation",
+        calculation_method="1 / ForwardPE",
+        metadata={
+            "forward_pe": round(forward_pe, 2),
+            "earnings_yield_decimal": round(ey_decimal, 6),
+            "earnings_yield_pct": round(ey_pct, 2),
+            "symbol_used": symbol_used,
+            "is_proxy": is_proxy,
+            **({"proxy_note": proxy_note} if is_proxy else {}),
+        }
+    )
+    results.append(obs_ey)
+
+    # Equity Risk Premium (ERP) Observable
+    obs_erp = MarketObservable(
+        observable_id="obs_erp_gspc",
+        asset_bucket="equities",
+        region="US",
+        indicator="S&P 500 Equity Risk Premium (ERP)",
+        value=f"{erp_pct:.2f}",
+        unit="%",
+        observed_at=today_str,
+        source_file="valuation.py",
+        provider=f"Yahoo Finance ({symbol_used}) & {provider_source} (DGS10)",
+        # Fail closed: an ERP built on the static offline DGS10 is not a market reading.
+        confidence="low" if dgs10_is_fallback else valuation_confidence,
+        is_valid=not dgs10_is_fallback,
+        status="unverified" if dgs10_is_fallback else "verified",
+        stale_reason="DGS10 unavailable — ERP not computed from a live 10Y yield" if dgs10_is_fallback else "",
+        observable_type="valuation",
+        calculation_method="(1 / ForwardPE) - 10Y Treasury Yield",
+        input_observable_ids=["obs_ey_gspc"] + ([dgs10_obs_id] if dgs10_obs_id else []),
+        metadata={
+            "forward_pe": round(forward_pe, 2),
+            "dgs10": round(resolved_dgs10, 2),
+            "erp_decimal": round(erp_decimal, 6),
+            "erp_pct": round(erp_pct, 2),
+            "threshold_decimal": VALUATION_RICH_ERP_THRESHOLD,
+            "is_rich": erp_decimal < VALUATION_RICH_ERP_THRESHOLD,
+            "symbol_used": symbol_used,
+            "is_proxy": is_proxy,
+            "dgs10_source": provider_source,
+        }
+    )
+    results.append(obs_erp)
+
+
+def _add_missing_premium(
+    today_str: str, results: list[MarketObservable], trailing_pe: Optional[float], trailing_symbol_used: str,
+) -> None:
+    """Without a forward P/E there is no premium; the trailing P/E is shown on its own."""
+    # Safe Fallback State when Forward P/E is missing
+    log.warning("Forward P/E missing across ^GSPC, SPY, VOO. Setting ERP.is_valid = False.")
+    obs_erp_invalid = MarketObservable(
+        observable_id="obs_erp_gspc",
+        asset_bucket="equities",
+        region="US",
+        indicator="S&P 500 Equity Risk Premium (ERP)",
+        value="N/A",
+        unit="%",
+        observed_at=today_str,
+        source_file="valuation.py",
+        provider="Yahoo Finance",
+        confidence="low",
+        is_valid=False,
+        stale_reason="Missing forwardPE from all benchmark symbols (^GSPC, SPY, VOO)",
+        observable_type="valuation",
+        calculation_method="(1 / ForwardPE) - 10Y Treasury Yield",
+        metadata={"threshold_decimal": VALUATION_RICH_ERP_THRESHOLD}
+    )
+    results.append(obs_erp_invalid)
+
+    # If Trailing P/E exists, isolate it as a separate observable without using it for ERP
+    if trailing_pe is not None and trailing_pe > 0:
+        obs_tpe = MarketObservable(
+            observable_id="obs_trailing_pe_gspc",
+            asset_bucket="equities",
+            region="US",
+            indicator="S&P 500 Trailing P/E Ratio",
+            value=f"{trailing_pe:.2f}",
+            unit="ratio",
+            observed_at=today_str,
+            source_file="valuation.py",
+            provider=f"Yahoo Finance ({trailing_symbol_used})",
+            confidence="medium",
+            is_valid=True,
+            observable_type="valuation",
+            calculation_method="Trailing P/E from Yahoo Finance",
+            metadata={
+                "trailing_pe": round(trailing_pe, 2),
+                "symbol_used": trailing_symbol_used,
+                "note": "Isolated trailing P/E; NOT used for ERP or forward valuation calculations."
+            }
+        )
+        results.append(obs_tpe)
+
+
+def build_valuation_observables(
+    existing_observables: Optional[list[MarketObservable]] = None,
+    ticker_info_getter: Optional[Callable[[str], dict[str, Any]]] = None,
+    dgs10_value: Optional[float] = None,
+) -> list[MarketObservable]:
+    """
+    Build Equity Risk Premium (ERP), Forward Earnings Yield, and isolation for Trailing P/E.
+    Strict lookup order: ^GSPC -> SPY -> VOO.
+    Only forwardPE is used for ERP and Forward Earnings Yield.
+    If forwardPE is missing, sets ERP.is_valid = False and fallback to trailingPE as a separate observable.
+    """
+    if existing_observables is None:
+        existing_observables = []
+    if ticker_info_getter is None:
+        ticker_info_getter = _default_ticker_info_getter
+
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    results: list[MarketObservable] = []
+
+    resolved_dgs10, dgs10_obs_id, provider_source, dgs10_is_fallback = _resolve_dgs10(
+        existing_observables, dgs10_value,
+    )
+    _add_dgs10(existing_observables, today_str, results, resolved_dgs10, dgs10_obs_id, provider_source)
+    forward_pe, symbol_used, is_proxy, trailing_pe, trailing_symbol_used = _find_forward_pe(ticker_info_getter)
 
     # 3. Create Observables based on rules
     if forward_pe is not None and forward_pe > 0:
-        ey_decimal = 1.0 / forward_pe
-        ey_pct = ey_decimal * 100.0
-        dgs10_decimal = resolved_dgs10 / 100.0
-        erp_decimal = ey_decimal - dgs10_decimal
-        erp_pct = erp_decimal * 100.0
-        valuation_confidence = "low" if is_proxy else "high"
-        proxy_note = "Equal-weight harmonic-mean forward P/E of top S&P 500 holdings, not the index itself" if is_proxy else ""
-
-        # Forward Earnings Yield Observable
-        obs_ey = MarketObservable(
-            observable_id="obs_ey_gspc",
-            asset_bucket="equities",
-            region="US",
-            indicator="S&P 500 Forward Earnings Yield",
-            value=f"{ey_pct:.2f}",
-            unit="%",
-            observed_at=today_str,
-            source_file="valuation.py",
-            provider=f"Yahoo Finance ({symbol_used})",
-            confidence=valuation_confidence,
-            is_valid=True,
-            observable_type="valuation",
-            calculation_method="1 / ForwardPE",
-            metadata={
-                "forward_pe": round(forward_pe, 2),
-                "earnings_yield_decimal": round(ey_decimal, 6),
-                "earnings_yield_pct": round(ey_pct, 2),
-                "symbol_used": symbol_used,
-                "is_proxy": is_proxy,
-                **({"proxy_note": proxy_note} if is_proxy else {}),
-            }
+        _add_forward_yields(
+            today_str, results, resolved_dgs10, dgs10_obs_id, provider_source, dgs10_is_fallback, forward_pe,
+            symbol_used, is_proxy,
         )
-        results.append(obs_ey)
-
-        # Equity Risk Premium (ERP) Observable
-        obs_erp = MarketObservable(
-            observable_id="obs_erp_gspc",
-            asset_bucket="equities",
-            region="US",
-            indicator="S&P 500 Equity Risk Premium (ERP)",
-            value=f"{erp_pct:.2f}",
-            unit="%",
-            observed_at=today_str,
-            source_file="valuation.py",
-            provider=f"Yahoo Finance ({symbol_used}) & {provider_source} (DGS10)",
-            # Fail closed: an ERP built on the static offline DGS10 is not a market reading.
-            confidence="low" if dgs10_is_fallback else valuation_confidence,
-            is_valid=not dgs10_is_fallback,
-            status="unverified" if dgs10_is_fallback else "verified",
-            stale_reason="DGS10 unavailable — ERP not computed from a live 10Y yield" if dgs10_is_fallback else "",
-            observable_type="valuation",
-            calculation_method="(1 / ForwardPE) - 10Y Treasury Yield",
-            input_observable_ids=["obs_ey_gspc"] + ([dgs10_obs_id] if dgs10_obs_id else []),
-            metadata={
-                "forward_pe": round(forward_pe, 2),
-                "dgs10": round(resolved_dgs10, 2),
-                "erp_decimal": round(erp_decimal, 6),
-                "erp_pct": round(erp_pct, 2),
-                "threshold_decimal": VALUATION_RICH_ERP_THRESHOLD,
-                "is_rich": erp_decimal < VALUATION_RICH_ERP_THRESHOLD,
-                "symbol_used": symbol_used,
-                "is_proxy": is_proxy,
-                "dgs10_source": provider_source,
-            }
-        )
-        results.append(obs_erp)
     else:
-        # Safe Fallback State when Forward P/E is missing
-        log.warning("Forward P/E missing across ^GSPC, SPY, VOO. Setting ERP.is_valid = False.")
-        obs_erp_invalid = MarketObservable(
-            observable_id="obs_erp_gspc",
-            asset_bucket="equities",
-            region="US",
-            indicator="S&P 500 Equity Risk Premium (ERP)",
-            value="N/A",
-            unit="%",
-            observed_at=today_str,
-            source_file="valuation.py",
-            provider="Yahoo Finance",
-            confidence="low",
-            is_valid=False,
-            stale_reason="Missing forwardPE from all benchmark symbols (^GSPC, SPY, VOO)",
-            observable_type="valuation",
-            calculation_method="(1 / ForwardPE) - 10Y Treasury Yield",
-            metadata={"threshold_decimal": VALUATION_RICH_ERP_THRESHOLD}
-        )
-        results.append(obs_erp_invalid)
-
-        # If Trailing P/E exists, isolate it as a separate observable without using it for ERP
-        if trailing_pe is not None and trailing_pe > 0:
-            obs_tpe = MarketObservable(
-                observable_id="obs_trailing_pe_gspc",
-                asset_bucket="equities",
-                region="US",
-                indicator="S&P 500 Trailing P/E Ratio",
-                value=f"{trailing_pe:.2f}",
-                unit="ratio",
-                observed_at=today_str,
-                source_file="valuation.py",
-                provider=f"Yahoo Finance ({trailing_symbol_used})",
-                confidence="medium",
-                is_valid=True,
-                observable_type="valuation",
-                calculation_method="Trailing P/E from Yahoo Finance",
-                metadata={
-                    "trailing_pe": round(trailing_pe, 2),
-                    "symbol_used": trailing_symbol_used,
-                    "note": "Isolated trailing P/E; NOT used for ERP or forward valuation calculations."
-                }
-            )
-            results.append(obs_tpe)
+        _add_missing_premium(today_str, results, trailing_pe, trailing_symbol_used)
 
     return results
 

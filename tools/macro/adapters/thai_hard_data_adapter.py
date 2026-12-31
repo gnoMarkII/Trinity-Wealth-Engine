@@ -171,21 +171,7 @@ def _is_previous_period(old_period: Optional[str], new_period: Optional[str]) ->
     return bool(old_idx and new_idx and old_idx[0] == new_idx[0] and new_idx[1] - old_idx[1] == 1)
 
 
-def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHardDataRecord]:
-    """Refresh and synchronize Thai macroeconomic indicators from official and live feeds.
-
-    1. Loads current official ground truth records from disk.
-    2. Pulls live MOF Public Debt and Debt-to-GDP from dataservices.mof.go.th (Keyless Open CSV).
-    3. Pulls live BoT Policy Rate from BIS SDMX REST API and the ThaiBMA yield curve.
-    4. Pulls headline/core CPI from MOC (TPSO), falling back to BIS for headline CPI.
-    5. Pulls MPI from OIE and Real GDP from NESDC (both keyless workbooks).
-    6. Keeps any stored record that is newer than its feed, then persists atomically.
-    Each feed fails independently: a failure keeps the stored record for that series.
-    """
-    target_path = store_path or DEFAULT_HARD_DATA_PATH
-    records = load_default_thai_records(target_path)
-    previous_records = dict(records)
-
+def _sync_public_debt(records: dict[str, ThaiHardDataRecord]) -> None:
     # 1. Sync live MOF Public Debt
     try:
         from tools.market.terminal_v2.adapters.mof_th_adapter import MofThailandAdapter
@@ -222,6 +208,8 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
     except Exception as exc:
         log.warning(f"Could not refresh live MOF public debt in sync_thai_macro_data: {exc}")
 
+
+def _sync_policy_rate(records: dict[str, ThaiHardDataRecord]) -> None:
     # 2. Sync live BoT Policy Rate from BIS SDMX
     try:
         from tools.market.terminal_v2.adapters.bis_adapter import BisPolicyRatesHttpAdapter
@@ -252,6 +240,8 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
     except Exception as exc:
         log.warning(f"Could not refresh live BoT policy rate from BIS in sync_thai_macro_data: {exc}")
 
+
+def _sync_yield_curve(records: dict[str, ThaiHardDataRecord]) -> None:
     # 3. Sync live Thai Government Bond Yield Curve from ThaiBMA
     try:
         from tools.market.terminal_v2.adapters.thaibma_adapter import ThaiBmaPublicAdapter
@@ -313,6 +303,8 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
     except Exception as exc:
         log.warning(f"Could not refresh live ThaiBMA yield curve in sync_thai_macro_data: {exc}")
 
+
+def _sync_cpi(records: dict[str, ThaiHardDataRecord]) -> None:
     # 4. Headline + Core CPI YoY from MOC/TPSO (fresher than BIS; undocumented site API)
     tpso_payload = None
     try:
@@ -339,6 +331,8 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
         except Exception as exc:
             log.warning(f"Could not refresh live Thailand CPI YoY from BIS SDMX in sync_thai_macro_data: {exc}")
 
+
+def _sync_production_and_gdp(records: dict[str, ThaiHardDataRecord]) -> None:
     # 6. MPI YoY from OIE workbook (Keyless)
     try:
         from tools.macro.adapters.oie_mpi_adapter import OieMpiHttpAdapter
@@ -353,10 +347,10 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
     except Exception as exc:
         log.warning("[THAI SYNC] | skip TH_REAL_GDP from NESDC | %s", exc)
 
-    # Every successful feed builds a new record object; if none did (offline,
-    # all upstreams down) this was not a sync and last_synced_at must not move.
-    fed_any = any(records.get(k) is not previous_records.get(k) for k in records)
 
+def _keep_newer_records(
+    records: dict[str, ThaiHardDataRecord], previous_records: dict[str, ThaiHardDataRecord],
+) -> None:
     # A live feed can lag the stored record (e.g. MOF CSV still on an older month);
     # never replace a newer observation with an older one.
     for series_id, old in previous_records.items():
@@ -377,6 +371,8 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
                     series_id, old.period, old.value, new.prev,
                 )
 
+
+def _save_records(target_path: Path, records: dict[str, ThaiHardDataRecord], fed_any: bool) -> None:
     # 8. Persist updated records atomically
     try:
         from tools._atomic_io import _atomic_write_to
@@ -392,6 +388,35 @@ def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHar
         _atomic_write_to(target_path, json.dumps(dump_data, ensure_ascii=False, indent=2))
     except Exception as exc:
         log.warning(f"Could not save synced Thai hard data to {target_path}: {exc}")
+
+
+def sync_thai_macro_data(store_path: Optional[Path] = None) -> dict[str, ThaiHardDataRecord]:
+    """Refresh and synchronize Thai macroeconomic indicators from official and live feeds.
+
+    1. Loads current official ground truth records from disk.
+    2. Pulls live MOF Public Debt and Debt-to-GDP from dataservices.mof.go.th (Keyless Open CSV).
+    3. Pulls live BoT Policy Rate from BIS SDMX REST API and the ThaiBMA yield curve.
+    4. Pulls headline/core CPI from MOC (TPSO), falling back to BIS for headline CPI.
+    5. Pulls MPI from OIE and Real GDP from NESDC (both keyless workbooks).
+    6. Keeps any stored record that is newer than its feed, then persists atomically.
+    Each feed fails independently: a failure keeps the stored record for that series.
+    """
+    target_path = store_path or DEFAULT_HARD_DATA_PATH
+    records = load_default_thai_records(target_path)
+    previous_records = dict(records)
+
+    _sync_public_debt(records)
+    _sync_policy_rate(records)
+    _sync_yield_curve(records)
+    _sync_cpi(records)
+    _sync_production_and_gdp(records)
+
+    # Every successful feed builds a new record object; if none did (offline,
+    # all upstreams down) this was not a sync and last_synced_at must not move.
+    fed_any = any(records.get(k) is not previous_records.get(k) for k in records)
+
+    _keep_newer_records(records, previous_records)
+    _save_records(target_path, records, fed_any)
 
     return records
 
@@ -502,6 +527,30 @@ class ThaiHardDataStoreAdapter:
             "last_refreshed_at": snapshot.get("last_refreshed_at"),
             "last_synced_at": snapshot.get("last_synced_at"),
         }
+
+
+def _exclude_stale(
+    today_str: str, observables: list[MarketObservable], records_by_id: dict[str, Optional[ThaiHardDataRecord]],
+) -> None:
+    """Keep the real observation date; a record that is too old or has no date is not scored."""
+    for observable in observables:
+        record = records_by_id.get(observable.observable_id)
+        if record is None or not observable.is_valid:
+            continue
+        observed_at = _to_iso_date(record.observed_at, "1970-01-01")
+        observable.observed_at = observed_at
+        observable.metadata["frequency"] = record.frequency
+        try:
+            age = (datetime.strptime(today_str, "%Y-%m-%d") - datetime.strptime(observed_at, "%Y-%m-%d")).days
+            cutoff = freshness_cutoff_days(record.series_id, record.frequency)
+            reason = "Missing real observation date" if observed_at == "1970-01-01" else "Observation date is in the future" if age < 0 else f"Observation exceeds {cutoff}-day freshness window ({age} days)" if age > cutoff else ""
+        except ValueError:
+            reason = "Invalid observation date"
+        if reason:
+            observable.is_valid = False
+            observable.confidence = "low"
+            observable.status = "stale" if "exceeds" in reason else "unverified"
+            observable.stale_reason = reason
 
 
 class ThaiHardDataAdapter:
@@ -910,10 +959,7 @@ class ThaiHardDataAdapter:
             gaps.append(f"{cpi.indicator_name} ({cpi.source_authority})")
         return gaps
 
-    def as_observables(self, as_of_date: Optional[str] = None) -> list[MarketObservable]:
-        today_str = as_of_date or datetime.now().strftime("%Y-%m-%d")
-        observables: list[MarketObservable] = []
-
+    def _add_gdp(self, today_str: str, observables: list[MarketObservable]) -> ThaiHardDataRecord:
         # 1. Real GDP
         gdp = self.get_thai_gdp_status()
         gdp_meta: dict[str, Any] = {}
@@ -942,7 +988,9 @@ class ThaiHardDataAdapter:
             period=gdp.period,
             metadata=gdp_meta,
         ))
+        return gdp
 
+    def _add_cpi(self, today_str: str, observables: list[MarketObservable]) -> ThaiHardDataRecord:
         # 2. Headline CPI
         cpi = self.get_thai_cpi_status()
         cpi_meta: dict[str, Any] = {}
@@ -971,7 +1019,9 @@ class ThaiHardDataAdapter:
             period=cpi.period,
             metadata=cpi_meta,
         ))
+        return cpi
 
+    def _add_core_cpi(self, today_str: str, observables: list[MarketObservable]) -> ThaiHardDataRecord:
         # 3. Core CPI (Diagnostic)
         core_cpi = self.get_thai_core_cpi_status()
         if core_cpi.is_verified and core_cpi.value is not None:
@@ -997,7 +1047,9 @@ class ThaiHardDataAdapter:
                 period=core_cpi.period,
                 metadata=core_meta,
             ))
+        return core_cpi
 
+    def _add_mpi(self, today_str: str, observables: list[MarketObservable]) -> ThaiHardDataRecord:
         # 4. Manufacturing Production Index (OIE MPI - Corroboration)
         mpi = self.get_thai_mpi_status()
         if mpi.is_verified and mpi.value is not None:
@@ -1023,7 +1075,11 @@ class ThaiHardDataAdapter:
                 period=mpi.period,
                 metadata=mpi_meta,
             ))
+        return mpi
 
+    def _add_public_debt(
+        self, today_str: str, observables: list[MarketObservable],
+    ) -> tuple[ThaiHardDataRecord, ThaiHardDataRecord]:
         # 5. Public Debt & Debt to GDP (MOF)
         debt = self.get_thai_public_debt_status()
         if debt.is_verified and debt.value is not None:
@@ -1066,7 +1122,9 @@ class ThaiHardDataAdapter:
                     "is_within_limit": debt_gdp.value <= 70.0,
                 },
             ))
+        return debt, debt_gdp
 
+    def _add_policy_rate(self, today_str: str, observables: list[MarketObservable]) -> ThaiHardDataRecord:
         # 6. Policy Rate (BOT)
         policy_rate = self.get_thai_policy_rate_status()
         if policy_rate.is_verified and policy_rate.value is not None:
@@ -1087,7 +1145,11 @@ class ThaiHardDataAdapter:
                 period=policy_rate.period,
                 metadata={"val": policy_rate.value, "prev": policy_rate.prev, "ma": policy_rate.ma},
             ))
+        return policy_rate
 
+    def _add_yield_curve(
+        self, today_str: str, observables: list[MarketObservable],
+    ) -> tuple[Optional[ThaiHardDataRecord], Optional[ThaiHardDataRecord], Optional[ThaiHardDataRecord]]:
         # 7. Thai Yield Curve & Spread (ThaiBMA / Authorized Export)
         curve_data = self.get_thai_yield_curve_status()
         y2 = curve_data.get("2Y")
@@ -1159,6 +1221,19 @@ class ThaiHardDataAdapter:
                 status=spread.status,
                 stale_reason=spread.gap_reason,
             ))
+        return y2, y10, spread
+
+    def as_observables(self, as_of_date: Optional[str] = None) -> list[MarketObservable]:
+        today_str = as_of_date or datetime.now().strftime("%Y-%m-%d")
+        observables: list[MarketObservable] = []
+
+        gdp = self._add_gdp(today_str, observables)
+        cpi = self._add_cpi(today_str, observables)
+        core_cpi = self._add_core_cpi(today_str, observables)
+        mpi = self._add_mpi(today_str, observables)
+        debt, debt_gdp = self._add_public_debt(today_str, observables)
+        policy_rate = self._add_policy_rate(today_str, observables)
+        y2, y10, spread = self._add_yield_curve(today_str, observables)
 
         # A locally verified record may become stale between refreshes. Preserve
         # its real observation date and exclude stale/missing dates from scoring.
@@ -1170,22 +1245,5 @@ class ThaiHardDataAdapter:
             "obs_th_gov_yield_2y": y2, "obs_th_gov_yield_10y": y10,
             "obs_th_gov_10y_2y_spread": spread,
         }
-        for observable in observables:
-            record = records_by_id.get(observable.observable_id)
-            if record is None or not observable.is_valid:
-                continue
-            observed_at = _to_iso_date(record.observed_at, "1970-01-01")
-            observable.observed_at = observed_at
-            observable.metadata["frequency"] = record.frequency
-            try:
-                age = (datetime.strptime(today_str, "%Y-%m-%d") - datetime.strptime(observed_at, "%Y-%m-%d")).days
-                cutoff = freshness_cutoff_days(record.series_id, record.frequency)
-                reason = "Missing real observation date" if observed_at == "1970-01-01" else "Observation date is in the future" if age < 0 else f"Observation exceeds {cutoff}-day freshness window ({age} days)" if age > cutoff else ""
-            except ValueError:
-                reason = "Invalid observation date"
-            if reason:
-                observable.is_valid = False
-                observable.confidence = "low"
-                observable.status = "stale" if "exceeds" in reason else "unverified"
-                observable.stale_reason = reason
+        _exclude_stale(today_str, observables, records_by_id)
         return observables

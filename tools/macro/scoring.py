@@ -1,9 +1,16 @@
 import math
-from typing import Optional, Any
-from datetime import datetime
+from functools import partial
+from typing import Any, Callable, Optional
 import re
 from .parsers import _parse_markdown_with_context, _parse_float_from_str
 from schemas.macro_schemas import EconomicState
+from tools.macro.regime.pillars import (
+    Pillars,
+    _determine_economic_state,
+    coverage_and_confidence,
+    general_pillars,
+    thailand_pillars,
+)
 
 _CANONICAL_REGION_MAPPING: dict[str, str] = {
     "united states": "United States",
@@ -71,29 +78,37 @@ def _get_global_geopolitics(global_md: str) -> float:
     return _get_global_risk_sentiment(global_md=global_md)
 
 
-def _determine_economic_state(growth_score: Optional[float], inflation_score: Optional[float]) -> str:
-    """Determine economic regime based on Growth and Inflation momentum scores.
+def _find_in_table(data: dict[str, dict], key_fragment: str) -> dict | None:
+    for k, v in data.items():
+        k_lower = k.lower()
+        # Ignore mock or staticproxy metrics
+        if "[mock]" in k_lower or "staticproxy" in k_lower or "[staticproxy]" in k_lower:
+            continue
+        if key_fragment.lower() in k_lower:
+            return v
+    return None
 
-    Fail-closed policy: If either growth or inflation score is missing (None),
-    the state is strictly UNKNOWN.
-    Growth == 0 or Inflation Score == 0 => TRANSITION (mixed signals pick no quadrant)
-    Growth > 0 => Expansion, Growth < 0 => Contraction
-    Inflation Score > 0 => Low inflation, Inflation Score < 0 => High inflation
-    """
-    if growth_score is None or inflation_score is None:
-        return EconomicState.UNKNOWN.value
 
-    # Weighted blends can land a float hair off zero.
-    if abs(growth_score) < 1e-9 or abs(inflation_score) < 1e-9:
-        return EconomicState.TRANSITION.value
-    if growth_score > 0 and inflation_score > 0:
-        return EconomicState.GOLDILOCKS.value
-    elif growth_score > 0:
-        return EconomicState.REFLATION.value
-    elif inflation_score < 0:
-        return EconomicState.STAGFLATION.value
-    else:
-        return EconomicState.RECESSION.value
+def _pillars_from_table(region: str, data: dict[str, dict]) -> Pillars:
+    get_metric = partial(_find_in_table, data)
+    if region == "Thailand":
+        return thailand_pillars(
+            gdp=get_metric("Real GDP") or get_metric("GDP"),
+            mpi=get_metric("Manufacturing Production") or get_metric("Industrial Production") or get_metric("MPI"),
+            cpi=get_metric("CPI"),
+            policy_rate=get_metric("Policy Rate") or get_metric("Repo Rate"),
+        )
+    return general_pillars(
+        region,
+        indpro=get_metric("Industrial Production"),
+        gdp=get_metric("Real GDP"),
+        retail=get_metric("Retail Sales"),
+        unemp=get_metric("Unemployment Rate"),
+        cpi=get_metric("CPI"),
+        pce=get_metric("Core PCE") or get_metric("PCE"),
+        fed=get_metric("Fed Funds Rate") or get_metric("Policy Rate"),
+        spread=get_metric("10Y-2Y") or get_metric("10-Year Minus 2-Year"),
+    )
 
 
 def _calculate_matrix_scores_from_markdown(country_md: str) -> dict:
@@ -120,185 +135,16 @@ def _calculate_matrix_scores_from_markdown(country_md: str) -> dict:
 
     results = {}
     for region, data in regions_data.items():
-        def get_metric(key_fragment: str) -> dict | None:
-            for k, v in data.items():
-                k_lower = k.lower()
-                # Ignore mock or staticproxy metrics
-                if "[mock]" in k_lower or "staticproxy" in k_lower or "[staticproxy]" in k_lower:
-                    continue
-                if key_fragment.lower() in k_lower:
-                    return v
-            return None
-
-        # Helper for scoring momentum & MA
-        def score_momentum(metric: dict, is_inverse: bool = False) -> Optional[float]:
-            val = metric.get("val")
-            ma = metric.get("ma")
-            prev = metric.get("prev")
-            if val is None or ma is None or prev is None:
-                return None  # Insufficient history for momentum calculation
-
-            score = 0.0
-            if val > ma:
-                score += 0.5 if not is_inverse else -0.5
-            elif val < ma:
-                score -= 0.5 if not is_inverse else -0.5
-
-            if val > prev:
-                score += 0.5 if not is_inverse else -0.5
-            elif val < prev:
-                score -= 0.5 if not is_inverse else -0.5
-            return score
-
-        data_gaps = []
-
-        if region == "Thailand":
-            # 1. Thai Growth Pillar (Real GDP YoY required, corroborated by OIE MPI YoY if present)
-            gdp = get_metric("Real GDP") or get_metric("GDP")
-            mpi = get_metric("Manufacturing Production") or get_metric("Industrial Production") or get_metric("MPI")
-
-            m_gdp = score_momentum(gdp) if gdp else None
-            m_mpi = score_momentum(mpi) if mpi else None
-
-            if m_gdp is not None and m_mpi is not None:
-                final_growth = (m_gdp * 0.4) + (m_mpi * 0.6)
-            elif m_gdp is not None:
-                final_growth = m_gdp
-            else:
-                final_growth = None
-                data_gaps.append("Thailand Growth (สศช. Real GDP)")
-
-            # 2. Thai Inflation Pillar (Headline CPI YoY required, Core CPI diagnostic)
-            cpi = get_metric("CPI")
-            m_cpi = score_momentum(cpi, is_inverse=True) if cpi else None
-            final_inflation = m_cpi
-            if final_inflation is None:
-                data_gaps.append("Thailand Inflation (สนค. Headline CPI)")
-
-            # 3. Thai Monetary Pillar (Real-rate proxy: Policy Rate - Headline CPI YoY)
-            policy_rate = get_metric("Policy Rate") or get_metric("Repo Rate")
-            spread = get_metric("10Y-2Y") or get_metric("Yield Spread")
-
-            if policy_rate is not None:
-                if cpi is not None and cpi["val"] < 30.0:
-                    real_rate = policy_rate["val"] - cpi["val"]
-                    if real_rate > 1.0:
-                        monetary_score = -1.0
-                    elif real_rate <= 0.0:
-                        monetary_score = 1.0
-                    else:
-                        monetary_score = 0.0
-                else:
-                    monetary_score = None
-                    data_gaps.append(
-                        f"Thailand Monetary: อัตราดอกเบี้ยนโยบายพร้อมใช้งาน ({policy_rate['val']:.2f}%) แต่ขาด Headline CPI เพื่อคำนวณอัตราดอกเบี้ยจริง (Real Policy Rate)"
-                    )
-            else:
-                monetary_score = None
-                data_gaps.append("Thailand Monetary (ธปท. Policy Rate / Yield Curve)")
-
-        else:
-            # 1. Growth Pillar (United States / Euro Area / General)
-            gdp = get_metric("Real GDP")
-            indpro = get_metric("Industrial Production")
-            retail = get_metric("Retail Sales")
-            unemp = get_metric("Unemployment Rate")
-
-            growth_pmi_score = score_momentum(indpro) if indpro is not None else None
-            lag_score = 0.0
-            lag_count = 0
-            if gdp is not None:
-                s = score_momentum(gdp)
-                if s is not None:
-                    lag_score += s
-                    lag_count += 1
-            if retail is not None:
-                s = score_momentum(retail)
-                if s is not None:
-                    lag_score += s
-                    lag_count += 1
-            if unemp is not None:
-                s = score_momentum(unemp, is_inverse=True)
-                if s is not None:
-                    lag_score += s
-                    lag_count += 1
-
-            if growth_pmi_score is None and lag_count == 0:
-                final_growth = None
-            elif growth_pmi_score is not None and lag_count == 0:
-                final_growth = growth_pmi_score
-            elif growth_pmi_score is None and lag_count > 0:
-                final_growth = lag_score / lag_count
-            else:
-                final_growth = (growth_pmi_score * 0.6) + ((lag_score / lag_count) * 0.4)
-
-            # 2. Inflation Pillar
-            cpi = get_metric("CPI")
-            pce = get_metric("Core PCE") or get_metric("PCE")
-
-            inf_score = 0.0
-            inf_count = 0
-            for inf_metric in [cpi, pce]:
-                if inf_metric is not None:
-                    s = score_momentum(inf_metric, is_inverse=True)
-                    if s is not None:
-                        inf_score += s
-                        inf_count += 1
-            if inf_count == 0:
-                final_inflation = None
-            else:
-                final_inflation = inf_score / inf_count
-
-            # 3. Monetary Pillar
-            fed = get_metric("Fed Funds Rate") or get_metric("Policy Rate")
-            spread = get_metric("10Y-2Y") or get_metric("10-Year Minus 2-Year")
-
-            monetary_score = 0.0
-            mon_count = 0
-            inf_candidate = pce or cpi
-            if fed is not None and inf_candidate is not None:
-                if inf_candidate["val"] < 30.0:
-                    real_rate = fed["val"] - inf_candidate["val"]
-                    if real_rate > 1.0:
-                        monetary_score -= 1.0
-                    elif real_rate <= 0.0:
-                        monetary_score += 1.0
-                    mon_count += 1
-            if spread is not None:
-                if spread["val"] < 0:
-                    monetary_score -= 1.0
-                else:
-                    monetary_score += 1.0
-                mon_count += 1
-
-            if mon_count == 0:
-                monetary_score = None
-            else:
-                monetary_score = monetary_score / mon_count
-
-            if final_growth is None:
-                data_gaps.append(f"{region} Growth (GDP/IP/Retail/Unemployment)")
-            if final_inflation is None:
-                data_gaps.append(f"{region} Inflation (CPI/PCE)")
-            if monetary_score is None:
-                data_gaps.append(f"{region} Monetary (Policy Rate/Yield Curve)")
-
-        coverage = round((3 - len(data_gaps)) / 3.0, 2)
-        state = _determine_economic_state(final_growth, final_inflation)
-
-        if state == EconomicState.UNKNOWN.value or coverage < 0.5:
-            confidence = 0.0
-        else:
-            confidence = round(0.5 + (coverage * 0.4), 2)
-
+        pillars = _pillars_from_table(region, data)
+        state, coverage, confidence = coverage_and_confidence(pillars)
         results[region] = {
-            "growth": final_growth,
-            "inflation": final_inflation,
-            "monetary": monetary_score,
+            "growth": pillars.growth,
+            "inflation": pillars.inflation,
+            "monetary": pillars.monetary,
             "state": state,
             "confidence": confidence,
             "coverage": coverage,
-            "data_gaps": data_gaps,
+            "data_gaps": pillars.data_gaps,
         }
     return results
 
@@ -315,6 +161,90 @@ def _is_eligible_observable(o: Any) -> bool:
     if status != "verified":
         return False
     return True
+
+
+def _find_in_observables(obs_list: list[Any], *key_fragments: str, exclude: tuple[str, ...] = ()) -> dict | None:
+    for o in obs_list:
+        ind = getattr(o, "indicator", "").lower()
+        obs_id = getattr(o, "observable_id", "").lower()
+        text = f"{ind} {obs_id}"
+        if any(ex in text for ex in exclude):
+            continue
+        if all(kf.lower() in text for kf in key_fragments):
+            val = _parse_float_from_str(str(getattr(o, "value", "")))
+            if val is None:
+                continue
+            meta = getattr(o, "metadata", {}) or {}
+            prev = meta.get("prev")
+            ma = meta.get("ma")
+            return {
+                "val": val,
+                "prev": prev,
+                "ma": ma,
+            }
+    return None
+
+
+def _thai_yield_curve(find_metric: Callable[..., dict | None]) -> dict[str, Any]:
+    spread = find_metric("10y", "2y") or find_metric("yield spread")
+    y2_val = find_metric("2y gov bond yield") or find_metric("gov_yield_2y")
+    y10_val = find_metric("10y gov bond yield") or find_metric("gov_yield_10y")
+    return {
+        "spread_10y_2y_bps": spread["val"] if spread else None,
+        "yield_2y": y2_val["val"] if y2_val else None,
+        "yield_10y": y10_val["val"] if y10_val else None,
+        "is_available": spread is not None,
+        "status": "verified" if spread else "blocked",
+        "reason": "" if spread else "ThaiBMA authorized access required (separate access gate)",
+    }
+
+
+def _thai_fiscal_health(find_metric: Callable[..., dict | None]) -> dict[str, Any]:
+    """MOF Public Debt to GDP against the 70% statutory limit; shown, not scored."""
+    debt_to_gdp = find_metric("debt to gdp") or find_metric("debt_to_gdp")
+    public_debt = find_metric("public debt") or find_metric("public_debt")
+    return {
+        "debt_to_gdp_pct": debt_to_gdp["val"] if debt_to_gdp else None,
+        "public_debt_million_thb": public_debt["val"] if public_debt else None,
+        "statutory_limit_pct": 70.0,
+        "status": (
+            "within_ceiling"
+            if (debt_to_gdp and debt_to_gdp["val"] <= 70.0)
+            else ("exceeds_ceiling" if debt_to_gdp else "unknown")
+        ),
+    }
+
+
+def _pillars_from_observables(region: str, find_metric: Callable[..., dict | None]) -> Pillars:
+    if region == "Thailand":
+        return thailand_pillars(
+            # "Debt to GDP" is a fiscal ratio, never a growth reading.
+            gdp=find_metric("real gdp") or find_metric("gdp", exclude=("debt",)),
+            mpi=find_metric("manufacturing production") or find_metric("mpi") or find_metric("indpro"),
+            cpi=find_metric("cpi"),
+            policy_rate=find_metric("policy rate") or find_metric("policy_rate") or find_metric("repo rate"),
+        )
+    return general_pillars(
+        region,
+        indpro=find_metric("industrial production") or find_metric("indpro") or find_metric("pmi"),
+        gdp=find_metric("real gdp") or find_metric("gdp", exclude=("debt",)),
+        retail=find_metric("retail") or find_metric("rsafs"),
+        unemp=find_metric("unemployment"),
+        cpi=find_metric("cpi"),
+        pce=find_metric("core pce") or find_metric("pce"),
+        fed=find_metric("fed funds") or find_metric("policy rate") or find_metric("policy_rate"),
+        spread=find_metric("10y", "2y") or find_metric("t10y2y") or find_metric("yield spread"),
+    )
+
+
+def _safe_float(v: Any) -> Optional[float]:
+    if v is None:
+        return None
+    try:
+        flt = float(v)
+        return flt if math.isfinite(flt) else None
+    except (ValueError, TypeError):
+        return None
 
 
 def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[str, dict]:
@@ -341,249 +271,21 @@ def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[st
     for region, obs_list in by_region.items():
         if region in ("Global", "Unknown"):
             continue
-
-        def find_metric(*key_fragments: str, exclude: tuple[str, ...] = ()) -> dict | None:
-            for o in obs_list:
-                ind = getattr(o, "indicator", "").lower()
-                obs_id = getattr(o, "observable_id", "").lower()
-                text = f"{ind} {obs_id}"
-                if any(ex in text for ex in exclude):
-                    continue
-                if all(kf.lower() in text for kf in key_fragments):
-                    val = _parse_float_from_str(str(getattr(o, "value", "")))
-                    if val is None:
-                        continue
-                    meta = getattr(o, "metadata", {}) or {}
-                    prev = meta.get("prev")
-                    ma = meta.get("ma")
-                    return {
-                        "val": val,
-                        "prev": prev,
-                        "ma": ma,
-                    }
-            return None
-
-        def score_momentum(metric: dict, is_inverse: bool = False) -> Optional[float]:
-            val = metric.get("val")
-            ma = metric.get("ma")
-            prev = metric.get("prev")
-            if val is None or ma is None or prev is None:
-                return None  # Insufficient history for momentum calculation
-
-            score = 0.0
-            if val > ma:
-                score += 0.5 if not is_inverse else -0.5
-            elif val < ma:
-                score -= 0.5 if not is_inverse else -0.5
-
-            if val > prev:
-                score += 0.5 if not is_inverse else -0.5
-            elif val < prev:
-                score -= 0.5 if not is_inverse else -0.5
-            return score
-
-        data_gaps = []
-        fiscal_health = None
-        thai_yield_curve = None
-
-        if region == "Thailand":
-            # 1. Thai Growth Pillar (Real GDP YoY required, corroborated by OIE MPI YoY if present)
-            # "Debt to GDP" is a fiscal ratio, never a growth reading.
-            gdp = find_metric("real gdp") or find_metric("gdp", exclude=("debt",))
-            mpi = find_metric("manufacturing production") or find_metric("mpi") or find_metric("indpro")
-
-            m_gdp = score_momentum(gdp) if gdp else None
-            m_mpi = score_momentum(mpi) if mpi else None
-
-            if m_gdp is not None and m_mpi is not None:
-                final_growth = (m_gdp * 0.4) + (m_mpi * 0.6)
-            elif m_gdp is not None:
-                final_growth = m_gdp
-            else:
-                final_growth = None
-                data_gaps.append("Thailand Growth (สศช. Real GDP)")
-
-            # 2. Thai Inflation Pillar (Headline CPI YoY required, Core CPI diagnostic)
-            cpi = find_metric("cpi")
-            m_cpi = score_momentum(cpi, is_inverse=True) if cpi else None
-            final_inflation = m_cpi
-            if final_inflation is None:
-                data_gaps.append("Thailand Inflation (สนค. Headline CPI)")
-
-            # 3. Thai Monetary Pillar (Real-rate proxy: Policy Rate - Headline CPI YoY)
-            policy_rate = (
-                find_metric("policy rate")
-                or find_metric("policy_rate")
-                or find_metric("repo rate")
-            )
-            spread = find_metric("10y", "2y") or find_metric("yield spread")
-            y2_val = find_metric("2y gov bond yield") or find_metric("gov_yield_2y")
-            y10_val = find_metric("10y gov bond yield") or find_metric("gov_yield_10y")
-            thai_yield_curve = {
-                "spread_10y_2y_bps": spread["val"] if spread else None,
-                "yield_2y": y2_val["val"] if y2_val else None,
-                "yield_10y": y10_val["val"] if y10_val else None,
-                "is_available": spread is not None,
-                "status": "verified" if spread else "blocked",
-                "reason": "" if spread else "ThaiBMA authorized access required (separate access gate)",
-            }
-
-            if policy_rate is not None:
-                if cpi is not None and cpi["val"] < 30.0:
-                    real_rate = policy_rate["val"] - cpi["val"]
-                    if real_rate > 1.0:
-                        monetary_score = -1.0
-                    elif real_rate <= 0.0:
-                        monetary_score = 1.0
-                    else:
-                        monetary_score = 0.0
-                else:
-                    monetary_score = None
-                    data_gaps.append(
-                        f"Thailand Monetary: อัตราดอกเบี้ยนโยบายพร้อมใช้งาน ({policy_rate['val']:.2f}%) แต่ขาด Headline CPI เพื่อคำนวณอัตราดอกเบี้ยจริง (Real Policy Rate)"
-                    )
-            else:
-                monetary_score = None
-                data_gaps.append("Thailand Monetary (ธปท. Policy Rate / Yield Curve)")
-
-            # 4. Thai Fiscal Health Diagnostic (MOF Public Debt to GDP vs 70% statutory limit)
-            debt_to_gdp = find_metric("debt to gdp") or find_metric("debt_to_gdp")
-            public_debt = find_metric("public debt") or find_metric("public_debt")
-            fiscal_health = {
-                "debt_to_gdp_pct": debt_to_gdp["val"] if debt_to_gdp else None,
-                "public_debt_million_thb": public_debt["val"] if public_debt else None,
-                "statutory_limit_pct": 70.0,
-                "status": (
-                    "within_ceiling"
-                    if (debt_to_gdp and debt_to_gdp["val"] <= 70.0)
-                    else ("exceeds_ceiling" if debt_to_gdp else "unknown")
-                ),
-            }
-
-        else:
-            # 1. Growth Pillar (United States / Euro Area / General)
-            indpro = find_metric("industrial production") or find_metric("indpro") or find_metric("pmi")
-            gdp = find_metric("real gdp") or find_metric("gdp", exclude=("debt",))
-            retail = find_metric("retail") or find_metric("rsafs")
-            unemp = find_metric("unemployment")
-
-            growth_pmi_score = score_momentum(indpro) if indpro is not None else None
-            lag_score = 0.0
-            lag_count = 0
-            if gdp is not None:
-                s = score_momentum(gdp)
-                if s is not None:
-                    lag_score += s
-                    lag_count += 1
-            if retail is not None:
-                s = score_momentum(retail)
-                if s is not None:
-                    lag_score += s
-                    lag_count += 1
-            if unemp is not None:
-                s = score_momentum(unemp, is_inverse=True)
-                if s is not None:
-                    lag_score += s
-                    lag_count += 1
-
-            if growth_pmi_score is None and lag_count == 0:
-                final_growth = None
-            elif growth_pmi_score is not None and lag_count == 0:
-                final_growth = growth_pmi_score
-            elif growth_pmi_score is None and lag_count > 0:
-                final_growth = lag_score / lag_count
-            else:
-                final_growth = (growth_pmi_score * 0.6) + ((lag_score / lag_count) * 0.4)
-
-            # 2. Inflation Pillar
-            cpi = find_metric("cpi")
-            pce = find_metric("core pce") or find_metric("pce")
-
-            inf_score = 0.0
-            inf_count = 0
-            for inf_metric in [cpi, pce]:
-                if inf_metric is not None:
-                    s = score_momentum(inf_metric, is_inverse=True)
-                    if s is not None:
-                        inf_score += s
-                        inf_count += 1
-            if inf_count == 0:
-                final_inflation = None
-            else:
-                final_inflation = inf_score / inf_count
-
-            # 3. Monetary Pillar
-            fed = (
-                find_metric("fed funds")
-                or find_metric("policy rate")
-                or find_metric("policy_rate")
-            )
-            spread = (
-                find_metric("10y", "2y")
-                or find_metric("t10y2y")
-                or find_metric("yield spread")
-            )
-
-            monetary_score = 0.0
-            mon_count = 0
-            inf_candidate = pce or cpi
-            if fed is not None and inf_candidate is not None:
-                if inf_candidate["val"] < 30.0:
-                    real_rate = fed["val"] - inf_candidate["val"]
-                    if real_rate > 1.0:
-                        monetary_score -= 1.0
-                    elif real_rate <= 0.0:
-                        monetary_score += 1.0
-                    mon_count += 1
-            if spread is not None:
-                if spread["val"] < 0:
-                    monetary_score -= 1.0
-                else:
-                    monetary_score += 1.0
-                mon_count += 1
-
-            if mon_count == 0:
-                monetary_score = None
-            else:
-                monetary_score = monetary_score / mon_count
-
-            if final_growth is None:
-                data_gaps.append(f"{region} Growth (GDP/IP/Retail/Unemployment)")
-            if final_inflation is None:
-                data_gaps.append(f"{region} Inflation (CPI/PCE)")
-            if monetary_score is None:
-                data_gaps.append(f"{region} Monetary (Policy Rate/Yield Curve)")
-
-        coverage = round((3 - len(data_gaps)) / 3.0, 2)
-        state = _determine_economic_state(final_growth, final_inflation)
-
-        if state == EconomicState.UNKNOWN.value or coverage < 0.5:
-            confidence = 0.0
-        else:
-            confidence = round(0.5 + (coverage * 0.4), 2)
-
-        def _safe_float(v: Any) -> Optional[float]:
-            if v is None:
-                return None
-            try:
-                flt = float(v)
-                return flt if math.isfinite(flt) else None
-            except (ValueError, TypeError):
-                return None
-
+        find_metric = partial(_find_in_observables, obs_list)
+        pillars = _pillars_from_observables(region, find_metric)
+        state, coverage, confidence = coverage_and_confidence(pillars)
         result_entry: dict[str, Any] = {
-            "growth": _safe_float(final_growth),
-            "inflation": _safe_float(final_inflation),
-            "monetary": _safe_float(monetary_score),
+            "growth": _safe_float(pillars.growth),
+            "inflation": _safe_float(pillars.inflation),
+            "monetary": _safe_float(pillars.monetary),
             "state": state,
             "confidence": _safe_float(confidence) or 0.0,
             "coverage": _safe_float(coverage) or 0.0,
-            "data_gaps": data_gaps,
+            "data_gaps": pillars.data_gaps,
         }
-        if fiscal_health is not None:
-            result_entry["fiscal_health"] = fiscal_health
-        if thai_yield_curve is not None:
-            result_entry["thai_yield_curve"] = thai_yield_curve
+        if region == "Thailand":
+            result_entry["fiscal_health"] = _thai_fiscal_health(find_metric)
+            result_entry["thai_yield_curve"] = _thai_yield_curve(find_metric)
 
         # Non-core regions that only carry e.g. a BIS policy rate yield no pillar
         # at all; emitting them adds empty "Unknown" rows. Core regions always stay.
