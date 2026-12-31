@@ -111,6 +111,223 @@ def _leave_without_narrative(output: Any, code: Optional[str], reasons: Any = ()
     output.narrative_analysis, output.base_case_summary = hidden_narrative(code, reasons)
 
 
+def _provisional_output(
+    ports: EquityRefreshPorts, clean_ticker: str, market: str, signals: QuantSignals,
+) -> Tuple[MicroQuantOutput, str, Any, Any]:
+    """The figures of this run, with the text still to be written."""
+    run_id = (
+        signals.evidence_snapshot.metadata.analysis_run_id
+        if signals.evidence_snapshot
+        else f"run_{clean_ticker}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+    )
+    ev_hash = (
+        signals.evidence_snapshot.metadata.snapshot_sha256
+        if signals.evidence_snapshot
+        else None
+    )
+    as_of_date = (
+        signals.atomic_market_snapshot.analysis_price_as_of
+        if signals.atomic_market_snapshot
+        else signals.evaluated_at[:10]
+    )
+
+    thesis_delta = ports.vault.compute_thesis_delta(
+        clean_ticker, signals, current_date=as_of_date
+    )
+    portfolio_context = ports.vault.load_portfolio_holding_context(
+        clean_ticker, market, signals
+    )
+
+    provisional_output = MicroQuantOutput(
+        ticker=clean_ticker,
+        market=market,
+        analysis_date=as_of_date,
+        quant_signals=signals,
+        sentiment_context=build_unavailable_sentiment_context(
+            evaluated_at=signals.evaluated_at
+        ),
+        narrative_analysis="",
+        base_case_summary="",
+        narrative_status="pending",
+        error_code=None,
+        numeric_revision_id=run_id,
+        evidence_snapshot_hash=ev_hash,
+        piotroski_breakdown=signals.piotroski_breakdown,
+        reverse_dcf_result=signals.reverse_dcf_result,
+        tactical_setup=signals.tactical_setup,
+        insider_conviction=signals.insider_conviction,
+        earnings_guidance_context=signals.earnings_guidance_context,
+        deterministic_scorecard=signals.deterministic_scorecard,
+        thesis_falsifiers=signals.thesis_falsifiers,
+        evidence_snapshot=signals.evidence_snapshot,
+        thesis_delta=thesis_delta,
+        portfolio_context=portfolio_context,
+    )
+    return provisional_output, run_id, thesis_delta, portfolio_context
+
+
+def _publish_numeric(
+    payload: EquityRefreshPayload, job_repo: JobRepositoryPort, job_id: str, ports: EquityRefreshPorts,
+    clean_ticker: str, rev_seq: int, run_id: str, provisional_output: MicroQuantOutput,
+) -> None:
+    if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
+        try:
+            ports.vault.write_sidecar(provisional_output)
+            job_repo.append_job_log(
+                job_id,
+                "persist_numeric",
+                f"Numeric revision published successfully ({run_id}) | Narrative pending",
+                role="reply",
+                label="Persist Numeric",
+            )
+        except Exception as exc:
+            log.warning("Failed to persist provisional sidecar: %s", exc)
+            job_repo.append_job_log(
+                job_id,
+                "persist_numeric",
+                f"Warning: Sidecar numeric persist error: {exc}",
+                role="reply",
+                label="Persist Warning",
+            )
+
+
+def _write_narrative(
+    payload: EquityRefreshPayload, job_repo: JobRepositoryPort, job_id: str, ports: EquityRefreshPorts,
+    clean_ticker: str, rev_seq: int, signals: QuantSignals, thesis_delta: Any, portfolio_context: Any,
+    provisional_output: MicroQuantOutput, news_text: Any,
+) -> Tuple[str, Optional[str]]:
+    """Phase 4 & 5: the text by the LLM, or the figures alone when it fails."""
+    try:
+        company_name = signals.company_name or clean_ticker
+        search_keyword = f"{clean_ticker} {company_name}".strip()
+        vault_text = ports.vault.search_memories(search_keyword)
+
+        sanitized_quant = sanitize_quant_payload_for_llm(signals)
+        if thesis_delta:
+            sanitized_quant["thesis_delta"] = (
+                thesis_delta.model_dump()
+                if hasattr(thesis_delta, "model_dump")
+                else thesis_delta
+            )
+        if portfolio_context:
+            sanitized_quant["portfolio_context"] = (
+                portfolio_context.model_dump()
+                if hasattr(portfolio_context, "model_dump")
+                else portfolio_context
+            )
+        quant_json = json.dumps(sanitized_quant, ensure_ascii=False)
+        narrative_json = json.dumps(
+            {
+                "ticker": clean_ticker,
+                "vault_context": vault_text,
+                "news_context": news_text,
+            },
+            ensure_ascii=False,
+        )
+
+        narrative_res = ports.synthesizer.synthesize_narrative(
+            quant_json=quant_json,
+            narrative_json=narrative_json,
+        )
+
+        final_output = provisional_output.model_copy()
+        final_output.narrative_analysis = narrative_res.narrative_analysis
+        final_output.base_case_summary = narrative_res.base_case_summary
+        final_output.narrative_status = "available"
+        final_output.error_code = None
+
+        if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
+            ports.vault.write_sidecar(final_output)
+
+        job_repo.append_job_log(
+            job_id,
+            "equity_narrative",
+            "Equity narrative synthesis complete and merged with numeric revision.",
+            role="reply",
+            label="Equity Narrative Complete",
+        )
+        return "done", None
+    except Exception as exc:
+        err_code, err_desc = ports.synthesizer.classify_exception(exc)
+        log.warning("Equity narrative synthesis failed [%s]: %s", err_code, exc)
+
+        failed_output = provisional_output.model_copy()
+        _leave_without_narrative(failed_output, err_code, getattr(exc, "reasons", ()))
+
+        if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
+            ports.vault.write_sidecar(failed_output)
+
+        job_repo.append_job_log(
+            job_id,
+            "equity_narrative",
+            f"Narrative synthesis failed [{err_code}]: {err_desc}. Numeric snapshot preserved.",
+            role="reply",
+            label="Equity Narrative Error",
+        )
+        return "done_with_warnings", f"Numbers refreshed; narrative unavailable ({err_code})"
+
+
+def _run_quant(
+    clean_ticker: str, market: str, job_repo: JobRepositoryPort, job_id: str, ports: EquityRefreshPorts,
+) -> QuantSignals | str:
+    """The signals, or the words of what went wrong."""
+    job_repo.append_job_log(
+        job_id,
+        "equity_quant",
+        f"Starting deterministic quantitative analysis for {clean_ticker} ({market})...",
+        role="instruction",
+        label="Equity Quant",
+    )
+
+    quant_raw_json = ports.quant.compute_signals(clean_ticker, market)
+    if isinstance(quant_raw_json, dict):
+        quant_data = quant_raw_json
+    else:
+        try:
+            quant_data = json.loads(quant_raw_json)
+        except Exception as exc:
+            err_msg = f"Failed to parse quant output JSON: {exc}"
+            job_repo.append_job_log(
+                job_id, "equity_quant", err_msg, role="reply", label="Quant Parse Error"
+            )
+            return err_msg
+
+    if quant_data.get("run_status") == "error":
+        err_code = quant_data.get("error_code") or "QUANT_EXECUTION_ERROR"
+        err_msg = quant_data.get("error_message") or "Quant execution error"
+        job_repo.append_job_log(
+            job_id,
+            "equity_quant",
+            f"Quant failed [{err_code}]: {err_msg}",
+            role="reply",
+            label="Quant Error",
+        )
+        return f"{err_code}: {err_msg}"
+
+    try:
+        signals = QuantSignals.model_validate(quant_data)
+    except Exception as exc:
+        err_msg = f"Schema validation failed for QuantSignals: {exc}"
+        job_repo.append_job_log(
+            job_id, "equity_quant", err_msg, role="reply", label="Validation Error"
+        )
+        return err_msg
+
+    analysis_price_str = (
+        f"${signals.atomic_market_snapshot.analysis_price}"
+        if signals.atomic_market_snapshot
+        else "N/A"
+    )
+    job_repo.append_job_log(
+        job_id,
+        "equity_quant",
+        f"Quant analysis complete for {clean_ticker}: Price={analysis_price_str}",
+        role="reply",
+        label="Equity Quant Complete",
+    )
+    return signals
+
+
 def execute_equity_refresh_workflow(
     payload: EquityRefreshPayload,
     job_repo: JobRepositoryPort,
@@ -140,132 +357,17 @@ def execute_equity_refresh_workflow(
         # -------------------------------------------------------------
         # Phase 1: equity_quant
         # -------------------------------------------------------------
-        job_repo.append_job_log(
-            job_id,
-            "equity_quant",
-            f"Starting deterministic quantitative analysis for {clean_ticker} ({market})...",
-            role="instruction",
-            label="Equity Quant",
-        )
-
-        quant_raw_json = ports.quant.compute_signals(clean_ticker, market)
-        if isinstance(quant_raw_json, dict):
-            quant_data = quant_raw_json
-        else:
-            try:
-                quant_data = json.loads(quant_raw_json)
-            except Exception as exc:
-                err_msg = f"Failed to parse quant output JSON: {exc}"
-                job_repo.append_job_log(
-                    job_id, "equity_quant", err_msg, role="reply", label="Quant Parse Error"
-                )
-                return "error", err_msg
-
-        if quant_data.get("run_status") == "error":
-            err_code = quant_data.get("error_code") or "QUANT_EXECUTION_ERROR"
-            err_msg = quant_data.get("error_message") or "Quant execution error"
-            job_repo.append_job_log(
-                job_id,
-                "equity_quant",
-                f"Quant failed [{err_code}]: {err_msg}",
-                role="reply",
-                label="Quant Error",
-            )
-            return "error", f"{err_code}: {err_msg}"
-
-        try:
-            signals = QuantSignals.model_validate(quant_data)
-        except Exception as exc:
-            err_msg = f"Schema validation failed for QuantSignals: {exc}"
-            job_repo.append_job_log(
-                job_id, "equity_quant", err_msg, role="reply", label="Validation Error"
-            )
-            return "error", err_msg
-
-        analysis_price_str = (
-            f"${signals.atomic_market_snapshot.analysis_price}"
-            if signals.atomic_market_snapshot
-            else "N/A"
-        )
-        job_repo.append_job_log(
-            job_id,
-            "equity_quant",
-            f"Quant analysis complete for {clean_ticker}: Price={analysis_price_str}",
-            role="reply",
-            label="Equity Quant Complete",
-        )
+        signals = _run_quant(clean_ticker, market, job_repo, job_id, ports)
+        if isinstance(signals, str):
+            return "error", signals
 
         # -------------------------------------------------------------
         # Phase 2: persist_numeric
         # -------------------------------------------------------------
-        run_id = (
-            signals.evidence_snapshot.metadata.analysis_run_id
-            if signals.evidence_snapshot
-            else f"run_{clean_ticker}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+        provisional_output, run_id, thesis_delta, portfolio_context = _provisional_output(
+            ports, clean_ticker, market, signals,
         )
-        ev_hash = (
-            signals.evidence_snapshot.metadata.snapshot_sha256
-            if signals.evidence_snapshot
-            else None
-        )
-        as_of_date = (
-            signals.atomic_market_snapshot.analysis_price_as_of
-            if signals.atomic_market_snapshot
-            else signals.evaluated_at[:10]
-        )
-
-        thesis_delta = ports.vault.compute_thesis_delta(
-            clean_ticker, signals, current_date=as_of_date
-        )
-        portfolio_context = ports.vault.load_portfolio_holding_context(
-            clean_ticker, market, signals
-        )
-
-        provisional_output = MicroQuantOutput(
-            ticker=clean_ticker,
-            market=market,
-            analysis_date=as_of_date,
-            quant_signals=signals,
-            sentiment_context=build_unavailable_sentiment_context(
-                evaluated_at=signals.evaluated_at
-            ),
-            narrative_analysis="",
-            base_case_summary="",
-            narrative_status="pending",
-            error_code=None,
-            numeric_revision_id=run_id,
-            evidence_snapshot_hash=ev_hash,
-            piotroski_breakdown=signals.piotroski_breakdown,
-            reverse_dcf_result=signals.reverse_dcf_result,
-            tactical_setup=signals.tactical_setup,
-            insider_conviction=signals.insider_conviction,
-            earnings_guidance_context=signals.earnings_guidance_context,
-            deterministic_scorecard=signals.deterministic_scorecard,
-            thesis_falsifiers=signals.thesis_falsifiers,
-            evidence_snapshot=signals.evidence_snapshot,
-            thesis_delta=thesis_delta,
-            portfolio_context=portfolio_context,
-        )
-
-        if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
-            try:
-                ports.vault.write_sidecar(provisional_output)
-                job_repo.append_job_log(
-                    job_id,
-                    "persist_numeric",
-                    f"Numeric revision published successfully ({run_id}) | Narrative pending",
-                    role="reply",
-                    label="Persist Numeric",
-                )
-            except Exception as exc:
-                log.warning("Failed to persist provisional sidecar: %s", exc)
-                job_repo.append_job_log(
-                    job_id,
-                    "persist_numeric",
-                    f"Warning: Sidecar numeric persist error: {exc}",
-                    role="reply",
-                    label="Persist Warning",
-                )
+        _publish_numeric(payload, job_repo, job_id, ports, clean_ticker, rev_seq, run_id, provisional_output)
 
         # -------------------------------------------------------------
         # Phase 3: equity_news
@@ -298,71 +400,7 @@ def execute_equity_refresh_workflow(
             )
             return "done_with_warnings", "Numbers refreshed; narrative unavailable"
 
-        try:
-            company_name = signals.company_name or clean_ticker
-            search_keyword = f"{clean_ticker} {company_name}".strip()
-            vault_text = ports.vault.search_memories(search_keyword)
-
-            sanitized_quant = sanitize_quant_payload_for_llm(signals)
-            if thesis_delta:
-                sanitized_quant["thesis_delta"] = (
-                    thesis_delta.model_dump()
-                    if hasattr(thesis_delta, "model_dump")
-                    else thesis_delta
-                )
-            if portfolio_context:
-                sanitized_quant["portfolio_context"] = (
-                    portfolio_context.model_dump()
-                    if hasattr(portfolio_context, "model_dump")
-                    else portfolio_context
-                )
-            quant_json = json.dumps(sanitized_quant, ensure_ascii=False)
-            narrative_json = json.dumps(
-                {
-                    "ticker": clean_ticker,
-                    "vault_context": vault_text,
-                    "news_context": news_text,
-                },
-                ensure_ascii=False,
-            )
-
-            narrative_res = ports.synthesizer.synthesize_narrative(
-                quant_json=quant_json,
-                narrative_json=narrative_json,
-            )
-
-            final_output = provisional_output.model_copy()
-            final_output.narrative_analysis = narrative_res.narrative_analysis
-            final_output.base_case_summary = narrative_res.base_case_summary
-            final_output.narrative_status = "available"
-            final_output.error_code = None
-
-            if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
-                ports.vault.write_sidecar(final_output)
-
-            job_repo.append_job_log(
-                job_id,
-                "equity_narrative",
-                "Equity narrative synthesis complete and merged with numeric revision.",
-                role="reply",
-                label="Equity Narrative Complete",
-            )
-            return "done", None
-        except Exception as exc:
-            err_code, err_desc = ports.synthesizer.classify_exception(exc)
-            log.warning("Equity narrative synthesis failed [%s]: %s", err_code, exc)
-
-            failed_output = provisional_output.model_copy()
-            _leave_without_narrative(failed_output, err_code, getattr(exc, "reasons", ()))
-
-            if payload.save_to_vault and _is_latest_ticker_revision(clean_ticker, rev_seq):
-                ports.vault.write_sidecar(failed_output)
-
-            job_repo.append_job_log(
-                job_id,
-                "equity_narrative",
-                f"Narrative synthesis failed [{err_code}]: {err_desc}. Numeric snapshot preserved.",
-                role="reply",
-                label="Equity Narrative Error",
-            )
-            return "done_with_warnings", f"Numbers refreshed; narrative unavailable ({err_code})"
+        return _write_narrative(
+            payload, job_repo, job_id, ports, clean_ticker, rev_seq, signals, thesis_delta, portfolio_context,
+            provisional_output, news_text,
+        )
