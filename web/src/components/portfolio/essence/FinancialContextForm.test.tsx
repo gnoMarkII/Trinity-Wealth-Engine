@@ -44,7 +44,7 @@ describe('FinancialContextForm', () => {
     const { onSave, onProceed } = show(context())
     fireEvent.click(screen.getByRole('button', { name: 'บันทึกแล้วร่างแกนหลักครบ 8 หัวข้อ' }))
     await waitFor(() => expect(onSave).toHaveBeenCalled())
-    expect(onSave.mock.calls[0][0]).toMatchObject({
+    expect(onSave.mock.lastCall?.[0]).toMatchObject({
       emergency_reserves_amount: null,
       emergency_reserves_months: null,
       obligations_monthly: null,
@@ -62,7 +62,7 @@ describe('FinancialContextForm', () => {
     expect(screen.getByText('ไม่มีเงินสำรองในพอร์ตนี้')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'บันทึกแล้วร่างแกนหลักครบ 8 หัวข้อ' }))
     await waitFor(() => expect(onProceed).toHaveBeenCalled())
-    expect(onSave.mock.calls[0][0]).toMatchObject({
+    expect(onSave.mock.lastCall?.[0]).toMatchObject({
       emergency_reserves_amount: '0',
       obligations_monthly: '0',
       unknown_fields: ['withdrawal_plan'],
