@@ -890,61 +890,68 @@ def _build_news_and_notes_lines(
     return lines
 
 
-def _build_curated_equity_brief(
-    ticker: str,
-    detail: Dict[str, Any],
-    *,
-    portfolio_attached: bool,
-    news_data: Optional[Dict[str, Any]] = None,
-    notes_list: Optional[Dict[str, Any]] = None,
-    earnings_note: Optional[Dict[str, Any]] = None,
-    analysis_note: Optional[Dict[str, Any]] = None,
-    watchlist_item: Optional[Dict[str, Any]] = None,
-    char_budget: int = 10000,
-    thesis_exceptions: Optional[Sequence[Dict[str, Any]]] = None,
-    promise_scores: Optional[Dict[str, Any]] = None,
-    analyst_context: Optional[Dict[str, Any]] = None,
-    insider_db: Optional[Dict[str, Any]] = None,
-    sidecar_age_days: Optional[int] = None,
-    live_macro_dash: Optional[Dict[str, Any]] = None,
-    holding_advisory: Optional[Dict[str, Any]] = None,
-    now_date_iso: str = "",
-    extra_dq_flags: Sequence[str] = (),
-) -> str:
-    """Build deterministic Curated Equity Brief with `<!-- SEC:... -->` section markers."""
-    qs = fields_of_detail(detail)
-    sent = detail.get("sentiment_context") if isinstance(detail.get("sentiment_context"), dict) else {}
-    scorecard = qs.section("deterministic_scorecard")
-    dcf = qs.section("dcf_result")
-    rdcf = qs.section("reverse_dcf_result")
-    piotroski = qs.section("piotroski_breakdown")
-    tactical = qs.section("tactical_setup")
-    smart_money = qs.section("smart_money_flags")
-    insider = qs.section("insider_conviction")
-    guidance = qs.section("earnings_guidance_context")
-    falsifiers = qs.get("thesis_falsifiers", [])
-    hist_3y = rdcf.get("historical_financials_3y", [])
-    thesis_delta = detail.get("thesis_delta") if isinstance(detail.get("thesis_delta"), dict) else {}
-    active_thesis = detail.get("active_thesis") if isinstance(detail.get("active_thesis"), dict) else {}
-    pos_review = detail.get("position_review") if isinstance(detail.get("position_review"), dict) else {}
-    ams = qs.section("atomic_market_snapshot")
+def _add_scores(
+    qs: Fields, scorecard: Fields, pos_review: Dict[str, Any], tight: bool, header_lines: List[str],
+) -> None:
+    cwf = qs.get("composite_score_waterfall", {})
+    if not tight and cwf:
+        eff_w = cwf.get("base_weight_normalized_pct") if isinstance(cwf.get("base_weight_normalized_pct"), dict) else {}
+        w_str = ", ".join(f"{k}={_fmt_num(v, '%')}" for k, v in eff_w.items() if v is not None)
+        cwf_parts: List[str] = []
+        if w_str:
+            cwf_parts.append(f"EffectiveWeights({w_str})")
+        if cwf.get("available_dimensions_count") is not None:
+            cwf_parts.append(f"DimensionsWithData={cwf['available_dimensions_count']}/5")
+        if cwf_parts:
+            header_lines.append(f"  * Composite Waterfall: {' | '.join(cwf_parts)}")
+    if scorecard:
+        header_lines.append(
+            f"- Scorecard: Action Stance = {scorecard.get('action_stance', 'N/A')} (mode: {scorecard.get('stance_mode', 'N/A')}) | "
+            f"Core={_fmt_num(scorecard.get('core_conviction_score'))}/10, Biz={_fmt_num(scorecard.get('business_conviction_score'))}/10, "
+            f"Invest={_fmt_num(scorecard.get('investment_conviction_score'))}/10, ExecReady={_fmt_num(scorecard.get('execution_readiness_score'))}/10"
+        )
+        pillar_vals = (
+            scorecard.get("fundamental_quality_score"),
+            scorecard.get("valuation_margin_score"),
+            scorecard.get("guidance_expectation_score"),
+            scorecard.get("setup_readiness_score"),
+            scorecard.get("coverage_pct"),
+            scorecard.get("verified_coverage_pct"),
+        )
+        if any(x is not None for x in pillar_vals):
+            header_lines.append(
+                f"  * Pillars (0-100): FundQual={_fmt_num(scorecard.get('fundamental_quality_score'))} | "
+                f"ValMargin={_fmt_num(scorecard.get('valuation_margin_score'))} | "
+                f"Guidance={_fmt_num(scorecard.get('guidance_expectation_score'))} | "
+                f"Setup={_fmt_num(scorecard.get('setup_readiness_score'))} | "
+                f"Coverage={_fmt_num(scorecard.get('coverage_pct'), '%')} (Verified={_fmt_num(scorecard.get('verified_coverage_pct'), '%')})"
+            )
+        stance_reason = _first_non_none(scorecard.get("action_stance_reason"), pos_review.get("action_stance_reason"))
+        if stance_reason:
+            header_lines.append(f"  * เหตุผล Action Stance: {_clip(stance_reason, 260 if tight else 500)}")
+        if not tight:
+            sub_parts: List[str] = []
+            if scorecard.get("analyst_expectations_score") is not None:
+                sub_parts.append(f"AnalystExp={_fmt_num(scorecard.get('analyst_expectations_score'))}")
+            if scorecard.get("management_guidance_score") is not None:
+                sub_parts.append(f"MgmtGuidance={_fmt_num(scorecard.get('management_guidance_score'))}")
+            eb = scorecard.get("execution_score_breakdown")
+            if isinstance(eb, dict) and eb:
+                eb_txt = (
+                    f"ExecBreakdown(Stage={_fmt_num(eb.get('stage'))}, Setup={_fmt_num(eb.get('setup'))}, "
+                    f"Insider={_fmt_num(eb.get('insider'))}, reason={eb.get('setup_reason') or 'N/A'})"
+                )
+                sub_parts.append(eb_txt)
+            if sub_parts:
+                header_lines.append(f"  * Scorecard Sub-Details: {' | '.join(sub_parts)}")
 
-    company = detail.get("company_name") or ticker
-    price = _analysis_price(qs)
-    market = resolve_market(ticker, detail.get("market")) or "US"
-    ccy = detail.get("currency") or market_currency(market)
-    money_prefix = "$" if ccy == "USD" else ""
-    money_suffix = "" if ccy == "USD" else f" {ccy}"
 
-    # Determine adaptive clipping limits based on char_budget (smaller when comparing 2-3 stocks)
-    tight = char_budget <= 5500
-    narr_cap = 550 if tight else 3000
-    base_cap = 320 if tight else 1200
-    ec_meta, ec_summary = _parse_earnings_call_note(
-        earnings_note, excerpt_limit=750 if tight else 5500
-    )
-
-    # 1. HEADER
+def _header_section(
+    ticker: str, detail: Dict[str, Any], watchlist_item: Optional[Dict[str, Any]],
+    thesis_exceptions: Optional[Sequence[Dict[str, Any]]], sidecar_age_days: Optional[int],
+    extra_dq_flags: Sequence[str], qs: Fields, sent: Dict[str, Any], scorecard: Fields, pos_review: Dict[str, Any],
+    ams: Fields, company: str, price: Any, market: str, ccy: str, money_prefix: str, money_suffix: str, tight: bool,
+) -> Tuple[List[str], Any]:
     dedup_exc = list(thesis_exceptions or ())
     dq_flags = list(
         dict.fromkeys(
@@ -1005,57 +1012,7 @@ def _build_curated_equity_brief(
         f"Value={_fmt_num(qs.get('value_score'))} | Quality={_fmt_num(qs.get('quality_score'))} | Growth={_fmt_num(qs.get('growth_score'))} | "
         f"Momentum={_fmt_num(qs.get('momentum_score'))} | Dividend={_fmt_num(qs.get('dividend_score'))}"
     )
-    cwf = qs.get("composite_score_waterfall", {})
-    if not tight and cwf:
-        eff_w = cwf.get("base_weight_normalized_pct") if isinstance(cwf.get("base_weight_normalized_pct"), dict) else {}
-        w_str = ", ".join(f"{k}={_fmt_num(v, '%')}" for k, v in eff_w.items() if v is not None)
-        cwf_parts: List[str] = []
-        if w_str:
-            cwf_parts.append(f"EffectiveWeights({w_str})")
-        if cwf.get("available_dimensions_count") is not None:
-            cwf_parts.append(f"DimensionsWithData={cwf['available_dimensions_count']}/5")
-        if cwf_parts:
-            header_lines.append(f"  * Composite Waterfall: {' | '.join(cwf_parts)}")
-    if scorecard:
-        header_lines.append(
-            f"- Scorecard: Action Stance = {scorecard.get('action_stance', 'N/A')} (mode: {scorecard.get('stance_mode', 'N/A')}) | "
-            f"Core={_fmt_num(scorecard.get('core_conviction_score'))}/10, Biz={_fmt_num(scorecard.get('business_conviction_score'))}/10, "
-            f"Invest={_fmt_num(scorecard.get('investment_conviction_score'))}/10, ExecReady={_fmt_num(scorecard.get('execution_readiness_score'))}/10"
-        )
-        pillar_vals = (
-            scorecard.get("fundamental_quality_score"),
-            scorecard.get("valuation_margin_score"),
-            scorecard.get("guidance_expectation_score"),
-            scorecard.get("setup_readiness_score"),
-            scorecard.get("coverage_pct"),
-            scorecard.get("verified_coverage_pct"),
-        )
-        if any(x is not None for x in pillar_vals):
-            header_lines.append(
-                f"  * Pillars (0-100): FundQual={_fmt_num(scorecard.get('fundamental_quality_score'))} | "
-                f"ValMargin={_fmt_num(scorecard.get('valuation_margin_score'))} | "
-                f"Guidance={_fmt_num(scorecard.get('guidance_expectation_score'))} | "
-                f"Setup={_fmt_num(scorecard.get('setup_readiness_score'))} | "
-                f"Coverage={_fmt_num(scorecard.get('coverage_pct'), '%')} (Verified={_fmt_num(scorecard.get('verified_coverage_pct'), '%')})"
-            )
-        stance_reason = _first_non_none(scorecard.get("action_stance_reason"), pos_review.get("action_stance_reason"))
-        if stance_reason:
-            header_lines.append(f"  * เหตุผล Action Stance: {_clip(stance_reason, 260 if tight else 500)}")
-        if not tight:
-            sub_parts: List[str] = []
-            if scorecard.get("analyst_expectations_score") is not None:
-                sub_parts.append(f"AnalystExp={_fmt_num(scorecard.get('analyst_expectations_score'))}")
-            if scorecard.get("management_guidance_score") is not None:
-                sub_parts.append(f"MgmtGuidance={_fmt_num(scorecard.get('management_guidance_score'))}")
-            eb = scorecard.get("execution_score_breakdown")
-            if isinstance(eb, dict) and eb:
-                eb_txt = (
-                    f"ExecBreakdown(Stage={_fmt_num(eb.get('stage'))}, Setup={_fmt_num(eb.get('setup'))}, "
-                    f"Insider={_fmt_num(eb.get('insider'))}, reason={eb.get('setup_reason') or 'N/A'})"
-                )
-                sub_parts.append(eb_txt)
-            if sub_parts:
-                header_lines.append(f"  * Scorecard Sub-Details: {' | '.join(sub_parts)}")
+    _add_scores(qs, scorecard, pos_review, tight, header_lines)
     if watchlist_item:
         wl_type = str(watchlist_item.get("asset_type") or "Stock")
         header_lines.append(
@@ -1085,9 +1042,10 @@ def _build_curated_equity_brief(
         )
     if disc_warn:
         header_lines.append(f"- [DCF DISCREPANCY WARNING]: {_clip(disc_warn, 260 if tight else 500)}")
+    return header_lines, alerts
 
-    # 2. VALUATION
-    val_lines: List[str] = ["<!-- SEC:VALUATION -->"]
+
+def _add_forward_dcf(dcf: Fields, tight: bool, val_lines: List[str]) -> None:
     if dcf:
         scen = dcf.get("scenarios") or {}
         bear_t = (scen.get("bear") or {}).get("target_price")
@@ -1121,6 +1079,10 @@ def _build_curated_equity_brief(
     else:
         val_lines.append("- Forward DCF: ไม่มีผลคำนวณ (dcf_result = None)")
 
+
+def _add_reverse_dcf(
+    qs: Fields, rdcf: Fields, money_prefix: str, money_suffix: str, tight: bool, val_lines: List[str],
+) -> None:
     if rdcf:
         rsa = rdcf.section("valuation_sanity_audit")
         val_lines.append(
@@ -1178,6 +1140,9 @@ def _build_curated_equity_brief(
             val_lines.append(
                 f"  * RDCF Sanity: Tier={rsa.get('model_reliability_tier')}{rel_s} | TV%={_fmt_num(rsa.get('terminal_value_pct_of_ev'), '%')}{ex_fcf} | Warnings: {', '.join(rsa.get('sanity_warnings', [])[:(2 if tight else 5)]) or 'None'}"
             )
+
+
+def _add_capital_costs(dcf: Fields, rdcf: Fields, money_prefix: str, money_suffix: str, val_lines: List[str]) -> None:
     net_cash_val = rdcf.get("net_cash_debt")
     tg_val = rdcf.get("terminal_growth_pct")
     imp_tg_val = _first_non_none(rdcf.get("implied_perpetual_growth_from_exit_pct"), dcf.get("implied_perpetual_growth_from_exit_pct"))
@@ -1206,6 +1171,9 @@ def _build_curated_equity_brief(
             cap_wacc_parts.append(f"WACC Inputs({', '.join(wacc_inputs)})")
         if cap_wacc_parts:
             val_lines.append("- Capital Structure & WACC Assumptions: " + " | ".join(cap_wacc_parts))
+
+
+def _add_margin_basis(qs: Fields, rdcf: Fields, tight: bool, val_lines: List[str]) -> None:
     gaap_v, gaap_p = _margin(qs, "gaap_operating_margin")
     arch = rdcf.get("company_archetype")
     is_mid = rdcf.get("is_mid_cycle_normalized")
@@ -1225,17 +1193,11 @@ def _build_curated_equity_brief(
         )
         if arch_rationale and not tight:
             val_lines.append(f"  * Archetype Rationale: {_clip(arch_rationale, 500)}")
-    if qs.get("pe_ratio") is not None or qs.get("pe_vs_peer_avg_pct") is not None or qs.get("price_percentile_5y") is not None:
-        rel_parts: List[str] = []
-        if qs.get("pe_ratio") is not None:
-            rel_parts.append(f"PE={_fmt_num(qs.get('pe_ratio'), 'x')}")
-        rel_parts.append(
-            f"PE vs Peer={_fmt_num(qs.get('pe_vs_peer_avg_pct'), '%')} ({qs.get('peer_sector') or 'N/A'}, {qs.get('peer_count') or 0} peers)"
-        )
-        rel_parts.append(
-            f"5Y Price Percentile={_fmt_num(qs.get('price_percentile_5y'), '%')} (Z={_fmt_num(qs.get('price_zscore_5y'))})"
-        )
-        val_lines.append("- Relative & Context: " + " | ".join(rel_parts))
+
+
+def _add_analyst_view(
+    analyst_context: Optional[Dict[str, Any]], now_date_iso: str, tight: bool, val_lines: List[str],
+) -> None:
     if isinstance(analyst_context, dict) and analyst_context:
         src_as_of = str(analyst_context.get("source_as_of") or "").strip()
         src_dt = _parse_iso_date(src_as_of)
@@ -1280,7 +1242,35 @@ def _build_curated_equity_brief(
             up_part = f" | Upcoming Est: {', '.join(upcoming_ests[:2])}" if upcoming_ests else ""
             val_lines.append(f"  * Earnings Surprise History: {hist_part}{up_part}")
 
-    # 3. QUALITY
+
+def _valuation_section(
+    analyst_context: Optional[Dict[str, Any]], now_date_iso: str, qs: Fields, dcf: Fields, rdcf: Fields,
+    money_prefix: str, money_suffix: str, tight: bool,
+) -> List[str]:
+    val_lines: List[str] = ["<!-- SEC:VALUATION -->"]
+    _add_forward_dcf(dcf, tight, val_lines)
+    _add_reverse_dcf(qs, rdcf, money_prefix, money_suffix, tight, val_lines)
+    _add_capital_costs(dcf, rdcf, money_prefix, money_suffix, val_lines)
+    _add_margin_basis(qs, rdcf, tight, val_lines)
+    if qs.get("pe_ratio") is not None or qs.get("pe_vs_peer_avg_pct") is not None or qs.get("price_percentile_5y") is not None:
+        rel_parts: List[str] = []
+        if qs.get("pe_ratio") is not None:
+            rel_parts.append(f"PE={_fmt_num(qs.get('pe_ratio'), 'x')}")
+        rel_parts.append(
+            f"PE vs Peer={_fmt_num(qs.get('pe_vs_peer_avg_pct'), '%')} ({qs.get('peer_sector') or 'N/A'}, {qs.get('peer_count') or 0} peers)"
+        )
+        rel_parts.append(
+            f"5Y Price Percentile={_fmt_num(qs.get('price_percentile_5y'), '%')} (Z={_fmt_num(qs.get('price_zscore_5y'))})"
+        )
+        val_lines.append("- Relative & Context: " + " | ".join(rel_parts))
+    _add_analyst_view(analyst_context, now_date_iso, tight, val_lines)
+    return val_lines
+
+
+def _quality_section(
+    detail: Dict[str, Any], qs: Fields, dcf: Fields, rdcf: Fields, piotroski: Fields, hist_3y: List[Any],
+    money_prefix: str, money_suffix: str, tight: bool, narr_cap: int,
+) -> List[str]:
     qual_lines: List[str] = ["<!-- SEC:QUALITY -->"]
     qual_lines.append(
         f"- Capital Efficiency & Cash Quality: ROIC={_fmt_num(qs.get('roic_pct'), '%')} | FCF Yield={_fmt_num(qs.get('fcf_yield_pct'), '%')} | FCF Margin={_fmt_num(qs.get('fcf_margin_pct'), '%')} | FCF 3Y CAGR={_fmt_num(qs.get('fcf_cagr_3y'), '%')} | "
@@ -1387,8 +1377,13 @@ def _build_curated_equity_brief(
         condensed_narr = _condense_repetitive_narrative(detail.get("narrative_analysis"), max_chars=narr_cap)
         if condensed_narr:
             qual_lines.append(f"- Moat & Fundamental Narrative: {condensed_narr}")
+    return qual_lines
 
-    # 4. GROWTH & GUIDANCE
+
+def _growth_section(
+    detail: Dict[str, Any], promise_scores: Optional[Dict[str, Any]], qs: Fields, guidance: Fields,
+    money_prefix: str, money_suffix: str, tight: bool, base_cap: int, ec_summary: str, ec_meta: Dict[str, Any],
+) -> List[str]:
     grow_lines: List[str] = ["<!-- SEC:GROWTH_GUIDANCE -->"]
     grow_lines.append(
         f"- Growth & Revisions: Rev YoY={_fmt_num(qs.get('revenue_growth_yoy_pct'), '%')} | Net Income YoY={_fmt_num(qs.get('net_income_growth_yoy_pct'), '%')} | "
@@ -1472,8 +1467,55 @@ def _build_curated_equity_brief(
                 grow_lines.append(
                     f"  * Standout Promises: Kept={', '.join(kept) or 'None'} | Broken/Dropped={', '.join(broken) or 'None'}"
                 )
+    return grow_lines
 
-    # 5. MACRO & TACTICAL
+
+def _add_smart_money(
+    smart_money: Fields, insider: Fields, money_prefix: str, money_suffix: str, mac_lines: List[str],
+) -> None:
+    if smart_money:
+        sm_buy = int(smart_money.get("insider_buy_count_90d") or 0)
+        sm_sell = int(smart_money.get("insider_sell_count_90d") or 0)
+        ins_sig = str(smart_money.get("insider_signal") or "N/A")
+        overall_sm = str(smart_money.get("overall_smart_money_flag") or "N/A")
+        squeeze_risk = bool(smart_money.get("short_squeeze_risk", False))
+        sched_part = ""
+        if insider.get("data_status") == "available":
+            if sm_buy == 0 and sm_sell == 0:
+                f4_buy = int(insider.get("open_market_p_count_90d") or 0)
+                f4_unflagged_sell = int(insider.get("unflagged_s_count_90d") or 0)
+                if f4_buy > 0 or f4_unflagged_sell > 0:
+                    sm_buy = f4_buy
+                    sm_sell = f4_unflagged_sell
+                    if sm_buy > sm_sell:
+                        ins_sig = "buying"
+                        overall_sm = "bearish_signal" if squeeze_risk else "bullish_signal"
+                    elif sm_sell > sm_buy:
+                        ins_sig = "selling"
+                        overall_sm = "bearish_signal"
+            sched_n = int(insider.get("rule_10b5_1_s_count_90d") or 0)
+            if sched_n > 0:
+                sched_val = _fmt_compact_money(
+                    insider.get("rule_10b5_1_s_value_usd"),
+                    prefix=money_prefix,
+                    suffix=money_suffix,
+                )
+                sched_val_part = f" ({sched_val})" if sched_val != "N/A" else ""
+                sched_part = f"; scheduled 10b5-1 sells={sched_n}{sched_val_part}"
+        mac_lines.append(
+            f"- Smart Money Flags: Overall={overall_sm} | Insider Signal={ins_sig} "
+            f"(90d discretionary buys={sm_buy}, sells={sm_sell}{sched_part}) | "
+            f"Insider Own={_fmt_num(smart_money.get('insider_ownership_pct'), '%')} | "
+            f"Institutional={_fmt_num(smart_money.get('institutional_ownership_pct'), '%')} | "
+            f"Short Interest={_fmt_num(smart_money.get('short_interest_pct'), '%')} (SqueezeRisk={squeeze_risk})"
+        )
+
+
+def _macro_section(
+    portfolio_attached: bool, live_macro_dash: Optional[Dict[str, Any]], holding_advisory: Optional[Dict[str, Any]],
+    scorecard: Fields, dcf: Fields, rdcf: Fields, tactical: Fields, smart_money: Fields, insider: Fields, ccy: str,
+    money_prefix: str, money_suffix: str, tight: bool,
+) -> List[str]:
     mac_lines: List[str] = ["<!-- SEC:MACRO_TACTICAL -->"]
     live_reg_s = (
         str(live_macro_dash.get("overall_regime") or live_macro_dash.get("regime") or "").strip()
@@ -1528,42 +1570,7 @@ def _build_curated_equity_brief(
             f"  * Pullback Zone={_fmt_num(tactical.get('buy_zone_min'))}–{_fmt_num(tactical.get('buy_zone_max'))} ({tactical.get('pullback_entry_status', 'N/A')}) | Stop Loss={_fmt_num(tactical.get('invalidation_stop_loss'))} | "
             f"Target={_fmt_num(tactical.get('tactical_target_price'))} | Current R:R={_fmt_num(tactical.get('current_rr_ratio'), 'x')} | Breakout Status={tactical.get('breakout_entry_status', 'N/A')} ({', '.join(brk_parts)})"
         )
-    if smart_money:
-        sm_buy = int(smart_money.get("insider_buy_count_90d") or 0)
-        sm_sell = int(smart_money.get("insider_sell_count_90d") or 0)
-        ins_sig = str(smart_money.get("insider_signal") or "N/A")
-        overall_sm = str(smart_money.get("overall_smart_money_flag") or "N/A")
-        squeeze_risk = bool(smart_money.get("short_squeeze_risk", False))
-        sched_part = ""
-        if insider.get("data_status") == "available":
-            if sm_buy == 0 and sm_sell == 0:
-                f4_buy = int(insider.get("open_market_p_count_90d") or 0)
-                f4_unflagged_sell = int(insider.get("unflagged_s_count_90d") or 0)
-                if f4_buy > 0 or f4_unflagged_sell > 0:
-                    sm_buy = f4_buy
-                    sm_sell = f4_unflagged_sell
-                    if sm_buy > sm_sell:
-                        ins_sig = "buying"
-                        overall_sm = "bearish_signal" if squeeze_risk else "bullish_signal"
-                    elif sm_sell > sm_buy:
-                        ins_sig = "selling"
-                        overall_sm = "bearish_signal"
-            sched_n = int(insider.get("rule_10b5_1_s_count_90d") or 0)
-            if sched_n > 0:
-                sched_val = _fmt_compact_money(
-                    insider.get("rule_10b5_1_s_value_usd"),
-                    prefix=money_prefix,
-                    suffix=money_suffix,
-                )
-                sched_val_part = f" ({sched_val})" if sched_val != "N/A" else ""
-                sched_part = f"; scheduled 10b5-1 sells={sched_n}{sched_val_part}"
-        mac_lines.append(
-            f"- Smart Money Flags: Overall={overall_sm} | Insider Signal={ins_sig} "
-            f"(90d discretionary buys={sm_buy}, sells={sm_sell}{sched_part}) | "
-            f"Insider Own={_fmt_num(smart_money.get('insider_ownership_pct'), '%')} | "
-            f"Institutional={_fmt_num(smart_money.get('institutional_ownership_pct'), '%')} | "
-            f"Short Interest={_fmt_num(smart_money.get('short_interest_pct'), '%')} (SqueezeRisk={squeeze_risk})"
-        )
+    _add_smart_money(smart_money, insider, money_prefix, money_suffix, mac_lines)
     sens = rdcf.section("sensitivity_summary") or dcf.section("sensitivity_summary")
     if sens:
         mac_lines.append(
@@ -1572,53 +1579,12 @@ def _build_curated_equity_brief(
             f"Target Price Change if 10Y Yield +50bps={_fmt_num(sens.get('macro_yield_shock_50bps_delta'), f' {ccy}')}, "
             f"+100bps={_fmt_num(sens.get('macro_yield_shock_100bps_delta'), f' {ccy}')}"
         )
+    return mac_lines
 
-    # 6. RISKS, FALSIFIERS, POSITION REVIEW & ACTIVE THESIS
-    risk_lines: List[str] = ["<!-- SEC:RISKS_THESIS -->"]
-    for title, rows in (
-        ("WATCHDOG BREACHES (PENDING)", alerts.breaches),
-        ("EVENTS OVERDUE OR MOVED", alerts.calendar),
-        ("RULES NOT CHECKED — DATA UNAVAILABLE", alerts.unchecked),
-    ):
-        if rows:
-            risk_lines.append(f"- [{title}]:")
-        for ex in rows[:(3 if tight else 8)]:
-            rep_cnt = int(ex.get("repeat_count") or 1)
-            det_s = str(ex.get("detected_at_utc") or "")[:10] or "N/A"
-            rep_tag = f" (Detected {det_s}, x{rep_cnt})" if rep_cnt > 1 else f" (Detected {det_s})"
-            risk_lines.append(
-                f"  * [{ex.get('exception_type', 'BREACH')}] {ex.get('claim_id', '')} | {ex.get('metric_name', '')}: "
-                f"Expected '{ex.get('expected_value', '')}' vs Observed '{ex.get('observed_value', '')}'{rep_tag} [Status={ex.get('status', 'PENDING')} | Action={ex.get('human_action', 'REVIEW_REQUIRED')}]"
-            )
-    if sent.get("tail_risks"):
-        tr_limit = 4 if tight else 10
-        tr_clip = 140 if tight else 450
-        risk_lines.append(f"- Tail Risks: {'; '.join(_clip(tr, tr_clip) for tr in sent.get('tail_risks', [])[:tr_limit])}")
-    if falsifiers:
-        risk_lines.append("- Thesis Falsifiers (จุดหักล้างสมมติฐาน):")
-        fal_limit = 4 if tight else 10
-        fal_clip = 150 if tight else 500
-        for f in falsifiers[:fal_limit]:
-            cond_thr = _format_falsifier_condition(f["condition"], f["threshold_value"])
-            cond_part = f" {cond_thr}" if cond_thr else ""
-            risk_lines.append(f"  * [{f['falsifier_id']}] {f['metric_name']}{cond_part}: {_clip(f['narrative_explanation'], fal_clip)}")
-    if thesis_delta:
-        breached = thesis_delta.get("breached_falsifiers") or []
-        td_tp = (
-            f", TargetPriceDelta={_fmt_num(thesis_delta.get('target_price_change_pct'), '%')}"
-            if thesis_delta.get("target_price_change_pct") is not None
-            else ""
-        )
-        td_st = (
-            f", Stance={thesis_delta.get('previous_action_stance')}->{thesis_delta.get('current_action_stance')}"
-            if (thesis_delta.get("previous_action_stance") or thesis_delta.get("current_action_stance"))
-            else ""
-        )
-        risk_lines.append(
-            f"- Thesis Delta (เทียบ {thesis_delta.get('previous_analysis_date', 'N/A')}): Price Change={_fmt_num(thesis_delta.get('price_change_pct'), '%')}, "
-            f"Conviction Delta={_fmt_num(thesis_delta.get('conviction_score_delta'))}{td_tp}{td_st}, F-Score Delta={thesis_delta.get('f_score_delta', 'N/A')}, "
-            f"Breached Falsifiers={', '.join(breached) if breached else 'None'}"
-        )
+
+def _add_insider_trades(
+    insider_db: Optional[Dict[str, Any]], insider: Fields, tight: bool, risk_lines: List[str],
+) -> None:
     if insider:
         p_val = insider.get("open_market_p_value_usd_str") or "N/A"
         s_val = insider.get("open_market_s_value_usd_str") or "N/A"
@@ -1666,6 +1632,9 @@ def _build_curated_equity_brief(
                 f"Code={n_row.get('effective_code', '?')} | {_fmt_compact_money(n_row.get('shares'))} sh @ ${_fmt_num(n_row.get('price_per_share'))} "
                 f"({_fmt_compact_money(n_row.get('usd_value'), prefix='$')}){pair_tag}"
             )
+
+
+def _add_active_thesis(now_date_iso: str, active_thesis: Dict[str, Any], tight: bool, risk_lines: List[str]) -> None:
     if active_thesis:
         at_meta = ""
         if not tight and (active_thesis.get("status") or active_thesis.get("evidence_tier")):
@@ -1696,6 +1665,11 @@ def _build_curated_equity_brief(
                         f"  * Linked Catalyst [{cat.get('catalyst_id', 'CAT')}]: {cat.get('event_name', 'Event')} "
                         f"(Expected: {exp_str or 'N/A'}, Status: {cat_status}){past_due_cat}"
                     )
+
+
+def _add_position_review(
+    portfolio_attached: bool, pos_review: Dict[str, Any], tight: bool, risk_lines: List[str],
+) -> None:
     if pos_review:
         decomps = pos_review.get("decompositions") or []
         for dec in decomps[:(2 if tight else 4)]:
@@ -1765,6 +1739,148 @@ def _build_curated_equity_brief(
             gap_limit = 2 if tight else 10
             gap_clip = 110 if tight else 400
             risk_lines.append(f"- Honest Gaps: {'; '.join(_clip(g, gap_clip) for g in (pos_review.get('honest_gaps') or [])[:gap_limit])}")
+
+
+def _risk_section(
+    portfolio_attached: bool, insider_db: Optional[Dict[str, Any]], now_date_iso: str, sent: Dict[str, Any],
+    insider: Fields, falsifiers: List[Any], thesis_delta: Dict[str, Any], active_thesis: Dict[str, Any],
+    pos_review: Dict[str, Any], tight: bool, alerts: Any,
+) -> List[str]:
+    risk_lines: List[str] = ["<!-- SEC:RISKS_THESIS -->"]
+    for title, rows in (
+        ("WATCHDOG BREACHES (PENDING)", alerts.breaches),
+        ("EVENTS OVERDUE OR MOVED", alerts.calendar),
+        ("RULES NOT CHECKED — DATA UNAVAILABLE", alerts.unchecked),
+    ):
+        if rows:
+            risk_lines.append(f"- [{title}]:")
+        for ex in rows[:(3 if tight else 8)]:
+            rep_cnt = int(ex.get("repeat_count") or 1)
+            det_s = str(ex.get("detected_at_utc") or "")[:10] or "N/A"
+            rep_tag = f" (Detected {det_s}, x{rep_cnt})" if rep_cnt > 1 else f" (Detected {det_s})"
+            risk_lines.append(
+                f"  * [{ex.get('exception_type', 'BREACH')}] {ex.get('claim_id', '')} | {ex.get('metric_name', '')}: "
+                f"Expected '{ex.get('expected_value', '')}' vs Observed '{ex.get('observed_value', '')}'{rep_tag} [Status={ex.get('status', 'PENDING')} | Action={ex.get('human_action', 'REVIEW_REQUIRED')}]"
+            )
+    if sent.get("tail_risks"):
+        tr_limit = 4 if tight else 10
+        tr_clip = 140 if tight else 450
+        risk_lines.append(f"- Tail Risks: {'; '.join(_clip(tr, tr_clip) for tr in sent.get('tail_risks', [])[:tr_limit])}")
+    if falsifiers:
+        risk_lines.append("- Thesis Falsifiers (จุดหักล้างสมมติฐาน):")
+        fal_limit = 4 if tight else 10
+        fal_clip = 150 if tight else 500
+        for f in falsifiers[:fal_limit]:
+            cond_thr = _format_falsifier_condition(f["condition"], f["threshold_value"])
+            cond_part = f" {cond_thr}" if cond_thr else ""
+            risk_lines.append(f"  * [{f['falsifier_id']}] {f['metric_name']}{cond_part}: {_clip(f['narrative_explanation'], fal_clip)}")
+    if thesis_delta:
+        breached = thesis_delta.get("breached_falsifiers") or []
+        td_tp = (
+            f", TargetPriceDelta={_fmt_num(thesis_delta.get('target_price_change_pct'), '%')}"
+            if thesis_delta.get("target_price_change_pct") is not None
+            else ""
+        )
+        td_st = (
+            f", Stance={thesis_delta.get('previous_action_stance')}->{thesis_delta.get('current_action_stance')}"
+            if (thesis_delta.get("previous_action_stance") or thesis_delta.get("current_action_stance"))
+            else ""
+        )
+        risk_lines.append(
+            f"- Thesis Delta (เทียบ {thesis_delta.get('previous_analysis_date', 'N/A')}): Price Change={_fmt_num(thesis_delta.get('price_change_pct'), '%')}, "
+            f"Conviction Delta={_fmt_num(thesis_delta.get('conviction_score_delta'))}{td_tp}{td_st}, F-Score Delta={thesis_delta.get('f_score_delta', 'N/A')}, "
+            f"Breached Falsifiers={', '.join(breached) if breached else 'None'}"
+        )
+    _add_insider_trades(insider_db, insider, tight, risk_lines)
+    _add_active_thesis(now_date_iso, active_thesis, tight, risk_lines)
+    _add_position_review(portfolio_attached, pos_review, tight, risk_lines)
+    return risk_lines
+
+
+def _build_curated_equity_brief(
+    ticker: str,
+    detail: Dict[str, Any],
+    *,
+    portfolio_attached: bool,
+    news_data: Optional[Dict[str, Any]] = None,
+    notes_list: Optional[Dict[str, Any]] = None,
+    earnings_note: Optional[Dict[str, Any]] = None,
+    analysis_note: Optional[Dict[str, Any]] = None,
+    watchlist_item: Optional[Dict[str, Any]] = None,
+    char_budget: int = 10000,
+    thesis_exceptions: Optional[Sequence[Dict[str, Any]]] = None,
+    promise_scores: Optional[Dict[str, Any]] = None,
+    analyst_context: Optional[Dict[str, Any]] = None,
+    insider_db: Optional[Dict[str, Any]] = None,
+    sidecar_age_days: Optional[int] = None,
+    live_macro_dash: Optional[Dict[str, Any]] = None,
+    holding_advisory: Optional[Dict[str, Any]] = None,
+    now_date_iso: str = "",
+    extra_dq_flags: Sequence[str] = (),
+) -> str:
+    """Build deterministic Curated Equity Brief with `<!-- SEC:... -->` section markers."""
+    qs = fields_of_detail(detail)
+    sent = detail.get("sentiment_context") if isinstance(detail.get("sentiment_context"), dict) else {}
+    scorecard = qs.section("deterministic_scorecard")
+    dcf = qs.section("dcf_result")
+    rdcf = qs.section("reverse_dcf_result")
+    piotroski = qs.section("piotroski_breakdown")
+    tactical = qs.section("tactical_setup")
+    smart_money = qs.section("smart_money_flags")
+    insider = qs.section("insider_conviction")
+    guidance = qs.section("earnings_guidance_context")
+    falsifiers = qs.get("thesis_falsifiers", [])
+    hist_3y = rdcf.get("historical_financials_3y", [])
+    thesis_delta = detail.get("thesis_delta") if isinstance(detail.get("thesis_delta"), dict) else {}
+    active_thesis = detail.get("active_thesis") if isinstance(detail.get("active_thesis"), dict) else {}
+    pos_review = detail.get("position_review") if isinstance(detail.get("position_review"), dict) else {}
+    ams = qs.section("atomic_market_snapshot")
+
+    company = detail.get("company_name") or ticker
+    price = _analysis_price(qs)
+    market = resolve_market(ticker, detail.get("market")) or "US"
+    ccy = detail.get("currency") or market_currency(market)
+    money_prefix = "$" if ccy == "USD" else ""
+    money_suffix = "" if ccy == "USD" else f" {ccy}"
+
+    # Determine adaptive clipping limits based on char_budget (smaller when comparing 2-3 stocks)
+    tight = char_budget <= 5500
+    narr_cap = 550 if tight else 3000
+    base_cap = 320 if tight else 1200
+    ec_meta, ec_summary = _parse_earnings_call_note(
+        earnings_note, excerpt_limit=750 if tight else 5500
+    )
+
+    # 1. HEADER
+    header_lines, alerts = _header_section(
+        ticker, detail, watchlist_item, thesis_exceptions, sidecar_age_days, extra_dq_flags, qs, sent, scorecard,
+        pos_review, ams, company, price, market, ccy, money_prefix, money_suffix, tight,
+    )
+
+    # 2. VALUATION
+    val_lines = _valuation_section(analyst_context, now_date_iso, qs, dcf, rdcf, money_prefix, money_suffix, tight)
+
+    # 3. QUALITY
+    qual_lines = _quality_section(
+        detail, qs, dcf, rdcf, piotroski, hist_3y, money_prefix, money_suffix, tight, narr_cap,
+    )
+
+    # 4. GROWTH & GUIDANCE
+    grow_lines = _growth_section(
+        detail, promise_scores, qs, guidance, money_prefix, money_suffix, tight, base_cap, ec_summary, ec_meta,
+    )
+
+    # 5. MACRO & TACTICAL
+    mac_lines = _macro_section(
+        portfolio_attached, live_macro_dash, holding_advisory, scorecard, dcf, rdcf, tactical, smart_money, insider,
+        ccy, money_prefix, money_suffix, tight,
+    )
+
+    # 6. RISKS, FALSIFIERS, POSITION REVIEW & ACTIVE THESIS
+    risk_lines = _risk_section(
+        portfolio_attached, insider_db, now_date_iso, sent, insider, falsifiers, thesis_delta, active_thesis,
+        pos_review, tight, alerts,
+    )
 
     # 7. NEWS & NOTES
     news_lines = _build_news_and_notes_lines(

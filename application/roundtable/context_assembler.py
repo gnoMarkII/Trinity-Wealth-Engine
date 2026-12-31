@@ -14,12 +14,13 @@ Implements:
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
 import json
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from application.roundtable.context_equity import (
     _analysis_price,
@@ -399,6 +400,215 @@ def compute_packet_fingerprint(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
+@dataclass
+class _LoadedTickers:
+    """What the providers know about each stock of the session."""
+
+    news: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
+    notes: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
+    earnings_note: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
+    analysis_note: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
+    exceptions: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    promises: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
+    analysts: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
+    insiders: Dict[str, Optional[Dict[str, Any]]] = field(default_factory=dict)
+    missing: List[str] = field(default_factory=list)
+    bundles: List[Tuple[str, Dict[str, Any]]] = field(default_factory=list)
+    stamps: List[str] = field(default_factory=list)
+
+
+def _find_watchlist(
+    portfolio_id: str, cards: Dict[str, bool], tickers: Sequence[str],
+    watchlist_reader: Optional[Callable[[str], Any]], loaded: _LoadedTickers,
+    portfolio_state: Optional[Dict[str, Any]],
+) -> Tuple[Optional[Dict[str, Any]], Dict[str, Dict[str, Any]], str]:
+    raw_watchlist: List[Dict[str, Any]] = []
+    if cards["portfolio"] and isinstance(portfolio_state, dict) and isinstance(portfolio_state.get("watchlist_items"), list):
+        raw_watchlist = [w for w in portfolio_state["watchlist_items"] if isinstance(w, dict)]
+    elif (cards["portfolio"] or bool(tickers)) and callable(watchlist_reader):
+        raw_watchlist = [w for w in (watchlist_reader(portfolio_id) or []) if isinstance(w, dict)]
+        if cards["portfolio"] and isinstance(portfolio_state, dict) and raw_watchlist and "watchlist_items" not in portfolio_state:
+            portfolio_state = {**portfolio_state, "watchlist_items": raw_watchlist}
+
+    watchlist_by_symbol: Dict[str, Dict[str, Any]] = {}
+    for wl in raw_watchlist:
+        w_sym = str(wl.get("symbol") or "").strip().upper()
+        if w_sym:
+            watchlist_by_symbol[w_sym] = wl
+            base_k = _normalize_symbol_key(w_sym)
+            if base_k and base_k not in watchlist_by_symbol:
+                watchlist_by_symbol[base_k] = wl
+
+    matched_watchlist_items: List[Dict[str, Any]] = []
+    for sym, _ in loaded.bundles:
+        wl_m = watchlist_by_symbol.get(sym.upper()) or watchlist_by_symbol.get(_normalize_symbol_key(sym))
+        if wl_m:
+            matched_watchlist_items.append(wl_m)
+    watchlist_stamp = ""
+    if matched_watchlist_items:
+        watchlist_stamp = hashlib.sha256(
+            json.dumps(
+                [
+                    (
+                        str(w.get("symbol", "")).upper(),
+                        str(w.get("target_price", "")),
+                        str(w.get("target_currency", "")),
+                        str(w.get("target_price_basis", "")),
+                        str(w.get("suggested_bucket_id", "")),
+                        str(w.get("notes", "")),
+                    )
+                    for w in matched_watchlist_items
+                ],
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()[:12]
+    return portfolio_state, watchlist_by_symbol, watchlist_stamp
+
+
+def _advice_by_symbol(
+    cards: Dict[str, bool], advisory_summary: Optional[Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    holding_advisory_by_sym: Dict[str, Dict[str, Any]] = {}
+    if cards["portfolio"] and isinstance(advisory_summary, dict):
+        for ha in advisory_summary.get("holdings_advisory") or []:
+            if isinstance(ha, dict) and ha.get("symbol"):
+                h_sym = str(ha["symbol"]).strip().upper()
+                holding_advisory_by_sym[h_sym] = ha
+                hk = _normalize_symbol_key(h_sym)
+                if hk and hk not in holding_advisory_by_sym:
+                    holding_advisory_by_sym[hk] = ha
+    return holding_advisory_by_sym
+
+
+def _write_equity_text(
+    now_iso: str, cards: Dict[str, bool], tickers: Sequence[str], loaded: _LoadedTickers,
+    watchlist_by_symbol: Dict[str, Dict[str, Any]], holding_advisory_by_sym: Dict[str, Dict[str, Any]],
+    dash: Optional[Dict[str, Any]],
+) -> Tuple[Dict[str, List[str]], str]:
+    equity_sections: List[str] = []
+    if len(loaded.bundles) > 1:
+        comp_tbl = _build_comparative_table(loaded.bundles)
+        if comp_tbl:
+            equity_sections.append(comp_tbl)
+    per_ticker_budget = 18000 if len(loaded.bundles) <= 1 else (6200 if len(loaded.bundles) == 2 else 4400)
+    ticker_extra_flags_map: Dict[str, List[str]] = {}
+    for sym, combined in loaded.bundles:
+        wl_entry = watchlist_by_symbol.get(sym.upper()) or watchlist_by_symbol.get(_normalize_symbol_key(sym))
+        dedup_exc = loaded.exceptions.get(sym, [])
+        age_days, extra_flags = _collect_ticker_extra_flags(combined, dedup_exc, now_iso)
+        ticker_extra_flags_map[sym] = extra_flags
+        h_adv = (
+            holding_advisory_by_sym.get(sym.upper()) or holding_advisory_by_sym.get(_normalize_symbol_key(sym))
+            if cards["portfolio"]
+            else None
+        )
+        equity_sections.append(
+            _build_curated_equity_brief(
+                sym,
+                combined,
+                portfolio_attached=cards["portfolio"],
+                news_data=loaded.news.get(sym),
+                notes_list=loaded.notes.get(sym),
+                earnings_note=loaded.earnings_note.get(sym),
+                analysis_note=loaded.analysis_note.get(sym),
+                watchlist_item=wl_entry,
+                char_budget=per_ticker_budget,
+                thesis_exceptions=dedup_exc,
+                promise_scores=loaded.promises.get(sym),
+                analyst_context=loaded.analysts.get(sym),
+                insider_db=loaded.insiders.get(sym),
+                sidecar_age_days=age_days,
+                live_macro_dash=dash,
+                holding_advisory=h_adv,
+                now_date_iso=now_iso[:10],
+                extra_dq_flags=extra_flags,
+            )
+        )
+    equity_text = (
+        "\n\n".join(equity_sections)
+        if equity_sections
+        else report_or_absent("$Equity", bool(tickers), "")
+    )
+    return ticker_extra_flags_map, equity_text
+
+
+def _collect_facts(
+    cards: Dict[str, bool], primary_ticker: Optional[str], loaded: _LoadedTickers,
+    raw_primary_bundle: Dict[str, Any], anchor_map: Dict[str, InstrumentIdentityAnchor],
+    anchor: Optional[InstrumentIdentityAnchor], portfolio_guard: Any, dash: Optional[Dict[str, Any]],
+    live_macro: Optional[Dict[str, Any]], ticker_extra_flags_map: Dict[str, List[str]],
+) -> Tuple[Tuple[str, ...], Tuple[str, ...], Dict[str, Tuple[str, ...]], Any]:
+    """The figures and the warnings about the data, kept apart by stock."""
+    facts_list: List[str] = []
+    primary_facts, base_dq_flags, action_stance = _extract_numeric_facts_and_flags(
+        raw_primary_bundle, anchor, portfolio_guard
+    )
+    facts_list.extend(primary_facts)
+    if loaded.bundles:
+        prim_sym = loaded.bundles[0][0]
+        prim_promise = loaded.promises.get(prim_sym)
+        if isinstance(prim_promise, dict):
+            if prim_promise.get("credibility") is not None:
+                facts_list.append(f"promise_credibility_score={prim_promise.get('credibility')}")
+            if prim_promise.get("grade"):
+                facts_list.append(f"promise_grade={prim_promise.get('grade')}")
+        prim_ac = loaded.analysts.get(prim_sym)
+        if isinstance(prim_ac, dict) and prim_ac.get("target_mean") is not None:
+            facts_list.append(f"analyst_cache_target_mean={prim_ac.get('target_mean')}")
+        prim_ins = loaded.insiders.get(prim_sym)
+        if isinstance(prim_ins, dict):
+            facts_list.append(f"insider_db_180d_open_buy_count={prim_ins.get('open_market_buy_count', 0)}")
+            facts_list.append(f"insider_db_180d_open_sale_count={prim_ins.get('open_market_sale_count', 0)}")
+            facts_list.append(f"insider_db_180d_paired_sale_count={prim_ins.get('paired_exercise_sale_count', 0)}")
+
+    prim_extra = ticker_extra_flags_map.get(primary_ticker or (loaded.bundles[0][0] if loaded.bundles else ""), [])
+    dq_flags = tuple(dict.fromkeys(list(base_dq_flags) + list(prim_extra)))
+
+    ticker_dq_flags: Dict[str, Tuple[str, ...]] = {}
+    for idx, (sym, bdl) in enumerate(loaded.bundles):
+        sym_anc = anchor_map.get(sym)
+        sym_extra = ticker_extra_flags_map.get(sym, [])
+        if idx == 0 and sym == (primary_ticker or sym):
+            sym_flags = dq_flags
+        else:
+            _, raw_sym_flags, _ = _extract_numeric_facts_and_flags(bdl, sym_anc, portfolio_guard)
+            sym_flags = tuple(dict.fromkeys(list(raw_sym_flags) + list(sym_extra)))
+            facts_list.extend(_extract_secondary_numeric_facts(sym, bdl, sym_anc))
+        if sym_flags:
+            ticker_dq_flags[sym.upper()] = sym_flags
+    if cards["macro"] and (isinstance(dash, dict) or isinstance(live_macro, dict)):
+        facts_list.extend(_extract_macro_numeric_facts(dash, live_observables=live_macro))
+    facts = tuple(facts_list)
+    return facts, dq_flags, ticker_dq_flags, action_stance
+
+
+def _extra_stamps(loaded: _LoadedTickers, investor_essence: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    extra_stamps: Dict[str, str] = {}
+    if any(loaded.exceptions.values()):
+        extra_stamps["exceptions"] = hashlib.sha256(
+            json.dumps(loaded.exceptions, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()[:12]
+    if any(v is not None for v in loaded.promises.values()):
+        extra_stamps["promises"] = hashlib.sha256(
+            json.dumps(loaded.promises, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()[:12]
+    if any(v is not None for v in loaded.analysts.values()):
+        extra_stamps["analyst"] = hashlib.sha256(
+            json.dumps(loaded.analysts, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()[:12]
+    if any(v is not None for v in loaded.insiders.values()):
+        extra_stamps["insider_db"] = hashlib.sha256(
+            json.dumps(loaded.insiders, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()[:12]
+    if isinstance(investor_essence, dict) and investor_essence:
+        extra_stamps["investor_essence"] = str(
+            investor_essence.get("content_hash")
+            or hashlib.sha256(json.dumps(investor_essence, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+        )
+    return extra_stamps
+
+
 class RoundtableContextAssembler:
     """Assembles an immutable FrozenContextPacket from attached cards and domain services."""
 
@@ -514,50 +724,19 @@ class RoundtableContextAssembler:
                 )
         return None
 
-    def assemble(
-        self,
-        *,
-        session_id: str,
-        agenda_prompt: str,
-        context_refs: Sequence[str],
-        portfolio_id: str = "default",
-        debate_intensity: str = "balanced",
-        debate_depth: str = "concise",
-    ) -> FrozenContextPacket:
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        normalized_refs, tickers, cards = extract_context_tags(context_refs, agenda_prompt)
-        primary_ticker = tickers[0] if tickers else None
-
-        missing_tickers: List[str] = []
-        loaded_bundles: List[Tuple[str, Dict[str, Any]]] = []
-        equity_stamps: List[str] = []
-
+    def _load_tickers(self, portfolio_id: str, cards: Dict[str, bool], tickers: Sequence[str]) -> _LoadedTickers:
+        loaded = _LoadedTickers()
         news_reader = getattr(self._providers, "get_equity_news", None)
         notes_lister = getattr(self._providers, "list_equity_notes", None)
         note_reader = getattr(self._providers, "read_equity_note", None)
-        fin_ctx_reader = getattr(self._providers, "get_financial_context", None)
-        bucket_policy_reader = getattr(self._providers, "get_bucket_policy", None)
-        watchlist_reader = getattr(self._providers, "get_watchlist", None)
         exc_reader = getattr(self._providers, "get_thesis_pending_exceptions", None)
         promise_reader = getattr(self._providers, "get_promise_ledger_scores", None)
         analyst_reader = getattr(self._providers, "get_analyst_context", None)
         insider_reader = getattr(self._providers, "get_insider_db_summary", None)
-        advisory_reader = getattr(self._providers, "get_portfolio_advisory_summary", None)
-        investor_essence_reader = getattr(self._providers, "get_investor_essence", None)
-
-        ticker_news_map: Dict[str, Optional[Dict[str, Any]]] = {}
-        ticker_notes_map: Dict[str, Optional[Dict[str, Any]]] = {}
-        ticker_ec_note_map: Dict[str, Optional[Dict[str, Any]]] = {}
-        ticker_ea_note_map: Dict[str, Optional[Dict[str, Any]]] = {}
-        ticker_exceptions_map: Dict[str, List[Dict[str, Any]]] = {}
-        ticker_promise_map: Dict[str, Optional[Dict[str, Any]]] = {}
-        ticker_analyst_map: Dict[str, Optional[Dict[str, Any]]] = {}
-        ticker_insider_db_map: Dict[str, Optional[Dict[str, Any]]] = {}
-
         for ticker in tickers:
             detail = self._providers.get_equity_detail(ticker)
             if not detail:
-                missing_tickers.append(ticker)
+                loaded.missing.append(ticker)
                 continue
             review_pid = portfolio_id if cards["portfolio"] else ""
             review = self._providers.get_equity_position_review(ticker, portfolio_id=review_pid)
@@ -567,8 +746,8 @@ class RoundtableContextAssembler:
                 combined["position_review"] = review
             if thesis:
                 combined["active_thesis"] = thesis
-            loaded_bundles.append((ticker, combined))
-            equity_stamps.append(
+            loaded.bundles.append((ticker, combined))
+            loaded.stamps.append(
                 f"{ticker}:"
                 + str(
                     combined.get("evaluated_at")
@@ -581,16 +760,16 @@ class RoundtableContextAssembler:
 
             # Fail-open specialized intelligence lookups per ticker
             raw_exc = exc_reader(ticker) if callable(exc_reader) else None
-            ticker_exceptions_map[ticker] = _deduplicate_pending_exceptions(raw_exc)
-            ticker_promise_map[ticker] = promise_reader(ticker) if callable(promise_reader) else None
-            ticker_analyst_map[ticker] = analyst_reader(ticker) if callable(analyst_reader) else None
-            ticker_insider_db_map[ticker] = insider_reader(ticker) if callable(insider_reader) else None
+            loaded.exceptions[ticker] = _deduplicate_pending_exceptions(raw_exc)
+            loaded.promises[ticker] = promise_reader(ticker) if callable(promise_reader) else None
+            loaded.analysts[ticker] = analyst_reader(ticker) if callable(analyst_reader) else None
+            loaded.insiders[ticker] = insider_reader(ticker) if callable(insider_reader) else None
 
             # WP-3: Company News & Vault / Earnings / Equity Analysis Notes (strictly fail-open on stub providers)
             n_data = news_reader(ticker) if callable(news_reader) else None
             nl_data = notes_lister(ticker, 180) if callable(notes_lister) else None
-            ticker_news_map[ticker] = n_data
-            ticker_notes_map[ticker] = nl_data
+            loaded.news[ticker] = n_data
+            loaded.notes[ticker] = nl_data
             if callable(note_reader) and isinstance(nl_data, dict):
                 ec_item = next(
                     (
@@ -604,9 +783,9 @@ class RoundtableContextAssembler:
                 )
                 if ec_item:
                     try:
-                        ticker_ec_note_map[ticker] = note_reader(str(ec_item["relative_path"]))
+                        loaded.earnings_note[ticker] = note_reader(str(ec_item["relative_path"]))
                     except Exception:
-                        ticker_ec_note_map[ticker] = None
+                        loaded.earnings_note[ticker] = None
 
             if callable(note_reader) and isinstance(nl_data, dict):
                 ea_candidates = [
@@ -630,21 +809,17 @@ class RoundtableContextAssembler:
                 )
                 if ea_item:
                     try:
-                        ticker_ea_note_map[ticker] = note_reader(str(ea_item["relative_path"]))
+                        loaded.analysis_note[ticker] = note_reader(str(ea_item["relative_path"]))
                     except Exception:
-                        ticker_ea_note_map[ticker] = None
+                        loaded.analysis_note[ticker] = None
+        return loaded
 
-        raw_primary_bundle = loaded_bundles[0][1] if loaded_bundles else {}
-        equity_bundle = _compact_equity_data(raw_primary_bundle, include_portfolio_fields=cards["portfolio"])
-        if len(loaded_bundles) > 1:
-            equity_bundle["secondary_bundles"] = {
-                sym: _compact_equity_data(bdl, include_portfolio_fields=cards["portfolio"])
-                for sym, bdl in loaded_bundles[1:]
-            }
-
-        # Deterministic Instrument Identity Anchors across all loaded tickers (WP-A)
+    def _build_anchors(
+        self, primary_ticker: Optional[str], loaded: _LoadedTickers, raw_primary_bundle: Dict[str, Any],
+    ) -> Tuple[Dict[str, InstrumentIdentityAnchor], Optional[InstrumentIdentityAnchor], Tuple[InstrumentIdentityAnchor, ...]]:
+        """Who each stock is, so that the speakers never mix two of them up."""
         ticker_anchors: List[Tuple[str, InstrumentIdentityAnchor]] = []
-        for sym, bdl in loaded_bundles:
+        for sym, bdl in loaded.bundles:
             ticker_anchors.append((sym, self._build_anchor(sym, bdl)))
         anchor_map: Dict[str, InstrumentIdentityAnchor] = {sym: anc for sym, anc in ticker_anchors}
 
@@ -657,79 +832,11 @@ class RoundtableContextAssembler:
             else:
                 anchor = self._build_anchor(primary_ticker, raw_primary_bundle)
         secondary_anchors = tuple(anc for sym, anc in ticker_anchors if anchor is None or sym != anchor.ticker)
+        return anchor_map, anchor, secondary_anchors
 
-        bucket_policy = bucket_policy_reader(portfolio_id) if callable(bucket_policy_reader) else None
-
-        # 3-State Portfolio Guard + Overview + Per-Equity Watchlist Resolution (WP-D)
-        portfolio_state = self._providers.get_portfolio_state(portfolio_id) if cards["portfolio"] else None
-        raw_watchlist: List[Dict[str, Any]] = []
-        if cards["portfolio"] and isinstance(portfolio_state, dict) and isinstance(portfolio_state.get("watchlist_items"), list):
-            raw_watchlist = [w for w in portfolio_state["watchlist_items"] if isinstance(w, dict)]
-        elif (cards["portfolio"] or bool(tickers)) and callable(watchlist_reader):
-            raw_watchlist = [w for w in (watchlist_reader(portfolio_id) or []) if isinstance(w, dict)]
-            if cards["portfolio"] and isinstance(portfolio_state, dict) and raw_watchlist and "watchlist_items" not in portfolio_state:
-                portfolio_state = {**portfolio_state, "watchlist_items": raw_watchlist}
-
-        watchlist_by_symbol: Dict[str, Dict[str, Any]] = {}
-        for wl in raw_watchlist:
-            w_sym = str(wl.get("symbol") or "").strip().upper()
-            if w_sym:
-                watchlist_by_symbol[w_sym] = wl
-                base_k = _normalize_symbol_key(w_sym)
-                if base_k and base_k not in watchlist_by_symbol:
-                    watchlist_by_symbol[base_k] = wl
-
-        matched_watchlist_items: List[Dict[str, Any]] = []
-        for sym, _ in loaded_bundles:
-            wl_m = watchlist_by_symbol.get(sym.upper()) or watchlist_by_symbol.get(_normalize_symbol_key(sym))
-            if wl_m:
-                matched_watchlist_items.append(wl_m)
-        watchlist_stamp = ""
-        if matched_watchlist_items:
-            watchlist_stamp = hashlib.sha256(
-                json.dumps(
-                    [
-                        (
-                            str(w.get("symbol", "")).upper(),
-                            str(w.get("target_price", "")),
-                            str(w.get("target_currency", "")),
-                            str(w.get("target_price_basis", "")),
-                            str(w.get("suggested_bucket_id", "")),
-                            str(w.get("notes", "")),
-                        )
-                        for w in matched_watchlist_items
-                    ],
-                    sort_keys=True,
-                    ensure_ascii=False,
-                ).encode("utf-8")
-            ).hexdigest()[:12]
-
-        advisory_summary = (
-            advisory_reader(portfolio_id)
-            if (cards["portfolio"] and callable(advisory_reader))
-            else None
-        )
-        holding_advisory_by_sym: Dict[str, Dict[str, Any]] = {}
-        if cards["portfolio"] and isinstance(advisory_summary, dict):
-            for ha in advisory_summary.get("holdings_advisory") or []:
-                if isinstance(ha, dict) and ha.get("symbol"):
-                    h_sym = str(ha["symbol"]).strip().upper()
-                    holding_advisory_by_sym[h_sym] = ha
-                    hk = _normalize_symbol_key(h_sym)
-                    if hk and hk not in holding_advisory_by_sym:
-                        holding_advisory_by_sym[hk] = ha
-
-        portfolio_guard = _build_portfolio_guard(
-            is_attached=cards["portfolio"],
-            primary_ticker=primary_ticker,
-            portfolio_state=portfolio_state,
-            bucket_policy=bucket_policy,
-            session_tickers=tickers,
-            advisory_summary=advisory_summary,
-        )
-
-        # @Macro & @Digest via curated formatters + report_or_absent
-        is_single_or_empty = len(tickers) <= 1
+    def _read_macro(
+        self, cards: Dict[str, bool], is_single_or_empty: bool,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], str]:
         dash: Optional[Dict[str, Any]] = None
         live_macro: Optional[Dict[str, Any]] = None
         macro_raw = ""
@@ -748,6 +855,94 @@ class RoundtableContextAssembler:
                 if (dash or live_macro)
                 else ""
             )
+        return dash, live_macro, macro_raw
+
+    def _past_scorecards(
+        self, session_id: str, now_iso: str, primary_ticker: Optional[str], loaded: _LoadedTickers,
+        anchor_map: Dict[str, InstrumentIdentityAnchor], anchor: Optional[InstrumentIdentityAnchor],
+    ) -> Tuple[Optional[PastRoundtableScorecard], List[PastRoundtableScorecard]]:
+        past_scorecard = (
+            self._lookup_past_scorecard(
+                ticker=primary_ticker,
+                anchor=anchor,
+                exclude_session_id=session_id,
+                now_iso=now_iso,
+            )
+            if primary_ticker
+            else None
+        )
+        sec_scorecards_list: List[PastRoundtableScorecard] = []
+        for sym, _ in loaded.bundles[1:]:
+            sc_item = self._lookup_past_scorecard(
+                ticker=sym,
+                anchor=anchor_map.get(sym),
+                exclude_session_id=session_id,
+                now_iso=now_iso,
+            )
+            if sc_item is not None:
+                sec_scorecards_list.append(sc_item)
+        return past_scorecard, sec_scorecards_list
+
+    def assemble(
+        self,
+        *,
+        session_id: str,
+        agenda_prompt: str,
+        context_refs: Sequence[str],
+        portfolio_id: str = "default",
+        debate_intensity: str = "balanced",
+        debate_depth: str = "concise",
+    ) -> FrozenContextPacket:
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        normalized_refs, tickers, cards = extract_context_tags(context_refs, agenda_prompt)
+        primary_ticker = tickers[0] if tickers else None
+
+        fin_ctx_reader = getattr(self._providers, "get_financial_context", None)
+        bucket_policy_reader = getattr(self._providers, "get_bucket_policy", None)
+        watchlist_reader = getattr(self._providers, "get_watchlist", None)
+        advisory_reader = getattr(self._providers, "get_portfolio_advisory_summary", None)
+        investor_essence_reader = getattr(self._providers, "get_investor_essence", None)
+
+        loaded = self._load_tickers(portfolio_id, cards, tickers)
+
+        raw_primary_bundle = loaded.bundles[0][1] if loaded.bundles else {}
+        equity_bundle = _compact_equity_data(raw_primary_bundle, include_portfolio_fields=cards["portfolio"])
+        if len(loaded.bundles) > 1:
+            equity_bundle["secondary_bundles"] = {
+                sym: _compact_equity_data(bdl, include_portfolio_fields=cards["portfolio"])
+                for sym, bdl in loaded.bundles[1:]
+            }
+
+        # Deterministic Instrument Identity Anchors across all loaded tickers (WP-A)
+        anchor_map, anchor, secondary_anchors = self._build_anchors(primary_ticker, loaded, raw_primary_bundle)
+
+        bucket_policy = bucket_policy_reader(portfolio_id) if callable(bucket_policy_reader) else None
+
+        # 3-State Portfolio Guard + Overview + Per-Equity Watchlist Resolution (WP-D)
+        portfolio_state = self._providers.get_portfolio_state(portfolio_id) if cards["portfolio"] else None
+        portfolio_state, watchlist_by_symbol, watchlist_stamp = _find_watchlist(
+            portfolio_id, cards, tickers, watchlist_reader, loaded, portfolio_state,
+        )
+
+        advisory_summary = (
+            advisory_reader(portfolio_id)
+            if (cards["portfolio"] and callable(advisory_reader))
+            else None
+        )
+        holding_advisory_by_sym = _advice_by_symbol(cards, advisory_summary)
+
+        portfolio_guard = _build_portfolio_guard(
+            is_attached=cards["portfolio"],
+            primary_ticker=primary_ticker,
+            portfolio_state=portfolio_state,
+            bucket_policy=bucket_policy,
+            session_tickers=tickers,
+            advisory_summary=advisory_summary,
+        )
+
+        # @Macro & @Digest via curated formatters + report_or_absent
+        is_single_or_empty = len(tickers) <= 1
+        dash, live_macro, macro_raw = self._read_macro(cards, is_single_or_empty)
         macro_text = report_or_absent("@Macro", cards["macro"], macro_raw)
 
         digest_raw = ""
@@ -782,137 +977,21 @@ class RoundtableContextAssembler:
         )
 
         # Curated Multi-Ticker Equity Brief (per-ticker Watchlist attached right under each $Equity even without @Portfolio!)
-        equity_sections: List[str] = []
-        if len(loaded_bundles) > 1:
-            comp_tbl = _build_comparative_table(loaded_bundles)
-            if comp_tbl:
-                equity_sections.append(comp_tbl)
-        per_ticker_budget = 18000 if len(loaded_bundles) <= 1 else (6200 if len(loaded_bundles) == 2 else 4400)
-        ticker_extra_flags_map: Dict[str, List[str]] = {}
-        for sym, combined in loaded_bundles:
-            wl_entry = watchlist_by_symbol.get(sym.upper()) or watchlist_by_symbol.get(_normalize_symbol_key(sym))
-            dedup_exc = ticker_exceptions_map.get(sym, [])
-            age_days, extra_flags = _collect_ticker_extra_flags(combined, dedup_exc, now_iso)
-            ticker_extra_flags_map[sym] = extra_flags
-            h_adv = (
-                holding_advisory_by_sym.get(sym.upper()) or holding_advisory_by_sym.get(_normalize_symbol_key(sym))
-                if cards["portfolio"]
-                else None
-            )
-            equity_sections.append(
-                _build_curated_equity_brief(
-                    sym,
-                    combined,
-                    portfolio_attached=cards["portfolio"],
-                    news_data=ticker_news_map.get(sym),
-                    notes_list=ticker_notes_map.get(sym),
-                    earnings_note=ticker_ec_note_map.get(sym),
-                    analysis_note=ticker_ea_note_map.get(sym),
-                    watchlist_item=wl_entry,
-                    char_budget=per_ticker_budget,
-                    thesis_exceptions=dedup_exc,
-                    promise_scores=ticker_promise_map.get(sym),
-                    analyst_context=ticker_analyst_map.get(sym),
-                    insider_db=ticker_insider_db_map.get(sym),
-                    sidecar_age_days=age_days,
-                    live_macro_dash=dash,
-                    holding_advisory=h_adv,
-                    now_date_iso=now_iso[:10],
-                    extra_dq_flags=extra_flags,
-                )
-            )
-        equity_text = (
-            "\n\n".join(equity_sections)
-            if equity_sections
-            else report_or_absent("$Equity", bool(tickers), "")
+        ticker_extra_flags_map, equity_text = _write_equity_text(
+            now_iso, cards, tickers, loaded, watchlist_by_symbol, holding_advisory_by_sym, dash,
         )
 
         # Primary + Per-Ticker Scoped Flags & Secondary Facts (WP-A + WP-B)
-        facts_list: List[str] = []
-        primary_facts, base_dq_flags, action_stance = _extract_numeric_facts_and_flags(
-            raw_primary_bundle, anchor, portfolio_guard
+        facts, dq_flags, ticker_dq_flags, action_stance = _collect_facts(
+            cards, primary_ticker, loaded, raw_primary_bundle, anchor_map, anchor, portfolio_guard, dash, live_macro,
+            ticker_extra_flags_map,
         )
-        facts_list.extend(primary_facts)
-        if loaded_bundles:
-            prim_sym = loaded_bundles[0][0]
-            prim_promise = ticker_promise_map.get(prim_sym)
-            if isinstance(prim_promise, dict):
-                if prim_promise.get("credibility") is not None:
-                    facts_list.append(f"promise_credibility_score={prim_promise.get('credibility')}")
-                if prim_promise.get("grade"):
-                    facts_list.append(f"promise_grade={prim_promise.get('grade')}")
-            prim_ac = ticker_analyst_map.get(prim_sym)
-            if isinstance(prim_ac, dict) and prim_ac.get("target_mean") is not None:
-                facts_list.append(f"analyst_cache_target_mean={prim_ac.get('target_mean')}")
-            prim_ins = ticker_insider_db_map.get(prim_sym)
-            if isinstance(prim_ins, dict):
-                facts_list.append(f"insider_db_180d_open_buy_count={prim_ins.get('open_market_buy_count', 0)}")
-                facts_list.append(f"insider_db_180d_open_sale_count={prim_ins.get('open_market_sale_count', 0)}")
-                facts_list.append(f"insider_db_180d_paired_sale_count={prim_ins.get('paired_exercise_sale_count', 0)}")
-
-        prim_extra = ticker_extra_flags_map.get(primary_ticker or (loaded_bundles[0][0] if loaded_bundles else ""), [])
-        dq_flags = tuple(dict.fromkeys(list(base_dq_flags) + list(prim_extra)))
-
-        ticker_dq_flags: Dict[str, Tuple[str, ...]] = {}
-        for idx, (sym, bdl) in enumerate(loaded_bundles):
-            sym_anc = anchor_map.get(sym)
-            sym_extra = ticker_extra_flags_map.get(sym, [])
-            if idx == 0 and sym == (primary_ticker or sym):
-                sym_flags = dq_flags
-            else:
-                _, raw_sym_flags, _ = _extract_numeric_facts_and_flags(bdl, sym_anc, portfolio_guard)
-                sym_flags = tuple(dict.fromkeys(list(raw_sym_flags) + list(sym_extra)))
-                facts_list.extend(_extract_secondary_numeric_facts(sym, bdl, sym_anc))
-            if sym_flags:
-                ticker_dq_flags[sym.upper()] = sym_flags
-        if cards["macro"] and (isinstance(dash, dict) or isinstance(live_macro, dict)):
-            facts_list.extend(_extract_macro_numeric_facts(dash, live_observables=live_macro))
-        facts = tuple(facts_list)
 
         # Closed-Loop Settlement Scorecards for primary + secondary tickers (WP-A)
-        past_scorecard = (
-            self._lookup_past_scorecard(
-                ticker=primary_ticker,
-                anchor=anchor,
-                exclude_session_id=session_id,
-                now_iso=now_iso,
-            )
-            if primary_ticker
-            else None
+        past_scorecard, sec_scorecards_list = self._past_scorecards(
+            session_id, now_iso, primary_ticker, loaded, anchor_map, anchor,
         )
-        sec_scorecards_list: List[PastRoundtableScorecard] = []
-        for sym, _ in loaded_bundles[1:]:
-            sc_item = self._lookup_past_scorecard(
-                ticker=sym,
-                anchor=anchor_map.get(sym),
-                exclude_session_id=session_id,
-                now_iso=now_iso,
-            )
-            if sc_item is not None:
-                sec_scorecards_list.append(sc_item)
-
-        extra_stamps: Dict[str, str] = {}
-        if any(ticker_exceptions_map.values()):
-            extra_stamps["exceptions"] = hashlib.sha256(
-                json.dumps(ticker_exceptions_map, sort_keys=True, default=str).encode("utf-8")
-            ).hexdigest()[:12]
-        if any(v is not None for v in ticker_promise_map.values()):
-            extra_stamps["promises"] = hashlib.sha256(
-                json.dumps(ticker_promise_map, sort_keys=True, default=str).encode("utf-8")
-            ).hexdigest()[:12]
-        if any(v is not None for v in ticker_analyst_map.values()):
-            extra_stamps["analyst"] = hashlib.sha256(
-                json.dumps(ticker_analyst_map, sort_keys=True, default=str).encode("utf-8")
-            ).hexdigest()[:12]
-        if any(v is not None for v in ticker_insider_db_map.values()):
-            extra_stamps["insider_db"] = hashlib.sha256(
-                json.dumps(ticker_insider_db_map, sort_keys=True, default=str).encode("utf-8")
-            ).hexdigest()[:12]
-        if isinstance(investor_essence, dict) and investor_essence:
-            extra_stamps["investor_essence"] = str(
-                investor_essence.get("content_hash")
-                or hashlib.sha256(json.dumps(investor_essence, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
-            )
+        extra_stamps = _extra_stamps(loaded, investor_essence)
 
         fingerprint = compute_packet_fingerprint(
             normalized_refs=normalized_refs,
@@ -923,7 +1002,7 @@ class RoundtableContextAssembler:
             portfolio_state_hash=portfolio_guard.state_hash,
             axis_hash=axis_hash,
             essence_text=essence_raw,
-            all_equity_stamps=equity_stamps,
+            all_equity_stamps=loaded.stamps,
             watchlist_stamp=watchlist_stamp,
             extra_stamps=extra_stamps or None,
         )
@@ -935,7 +1014,7 @@ class RoundtableContextAssembler:
             context_refs=normalized_refs,
             primary_ticker=primary_ticker,
             instrument_anchor=anchor,
-            missing_prerequisite_tickers=tuple(missing_tickers),
+            missing_prerequisite_tickers=tuple(loaded.missing),
             portfolio_guard=portfolio_guard,
             equity_report_text=equity_text,
             equity_data=equity_bundle,

@@ -59,37 +59,9 @@ def _deduplicate_pending_exceptions(
     return out
 
 
-def _build_portfolio_overview_lines(
-    *,
-    portfolio_state: Dict[str, Any],
-    nav_thb: str,
-    cash_pct: Optional[str],
-    bucket_policy: Optional[List[Dict[str, Any]]] = None,
-    session_tickers: Sequence[str] = (),
-    advisory_summary: Optional[Dict[str, Any]] = None,
-) -> List[str]:
-    """Deterministically build curated portfolio overview, concentration & bucket room lines."""
-    holdings = list(portfolio_state.get("holdings") or [])
-    nav_dec = Decimal(nav_thb) if _safe_str_dec(nav_thb) else Decimal("0")
-    cash_thb_s = _safe_str_dec(portfolio_state.get("cash_thb"), "0.01")
-    cash_thb_only_s = _safe_str_dec(portfolio_state.get("cash_thb_only"), "0.01")
-    cash_usd_val_s = _safe_str_dec(portfolio_state.get("cash_usd_val_thb"), "0.01")
-    fx_s = _safe_str_dec(portfolio_state.get("fx_usd_thb"), "0.01")
-    tot_cost_s = _safe_str_dec(portfolio_state.get("total_cost_basis_thb"), "0.01")
-    tot_unreal_s = _safe_str_dec(portfolio_state.get("total_unrealized_profit_thb"), "0.01")
-
-    lines: List[str] = ["[PORTFOLIO OVERVIEW & ALLOCATION DETAIL]"]
-    cash_desc = f"{cash_pct or 'N/A'}%"
-    if cash_thb_s:
-        cash_desc = f"{cash_thb_s} THB ({cash_pct or 'N/A'}%)"
-        if cash_thb_only_s and cash_usd_val_s and Decimal(cash_usd_val_s) > 0:
-            cash_desc += f" [THB {cash_thb_only_s} + USD eq {cash_usd_val_s} THB]"
-    fx_part = f" | FX USD/THB: {fx_s}" if fx_s else ""
-    cost_part = f" | ต้นทุนรวม: {tot_cost_s} THB" if tot_cost_s else ""
-    pnl_part = f" | Total Unrealized P&L: {tot_unreal_s} THB" if tot_unreal_s else ""
-    lines.append(f"- NAV รวม: {nav_thb} THB | เงินสด: {cash_desc}{fx_part}{cost_part}{pnl_part} | จำนวนรายการถือครอง: {len(holdings)}")
-
-    # Compute normalized holding weights with Decimal
+def _weigh_holdings(
+    portfolio_state: Dict[str, Any], holdings: List[Any], nav_dec: Decimal,
+) -> Tuple[List[Tuple[Decimal, Dict[str, Any]]], List[Tuple[str, Decimal]], StockCap, List[Tuple[str, Decimal]], Dict[str, Decimal], Decimal]:
     weighted_items: List[Tuple[Decimal, Dict[str, Any]]] = []
     non_cash_weights: List[Tuple[str, Decimal]] = []
     stock_cap = StockCap(
@@ -130,7 +102,10 @@ def _build_portfolio_overview_lines(
             bucket_actual_weights[b_id] = bucket_actual_weights.get(b_id, Decimal("0")) + w_val
         elif not is_cash:
             unassigned_weight += w_val
+    return weighted_items, non_cash_weights, stock_cap, over_own_cap, bucket_actual_weights, unassigned_weight
 
+
+def _add_holdings(lines: List[str], weighted_items: List[Tuple[Decimal, Dict[str, Any]]]) -> None:
     weighted_items.sort(key=lambda x: x[0], reverse=True)
     max_detailed_holdings = 25
     if weighted_items:
@@ -169,6 +144,11 @@ def _build_portfolio_overview_lines(
                     rest_str += f", +{len(rest_items) - 15} more"
                 lines.append(f"  * Other Holdings (#{max_detailed_holdings + 1}-{max_detailed_holdings + len(rest_items)}, รวม {rest_w_sum}%): {rest_str}")
 
+
+def _add_concentration(
+    portfolio_state: Dict[str, Any], lines: List[str], non_cash_weights: List[Tuple[str, Decimal]],
+    stock_cap: StockCap, over_own_cap: List[Tuple[str, Decimal]],
+) -> None:
     # Deterministic concentration metrics
     non_cash_weights.sort(key=lambda x: x[1], reverse=True)
     if non_cash_weights:
@@ -192,6 +172,11 @@ def _build_portfolio_overview_lines(
         source = "หลักลงทุนของผู้ใช้" if stock_cap.is_investors_own else "ค่าเริ่มต้นของระบบ"
         lines.append(f"- เพดานหุ้นเดี่ยว: ไม่เกิน {float(stock_cap.pct):g}% ({source}; ไม่ใช้กับกองทุนและ ETF)")
 
+
+def _add_buckets(
+    portfolio_state: Dict[str, Any], bucket_policy: Optional[Dict[str, Any]], lines: List[str],
+    bucket_actual_weights: Dict[str, Decimal], unassigned_weight: Decimal,
+) -> None:
     # Bucket Target vs Actual & Room
     effective_policy = bucket_policy or portfolio_state.get("allocation_targets") or []
     if effective_policy:
@@ -216,6 +201,8 @@ def _build_portfolio_overview_lines(
         if unassigned_weight > Decimal("0"):
             lines.append(f"  * สินทรัพย์ยังไม่ระบุ Bucket: {unassigned_weight.quantize(Decimal('0.01'))}%")
 
+
+def _add_look_through(portfolio_state: Dict[str, Any], lines: List[str]) -> None:
     # Offline cached Look-Through overlap (if available from Finnomena cache / static catalog)
     lt = portfolio_state.get("look_through_summary")
     if isinstance(lt, dict):
@@ -247,6 +234,8 @@ def _build_portfolio_overview_lines(
             for hw in hidden_warns[:6]:
                 lines.append(f"  * Warning: {hw}")
 
+
+def _add_goals(portfolio_state: Dict[str, Any], lines: List[str]) -> None:
     # Portfolio Financial Goals Progress (computed deterministically by Goals service)
     goals = [g for g in (portfolio_state.get("goals_progress") or []) if isinstance(g, dict)]
     if goals:
@@ -308,6 +297,8 @@ def _build_portfolio_overview_lines(
                 if lever_parts:
                     lines.append(f"    -> Goal Adjustment Levers: {' | '.join(lever_parts)}")
 
+
+def _add_watchlist(portfolio_state: Dict[str, Any], session_tickers: Sequence[str], lines: List[str]) -> None:
     # Watchlist items (session tickers prioritized first, then items with target_price)
     wl_items = [w for w in (portfolio_state.get("watchlist_items") or []) if isinstance(w, dict) and w.get("symbol")]
     if wl_items:
@@ -325,68 +316,114 @@ def _build_portfolio_overview_lines(
             atype = str(wl.get("asset_type") or "Stock")
             lines.append(f"  * {sym} ({atype}): {_format_watchlist_entry_line(wl, notes_clip=240)}")
 
+
+def _add_advice(session_tickers: Sequence[str], advisory_summary: Dict[str, Any], lines: List[str]) -> None:
+    rr = advisory_summary.get("risk_radar") if isinstance(advisory_summary.get("risk_radar"), dict) else {}
+    if rr:
+        lines.append(
+            f"- Portfolio Risk Radar (Mode={advisory_summary.get('data_mode', 'N/A')}): "
+            f"Beta={_fmt_num(rr.get('weighted_beta'))} | Vol={_fmt_num(rr.get('total_portfolio_volatility_pct'), '%')} | "
+            f"EffHoldings={_fmt_num(rr.get('effective_holdings_count'))} (HHI={_fmt_hhi(rr.get('hhi'))}, Risk={rr.get('concentration_risk_level', 'N/A')}) | "
+            f"BucketActiveShare={_fmt_num(rr.get('bucket_active_share_pct'), '%')} | Drawdown={_fmt_num(rr.get('drawdown_pct'), '%')} "
+            f"(Posture={rr.get('drawdown_posture_tier', 'N/A')}) | UnassignedNAV={_fmt_num(rr.get('unassigned_holdings_nav_pct'), '%')}"
+        )
+    cp = advisory_summary.get("cash_plan") if isinstance(advisory_summary.get("cash_plan"), dict) else {}
+    if cp:
+        lines.append(
+            f"- Dual-Currency Cash Plan (FX USD/THB={_fmt_num(cp.get('usd_thb_fx_rate'))}): "
+            f"Available=[{_fmt_compact_money(cp.get('cash_thb_available'), suffix=' THB')}, ${_fmt_num(cp.get('cash_usd_available'))} USD] | "
+            f"ImmediateDeploy=[{_fmt_compact_money(cp.get('immediate_deploy_thb'), suffix=' THB')}, ${_fmt_num(cp.get('immediate_deploy_usd'))} USD] | "
+            f"ConditionalLimit=[{_fmt_compact_money(cp.get('conditional_limit_order_thb'), suffix=' THB')}, ${_fmt_num(cp.get('conditional_limit_order_usd'))} USD] | "
+            f"FXConversionNeeded={_fmt_compact_money(cp.get('fx_conversion_needed_thb'), suffix=' THB')}"
+        )
+    hadvs = [h for h in (advisory_summary.get("holdings_advisory") or []) if isinstance(h, dict) and h.get("symbol")]
+    if hadvs:
+        sess_keys = {_normalize_symbol_key(t) for t in session_tickers if t}
+        hadvs.sort(
+            key=lambda h: (
+                0 if _normalize_symbol_key(h.get("symbol")) in sess_keys else 1,
+                0 if str(h.get("action_code") or "").upper() not in ("", "HOLD", "BALANCED", "NO_ACTION") else 1,
+                -(float(h.get("current_weight_pct") or 0.0)),
+            )
+        )
+        lines.append("- Holdings Advisory Signals (แผนจัดสรรเชิงปริมาณรายตัว) [Sym|Action|Track|Wt%|Tgt%|Drift%|Extra]:")
+        for h in hadvs[:30]:
+            exec_tag = "IMMEDIATE" if h.get("is_immediate_execution") else str(h.get("evaluation_track") or "TRACK")
+            extras: List[str] = []
+            if h.get("live_upside_12m_pct") is not None:
+                extras.append(f"Upside12M={_fmt_num(h.get('live_upside_12m_pct'), '%')}")
+            if h.get("risk_contribution_pct") is not None:
+                extras.append(f"RiskC={_fmt_num(h.get('risk_contribution_pct'), '%')}")
+            if h.get("macro_alignment"):
+                extras.append(f"Macro={h.get('macro_alignment')}")
+            if h.get("sector_quadrant"):
+                extras.append(f"Quad={h.get('sector_quadrant')}")
+            extra_col = ", ".join(extras) if extras else "-"
+            lines.append(
+                f"  {h.get('symbol')}|{h.get('action_code', 'HOLD')}|{exec_tag}|"
+                f"{_fmt_num(h.get('current_weight_pct'), '%')}|{_fmt_num(h.get('target_weight_pct'), '%')}|"
+                f"{_fmt_num(h.get('weight_drift_pct'), '%')}|{extra_col}"
+            )
+        if len(hadvs) > 30:
+            extra_h = ", ".join(
+                f"{h.get('symbol')}={h.get('action_code', 'HOLD')}({_fmt_num(h.get('current_weight_pct'), '%')})"
+                for h in hadvs[30:]
+            )
+            lines.append(f"  * Other Holdings Advisory (+{len(hadvs) - 30}): {extra_h}")
+    warns = [w for w in (advisory_summary.get("anomaly_warnings") or []) if isinstance(w, dict)]
+    if warns:
+        lines.append("- Portfolio Advisory Anomaly Warnings:")
+        for w in warns[:8]:
+            t_tag = f" ({w.get('ticker')})" if w.get("ticker") else ""
+            lines.append(
+                f"  * [{w.get('severity', 'WARN')}] {w.get('guardrail_code', 'GUARD')}{t_tag}: {_clip(w.get('message'), 220)}"
+            )
+
+
+def _build_portfolio_overview_lines(
+    *,
+    portfolio_state: Dict[str, Any],
+    nav_thb: str,
+    cash_pct: Optional[str],
+    bucket_policy: Optional[List[Dict[str, Any]]] = None,
+    session_tickers: Sequence[str] = (),
+    advisory_summary: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """Deterministically build curated portfolio overview, concentration & bucket room lines."""
+    holdings = list(portfolio_state.get("holdings") or [])
+    nav_dec = Decimal(nav_thb) if _safe_str_dec(nav_thb) else Decimal("0")
+    cash_thb_s = _safe_str_dec(portfolio_state.get("cash_thb"), "0.01")
+    cash_thb_only_s = _safe_str_dec(portfolio_state.get("cash_thb_only"), "0.01")
+    cash_usd_val_s = _safe_str_dec(portfolio_state.get("cash_usd_val_thb"), "0.01")
+    fx_s = _safe_str_dec(portfolio_state.get("fx_usd_thb"), "0.01")
+    tot_cost_s = _safe_str_dec(portfolio_state.get("total_cost_basis_thb"), "0.01")
+    tot_unreal_s = _safe_str_dec(portfolio_state.get("total_unrealized_profit_thb"), "0.01")
+
+    lines: List[str] = ["[PORTFOLIO OVERVIEW & ALLOCATION DETAIL]"]
+    cash_desc = f"{cash_pct or 'N/A'}%"
+    if cash_thb_s:
+        cash_desc = f"{cash_thb_s} THB ({cash_pct or 'N/A'}%)"
+        if cash_thb_only_s and cash_usd_val_s and Decimal(cash_usd_val_s) > 0:
+            cash_desc += f" [THB {cash_thb_only_s} + USD eq {cash_usd_val_s} THB]"
+    fx_part = f" | FX USD/THB: {fx_s}" if fx_s else ""
+    cost_part = f" | ต้นทุนรวม: {tot_cost_s} THB" if tot_cost_s else ""
+    pnl_part = f" | Total Unrealized P&L: {tot_unreal_s} THB" if tot_unreal_s else ""
+    lines.append(f"- NAV รวม: {nav_thb} THB | เงินสด: {cash_desc}{fx_part}{cost_part}{pnl_part} | จำนวนรายการถือครอง: {len(holdings)}")
+
+    # Compute normalized holding weights with Decimal
+    weighted_items, non_cash_weights, stock_cap, over_own_cap, bucket_actual_weights, unassigned_weight = _weigh_holdings(
+        portfolio_state, holdings, nav_dec,
+    )
+    _add_holdings(lines, weighted_items)
+    _add_concentration(portfolio_state, lines, non_cash_weights, stock_cap, over_own_cap)
+    _add_buckets(portfolio_state, bucket_policy, lines, bucket_actual_weights, unassigned_weight)
+    _add_look_through(portfolio_state, lines)
+    _add_goals(portfolio_state, lines)
+    _add_watchlist(portfolio_state, session_tickers, lines)
+
     # Tier 1 Deterministic Portfolio Advisory (Risk Radar, Cash Plan, Holdings Advisory, Anomaly Warnings)
     if isinstance(advisory_summary, dict) and advisory_summary:
-        rr = advisory_summary.get("risk_radar") if isinstance(advisory_summary.get("risk_radar"), dict) else {}
-        if rr:
-            lines.append(
-                f"- Portfolio Risk Radar (Mode={advisory_summary.get('data_mode', 'N/A')}): "
-                f"Beta={_fmt_num(rr.get('weighted_beta'))} | Vol={_fmt_num(rr.get('total_portfolio_volatility_pct'), '%')} | "
-                f"EffHoldings={_fmt_num(rr.get('effective_holdings_count'))} (HHI={_fmt_hhi(rr.get('hhi'))}, Risk={rr.get('concentration_risk_level', 'N/A')}) | "
-                f"BucketActiveShare={_fmt_num(rr.get('bucket_active_share_pct'), '%')} | Drawdown={_fmt_num(rr.get('drawdown_pct'), '%')} "
-                f"(Posture={rr.get('drawdown_posture_tier', 'N/A')}) | UnassignedNAV={_fmt_num(rr.get('unassigned_holdings_nav_pct'), '%')}"
-            )
-        cp = advisory_summary.get("cash_plan") if isinstance(advisory_summary.get("cash_plan"), dict) else {}
-        if cp:
-            lines.append(
-                f"- Dual-Currency Cash Plan (FX USD/THB={_fmt_num(cp.get('usd_thb_fx_rate'))}): "
-                f"Available=[{_fmt_compact_money(cp.get('cash_thb_available'), suffix=' THB')}, ${_fmt_num(cp.get('cash_usd_available'))} USD] | "
-                f"ImmediateDeploy=[{_fmt_compact_money(cp.get('immediate_deploy_thb'), suffix=' THB')}, ${_fmt_num(cp.get('immediate_deploy_usd'))} USD] | "
-                f"ConditionalLimit=[{_fmt_compact_money(cp.get('conditional_limit_order_thb'), suffix=' THB')}, ${_fmt_num(cp.get('conditional_limit_order_usd'))} USD] | "
-                f"FXConversionNeeded={_fmt_compact_money(cp.get('fx_conversion_needed_thb'), suffix=' THB')}"
-            )
-        hadvs = [h for h in (advisory_summary.get("holdings_advisory") or []) if isinstance(h, dict) and h.get("symbol")]
-        if hadvs:
-            sess_keys = {_normalize_symbol_key(t) for t in session_tickers if t}
-            hadvs.sort(
-                key=lambda h: (
-                    0 if _normalize_symbol_key(h.get("symbol")) in sess_keys else 1,
-                    0 if str(h.get("action_code") or "").upper() not in ("", "HOLD", "BALANCED", "NO_ACTION") else 1,
-                    -(float(h.get("current_weight_pct") or 0.0)),
-                )
-            )
-            lines.append("- Holdings Advisory Signals (แผนจัดสรรเชิงปริมาณรายตัว) [Sym|Action|Track|Wt%|Tgt%|Drift%|Extra]:")
-            for h in hadvs[:30]:
-                exec_tag = "IMMEDIATE" if h.get("is_immediate_execution") else str(h.get("evaluation_track") or "TRACK")
-                extras: List[str] = []
-                if h.get("live_upside_12m_pct") is not None:
-                    extras.append(f"Upside12M={_fmt_num(h.get('live_upside_12m_pct'), '%')}")
-                if h.get("risk_contribution_pct") is not None:
-                    extras.append(f"RiskC={_fmt_num(h.get('risk_contribution_pct'), '%')}")
-                if h.get("macro_alignment"):
-                    extras.append(f"Macro={h.get('macro_alignment')}")
-                if h.get("sector_quadrant"):
-                    extras.append(f"Quad={h.get('sector_quadrant')}")
-                extra_col = ", ".join(extras) if extras else "-"
-                lines.append(
-                    f"  {h.get('symbol')}|{h.get('action_code', 'HOLD')}|{exec_tag}|"
-                    f"{_fmt_num(h.get('current_weight_pct'), '%')}|{_fmt_num(h.get('target_weight_pct'), '%')}|"
-                    f"{_fmt_num(h.get('weight_drift_pct'), '%')}|{extra_col}"
-                )
-            if len(hadvs) > 30:
-                extra_h = ", ".join(
-                    f"{h.get('symbol')}={h.get('action_code', 'HOLD')}({_fmt_num(h.get('current_weight_pct'), '%')})"
-                    for h in hadvs[30:]
-                )
-                lines.append(f"  * Other Holdings Advisory (+{len(hadvs) - 30}): {extra_h}")
-        warns = [w for w in (advisory_summary.get("anomaly_warnings") or []) if isinstance(w, dict)]
-        if warns:
-            lines.append("- Portfolio Advisory Anomaly Warnings:")
-            for w in warns[:8]:
-                t_tag = f" ({w.get('ticker')})" if w.get("ticker") else ""
-                lines.append(
-                    f"  * [{w.get('severity', 'WARN')}] {w.get('guardrail_code', 'GUARD')}{t_tag}: {_clip(w.get('message'), 220)}"
-                )
+        _add_advice(session_tickers, advisory_summary, lines)
 
     return lines
 
