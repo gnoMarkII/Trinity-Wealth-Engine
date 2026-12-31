@@ -93,7 +93,7 @@ def test_the_short_list_of_the_assistant_has_our_valuation_and_only_what_is_know
 
 # Files that check the whole analysis, store it, or hand it on whole.
 READS_THE_WHOLE = {
-    "api/dependencies.py", "schemas/analysis_fields.py",
+    "api/composition/hermes_tools.py", "schemas/analysis_fields.py",
     "tools/market/adapters/equity_research.py", "tools/market/adapters/equity_vault_query_adapter.py",
     "tools/market/equity_sidecar.py", "tools/market/valuation_harness.py", "validators/structured_output_retry.py",
 }

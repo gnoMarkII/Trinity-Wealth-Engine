@@ -1,8 +1,5 @@
 {
   "agents/research_swarm_flow.py::build_graph": 703,
-  "api/dependencies.py::_read_live_macro_observables": 393,
-  "api/dependencies.py::build_equity_notebooklm_export_service": 334,
-  "api/dependencies.py::get_manager_chat_service": 543,
   "application/earnings_call/promise_service.py::_sync_ledger_locked": 231,
   "application/equity/position_review_service.py::run_position_review": 318,
   "application/equity/refresh_workflow.py::execute_equity_refresh_workflow": 255,

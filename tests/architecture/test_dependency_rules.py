@@ -417,11 +417,11 @@ def test_insider_sync_pipeline_has_provider_boundary():
 
 def test_composition_root_does_not_import_route_facades():
     """Concrete wiring must not depend backwards on inbound route modules."""
-    path = PROJECT_ROOT / "api" / "dependencies.py"
-    imports = _get_imports(path)
+    paths = [PROJECT_ROOT / "api" / "dependencies.py", *(PROJECT_ROOT / "api" / "composition").glob("*.py")]
     forbidden = [
         imported
-        for _, imported in imports
+        for path in paths
+        for _, imported in _get_imports(path)
         if imported.startswith("api.routes_") or imported == "api.news_funnel_cards"
     ]
     assert not forbidden, "Composition root imports inbound compatibility modules: " + ", ".join(forbidden)
