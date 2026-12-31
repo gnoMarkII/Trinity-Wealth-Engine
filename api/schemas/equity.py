@@ -42,6 +42,7 @@ class EquityDetailDTO(EquitySummaryDTO):
     portfolio_context: Optional[PortfolioHoldingContext] = None
     thesis_delta: Optional[ThesisDeltaSummary] = None
     data_quality_flag_labels: dict[str, DataQualityFlagLabelDTO] = Field(default_factory=dict)
+    no_value_note: Optional[str] = None
 
 
 class EquityYouTubeMentionDTO(BaseModel):

@@ -24,6 +24,7 @@ from core.thesis.claim_validator import (
 )
 from core.equity_analytics.analysis_view import AnalysisView
 from core.thesis.metrics import company_floor
+from core.thesis.results_day import CALENDAR_SOURCE, UNSCHEDULED, undated_disclosure_id
 from core.thesis.models import (
     CatalystEvent,
     FalsifierRule,
@@ -238,7 +239,7 @@ class ThesisSynthesisApplicationService:
                     event_name=f"{clean_ticker} Quarterly Earnings Release",
                     expected_date_str=catalyst_date_str,
                     confidence_window_days=7,
-                    source_locator="Yahoo Finance calendar (estimate)",
+                    source_locator=CALENDAR_SOURCE,
                     status="PENDING",
                     direction="N/A",
                 )
@@ -246,9 +247,9 @@ class ThesisSynthesisApplicationService:
         elif is_company:
             catalysts = [
                 CatalystEvent(
-                    catalyst_id=f"CAT-{clean_ticker}-DISCLOSURE",
+                    catalyst_id=undated_disclosure_id(clean_ticker),
                     event_name=f"{clean_ticker} Periodic Financial Disclosure",
-                    expected_date_str="UNSCHEDULED",
+                    expected_date_str=UNSCHEDULED,
                     confidence_window_days=14,
                     source_locator=f"{clean_ticker} SEC/SET Disclosures",
                     status="PENDING",

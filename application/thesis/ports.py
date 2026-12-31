@@ -6,6 +6,7 @@ Zero imports from infrastructure, SQLite, or API layers.
 """
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import List, Optional, Protocol, Sequence
 
@@ -70,6 +71,18 @@ class QuarterFigurePort(Protocol):
 
     def refresh(self, ticker: str) -> None:
         """Fetches the company's latest statements."""
+        ...
+
+
+class ResultsDayPort(Protocol):
+    """Port for the next day a company is expected to report."""
+
+    def saved_results_day(self, ticker: str) -> Optional[date]:
+        """The day from the last calendar read, unless it has passed or is old; never waits for the network."""
+        ...
+
+    def refresh_results_day(self, ticker: str) -> None:
+        """Reads the calendar again when the saved copy is a day old."""
         ...
 
 

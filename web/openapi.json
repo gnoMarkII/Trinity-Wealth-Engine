@@ -22906,6 +22906,17 @@
               }
             ],
             "title": "Observed Date Str"
+          },
+          "moved_from_str": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moved From Str"
           }
         },
         "type": "object",
@@ -28349,6 +28360,17 @@
             },
             "type": "object",
             "title": "Data Quality Flag Labels"
+          },
+          "no_value_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Value Note"
           }
         },
         "type": "object",

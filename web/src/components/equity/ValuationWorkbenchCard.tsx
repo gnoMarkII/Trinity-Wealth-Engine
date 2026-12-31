@@ -46,6 +46,8 @@ interface Props {
   dividendYieldPct?: number | null
   sectorKpis?: SectorKpisProps | null
   dataQualityFlags?: string[]
+  /** Why there is no target, and which other value to read */
+  noValueNote?: string | null
 }
 
 export default function ValuationWorkbenchCard({
@@ -66,6 +68,7 @@ export default function ValuationWorkbenchCard({
   dividendYieldPct,
   sectorKpis,
   dataQualityFlags,
+  noValueNote,
 }: Props) {
   // Interactive Scenario Selection State (Bear, Base, Bull)
   const [selectedScenarioKey, setSelectedScenarioKey] = useState<'bear' | 'base' | 'bull'>('base')
@@ -161,6 +164,8 @@ export default function ValuationWorkbenchCard({
     ? `${reverseDcf.ebit_margin_fiscal_period}${reverseDcf.ebit_margin_period_type ? `, ${reverseDcf.ebit_margin_period_type}` : ''}`
     : ''
 
+  // A model that is switched off says why in a banner of its own
+  const isSwitchedOff = reverseDcf?.is_actionable === false || dcf?.is_actionable === false
   const invalidationReasons = dcf?.invalidation_reasons || (reverseDcf?.actionability_reason ? [reverseDcf.actionability_reason] : [])
 
   const sanityAudit = reverseDcf?.valuation_sanity_audit || dcf?.valuation_sanity_audit
@@ -394,6 +399,12 @@ export default function ValuationWorkbenchCard({
           </div>
         </div>
       </div>
+
+      {noValueNote && !isSwitchedOff && (
+        <p className="rounded-xl border border-edge/70 bg-surface/70 p-3.5 text-sm text-slate-700">
+          <strong className="font-semibold text-slate-900">ทำไมไม่มีเป้าหมายราคา:</strong> {noValueNote}
+        </p>
+      )}
 
       {/* Beginner Illustrative Value Scale (100-Baht Model) */}
       {reverseDcf?.current_stock_price != null && (reverseDcf.intrinsic_value_today != null || targetPrice != null) && (

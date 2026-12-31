@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
@@ -137,6 +137,21 @@ class EquityAnalystApplicationService:
             payload.get("next_earnings_date"), exchange_tz
         )
         return payload
+
+    def saved_results_day(self, ticker: str) -> Optional[date]:
+        """The next earnings day from the saved answer, without going to the network."""
+        cached = self._cache.get(ticker.upper())
+        try:
+            if not cached or time.time() - datetime.fromisoformat(cached["synced_at"]).timestamp() > self._MAX_STALE_AGE:
+                return None
+            if self._days_to_earnings(cached["next_earnings_date"], cached["exchange_tz"]) is None:
+                return None
+            return date.fromisoformat(cached["next_earnings_date"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def refresh_results_day(self, ticker: str) -> None:
+        self.get_context(ticker)
 
     def get_context(self, ticker: str) -> Dict[str, Any]:
         clean_ticker = ticker.upper()

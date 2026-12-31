@@ -719,6 +719,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               }}
               currency={currencySymbol}
               dataQualityFlags={data.data_quality_flags}
+              noValueNote={data.no_value_note}
             />
           </div>
 

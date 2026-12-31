@@ -19,6 +19,7 @@ from schemas.micro_quant_schemas import (
     ThesisFalsifier,
 )
 from core.equity_analytics.management_credibility import CredibilityAssessment
+from core.equity_analytics.no_value import OTHER_VALUE_NAMES, why_no_value
 from core.equity_analytics.valuation_bands import (
     BELOW_DCF_RANGE_MAX_VALUATION_SCORE,
     IMPLIED_GROWTH_LOWER_BOUND_PCT,
@@ -115,21 +116,6 @@ def load_latest_macro_regime_context(vault_path: Optional[Path] = None) -> Optio
         }
     except Exception:
         return None
-
-
-_OTHER_VALUE_NAMES = {"justified_pbv": "มูลค่าจากทุนต่อหุ้น (Justified P/BV)", "ddm_yield_spread": "มูลค่าจากเงินปันผล (DDM)"}
-_NO_VALUE_REASONS = {
-    "missing_or_non_positive_ebit_margin": "ไม่มีกำไรจากการดำเนินงานให้ใช้ประเมินมูลค่า",
-    "th_dcf_disabled": "ระบบยังไม่ประเมินมูลค่าหุ้นไทยจากกระแสเงินสด",
-}
-
-
-def _why_no_value(dcf: Optional[ReverseDCFResult]) -> str:
-    if dcf and dcf.actionability_reason:
-        return dcf.actionability_reason
-    if dcf and dcf.status == "not_applicable":
-        return "กลุ่มธุรกิจนี้ไม่ประเมินจากกระแสเงินสด และข้อมูลไม่พอสำหรับวิธีที่ใช้แทน"
-    return _NO_VALUE_REASONS.get((dcf and dcf.exclusion_reason) or "", "ข้อมูลไม่พอสำหรับประเมินมูลค่า")
 
 
 def compute_deterministic_scorecard(
@@ -378,7 +364,7 @@ def compute_deterministic_scorecard(
         reweighting_metadata = {
             "excluded_pillars": ["valuation", *excluded_pillars],
             "weights_used": business_weights,
-            "reason": _why_no_value(dcf),
+            "reason": why_no_value(dcf),
         }
         core_conviction = business_conviction
     if core_conviction is None:
@@ -537,7 +523,7 @@ def compute_deterministic_scorecard(
     if reverse_dcf_upside is None and dcf and dcf.status == "not_applicable":
         # Banks, insurers and property companies are valued in another way, and it says "too expensive" just as well.
         reverse_dcf_upside = dcf.alternative_upside_12m_pct
-        value_name = _OTHER_VALUE_NAMES.get(dcf.alternative_valuation_model or "", "มูลค่าทางเลือก")
+        value_name = OTHER_VALUE_NAMES.get(dcf.alternative_valuation_model or "", "มูลค่าทางเลือก")
     price_stage_labels = {
         "STAGE_1_BASE": "Stage 1 (สะสมฐาน)",
         "STAGE_3_DISTRIBUTION": "Stage 3 (ระยะแจกจ่าย)",
@@ -581,11 +567,11 @@ def compute_deterministic_scorecard(
         if business_conviction >= 6.5 and tactical.price_stage == "STAGE_2_MARKUP":
             action_stance = "ACCUMULATE_ON_DIP"
             stance_mode = "conditional"
-            stance_reason = f"Valuation ไม่เป็น Actionable ({_why_no_value(dcf)}) แต่ Business Conviction แข็งแกร่งและอยู่ใน Stage 2 — กำหนดเป็นแผนตั้งรับเมื่อย่อตัว (Conditional Plan) ไม่ใช่คำสั่งซื้อทันที"
+            stance_reason = f"Valuation ไม่เป็น Actionable ({why_no_value(dcf)}) แต่ Business Conviction แข็งแกร่งและอยู่ใน Stage 2 — กำหนดเป็นแผนตั้งรับเมื่อย่อตัว (Conditional Plan) ไม่ใช่คำสั่งซื้อทันที"
         elif business_conviction >= 5.0:
             action_stance = "HOLD_WAIT"
             stance_mode = "wait"
-            stance_reason = f"Valuation ไม่เป็น Actionable ({_why_no_value(dcf)}) — {_hold_wait_reason()}"
+            stance_reason = f"Valuation ไม่เป็น Actionable ({why_no_value(dcf)}) — {_hold_wait_reason()}"
         else:
             action_stance = "REDUCE"
             stance_mode = "reduce"
@@ -654,7 +640,7 @@ def compute_deterministic_scorecard(
     warnings_list = []
     if dcf and dcf.is_actionable is False:
         warnings_list.append(
-            f"Reverse DCF model flagged informational-only: {_why_no_value(dcf)}"
+            f"Reverse DCF model flagged informational-only: {why_no_value(dcf)}"
         )
         if "non_actionable_dcf:valuation" not in data_quality_flags:
             data_quality_flags.append("non_actionable_dcf:valuation")

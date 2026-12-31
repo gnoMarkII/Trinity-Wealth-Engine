@@ -144,7 +144,7 @@ def test_statements_are_fetched_only_for_rules_that_read_them(desk):
     desk.service.record_new_thesis("V", "Card network", [rule("fcf_margin", "20")])
     desk.service.record_new_thesis("AOT.BK", "Airports", [rule("net_margin", "10")])
     desk.fetch.side_effect = RuntimeError("offline")
-    desk.service.refresh_statement_figures()
+    desk.service.refresh_company_data()
     assert sorted(c.args for c in desk.fetch.call_args_list) == [("AOT.BK", "TH"), ("NVDA", "US")]
 
 

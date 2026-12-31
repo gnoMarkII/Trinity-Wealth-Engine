@@ -7,6 +7,7 @@ from application.equity.query_service import (
     EquityDataCorruptError,
     EquityResearchQueryService,
 )
+from core.equity_analytics.no_value import value_card_note
 from tools.market.equity_report_formatter import build_data_quality_flag_labels
 
 router = APIRouter()
@@ -33,7 +34,10 @@ def get_equity_detail(
         payload["data_quality_flag_labels"] = build_data_quality_flag_labels(
             payload.get("data_quality_flags") or []
         )
-    return EquityDetailDTO.model_validate(payload)
+    detail = EquityDetailDTO.model_validate(payload)
+    signals = detail.quant_signals
+    detail.no_value_note = value_card_note(signals.reverse_dcf_result, signals.dcf_result)
+    return detail
 
 
 @router.get("/{ticker}/news", response_model=EquityNewsDTO)

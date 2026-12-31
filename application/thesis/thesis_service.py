@@ -51,6 +51,7 @@ from application.thesis.ports import (
 
     MarketObservationPort,
     QuarterFigurePort,
+    ResultsDayPort,
 
     ThesisExceptionStorePort,
 
@@ -58,6 +59,7 @@ from application.thesis.ports import (
 
 )
 from core.portfolio.security_identity import symbol_lookup_variants
+from core.thesis.results_day import waits_for_results, with_current_results_day
 
 
 
@@ -84,6 +86,7 @@ class ThesisApplicationService:
         market_observer: Optional[MarketObservationPort] = None,
 
         quarter_figures: Optional[QuarterFigurePort] = None,
+        results_days: Optional[ResultsDayPort] = None,
 
     ) -> None:
 
@@ -94,6 +97,7 @@ class ThesisApplicationService:
         self._market_observer = market_observer
 
         self._quarter_figures = quarter_figures
+        self._results_days = results_days
 
 
 
@@ -270,7 +274,18 @@ class ThesisApplicationService:
 
         """Loads latest active claim for the specified ticker."""
 
-        return self._store.get_active_claim(validate_ticker(ticker))
+        claim = self._store.get_active_claim(validate_ticker(ticker))
+        return self._with_results_day(claim) if claim else None
+
+    def _with_results_day(self, claim: ThesisClaimRecord) -> ThesisClaimRecord:
+        """Shows the results day the calendar gives now; the saved version stays as it was written."""
+        if self._results_days is None or not waits_for_results(claim):
+            return claim
+        try:
+            return with_current_results_day(claim, self._results_days.saved_results_day(claim.ticker))
+        except Exception as err:
+            log.warning("Could not read the results day of %s: %s", claim.ticker, err)
+            return claim
 
 
 
@@ -298,7 +313,7 @@ class ThesisApplicationService:
 
         """Returns all currently active thesis claims across the fund."""
 
-        return self._store.list_all_active_claims()
+        return [self._with_results_day(claim) for claim in self._store.list_all_active_claims()]
 
 
 
@@ -574,16 +589,19 @@ class ThesisApplicationService:
         self._quarter_figures.record(claim.ticker, metric_name, figure)
         log.info("[THESIS FIGURE] | %s %s %s | %s", claim.ticker, metric_name, figure.value, figure.period)
 
-    def refresh_statement_figures(self) -> None:
-        """Fetches statements for the theses whose rules read them, so that checks never wait for it."""
-        if self._quarter_figures is None:
-            return
+    def refresh_company_data(self) -> None:
+        """Fetches what active theses are read with, statements and results days, so that pages never wait for it."""
         for claim in self.list_active_theses():
-            if any(f.metric_name in STATEMENT_METRICS for f in claim.falsifiers):
+            if self._quarter_figures and any(f.metric_name in STATEMENT_METRICS for f in claim.falsifiers):
                 try:
                     self._quarter_figures.refresh(claim.ticker)
                 except Exception as err:
                     log.warning("Could not refresh statements of %s: %s", claim.ticker, err)
+            if self._results_days and waits_for_results(claim):
+                try:
+                    self._results_days.refresh_results_day(claim.ticker)
+                except Exception as err:
+                    log.warning("Could not refresh the results day of %s: %s", claim.ticker, err)
 
     def _resolve_cleared_alerts(
         self,

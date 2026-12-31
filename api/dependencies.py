@@ -2982,6 +2982,7 @@ def get_thesis_service():
             fetch_statements=lambda ticker, market: get_financials_service().get_financial_statements(ticker, market),
             entered=SqliteEnteredFigureRepositoryAdapter(),
         ),
+        results_days=get_equity_analyst_service(),
     )
 
 

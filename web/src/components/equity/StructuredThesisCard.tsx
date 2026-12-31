@@ -308,9 +308,10 @@ export const StructuredThesisCard: React.FC<StructuredThesisCardProps> = ({
                     {c.status}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                  <span>Target: <strong className="font-mono text-slate-800">{c.expected_date_str}</strong></span>
+                <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                  <span className="whitespace-nowrap">Target: <strong className="font-mono text-slate-800">{c.expected_date_str}</strong></span>
                   <span>(±{c.confidence_window_days}d)</span>
+                  {c.moved_from_str && <span className="whitespace-nowrap text-amber-700">เลื่อนจาก <span className="font-mono">{c.moved_from_str}</span></span>}
                 </div>
                 {c.source_locator && (
                   <div className="text-[11px] text-sky-700 truncate font-mono">

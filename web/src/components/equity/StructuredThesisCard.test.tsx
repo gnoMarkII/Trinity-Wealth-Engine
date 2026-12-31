@@ -127,4 +127,14 @@ describe('StructuredThesisCard Component', () => {
     })
     expect(screen.getByRole('link', { name: 'กรอกเอง' })).toHaveAttribute('href', 'https://example.com/q3')
   })
+
+  it('says when the calendar has moved the results day', async () => {
+    const moved = { ...mockClaim.linked_catalysts[0]!, expected_date_str: '2026-12-02', moved_from_str: '2026-11-20' }
+    const { rerender } = render(<StructuredThesisCard ticker="NVDA" initialClaim={mockClaim} />)
+    expect(await screen.findByText('2026-11-20')).toBeInTheDocument()
+    expect(screen.queryByText(/เลื่อนจาก/)).not.toBeInTheDocument()
+    rerender(<StructuredThesisCard key="moved" ticker="NVDA" initialClaim={{ ...mockClaim, linked_catalysts: [moved] }} />)
+    expect(await screen.findByText('2026-12-02')).toBeInTheDocument()
+    expect(screen.getByText(/เลื่อนจาก/)).toHaveTextContent('เลื่อนจาก 2026-11-20')
+  })
 })

@@ -140,7 +140,7 @@ async def _running(app: FastAPI):
         app.state.portfolio_snapshot_worker = PortfolioDailySnapshotWorker(
             service=get_portfolio_service(),
             rebuild_yearly_reports=get_yearly_report_service().rebuild_all_due,
-            refresh_statements=get_thesis_service().refresh_statement_figures,
+            refresh_statements=get_thesis_service().refresh_company_data,
             record_gold_price=lambda: get_net_worth_service().record_gold_price(),
             compare_second_source=get_second_source_service().compare_all_due,
         )

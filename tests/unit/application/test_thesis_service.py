@@ -1,5 +1,6 @@
 """Unit tests for ThesisApplicationService."""
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from typing import List, Optional
 import pytest
@@ -266,3 +267,65 @@ def test_get_thesis_coverage_includes_monitored_theses_newest_first():
     assert monitored[1]["ticker"] == "NVDA"
     assert monitored[1]["in_portfolio"] is True
 
+
+class SavedResultsDays:
+    def __init__(self, day):
+        self.day, self.refreshed = day, []
+
+    def saved_results_day(self, ticker):
+        return self.day
+
+    def refresh_results_day(self, ticker):
+        self.refreshed.append(ticker)
+
+
+def _thesis_waiting_for(event: CatalystEvent, day):
+    store, days = InMemoryThesisStore(), SavedResultsDays(day)
+    service = ThesisApplicationService(store=store, exception_store=InMemoryExceptionStore(), results_days=days)
+    service.record_new_thesis("ACME", "Growth continues", catalysts=[event])
+    return service, store, days
+
+
+ESTIMATE = CatalystEvent("CAT-ACME-EARNINGS", "Results", "2027-01-27", 7, "Yahoo Finance calendar (estimate)")
+
+
+def test_a_results_day_that_moved_is_shown_and_the_saved_thesis_stays_as_written():
+    service, store, days = _thesis_waiting_for(ESTIMATE, date(2027, 2, 9))
+    event = service.get_active_thesis("ACME").linked_catalysts[0]
+    assert (event.expected_date_str, event.moved_from_str) == ("2027-02-09", "2027-01-27")
+    assert service.list_active_theses()[0].linked_catalysts == (event,)
+    # On the old day plus its margin the event is not overdue: it has moved
+    assert service.run_watchdog_scan(ticker="ACME", as_of_date_str="2027-02-05") == []
+    saved = store.get_active_claim("ACME")
+    assert saved.linked_catalysts == (ESTIMATE,) and saved.verify_integrity()
+    service.refresh_company_data()
+    assert days.refreshed == ["ACME"]
+    assert service.retire_thesis("ACME").linked_catalysts == (ESTIMATE,)
+
+
+@pytest.mark.parametrize("event, day", [
+    (ESTIMATE, date(2027, 4, 28)),  # the next quarter's results, not the same ones on another day
+    (ESTIMATE, date(2027, 1, 27)),
+    (ESTIMATE, None),
+    (replace(ESTIMATE, status="CONFIRMED"), date(2027, 2, 9)),
+    (replace(ESTIMATE, source_locator="Company IR page"), date(2027, 2, 9)),
+    (replace(ESTIMATE, expected_date_str="2027-Q1"), date(2027, 2, 9)),
+    (replace(ESTIMATE, expected_date_str="UNSCHEDULED"), date(2027, 2, 9)),  # an event somebody wrote without a day
+])
+def test_a_results_day_stays_when_the_calendar_says_nothing_about_it(event, day):
+    service, _, _ = _thesis_waiting_for(event, day)
+    assert service.get_active_thesis("ACME").linked_catalysts == (event,)
+
+
+def test_a_thesis_written_before_the_day_was_known_gets_the_day():
+    undated = CatalystEvent("CAT-ACME-DISCLOSURE", "Disclosure", "UNSCHEDULED", 14, "SEC")
+    service, _, _ = _thesis_waiting_for(undated, date(2027, 2, 9))
+    event = service.get_active_thesis("ACME").linked_catalysts[0]
+    assert (event.expected_date_str, event.moved_from_str) == ("2027-02-09", None)
+    assert event.source_locator == "Yahoo Finance calendar (estimate)"
+
+
+def test_a_calendar_that_cannot_be_read_does_not_hide_the_thesis():
+    service, _, days = _thesis_waiting_for(ESTIMATE, None)
+    days.saved_results_day = lambda ticker: 1 / 0
+    assert service.get_active_thesis("ACME").linked_catalysts == (ESTIMATE,)

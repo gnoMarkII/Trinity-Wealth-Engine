@@ -1,13 +1,15 @@
 import json
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
+from application.equity.service import EquityAnalystApplicationService
 from api.state_db import get_connection, get_analyst_context_cache, upsert_analyst_context_cache
 from tools.market.earnings import finite_or_none, fetch_earnings_dates, EarningsFetchResult
 
@@ -154,3 +156,19 @@ def test_get_equity_analyst_context_endpoint(client):
 
 
 from api.auth import require_session
+
+
+@pytest.mark.parametrize("days_ahead, hours_old, known", [(20, 1, True), (0, 30, True), (-3, 1, False), (20, 8 * 24, False), (None, 1, False)])
+def test_the_saved_results_day_is_used_only_while_it_is_ahead_and_recent(days_ahead, hours_old, known):
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    day = None if days_ahead is None else today + timedelta(days=days_ahead)
+    synced = datetime.now(timezone.utc) - timedelta(hours=hours_old)
+    cache, provider = MagicMock(), MagicMock()
+    cache.get.return_value = {
+        "next_earnings_date": day and day.isoformat(), "exchange_tz": "America/New_York", "synced_at": synced.isoformat(),
+    }
+    service = EquityAnalystApplicationService(resolver=MagicMock(), cache=cache, provider=provider)
+    assert service.saved_results_day("acme") == (day if known else None)
+    cache.get.return_value = None
+    assert service.saved_results_day("ACME") is None
+    assert not provider.mock_calls

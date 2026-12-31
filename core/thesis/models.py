@@ -80,6 +80,7 @@ class CatalystEvent:
     status: str = "PENDING"              # "PENDING", "CONFIRMED", "DELAYED", "MISSED", "BREACHED"
     observed_date_str: Optional[str] = None
     direction: str = "N/A"               # "INLINE", "AHEAD", "BEHIND", "N/A"
+    moved_from_str: Optional[str] = None # The saved day, when the calendar has moved it since; never saved itself
 
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {
@@ -93,6 +94,8 @@ class CatalystEvent:
         }
         if self.direction and self.direction != "N/A":
             d["direction"] = self.direction
+        if self.moved_from_str:
+            d["moved_from_str"] = self.moved_from_str
         return d
 
     @classmethod

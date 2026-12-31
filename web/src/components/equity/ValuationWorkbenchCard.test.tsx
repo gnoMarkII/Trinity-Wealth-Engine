@@ -102,6 +102,18 @@ describe('ValuationWorkbenchCard', () => {
     expect(screen.getByText('15.5%')).toBeInTheDocument()
   })
 
+  it('says why there is no target, once', () => {
+    const none = parts<ReverseDCFResultDTO>({ status: 'unavailable', is_actionable: true })
+    const note = 'ระบบยังไม่ประเมินมูลค่าหุ้นไทยจากกระแสเงินสด'
+    const { rerender } = render(<ValuationWorkbenchCard reverseDcf={none} noValueNote={note} />)
+    expect(screen.getByText(/ระบบยังไม่ประเมินมูลค่าหุ้นไทย/)).toHaveTextContent(`ทำไมไม่มีเป้าหมายราคา: ${note}`)
+    // A model that is switched off already lists its reason
+    rerender(<ValuationWorkbenchCard reverseDcf={{ ...none, is_actionable: false, actionability_reason: note }} noValueNote={note} />)
+    expect(screen.getAllByText(new RegExp(note))).toHaveLength(1)
+    rerender(<ValuationWorkbenchCard reverseDcf={mockReverseDcf} />)
+    expect(screen.queryByText(/ทำไมไม่มีเป้าหมายราคา/)).not.toBeInTheDocument()
+  })
+
   it('returns null when no data provided', () => {
     const { container } = render(<ValuationWorkbenchCard />)
     expect(container.firstChild).toBeNull()

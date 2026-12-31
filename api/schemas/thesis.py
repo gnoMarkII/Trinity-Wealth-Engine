@@ -45,6 +45,7 @@ class CatalystEventDTO(BaseModel):
     source_locator: str = ""
     status: str = "PENDING"
     observed_date_str: Optional[str] = None
+    moved_from_str: Optional[str] = None
 
 
 class ThesisClaimDTO(BaseModel):

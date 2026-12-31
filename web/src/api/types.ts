@@ -3683,15 +3683,7 @@ export interface FalsifierRuleDTO {
   narrative_explanation: string
 }
 
-export interface CatalystEventDTO {
-  catalyst_id: string
-  event_name: string
-  expected_date_str: string
-  confidence_window_days: number
-  source_locator: string
-  status: string
-  observed_date_str?: string | null
-}
+export type CatalystEventDTO = components['schemas']['CatalystEventDTO']
 
 export interface RuleReadingDTO {
   falsifier_id: string

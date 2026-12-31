@@ -8980,6 +8980,8 @@ export interface components {
             status: string;
             /** Observed Date Str */
             observed_date_str?: string | null;
+            /** Moved From Str */
+            moved_from_str?: string | null;
         };
         /**
          * CatalystExceptionDTO
@@ -11195,6 +11197,8 @@ export interface components {
             data_quality_flag_labels?: {
                 [key: string]: components["schemas"]["DataQualityFlagLabelDTO"];
             };
+            /** No Value Note */
+            no_value_note?: string | null;
         };
         /** EquityNewsDTO */
         EquityNewsDTO: {
