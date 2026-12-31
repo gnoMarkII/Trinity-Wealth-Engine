@@ -1,5 +1,6 @@
 """Typed Financial Autopsy สำหรับดึงและคำนวณข้อมูลการเงินย้อนหลัง 3-5 ปีจริง (FCF, Debt, Payout Ratio)"""
-from typing import Optional, Literal, Dict, Tuple, List, Any
+from dataclasses import dataclass
+from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
@@ -12,11 +13,17 @@ from core.company_data.models import CompanyAnswer, Part
 from core.company_data.one_off import OneOffGain
 from core.equity_analytics.sector_policy import is_balance_sheet_business
 import pandas as pd
-from pydantic import BaseModel, model_validator
 from langchain_core.tools import tool
 from core.logger import get_logger
 from schemas.micro_quant_schemas import PiotroskiFScoreBreakdown, DataStatus
-from tools.market.asset_resolver import ResolvedAsset, resolve_asset, AssetClass
+from tools.market.asset_resolver import AssetClass, ResolvedAsset, resolve_asset
+from tools.market.autopsy.models import (
+    FinancialAutopsyFetchResult,
+    FinancialAutopsyPeriod,
+    FinancialAutopsySnapshot,
+    OneOffGainItem,
+)
+from tools.market.autopsy.tables import Tables, read_year, year_ends
 from tools.market.company_data.accounts_tables import CASH_FLOW, INCOME, table_of
 from tools.market.company_data.bootstrap import get_company_data
 from tools.market.company_data.filed_quarters import filed_four_quarters, is_on, one_off_gain
@@ -24,14 +31,10 @@ from tools.market.company_data.sec_source import CURRENCY
 from tools.market.company_data.tables import unpack
 from tools.market.company_data.yahoo_source import QUARTERLY, TRAILING, YEARLY
 from tools.market.company_facts_source import (
-    FILED_OPERATING_INCOME,
     OPERATING_INCOME_BEFORE_SPECIAL,
     debt_with_leases,
     read_common_equity,
     read_company_facts,
-    with_operating_income_as_filed,
-    with_total_revenue,
-    without_content_amortization,
 )
 
 log = get_logger(__name__)
@@ -64,188 +67,9 @@ def _run_with_deadline(func, args, timeout_sec: float, admission_timeout: float 
         raise FuturesTimeoutError(f"Operation timed out after {timeout_sec}s") from e
 
 
-class FinancialAutopsyPeriod(BaseModel):
-    fiscal_period_end: str
-    free_cash_flow: Optional[float] = None
-    operating_cash_flow: Optional[float] = None
-    capital_expenditure: Optional[float] = None
-    depreciation: Optional[float] = None
-    total_debt: Optional[float] = None
-    total_debt_with_leases: Optional[float] = None  # newest year only: the table leaves leases out for some companies
-    total_revenue: Optional[float] = None
-    net_income: Optional[float] = None
-    dividends_paid: Optional[float] = None
-    payout_ratio_pct: Optional[float] = None
-    ebit: Optional[float] = None
-    operating_income: Optional[float] = None
-    operating_income_is_filed: bool = False  # False: the company reports none, or the source does not say
-    operating_income_before_special_items: Optional[float] = None  # without lawsuits, restructuring and the like
-    interest_expense: Optional[float] = None
-    tax_expense: Optional[float] = None
-    income_before_tax: Optional[float] = None
-    # Additive fields for Piotroski 9 Criteria & Quality of Earnings
-    gross_profit: Optional[float] = None
-    research_and_development: Optional[float] = None
-    selling_general_admin: Optional[float] = None
-    total_assets: Optional[float] = None
-    current_assets: Optional[float] = None
-    current_liabilities: Optional[float] = None
-    long_term_debt: Optional[float] = None
-    stockholders_equity: Optional[float] = None
-    cash_and_equivalents: Optional[float] = None  # cash + short-term investments (Damodaran invested-capital convention)
-    inventory: Optional[float] = None
-    minority_interest: Optional[float] = None  # book value of non-controlling interests (claim on consolidated cash flow)
-    goodwill: Optional[float] = None  # acquisition premium; excluded from capital that organic growth must earn on
-    other_intangible_assets: Optional[float] = None  # acquired intangibles net of amortisation (balance sheet)
-    stock_based_compensation: Optional[float] = None  # non-cash in OCF, so reported FCF is before this expense
-    amortization_of_intangibles: Optional[float] = None  # acquired-intangible amortisation inside EBIT
-    acquisitions: Optional[float] = None  # cash paid for businesses (positive number); not in capex
-    shares_outstanding: Optional[float] = None
-    source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
-    period_type: Optional[Literal["annual", "quarterly", "ttm", "unknown"]] = None
-    source: Literal["yahoo", "sec"] = "yahoo"
-
-
-class OneOffGainItem(BaseModel):
-    """A gain such as from the sale of a business, in the operating profit of the last four quarters."""
-
-    reported: float
-    taken_out: Optional[float] = None  # None: how much of it is in the operating profit cannot be told
-    period_end: str
-    filed_on: str
-    report: str
-
-
-class FinancialAutopsySnapshot(BaseModel):
-    ticker: str
-    provider_symbol: str
-    market: Literal["TH", "US"]
-    currency: str  # the share trades in this: market_cap only
-    statement_currency: Optional[str] = None  # every figure of the periods; None when it could not be confirmed
-    unit: str = "raw"
-    source: str = "Yahoo Finance (yfinance)"
-    source_tier: Optional[Literal["filing_authoritative", "primary_best_effort", "fallback", "unknown"]] = None
-    retrieval_timestamp: str
-    data_ids: Dict[str, str] = {}  # the kept answers that this was made from; those of the SEC say so
-    filed_on: Optional[str] = None  # the day of the report, where the last four quarters are from the SEC
-    one_off_gain: Optional[OneOffGainItem] = None  # in the currency of the accounts
-    common_equity: Optional[float] = None  # by the newest balance sheet, without perpetual bonds that count as equity
-    common_equity_day: Optional[str] = None
-    common_return_pct: Optional[float] = None  # of the last four quarters on that equity
-    common_return_average_pct: Optional[float] = None  # of the last three business years
-    old_parts: Dict[str, str] = {}  # those of an earlier day, because nothing newer could be fetched, with that day
-    may_judge_price: bool = True  # False when they are too old to say whether the stock is cheap
-    periods: List[FinancialAutopsyPeriod]
-    ttm_period: Optional[FinancialAutopsyPeriod] = None
-    current_pe: Optional[float] = None
-    forward_pe: Optional[float] = None
-    market_cap: Optional[float] = None
-    health_summary: Optional[str] = None
-    # Latest k quarters vs the same k quarters a year earlier (k = 2-4): fresher than annual YoY.
-    trailing_quarters_growth: Optional[Dict[str, Any]] = None
-
-    def _statement_amount(self, value: Optional[float]) -> str:
-        return "N/A" if value is None else f"{value:,.2f} {self.statement_currency or 'reported currency'}"
-
-    @property
-    def market_cap_formatted(self) -> str:
-        if self.market_cap is None:
-            return "N/A"
-        return f"{self.market_cap:,.2f} {self.currency}"
-
-    @property
-    def fcf_formatted(self) -> str:
-        return self._statement_amount(self.periods[0].free_cash_flow if self.periods else None)
-
-    @property
-    def total_debt_formatted(self) -> str:
-        return self._statement_amount(self.periods[0].total_debt if self.periods else None)
-
-    @property
-    def revenue_formatted(self) -> str:
-        return self._statement_amount(self.periods[0].total_revenue if self.periods else None)
-
-    @property
-    def net_income_formatted(self) -> str:
-        return self._statement_amount(self.periods[0].net_income if self.periods else None)
-
-
-class FinancialAutopsyFetchResult(BaseModel):
-    asset: ResolvedAsset
-    status: Literal["success", "unavailable", "error"]
-    snapshot: Optional[FinancialAutopsySnapshot] = None
-    error_code: Optional[str] = None
-    error_message: Optional[str] = None
-
-    @property
-    def availability_block(self) -> bool:
-        return self.status != "success"
-
-    @model_validator(mode="after")
-    def validate_state(self):
-        if self.status == "success" and self.snapshot is None:
-            raise ValueError("Successful result requires snapshot")
-        if self.status != "success" and self.snapshot is not None:
-            raise ValueError("Failed result must not contain snapshot")
-        if self.status == "error" and not self.error_message:
-            raise ValueError("Error result requires error_message")
-        return self
-
-
 # --- Caches ---
 _AUTOPSY_ERROR_CACHE: Dict[str, Tuple[FinancialAutopsyFetchResult, float]] = {}
 _ERROR_TTL_SECONDS = 60.0
-
-
-def _to_float(val: Any) -> Optional[float]:
-    if val is None:
-        return None
-    try:
-        f = float(val)
-        if pd.isna(f):
-            return None
-        return f
-    except (TypeError, ValueError):
-        return None
-
-
-def _extract_df_val(df: Any, col: Any, candidate_rows: List[str]) -> Optional[float]:
-    if df is None or not isinstance(df, pd.DataFrame) or df.empty or col not in df.columns:
-        return None
-    for row_name in candidate_rows:
-        if row_name in df.index:
-            v = _to_float(df.loc[row_name, col])
-            if v is not None:
-                return v
-    return None
-
-
-def _extract_df_val_aligned(df: Any, target_dt: Any, candidate_rows: List[str], tolerance_days: int = 45) -> Optional[float]:
-    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
-        return None
-    best_col = None
-    min_diff = tolerance_days + 1
-    try:
-        if hasattr(pd, "to_datetime"):
-            t_dt = pd.to_datetime(target_dt)
-            for col in df.columns:
-                try:
-                    c_dt = pd.to_datetime(col)
-                    diff = abs((c_dt - t_dt).days)
-                    if diff <= tolerance_days and diff < min_diff:
-                        min_diff = diff
-                        best_col = col
-                except Exception:
-                    continue
-    except Exception:
-        pass
-
-    if best_col is None and target_dt in df.columns:
-        best_col = target_dt
-
-    if best_col is not None and best_col in df.columns:
-        return _extract_df_val(df, best_col, candidate_rows)
-    return None
 
 
 def _build_rolling_ttm_period(q_financials: Any, q_cashflow: Any) -> Optional[AccountsPeriod]:
@@ -356,321 +180,210 @@ def _resolve_statement_currency(
     return (trading if read_company_facts(info, trading).quoted_accounts_currency == trading else None), []
 
 
-def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetchResult:
-    """ดึงข้อมูล Snapshot การเงินเชิงลึกย้อนหลัง 3-5 ปีจริง โดย Align วันที่งบให้ตรงกัน และจัดการ timeout 10s พร้อม cache"""
-    prov_sym = resolved_asset.provider_symbol or resolved_asset.raw_symbol
-    now = time.time()
+class _Raw(NamedTuple):
+    """What `_fetch_autopsy_raw` gives. An older source may leave the last ones out."""
 
-    # Check eligibility
-    if not resolved_asset.eligible_for_financial_autopsy:
-        return FinancialAutopsyFetchResult(
-            asset=resolved_asset,
-            status="unavailable",
-            error_code="INELIGIBLE_ASSET",
-            error_message=f"Symbol {resolved_asset.raw_symbol} ({resolved_asset.asset_class}) is not eligible for financial autopsy",
+    info: Dict[str, Any] = {}
+    income: Any = None
+    cash_flow: Any = None
+    balance_sheet: Any = None
+    quarterly_income: Any = None
+    quarterly_cash_flow: Any = None
+    currencies: Optional[Dict[str, str]] = None
+    quarterly_balance_sheet: Any = None
+    trailing: Optional[Tuple[Any, Any]] = None
+    answers: List[CompanyAnswer] = []
+
+    def tables(self) -> Tables:
+        income, cash_flow = self.trailing or (None, None)
+        return Tables(
+            self.income, self.cash_flow, self.balance_sheet, self.quarterly_income, self.quarterly_cash_flow,
+            self.quarterly_balance_sheet, income, cash_flow,
         )
 
-    # Check error cache
-    if prov_sym in _AUTOPSY_ERROR_CACHE:
-        res, ts = _AUTOPSY_ERROR_CACHE[prov_sym]
-        if now - ts < _ERROR_TTL_SECONDS:
-            return res
-        else:
-            del _AUTOPSY_ERROR_CACHE[prov_sym]
 
+def _refused(
+    asset: ResolvedAsset, status: Literal["unavailable", "error"], code: str, message: str,
+    remember_as: Optional[str] = None, now: float = 0.0,
+) -> FinancialAutopsyFetchResult:
+    result = FinancialAutopsyFetchResult(asset=asset, status=status, error_code=code, error_message=message)
+    if remember_as is not None:
+        _AUTOPSY_ERROR_CACHE[remember_as] = (result, now)
+    return result
+
+
+def _ask_for_raw(asset: ResolvedAsset, prov_sym: str, now: float) -> Union[_Raw, FinancialAutopsyFetchResult]:
     try:
-        raw_res = _run_with_deadline(_fetch_autopsy_raw, (prov_sym,), timeout_sec=10.0, admission_timeout=10.0)
-        if isinstance(raw_res, (tuple, list)):
-            info = raw_res[0] if len(raw_res) > 0 else {}
-            financials = raw_res[1] if len(raw_res) > 1 else None
-            cashflow = raw_res[2] if len(raw_res) > 2 else None
-            balance_sheet = raw_res[3] if len(raw_res) > 3 else None
-            q_financials = raw_res[4] if len(raw_res) > 4 else None
-            q_cashflow = raw_res[5] if len(raw_res) > 5 else None
-            currencies = raw_res[6] if len(raw_res) > 6 else None
-            q_balance_sheet = raw_res[7] if len(raw_res) > 7 else None
-            trailing_income, trailing_cashflow = (raw_res[8] if len(raw_res) > 8 else None) or (None, None)
-            answers = raw_res[9] if len(raw_res) > 9 else []
-        else:
-            info, financials, cashflow, balance_sheet, q_financials, q_cashflow, currencies, q_balance_sheet = {}, *[None] * 7
-            trailing_income = trailing_cashflow = None
-            answers = []
+        raw = _run_with_deadline(_fetch_autopsy_raw, (prov_sym,), timeout_sec=10.0, admission_timeout=10.0)
+        return _Raw(*raw[:len(_Raw._fields)]) if isinstance(raw, (tuple, list)) else _Raw()
     except ProviderBusyError as e:
         log.warning("get_financial_autopsy busy for %s: %s", prov_sym, e)
-        err_res = FinancialAutopsyFetchResult(
-            asset=resolved_asset,
-            status="error",
-            error_code="PROVIDER_BUSY",
-            error_message="Autopsy thread pool saturated (max_workers=4)",
-        )
-        return err_res  # not remembered: the source was not asked
+        # not remembered: the source was not asked
+        return _refused(asset, "error", "PROVIDER_BUSY", "Autopsy thread pool saturated (max_workers=4)")
     except (FuturesTimeoutError, TimeoutError):
         log.warning("get_financial_autopsy timed out after 10s for %s", prov_sym)
-        err_res = FinancialAutopsyFetchResult(
-            asset=resolved_asset,
-            status="error",
-            error_code="PROVIDER_TIMEOUT",
-            error_message="Yahoo Finance request timed out after 10s",
-        )
-        _AUTOPSY_ERROR_CACHE[prov_sym] = (err_res, now)
-        return err_res
+        return _refused(asset, "error", "PROVIDER_TIMEOUT", "Yahoo Finance request timed out after 10s", prov_sym, now)
     except Exception as e:
         log.warning("get_financial_autopsy failed for %s: %s", prov_sym, e)
-        err_res = FinancialAutopsyFetchResult(
-            asset=resolved_asset,
-            status="error",
-            error_code="PROVIDER_ERROR",
-            error_message=str(e) or type(e).__name__,
-        )
-        _AUTOPSY_ERROR_CACHE[prov_sym] = (err_res, now)
-        return err_res
+        return _refused(asset, "error", "PROVIDER_ERROR", str(e) or type(e).__name__, prov_sym, now)
 
-    market: Literal["TH", "US"] = resolve_market(prov_sym, resolved_asset.market) or "US"
-    currency = info.get("currency") or market_currency(market)
-    statement_currency, currency_notes = _resolve_statement_currency(info, str(currency), currencies)
-    facts = read_company_facts(info, str(currency))
-    current_pe = float(facts.trailing_pe) if facts.trailing_pe is not None else None
-    forward_pe = float(facts.forward_pe) if facts.forward_pe is not None else None
-    market_value = facts.market_value
-    market_cap = float(market_value.amount) if market_value is not None else None
 
-    financials, q_financials = with_total_revenue(financials), with_total_revenue(q_financials)
-    trailing_income = with_total_revenue(trailing_income)
-    cashflow = without_content_amortization(cashflow, financials, balance_sheet)
-    q_cashflow = without_content_amortization(q_cashflow, q_financials, balance_sheet)
-    trailing_cashflow = without_content_amortization(trailing_cashflow, trailing_income, balance_sheet)
-    if market == "US":
-        trailing_income = with_operating_income_as_filed(trailing_income)
-        # Thai companies count other income and currency gains in theirs
-        financials, q_financials = with_operating_income_as_filed(financials), with_operating_income_as_filed(q_financials)
-
-    # Gather all available date columns across statements
-    all_cols = set()
-    for df in (financials, cashflow, balance_sheet):
-        if df is not None and isinstance(df, pd.DataFrame) and not df.empty:
-            all_cols.update(df.columns)
-
-    if not all_cols:
-        unavail_res = FinancialAutopsyFetchResult(
-            asset=resolved_asset,
-            status="unavailable",
-            error_code="NO_FINANCIAL_DATA",
-            error_message=f"No statement data available for {prov_sym}",
-        )
-        _AUTOPSY_ERROR_CACHE[prov_sym] = (unavail_res, now)
-        return unavail_res
-
-    # Sort dates descending (most recent first) and cluster within 45 days for canonical fiscal periods
-    sorted_raw = sorted(list(all_cols), key=lambda c: pd.to_datetime(c) if hasattr(pd, "to_datetime") else str(c), reverse=True)
-    canonical_cols = []
-    for col in sorted_raw:
-        try:
-            if hasattr(pd, "to_datetime"):
-                col_dt = pd.to_datetime(col)
-                if not any(abs((pd.to_datetime(c) - col_dt).days) <= 45 for c in canonical_cols):
-                    canonical_cols.append(col)
-            else:
-                if col not in canonical_cols:
-                    canonical_cols.append(col)
-        except Exception:
-            if col not in canonical_cols:
-                canonical_cols.append(col)
-    sorted_cols = canonical_cols[:5]
-
-    periods: List[FinancialAutopsyPeriod] = []
-    for col in sorted_cols:
-        if hasattr(col, "strftime"):
-            dt_str = col.strftime("%Y-%m-%d")
-        else:
-            try:
-                dt_str = pd.to_datetime(col).strftime("%Y-%m-%d")
-            except Exception:
-                dt_str = str(col)[:10]
-
-        # Cashflow items
-        fcf = _extract_df_val_aligned(cashflow, col, ["Free Cash Flow"])
-        ocf = _extract_df_val_aligned(cashflow, col, ["Operating Cash Flow", "Total Cash From Operating Activities"])
-        capex = _extract_df_val_aligned(cashflow, col, ["Capital Expenditure", "Capital Expenditures"])
-        deprec_val = _extract_df_val_aligned(cashflow, col, ["Depreciation And Amortization", "Depreciation & Amortization", "Depreciation Amortization Depletion", "Depreciation"])
-        if deprec_val is None:
-            deprec_val = _extract_df_val_aligned(financials, col, ["Depreciation And Amortization", "Depreciation & Amortization", "Depreciation Amortization Depletion", "Depreciation"])
-        div_paid = _extract_df_val_aligned(cashflow, col, ["Common Stock Dividend Paid", "Cash Dividends Paid", "Dividends Paid"])
-
-        if fcf is None and ocf is not None and capex is not None:
-            fcf = ocf - abs(capex)
-
-        # Balance sheet items
-        total_debt = _extract_df_val_aligned(
-            balance_sheet, col,
-            ["Total Debt", "Total Debt And Capital Lease Obligation"]
-        )
-        if total_debt is None:
-            lt_debt = _extract_df_val_aligned(balance_sheet, col, ["Long Term Debt And Capital Lease Obligation", "Long Term Debt", "Long Term Debt Noncurrent"])
-            st_debt = _extract_df_val_aligned(balance_sheet, col, ["Short Term Debt And Capital Lease Obligation", "Short Term Debt", "Current Debt", "Short Term Borrowings"])
-            if lt_debt is not None or st_debt is not None:
-                total_debt = (lt_debt or 0.0) + (st_debt or 0.0)
-
-        # Expanded Balance Sheet Items for Piotroski F-Score
-        tot_assets = _extract_df_val_aligned(balance_sheet, col, ["Total Assets", "Assets"])
-        curr_assets = _extract_df_val_aligned(balance_sheet, col, ["Current Assets", "Total Current Assets", "Assets Current"])
-        curr_liab = _extract_df_val_aligned(balance_sheet, col, ["Current Liabilities", "Total Current Liabilities", "Liabilities Current"])
-        lt_debt_val = _extract_df_val_aligned(balance_sheet, col, ["Long Term Debt And Capital Lease Obligation", "Long Term Debt", "Long Term Debt Noncurrent"])
-        stock_equity = _extract_df_val_aligned(balance_sheet, col, ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"])
-        cash_eq = _extract_df_val_aligned(balance_sheet, col, ["Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents"])
-        minority = _extract_df_val_aligned(balance_sheet, col, ["Minority Interest"])
-        goodwill_val = _extract_df_val_aligned(balance_sheet, col, ["Goodwill"])
-        intangibles_val = _extract_df_val_aligned(balance_sheet, col, ["Other Intangible Assets"])
-        sbc_val = _extract_df_val_aligned(cashflow, col, ["Stock Based Compensation"])
-        amort_val = _extract_df_val_aligned(cashflow, col, ["Amortization Of Intangibles", "Amortization Cash Flow"])
-        acq_val = _extract_df_val_aligned(cashflow, col, ["Purchase Of Business", "Net Business Purchase And Sale"])
-        inventory_val = _extract_df_val_aligned(balance_sheet, col, ["Inventory"])
-        # "Common Stock" is the par-value dollar line, not a share count.
-        shares_out = _extract_df_val_aligned(balance_sheet, col, ["Ordinary Shares Number", "Share Issued"])
-
-        # Financials / Income statement items
-        rev = _extract_df_val_aligned(financials, col, ["Total Revenue"])
-        gross_prof = _extract_df_val_aligned(financials, col, ["Gross Profit"])
-        rd_exp = _extract_df_val_aligned(financials, col, ["Research And Development", "Research & Development", "ResearchAndDevelopmentExpense"])
-        sga_exp = _extract_df_val_aligned(financials, col, ["Selling General And Administration", "SG&A", "SellingGeneralAndAdministrativeExpense", "Selling General and Administrative"])
-        net_inc = _extract_df_val_aligned(financials, col, ["Net Income", "Net Income Common Stockholders", "Net Income Loss"])
-        ebit_val = _extract_df_val_aligned(financials, col, ["EBIT", "Total Operating Income As Reported", "Operating Income"])
-        op_income_val = _extract_df_val_aligned(financials, col, ["Operating Income", FILED_OPERATING_INCOME, "EBIT"])
-        op_before_special = _extract_df_val_aligned(financials, col, [OPERATING_INCOME_BEFORE_SPECIAL])
-        interest_exp = _extract_df_val_aligned(financials, col, ["Interest Expense", "Interest Expense Non Operating"])
-        # No substitutes: "Tax Effect Of Unusual Items" is not the provision and continuing-ops net
-        # income is after tax; a missing pair falls back to the statutory rate downstream instead.
-        tax_exp = _extract_df_val_aligned(financials, col, ["Tax Provision", "Income Tax Expense"])
-        pretax_inc = _extract_df_val_aligned(financials, col, ["Pretax Income", "Income Before Tax"])
-
-        # Payout ratio
-        payout_pct = None
-        if div_paid is not None and net_inc is not None and net_inc > 0:
-            payout_pct = round((abs(div_paid) / net_inc) * 100.0, 2)
-
-        # Only add period if at least one quantitative metric exists
-        if any(v is not None for v in (fcf, ocf, capex, total_debt, rev, net_inc, div_paid, ebit_val, op_income_val, tot_assets)):
-            periods.append(
-                FinancialAutopsyPeriod(
-                    fiscal_period_end=dt_str,
-                    free_cash_flow=fcf,
-                    operating_cash_flow=ocf,
-                    capital_expenditure=abs(capex) if capex is not None else None,
-                    depreciation=abs(deprec_val) if deprec_val is not None else None,
-                    total_debt=total_debt,
-                    total_revenue=rev,
-                    net_income=net_inc,
-                    dividends_paid=div_paid,
-                    payout_ratio_pct=payout_pct,
-                    ebit=ebit_val,
-                    operating_income=op_income_val,
-                    operating_income_is_filed=(
-                        op_income_val is not None and financials is not None and OPERATING_INCOME_BEFORE_SPECIAL in financials.index
-                    ),
-                    operating_income_before_special_items=op_before_special,
-                    interest_expense=interest_exp,
-                    tax_expense=tax_exp,
-                    income_before_tax=pretax_inc,
-                    gross_profit=gross_prof,
-                    research_and_development=rd_exp,
-                    selling_general_admin=sga_exp,
-                    total_assets=tot_assets,
-                    current_assets=curr_assets,
-                    current_liabilities=curr_liab,
-                    long_term_debt=lt_debt_val,
-                    stockholders_equity=stock_equity,
-                    cash_and_equivalents=cash_eq,
-                    minority_interest=minority,
-                    goodwill=goodwill_val,
-                    other_intangible_assets=intangibles_val,
-                    stock_based_compensation=abs(sbc_val) if sbc_val is not None else None,
-                    amortization_of_intangibles=abs(amort_val) if amort_val is not None else None,
-                    acquisitions=max(0.0, -acq_val) if acq_val is not None else None,
-                    inventory=inventory_val,
-                    shares_outstanding=shares_out,
-                    source_tier="primary_best_effort",
-                    period_type="annual",
-                )
-            )
-
-    if not periods:
-        unavail_res = FinancialAutopsyFetchResult(
-            asset=resolved_asset,
-            status="unavailable",
-            error_code="NO_FINANCIAL_DATA",
-            error_message=f"No periods could be extracted for {prov_sym}",
-        )
-        _AUTOPSY_ERROR_CACHE[prov_sym] = (unavail_res, now)
-        return unavail_res
-
-    health_notes = []
-    latest = periods[0] if periods else None
-    if latest is not None and statement_currency is not None and facts.quoted_accounts_currency == statement_currency:
-        latest.total_debt_with_leases = debt_with_leases(latest.total_debt, facts, q_balance_sheet)
-    if latest and latest.free_cash_flow is not None and latest.total_debt is not None:
+def _health_summary(
+    latest: FinancialAutopsyPeriod, current_pe: Optional[float], forward_pe: Optional[float], currency_notes: List[str],
+) -> str:
+    notes = []
+    if latest.free_cash_flow is not None and latest.total_debt is not None:
         if latest.total_debt > 0:
             ratio = latest.free_cash_flow / latest.total_debt
             if ratio < 0:
-                health_notes.append("Negative FCF relative to Debt")
+                notes.append("Negative FCF relative to Debt")
             elif ratio < 0.1:
-                health_notes.append("Low FCF/Debt coverage (<10%)")
+                notes.append("Low FCF/Debt coverage (<10%)")
             else:
-                health_notes.append(f"FCF/Debt: {ratio:.2f}x")
+                notes.append(f"FCF/Debt: {ratio:.2f}x")
         elif latest.free_cash_flow > 0:
-            health_notes.append("Positive FCF with zero reported debt")
+            notes.append("Positive FCF with zero reported debt")
     if current_pe is not None:
-        health_notes.append(f"PE: {current_pe:.1f}")
+        notes.append(f"PE: {current_pe:.1f}")
     if forward_pe is not None:
-        health_notes.append(f"Fwd PE: {forward_pe:.1f}")
-    health_notes.extend(currency_notes)
-    health_summary = "; ".join(health_notes) if health_notes else "Basic financial statements verified"
-    income, total_income = table_of(q_financials, INCOME), table_of(trailing_income, INCOME)
-    total = total_of_the_source(
-        total_income, table_of(trailing_cashflow, CASH_FLOW),
-        not_before=max(income, default=None) or pd.to_datetime(sorted_cols[0]).date(),
-    )
-    quarters = _build_rolling_ttm_period(q_financials, q_cashflow)
-    four_quarters = better_of(quarters, total)
-    used_income = trailing_income if four_quarters is total else q_financials
-    is_filed = used_income is not None and OPERATING_INCOME_BEFORE_SPECIAL in used_income.index
-    gain = None
-    if is_on() and market == "US" and statement_currency == CURRENCY and four_quarters and not four_quarters.lacks_a_quarter:
-        found = _filed_four_quarters(prov_sym, four_quarters, periods[0], facts.latest_quarter)
-        if found is not None:
-            (four_quarters, answer), is_filed = found, True
-            answers = [*answers, answer]
-        gain = _one_off_gain(prov_sym, four_quarters)
-        if gain is not None and all(a.part is not Part.FILED for a in answers):
-            answers = [*answers, gain[1]]
+        notes.append(f"Fwd PE: {forward_pe:.1f}")
+    notes.extend(currency_notes)
+    return "; ".join(notes) if notes else "Basic financial statements verified"
 
-    common = read_common_equity(q_balance_sheet, balance_sheet, financials, currencies, statement_currency, four_quarters)
-    snapshot = FinancialAutopsySnapshot(
-        ticker=resolved_asset.raw_symbol,
+
+@dataclass(frozen=True)
+class _LastFourQuarters:
+    figures: Optional[AccountsPeriod]
+    is_filed: bool  # whether its operating profit is the one that the company filed
+    answers: List[CompanyAnswer]
+    gain: Optional[OneOffGain] = None
+
+
+def _last_four_quarters(tables: Tables, newest_year: Any, answers: List[CompanyAnswer]) -> _LastFourQuarters:
+    """The sum of the quarters or Yahoo's own total, whichever is newer and complete."""
+    income = table_of(tables.quarterly_income, INCOME)
+    total = total_of_the_source(
+        table_of(tables.trailing_income, INCOME), table_of(tables.trailing_cash_flow, CASH_FLOW),
+        not_before=max(income, default=None) or pd.to_datetime(newest_year).date(),
+    )
+    figures = better_of(_build_rolling_ttm_period(tables.quarterly_income, tables.quarterly_cash_flow), total)
+    used = tables.trailing_income if figures is total else tables.quarterly_income
+    return _LastFourQuarters(figures, used is not None and OPERATING_INCOME_BEFORE_SPECIAL in used.index, answers)
+
+
+def _with_the_filed_ones(
+    known: _LastFourQuarters, prov_sym: str, latest_year: FinancialAutopsyPeriod, newest_quarter: Optional[date],
+) -> _LastFourQuarters:
+    """The SEC's, where it has a newer quarter than Yahoo, and a gain that comes once."""
+    if known.figures is None or known.figures.lacks_a_quarter:
+        return known
+    figures, is_filed, answers = known.figures, known.is_filed, known.answers
+    found = _filed_four_quarters(prov_sym, figures, latest_year, newest_quarter)
+    if found is not None:
+        (figures, answer), is_filed = found, True
+        answers = [*answers, answer]
+    gain = _one_off_gain(prov_sym, figures)
+    if gain is not None and all(a.part is not Part.FILED for a in answers):
+        answers = [*answers, gain[1]]
+    return _LastFourQuarters(figures, is_filed, answers, gain[0] if gain is not None else None)
+
+
+def _about_common_equity(
+    tables: Tables, currencies: Optional[Dict[str, str]], currency: Optional[str], figures: Optional[AccountsPeriod],
+) -> Dict[str, Any]:
+    common = read_common_equity(
+        tables.quarterly_balance_sheet, tables.balance_sheet, tables.income, currencies, currency, figures,
+    )
+    return {
+        "common_equity": float(common.amount) if common.amount is not None else None,
+        "common_equity_day": common.day.isoformat() if common.day else None,
+        "common_return_pct": float(common.return_pct) if common.return_pct is not None else None,
+        "common_return_average_pct": float(common.average_return_pct) if common.average_return_pct is not None else None,
+    }
+
+
+def _about_the_answers(answers: List[CompanyAnswer]) -> Dict[str, Any]:
+    """Where the figures come from and how old they are."""
+    fetched = min((a.fetched_at.astimezone() for a in answers), default=datetime.now())
+    return {
+        "retrieval_timestamp": fetched.strftime("%Y-%m-%d %H:%M:%S"),
+        "data_ids": {a.part.value: f"{a.source}:{a.id}" if a.part is Part.FILED else a.id for a in answers},
+        "old_parts": {a.part.value: a.day for a in answers if a.is_old},
+        "may_judge_price": all(a.may_judge_price(datetime.now(timezone.utc)) for a in answers),
+    }
+
+
+def _make_snapshot(
+    asset: ResolvedAsset, prov_sym: str, market: Literal["TH", "US"], raw: _Raw, tables: Tables,
+    ends: List[Any], periods: List[FinancialAutopsyPeriod],
+) -> FinancialAutopsySnapshot:
+    currency = str(raw.info.get("currency") or market_currency(market))
+    statement_currency, currency_notes = _resolve_statement_currency(raw.info, currency, raw.currencies)
+    facts = read_company_facts(raw.info, currency)
+    current_pe = float(facts.trailing_pe) if facts.trailing_pe is not None else None
+    forward_pe = float(facts.forward_pe) if facts.forward_pe is not None else None
+
+    latest = periods[0]
+    if statement_currency is not None and facts.quoted_accounts_currency == statement_currency:
+        latest.total_debt_with_leases = debt_with_leases(latest.total_debt, facts, tables.quarterly_balance_sheet)
+    four = _last_four_quarters(tables, ends[0], raw.answers)
+    if is_on() and market == "US" and statement_currency == CURRENCY:
+        four = _with_the_filed_ones(four, prov_sym, latest, facts.latest_quarter)
+
+    return FinancialAutopsySnapshot(
+        ticker=asset.raw_symbol,
         provider_symbol=prov_sym,
         market=market,
-        currency=str(currency),
+        currency=currency,
         statement_currency=statement_currency,
         unit="raw",
         source="Yahoo Finance (yfinance)",
         source_tier="primary_best_effort",
-        retrieval_timestamp=min((a.fetched_at.astimezone() for a in answers), default=datetime.now()).strftime("%Y-%m-%d %H:%M:%S"),
-        data_ids={a.part.value: f"{a.source}:{a.id}" if a.part is Part.FILED else a.id for a in answers},
-        filed_on=four_quarters.filed_on if isinstance(four_quarters, FiledPeriod) else None,
-        one_off_gain=_as_item(gain[0]) if gain is not None else None,
-        common_equity=float(common.amount) if common.amount is not None else None,
-        common_equity_day=common.day.isoformat() if common.day else None,
-        common_return_pct=float(common.return_pct) if common.return_pct is not None else None,
-        common_return_average_pct=float(common.average_return_pct) if common.average_return_pct is not None else None,
-        old_parts={answer.part.value: answer.day for answer in answers if answer.is_old},
-        may_judge_price=all(answer.may_judge_price(datetime.now(timezone.utc)) for answer in answers),
+        filed_on=four.figures.filed_on if isinstance(four.figures, FiledPeriod) else None,
+        one_off_gain=_as_item(four.gain) if four.gain is not None else None,
+        **_about_common_equity(tables, raw.currencies, statement_currency, four.figures),
+        **_about_the_answers(four.answers),
         periods=periods,
-        ttm_period=_as_period(four_quarters, is_filed),
-        trailing_quarters_growth=growth_of_the_newest(income),
+        ttm_period=_as_period(four.figures, four.is_filed),
+        trailing_quarters_growth=growth_of_the_newest(table_of(tables.quarterly_income, INCOME)),
         current_pe=current_pe,
         forward_pe=forward_pe,
-        market_cap=market_cap,
-        health_summary=health_summary,
+        market_cap=float(facts.market_value.amount) if facts.market_value is not None else None,
+        health_summary=_health_summary(latest, current_pe, forward_pe, currency_notes),
     )
 
+
+def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetchResult:
+    """ดึงข้อมูล Snapshot การเงินเชิงลึกย้อนหลัง 3-5 ปีจริง โดย Align วันที่งบให้ตรงกัน และจัดการ timeout 10s พร้อม cache"""
+    prov_sym = resolved_asset.provider_symbol or resolved_asset.raw_symbol
+    now = time.time()
+    if not resolved_asset.eligible_for_financial_autopsy:
+        return _refused(
+            resolved_asset, "unavailable", "INELIGIBLE_ASSET",
+            f"Symbol {resolved_asset.raw_symbol} ({resolved_asset.asset_class}) is not eligible for financial autopsy",
+        )
+    if prov_sym in _AUTOPSY_ERROR_CACHE:
+        remembered, at = _AUTOPSY_ERROR_CACHE[prov_sym]
+        if now - at < _ERROR_TTL_SECONDS:
+            return remembered
+        del _AUTOPSY_ERROR_CACHE[prov_sym]
+
+    raw = _ask_for_raw(resolved_asset, prov_sym, now)
+    if isinstance(raw, FinancialAutopsyFetchResult):
+        return raw
+    market: Literal["TH", "US"] = resolve_market(prov_sym, resolved_asset.market) or "US"
+    tables = raw.tables().put_right(market)
+    ends = year_ends(tables)
+    if not ends:
+        return _refused(
+            resolved_asset, "unavailable", "NO_FINANCIAL_DATA", f"No statement data available for {prov_sym}", prov_sym, now,
+        )
+    periods = [period for end in ends if (period := read_year(tables, end)) is not None]
+    if not periods:
+        return _refused(
+            resolved_asset, "unavailable", "NO_FINANCIAL_DATA", f"No periods could be extracted for {prov_sym}", prov_sym, now,
+        )
+    snapshot = _make_snapshot(resolved_asset, prov_sym, market, raw, tables, ends, periods)
     return FinancialAutopsyFetchResult(asset=resolved_asset, status="success", snapshot=snapshot)
 
 
