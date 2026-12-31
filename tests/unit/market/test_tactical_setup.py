@@ -1,6 +1,9 @@
 import pandas as pd
 import pytest
 from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from tools.market import technical
 from tools.market.technical import compute_tactical_setup
 
 
@@ -59,3 +62,26 @@ def test_tactical_pullback_strict_interval():
     tactical_above, _ = compute_tactical_setup("TEST", market="US", current_price=105.0, price_history_df=df)
     assert tactical_above.current_rr_ratio is None
     assert tactical_above.pullback_entry_status == "at_or_above_target"
+
+
+def test_without_a_chart_it_fetches_one_itself(monkeypatch):
+    chart = pd.DataFrame(
+        {"Open": 100.0, "High": 102.0, "Low": 98.0, "Close": 100.0, "Volume": 1_000_000}, index=pd.bdate_range(end="2026-12-15", periods=60),
+    )
+    asked = []
+
+    class Yahoo:
+        def __init__(self, symbol):
+            asked.append(symbol)
+
+        def history(self, **_):
+            return chart
+
+    monkeypatch.setattr(technical, "resolve_asset", lambda ticker, market_hint: SimpleNamespace(provider_symbol=f"{ticker}.BK"))
+    monkeypatch.setattr(technical.yf, "Ticker", Yahoo)
+
+    fetched = compute_tactical_setup("MADEUP", market="TH", price_history_df=pd.DataFrame())
+
+    assert asked == ["MADEUP.BK"]
+    assert fetched[0].status == "available"
+    assert fetched == compute_tactical_setup("MADEUP", market="TH", price_history_df=chart)

@@ -5,6 +5,7 @@ import pandas as pd
 import yfinance as yf
 from langchain_core.tools import tool
 from core.company_data.models import Part
+from core.data_health import check
 from core.logger import get_logger
 from core.retry import with_retry as _with_retry
 from schemas.micro_quant_schemas import TacticalSetup
