@@ -18,6 +18,7 @@ from application.equity.notebooklm_export_ports import (
     EquityCorpusReaderPort,
     EquityCorpusSnapshot,
 )
+from schemas.analysis_fields import fields_of_detail
 from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
 from tools.market.notebooklm_history import analysis_fingerprint
 from tools.market.terminal_v2.application.cache import serialize_cache_object
@@ -319,6 +320,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
 
         # 1. Latest Analysis Sidecar & Historical Analyses (newest-first & deduplicated)
         latest_analysis = self._vault_adapter.get_detail(clean_ticker)
+        analysis = fields_of_detail(latest_analysis)
         historical_analyses = self._read_historical_analyses(clean_ticker, warnings)
 
         if not latest_analysis:
@@ -651,8 +653,8 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
                         if oi_contracts and expiries:
                             nearest_expiry = expiries[0]
                             spot_px = options_chain.get("underlying_price")
-                            if spot_px is None and isinstance(latest_analysis, dict):
-                                spot_px = (latest_analysis.get("quant_signals") or {}).get("raw_analysis_price")
+                            if spot_px is None:
+                                spot_px = analysis.get("raw_analysis_price")
                             spot_float = float(spot_px) if spot_px is not None else None
                             if max_pain is None:
                                 max_pain = _serialize_cache_object(
@@ -715,15 +717,9 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         # Extract valuation_targets cleanly when latest_analysis provides reverse/forward targets
         valuation_targets: Optional[Dict[str, Any]] = None
         if isinstance(latest_analysis, dict):
-            q_sigs = latest_analysis.get("quant_signals") or {}
-            rev_dcf = q_sigs.get("reverse_dcf_result") or q_sigs.get("reverse_dcf") or {}
-            fwd_dcf = q_sigs.get("dcf_result") or {}
-            fwd_scenarios = (
-                fwd_dcf.get("scenarios")
-                if isinstance(fwd_dcf.get("scenarios"), dict)
-                else fwd_dcf
-            )
-            fwd_base = fwd_scenarios.get("base") if isinstance(fwd_scenarios, dict) else None
+            rev_dcf = analysis.section("reverse_dcf_result")
+            fwd_dcf = analysis.section("dcf_result")
+            fwd_base = fwd_dcf.get("scenarios", {}).get("base") or {}
             if rev_dcf or fwd_dcf or consensus:
                 cons_mean = (
                     (consensus.get("target_mean") or consensus.get("target_price"))
@@ -735,7 +731,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
                     "intrinsic_value_today": rev_dcf.get("intrinsic_value_today"),
                     "target_price_12m": rev_dcf.get("target_price_12m"),
                     "target_price_exit_multiple_12m": rev_dcf.get("target_price_exit_multiple_12m"),
-                    "forward_dcf_base": fwd_base.get("target_price") if isinstance(fwd_base, dict) else None,
+                    "forward_dcf_base": fwd_base.get("target_price"),
                     "consensus_target_mean": cons_mean,
                 }
 
@@ -860,9 +856,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             )
         sidecar_port_ctx = None
         if isinstance(latest_analysis, dict):
-            sidecar_port_ctx = latest_analysis.get("portfolio_context") or (
-                latest_analysis.get("quant_signals") or {}
-            ).get("portfolio_context")
+            sidecar_port_ctx = latest_analysis.get("portfolio_context")
         if portfolio_holding is None and isinstance(sidecar_port_ctx, dict):
             portfolio_holding = dict(sidecar_port_ctx)
         elif isinstance(portfolio_holding, dict) and isinstance(sidecar_port_ctx, dict):
@@ -897,11 +891,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
 
         # 10. OHLCV Market Summary
         # 10. OHLCV Market Summary (embedded snapshot enriched/fallback via offline OHLCV cache)
-        ohlcv_summary: Optional[Dict[str, Any]] = None
-        if latest_analysis and latest_analysis.get("quant_signals", {}).get("atomic_market_snapshot"):
-            raw_snap = latest_analysis["quant_signals"]["atomic_market_snapshot"]
-            if isinstance(raw_snap, dict):
-                ohlcv_summary = dict(raw_snap)
+        ohlcv_summary: Optional[Dict[str, Any]] = dict(analysis.section("atomic_market_snapshot")) or None
         if self._ohlcv_provider is not None:
             try:
                 cached_ohlcv = self._ohlcv_provider(clean_ticker, clean_market)
@@ -977,7 +967,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             logger.debug("[EquityCorpusAdapter] Raw transcript cache scan skipped for %s: %s", clean_ticker, exc)
             warnings.append(f"Failed to scan raw transcripts for {clean_ticker}: {exc}")
 
-        has_quant = bool(latest_analysis and latest_analysis.get("quant_signals"))
+        has_quant = bool(analysis)
         has_insider_db = bool(
             isinstance(insider_db, dict)
             and (
@@ -1010,7 +1000,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             "has_insider_trades": bool(
                 sec_insider_trades
                 or has_insider_db
-                or (has_quant and latest_analysis["quant_signals"].get("insider_conviction"))
+                or analysis.section("insider_conviction")
             ),
             "has_sec_data": bool(
                 sec_financials or financials_has_sec or sec_insider_trades or insider_db_has_form4

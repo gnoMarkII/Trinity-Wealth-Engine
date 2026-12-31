@@ -4,6 +4,8 @@ import { DCFScenariosChart } from './DCFScenariosChart'
 import { IllustrativeValueScale } from './explainer/IllustrativeValueScale'
 import type {
   DCFResultDTO,
+  PiotroskiBreakdownDTO,
+  ReverseDCFResultDTO,
   MarginMetricItemDTO,
   DCFScenarioDTO,
   SensitivityCellDTO,
@@ -23,24 +25,13 @@ import { WaccInspectorModal } from './workbench/WaccInspectorModal'
 import {
   formatLargeNum,
   type CapitalQualityProps,
-  type PiotroskiProps,
-  type ReverseDcfProps,
   type SectorKpisProps,
 } from './workbench/types'
 
-export type { ReverseDcfProps, PiotroskiProps, CapitalQualityProps, SectorKpisProps }
-
 interface Props {
-  reverseDcf?: (ReverseDcfProps & {
-    alternative_valuation?: any
-    alternative_valuation_model?: string | null
-    alternative_intrinsic_value?: number | null
-    alternative_target_price_12m?: number | null
-    alternative_upside_12m_pct?: number | null
-    market_implied_roe_pct?: number | null
-  }) | null
+  reverseDcf?: ReverseDCFResultDTO | null
   dcf?: DCFResultDTO | null
-  piotroski?: PiotroskiProps | null
+  piotroski?: PiotroskiBreakdownDTO | null
   qualityMetrics?: CapitalQualityProps | null
   gaapOperatingMargin?: MarginMetricItemDTO | null
   marginBeforeSpecialItems?: MarginMetricItemDTO | null
@@ -176,13 +167,9 @@ export default function ValuationWorkbenchCard({
   const isMidYear = reverseDcf?.discounting_convention === 'mid_year' || dcf?.discounting_convention === 'mid_year'
 
   // Sensitivity Suite Integration (Valuation, Operating, Macro Shock)
-  const rawSensitivity = reverseDcf?.sensitivity_matrix || dcf?.sensitivity_matrix
   const matrixSet = reverseDcf?.sensitivity_matrices
   const valuationMatrix: SensitivityMatrixDTO | null =
-    matrixSet?.valuation ||
-    ((rawSensitivity && !Array.isArray(rawSensitivity) && Array.isArray((rawSensitivity as any).grid))
-      ? (rawSensitivity as SensitivityMatrixDTO)
-      : null)
+    matrixSet?.valuation || reverseDcf?.sensitivity_matrix || dcf?.sensitivity_matrix || null
   const operatingMatrix: OperatingSensitivityMatrixDTO | null = matrixSet?.operating || null
   const macroMatrix: MacroSensitivityMatrixDTO | null = matrixSet?.macro || null
   const sensitivitySummary = reverseDcf?.sensitivity_summary || dcf?.sensitivity_summary
@@ -545,9 +532,9 @@ export default function ValuationWorkbenchCard({
                 </div>
               )}
               {(() => {
-                const altModel = reverseDcf.alternative_valuation_model || reverseDcf.alternative_valuation?.model_name
-                const altVal = reverseDcf.alternative_intrinsic_value ?? reverseDcf.alternative_valuation?.intrinsic_value
-                const altUpside = reverseDcf.alternative_upside_12m_pct ?? reverseDcf.alternative_valuation?.upside_pct
+                const altModel = reverseDcf.alternative_valuation_model
+                const altVal = reverseDcf.alternative_intrinsic_value
+                const altUpside = reverseDcf.alternative_upside_12m_pct
                 if (!altModel && altVal == null) return null
 
                 const modelLabel = altModel === 'justified_pbv'

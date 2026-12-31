@@ -1,33 +1,14 @@
 import { useState } from 'react'
-import type { AtomicMarketSnapshotDTO, EarningsCallNoteItem, DeterministicScorecardDTO } from '../../api/types'
+import type {
+  AtomicMarketSnapshotDTO,
+  DeterministicScorecardDTO,
+  EarningsCallNoteItem,
+  PortfolioHoldingContextDTO,
+  ReverseDCFResultDTO,
+  TacticalSetupDTO,
+  ThesisDeltaDTO,
+} from '../../api/types'
 
-export interface ScorecardProps extends Omit<Partial<DeterministicScorecardDTO>, 'action_stance'> {
-  action_stance?: string
-  macro_alignment_status?: 'tailwind' | 'neutral' | 'headwind' | string
-  macro_headwind_penalty?: number | null
-}
-
-export interface PortfolioContextProp {
-  is_held: boolean
-  portfolio_id?: string
-  units?: number
-  avg_cost?: number | null
-  unrealized_pnl_pct?: number | null
-  current_weight_pct?: number | null
-  bucket_id?: string | null
-  position_action_hint?: string | null
-}
-
-export interface ThesisDeltaProp {
-  previous_analysis_date: string
-  price_change_pct?: number | null
-  conviction_score_delta?: number | null
-  previous_action_stance?: string | null
-  current_action_stance?: string | null
-  target_price_change_pct?: number | null
-  f_score_delta?: number | null
-  breached_falsifiers?: string[]
-}
 import PriceSpectrumGauge from './PriceSpectrumGauge'
 import FourPillarBalanceRings from './FourPillarBalanceRings'
 import { ContextTooltip } from '../macro/explainer/ContextTooltip'
@@ -44,19 +25,19 @@ import {
 } from '../ui/AppIcons'
 
 export interface Props {
-  scorecard: ScorecardProps | null | undefined
+  scorecard: DeterministicScorecardDTO | null | undefined
   baseCaseSummary?: string
   narrativeAnalysis?: string
   latestEarningsCall?: EarningsCallNoteItem | null
   atomicSnapshot?: AtomicMarketSnapshotDTO | null
   currentPrice?: number | null
-  portfolioContext?: PortfolioContextProp | null
-  thesisDelta?: ThesisDeltaProp | null
+  portfolioContext?: PortfolioHoldingContextDTO | null
+  thesisDelta?: ThesisDeltaDTO | null
   onViewEarningsCall?: () => void
   onOpenProvenance?: () => void
   hasProvenance?: boolean
-  reverseDcf?: any
-  tactical?: any
+  reverseDcf?: ReverseDCFResultDTO | null
+  tactical?: TacticalSetupDTO | null
   currencySymbol?: string
   dataQualityFlags?: string[]
 }
@@ -84,6 +65,10 @@ export default function ExecutiveThesisHero({
   const stanceInfo = getStanceBadgeStyle(scorecard?.action_stance)
   const conviction = scorecard?.core_conviction_score
   const readiness = scorecard?.execution_readiness_score
+  const reweighting = scorecard?.reweighting_metadata as
+    | { reason?: string | null; weights_used?: { fundamental?: number; expectations?: number } }
+    | null
+    | undefined
   const resolvedPrice =
     atomicSnapshot?.analysis_price ??
     currentPrice ??
@@ -169,11 +154,7 @@ export default function ExecutiveThesisHero({
                   ? 'bg-rose-500/10 text-rose-800 border-rose-300'
                   : 'bg-slate-100 text-slate-700 border-slate-200'
               }`}
-              title={
-                scorecard.macro_alignment_status === 'headwind' && scorecard.macro_headwind_penalty
-                  ? `Macro Regime Headwind (Penalty: -${scorecard.macro_headwind_penalty} pts applied to Conviction)`
-                  : `Macro Regime Alignment: ${scorecard.macro_alignment_status.toUpperCase()}`
-              }
+              title={`Macro Regime Alignment: ${scorecard.macro_alignment_status.toUpperCase()}`}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
@@ -185,9 +166,6 @@ export default function ExecutiveThesisHero({
                 }`}
               />
               <span className="capitalize font-semibold">{scorecard.macro_alignment_status} Macro</span>
-              {scorecard.macro_headwind_penalty ? (
-                <span className="font-mono tabular-nums text-[11px] text-rose-600 font-bold">(-{scorecard.macro_headwind_penalty})</span>
-              ) : null}
             </div>
           )}
 
@@ -247,21 +225,21 @@ export default function ExecutiveThesisHero({
         </div>
       )}
 
-      {scorecard?.reweighting_metadata && (
+      {reweighting && (
         <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/75 p-3 text-xs text-sky-950 flex items-center justify-between shadow-sm">
           <div className="flex items-center gap-2">
             <ScaleIcon className="h-4 w-4 text-section-accent shrink-0" />
             <span>
-              <strong>Scorecard Reweighted:</strong> {scorecard.reweighting_metadata.reason || 'Valuation non-actionable'} — Weighting dynamically adjusted to Fundamental{' '}
+              <strong>Scorecard Reweighted:</strong> {reweighting.reason || 'Valuation non-actionable'} — Weighting dynamically adjusted to Fundamental{' '}
               <strong>
-                {scorecard.reweighting_metadata.weights_used?.fundamental != null
-                  ? `${scorecard.reweighting_metadata.weights_used.fundamental <= 1 ? Math.round(scorecard.reweighting_metadata.weights_used.fundamental * 100) : Math.round(scorecard.reweighting_metadata.weights_used.fundamental)}%`
+                {reweighting.weights_used?.fundamental != null
+                  ? `${reweighting.weights_used.fundamental <= 1 ? Math.round(reweighting.weights_used.fundamental * 100) : Math.round(reweighting.weights_used.fundamental)}%`
                   : '55%'}
               </strong>{' '}
               / Expectations{' '}
               <strong>
-                {scorecard.reweighting_metadata.weights_used?.expectations != null
-                  ? `${scorecard.reweighting_metadata.weights_used.expectations <= 1 ? Math.round(scorecard.reweighting_metadata.weights_used.expectations * 100) : Math.round(scorecard.reweighting_metadata.weights_used.expectations)}%`
+                {reweighting.weights_used?.expectations != null
+                  ? `${reweighting.weights_used.expectations <= 1 ? Math.round(reweighting.weights_used.expectations * 100) : Math.round(reweighting.weights_used.expectations)}%`
                   : '45%'}
               </strong>.
             </span>

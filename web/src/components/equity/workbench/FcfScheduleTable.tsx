@@ -1,13 +1,14 @@
-import { formatLargeNum, type ReverseDcfProps } from './types'
+import type { ExplicitFCFProjectionDTO, HistoricalFinancialItemDTO, ReverseDCFResultDTO } from '../../../api/types'
+import { formatLargeNum } from './types'
 
 interface FcfScheduleTableProps {
   hasScheduleData: boolean
   isScheduleOpen: boolean
   setIsScheduleOpen: (open: boolean) => void
   selectedScenarioKey: 'bear' | 'base' | 'bull'
-  reverseDcf?: ReverseDcfProps | null
-  historical3Y: any[]
-  forecast5Y: any[]
+  reverseDcf?: ReverseDCFResultDTO | null
+  historical3Y: HistoricalFinancialItemDTO[]
+  forecast5Y: ExplicitFCFProjectionDTO[]
   hasOpexBreakdown: boolean
   currency: string
 }

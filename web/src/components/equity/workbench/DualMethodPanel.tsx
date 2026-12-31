@@ -1,7 +1,7 @@
-import type { ReverseDcfProps } from './types'
+import type { ReverseDCFResultDTO } from '../../../api/types'
 
 interface DualMethodPanelProps {
-  reverseDcf?: ReverseDcfProps | null
+  reverseDcf?: ReverseDCFResultDTO | null
   targetPrice?: number | null
   currency: string
 }

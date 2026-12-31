@@ -1,11 +1,10 @@
 import React from 'react'
-import type { SmartMoneyFlagsDTO } from '../../api/types'
-import type { InsiderConvictionProps } from './TacticalFlowMatrixCard'
+import type { InsiderConvictionDTO, SmartMoneyFlagsDTO } from '../../api/types'
 import { ContextTooltip } from './explainer'
 
 export interface SmartMoneyFlowGaugeProps {
   smartMoney?: SmartMoneyFlagsDTO | null
-  insider?: InsiderConvictionProps | null
+  insider?: InsiderConvictionDTO | null
   currency?: string
   className?: string
 }

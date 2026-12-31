@@ -22,12 +22,12 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from application.roundtable.context_equity import (
+    _analysis_price,
     _build_comparative_table,
     _build_curated_equity_brief,
     _collect_ticker_extra_flags,
     _compact_equity_data,
     _extract_numeric_facts_and_flags,
-    _extract_price_from_detail,
     _extract_secondary_numeric_facts,
 )
 from application.roundtable.context_format import (
@@ -59,6 +59,7 @@ from core.roundtable.models import (
     normalize_debate_intensity,
 )
 from core.roundtable.settlement import compute_settlement_scorecard, default_benchmark_for_ticker
+from schemas.analysis_fields import fields_of_detail
 
 _DOLLAR_TICKER_RE = re.compile(r"\$([A-Za-z0-9]{1,10}(?:\.[A-Za-z]{1,4})?)")
 
@@ -414,27 +415,26 @@ class RoundtableContextAssembler:
 
     def _build_anchor(self, ticker: str, raw_bundle: Dict[str, Any]) -> InstrumentIdentityAnchor:
         resolved = self._providers.resolve_instrument(ticker) or {}
-        qs = (raw_bundle.get("quant_signals") or {}) if raw_bundle else {}
+        qs = fields_of_detail(raw_bundle)
         market = str(resolve_market(ticker, resolved.get("market") or raw_bundle.get("market")) or "US")
         currency = str(
             resolved.get("currency")
             or raw_bundle.get("currency")
             or ("THB" if market == "TH" else "USD")
         )
-        raw_price = _extract_price_from_detail(qs, raw_bundle, resolved)
+        raw_price = _first_non_none(_analysis_price(qs), resolved.get("current_price"))
         current_price = _safe_str_dec(raw_price, "0.01")
         return InstrumentIdentityAnchor(
             ticker=ticker,
             company_name=str(
                 raw_bundle.get("company_name")
-                or (qs.get("company_name") if isinstance(qs, dict) else None)
                 or resolved.get("company_name")
                 or ticker
             ),
             market=market,
             sector=str(
                 raw_bundle.get("sector")
-                or (qs.get("peer_sector") if isinstance(qs, dict) else None)
+                or qs.get("peer_sector")
                 or resolved.get("sector")
                 or "Unknown"
             ),

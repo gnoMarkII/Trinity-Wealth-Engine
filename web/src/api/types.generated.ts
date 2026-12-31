@@ -6132,6 +6132,22 @@ export interface components {
             /** Color */
             color?: string | null;
         };
+        /**
+         * AnalysisEvidenceSnapshot
+         * @description Immutable Analysis Evidence Snapshot (Manifest Pattern v3.1)
+         */
+        AnalysisEvidenceSnapshot: {
+            metadata: components["schemas"]["SnapshotMetadata"];
+            /** Manifest Items */
+            manifest_items?: {
+                [key: string]: components["schemas"]["EvidenceManifestItem"];
+            };
+            corporate_actions?: components["schemas"]["CorporateActionsEvidence"] | null;
+            /** Derived Features */
+            derived_features?: {
+                [key: string]: unknown;
+            };
+        };
         /** AnalystContextDTO */
         AnalystContextDTO: {
             /** Ticker */
@@ -8413,6 +8429,81 @@ export interface components {
             /** Bucket Id */
             bucket_id?: string | null;
         };
+        /** AtomicMarketSnapshot */
+        AtomicMarketSnapshot: {
+            /** Analysis Price */
+            analysis_price?: number | null;
+            /** Analysis Price As Of */
+            analysis_price_as_of?: string | null;
+            /**
+             * Price Source
+             * @default ohlcv_close
+             * @enum {string}
+             */
+            price_source: "ohlcv_close" | "verified_live_quote" | "intraday_snapshot" | "stale_eod" | "unavailable";
+            /** Latest Ohlcv Close */
+            latest_ohlcv_close?: number | null;
+            /** Latest Ohlcv Date */
+            latest_ohlcv_date?: string | null;
+            /** Shares Outstanding */
+            shares_outstanding?: number | null;
+            /** Market Cap */
+            market_cap?: number | null;
+            /** Raw Analysis Price */
+            raw_analysis_price?: string | null;
+            /** Raw Analysis Price Str */
+            raw_analysis_price_str?: string | null;
+            /** Market Cap Str */
+            market_cap_str?: string | null;
+            /** Market Cap Cents */
+            market_cap_cents?: number | null;
+            /**
+             * Is Provisional
+             * @default false
+             */
+            is_provisional: boolean;
+            /**
+             * Volume Confirmation
+             * @default confirmed
+             * @enum {string}
+             */
+            volume_confirmation: "confirmed" | "provisional" | "unavailable";
+            /**
+             * Price Sync Status
+             * @default synced
+             * @enum {string}
+             */
+            price_sync_status: "synced" | "quote_ohlcv_mismatch" | "stale" | "unavailable";
+            /**
+             * Freshness Status
+             * @default fresh
+             * @enum {string}
+             */
+            freshness_status: "fresh" | "stale" | "session_synced" | "out_of_session" | "unavailable";
+            /**
+             * Market Session Status
+             * @default closed
+             * @enum {string}
+             */
+            market_session_status: "pre_market" | "open" | "after_hours" | "closed" | "unavailable";
+            /**
+             * Data Freshness Status
+             * @default fresh
+             * @enum {string}
+             */
+            data_freshness_status: "fresh" | "stale" | "stale_one_session" | "stale_multiple_sessions" | "unavailable" | "unknown";
+            /** Expected Latest Session Date */
+            expected_latest_session_date?: string | null;
+            /** Actual Latest Session Date */
+            actual_latest_session_date?: string | null;
+            /**
+             * Missing Trading Sessions
+             * @default 0
+             */
+            missing_trading_sessions: number;
+            /** Retrieved At */
+            retrieved_at: string;
+        };
         /** AuctionDemandSnapshotSchema */
         AuctionDemandSnapshotSchema: {
             /**
@@ -9217,6 +9308,33 @@ export interface components {
             /** Amount */
             amount?: number | null;
         };
+        /**
+         * CorporateActionsEvidence
+         * @description Corporate Actions with explicit separation between Chart Price Basis and Valuation Price Basis
+         */
+        CorporateActionsEvidence: {
+            metadata: components["schemas"]["EvidenceItemMetadata"];
+            /**
+             * Chart Price Basis
+             * @default split_and_dividend_adjusted
+             * @enum {string}
+             */
+            chart_price_basis: "split_and_dividend_adjusted" | "split_only" | "unadjusted";
+            /**
+             * Valuation Price Basis
+             * @default unadjusted_close
+             * @enum {string}
+             */
+            valuation_price_basis: "unadjusted_close" | "split_adjusted_only" | "split_and_dividend_adjusted";
+            /** Splits History */
+            splits_history?: {
+                [key: string]: unknown;
+            }[];
+            /** Dividends History */
+            dividends_history?: {
+                [key: string]: unknown;
+            }[];
+        };
         /** CorporateActionsMetadataDTO */
         CorporateActionsMetadataDTO: {
             /**
@@ -9506,6 +9624,78 @@ export interface components {
              * @default
              */
             limitations: string;
+        };
+        /** DCFResult */
+        DCFResult: {
+            /** Wacc Pct */
+            wacc_pct?: number | null;
+            /** Cost Of Equity Pct */
+            cost_of_equity_pct?: number | null;
+            /** Cost Of Debt Pct */
+            cost_of_debt_pct?: number | null;
+            /** Risk Free Rate Pct */
+            risk_free_rate_pct?: number | null;
+            /** Erp Pct */
+            erp_pct?: number | null;
+            /** Observable Refs */
+            observable_refs?: string[];
+            /** Scenarios */
+            scenarios?: {
+                [key: string]: components["schemas"]["DCFScenario"];
+            };
+            /**
+             * Valuation Verdict
+             * @default unavailable
+             * @enum {string}
+             */
+            valuation_verdict: "undervalued" | "fairly_valued" | "overvalued" | "unavailable";
+            /**
+             * Is Actionable
+             * @default true
+             */
+            is_actionable: boolean;
+            /** Actionability Reason */
+            actionability_reason?: string | null;
+            /** Invalidation Reasons */
+            invalidation_reasons?: string[];
+            valuation_sanity_audit?: components["schemas"]["ValuationSanityAudit"] | null;
+            sensitivity_matrix?: components["schemas"]["SensitivityMatrix"] | null;
+            sensitivity_summary?: components["schemas"]["SensitivitySummary"] | null;
+            /**
+             * Discounting Convention
+             * @default mid_year
+             * @enum {string}
+             */
+            discounting_convention: "mid_year" | "end_year";
+            /** Synthetic Credit Rating */
+            synthetic_credit_rating?: string | null;
+            /** Interest Coverage Ratio */
+            interest_coverage_ratio?: number | null;
+            /** Credit Spread Bps */
+            credit_spread_bps?: number | null;
+            /** Benchmark Cost Of Debt Pct */
+            benchmark_cost_of_debt_pct?: number | null;
+            /** Terminal Ebitda */
+            terminal_ebitda?: number | null;
+            /** Implied Exit Ebitda Multiple */
+            implied_exit_ebitda_multiple?: number | null;
+            /** Implied Exit Fcf Multiple */
+            implied_exit_fcf_multiple?: number | null;
+            /** Implied Perpetual Growth From Exit Pct */
+            implied_perpetual_growth_from_exit_pct?: number | null;
+        };
+        /** DCFScenario */
+        DCFScenario: {
+            /** Target Price */
+            target_price?: number | null;
+            /** Upside Pct */
+            upside_pct?: number | null;
+            /** Margin Of Safety Pct */
+            margin_of_safety_pct?: number | null;
+            /** Implied Exit Ebitda Multiple */
+            implied_exit_ebitda_multiple?: number | null;
+            /** Terminal Ebitda */
+            terminal_ebitda?: number | null;
         };
         /** DCFScenarioLevelDTO */
         DCFScenarioLevelDTO: {
@@ -9860,6 +10050,96 @@ export interface components {
              * @enum {string}
              */
             category: "bank" | "deposit" | "gold_ornament" | "home" | "car" | "other_asset" | "home_loan" | "car_loan" | "card" | "coop_loan" | "other_debt";
+        };
+        /** DeterministicScorecard */
+        DeterministicScorecard: {
+            /**
+             * Core Conviction Score
+             * @default 5
+             */
+            core_conviction_score: number;
+            /** Business Conviction Score */
+            business_conviction_score?: number | null;
+            /** Investment Conviction Score */
+            investment_conviction_score?: number | null;
+            /**
+             * Execution Readiness Score
+             * @default 5
+             */
+            execution_readiness_score: number;
+            /**
+             * Action Stance
+             * @default HOLD_WAIT
+             * @enum {string}
+             */
+            action_stance: "ACCUMULATE_NOW" | "ACCUMULATE_ON_DIP" | "BREAKOUT_BUY" | "HOLD_WAIT" | "REDUCE" | "INSUFFICIENT_DATA";
+            /** Action Stance Reason */
+            action_stance_reason?: string | null;
+            /**
+             * Stance Mode
+             * @default wait
+             * @enum {string}
+             */
+            stance_mode: "active" | "conditional" | "wait" | "reduce";
+            /** Setup Readiness Score */
+            setup_readiness_score?: number | null;
+            /** Execution Score Breakdown */
+            execution_score_breakdown?: {
+                [key: string]: unknown;
+            } | null;
+            /** Fundamental Quality Score */
+            fundamental_quality_score?: number | null;
+            /** Guidance Expectation Score */
+            guidance_expectation_score?: number | null;
+            /** Analyst Expectations Score */
+            analyst_expectations_score?: number | null;
+            /** Management Guidance Score */
+            management_guidance_score?: number | null;
+            /** Management Credibility Score */
+            management_credibility_score?: number | null;
+            /** Valuation Margin Score */
+            valuation_margin_score?: number | null;
+            /**
+             * Coverage Pct
+             * @default 100
+             */
+            coverage_pct: number;
+            /**
+             * Usable Coverage Pct
+             * @default 100
+             */
+            usable_coverage_pct: number;
+            /**
+             * Verified Coverage Pct
+             * @default 100
+             */
+            verified_coverage_pct: number;
+            /**
+             * Applicable Pillars Count
+             * @default 4
+             */
+            applicable_pillars_count: number;
+            /**
+             * Methodology Version
+             * @default 2.0.0
+             */
+            methodology_version: string;
+            /** Reweighting Metadata */
+            reweighting_metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Quality Flags */
+            data_quality_flags?: string[];
+            /** Macro Regime */
+            macro_regime?: string | null;
+            /**
+             * Macro Alignment Status
+             * @default unavailable
+             * @enum {string}
+             */
+            macro_alignment_status: "tailwind" | "neutral" | "headwind" | "unavailable";
+            /** Macro Alignment Note */
+            macro_alignment_note?: string | null;
         };
         /** DigestCandidatesResponseDTO */
         DigestCandidatesResponseDTO: {
@@ -10614,6 +10894,47 @@ export interface components {
              */
             narrative: string;
         };
+        /** EarningsGuidanceContext */
+        EarningsGuidanceContext: {
+            /** Latest Fiscal Period */
+            latest_fiscal_period?: string | null;
+            /** Fiscal Quarter */
+            fiscal_quarter?: string | null;
+            /** Call Date */
+            call_date?: string | null;
+            /** Revenue Growth Guidance Pct */
+            revenue_growth_guidance_pct?: number | null;
+            /** Revenue Guidance Yoy Pct */
+            revenue_guidance_yoy_pct?: number | null;
+            /** Operating Margin Trajectory */
+            operating_margin_trajectory?: ("expanding" | "stable" | "contracting" | "unspecified") | null;
+            /** Margin Guidance Direction */
+            margin_guidance_direction?: ("expanding" | "stable" | "contracting" | "unspecified") | null;
+            /**
+             * Management Tone
+             * @default neutral
+             */
+            management_tone: ("bullish" | "neutral" | "cautious") | null;
+            /**
+             * Guidance Summary
+             * @default
+             */
+            guidance_summary: string;
+            /** Verified Claims */
+            verified_claims?: components["schemas"]["VerifiedGuidanceClaim"][];
+            /** Key Executive Quotes */
+            key_executive_quotes?: string[];
+            /** Guidance Quotes */
+            guidance_quotes?: string[];
+            /** Source Note Path */
+            source_note_path?: string | null;
+            /**
+             * Status
+             * @default available
+             * @enum {string}
+             */
+            status: "available" | "partial" | "unavailable" | "not_applicable";
+        };
         /** EarningsHistoryEntryDTO */
         EarningsHistoryEntryDTO: {
             /** Date Str */
@@ -10857,10 +11178,7 @@ export interface components {
             source_file?: string | null;
             /** Sidecar File */
             sidecar_file?: string | null;
-            /** Quant Signals */
-            quant_signals: {
-                [key: string]: unknown;
-            };
+            quant_signals: components["schemas"]["QuantSignals"];
             sentiment_context: components["schemas"]["EquitySentimentContextDTO"];
             /** Narrative Analysis */
             narrative_analysis: string;
@@ -10871,14 +11189,8 @@ export interface components {
              * @default equity_intel
              */
             generated_by: string;
-            /** Portfolio Context */
-            portfolio_context?: {
-                [key: string]: unknown;
-            } | null;
-            /** Thesis Delta */
-            thesis_delta?: {
-                [key: string]: unknown;
-            } | null;
+            portfolio_context?: components["schemas"]["PortfolioHoldingContext"] | null;
+            thesis_delta?: components["schemas"]["ThesisDeltaSummary"] | null;
             /** Data Quality Flag Labels */
             data_quality_flag_labels?: {
                 [key: string]: components["schemas"]["DataQualityFlagLabelDTO"];
@@ -11372,6 +11684,95 @@ export interface components {
             /** Warnings */
             warnings?: components["schemas"]["EventStudyGuardrailWarningDTO"][];
         };
+        /**
+         * EvidenceItemMetadata
+         * @description Item-Level Temporal Provenance & Source Metadata (v3.1)
+         */
+        EvidenceItemMetadata: {
+            /**
+             * Source As Of
+             * @description Timestamp of data state at source (ISO 8601)
+             */
+            source_as_of?: string | null;
+            /**
+             * Retrieved At
+             * @description Timestamp when engine fetched data (ISO 8601)
+             */
+            retrieved_at: string;
+            /**
+             * Fiscal Period End
+             * @description Period end date e.g. 2024-09-30
+             */
+            fiscal_period_end?: string | null;
+            /**
+             * Reported At
+             * @description Official filing disclosure timestamp
+             */
+            reported_at?: string | null;
+            /**
+             * Exchange Timezone
+             * @default America/New_York
+             */
+            exchange_timezone: string;
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+            /**
+             * Unit
+             * @default units
+             */
+            unit: string;
+            /**
+             * Source Uri
+             * @description URI/file path e.g. yfinance:///AAPL/info or vault:///Earnings_Calls/...
+             */
+            source_uri: string;
+            /**
+             * Payload Hash
+             * @description SHA256 checksum of raw payload
+             */
+            payload_hash: string;
+            /**
+             * Provider Tier
+             * @default primary_best_effort
+             * @enum {string}
+             */
+            provider_tier: "primary_best_effort" | "filing_authoritative" | "vault_internal" | "fallback";
+            /**
+             * Status
+             * @default available
+             * @enum {string}
+             */
+            status: "available" | "partial" | "unavailable" | "not_applicable";
+            /** Stale Reason */
+            stale_reason?: string | null;
+        };
+        /**
+         * EvidenceManifestItem
+         * @description Manifest item pointing to raw evidence in Content-Addressed Store (CAS) or Vault
+         */
+        EvidenceManifestItem: {
+            /**
+             * Item Id
+             * @description e.g. financials_income, macro_risk_free, earnings_transcript
+             */
+            item_id: string;
+            metadata: components["schemas"]["EvidenceItemMetadata"];
+            /**
+             * Storage Ref
+             * @description Relative path in CAS e.g. .evidence_cache/{sha256}.json
+             */
+            storage_ref?: string | null;
+            /**
+             * Query Slice
+             * @description e.g. {'history_window': '5Y', 'interval': '1d'}
+             */
+            query_slice?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** EvidenceRefSchema */
         EvidenceRefSchema: {
             /** Answer Id */
@@ -11384,6 +11785,68 @@ export interface components {
             quote: string;
             /** Evidence Type */
             evidence_type: string;
+        };
+        /** ExplicitFCFProjection */
+        ExplicitFCFProjection: {
+            /** Year Index */
+            year_index: number;
+            /** Projected Revenue */
+            projected_revenue: number;
+            /**
+             * Projected Revenue Growth Pct
+             * @default 0
+             */
+            projected_revenue_growth_pct: number;
+            /** Projected Gross Profit */
+            projected_gross_profit?: number | null;
+            /** Projected Gross Margin Pct */
+            projected_gross_margin_pct?: number | null;
+            /** Projected Rd */
+            projected_rd?: number | null;
+            /** Projected Rd Pct Of Rev */
+            projected_rd_pct_of_rev?: number | null;
+            /** Projected Sga */
+            projected_sga?: number | null;
+            /** Projected Sga Pct Of Rev */
+            projected_sga_pct_of_rev?: number | null;
+            /** Projected Ebit */
+            projected_ebit: number;
+            /** Projected Ebit Margin Pct */
+            projected_ebit_margin_pct: number;
+            /** Projected Nopat */
+            projected_nopat: number;
+            /**
+             * Projected Depreciation
+             * @default 0
+             */
+            projected_depreciation: number;
+            /**
+             * Projected Capex
+             * @default 0
+             */
+            projected_capex: number;
+            /**
+             * Projected Net Capex
+             * @default 0
+             */
+            projected_net_capex: number;
+            /**
+             * Projected Delta Nwc
+             * @default 0
+             */
+            projected_delta_nwc: number;
+            /** Projected Reinvestment Currency */
+            projected_reinvestment_currency: number;
+            /** Projected Fcf */
+            projected_fcf: number;
+            /** Discount Factor */
+            discount_factor: number;
+            /** Pv Fcf */
+            pv_fcf: number;
+            /** Capex To Depreciation Ratio */
+            capex_to_depreciation_ratio?: number | null;
+            /** Reinvestment Lifecycle Phase */
+            reinvestment_lifecycle_phase?: ("aggressive_expansion" | "sustainable_maintenance" | "underinvestment_warning" | "unavailable") | null;
         };
         /** FXRateResponseDTO */
         FXRateResponseDTO: {
@@ -12775,6 +13238,45 @@ export interface components {
             /** Last Synced At */
             last_synced_at?: string | null;
         };
+        /** HistoricalFinancialItem */
+        HistoricalFinancialItem: {
+            /** Fiscal Year */
+            fiscal_year: string;
+            /** Revenue */
+            revenue: number;
+            /** Revenue Growth Pct */
+            revenue_growth_pct?: number | null;
+            /** Ebit */
+            ebit: number;
+            /** Ebit Margin Pct */
+            ebit_margin_pct: number;
+            /** Depreciation */
+            depreciation?: number | null;
+            /** Capex */
+            capex?: number | null;
+            /** Fcf */
+            fcf?: number | null;
+            /** Gross Profit */
+            gross_profit?: number | null;
+            /** Gross Margin Pct */
+            gross_margin_pct?: number | null;
+            /** Research And Development */
+            research_and_development?: number | null;
+            /** Rd Pct Of Rev */
+            rd_pct_of_rev?: number | null;
+            /** Selling General Admin */
+            selling_general_admin?: number | null;
+            /** Sga Pct Of Rev */
+            sga_pct_of_rev?: number | null;
+            /** Sales And Marketing */
+            sales_and_marketing?: number | null;
+            /** General And Administrative */
+            general_and_administrative?: number | null;
+            /** Capex To Depreciation Ratio */
+            capex_to_depreciation_ratio?: number | null;
+            /** Reinvestment Lifecycle Phase */
+            reinvestment_lifecycle_phase?: ("aggressive_expansion" | "sustainable_maintenance" | "underinvestment_warning" | "unavailable") | null;
+        };
         /** HoldingAdvisoryDTO */
         HoldingAdvisoryDTO: {
             /** Symbol */
@@ -13142,6 +13644,176 @@ export interface components {
             /** First Reliable Index */
             first_reliable_index?: number | null;
             burn_in_policy?: components["schemas"]["IndicatorBurnInPolicyDTO"] | null;
+        };
+        /** InsiderConviction */
+        InsiderConviction: {
+            /**
+             * Open Market P Count 90D
+             * @default 0
+             */
+            open_market_p_count_90d: number;
+            /**
+             * Open Market P Value Usd
+             * @default 0
+             */
+            open_market_p_value_usd: number;
+            /**
+             * Open Market P Value Cents
+             * @default 0
+             */
+            open_market_p_value_cents: number;
+            /**
+             * Open Market P Value Usd Str
+             * @default 0.00
+             */
+            open_market_p_value_usd_str: string;
+            /**
+             * Open Market S Count 90D
+             * @default 0
+             */
+            open_market_s_count_90d: number;
+            /**
+             * Open Market S Value Usd
+             * @default 0
+             */
+            open_market_s_value_usd: number;
+            /**
+             * Open Market S Value Cents
+             * @default 0
+             */
+            open_market_s_value_cents: number;
+            /**
+             * Open Market S Value Usd Str
+             * @default 0.00
+             */
+            open_market_s_value_usd_str: string;
+            /**
+             * Rule 10B5 1 S Count 90D
+             * @default 0
+             */
+            rule_10b5_1_s_count_90d: number;
+            /**
+             * Rule 10B5 1 S Value Usd
+             * @default 0
+             */
+            rule_10b5_1_s_value_usd: number;
+            /**
+             * Rule 10B5 1 S Value Cents
+             * @default 0
+             */
+            rule_10b5_1_s_value_cents: number;
+            /**
+             * Rule 10B5 1 S Value Usd Str
+             * @default 0.00
+             */
+            rule_10b5_1_s_value_usd_str: string;
+            /**
+             * Unflagged S Count 90D
+             * @default 0
+             */
+            unflagged_s_count_90d: number;
+            /**
+             * Unflagged S Value Usd
+             * @default 0
+             */
+            unflagged_s_value_usd: number;
+            /**
+             * Unflagged S Value Cents
+             * @default 0
+             */
+            unflagged_s_value_cents: number;
+            /**
+             * Unflagged S Value Usd Str
+             * @default 0.00
+             */
+            unflagged_s_value_usd_str: string;
+            /**
+             * Tax Withholding Count 90D
+             * @default 0
+             */
+            tax_withholding_count_90d: number;
+            /**
+             * Tax Withholding Value Usd
+             * @default 0
+             */
+            tax_withholding_value_usd: number;
+            /**
+             * Tax Withholding Value Cents
+             * @default 0
+             */
+            tax_withholding_value_cents: number;
+            /**
+             * Tax Withholding Value Usd Str
+             * @default 0.00
+             */
+            tax_withholding_value_usd_str: string;
+            /**
+             * Exercise Count 90D
+             * @default 0
+             */
+            exercise_count_90d: number;
+            /**
+             * C Suite P Count
+             * @default 0
+             */
+            c_suite_p_count: number;
+            /**
+             * Filing Count 90D
+             * @default 0
+             */
+            filing_count_90d: number;
+            /**
+             * Transaction Lot Count 90D
+             * @default 0
+             */
+            transaction_lot_count_90d: number;
+            /**
+             * Rule 10B5 1 Filing Count 90D
+             * @default 0
+             */
+            rule_10b5_1_filing_count_90d: number;
+            /**
+             * Rule 10B5 1 Lot Count 90D
+             * @default 0
+             */
+            rule_10b5_1_lot_count_90d: number;
+            /**
+             * Quarantined Filing Count 90D
+             * @default 0
+             */
+            quarantined_filing_count_90d: number;
+            /**
+             * Quarantined Lot Count 90D
+             * @default 0
+             */
+            quarantined_lot_count_90d: number;
+            /** Insider Buy Range Min */
+            insider_buy_range_min?: number | null;
+            /** Insider Buy Range Max */
+            insider_buy_range_max?: number | null;
+            /**
+             * Signal Confidence
+             * @default neutral
+             * @enum {string}
+             */
+            signal_confidence: "high" | "moderate" | "neutral" | "unavailable";
+            /**
+             * Amendment Unresolved
+             * @default false
+             */
+            amendment_unresolved: boolean;
+            /**
+             * Status
+             * @default neutral_no_signal
+             * @enum {string}
+             */
+            status: "bullish_cluster" | "moderate_buying" | "neutral_no_signal" | "selling_activity" | "requires_review" | "unavailable" | "not_applicable";
+            /**
+             * Data Status
+             * @default available
+             * @enum {string}
+             */
+            data_status: "available" | "partial" | "unavailable" | "not_applicable";
         };
         /** InsiderFilingDTO */
         InsiderFilingDTO: {
@@ -14160,6 +14832,44 @@ export interface components {
              */
             related_observable_ids: string[];
         };
+        /** MacroSensitivityCell */
+        MacroSensitivityCell: {
+            /** Beta */
+            beta: number;
+            /** Risk Free Rate Pct */
+            risk_free_rate_pct: number;
+            /** Effective Wacc Pct */
+            effective_wacc_pct: number;
+            /** Target Price */
+            target_price: number;
+            /** Upside Pct */
+            upside_pct: number;
+            /**
+             * Verdict
+             * @default fairly_valued
+             * @enum {string}
+             */
+            verdict: "undervalued" | "fairly_valued" | "overvalued" | "unavailable";
+            /**
+             * Is Base
+             * @default false
+             */
+            is_base: boolean;
+        };
+        /** MacroSensitivityMatrix */
+        MacroSensitivityMatrix: {
+            /** Beta Values */
+            beta_values?: number[];
+            /** Yield Values */
+            yield_values?: number[];
+            /** Grid */
+            grid?: components["schemas"]["MacroSensitivityCell"][][];
+            /**
+             * Current Price
+             * @default 0
+             */
+            current_price: number;
+        };
         /** MacroSeriesPointDTO */
         MacroSeriesPointDTO: {
             /** Observed At */
@@ -14221,6 +14931,22 @@ export interface components {
             bucket_id: string;
             /** Portfolio Weight Percent */
             portfolio_weight_percent: string;
+        };
+        /** MarginMetricItem */
+        MarginMetricItem: {
+            /** Value Pct */
+            value_pct?: number | null;
+            /** Period End */
+            period_end?: string | null;
+            /** Period Type */
+            period_type?: string | null;
+            /**
+             * Definition
+             * @default
+             */
+            definition: string;
+            /** Source Provenance */
+            source_provenance?: string | null;
         };
         /** MarketBreadthResponse */
         MarketBreadthResponse: {
@@ -14944,6 +15670,42 @@ export interface components {
              */
             week52_coverage_calendar_days: number;
         };
+        /** OperatingSensitivityCell */
+        OperatingSensitivityCell: {
+            /** Revenue Growth Pct */
+            revenue_growth_pct: number;
+            /** Ebit Margin Pct */
+            ebit_margin_pct: number;
+            /** Target Price */
+            target_price: number;
+            /** Upside Pct */
+            upside_pct: number;
+            /**
+             * Verdict
+             * @default fairly_valued
+             * @enum {string}
+             */
+            verdict: "undervalued" | "fairly_valued" | "overvalued" | "unavailable";
+            /**
+             * Is Base
+             * @default false
+             */
+            is_base: boolean;
+        };
+        /** OperatingSensitivityMatrix */
+        OperatingSensitivityMatrix: {
+            /** Growth Values */
+            growth_values?: number[];
+            /** Margin Values */
+            margin_values?: number[];
+            /** Grid */
+            grid?: components["schemas"]["OperatingSensitivityCell"][][];
+            /**
+             * Current Price
+             * @default 0
+             */
+            current_price: number;
+        };
         /** OptionContractSchema */
         OptionContractSchema: {
             /** Occ Symbol */
@@ -15346,6 +16108,69 @@ export interface components {
              */
             pinned: boolean;
         };
+        /** PiotroskiFScoreBreakdown */
+        PiotroskiFScoreBreakdown: {
+            /**
+             * Roa Positive
+             * @default false
+             */
+            roa_positive: boolean | null;
+            /**
+             * Cfo Positive
+             * @default false
+             */
+            cfo_positive: boolean | null;
+            /**
+             * Delta Roa Positive
+             * @default false
+             */
+            delta_roa_positive: boolean | null;
+            /**
+             * Accrual Quality
+             * @default false
+             */
+            accrual_quality: boolean | null;
+            /**
+             * Delta Leverage Improved
+             * @default false
+             */
+            delta_leverage_improved: boolean | null;
+            /**
+             * Delta Liquidity Improved
+             * @default false
+             */
+            delta_liquidity_improved: boolean | null;
+            /**
+             * No Share Dilution
+             * @default false
+             */
+            no_share_dilution: boolean | null;
+            /**
+             * Delta Gross Margin Improved
+             * @default false
+             */
+            delta_gross_margin_improved: boolean | null;
+            /**
+             * Delta Asset Turnover Improved
+             * @default false
+             */
+            delta_asset_turnover_improved: boolean | null;
+            /** F Score */
+            f_score?: number | null;
+            /**
+             * Status
+             * @default available
+             * @enum {string}
+             */
+            status: "available" | "partial" | "unavailable" | "not_applicable";
+            /**
+             * Is Eligible
+             * @default true
+             */
+            is_eligible: boolean;
+            /** Exclusion Reason */
+            exclusion_reason?: string | null;
+        };
         /** PivotLevelsDTO */
         PivotLevelsDTO: {
             /** Pivot */
@@ -15580,6 +16405,38 @@ export interface components {
             sector_cap_pct: number;
             /** Stocks */
             stocks: components["schemas"]["StockFitDTO"][];
+        };
+        /** PortfolioHoldingContext */
+        PortfolioHoldingContext: {
+            /**
+             * Is Held
+             * @default false
+             */
+            is_held: boolean;
+            /**
+             * Portfolio Id
+             * @default default
+             */
+            portfolio_id: string;
+            /**
+             * Units
+             * @default 0
+             */
+            units: number;
+            /** Avg Cost */
+            avg_cost?: number | null;
+            /** Unrealized Pnl Pct */
+            unrealized_pnl_pct?: number | null;
+            /** Current Weight Pct */
+            current_weight_pct?: number | null;
+            /** Bucket Id */
+            bucket_id?: string | null;
+            /**
+             * Position Action Hint
+             * @default WAIT_DO_NOT_ENTER
+             * @enum {string}
+             */
+            position_action_hint: "INITIATE_NEW" | "ADD_TO_WINNER" | "AVERAGING_DOWN_CAUTION" | "HOLD_FULL_SIZED" | "TRIM_OVERWEIGHT" | "WAIT_DO_NOT_ENTER";
         };
         /** PortfolioLookThroughReportDTO */
         PortfolioLookThroughReportDTO: {
@@ -16978,6 +17835,205 @@ export interface components {
              */
             event_type: "transition" | "confirmed_transition";
         };
+        /**
+         * QuantSignals
+         * @description ผลลัพธ์จาก compute_equity_quant_signals — deterministic 100% ไม่มี field ไหนมาจาก LLM
+         */
+        QuantSignals: {
+            /** Ticker */
+            ticker: string;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "TH" | "US";
+            /**
+             * Company Name
+             * @description ชื่อบริษัทเต็ม (yfinance shortName) — ใช้ปรับปรุงคุณภาพ Vault search และหัวรายงาน
+             */
+            company_name?: string | null;
+            /**
+             * Value Score
+             * @description 0-100, None ถ้าข้อมูลไม่พอ (เช่น P/E ติดลบ)
+             */
+            value_score?: number | null;
+            /** Quality Score */
+            quality_score?: number | null;
+            /**
+             * Momentum Score
+             * @description วัดความแรงของโมเมนตัมขาขึ้นเชิงเทคนิค ไม่ใช่คำแนะนำซื้อ — ดู tools/market/quant_scoring.py
+             */
+            momentum_score?: number | null;
+            /** Beta */
+            beta?: number | null;
+            /** Volatility Pct */
+            volatility_pct?: number | null;
+            /** Mdd Pct */
+            mdd_pct?: number | null;
+            /** Upside Pct */
+            upside_pct?: number | null;
+            /** Downside Pct */
+            downside_pct?: number | null;
+            /** Raw Analysis Price */
+            raw_analysis_price?: number | null;
+            /** Raw Analysis Price Str */
+            raw_analysis_price_str?: string | null;
+            /** Pe Ratio */
+            pe_ratio?: number | null;
+            /** Forward Pe */
+            forward_pe?: number | null;
+            /** Pb Ratio */
+            pb_ratio?: number | null;
+            /**
+             * Ev Ebitda
+             * @description None for lenders and insurers, and when value or EBITDA is not positive
+             */
+            ev_ebitda?: number | null;
+            /** Revenue Growth Yoy Pct */
+            revenue_growth_yoy_pct?: number | null;
+            /** Net Income Growth Yoy Pct */
+            net_income_growth_yoy_pct?: number | null;
+            /** Recent Revenue Growth Yoy Pct */
+            recent_revenue_growth_yoy_pct?: number | null;
+            /** Recent Net Income Growth Yoy Pct */
+            recent_net_income_growth_yoy_pct?: number | null;
+            /** Growth Score */
+            growth_score?: number | null;
+            /** Dividend Yield Pct */
+            dividend_yield_pct?: number | null;
+            /** Payout Ratio Pct */
+            payout_ratio_pct?: number | null;
+            /** Dividend Score */
+            dividend_score?: number | null;
+            /**
+             * De Ratio Pct
+             * @description หนี้รวมสัญญาเช่าทุกแบบต่อส่วนผู้ถือหุ้น เป็น % (150.0 = D/E 1.5x)
+             */
+            de_ratio_pct?: number | null;
+            /** Current Ratio */
+            current_ratio?: number | null;
+            /** Solvency Score */
+            solvency_score?: number | null;
+            /** Fcf Yield Pct */
+            fcf_yield_pct?: number | null;
+            /** Fcf Margin Pct */
+            fcf_margin_pct?: number | null;
+            /** Fcf Cagr 3Y */
+            fcf_cagr_3y?: number | null;
+            /** Interest Coverage */
+            interest_coverage?: number | null;
+            /** Net Debt Ebitda */
+            net_debt_ebitda?: number | null;
+            /** Roic Pct */
+            roic_pct?: number | null;
+            /** Ocf To Net Income */
+            ocf_to_net_income?: number | null;
+            /** Fcf Quality Score */
+            fcf_quality_score?: number | null;
+            /** Debt Quality Score */
+            debt_quality_score?: number | null;
+            /**
+             * Adtv Local Currency
+             * @description มูลค่าซื้อขายเฉลี่ยต่อวัน สกุลท้องถิ่น (THB สำหรับ TH, USD สำหรับ US) — ไม่ใช่ USD-normalized ห้ามเทียบข้าม market ตรงๆ
+             */
+            adtv_local_currency?: number | null;
+            /**
+             * Amihud Illiquidity 20D
+             * @description Amihud Illiquidity Ratio (20d) scaled x1e6 — ค่าสูงหมายถึงสภาพคล่องตื้น สั่งซื้อปริมาณมากส่งผลกระทบต่อราคาสูง
+             */
+            amihud_illiquidity_20d?: number | null;
+            /**
+             * Composite Score
+             * @description Weighted: Value25/Quality25/Growth25/Momentum15/Dividend10 (re-normalize ถ้าขาดมิติ) — Solvency ไม่รวม (risk gate แยก)
+             */
+            composite_score?: number | null;
+            /** Peer Sector */
+            peer_sector?: string | null;
+            /** Peer Count */
+            peer_count?: number | null;
+            /**
+             * Pe Vs Peer Avg Pct
+             * @description บวก=แพงกว่า peer เฉลี่ย, ลบ=ถูกกว่า
+             */
+            pe_vs_peer_avg_pct?: number | null;
+            /** Peer Relative Score */
+            peer_relative_score?: number | null;
+            /**
+             * Price Percentile 5Y
+             * @description 0-100, เปอร์เซ็นไทล์ของราคาปัจจุบันเทียบช่วง 5 ปี (ราคา ไม่ใช่ P/E)
+             */
+            price_percentile_5y?: number | null;
+            /** Price Zscore 5Y */
+            price_zscore_5y?: number | null;
+            /**
+             * Eps Revision Net 30D
+             * @description จำนวนนักวิเคราะห์ที่ปรับกำไรขึ้น ลบด้วยปรับลง ใน 30 วันล่าสุด (ปีบัญชีปัจจุบัน)
+             */
+            eps_revision_net_30d?: number | null;
+            /** Eps Estimate Change 30D Pct */
+            eps_estimate_change_30d_pct?: number | null;
+            /** Earnings Momentum Score */
+            earnings_momentum_score?: number | null;
+            dcf_result?: components["schemas"]["DCFResult"] | null;
+            smart_money_flags?: components["schemas"]["SmartMoneyFlags"] | null;
+            /**
+             * Evaluated At
+             * @description ISO format string (ไม่ใช่ datetime object)
+             */
+            evaluated_at: string;
+            /**
+             * Data Quality Flags
+             * @description เช่น 'insufficient_trading_history:beta', 'negative_earnings:pe_undefined'
+             */
+            data_quality_flags?: string[];
+            piotroski_breakdown?: components["schemas"]["PiotroskiFScoreBreakdown"] | null;
+            reverse_dcf_result?: components["schemas"]["ReverseDCFResult"] | null;
+            tactical_setup?: components["schemas"]["TacticalSetup"] | null;
+            insider_conviction?: components["schemas"]["InsiderConviction"] | null;
+            earnings_guidance_context?: components["schemas"]["EarningsGuidanceContext"] | null;
+            deterministic_scorecard?: components["schemas"]["DeterministicScorecard"] | null;
+            /** Thesis Falsifiers */
+            thesis_falsifiers?: components["schemas"]["ThesisFalsifier"][];
+            /** Dcf Discrepancy Warning */
+            dcf_discrepancy_warning?: string | null;
+            evidence_snapshot?: components["schemas"]["AnalysisEvidenceSnapshot"] | null;
+            atomic_market_snapshot?: components["schemas"]["AtomicMarketSnapshot"] | null;
+            /** Metric Basis */
+            metric_basis?: {
+                [key: string]: string;
+            };
+            gaap_operating_margin?: components["schemas"]["MarginMetricItem"] | null;
+            operating_margin_before_special_items?: components["schemas"]["MarginMetricItem"] | null;
+            operating_margin_without_one_off_gain?: components["schemas"]["MarginMetricItem"] | null;
+            non_gaap_operating_margin?: components["schemas"]["MarginMetricItem"] | null;
+            historical_gaap_operating_margin?: components["schemas"]["MarginMetricItem"] | null;
+            provider_ebit_margin?: components["schemas"]["MarginMetricItem"] | null;
+            /**
+             * Valuation Margin Source Used
+             * @default
+             */
+            valuation_margin_source_used: string;
+            /** Sector Kpis */
+            sector_kpis?: {
+                [key: string]: unknown;
+            } | null;
+            /** Net Buyback Yield Pct */
+            net_buyback_yield_pct?: number | null;
+            /** Net Shareholder Yield Pct */
+            net_shareholder_yield_pct?: number | null;
+            /** Dupont Breakdown */
+            dupont_breakdown?: {
+                [key: string]: unknown;
+            } | null;
+            /** Sloan Accrual */
+            sloan_accrual?: {
+                [key: string]: unknown;
+            } | null;
+            /** Composite Score Waterfall */
+            composite_score_waterfall?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** QuarantinedHoldingDTO */
         QuarantinedHoldingDTO: {
             /** Symbol */
@@ -17171,6 +18227,189 @@ export interface components {
             name?: string | null;
             /** Percent */
             percent: number;
+        };
+        /** ReverseDCFResult */
+        ReverseDCFResult: {
+            /** Historical Financials 3Y */
+            historical_financials_3y?: components["schemas"]["HistoricalFinancialItem"][];
+            /** Explicit Forecast 5Y */
+            explicit_forecast_5y?: components["schemas"]["ExplicitFCFProjection"][];
+            /** Explicit Forecast 5Y Scenarios */
+            explicit_forecast_5y_scenarios?: {
+                [key: string]: components["schemas"]["ExplicitFCFProjection"][];
+            };
+            /** Sum Pv 5Y Fcf */
+            sum_pv_5y_fcf?: number | null;
+            /** Terminal Value Undiscounted */
+            terminal_value_undiscounted?: number | null;
+            /** Terminal Value Pv */
+            terminal_value_pv?: number | null;
+            /** Enterprise Value */
+            enterprise_value?: number | null;
+            /** Net Cash Debt */
+            net_cash_debt?: number | null;
+            /** Equity Value */
+            equity_value?: number | null;
+            /** Intrinsic Value Today */
+            intrinsic_value_today?: number | null;
+            /** Target Price 12M */
+            target_price_12m?: number | null;
+            /** Upside 12M Pct */
+            upside_12m_pct?: number | null;
+            /** Current Stock Price */
+            current_stock_price?: number | null;
+            /** Shares Outstanding */
+            shares_outstanding?: number | null;
+            /** Terminal Growth Pct */
+            terminal_growth_pct?: number | null;
+            /** Beta */
+            beta?: number | null;
+            /** Market Implied Growth Pct */
+            market_implied_growth_pct?: number | null;
+            /** Market Implied Margin Pct */
+            market_implied_margin_pct?: number | null;
+            /**
+             * Solver Status
+             * @default converged
+             * @enum {string}
+             */
+            solver_status: "converged" | "bounded_extreme" | "no_solution" | "not_applicable";
+            /** Fixed Parameters */
+            fixed_parameters?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Valuation Horizon Months
+             * @default 12
+             */
+            valuation_horizon_months: number;
+            /**
+             * Status
+             * @default available
+             * @enum {string}
+             */
+            status: "available" | "partial" | "unavailable" | "not_applicable";
+            /**
+             * Is Eligible
+             * @default true
+             */
+            is_eligible: boolean;
+            /** Exclusion Reason */
+            exclusion_reason?: string | null;
+            /**
+             * Valuation Verdict
+             * @default unavailable
+             * @enum {string}
+             */
+            valuation_verdict: "overvalued" | "fairly_valued" | "undervalued" | "unavailable";
+            /**
+             * Is Actionable
+             * @default true
+             */
+            is_actionable: boolean;
+            /** Actionability Reason */
+            actionability_reason?: string | null;
+            /** Raw Wacc Pct */
+            raw_wacc_pct?: number | null;
+            /** Effective Wacc Pct */
+            effective_wacc_pct?: number | null;
+            /** Wacc Adjustment Reason */
+            wacc_adjustment_reason?: string | null;
+            /** Reported Ebit Margin Pct */
+            reported_ebit_margin_pct?: number | null;
+            /** Ebit Margin Fiscal Period */
+            ebit_margin_fiscal_period?: string | null;
+            /** Ebit Margin Period Type */
+            ebit_margin_period_type?: ("annual" | "quarterly" | "ttm" | "unknown") | null;
+            /** Ebit Margin Source Tier */
+            ebit_margin_source_tier?: ("filing_authoritative" | "primary_best_effort" | "fallback" | "unknown") | null;
+            /** Target Price Exit Multiple 12M */
+            target_price_exit_multiple_12m?: number | null;
+            /** Exit Multiple Used */
+            exit_multiple_used?: number | null;
+            /** Intrinsic Value Exit Multiple */
+            intrinsic_value_exit_multiple?: number | null;
+            /** Consensus Target Price */
+            consensus_target_price?: number | null;
+            /** Consensus Target High */
+            consensus_target_high?: number | null;
+            /** Consensus Target Low */
+            consensus_target_low?: number | null;
+            /** Analyst Count */
+            analyst_count?: number | null;
+            /** Base Revenue */
+            base_revenue?: number | null;
+            /** Base Revenue Period Type */
+            base_revenue_period_type?: ("annual" | "quarterly" | "ttm" | "unknown") | null;
+            /** Alternative Valuation Model */
+            alternative_valuation_model?: ("justified_pbv" | "ddm_yield_spread") | null;
+            /** Alternative Intrinsic Value */
+            alternative_intrinsic_value?: number | null;
+            /** Alternative Target Price 12M */
+            alternative_target_price_12m?: number | null;
+            /** Alternative Upside 12M Pct */
+            alternative_upside_12m_pct?: number | null;
+            /** Market Implied Roe Pct */
+            market_implied_roe_pct?: number | null;
+            valuation_sanity_audit?: components["schemas"]["ValuationSanityAudit"] | null;
+            sensitivity_matrix?: components["schemas"]["SensitivityMatrix"] | null;
+            sensitivity_matrices?: components["schemas"]["SensitivityMatrixSet"] | null;
+            sensitivity_summary?: components["schemas"]["SensitivitySummary"] | null;
+            /**
+             * Discounting Convention
+             * @default mid_year
+             * @enum {string}
+             */
+            discounting_convention: "mid_year" | "end_year";
+            /** Synthetic Credit Rating */
+            synthetic_credit_rating?: string | null;
+            /** Interest Coverage Ratio */
+            interest_coverage_ratio?: number | null;
+            /** Credit Spread Bps */
+            credit_spread_bps?: number | null;
+            /** Benchmark Cost Of Debt Pct */
+            benchmark_cost_of_debt_pct?: number | null;
+            /** Terminal Ebitda */
+            terminal_ebitda?: number | null;
+            /** Implied Exit Ebitda Multiple */
+            implied_exit_ebitda_multiple?: number | null;
+            /** Implied Exit Fcf Multiple */
+            implied_exit_fcf_multiple?: number | null;
+            /** Implied Perpetual Growth From Exit Pct */
+            implied_perpetual_growth_from_exit_pct?: number | null;
+            /** Exit Multiple Tv Undiscounted */
+            exit_multiple_tv_undiscounted?: number | null;
+            /** Company Archetype */
+            company_archetype?: ("high_growth_tech" | "mature_cash_cow" | "cyclical" | "turnaround" | "general") | null;
+            /** Normalized Mid Cycle Ebit Margin Pct */
+            normalized_mid_cycle_ebit_margin_pct?: number | null;
+            /**
+             * Is Mid Cycle Normalized
+             * @default false
+             */
+            is_mid_cycle_normalized: boolean;
+            /** Intrinsic Value At Peak Margin */
+            intrinsic_value_at_peak_margin?: number | null;
+            /** Archetype Rationale */
+            archetype_rationale?: string | null;
+            /**
+             * Margin Of Safety Pct
+             * @default 15
+             */
+            margin_of_safety_pct: number;
+            /** Mos Entry Price Today */
+            mos_entry_price_today?: number | null;
+            /** Mos Target Price 12M */
+            mos_target_price_12m?: number | null;
+            /** Current Margin Of Safety Pct */
+            current_margin_of_safety_pct?: number | null;
+            /**
+             * Is In Buy Zone
+             * @default false
+             */
+            is_in_buy_zone: boolean;
+            /** Required Pullback Pct */
+            required_pullback_pct?: number | null;
         };
         /**
          * ReviewCatalystRequestDTO
@@ -18309,6 +19548,73 @@ export interface components {
                 [key: string]: number | null;
             };
         };
+        /** SensitivityCell */
+        SensitivityCell: {
+            /** Wacc Pct */
+            wacc_pct: number;
+            /** Terminal Growth Pct */
+            terminal_growth_pct: number;
+            /** Target Price */
+            target_price: number;
+            /** Upside Pct */
+            upside_pct: number;
+            /**
+             * Verdict
+             * @default fairly_valued
+             * @enum {string}
+             */
+            verdict: "undervalued" | "fairly_valued" | "overvalued" | "unavailable";
+            /**
+             * Is Base
+             * @default false
+             */
+            is_base: boolean;
+        };
+        /** SensitivityMatrix */
+        SensitivityMatrix: {
+            /** Wacc Values */
+            wacc_values?: number[];
+            /** Terminal Growth Values */
+            terminal_growth_values?: number[];
+            /** Grid */
+            grid?: components["schemas"]["SensitivityCell"][][];
+            /**
+             * Current Price
+             * @default 0
+             */
+            current_price: number;
+        };
+        /** SensitivityMatrixSet */
+        SensitivityMatrixSet: {
+            valuation?: components["schemas"]["SensitivityMatrix"] | null;
+            operating?: components["schemas"]["OperatingSensitivityMatrix"] | null;
+            macro?: components["schemas"]["MacroSensitivityMatrix"] | null;
+        };
+        /** SensitivitySummary */
+        SensitivitySummary: {
+            /** Min Target Price */
+            min_target_price: number;
+            /** Max Target Price */
+            max_target_price: number;
+            /** Min Upside Pct */
+            min_upside_pct: number;
+            /** Max Upside Pct */
+            max_upside_pct: number;
+            /** Wacc Spread Pct */
+            wacc_spread_pct?: number[];
+            /** Growth Spread Pct */
+            growth_spread_pct?: number[];
+            /** Growth Delta Per 1Pct */
+            growth_delta_per_1pct?: number | null;
+            /** Margin Delta Per 1Pct */
+            margin_delta_per_1pct?: number | null;
+            /** Primary Operating Driver */
+            primary_operating_driver?: string | null;
+            /** Macro Yield Shock 50Bps Delta */
+            macro_yield_shock_50bps_delta?: number | null;
+            /** Macro Yield Shock 100Bps Delta */
+            macro_yield_shock_100bps_delta?: number | null;
+        };
         /** SessionResponse */
         SessionResponse: {
             /** Session Id */
@@ -18418,6 +19724,80 @@ export interface components {
              * @default
              */
             content_preview: string;
+        };
+        /** SmartMoneyFlags */
+        SmartMoneyFlags: {
+            /**
+             * Insider Signal
+             * @default neutral
+             * @enum {string}
+             */
+            insider_signal: "buying" | "selling" | "neutral";
+            /**
+             * Insider Buy Count 90D
+             * @default 0
+             */
+            insider_buy_count_90d: number;
+            /**
+             * Insider Sell Count 90D
+             * @default 0
+             */
+            insider_sell_count_90d: number;
+            /** Institutional Ownership Pct */
+            institutional_ownership_pct?: number | null;
+            /** Insider Ownership Pct */
+            insider_ownership_pct?: number | null;
+            /** Short Interest Pct */
+            short_interest_pct?: number | null;
+            /**
+             * Short Squeeze Risk
+             * @default false
+             */
+            short_squeeze_risk: boolean;
+            /**
+             * Overall Smart Money Flag
+             * @default neutral
+             * @enum {string}
+             */
+            overall_smart_money_flag: "bullish_signal" | "bearish_signal" | "neutral";
+        };
+        /**
+         * SnapshotMetadata
+         * @description Auditable Snapshot Metadata with Versioning, Checksum, and Execution Run ID
+         */
+        SnapshotMetadata: {
+            /**
+             * Analysis Run Id
+             * @description Unique Run ID e.g. run_AAPL_20260828_123456_a1b2
+             */
+            analysis_run_id: string;
+            /**
+             * Schema Version
+             * @default 3.1
+             */
+            schema_version: string;
+            /**
+             * As Of Date
+             * @description Market close as-of date (YYYY-MM-DD)
+             */
+            as_of_date: string;
+            /**
+             * Generated At
+             * @description ISO 8601 UTC timestamp
+             */
+            generated_at: string;
+            /**
+             * Snapshot Sha256
+             * @description SHA256 checksum of canonical normalized manifest
+             */
+            snapshot_sha256: string;
+            /** Data Quality Flags */
+            data_quality_flags?: string[];
+            /**
+             * Coverage Pct
+             * @default 100
+             */
+            coverage_pct: number;
         };
         /** SpecialistOutputDTO */
         SpecialistOutputDTO: {
@@ -18730,6 +20110,91 @@ export interface components {
              * @default HERMES_ADVISOR
              */
             author_role: string;
+        };
+        /** TacticalSetup */
+        TacticalSetup: {
+            /**
+             * Price Stage
+             * @default UNKNOWN
+             * @enum {string}
+             */
+            price_stage: "STAGE_1_BASE" | "STAGE_2_MARKUP" | "STAGE_3_DISTRIBUTION" | "STAGE_4_MARKDOWN" | "UNKNOWN";
+            /** Current Price */
+            current_price?: number | null;
+            /** Sma 50 */
+            sma_50?: number | null;
+            /** Sma 200 */
+            sma_200?: number | null;
+            /** Atr 14 */
+            atr_14?: number | null;
+            /** Key Support Level */
+            key_support_level?: number | null;
+            /** Key Resistance Level */
+            key_resistance_level?: number | null;
+            /** Buy Zone Min */
+            buy_zone_min?: number | null;
+            /** Buy Zone Max */
+            buy_zone_max?: number | null;
+            /** Invalidation Stop Loss */
+            invalidation_stop_loss?: number | null;
+            /** Tactical Target Price */
+            tactical_target_price?: number | null;
+            /** Tactical Risk Reward Ratio */
+            tactical_risk_reward_ratio?: number | null;
+            /** Current Rr Ratio */
+            current_rr_ratio?: number | null;
+            /** Buy Zone Rr Min */
+            buy_zone_rr_min?: number | null;
+            /** Buy Zone Rr Max */
+            buy_zone_rr_max?: number | null;
+            /** Is In Buy Zone */
+            is_in_buy_zone?: boolean | null;
+            /**
+             * Pullback Entry Status
+             * @default unavailable
+             * @enum {string}
+             */
+            pullback_entry_status: "below_stop" | "in_buy_zone" | "between_zone_and_target" | "at_or_above_target" | "unavailable";
+            /** Breakout Trigger Price */
+            breakout_trigger_price?: number | null;
+            /** Breakout Target Price */
+            breakout_target_price?: number | null;
+            /** Breakout Stop Loss */
+            breakout_stop_loss?: number | null;
+            /** Breakout Planned Rr */
+            breakout_planned_rr?: number | null;
+            /** Breakout Current Rr */
+            breakout_current_rr?: number | null;
+            /** Max Breakout Chase Price */
+            max_breakout_chase_price?: number | null;
+            /**
+             * Breakout Entry Status
+             * @default pre_trigger
+             * @enum {string}
+             */
+            breakout_entry_status: "pre_trigger" | "eligible" | "chased" | "expired";
+            /**
+             * Breakout Entry Eligible
+             * @default false
+             */
+            breakout_entry_eligible: boolean;
+            /** Breakout Volume Ratio */
+            breakout_volume_ratio?: number | null;
+            /** Breakout Volume Baseline */
+            breakout_volume_baseline?: number | null;
+            /** Breakout Volume Confirmed */
+            breakout_volume_confirmed?: boolean | null;
+            /**
+             * Horizon Timeframe
+             * @default 1-3M
+             */
+            horizon_timeframe: string;
+            /**
+             * Status
+             * @default available
+             * @enum {string}
+             */
+            status: "available" | "partial" | "unavailable" | "not_applicable";
         };
         /** TalkedAboutStockDTO */
         TalkedAboutStockDTO: {
@@ -19207,6 +20672,47 @@ export interface components {
             author_role: string;
             /** Checksum Sha256 */
             checksum_sha256: string;
+        };
+        /** ThesisDeltaSummary */
+        ThesisDeltaSummary: {
+            /** Previous Analysis Date */
+            previous_analysis_date: string;
+            /** Price Change Pct */
+            price_change_pct?: number | null;
+            /** Conviction Score Delta */
+            conviction_score_delta?: number | null;
+            /** Previous Action Stance */
+            previous_action_stance?: string | null;
+            /** Current Action Stance */
+            current_action_stance?: string | null;
+            /** Target Price Change Pct */
+            target_price_change_pct?: number | null;
+            /** F Score Delta */
+            f_score_delta?: number | null;
+            /** Breached Falsifiers */
+            breached_falsifiers?: string[];
+        };
+        /** ThesisFalsifier */
+        ThesisFalsifier: {
+            /** Falsifier Id */
+            falsifier_id: string;
+            /** Metric Name */
+            metric_name: string;
+            /** Condition */
+            condition: string;
+            /** Threshold Value */
+            threshold_value?: number | null;
+            /**
+             * Source Basis
+             * @enum {string}
+             */
+            source_basis: "forecast_driver_delta" | "guidance_quote" | "statement_baseline";
+            /** Source Ref */
+            source_ref?: string | null;
+            /** Source Quote */
+            source_quote?: string | null;
+            /** Narrative Explanation */
+            narrative_explanation: string;
         };
         /** ToggleDiscordRequest */
         ToggleDiscordRequest: {
@@ -19841,6 +21347,37 @@ export interface components {
             /** Level */
             level?: string | null;
         };
+        /** ValuationSanityAudit */
+        ValuationSanityAudit: {
+            /** Terminal Value Pct Of Ev */
+            terminal_value_pct_of_ev?: number | null;
+            /** Implied Exit Fcf Multiple */
+            implied_exit_fcf_multiple?: number | null;
+            /** Implied Exit Ebitda Multiple */
+            implied_exit_ebitda_multiple?: number | null;
+            /** Benchmark Sector Multiple */
+            benchmark_sector_multiple?: number | null;
+            /**
+             * Model Reliability Tier
+             * @default unavailable
+             * @enum {string}
+             */
+            model_reliability_tier: "high" | "moderate" | "terminal_dependent" | "unavailable";
+            /** Reliability Score */
+            reliability_score?: number | null;
+            /**
+             * Is Terminal Dependent
+             * @default false
+             */
+            is_terminal_dependent: boolean;
+            /**
+             * Is Growth Capped
+             * @default false
+             */
+            is_growth_capped: boolean;
+            /** Sanity Warnings */
+            sanity_warnings?: string[];
+        };
         /** ValuationTargetsDTO */
         ValuationTargetsDTO: {
             /** Evaluation Id */
@@ -19953,6 +21490,37 @@ export interface components {
              * @default USD_M
              */
             unit: string;
+        };
+        /**
+         * VerifiedGuidanceClaim
+         * @description Explicitly verified numerical or controlled-vocabulary guidance statement bound to quote.
+         */
+        VerifiedGuidanceClaim: {
+            /** Metric Name */
+            metric_name: string;
+            /** Numeric Value */
+            numeric_value?: number | null;
+            /** Controlled Vocabulary Value */
+            controlled_vocabulary_value?: string | null;
+            /**
+             * Unit
+             * @default %
+             */
+            unit: string;
+            /** Denominator */
+            denominator?: string | null;
+            /** Fiscal Period */
+            fiscal_period: string;
+            /** Quote Text */
+            quote_text: string;
+            /** Quote Hash */
+            quote_hash: string;
+            /** Char Start */
+            char_start: number;
+            /** Char End */
+            char_end: number;
+            /** Source Ref */
+            source_ref: string;
         };
         /** VoiceCatalogItemDTO */
         VoiceCatalogItemDTO: {

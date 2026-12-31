@@ -2,6 +2,8 @@
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
+from schemas.micro_quant_schemas import PortfolioHoldingContext, QuantSignals, ThesisDeltaSummary
+
 
 class DataQualityFlagLabelDTO(BaseModel):
     label: str
@@ -32,13 +34,13 @@ class EquitySentimentContextDTO(BaseModel):
 
 
 class EquityDetailDTO(EquitySummaryDTO):
-    quant_signals: dict[str, Any]
+    quant_signals: QuantSignals
     sentiment_context: EquitySentimentContextDTO
     narrative_analysis: str
     base_case_summary: str
     generated_by: str = "equity_intel"
-    portfolio_context: Optional[dict[str, Any]] = None
-    thesis_delta: Optional[dict[str, Any]] = None
+    portfolio_context: Optional[PortfolioHoldingContext] = None
+    thesis_delta: Optional[ThesisDeltaSummary] = None
     data_quality_flag_labels: dict[str, DataQualityFlagLabelDTO] = Field(default_factory=dict)
 
 

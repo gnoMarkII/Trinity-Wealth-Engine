@@ -1,29 +1,13 @@
-import type { EquitySentimentContextDTO, SmartMoneyFlagsDTO, TacticalSetupDTO } from '../../api/types'
+import type { EquitySentimentContextDTO, InsiderConvictionDTO, SmartMoneyFlagsDTO, TacticalSetupDTO } from '../../api/types'
 import TacticalStageCycleBar from './TacticalStageCycleBar'
 import PriceActionDepthLadder from './PriceActionDepthLadder'
 import SmartMoneyFlowGauge from './SmartMoneyFlowGauge'
 import { ContextTooltip } from './explainer'
 import { formatPriceStageLabel } from '../../lib/stageLabels'
 
-export interface TacticalSetupProps extends Partial<TacticalSetupDTO> {
-  current_price?: number | null
-}
-
-export interface InsiderConvictionProps {
-  status?: string
-  data_status?: string
-  open_market_p_count_90d?: number
-  open_market_p_value_usd?: number
-  open_market_s_count_90d?: number
-  open_market_s_value_usd?: number
-  c_suite_p_count?: number
-  insider_buy_range_min?: number | null
-  insider_buy_range_max?: number | null
-}
-
 interface Props {
-  tactical?: TacticalSetupProps | null
-  insider?: InsiderConvictionProps | null
+  tactical?: TacticalSetupDTO | null
+  insider?: InsiderConvictionDTO | null
   smartMoney?: SmartMoneyFlagsDTO | null
   sentiment?: EquitySentimentContextDTO | null
   currency?: string

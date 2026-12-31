@@ -127,18 +127,18 @@ def test_quant_signals_schema_still_loads():
     assert qs.market == "TH"
 
 
-# ---------------------------------------------------------------- roundtable labels
-def test_roundtable_piotroski_partial_is_scored_out_of_tested_criteria():
-    from application.roundtable.context_equity import _fmt_piotroski_score
+# ---------------------------------------------------------------- labels
+def test_f_score_with_missing_data_is_scored_out_of_tested_criteria():
+    from core.equity_analytics.f_score import f_score_text
 
     full = {k: True for k in ("roa_positive", "cfo_positive", "delta_roa_positive", "accrual_quality",
                               "delta_leverage_improved", "delta_liquidity_improved", "no_share_dilution",
                               "delta_gross_margin_improved", "delta_asset_turnover_improved")}
-    assert _fmt_piotroski_score({**full, "f_score": 9}) == "9/9"
+    assert f_score_text({**full, "f_score": 9}) == "9/9"
     partial = {**full, "delta_leverage_improved": None, "delta_liquidity_improved": None,
                "delta_asset_turnover_improved": None, "f_score": 6}
-    assert _fmt_piotroski_score(partial) == "6/6 (partial)"
-    assert _fmt_piotroski_score({"f_score": None}) == "N/A"
+    assert f_score_text(partial) == "6/6 (partial)"
+    assert f_score_text({"f_score": None}) == "N/A"
 
 
 def test_roundtable_sloan_line_shows_high_accruals_not_manipulation():

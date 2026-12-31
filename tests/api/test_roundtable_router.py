@@ -31,6 +31,7 @@ from schemas.roundtable_schemas import (
     PersonalAxisCheckItem,
     RoundtableTurnPayload,
 )
+from tests.analyses import raw_signals
 from tools.roundtable.adapters import RoundtableSandboxCalcAdapter
 from tools.roundtable.tts_adapter import GeminiTTSAdapter
 from validators.roundtable_verifier import RoundtableConsistencyVerifier
@@ -59,12 +60,13 @@ class _FakeProviders(ContextDataProvidersPort):
                 "company_name": "NVIDIA Corporation",
                 "composite_score": 82,
                 "evaluated_at": f"2026-11-10@{self.updated_price}",
-                "quant_signals": {
-                    "current_price": float(self.updated_price),
-                    "mos_entry_price_today": 115.0,
-                    "roic_pct": 68.5,
-                    "fcf_yield_pct": 2.4,
-                },
+                "quant_signals": raw_signals(
+                    "NVDA",
+                    raw_analysis_price=float(self.updated_price),
+                    reverse_dcf_result={"mos_entry_price_today": 115.0},
+                    roic_pct=68.5,
+                    fcf_yield_pct=2.4,
+                ),
             }
         return None
 
@@ -874,7 +876,7 @@ async def test_roundtable_composition_portfolio_reader_fixes_silent_cash_bug(api
     class _StubEqSvc:
         def get_detail(self, ticker: str):
             if ticker == "NVDA":
-                return {"ticker": "NVDA", "company_name": "NVIDIA Corporation", "quant_signals": {"raw_analysis_price": 138.0}}
+                return {"ticker": "NVDA", "company_name": "NVIDIA Corporation", "quant_signals": raw_signals("NVDA", raw_analysis_price=138.0)}
             return None
 
         def get_news(self, ticker: str):
@@ -988,7 +990,7 @@ async def test_roundtable_composition_wires_watchlist_per_equity_and_goals_under
     class _StubEqSvc:
         def get_detail(self, ticker: str):
             if ticker == "NVDA":
-                return {"ticker": "NVDA", "company_name": "NVIDIA Corporation", "quant_signals": {"raw_analysis_price": 138.0}}
+                return {"ticker": "NVDA", "company_name": "NVIDIA Corporation", "quant_signals": raw_signals("NVDA", raw_analysis_price=138.0)}
             return None
 
         def get_news(self, ticker: str):
@@ -1098,7 +1100,7 @@ async def test_roundtable_composition_portfolio_reader_fixes_thai_fund_currency_
 
     class _StubEqSvc:
         def get_detail(self, ticker: str):
-            return {"ticker": "NVDA", "company_name": "NVIDIA", "quant_signals": {"raw_analysis_price": 138.0}}
+            return {"ticker": "NVDA", "company_name": "NVIDIA", "quant_signals": raw_signals("NVDA", raw_analysis_price=138.0)}
 
         def get_news(self, ticker: str):
             return None
@@ -1311,7 +1313,7 @@ async def test_roundtable_composition_wires_advisory_insider_analyst_exceptions_
                 "company_name": "NVIDIA Corporation",
                 "composite_score": 84,
                 "evaluated_at": "2026-11-11",
-                "quant_signals": {"current_price": 140.0, "roic_pct": 70.0},
+                "quant_signals": raw_signals("NVDA", raw_analysis_price=140.0, roic_pct=70.0),
             }
 
         def get_news(self, ticker: str):

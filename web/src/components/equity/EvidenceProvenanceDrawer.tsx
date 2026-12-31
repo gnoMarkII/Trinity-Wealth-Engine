@@ -1,49 +1,5 @@
 import React, { useState } from 'react'
-
-export interface EvidenceItemMetadataDTO {
-  source_as_of: string
-  retrieved_at: string
-  fiscal_period_end?: string | null
-  reported_at?: string | null
-  exchange_timezone?: string
-  currency?: string
-  unit?: string
-  source_uri: string
-  payload_hash: string
-  provider_tier?: string
-  status: string
-  stale_reason?: string | null
-}
-
-export interface EvidenceManifestItemDTO {
-  item_id: string
-  metadata: EvidenceItemMetadataDTO
-  storage_ref?: string | null
-  query_slice?: Record<string, any> | null
-}
-
-export interface CorporateActionsEvidenceDTO {
-  metadata: EvidenceItemMetadataDTO
-  chart_price_basis: string
-  valuation_price_basis: string
-}
-
-export interface SnapshotMetadataDTO {
-  analysis_run_id: string
-  schema_version: string
-  as_of_date: string
-  generated_at: string
-  snapshot_sha256: string
-  data_quality_flags: string[]
-  coverage_pct: number
-}
-
-export interface AnalysisEvidenceSnapshotDTO {
-  metadata: SnapshotMetadataDTO
-  manifest_items: Record<string, EvidenceManifestItemDTO>
-  corporate_actions?: CorporateActionsEvidenceDTO | null
-  derived_features?: Record<string, any>
-}
+import type { AnalysisEvidenceSnapshotDTO } from '../../api/types'
 
 interface EvidenceProvenanceDrawerProps {
   snapshot?: AnalysisEvidenceSnapshotDTO | null

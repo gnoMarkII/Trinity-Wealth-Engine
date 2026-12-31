@@ -1,9 +1,11 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import ValuationWorkbenchCard from './ValuationWorkbenchCard'
+import type { DCFResultDTO, PiotroskiBreakdownDTO, ReverseDCFResultDTO } from '../../api/types'
+import { parts } from '../../test/parts'
 
 describe('ValuationWorkbenchCard', () => {
-  const mockReverseDcf = {
+  const mockReverseDcf = parts<ReverseDCFResultDTO>({
     target_price_12m: 117.24,
     upside_12m_pct: -29.4,
     intrinsic_value_today: 108.50,
@@ -14,9 +16,9 @@ describe('ValuationWorkbenchCard', () => {
     sum_pv_5y_fcf: 12000000000,
     terminal_value_pv: 36000000000,
     solver_status: 'converged' as const,
-  }
+  })
 
-  const mockDcf = {
+  const mockDcf = parts<DCFResultDTO>({
     valuation_verdict: 'overvalued' as const,
     wacc_pct: 9.5,
     cost_of_equity_pct: 10.2,
@@ -25,20 +27,16 @@ describe('ValuationWorkbenchCard', () => {
     erp_pct: 5.5,
     observable_refs: [],
     scenarios: {
-      bear: { target_price: 85.0, upside_pct: -45.0, probability_weight: 0.25, margin_of_safety_pct: 0 },
-      base: { target_price: 117.24, upside_pct: -29.4, probability_weight: 0.50, margin_of_safety_pct: 0 },
-      bull: { target_price: 165.0, upside_pct: 15.0, probability_weight: 0.25, margin_of_safety_pct: 0 },
+      bear: { target_price: 85.0, upside_pct: -45.0, margin_of_safety_pct: 0 },
+      base: { target_price: 117.24, upside_pct: -29.4, margin_of_safety_pct: 0 },
+      bull: { target_price: 165.0, upside_pct: 15.0, margin_of_safety_pct: 0 },
     },
-    sensitivity_matrix: [],
-  }
+  })
 
-  const mockPiotroski = {
+  const mockPiotroski = parts<PiotroskiBreakdownDTO>({
     f_score: 6,
-    status: 'AVAILABLE',
-    profitability_points: 3,
-    leverage_liquidity_points: 2,
-    operating_efficiency_points: 1,
-  }
+    status: 'available',
+  })
 
   const mockQuality = {
     roic_pct: 28.5,
@@ -68,14 +66,14 @@ describe('ValuationWorkbenchCard', () => {
   })
 
   it('keeps Reverse DCF verdict badge overvalued even if Generic DCF scenarios are highly bullish', () => {
-    const bullishGenericDcf = {
+    const bullishGenericDcf = parts<DCFResultDTO>({
       ...mockDcf,
       scenarios: {
-        bear: { target_price: 261.47, upside_pct: 57.5, probability_weight: 0.25, margin_of_safety_pct: 0 },
-        base: { target_price: 437.26, upside_pct: 163.4, probability_weight: 0.50, margin_of_safety_pct: 0 },
-        bull: { target_price: 555.45, upside_pct: 234.6, probability_weight: 0.25, margin_of_safety_pct: 0 },
+        bear: { target_price: 261.47, upside_pct: 57.5, margin_of_safety_pct: 0 },
+        base: { target_price: 437.26, upside_pct: 163.4, margin_of_safety_pct: 0 },
+        bull: { target_price: 555.45, upside_pct: 234.6, margin_of_safety_pct: 0 },
       },
-    }
+    })
 
     render(
       <ValuationWorkbenchCard
@@ -96,7 +94,7 @@ describe('ValuationWorkbenchCard', () => {
     expect(screen.queryByText(/จุดสูงสุดตลอดไป/)).not.toBeInTheDocument()
     expect(screen.queryByText('Without One-off Gain')).not.toBeInTheDocument()
     rerender(<ValuationWorkbenchCard
-      reverseDcf={{ ...mockReverseDcf, intrinsic_value_at_peak_margin: 212.34 }} dcf={mockDcf}
+      reverseDcf={parts<ReverseDCFResultDTO>({ ...mockReverseDcf, intrinsic_value_at_peak_margin: 212.34 })} dcf={mockDcf}
       gaapOperatingMargin={{ ...margin, value_pct: 20 }} marginWithoutOneOffGain={margin}
     />)
     expect(screen.getByText('$212.34')).toBeInTheDocument()
@@ -138,12 +136,12 @@ describe('ValuationWorkbenchCard', () => {
   it('renders alternative valuation model and intrinsic value', () => {
     render(
       <ValuationWorkbenchCard
-        reverseDcf={{
+        reverseDcf={parts<ReverseDCFResultDTO>({
           ...mockReverseDcf,
           alternative_valuation_model: 'justified_pbv',
           alternative_intrinsic_value: 45.5,
           alternative_upside_12m_pct: 12.3,
-        }}
+        })}
       />
     )
 
@@ -155,7 +153,7 @@ describe('ValuationWorkbenchCard', () => {
   it('renders Valuation Reliability Badges, Mid-Year Convention, and Implied Exit Multiple', () => {
     render(
       <ValuationWorkbenchCard
-        reverseDcf={{
+        reverseDcf={parts<ReverseDCFResultDTO>({
           ...mockReverseDcf,
           discounting_convention: 'mid_year',
           valuation_sanity_audit: {
@@ -166,7 +164,7 @@ describe('ValuationWorkbenchCard', () => {
             benchmark_sector_multiple: 22.0,
             sanity_warnings: ['Terminal Growth ถูกตรึงไว้ที่ 2.50% เพื่อไม่ให้เกิน Risk-Free Rate'],
           },
-        }}
+        })}
       />
     )
 
@@ -183,7 +181,7 @@ describe('ValuationWorkbenchCard', () => {
   it('renders and toggles 5x5 Valuation Sensitivity Matrix', () => {
     render(
       <ValuationWorkbenchCard
-        reverseDcf={{
+        reverseDcf={parts<ReverseDCFResultDTO>({
           ...mockReverseDcf,
           sensitivity_matrix: {
             wacc_values: [8.0, 8.5, 9.0, 9.5, 10.0],
@@ -235,7 +233,7 @@ describe('ValuationWorkbenchCard', () => {
             wacc_spread_pct: [8.0, 10.0],
             growth_spread_pct: [1.5, 2.5],
           },
-        }}
+        })}
       />
     )
 
@@ -255,7 +253,7 @@ describe('ValuationWorkbenchCard', () => {
   it('renders Dual Valuation Method Comparison Bar (Gordon vs Exit Multiple)', () => {
     render(
       <ValuationWorkbenchCard
-        reverseDcf={{
+        reverseDcf={parts<ReverseDCFResultDTO>({
           ...mockReverseDcf,
           target_price_12m: 152.40,
           upside_12m_pct: 17.2,
@@ -264,7 +262,7 @@ describe('ValuationWorkbenchCard', () => {
           intrinsic_value_exit_multiple: 137.50,
           exit_multiple_used: 22.0,
           current_stock_price: 130.0,
-        }}
+        })}
       />
     )
 
@@ -278,7 +276,7 @@ describe('ValuationWorkbenchCard', () => {
   it('renders Enterprise to Equity Value Bridge (Visual Waterfall)', () => {
     render(
       <ValuationWorkbenchCard
-        reverseDcf={{
+        reverseDcf={parts<ReverseDCFResultDTO>({
           ...mockReverseDcf,
           enterprise_value: 178000000000,
           sum_pv_5y_fcf: 35200000000,
@@ -287,7 +285,7 @@ describe('ValuationWorkbenchCard', () => {
           equity_value: 190500000000,
           shares_outstanding: 1250000000,
           target_price_12m: 152.40,
-        }}
+        })}
       />
     )
 
@@ -309,7 +307,7 @@ describe('ValuationWorkbenchCard', () => {
   it('renders and toggles 8-Column Cash Flow & Reinvestment Schedule Table', () => {
     render(
       <ValuationWorkbenchCard
-        reverseDcf={{
+        reverseDcf={parts<ReverseDCFResultDTO>({
           ...mockReverseDcf,
           historical_financials_3y: [
             { fiscal_year: '2021A', revenue: 100000000, revenue_growth_pct: null, ebit: 20000000, ebit_margin_pct: 20.0, capex: 5000000, depreciation: 4000000, fcf: 12000000 },
@@ -320,7 +318,7 @@ describe('ValuationWorkbenchCard', () => {
             { year_index: 1, projected_revenue: 145000000, projected_revenue_growth_pct: 11.5, projected_ebit: 32000000, projected_ebit_margin_pct: 22.0, projected_nopat: 25600000, projected_depreciation: 6000000, projected_capex: 8000000, projected_net_capex: 2000000, projected_delta_nwc: 300000, projected_reinvestment_currency: 2300000, projected_fcf: 23300000, discount_factor: 0.956, pv_fcf: 22274800 },
             { year_index: 2, projected_revenue: 160000000, projected_revenue_growth_pct: 10.3, projected_ebit: 36000000, projected_ebit_margin_pct: 22.5, projected_nopat: 28800000, projected_depreciation: 6500000, projected_capex: 8500000, projected_net_capex: 2000000, projected_delta_nwc: 300000, projected_reinvestment_currency: 2300000, projected_fcf: 26500000, discount_factor: 0.873, pv_fcf: 23134500 },
           ],
-        }}
+        })}
       />
     )
 
@@ -341,7 +339,7 @@ describe('ValuationWorkbenchCard', () => {
   it('switches between 3 Sensitivity Suite tabs (Valuation, Operating, Macro Shock) and selects a cell', () => {
     render(
       <ValuationWorkbenchCard
-        reverseDcf={{
+        reverseDcf={parts<ReverseDCFResultDTO>({
           ...mockReverseDcf,
           sensitivity_matrices: {
             valuation: {
@@ -390,7 +388,7 @@ describe('ValuationWorkbenchCard', () => {
               current_price: 110.0,
             },
           },
-        }}
+        })}
       />
     )
 
@@ -542,7 +540,7 @@ describe('ValuationWorkbenchCard', () => {
   })
 
   it('renders Implied Exit EV/EBITDA badges and EBITDA schedule rows', () => {
-    const dcfWithExitEbitda = {
+    const dcfWithExitEbitda = parts<ReverseDCFResultDTO>({
       ...mockReverseDcf,
       implied_exit_ebitda_multiple: 12.4,
       implied_perpetual_growth_from_exit_pct: 2.3,
@@ -574,7 +572,7 @@ describe('ValuationWorkbenchCard', () => {
           pv_fcf: 17622500,
         },
       ],
-    }
+    })
 
     render(
       <ValuationWorkbenchCard

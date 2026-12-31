@@ -1,10 +1,10 @@
-import type { DCFResultDTO, MarginMetricItemDTO } from '../../../api/types'
-import { formatLargeNum, type ReverseDcfProps } from './types'
+import type { DCFResultDTO, MarginMetricItemDTO, ReverseDCFResultDTO, ValuationSanityAuditDTO } from '../../../api/types'
+import { formatLargeNum } from './types'
 
 interface EvBridgePanelProps {
-  reverseDcf?: ReverseDcfProps | null
+  reverseDcf?: ReverseDCFResultDTO | null
   dcf?: DCFResultDTO | null
-  sanityAudit?: any
+  sanityAudit?: ValuationSanityAuditDTO | null
   dcfDiscrepancyWarning?: string | null
   invalidationReasons: string[]
   gaapOperatingMargin?: MarginMetricItemDTO | null

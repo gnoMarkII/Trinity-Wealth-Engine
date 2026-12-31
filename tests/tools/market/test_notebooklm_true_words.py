@@ -2,6 +2,7 @@
 import pytest
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
+from tests.analyses import raw_signals
 from tools.market.notebooklm_bundle_formatter import format_financials, format_latest_analysis, format_market_derivatives
 
 
@@ -10,7 +11,7 @@ def _snapshot(history=None, **quant):
         ticker="TEST",
         snapshot_at="2026-12-02T00:00:00Z",
         market="US",
-        latest_analysis={"ticker": "TEST", "market": "US", "analysis_date": "2026-12-01", "quant_signals": quant},
+        latest_analysis={"ticker": "TEST", "market": "US", "analysis_date": "2026-12-01", "evaluated_at": "2026-12-01T08:00:00Z", "quant_signals": raw_signals("TEST", **quant)},
         analyst_context={"earnings_history": history} if history is not None else None,
     )
 
@@ -87,7 +88,6 @@ def test_yield_shock_is_money_per_share_not_percent():
 
 def test_waterfall_and_time_come_from_the_analysis():
     text = format_latest_analysis(_snapshot(
-        evaluated_at="2026-12-01T08:00:00Z",
         composite_score=62.5,
         composite_score_waterfall={
             "base_weight_normalized_pct": {"value": 60.0, "quality": 40.0},

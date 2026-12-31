@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import SmartMoneyFlowGauge from './SmartMoneyFlowGauge'
-import type { SmartMoneyFlagsDTO } from '../../api/types'
+import type { InsiderConvictionDTO, SmartMoneyFlagsDTO } from '../../api/types'
+import { parts } from '../../test/parts'
 
 describe('SmartMoneyFlowGauge', () => {
   const mockSmartMoney: SmartMoneyFlagsDTO = {
@@ -28,12 +29,12 @@ describe('SmartMoneyFlowGauge', () => {
     render(
       <SmartMoneyFlowGauge
         smartMoney={mockSmartMoney}
-        insider={{
+        insider={parts<InsiderConvictionDTO>({
           open_market_p_count_90d: 0,
           open_market_p_value_usd: 0,
           open_market_s_count_90d: 4,
           open_market_s_value_usd: 2500000,
-        }}
+        })}
       />
     )
     expect(screen.getByText(/ขาย \(Code S 90D\): 4 รายการ \(\$2\.50M\)/)).toBeInTheDocument()

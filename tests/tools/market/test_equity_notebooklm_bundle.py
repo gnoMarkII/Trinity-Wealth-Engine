@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
+from tests.analyses import raw_report, raw_signals
 from tools.market.notebooklm_bundle_builder import EquityExportBundleBuilder
 from tools.market.notebooklm_bundle_formatter import (
     format_earnings_calls,
@@ -19,6 +20,14 @@ from tools.market.notebooklm_bundle_formatter import (
 )
 
 
+_F_SCORE_7 = {
+    "f_score": 7,
+    **dict.fromkeys(("roa_positive", "cfo_positive", "delta_roa_positive", "accrual_quality", "no_share_dilution"), True),
+    **dict.fromkeys(("delta_gross_margin_improved", "delta_asset_turnover_improved"), True),
+    **dict.fromkeys(("delta_leverage_improved", "delta_liquidity_improved"), False),
+}
+
+
 @pytest.fixture
 def sample_equity_snapshot() -> EquityCorpusSnapshot:
     return EquityCorpusSnapshot(
@@ -31,8 +40,8 @@ def sample_equity_snapshot() -> EquityCorpusSnapshot:
             "company_name": "Netflix Inc.",
             "analysis_date": "2026-10-16",
             "evaluated_at": "2026-10-16T10:00:00Z",
-            "quant_signals": {
-                "scorecard": {
+            "quant_signals": raw_signals("NFLX", **{
+                "deterministic_scorecard": {
                     "action_stance": "HOLD_WAIT",
                     "action_stance_reason": "Stage 4 consolidation",
                     "core_conviction_score": 5.5,
@@ -40,19 +49,19 @@ def sample_equity_snapshot() -> EquityCorpusSnapshot:
                     "investment_conviction_score": 5.0,
                     "execution_readiness_score": 3.0,
                 },
-                "piotroski_f_score": 7,
+                "piotroski_breakdown": _F_SCORE_7,
                 "roic_pct": 21.4,
-                "dcf_valuation": {
-                    "intrinsic_value": 95.71,
-                    "current_price": 72.60,
-                    "upside_pct": 31.8,
-                    "implied_revenue_growth_5y_pct": 4.4,
+                "raw_analysis_price": 72.60,
+                "reverse_dcf_result": {
+                    "intrinsic_value_today": 95.71,
+                    "upside_12m_pct": 31.8,
+                    "market_implied_growth_pct": 4.4,
                 },
                 "sector_kpis": {
                     "sector": "Communication Services",
                     "subscriber_net_adds": 8.05,
                 },
-            },
+            }),
             "portfolio_context": {
                 "is_held": True,
                 "units": 12.318,
@@ -70,12 +79,12 @@ def sample_equity_snapshot() -> EquityCorpusSnapshot:
             "narrative_analysis": "Valuation has de-risked following recent pullback.",
         },
         historical_analyses=[
-            {
-                "analysis_date": "2026-09-15",
-                "evaluated_at": "2026-09-15T10:00:00Z",
-                "quant_signals": {"scorecard": {"action_stance": "HOLD"}},
-                "base_case_summary": "Previous neutral stance.",
-            }
+            raw_report(
+                "NFLX",
+                analysis_date="2026-09-15",
+                quant_signals={"deterministic_scorecard": {"action_stance": "HOLD_WAIT"}},
+                base_case_summary="Previous neutral stance.",
+            )
         ],
         sec_financials={
             "cik": "0001065280",
@@ -175,7 +184,15 @@ def test_format_latest_analysis_none_safety_and_sector_kpis():
         market="US",
         snapshot_at="2026-10-17T12:00:00Z",
         latest_analysis={
-            "quant_signals": {
+            "portfolio_context": {
+                "is_held": False,
+                "position_action_hint": "WAIT_DO_NOT_ENTER",
+                "units": 0.0,
+                "avg_cost": None,
+                "current_weight_pct": None,
+                "unrealized_pnl_pct": None,
+            },
+            "quant_signals": raw_signals(**{
                 "sector_kpis": {
                     "sector_name": "Communication Services",
                     "sector_health_score": 92.5,
@@ -188,15 +205,7 @@ def test_format_latest_analysis_none_safety_and_sector_kpis():
                         }
                     ],
                 },
-                "portfolio_context": {
-                    "is_held": False,
-                    "position_action_hint": "WAIT_DO_NOT_ENTER",
-                    "units": 0.0,
-                    "avg_cost": None,
-                    "current_weight_pct": None,
-                    "unrealized_pnl_pct": None,
-                },
-            }
+            })
         },
     )
 
@@ -220,7 +229,7 @@ def test_format_production_quant_schema_no_na_values():
             "company_name": "Netflix, Inc.",
             "analysis_date": "2026-10-16",
             "evaluated_at": "2026-10-16T15:16:00Z",
-            "quant_signals": {
+            "quant_signals": raw_signals("NFLX", **{
                 "raw_analysis_price": 72.61,
                 "revenue_growth_yoy_pct": 15.85,
                 "net_income_growth_yoy_pct": 26.05,
@@ -247,12 +256,7 @@ def test_format_production_quant_schema_no_na_values():
                     "macro_alignment_status": "tailwind",
                     "macro_alignment_note": "Favorable macro",
                 },
-                "piotroski_breakdown": {
-                    "f_score": 7,
-                    "roa_positive": True,
-                    "cfo_positive": True,
-                    "delta_gross_margin_improved": True,
-                },
+                "piotroski_breakdown": _F_SCORE_7,
                 "reverse_dcf_result": {
                     "intrinsic_value_today": 82.35,
                     "target_price_12m": 89.3,
@@ -263,10 +267,8 @@ def test_format_production_quant_schema_no_na_values():
                     "consensus_target_low": 57.0,
                     "consensus_target_high": 135.0,
                     "analyst_count": 45,
-                    "fixed_parameters": {
-                        "wacc_pct": 8.21,
-                        "terminal_growth_pct": 2.5,
-                    },
+                    "effective_wacc_pct": 8.21,
+                    "terminal_growth_pct": 2.5,
                 },
                 "tactical_setup": {
                     "price_stage": "STAGE_4_MARKDOWN",
@@ -296,7 +298,7 @@ def test_format_production_quant_schema_no_na_values():
                     "short_interest_pct": 1.99,
                     "overall_smart_money_flag": "neutral",
                 },
-            },
+            }),
         },
     )
 
@@ -304,7 +306,7 @@ def test_format_production_quant_schema_no_na_values():
     latest = format_latest_analysis(prod_snapshot)
     assert "Action Stance:** `HOLD_WAIT`" in latest
     assert "Business Conviction:** `5.7 / 10`" in latest
-    assert "Piotroski F-Score: `7 / 9`" in latest
+    assert "Piotroski F-Score: `7/9`" in latest
     assert "ROIC: `33.69%`" in latest
     assert "Target Intrinsic Price Today:** `$82.35`" in latest
     assert "12-Month Target Price:** `$89.3`" in latest
@@ -320,7 +322,7 @@ def test_format_production_quant_schema_no_na_values():
     assert "Revenue Growth (YoY)** | `15.85%`" in fin
     assert "Net Income Growth (YoY)** | `26.05%`" in fin
     assert "ROIC (Return on Invested Capital)** | `33.69%`" in fin
-    assert "Piotroski F-Score Structural Forensic (`7 / 9`)" in fin
+    assert "Piotroski F-Score Structural Forensic (`7/9`)" in fin
 
     # 3. Insider Fallback
     insider = format_insider_ownership(prod_snapshot)
@@ -344,7 +346,7 @@ def test_equity_guru_parity_formatting_and_pillar4_fix(tmp_path):
             "key_themes": ["Blackwell Ramp", "Sovereign AI"],
             "key_catalysts": ["Q3 earnings release"],
             "tail_risks": ["Export restriction tightening"],
-            "quant_signals": {
+            "quant_signals": raw_signals("NVDA", **{
                 "composite_score": 81.2,
                 "value_score": 58.0,
                 "quality_score": 92.0,
@@ -483,7 +485,7 @@ def test_equity_guru_parity_formatting_and_pillar4_fix(tmp_path):
                         "macro_yield_shock_100bps_delta": -11.8,
                     },
                 },
-            },
+            }),
         },
         ohlcv_summary={
             "analysis_price": 135.5,
@@ -637,13 +639,13 @@ def test_equity_corpus_adapter_captures_providers_and_all_retained_notes(tmp_pat
         def get_detail(self, ticker: str):
             return {
                 "ticker": ticker,
-                "quant_signals": {
+                "quant_signals": raw_signals(**{
                     "reverse_dcf_result": {
                         "mos_entry_price_today": 90.0,
                         "intrinsic_value_today": 105.0,
                         "target_price_12m": 115.0,
                     }
-                },
+                }),
             }
 
         def _sidecar_files(self, ticker: str):
@@ -716,7 +718,7 @@ def test_equity_th_market_currency_prefix_parity():
             "market": "TH",
             "company_name": "CP ALL PCL",
             "analysis_date": "2026-10-16",
-            "quant_signals": {
+            "quant_signals": raw_signals("CPALL.BK", "TH", **{
                 "raw_analysis_price": 62.5,
                 "adtv_local_currency": 1_250_000_000.0,
                 "tactical_setup": {
@@ -729,7 +731,7 @@ def test_equity_th_market_currency_prefix_parity():
                     "intrinsic_value_today": 74.0,
                     "target_price_12m": 80.0,
                 },
-            },
+            }),
         },
         ohlcv_summary={"analysis_price": 62.5, "analysis_price_as_of": "2026-10-16"},
         consensus={"target_mean": 78.0, "target_low": 70.0, "target_high": 85.0, "num_analysts": 18},
@@ -870,7 +872,7 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
             "market": "US",
             "analysis_date": "2026-09-01",
             "evaluated_at": "2026-09-01T10:00:00Z",
-            "quant_signals": {
+            "quant_signals": raw_signals("NVDA", **{
                 "pe_ratio": 42.5,
                 "metric_basis": {"ebit_margin": "GAAP TTM"},
                 "provider_ebit_margin": {"value_pct": 58.2, "period_type": "TTM", "period_end": "2026-07-31"},
@@ -879,8 +881,8 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
                         "falsifier_id": "F-1",
                         "metric_name": "datacenter_growth",
                         "condition": "<",
-                        "threshold_value": "20",
-                        "unit": "%",
+                        "threshold_value": 20,
+                        "source_ref": "10-Q",
                         "narrative_explanation": "Hyperscaler pause risk",
                     }
                 ],
@@ -892,7 +894,7 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
                     "fixed_parameters": {"tax_rate_pct": 15.0, "cost_of_debt_pct": 4.47},
                     "synthetic_credit_rating": "AAA",
                     "benchmark_cost_of_debt_pct": 4.47,
-                    "alternative_valuation_model": "P/B-ROE",
+                    "alternative_valuation_model": "justified_pbv",
                     "alternative_intrinsic_value": 132.0,
                     "alternative_target_price_12m": 145.0,
                     "historical_financials_3y": [
@@ -908,11 +910,11 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
                             "capex": 3.2e9,
                             "capex_to_depreciation_ratio": 1.65,
                             "fcf": 60.8e9,
-                            "reinvestment_lifecycle_phase": "scale_efficiency",
+                            "reinvestment_lifecycle_phase": "sustainable_maintenance",
                         }
                     ],
                 },
-            },
+            }),
         },
         active_thesis={
             "claim_id": "TH-NVDA-001",
@@ -1037,7 +1039,7 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
     assert "Intrinsic Exit Multiple: `$148.00`" in part01
     assert "Pre-Tax Cost of Debt: `4.47%` | Tax Rate: `15.0%`" in part01
     assert "Intrinsic `$132.00`" in part01
-    assert "datacenter_growth:** `< 20 %`" in part01
+    assert "datacenter_growth:** `< 20.0`" in part01
     assert "`FAL-GM` | `gross_margin` < `68.0 PERCENT`" in part01
     assert "BREAKS_BUY_CASE" in part01
     assert "Margin erosion signals commoditization" in part01
@@ -1122,12 +1124,12 @@ def test_equity_corpus_adapter_live_portfolio_cik_expired_cache_sqlite_v6_and_pa
         "ticker": "NVDA",
         "market": "US",
         "analysis_date": "2026-10-01",
-        "quant_signals": {
+        "quant_signals": raw_signals(**{
             "ticker": "NVDA",
             "market": "US",
             "evaluated_at": "2026-10-01T10:00:00Z",
             "raw_analysis_price": 120.0,
-        },
+        }),
         "sentiment_context": {
             "evaluated_at": "2026-10-01T10:00:00Z",
             "market_sentiment": "bullish",
@@ -1142,13 +1144,13 @@ def test_equity_corpus_adapter_live_portfolio_cik_expired_cache_sqlite_v6_and_pa
         "analysis_date": "2026-10-16",
         "evaluated_at": "2026-10-16T15:00:00Z",
         "portfolio_context": {"is_held": False, "units": 0.0},
-        "quant_signals": {
+        "quant_signals": raw_signals(**{
             "ticker": "NVDA",
             "market": "US",
             "evaluated_at": "2026-10-16T15:00:00Z",
             "raw_analysis_price": 135.0,
             "reverse_dcf_result": {"effective_wacc_pct": 9.8},
-        },
+        }),
         "sentiment_context": {
             "evaluated_at": "2026-10-16T15:00:00Z",
             "market_sentiment": "bullish",
@@ -1392,12 +1394,12 @@ def test_format_financials_v6_and_sec_non_exclusive_plus_hist3y_fallback():
             ],
         },
         latest_analysis={
-            "quant_signals": {
+            "quant_signals": raw_signals(**{
                 "roic_pct": 42.0,
-                "historical_financials_3y": [
+                "reverse_dcf_result": {"historical_financials_3y": [
                     {"fiscal_year": "FY2024", "revenue": 5_950_000_000.0, "revenue_growth_pct": 12.1, "ebit_margin_pct": 30.2}
-                ],
-            }
+                ]},
+            })
         },
     )
     out = format_financials(snap)
@@ -1419,28 +1421,18 @@ def test_format_derivatives_real_schemas_and_part04_part09_plus_parity():
         snapshot_at="2026-11-15T12:00:00Z",
         latest_analysis={
             "analysis_date": "2026-10-16",
-            "quant_signals": {
+            "quant_signals": raw_signals(**{
                 "roic_pct": 65.0,
                 "reverse_dcf_result": {"effective_wacc_pct": 9.85, "intrinsic_value_today": 145.0, "target_price_12m": 160.0},
-            },
+            }),
         },
         historical_analyses=[
-            {
-                "analysis_date": "2026-10-16",
-                "evaluated_at": "2026-10-16T12:00:00Z",
-                "market_sentiment": "BULLISH",
-                "quant_signals": {
-                    "raw_analysis_price": 135.0,
-                    "composite_score": 82.0,
-                    "reverse_dcf_result": {"intrinsic_value_today": 145.0, "target_price_12m": 160.0, "upside_12m_pct": 18.5},
-                },
-            },
-            {
-                "analysis_date": "2026-10-16",
-                "evaluated_at": "2026-10-16T12:00:00Z",
-                "market_sentiment": "BULLISH",
-                "quant_signals": {"raw_analysis_price": 135.0},
-            },
+            raw_report("NVDA", analysis_date="2026-10-16", quant_signals={
+                "raw_analysis_price": 135.0,
+                "composite_score": 82.0,
+                "reverse_dcf_result": {"intrinsic_value_today": 145.0, "target_price_12m": 160.0, "upside_12m_pct": 18.5},
+            }),
+            raw_report("NVDA", analysis_date="2026-10-16", quant_signals={"raw_analysis_price": 135.0}),
         ],
         insider_db={"window_days": 180, "open_market_buy_count": 1},
         sec_insider_trades={
@@ -2510,7 +2502,7 @@ def test_equity_formatter_and_appendix_parity_completeness():
         latest_analysis={
             "analysis_date": "2026-10-15",
             "company_name": "NVIDIA Corporation",
-            "quant_signals": {"scorecard": {"action_stance": "ACCUMULATE"}},
+            "quant_signals": raw_signals("NVDA", deterministic_scorecard={"action_stance": "ACCUMULATE_ON_DIP"}),
         },
         portfolio_holding={
             "is_held": True,
@@ -2848,7 +2840,7 @@ def test_equity_full_retention_schema_alignment_and_composition_wiring(tmp_path:
             "evaluated_at": "2026-11-12T09:36:00Z",
             "narrative_analysis": "Google Cloud and Gemini monetization narrative.",
             "base_case_summary": "Cloud AI momentum",
-            "quant_signals": {
+            "quant_signals": raw_signals(**{
                 "ticker": "GOOGL",
                 "market": "US",
                 "evaluated_at": "2026-11-12T09:36:00Z",
@@ -2860,7 +2852,7 @@ def test_equity_full_retention_schema_alignment_and_composition_wiring(tmp_path:
                     "action_stance": "HOLD_WAIT",
                     "setup_readiness_score": 0.0,
                 },
-            },
+            }),
             "sentiment_context": {
                 "evaluated_at": "2026-11-12T09:36:00Z",
                 "market_sentiment": "bullish",

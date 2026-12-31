@@ -1,7 +1,6 @@
 """Per-ticker facts, notes, news and equity briefs for the roundtable context."""
 from __future__ import annotations
 
-from decimal import Decimal
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -17,14 +16,13 @@ from application.roundtable.context_format import (
     _fmt_num,
     _format_watchlist_entry_line,
     _parse_iso_date,
-    _pick_list,
-    _pick_subdict,
     _safe_str_dec,
 )
 from application.roundtable.context_macro import (
     _compute_macro_drift_warning,
 )
 from core.equity_analytics.earnings_bridge import eps_beats
+from core.equity_analytics.f_score import f_score_text
 from core.equity_analytics.net_position import net_position
 from core.portfolio.security_identity import market_currency, resolve_market
 from core.roundtable.models import (
@@ -33,6 +31,7 @@ from core.roundtable.models import (
     PortfolioHoldingGuardState,
 )
 from core.thesis.metrics import group_alerts
+from schemas.analysis_fields import Fields, fields_of_detail
 from schemas.micro_quant_schemas import has_sentiment
 
 _EQUITY_BLOAT_KEYS = frozenset(
@@ -81,21 +80,11 @@ def _collect_ticker_extra_flags(
     return age_days, extra_flags
 
 
-def _extract_price_from_detail(
-    qs: Dict[str, Any],
-    detail: Dict[str, Any],
-    resolved: Optional[Dict[str, Any]] = None,
-) -> Any:
-    ams = (qs.get("atomic_market_snapshot") or {}) if isinstance(qs, dict) else {}
-    rdcf = _pick_subdict(qs, detail, "reverse_dcf_result")
-    res_map = resolved or {}
+def _analysis_price(signals: Fields) -> Any:
     return _first_non_none(
-        qs.get("current_price") if isinstance(qs, dict) else None,
-        qs.get("raw_analysis_price") if isinstance(qs, dict) else None,
-        ams.get("analysis_price") if isinstance(ams, dict) else None,
-        rdcf.get("current_stock_price") if isinstance(rdcf, dict) else None,
-        detail.get("current_price") if isinstance(detail, dict) else None,
-        res_map.get("current_price") if isinstance(res_map, dict) else None,
+        signals.get("raw_analysis_price"),
+        signals.section("atomic_market_snapshot").get("analysis_price"),
+        signals.section("reverse_dcf_result").get("current_stock_price"),
     )
 
 
@@ -147,26 +136,10 @@ def _format_falsifier_condition(condition: Any, threshold: Any) -> str:
     return f"{cond_s} {thr_s}"
 
 
-_PIOTROSKI_CRITERIA = (
-    "roa_positive", "cfo_positive", "delta_roa_positive", "accrual_quality", "delta_leverage_improved",
-    "delta_liquidity_improved", "no_share_dilution", "delta_gross_margin_improved", "delta_asset_turnover_improved",
-)
-
 # The stored Sloan rating keeps its legacy value in archived sidecars; show what it means.
 _SLOAN_RATING_LABELS = {
     "EARNINGS_MANIPULATION_WARNING": "HIGH_ACCRUALS (low earnings persistence, not proof of manipulation)",
 }
-
-
-def _fmt_piotroski_score(pio: Any) -> str:
-    """'7/9', or '6/6 (partial)' when only some criteria had data: a partial score is out of what was tested."""
-    if not isinstance(pio, dict) or pio.get("f_score") is None:
-        return "N/A"
-    present = [k for k in _PIOTROSKI_CRITERIA if k in pio]
-    tested = sum(1 for k in present if pio.get(k) is not None) if present else 9
-    if 0 < tested < 9:
-        return f"{pio.get('f_score')}/{tested} (partial)"
-    return f"{pio.get('f_score')}/9"
 
 
 def _format_forensics_line(sloan: Any, dupont: Any) -> str:
@@ -395,11 +368,10 @@ def _compact_equity_data(detail: Dict[str, Any], *, include_portfolio_fields: bo
     return compact
 
 
-def _extract_margin_entry(raw: Any) -> Tuple[Optional[Any], str]:
-    """Extract numeric percentage value & optional period suffix from dict or scalar margin field."""
-    if isinstance(raw, dict):
-        return _first_non_none(raw.get("value_pct"), raw.get("value")), str(raw.get("period_end") or "").strip()
-    return raw, ""
+def _margin(signals: Fields, name: str) -> Tuple[Optional[Any], str]:
+    """The margin and the day its period ended, "" when that is not known."""
+    item = signals.section(name)
+    return item.get("value_pct"), item.get("period_end", "")
 
 
 def _extract_numeric_facts_and_flags(
@@ -415,12 +387,12 @@ def _extract_numeric_facts_and_flags(
         facts.append(f"current_price={anchor.current_price} {anchor.currency}")
 
     if equity_data:
-        qs = equity_data.get("quant_signals") if isinstance(equity_data.get("quant_signals"), dict) else {}
-        ams = qs.get("atomic_market_snapshot") if isinstance(qs.get("atomic_market_snapshot"), dict) else {}
-        scorecard = _pick_subdict(qs, equity_data, "deterministic_scorecard")
-        dcf = _pick_subdict(qs, equity_data, "dcf_result")
-        rdcf = _pick_subdict(qs, equity_data, "reverse_dcf_result")
-        piotroski = _pick_subdict(qs, equity_data, "piotroski_breakdown")
+        qs = fields_of_detail(equity_data)
+        ams = qs.section("atomic_market_snapshot")
+        scorecard = qs.section("deterministic_scorecard")
+        dcf = qs.section("dcf_result")
+        rdcf = qs.section("reverse_dcf_result")
+        piotroski = qs.section("piotroski_breakdown")
         dcf_base = (dcf.get("scenarios") or {}).get("base") or {}
         pctx = (
             equity_data.get("portfolio_context")
@@ -445,86 +417,75 @@ def _extract_numeric_facts_and_flags(
             if f:
                 flags.append(str(f))
 
-        raw_mcap = _first_non_none(ams.get("market_cap"), ams.get("market_cap_str"), qs.get("market_cap"), equity_data.get("market_cap"))
+        raw_mcap = _first_non_none(ams.get("market_cap"), ams.get("market_cap_str"))
         mcap_ccy_prefix = "$" if (anchor and anchor.currency == "USD") else ""
         mcap_fmt = _fmt_compact_money(raw_mcap, prefix=mcap_ccy_prefix)
-        raw_adtv = _first_non_none(ams.get("adtv_local_currency"), qs.get("adtv_local_currency"))
+        raw_adtv = qs.get("adtv_local_currency")
         adtv_fmt = _fmt_compact_money(raw_adtv, prefix=mcap_ccy_prefix)
-        gaap_op_val, _ = _extract_margin_entry(qs.get("gaap_operating_margin"))
-        net_name, net_size = net_position(_first_non_none(rdcf.get("net_cash_debt"), dcf.get("net_cash_debt")))
+        gaap_op_val, _ = _margin(qs, "gaap_operating_margin")
+        net_name, net_size = net_position(rdcf.get("net_cash_debt"))
 
         extracted_map: List[Tuple[str, Any]] = [
-            ("composite_score", _first_non_none(qs.get("composite_score"), equity_data.get("composite_score"))),
+            ("composite_score", qs.get("composite_score")),
             ("core_conviction_score", scorecard.get("core_conviction_score")),
             ("business_conviction_score", scorecard.get("business_conviction_score")),
             ("investment_conviction_score", scorecard.get("investment_conviction_score")),
             ("execution_readiness_score", scorecard.get("execution_readiness_score")),
-            ("current_price", _extract_price_from_detail(qs, equity_data, None) if not (anchor and anchor.current_price) else None),
+            ("current_price", _analysis_price(qs) if not (anchor and anchor.current_price) else None),
             ("market_cap", mcap_fmt if mcap_fmt != "N/A" else None),
-            ("beta", _first_non_none(ams.get("beta"), qs.get("beta"), equity_data.get("beta"))),
-            ("volatility_pct", _first_non_none(ams.get("volatility_pct"), qs.get("volatility_pct"))),
-            ("mdd_pct", _first_non_none(ams.get("mdd_pct"), qs.get("mdd_pct"))),
+            ("beta", qs.get("beta")),
+            ("volatility_pct", qs.get("volatility_pct")),
+            ("mdd_pct", qs.get("mdd_pct")),
             ("adtv_local_currency", adtv_fmt if adtv_fmt != "N/A" else None),
-            ("amihud_illiquidity_20d", _first_non_none(ams.get("amihud_illiquidity_20d"), qs.get("amihud_illiquidity_20d"))),
-            ("fair_value_base_dcf", _first_non_none(dcf_base.get("target_price"), qs.get("fair_value_base"), equity_data.get("fair_value_base"))),
+            ("amihud_illiquidity_20d", qs.get("amihud_illiquidity_20d")),
+            ("fair_value_base_dcf", dcf_base.get("target_price")),
             ("intrinsic_value_today", rdcf.get("intrinsic_value_today")),
             ("target_price_12m", rdcf.get("target_price_12m")),
             ("upside_12m_pct", rdcf.get("upside_12m_pct")),
             ("consensus_target_price", rdcf.get("consensus_target_price")),
-            (
-                "mos_entry_price_today",
-                _first_non_none(rdcf.get("mos_entry_price_today"), qs.get("mos_entry_price_today"), equity_data.get("mos_entry_price_today")),
-            ),
+            ("mos_entry_price_today", rdcf.get("mos_entry_price_today")),
             (
                 "margin_of_safety_pct",
-                _first_non_none(
-                    rdcf.get("current_margin_of_safety_pct"),
-                    dcf_base.get("margin_of_safety_pct"),
-                    qs.get("margin_of_safety_pct"),
-                    equity_data.get("margin_of_safety_pct"),
-                ),
+                _first_non_none(rdcf.get("current_margin_of_safety_pct"), dcf_base.get("margin_of_safety_pct")),
             ),
-            (
-                "market_implied_growth_pct",
-                _first_non_none(rdcf.get("market_implied_growth_pct"), qs.get("market_implied_growth_pct"), equity_data.get("market_implied_growth_pct")),
-            ),
-            ("fcf_yield_pct", _first_non_none(qs.get("fcf_yield_pct"), equity_data.get("fcf_yield_pct"))),
-            ("fcf_margin_pct", _first_non_none(qs.get("fcf_margin_pct"), equity_data.get("fcf_margin_pct"))),
-            ("fcf_cagr_3y", _first_non_none(qs.get("fcf_cagr_3y"), equity_data.get("fcf_cagr_3y"))),
-            ("roic_pct", _first_non_none(qs.get("roic_pct"), equity_data.get("roic_pct"))),
+            ("market_implied_growth_pct", rdcf.get("market_implied_growth_pct")),
+            ("fcf_yield_pct", qs.get("fcf_yield_pct")),
+            ("fcf_margin_pct", qs.get("fcf_margin_pct")),
+            ("fcf_cagr_3y", qs.get("fcf_cagr_3y")),
+            ("roic_pct", qs.get("roic_pct")),
             ("gaap_operating_margin_pct", gaap_op_val),
-            ("reported_ebit_margin_pct", _first_non_none(rdcf.get("reported_ebit_margin_pct"), dcf.get("reported_ebit_margin_pct"))),
-            ("normalized_mid_cycle_ebit_margin_pct", _first_non_none(rdcf.get("normalized_mid_cycle_ebit_margin_pct"), dcf.get("normalized_mid_cycle_ebit_margin_pct"))),
-            ("company_archetype", _first_non_none(rdcf.get("company_archetype"), dcf.get("company_archetype"))),
-            ("ocf_to_net_income", _first_non_none(qs.get("ocf_to_net_income"), equity_data.get("ocf_to_net_income"))),
-            ("piotroski_f_score", _first_non_none(piotroski.get("f_score"), qs.get("piotroski_score"), equity_data.get("piotroski_score"))),
-            ("net_debt_ebitda", _first_non_none(qs.get("net_debt_ebitda"), equity_data.get("net_debt_ebitda"))),
-            ("current_ratio", _first_non_none(qs.get("current_ratio"), equity_data.get("current_ratio"))),
-            ("de_ratio_pct", _first_non_none(qs.get("de_ratio_pct"), equity_data.get("de_ratio_pct"))),
-            ("synthetic_credit_rating", _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating"), qs.get("synthetic_credit_rating"))),
+            ("reported_ebit_margin_pct", rdcf.get("reported_ebit_margin_pct")),
+            ("normalized_mid_cycle_ebit_margin_pct", rdcf.get("normalized_mid_cycle_ebit_margin_pct")),
+            ("company_archetype", rdcf.get("company_archetype")),
+            ("ocf_to_net_income", qs.get("ocf_to_net_income")),
+            ("piotroski_f_score", piotroski.get("f_score")),
+            ("net_debt_ebitda", qs.get("net_debt_ebitda")),
+            ("current_ratio", qs.get("current_ratio")),
+            ("de_ratio_pct", qs.get("de_ratio_pct")),
+            ("synthetic_credit_rating", _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating"))),
             ("interest_coverage_ratio", _first_non_none(rdcf.get("interest_coverage_ratio"), dcf.get("interest_coverage_ratio"), qs.get("interest_coverage"))),
-            ("dividend_yield_pct", _first_non_none(qs.get("dividend_yield_pct"), equity_data.get("dividend_yield_pct"))),
-            ("net_shareholder_yield_pct", _first_non_none(qs.get("net_shareholder_yield_pct"), equity_data.get("net_shareholder_yield_pct"))),
-            ("revenue_growth_yoy_pct", _first_non_none(qs.get("revenue_growth_yoy_pct"), equity_data.get("revenue_growth_yoy_pct"))),
-            ("net_income_growth_yoy_pct", _first_non_none(qs.get("net_income_growth_yoy_pct"), equity_data.get("net_income_growth_yoy_pct"))),
-            ("eps_revision_net_30d", _first_non_none(qs.get("eps_revision_net_30d"), equity_data.get("eps_revision_net_30d"))),
-            ("pe_vs_peer_avg_pct", _first_non_none(qs.get("pe_vs_peer_avg_pct"), equity_data.get("pe_vs_peer_avg_pct"))),
-            ("price_percentile_5y", _first_non_none(qs.get("price_percentile_5y"), equity_data.get("price_percentile_5y"))),
+            ("dividend_yield_pct", qs.get("dividend_yield_pct")),
+            ("net_shareholder_yield_pct", qs.get("net_shareholder_yield_pct")),
+            ("revenue_growth_yoy_pct", qs.get("revenue_growth_yoy_pct")),
+            ("net_income_growth_yoy_pct", qs.get("net_income_growth_yoy_pct")),
+            ("eps_revision_net_30d", qs.get("eps_revision_net_30d")),
+            ("pe_vs_peer_avg_pct", qs.get("pe_vs_peer_avg_pct")),
+            ("price_percentile_5y", qs.get("price_percentile_5y")),
             (
                 "implied_exit_ebitda_multiple",
                 _first_non_none(rdcf.get("implied_exit_ebitda_multiple"), dcf.get("implied_exit_ebitda_multiple")),
             ),
             ("ev_ebitda", qs.get("ev_ebitda")),
-            ("pe_ratio", _first_non_none(qs.get("pe_ratio"), equity_data.get("pe_ratio"))),
+            ("pe_ratio", qs.get("pe_ratio")),
             (net_name, _fmt_compact_money(net_size, prefix=mcap_ccy_prefix) if net_size is not None else None),
-            ("terminal_growth_pct", _first_non_none(rdcf.get("terminal_growth_pct"), dcf.get("terminal_growth_pct"))),
+            ("terminal_growth_pct", rdcf.get("terminal_growth_pct")),
             (
                 "implied_perpetual_growth_from_exit_pct",
                 _first_non_none(rdcf.get("implied_perpetual_growth_from_exit_pct"), dcf.get("implied_perpetual_growth_from_exit_pct")),
             ),
-            ("cost_of_equity_pct", _first_non_none(rdcf.get("cost_of_equity_pct"), dcf.get("cost_of_equity_pct"))),
-            ("risk_free_rate_pct", _first_non_none(rdcf.get("risk_free_rate_pct"), dcf.get("risk_free_rate_pct"))),
-            ("erp_pct", _first_non_none(rdcf.get("erp_pct"), dcf.get("erp_pct"))),
+            ("cost_of_equity_pct", dcf.get("cost_of_equity_pct")),
+            ("risk_free_rate_pct", dcf.get("risk_free_rate_pct")),
+            ("erp_pct", dcf.get("erp_pct")),
         ]
         if rdcf.get("alternative_valuation_model"):
             extracted_map.append(("alternative_valuation_model", rdcf.get("alternative_valuation_model")))
@@ -554,12 +515,12 @@ def _extract_secondary_numeric_facts(
     if not ticker or not equity_data:
         return []
     sym = ticker.strip().upper()
-    qs = equity_data.get("quant_signals") if isinstance(equity_data.get("quant_signals"), dict) else {}
-    ams = qs.get("atomic_market_snapshot") if isinstance(qs.get("atomic_market_snapshot"), dict) else {}
-    sc = _pick_subdict(qs, equity_data, "deterministic_scorecard")
-    dcf = _pick_subdict(qs, equity_data, "dcf_result")
-    rdcf = _pick_subdict(qs, equity_data, "reverse_dcf_result")
-    pio = _pick_subdict(qs, equity_data, "piotroski_breakdown")
+    qs = fields_of_detail(equity_data)
+    ams = qs.section("atomic_market_snapshot")
+    sc = qs.section("deterministic_scorecard")
+    dcf = qs.section("dcf_result")
+    rdcf = qs.section("reverse_dcf_result")
+    pio = qs.section("piotroski_breakdown")
     dcf_base = (dcf.get("scenarios") or {}).get("base") or {}
 
     facts: List[str] = []
@@ -571,17 +532,17 @@ def _extract_secondary_numeric_facts(
 
     sec_pairs: List[Tuple[str, Any]] = [
         ("action_stance", sc.get("action_stance")),
-        ("composite_score", _first_non_none(qs.get("composite_score"), equity_data.get("composite_score"))),
+        ("composite_score", qs.get("composite_score")),
         ("market_cap", mcap_fmt if mcap_fmt != "N/A" else None),
         ("fair_value_base_dcf", dcf_base.get("target_price") if dcf.get("is_actionable", True) else None),
         ("target_price_12m", rdcf.get("target_price_12m")),
-        ("mos_entry_price_today", _first_non_none(rdcf.get("mos_entry_price_today"), qs.get("mos_entry_price_today"))),
+        ("mos_entry_price_today", rdcf.get("mos_entry_price_today")),
         ("upside_12m_pct", rdcf.get("upside_12m_pct")),
         ("market_implied_growth_pct", rdcf.get("market_implied_growth_pct")),
         ("roic_pct", qs.get("roic_pct")),
         ("fcf_yield_pct", qs.get("fcf_yield_pct")),
         ("net_debt_ebitda", qs.get("net_debt_ebitda")),
-        ("piotroski_f_score", _first_non_none(pio.get("f_score"), qs.get("piotroski_score"))),
+        ("piotroski_f_score", pio.get("f_score")),
         ("synthetic_credit_rating", _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating"))),
         ("revenue_growth_yoy_pct", qs.get("revenue_growth_yoy_pct")),
     ]
@@ -950,26 +911,26 @@ def _build_curated_equity_brief(
     extra_dq_flags: Sequence[str] = (),
 ) -> str:
     """Build deterministic Curated Equity Brief with `<!-- SEC:... -->` section markers."""
-    qs = detail.get("quant_signals") if isinstance(detail.get("quant_signals"), dict) else {}
+    qs = fields_of_detail(detail)
     sent = detail.get("sentiment_context") if isinstance(detail.get("sentiment_context"), dict) else {}
-    scorecard = _pick_subdict(qs, detail, "deterministic_scorecard")
-    dcf = _pick_subdict(qs, detail, "dcf_result")
-    rdcf = _pick_subdict(qs, detail, "reverse_dcf_result")
-    piotroski = _pick_subdict(qs, detail, "piotroski_breakdown")
-    tactical = _pick_subdict(qs, detail, "tactical_setup")
-    smart_money = _pick_subdict(qs, detail, "smart_money_flags")
-    insider = _pick_subdict(qs, detail, "insider_conviction")
-    guidance = _pick_subdict(qs, detail, "earnings_guidance_context")
-    falsifiers = _pick_list(qs, detail, "thesis_falsifiers")
-    hist_3y = _pick_list(qs, detail, "historical_financials_3y") or _pick_list(rdcf, dcf, "historical_financials_3y")
+    scorecard = qs.section("deterministic_scorecard")
+    dcf = qs.section("dcf_result")
+    rdcf = qs.section("reverse_dcf_result")
+    piotroski = qs.section("piotroski_breakdown")
+    tactical = qs.section("tactical_setup")
+    smart_money = qs.section("smart_money_flags")
+    insider = qs.section("insider_conviction")
+    guidance = qs.section("earnings_guidance_context")
+    falsifiers = qs.get("thesis_falsifiers", [])
+    hist_3y = rdcf.get("historical_financials_3y", [])
     thesis_delta = detail.get("thesis_delta") if isinstance(detail.get("thesis_delta"), dict) else {}
     active_thesis = detail.get("active_thesis") if isinstance(detail.get("active_thesis"), dict) else {}
     pos_review = detail.get("position_review") if isinstance(detail.get("position_review"), dict) else {}
-    ams = qs.get("atomic_market_snapshot") if isinstance(qs.get("atomic_market_snapshot"), dict) else {}
+    ams = qs.section("atomic_market_snapshot")
 
-    company = detail.get("company_name") or qs.get("company_name") or ticker
-    price = _extract_price_from_detail(qs, detail, None)
-    market = resolve_market(ticker, detail.get("market") or qs.get("market")) or "US"
+    company = detail.get("company_name") or ticker
+    price = _analysis_price(qs)
+    market = resolve_market(ticker, detail.get("market")) or "US"
     ccy = detail.get("currency") or market_currency(market)
     money_prefix = "$" if ccy == "USD" else ""
     money_suffix = "" if ccy == "USD" else f" {ccy}"
@@ -998,7 +959,7 @@ def _build_curated_equity_brief(
             ]
         )
     )
-    disc_warn = _first_non_none(qs.get("dcf_discrepancy_warning"), detail.get("dcf_discrepancy_warning"))
+    disc_warn = qs.get("dcf_discrepancy_warning")
     ohlcv_dt = ams.get("latest_ohlcv_date")
     sync_st = ams.get("price_sync_status")
     ohlcv_part = f" | OHLCV: {ohlcv_dt}" if ohlcv_dt else ""
@@ -1013,13 +974,13 @@ def _build_curated_equity_brief(
         f"- หุ้น: ${ticker} ({company}) | ตลาด: {market} ({ccy}) | วันที่วิเคราะห์: {detail.get('analysis_date') or str(detail.get('evaluated_at') or '')[:10]}{age_part}",
         f"- ราคาอ้างอิง: {_fmt_num(price, f' {ccy}')} | Price Freshness: {ams.get('freshness_status', 'unknown')} ({ams.get('price_source', 'unknown')}){ohlcv_part}{sync_part}{vol_conf_part}{miss_part}",
     ]
-    raw_mcap = _first_non_none(ams.get("market_cap"), ams.get("market_cap_str"), qs.get("market_cap"), detail.get("market_cap"))
-    raw_shares = _first_non_none(ams.get("shares_outstanding"), qs.get("shares_outstanding"))
-    raw_beta = _first_non_none(ams.get("beta"), qs.get("beta"), detail.get("beta"))
-    raw_vol = _first_non_none(ams.get("volatility_pct"), qs.get("volatility_pct"))
-    raw_mdd = _first_non_none(ams.get("mdd_pct"), qs.get("mdd_pct"))
-    raw_adtv = _first_non_none(ams.get("adtv_local_currency"), qs.get("adtv_local_currency"))
-    raw_amihud = _first_non_none(ams.get("amihud_illiquidity_20d"), qs.get("amihud_illiquidity_20d"))
+    raw_mcap = _first_non_none(ams.get("market_cap"), ams.get("market_cap_str"))
+    raw_shares = ams.get("shares_outstanding")
+    raw_beta = qs.get("beta")
+    raw_vol = qs.get("volatility_pct")
+    raw_mdd = qs.get("mdd_pct")
+    raw_adtv = qs.get("adtv_local_currency")
+    raw_amihud = qs.get("amihud_illiquidity_20d")
     if any(x is not None for x in (raw_mcap, raw_shares, raw_beta, raw_vol, raw_mdd, raw_adtv, raw_amihud)):
         scale_parts: List[str] = []
         if raw_mcap is not None:
@@ -1039,11 +1000,11 @@ def _build_curated_equity_brief(
         header_lines.append("- ขนาด สภาพคล่อง & ความเสี่ยง: " + " | ".join(scale_parts))
 
     header_lines.append(
-        f"- คะแนนระบบ (0-100): Composite={_fmt_num(_first_non_none(qs.get('composite_score'), detail.get('composite_score')))} | "
+        f"- คะแนนระบบ (0-100): Composite={_fmt_num(qs.get('composite_score'))} | "
         f"Value={_fmt_num(qs.get('value_score'))} | Quality={_fmt_num(qs.get('quality_score'))} | Growth={_fmt_num(qs.get('growth_score'))} | "
         f"Momentum={_fmt_num(qs.get('momentum_score'))} | Dividend={_fmt_num(qs.get('dividend_score'))}"
     )
-    cwf = qs.get("composite_score_waterfall") if isinstance(qs.get("composite_score_waterfall"), dict) else {}
+    cwf = qs.get("composite_score_waterfall", {})
     if not tight and cwf:
         eff_w = cwf.get("base_weight_normalized_pct") if isinstance(cwf.get("base_weight_normalized_pct"), dict) else {}
         w_str = ", ".join(f"{k}={_fmt_num(v, '%')}" for k, v in eff_w.items() if v is not None)
@@ -1139,7 +1100,7 @@ def _build_curated_equity_brief(
             if (not tight and (bear_mos is not None or bull_mos is not None))
             else ""
         )
-        sa = dcf.get("valuation_sanity_audit") or {}
+        sa = dcf.section("valuation_sanity_audit")
         val_lines.append(
             f"- Forward DCF: actionable={dcf.get('is_actionable', True)} ({dcf.get('valuation_verdict', 'N/A')}) | "
             f"Fair Value Today [Bear={_fmt_num(bear_t)}, Base={_fmt_num(base_t)}, Bull={_fmt_num(bull_t)}] | Base MoS={_fmt_num(base_mos, '%')}{mos_ext} | WACC={_fmt_num(dcf.get('wacc_pct'), '%')} | Exit EBITDA Multiple={_fmt_num(dcf.get('implied_exit_ebitda_multiple'), 'x')}"
@@ -1160,7 +1121,7 @@ def _build_curated_equity_brief(
         val_lines.append("- Forward DCF: ไม่มีผลคำนวณ (dcf_result = None)")
 
     if rdcf:
-        rsa = rdcf.get("valuation_sanity_audit") or {}
+        rsa = rdcf.section("valuation_sanity_audit")
         val_lines.append(
             f"- Reverse DCF: actionable={rdcf.get('is_actionable', True)} ({rdcf.get('valuation_verdict', 'N/A')}, solver={rdcf.get('solver_status', 'N/A')}) | "
             f"Intrinsic Today={_fmt_num(rdcf.get('intrinsic_value_today'))} | Target 12M={_fmt_num(rdcf.get('target_price_12m'))} (Upside {_fmt_num(rdcf.get('upside_12m_pct'), '%')}) | "
@@ -1213,12 +1174,12 @@ def _build_curated_equity_brief(
             val_lines.append(
                 f"  * RDCF Sanity: Tier={rsa.get('model_reliability_tier')}{rel_s} | TV%={_fmt_num(rsa.get('terminal_value_pct_of_ev'), '%')}{ex_fcf} | Warnings: {', '.join(rsa.get('sanity_warnings', [])[:(2 if tight else 5)]) or 'None'}"
             )
-    net_cash_val = _first_non_none(rdcf.get("net_cash_debt"), dcf.get("net_cash_debt"))
-    tg_val = _first_non_none(rdcf.get("terminal_growth_pct"), dcf.get("terminal_growth_pct"))
+    net_cash_val = rdcf.get("net_cash_debt")
+    tg_val = rdcf.get("terminal_growth_pct")
     imp_tg_val = _first_non_none(rdcf.get("implied_perpetual_growth_from_exit_pct"), dcf.get("implied_perpetual_growth_from_exit_pct"))
-    ke_val = _first_non_none(rdcf.get("cost_of_equity_pct"), dcf.get("cost_of_equity_pct"))
-    rf_val = _first_non_none(rdcf.get("risk_free_rate_pct"), dcf.get("risk_free_rate_pct"))
-    erp_val = _first_non_none(rdcf.get("erp_pct"), dcf.get("erp_pct"))
+    ke_val = dcf.get("cost_of_equity_pct")
+    rf_val = dcf.get("risk_free_rate_pct")
+    erp_val = dcf.get("erp_pct")
     if any(x is not None for x in (net_cash_val, tg_val, imp_tg_val, ke_val, rf_val, erp_val)):
         cap_wacc_parts: List[str] = []
         if net_cash_val is not None:
@@ -1241,20 +1202,17 @@ def _build_curated_equity_brief(
             cap_wacc_parts.append(f"WACC Inputs({', '.join(wacc_inputs)})")
         if cap_wacc_parts:
             val_lines.append("- Capital Structure & WACC Assumptions: " + " | ".join(cap_wacc_parts))
-    gaap_v, gaap_p = _extract_margin_entry(qs.get("gaap_operating_margin"))
-    arch = _first_non_none(rdcf.get("company_archetype"), dcf.get("company_archetype"))
-    is_mid = _first_non_none(rdcf.get("is_mid_cycle_normalized"), dcf.get("is_mid_cycle_normalized"))
-    norm_m = _first_non_none(rdcf.get("normalized_mid_cycle_ebit_margin_pct"), dcf.get("normalized_mid_cycle_ebit_margin_pct"))
+    gaap_v, gaap_p = _margin(qs, "gaap_operating_margin")
+    arch = rdcf.get("company_archetype")
+    is_mid = rdcf.get("is_mid_cycle_normalized")
+    norm_m = rdcf.get("normalized_mid_cycle_ebit_margin_pct")
     cur_m = _first_non_none(
-        rdcf.get("current_ebit_margin_pct"),
-        dcf.get("current_ebit_margin_pct"),
         rdcf.get("reported_ebit_margin_pct"),
-        dcf.get("reported_ebit_margin_pct"),
         gaap_v,
     )
-    cur_m_period = _first_non_none(rdcf.get("ebit_margin_fiscal_period"), dcf.get("ebit_margin_fiscal_period"), gaap_p)
+    cur_m_period = _first_non_none(rdcf.get("ebit_margin_fiscal_period"), gaap_p)
     val_margin_src = qs.get("valuation_margin_source_used")
-    arch_rationale = _first_non_none(rdcf.get("archetype_rationale"), dcf.get("archetype_rationale"))
+    arch_rationale = rdcf.get("archetype_rationale")
     if any(x is not None for x in (arch, is_mid, norm_m, cur_m, val_margin_src, arch_rationale)):
         cur_m_str = _fmt_num(cur_m, "%") + (f" ({cur_m_period})" if (cur_m is not None and cur_m_period) else "")
         val_lines.append(
@@ -1263,7 +1221,7 @@ def _build_curated_equity_brief(
         )
         if arch_rationale and not tight:
             val_lines.append(f"  * Archetype Rationale: {_clip(arch_rationale, 500)}")
-    if qs.get("pe_ratio") is not None or qs.get("pe_vs_peer_avg_pct") is not None or qs.get("price_percentile_5y") is not None or detail.get("fair_value_base") is not None:
+    if qs.get("pe_ratio") is not None or qs.get("pe_vs_peer_avg_pct") is not None or qs.get("price_percentile_5y") is not None:
         rel_parts: List[str] = []
         if qs.get("pe_ratio") is not None:
             rel_parts.append(f"PE={_fmt_num(qs.get('pe_ratio'), 'x')}")
@@ -1332,11 +1290,11 @@ def _build_curated_equity_brief(
             f"DebtQual={_fmt_num(qs.get('debt_quality_score'))} | Solvency={_fmt_num(qs.get('solvency_score'))} | "
             f"PeerRel={_fmt_num(qs.get('peer_relative_score'))}"
         )
-    gaap_v, gaap_p = _extract_margin_entry(qs.get("gaap_operating_margin"))
-    ng_v, ng_p = _extract_margin_entry(qs.get("non_gaap_operating_margin"))
-    hgaap_v, _ = _extract_margin_entry(qs.get("historical_gaap_operating_margin"))
-    pebit_v, _ = _extract_margin_entry(qs.get("provider_ebit_margin"))
-    mb = qs.get("metric_basis") if isinstance(qs.get("metric_basis"), dict) else {}
+    gaap_v, gaap_p = _margin(qs, "gaap_operating_margin")
+    ng_v, ng_p = _margin(qs, "non_gaap_operating_margin")
+    hgaap_v, _ = _margin(qs, "historical_gaap_operating_margin")
+    pebit_v, _ = _margin(qs, "provider_ebit_margin")
+    mb = qs.get("metric_basis", {})
     if any(x is not None for x in (gaap_v, ng_v, hgaap_v, pebit_v)) or mb:
         mb_str = ", ".join(f"{k}={v}" for k, v in list(mb.items())[:(4 if tight else 12)] if v)
         gaap_lbl = f"{_fmt_num(gaap_v, '%')}" + (f" ({gaap_p})" if gaap_p else "")
@@ -1363,10 +1321,10 @@ def _build_curated_equity_brief(
             if v is not None:
                 f_pts.append(f"{lbl}:{'PASS' if v else 'FAIL'}")
         qual_lines.append(
-            f"- Piotroski F-Score = {_fmt_piotroski_score(piotroski)} ({piotroski.get('status', 'available')}): {', '.join(f_pts)}"
+            f"- Piotroski F-Score = {f_score_text(piotroski)} ({piotroski.get('status', 'available')}): {', '.join(f_pts)}"
         )
     icr_val = _first_non_none(rdcf.get("interest_coverage_ratio"), dcf.get("interest_coverage_ratio"), qs.get("interest_coverage"))
-    cred_rating = _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating"), qs.get("synthetic_credit_rating"))
+    cred_rating = _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating"))
     cred_spread = _first_non_none(rdcf.get("credit_spread_bps"), dcf.get("credit_spread_bps"))
     cost_debt = _first_non_none(rdcf.get("benchmark_cost_of_debt_pct"), dcf.get("benchmark_cost_of_debt_pct"))
     tax_rate = (rdcf.get("fixed_parameters") or {}).get("tax_rate_pct")
@@ -1380,7 +1338,7 @@ def _build_curated_equity_brief(
             f"- Synthetic Credit Profile (Damodaran): Rating={cred_rating or 'N/A'} | ICR={_fmt_num(icr_val, 'x')} | "
             f"Credit Spread={_fmt_num(cred_spread, 'bps')} | Pre-Tax Cost of Debt={_fmt_num(cost_debt, '%')}{tax_part}"
         )
-    sec_kpis = qs.get("sector_kpis") if isinstance(qs.get("sector_kpis"), dict) else {}
+    sec_kpis = qs.get("sector_kpis", {})
     if sec_kpis:
         kpi_list = [k for k in (sec_kpis.get("kpis") or []) if isinstance(k, dict)][:(3 if tight else 12)]
         kpi_parts = [
@@ -1394,7 +1352,7 @@ def _build_curated_equity_brief(
     if qs.get("sloan_accrual") or qs.get("dupont_breakdown"):
         qual_lines.append(_format_forensics_line(qs.get("sloan_accrual"), qs.get("dupont_breakdown")))
     if hist_3y:
-        valid_rows = [r for r in hist_3y if isinstance(r, dict) and r.get("fiscal_year")][-3:]
+        valid_rows = hist_3y[-3:]
         if valid_rows:
             has_sga = any(r.get("sga_pct_of_rev") is not None for r in valid_rows)
             hdr_cols = (
@@ -1446,7 +1404,7 @@ def _build_curated_equity_brief(
         if v_claims:
             vc_str = "; ".join(
                 f"{vc.get('metric_name')}={_first_non_none(vc.get('numeric_value'), vc.get('controlled_vocabulary_value'))}{vc.get('unit', '')} ({vc.get('fiscal_period', '')})"
-                for vc in v_claims if isinstance(vc, dict)
+                for vc in v_claims
             )
             grow_lines.append(f"  * Verified Guidance Claims: {vc_str}")
     elif isinstance(ec_meta.get("guidance"), dict) and ec_meta.get("guidance"):
@@ -1573,7 +1531,7 @@ def _build_curated_equity_brief(
         overall_sm = str(smart_money.get("overall_smart_money_flag") or "N/A")
         squeeze_risk = bool(smart_money.get("short_squeeze_risk", False))
         sched_part = ""
-        if isinstance(insider, dict) and insider.get("data_status") == "available":
+        if insider.get("data_status") == "available":
             if sm_buy == 0 and sm_sell == 0:
                 f4_buy = int(insider.get("open_market_p_count_90d") or 0)
                 f4_unflagged_sell = int(insider.get("unflagged_s_count_90d") or 0)
@@ -1602,13 +1560,8 @@ def _build_curated_equity_brief(
             f"Institutional={_fmt_num(smart_money.get('institutional_ownership_pct'), '%')} | "
             f"Short Interest={_fmt_num(smart_money.get('short_interest_pct'), '%')} (SqueezeRisk={squeeze_risk})"
         )
-    sens = (
-        (rdcf.get("sensitivity_summary") if isinstance(rdcf.get("sensitivity_summary"), dict) and rdcf["sensitivity_summary"].get("macro_yield_shock_50bps_delta") is not None else None)
-        or rdcf.get("sensitivity_summary")
-        or dcf.get("sensitivity_summary")
-        or {}
-    )
-    if isinstance(sens, dict) and sens:
+    sens = rdcf.section("sensitivity_summary") or dcf.section("sensitivity_summary")
+    if sens:
         mac_lines.append(
             f"- Valuation Sensitivity: Target Range={_fmt_num(sens.get('min_target_price'))}–{_fmt_num(sens.get('max_target_price'))} (Upside {_fmt_num(sens.get('min_upside_pct'), '%')}..{_fmt_num(sens.get('max_upside_pct'), '%')}) | "
             f"Driver={sens.get('primary_operating_driver', 'N/A')} | "
@@ -1642,12 +1595,9 @@ def _build_curated_equity_brief(
         fal_limit = 4 if tight else 10
         fal_clip = 150 if tight else 500
         for f in falsifiers[:fal_limit]:
-            if isinstance(f, dict):
-                cond_thr = _format_falsifier_condition(f.get("condition", ""), f.get("threshold_value", ""))
-                cond_part = f" {cond_thr}" if cond_thr else ""
-                risk_lines.append(
-                    f"  * [{f.get('falsifier_id', 'F')}] {f.get('metric_name', '')}{cond_part}: {_clip(f.get('narrative_explanation'), fal_clip)}"
-                )
+            cond_thr = _format_falsifier_condition(f["condition"], f["threshold_value"])
+            cond_part = f" {cond_thr}" if cond_thr else ""
+            risk_lines.append(f"  * [{f['falsifier_id']}] {f['metric_name']}{cond_part}: {_clip(f['narrative_explanation'], fal_clip)}")
     if thesis_delta:
         breached = thesis_delta.get("breached_falsifiers") or []
         td_tp = (
@@ -1849,14 +1799,14 @@ def _build_comparative_table(ticker_bundles: Sequence[Tuple[str, Dict[str, Any]]
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for sym, detail in ticker_bundles:
-        qs = detail.get("quant_signals") if isinstance(detail.get("quant_signals"), dict) else {}
-        ams = qs.get("atomic_market_snapshot") if isinstance(qs.get("atomic_market_snapshot"), dict) else {}
-        sc = _pick_subdict(qs, detail, "deterministic_scorecard")
-        dcf = _pick_subdict(qs, detail, "dcf_result")
-        rdcf = _pick_subdict(qs, detail, "reverse_dcf_result")
-        pio = _pick_subdict(qs, detail, "piotroski_breakdown")
-        px = _extract_price_from_detail(qs, detail, None)
-        ccy = detail.get("currency") or market_currency(resolve_market(sym, detail.get("market") or qs.get("market")))
+        qs = fields_of_detail(detail)
+        ams = qs.section("atomic_market_snapshot")
+        sc = qs.section("deterministic_scorecard")
+        dcf = qs.section("dcf_result")
+        rdcf = qs.section("reverse_dcf_result")
+        pio = qs.section("piotroski_breakdown")
+        px = _analysis_price(qs)
+        ccy = detail.get("currency") or market_currency(resolve_market(sym, detail.get("market")))
         mcap_prefix = "$" if ccy == "USD" else ""
         mcap_s = _fmt_compact_money(_first_non_none(ams.get("market_cap"), ams.get("market_cap_str")), prefix=mcap_prefix)
         px_col = f"{_fmt_num(px, f' {ccy}')}" + (f" ({mcap_s})" if mcap_s != "N/A" else "")
@@ -1865,13 +1815,13 @@ def _build_comparative_table(ticker_bundles: Sequence[Tuple[str, Dict[str, Any]]
         rdcf_12m = _fmt_num(rdcf.get("target_price_12m"))
         mos_str = f"{_fmt_num(rdcf.get('mos_entry_price_today'))} ({_fmt_num(rdcf.get('current_margin_of_safety_pct'), '%')})"
         cred = _first_non_none(rdcf.get("synthetic_credit_rating"), dcf.get("synthetic_credit_rating")) or "N/A"
-        mdd_s = _fmt_num(_first_non_none(ams.get("mdd_pct"), qs.get("mdd_pct")), "%")
+        mdd_s = _fmt_num(qs.get("mdd_pct"), "%")
         rows.append(
             f"| ${sym} | {px_col} | "
-            f"{_fmt_num(_first_non_none(qs.get('composite_score'), detail.get('composite_score')))} / {_fmt_num(qs.get('quality_score'))} / {_fmt_num(qs.get('value_score'))} / {_fmt_num(qs.get('growth_score'))} | "
+            f"{_fmt_num(qs.get('composite_score'))} / {_fmt_num(qs.get('quality_score'))} / {_fmt_num(qs.get('value_score'))} / {_fmt_num(qs.get('growth_score'))} | "
             f"{sc.get('action_stance', 'N/A')} | DCF {dcf_str} / RDCF {rdcf_12m} | {mos_str} | "
             f"{_fmt_num(rdcf.get('market_implied_growth_pct'), '%')} vs {_fmt_num(qs.get('revenue_growth_yoy_pct'), '%')} | "
-            f"{_fmt_num(qs.get('roic_pct'), '%')} / {_fmt_piotroski_score(pio)} | "
+            f"{_fmt_num(qs.get('roic_pct'), '%')} / {f_score_text(pio)} | "
             f"{_fmt_num(qs.get('net_debt_ebitda'), 'x')}, {cred}, MDD {mdd_s} |"
         )
     return "\n".join(rows)

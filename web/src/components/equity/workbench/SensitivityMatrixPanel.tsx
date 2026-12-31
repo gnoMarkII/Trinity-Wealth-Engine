@@ -5,6 +5,7 @@ import type {
   OperatingSensitivityMatrixDTO,
   SensitivityCellDTO,
   SensitivityMatrixDTO,
+  SensitivitySummaryDTO,
 } from '../../../api/types'
 
 interface SensitivityMatrixPanelProps {
@@ -26,7 +27,7 @@ interface SensitivityMatrixPanelProps {
   valuationMatrix: SensitivityMatrixDTO | null
   operatingMatrix: OperatingSensitivityMatrixDTO | null
   macroMatrix: MacroSensitivityMatrixDTO | null
-  sensitivitySummary?: any
+  sensitivitySummary?: SensitivitySummaryDTO | null
   currency: string
 }
 
@@ -132,7 +133,7 @@ export function SensitivityMatrixPanel({
                         <th className="p-1.5 text-[11px] text-slate-500 font-sans border-b border-edge/60 bg-slate-50/50">
                           WACC \ g
                         </th>
-                        {valuationMatrix.terminal_growth_values.map((g, idx) => (
+                        {(valuationMatrix.terminal_growth_values ?? []).map((g, idx) => (
                           <th
                             key={idx}
                             className="p-1.5 text-[11px] font-bold text-slate-700 border-b border-edge/60 bg-slate-50/50 font-mono"
@@ -144,7 +145,7 @@ export function SensitivityMatrixPanel({
                     </thead>
                     <tbody>
                       {valuationMatrix.grid.map((row, rIdx) => {
-                        const rowWacc = valuationMatrix.wacc_values[rIdx]
+                        const rowWacc = valuationMatrix.wacc_values?.[rIdx]
                         return (
                           <tr key={rIdx} className="border-b border-edge/30">
                             <td className="p-1.5 text-[11px] font-bold text-slate-700 bg-slate-50/50 text-right pr-2 font-mono">
@@ -201,7 +202,7 @@ export function SensitivityMatrixPanel({
                         <th className="p-1.5 text-[11px] text-slate-500 font-sans border-b border-edge/60 bg-slate-50/50">
                           Growth \ Margin
                         </th>
-                        {operatingMatrix.margin_values.map((m, idx) => (
+                        {(operatingMatrix.margin_values ?? []).map((m, idx) => (
                           <th
                             key={idx}
                             className="p-1.5 text-[11px] font-bold text-slate-700 border-b border-edge/60 bg-slate-50/50 font-mono"
@@ -213,7 +214,7 @@ export function SensitivityMatrixPanel({
                     </thead>
                     <tbody>
                       {operatingMatrix.grid.map((row, rIdx) => {
-                        const rowGrowth = operatingMatrix.growth_values[rIdx]
+                        const rowGrowth = operatingMatrix.growth_values?.[rIdx]
                         return (
                           <tr key={rIdx} className="border-b border-edge/30">
                             <td className="p-1.5 text-[11px] font-bold text-slate-700 bg-slate-50/50 text-right pr-2 font-mono">
@@ -270,7 +271,7 @@ export function SensitivityMatrixPanel({
                         <th className="p-1.5 text-[11px] text-slate-500 font-sans border-b border-edge/60 bg-slate-50/50">
                           Beta \ 10Y Yield
                         </th>
-                        {macroMatrix.yield_values.map((y, idx) => (
+                        {(macroMatrix.yield_values ?? []).map((y, idx) => (
                           <th
                             key={idx}
                             className="p-1.5 text-[11px] font-bold text-slate-700 border-b border-edge/60 bg-slate-50/50 font-mono"
@@ -282,7 +283,7 @@ export function SensitivityMatrixPanel({
                     </thead>
                     <tbody>
                       {macroMatrix.grid.map((row, rIdx) => {
-                        const rowBeta = macroMatrix.beta_values[rIdx]
+                        const rowBeta = macroMatrix.beta_values?.[rIdx]
                         return (
                           <tr key={rIdx} className="border-b border-edge/30">
                             <td className="p-1.5 text-[11px] font-bold text-slate-700 bg-slate-50/50 text-right pr-2 font-mono">
@@ -380,7 +381,7 @@ export function SensitivityMatrixPanel({
                       Upside Spread: <strong>{sensitivitySummary.min_upside_pct.toFixed(0)}%</strong> ถึง <strong>{sensitivitySummary.max_upside_pct.toFixed(0)}%</strong>
                     </span>
                   </div>
-                  {sensitivitySummary.wacc_spread_pct.length === 2 && (
+                  {sensitivitySummary.wacc_spread_pct?.length === 2 && sensitivitySummary.growth_spread_pct?.length === 2 && (
                     <div className="text-slate-500 text-[11px]">
                       WACC: {sensitivitySummary.wacc_spread_pct[0]}% - {sensitivitySummary.wacc_spread_pct[1]}% | g: {sensitivitySummary.growth_spread_pct[0]}% - {sensitivitySummary.growth_spread_pct[1]}%
                     </div>

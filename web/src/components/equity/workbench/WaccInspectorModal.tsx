@@ -1,13 +1,12 @@
-import type { DCFResultDTO } from '../../../api/types'
+import type { DCFResultDTO, ReverseDCFResultDTO } from '../../../api/types'
 import { BriefcasePortfolioIcon, CloseIcon } from '../../ui/AppIcons'
 import { InPlaceDialog } from '../../ui/Modal'
-import type { ReverseDcfProps } from './types'
 
 interface WaccInspectorModalProps {
   isOpen: boolean
   onClose: () => void
   dcf?: DCFResultDTO | null
-  reverseDcf?: ReverseDcfProps | null
+  reverseDcf?: ReverseDCFResultDTO | null
 }
 
 export function WaccInspectorModal({ isOpen, onClose, dcf, reverseDcf }: WaccInspectorModalProps) {

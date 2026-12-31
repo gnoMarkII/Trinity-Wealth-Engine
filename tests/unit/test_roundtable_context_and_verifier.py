@@ -34,6 +34,7 @@ from schemas.roundtable_schemas import (
     PersonalAxisCheckItem,
     RoundtableTurnPayload,
 )
+from tests.analyses import raw_signals
 from validators.roundtable_verifier import (
     RoundtableConsistencyVerifier,
     normalize_5tier_stance,
@@ -92,7 +93,12 @@ class _StubProviders:
         return {"ticker": ticker, "market": "TH" if ticker.endswith(".BK") else "US", "currency": "USD"}
 
     def get_equity_detail(self, ticker: str):
-        return self._equity_map.get(ticker.upper())
+        detail = self._equity_map.get(ticker.upper())
+        if not (detail and detail.get("quant_signals")):
+            return detail
+        # The real reader gives checked figures only, so a made-up name fails here
+        figures = {"ticker": ticker, "market": detail.get("market", "US"), **detail["quant_signals"]}
+        return {**detail, "quant_signals": raw_signals(**figures)}
 
     def get_equity_position_review(self, ticker: str, portfolio_id: str = "default"):
         return self._reviews.get(ticker.upper())
@@ -227,8 +233,11 @@ def test_context_assembler_prerequisite_guard_and_3state_portfolio():
                 "ticker": "NVDA",
                 "company_name": "NVIDIA Corporation",
                 "sector": "Semiconductors",
-                "quant_signals": {"current_price": 130.0, "fcf_yield_pct": 1.8},
-                "deterministic_scorecard": {"action_stance": "WAIT_DO_NOT_ENTER"},
+                "quant_signals": {
+                    "raw_analysis_price": 130.0,
+                    "fcf_yield_pct": 1.8,
+                    "deterministic_scorecard": {"action_stance": "HOLD_WAIT"},
+                },
             }
         },
         axis={
@@ -676,7 +685,7 @@ def _sample_nested_sidecars():
         "portfolio_context": {"position_action_hint": "TRIM_OVERWEIGHT", "held_units": 999},
         "quant_signals": {
             "raw_analysis_price": 182.40,
-            "atomic_market_snapshot": {"analysis_price": 182.40, "freshness_status": "fresh", "price_source": "yfinance"},
+            "atomic_market_snapshot": {"analysis_price": 182.40, "freshness_status": "fresh", "price_source": "ohlcv_close"},
             "composite_score": 84.5,
             "value_score": 76.0,
             "quality_score": 91.0,
@@ -690,13 +699,13 @@ def _sample_nested_sidecars():
             "eps_revision_net_30d": 6,
             "pe_vs_peer_avg_pct": -8.5,
             "deterministic_scorecard": {
-                "action_stance": "OVERWEIGHT",
+                "action_stance": "ACCUMULATE_NOW",
                 "core_conviction_score": 8,
                 "business_conviction_score": 9,
                 "investment_conviction_score": 8,
                 "execution_readiness_score": 8,
                 "macro_regime": "Goldilocks Expansion",
-                "macro_alignment_status": "Tailwind",
+                "macro_alignment_status": "tailwind",
             },
             "dcf_result": {
                 "is_actionable": True,
@@ -725,14 +734,14 @@ def _sample_nested_sidecars():
             "earnings_guidance_context": {
                 "latest_fiscal_period": "Q3 2026",
                 "revenue_growth_guidance_pct": 14.5,
-                "operating_margin_trajectory": "Expanding",
-                "management_tone": "Confident",
+                "operating_margin_trajectory": "expanding",
+                "management_tone": "bullish",
                 "guidance_summary": "Cloud AI demand accelerating faster than Search moderation.",
                 "key_executive_quotes": ["Cloud backlog crossed record highs this quarter."],
             },
-            "tactical_setup": {"price_stage": "STAGE_2_ADVANCING", "current_rr_ratio": 2.4},
+            "tactical_setup": {"price_stage": "STAGE_2_MARKUP", "current_rr_ratio": 2.4},
             "thesis_falsifiers": [
-                {"falsifier_id": "F1", "metric_name": "Cloud Growth", "condition": "<", "threshold_value": "20%"}
+                {"falsifier_id": "F1", "metric_name": "Cloud Growth", "condition": "<", "threshold_value": 20, "source_ref": "10-Q"}
             ],
         },
     }
@@ -792,7 +801,7 @@ def test_nested_quant_signals_strict_3state_leak_guard_and_reduce_verifier():
     )
     assert pkt_googl.instrument_anchor is not None
     assert pkt_googl.instrument_anchor.current_price == "182.40"
-    assert pkt_googl.action_stance_hint == "OVERWEIGHT"
+    assert pkt_googl.action_stance_hint == "ACCUMULATE_NOW"
     facts_joined = " | ".join(pkt_googl.verified_numeric_facts)
     assert "fair_value_base_dcf=210.0" in facts_joined
     assert "target_price_12m=214.0" in facts_joined
@@ -1183,13 +1192,9 @@ def test_wp_b_rich_sidecar_fields_and_historical_3y_bloat_stripping():
         {
             "market_cap_str": "1671132203125.00",
             "shares_outstanding": 12400000000,
-            "beta": 1.05,
-            "volatility_pct": 28.5,
-            "mdd_pct": -24.3,
-            "adtv_local_currency": 4250000000,
-            "amihud_illiquidity_20d": 0.0012,
         }
     )
+    qs.update(beta=1.05, volatility_pct=28.5, mdd_pct=-24.3, adtv_local_currency=4250000000, amihud_illiquidity_20d=0.0012)
     qs["gaap_operating_margin"] = {"value_pct": 31.2, "period_end": "2026-Q3"}
     qs["non_gaap_operating_margin"] = {"value_pct": 35.8, "period_end": "2026-Q3"}
     qs["historical_gaap_operating_margin"] = {"value_pct": 29.4}
@@ -1208,7 +1213,7 @@ def test_wp_b_rich_sidecar_fields_and_historical_3y_bloat_stripping():
             "company_archetype": "cyclical",
             "is_mid_cycle_normalized": True,
             "normalized_mid_cycle_ebit_margin_pct": 26.5,
-            "current_ebit_margin_pct": 31.2,
+            "reported_ebit_margin_pct": 31.2,
             "archetype_rationale": "Ad & AI capex cyclicality requires mid-cycle smoothing",
             "synthetic_credit_rating": "AAA",
             "interest_coverage_ratio": 42.5,
@@ -1216,14 +1221,14 @@ def test_wp_b_rich_sidecar_fields_and_historical_3y_bloat_stripping():
             "benchmark_cost_of_debt_pct": 4.75,
         }
     )
-    qs["historical_financials_3y"] = [
-        {"fiscal_year": 2024, "revenue": 307000000000, "gross_margin_pct": 56.9, "ebit_margin_pct": 27.4, "rd_pct_of_rev": 14.8, "fcf": 69500000000, "capex_to_depreciation_ratio": 2.1, "reinvestment_lifecycle_phase": "Heavy AI Capex"},
-        {"fiscal_year": 2025, "revenue": 350000000000, "gross_margin_pct": 58.2, "ebit_margin_pct": 30.1, "rd_pct_of_rev": 14.2, "fcf": 74000000000, "capex_to_depreciation_ratio": 2.4, "reinvestment_lifecycle_phase": "Heavy AI Capex"},
-        {"fiscal_year": 2026, "revenue": 403000000000, "gross_margin_pct": 59.0, "ebit_margin_pct": 31.2, "rd_pct_of_rev": 13.9, "fcf": 81500000000, "capex_to_depreciation_ratio": 2.0, "reinvestment_lifecycle_phase": "Operating Leverage"},
+    qs["reverse_dcf_result"]["historical_financials_3y"] = [
+        {"fiscal_year": "2024", "revenue": 307000000000, "gross_margin_pct": 56.9, "ebit_margin_pct": 27.4, "rd_pct_of_rev": 14.8, "fcf": 69500000000, "capex_to_depreciation_ratio": 2.1, "reinvestment_lifecycle_phase": "aggressive_expansion"},
+        {"fiscal_year": "2025", "revenue": 350000000000, "gross_margin_pct": 58.2, "ebit_margin_pct": 30.1, "rd_pct_of_rev": 14.2, "fcf": 74000000000, "capex_to_depreciation_ratio": 2.4, "reinvestment_lifecycle_phase": "aggressive_expansion"},
+        {"fiscal_year": "2026", "revenue": 403000000000, "gross_margin_pct": 59.0, "ebit_margin_pct": 31.2, "rd_pct_of_rev": 13.9, "fcf": 81500000000, "capex_to_depreciation_ratio": 2.0, "reinvestment_lifecycle_phase": "sustainable_maintenance"},
     ]
     qs["insider_conviction"] = {
-        "status": "Net Selling",
-        "signal_confidence": "Medium",
+        "status": "selling_activity",
+        "signal_confidence": "moderate",
         "open_market_p_count_90d": 1,
         "open_market_p_value_usd_str": "$250,000",
         "c_suite_p_count": 1,
@@ -1258,7 +1263,7 @@ def test_wp_b_rich_sidecar_fields_and_historical_3y_bloat_stripping():
     assert "Credit Spread=45.00bps" in eq_txt
     assert "Cost of Debt=4.75%" in eq_txt
     assert "Sector KPIs (Communication Services, Health Score=84.00/100)" in eq_txt
-    assert "3Y Trajectory" in eq_txt and "FY2026|$403.00B|" in eq_txt and "|2.00x|Operating Leverage" in eq_txt
+    assert "3Y Trajectory" in eq_txt and "FY2026|$403.00B|" in eq_txt and "|2.00x|sustainable_maintenance" in eq_txt
     assert "Open-Market Buy=1 ($250,000, C-Suite P=1)" in eq_txt
     assert "Open-Market Sell=3 ($4,200,000)" in eq_txt
     assert "Scheduled 10b5-1 Sell=6 ($12,000,000)" in eq_txt
@@ -1653,11 +1658,9 @@ def test_wp_b_full_single_stock_vault_180d_guidance_wacc_ohlcv_unclipping_macro_
             "net_cash_debt": -75600000000,
             "terminal_growth_pct": 2.5,
             "implied_perpetual_growth_from_exit_pct": 4.8,
-            "risk_free_rate_pct": 4.25,
-            "erp_pct": 4.4,
-            "cost_of_equity_pct": 8.65,
         }
     )
+    qs["dcf_result"].update(risk_free_rate_pct=4.25, erp_pct=4.4, cost_of_equity_pct=8.65)
     qs["metric_basis"] = {
         "mb1": "v1",
         "mb2": "v2",
@@ -1680,7 +1683,7 @@ def test_wp_b_full_single_stock_vault_180d_guidance_wacc_ohlcv_unclipping_macro_
         "tail_risks": [f"TailRisk_{i}: Deep structural tail risk detail" for i in range(1, 6)],
     }
     qs["thesis_falsifiers"] = [
-        {"falsifier_id": f"F{i}", "metric_name": f"Metric_{i}", "condition": "<", "threshold_value": i * 10, "narrative_explanation": f"Falsifier detail #{i}"}
+        {"falsifier_id": f"F{i}", "metric_name": f"Metric_{i}", "condition": "<", "threshold_value": i * 10, "source_ref": "10-Q", "narrative_explanation": f"Falsifier detail #{i}"}
         for i in range(1, 6)
     ]
     long_narrative = ("Fortinet สร้างความได้เปรียบจากชิป FortiASIC และ FortiOS แบบครบวงจร " * 17).strip()
@@ -1863,7 +1866,7 @@ def test_wp_s100_complete_single_stock_zero_clipping_all_fields_and_tvn_privacy(
     qs = rich["quant_signals"]
     qs["atomic_market_snapshot"].update(
         {
-            "volume_confirmation": "confirmed_accumulation",
+            "volume_confirmation": "confirmed",
             "missing_trading_sessions": 2,
         }
     )
@@ -1884,7 +1887,7 @@ def test_wp_s100_complete_single_stock_zero_clipping_all_fields_and_tvn_privacy(
     qs["dcf_result"]["scenarios"].setdefault("bear", {"target_price": 170.0})["margin_of_safety_pct"] = -4.5
     qs["dcf_result"]["scenarios"].setdefault("bull", {"target_price": 245.0})["margin_of_safety_pct"] = 32.0
     qs["dcf_result"]["valuation_sanity_audit"] = {
-        "model_reliability_tier": "HIGH",
+        "model_reliability_tier": "high",
         "terminal_value_pct_of_ev": 62.5,
         "is_terminal_dependent": False,
         "implied_exit_fcf_multiple": 22.4,
@@ -1904,10 +1907,10 @@ def test_wp_s100_complete_single_stock_zero_clipping_all_fields_and_tvn_privacy(
             "terminal_value_pv": 1740000000000,
             "base_revenue": 402800000000,
             "intrinsic_value_exit_multiple": 232.10,
-            "company_archetype": "compounder",
+            "company_archetype": "mature_cash_cow",
             "archetype_rationale": long_arch_rat.strip(),
             "valuation_sanity_audit": {
-                "model_reliability_tier": "HIGH",
+                "model_reliability_tier": "high",
                 "reliability_score": 88,
                 "terminal_value_pct_of_ev": 64.0,
                 "is_terminal_dependent": False,
@@ -1918,8 +1921,8 @@ def test_wp_s100_complete_single_stock_zero_clipping_all_fields_and_tvn_privacy(
         }
     )
     qs["insider_conviction"] = {
-        "status": "Mixed",
-        "signal_confidence": "Medium",
+        "status": "requires_review",
+        "signal_confidence": "moderate",
         "open_market_p_count_90d": 0,
         "open_market_s_count_90d": 1,
         "open_market_s_value_usd_str": "$500,000",
@@ -2105,7 +2108,7 @@ def test_wp_s100_complete_single_stock_zero_clipping_all_fields_and_tvn_privacy(
     )
     eq = pkt.equity_report_text
     for expected_eq in (
-        "VolConfirm: confirmed_accumulation | MissingSessions: 2",
+        "VolConfirm: confirmed | MissingSessions: 2",
         "AnalystExp=78.50 | MgmtGuidance=84.00",
         "ExecBreakdown(Stage=90.00, Setup=82.00, Insider=60.00, reason=Healthy pullback)",
         long_stance_reason.strip(),
@@ -2114,7 +2117,7 @@ def test_wp_s100_complete_single_stock_zero_clipping_all_fields_and_tvn_privacy(
         long_wacc_adj,
         "RDCF PV Breakdown: EV=$2.15T | EquityVal=$2.24T | PV 5Y FCF=$410.00B | PV Terminal=$1.74T | BaseRev=$402.80B | ExitMult Intrinsic=232.10",
         "Target Upside=19.50%, Downside=-8.20%",
-        "RDCF Sanity: Tier=HIGH (Score=88)",
+        "RDCF Sanity: Tier=high (Score=88)",
         long_arch_rat.strip(),
         "Quality & Solvency Sub-Scores (0-100): FCFQual=88.00 | DebtQual=95.00 | Solvency=97.50 | PeerRel=76.00",
         "NARRATIVE_2400_UNCLIPPED_END",
@@ -2178,7 +2181,7 @@ def test_wp_s100_p2_watchdog_promise_analyst_insider_advisory_essence_and_privac
     ftnt["quant_signals"]["deterministic_scorecard"].update(
         {
             "macro_regime": "Late-Cycle Tightening",
-            "macro_alignment_status": "Tailwind",
+            "macro_alignment_status": "tailwind",
         }
     )
     ftnt["quant_signals"]["smart_money_flags"] = {
@@ -2523,7 +2526,7 @@ def test_wp_s100_p2_watchdog_promise_analyst_insider_advisory_essence_and_privac
         "without slipping core milestones.",
         "Standout Promises: Kept=P-FTNT-01, P-FTNT-02 | Broken/Dropped=P-FTNT-09",
         "Insider Own=17.36%",
-        "[MACRO_ALIGNMENT_DRIFT_WARNING]: Sidecar อ้าง Regime='Late-Cycle Tightening' (Tailwind)",
+        "[MACRO_ALIGNMENT_DRIFT_WARNING]: Sidecar อ้าง Regime='Late-Cycle Tightening' (tailwind)",
         "Live Advisory MacroAlign='headwind'",
         "[WATCHDOG BREACHES (PENDING)]:",
         "Observed '130.04 USD' (Detected 2026-11-05, x3)",
@@ -2726,8 +2729,8 @@ def test_single_stock_then_vs_now_public_baseline_and_formatting_hygiene():
     googl_detail = {
         "ticker": "GOOGL",
         "company_name": "Alphabet Inc.",
-        "current_price": 290.0,
         "quant_signals": {
+            "raw_analysis_price": 290.0,
             "composite_score": 82.0,
             "quality_score": 90.0,
             "value_score": 70.0,
@@ -2753,22 +2756,23 @@ def test_single_stock_then_vs_now_public_baseline_and_formatting_hygiene():
                 "rule_10b5_1_s_value_usd": 51545.35,
                 "unflagged_s_count_90d": 0,
             },
-        },
-        "thesis_falsifiers": [
-            {
-                "falsifier_id": "F1",
-                "metric_name": "Operating Margin",
-                "condition": "below 30.8%",
-                "threshold_value": 30.8,
-                "narrative_explanation": "Margin erosion signal",
-            }
-        ],
-        "earnings_guidance_context": {
-            "latest_fiscal_period": "Q3 2026",
-            "management_tone": "bullish",
-            "key_executive_quotes": [
-                '"Alphabet revenues grew 25% year over year." (ref: Q3_2026.md#char_1_40)'
+            "thesis_falsifiers": [
+                {
+                    "falsifier_id": "F1",
+                    "metric_name": "Operating Margin",
+                    "condition": "below 30.8%",
+                    "threshold_value": 30.8,
+                    "source_ref": "10-Q",
+                    "narrative_explanation": "Margin erosion signal",
+                }
             ],
+            "earnings_guidance_context": {
+                "latest_fiscal_period": "Q3 2026",
+                "management_tone": "bullish",
+                "key_executive_quotes": [
+                    '"Alphabet revenues grew 25% year over year." (ref: Q3_2026.md#char_1_40)'
+                ],
+            },
         },
     }
     port_stub = {
@@ -2888,7 +2892,7 @@ def test_phase1_phase2_lossless_compaction_and_toon_tables():
 
     # 4. End-to-end Vault snippet dedupe + @Essence Risk Limits synonym dedupe & uniform Accepted Claims + @Macro stub dedupe
     googl, _ = _sample_nested_sidecars()
-    googl["quant_signals"]["historical_financials_3y"] = [
+    googl["quant_signals"]["reverse_dcf_result"]["historical_financials_3y"] = [
         {"fiscal_year": "2024A", "revenue": 350e9, "gross_margin_pct": 58.2, "ebit_margin_pct": 32.11, "rd_pct_of_rev": 14.09, "fcf": 72.76e9, "capex_to_depreciation_ratio": 3.43, "reinvestment_lifecycle_phase": "aggressive_expansion"}
     ]
     prov = _StubProviders(
@@ -3803,20 +3807,20 @@ def test_macro_and_equity_complete_numeric_propagation_to_gurus():
                 "credit_spread_bps": 45.0,
                 "benchmark_cost_of_debt_pct": 4.80,
                 "fixed_parameters": {"tax_rate_pct": 13.5, "cost_of_debt_pct": 4.80},
+                "historical_financials_3y": [
+                    {
+                        "fiscal_year": "2024",
+                        "revenue": 60922000000,
+                        "gross_margin_pct": 72.7,
+                        "ebit_margin_pct": 54.1,
+                        "rd_pct_of_rev": 14.2,
+                        "sga_pct_of_rev": 4.4,
+                        "fcf": 27021000000,
+                        "capex_to_depreciation_ratio": 0.95,
+                        "reinvestment_lifecycle_phase": "sustainable_maintenance",
+                    }
+                ],
             },
-            "historical_financials_3y": [
-                {
-                    "fiscal_year": 2024,
-                    "revenue": 60922000000,
-                    "gross_margin_pct": 72.7,
-                    "ebit_margin_pct": 54.1,
-                    "rd_pct_of_rev": 14.2,
-                    "sga_pct_of_rev": 4.4,
-                    "fcf": 27021000000,
-                    "capex_to_depreciation_ratio": 0.95,
-                    "reinvestment_lifecycle_phase": "Capital-Light Scaling",
-                }
-            ],
         },
     }
     providers = _StubProviders(equity_map={"NVDA": equity_payload}, macro=macro_payload)

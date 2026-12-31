@@ -8,8 +8,9 @@ from typing import get_args
 from pydantic import BaseModel, ValidationError
 import pytest
 
+from schemas.analysis_fields import fields_of_detail
 from schemas.micro_quant_schemas import MicroQuantOutput, PortfolioHoldingContext
-from tests.analyses import raw_report, report, signals, view
+from tests.analyses import raw_report, raw_signals, report, signals, view
 from tools.hermes_bridge.equity_summary import summarize_signals
 from tools.market.analysis_reader import read_report
 from tools.portfolio.adapters.advisory_vault_adapter import EquitySidecarAdapter
@@ -90,11 +91,9 @@ def test_the_short_list_of_the_assistant_has_our_valuation_and_only_what_is_know
     assert not {name for name in summarize_signals(signals(upside_pct=40.0)) if name.startswith("own_")}
 
 
-# Files that store the whole analysis, hand it on whole, or print hundreds of its figures.
+# Files that check the whole analysis, store it, or hand it on whole.
 READS_THE_WHOLE = {
-    "api/dependencies.py",
-    "application/roundtable/context_assembler.py", "application/roundtable/context_equity.py",
-    "tools/market/adapters/equity_corpus_adapter.py", "tools/market/notebooklm_bundle_formatter.py",
+    "api/dependencies.py", "schemas/analysis_fields.py",
     "tools/market/adapters/equity_research.py", "tools/market/adapters/equity_vault_query_adapter.py",
     "tools/market/equity_sidecar.py", "tools/market/valuation_harness.py", "validators/structured_output_retry.py",
 }
@@ -103,10 +102,25 @@ READS_THE_WHOLE = {
 def test_no_other_file_opens_a_saved_analysis_by_itself():
     found = {
         path.relative_to(ROOT).as_posix()
-        for layer in ("agents", "api", "application", "core", "tools", "validators") for path in (ROOT / layer).rglob("*.py")
+        for layer in ("agents", "api", "application", "core", "schemas", "tools", "validators") for path in (ROOT / layer).rglob("*.py")
         if '"quant_signals"' in (source := path.read_text(encoding="utf-8")) or "'quant_signals'" in source
     }
     assert found <= READS_THE_WHOLE, "take the AnalysisView from tools/market/analysis_reader.py instead"
+
+
+def test_a_text_can_ask_only_for_figures_that_an_analysis_has():
+    figures = fields_of_detail({"quant_signals": raw_signals(dcf_result=TODAY, sector_kpis={"any name": 1})})
+    assert figures["dcf_result"]["scenarios"]["base"]["target_price"] == 105.0
+    assert figures.section("dcf_result")["scenarios"]["bear"].get("upside_pct", "N/A") == "N/A"  # known to be missing
+    assert figures.get("sector_kpis") == {"any name": 1}
+    assert json.loads(json.dumps(figures))["ticker"] == "ACME"
+
+    nothing = fields_of_detail(None)
+    assert not nothing and nothing.get("roic_pct", "N/A") == "N/A" and nothing.section("dcf_result").get("wacc_pct") is None
+    for asks in (lambda: figures.get("wacc"), lambda: figures["scorecard"], lambda: nothing.section("dcf_result").get("beta"),
+                 lambda: figures["dcf_result"]["scenarios"]["base"].get("price"), lambda: nothing.section("reverse_dcf")):
+        with pytest.raises(KeyError):
+            asks()
 
 
 def _names(shape, seen) -> set[str]:

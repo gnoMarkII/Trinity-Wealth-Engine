@@ -2,9 +2,11 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import ExecutiveThesisHero from './ExecutiveThesisHero'
 import { getStanceBadgeStyle } from './executiveThesisHelpers'
+import type { DeterministicScorecardDTO } from '../../api/types'
+import { parts } from '../../test/parts'
 
 describe('ExecutiveThesisHero', () => {
-  const mockScorecard = {
+  const mockScorecard = parts<DeterministicScorecardDTO>({
     action_stance: 'BREAKOUT_BUY',
     core_conviction_score: 6.9,
     execution_readiness_score: 5.5,
@@ -13,7 +15,7 @@ describe('ExecutiveThesisHero', () => {
     valuation_margin_score: 30.0,
     coverage_pct: 100.0,
     applicable_pillars_count: 4,
-  }
+  })
 
   it('renders Action Stance and Conviction score correctly', () => {
     render(

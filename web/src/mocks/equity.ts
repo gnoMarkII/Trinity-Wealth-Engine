@@ -1,4 +1,5 @@
 import type { EquitySummaryDTO, EquityDetailDTO, QuantSignalsDTO } from '../api/types'
+import { parts } from '../test/parts'
 
 export const mockEquitySummary: EquitySummaryDTO[] = [
   {
@@ -29,7 +30,7 @@ export const mockEquitySummary: EquitySummaryDTO[] = [
 
 export const mockEquityDetailAAPL: EquityDetailDTO = {
   ...(mockEquitySummary[0] as EquitySummaryDTO),
-  quant_signals: {
+  quant_signals: parts<QuantSignalsDTO>({
     ticker: 'AAPL',
     market: 'US',
     evaluated_at: '2026-08-03T10:00:00Z',
@@ -52,9 +53,6 @@ export const mockEquityDetailAAPL: EquityDetailDTO = {
     },
     piotroski_breakdown: {
       f_score: 8,
-      profitability_points: 4,
-      leverage_liquidity_points: 2,
-      operating_efficiency_points: 2,
       is_eligible: true,
       status: 'available',
     },
@@ -155,7 +153,7 @@ export const mockEquityDetailAAPL: EquityDetailDTO = {
         valuation_price_basis: 'unadjusted_close',
       },
     },
-  } as unknown as QuantSignalsDTO,
+  }),
   sentiment_context: {
     evaluated_at: '2026-08-03T10:00:00Z',
     market_sentiment: 'bullish',

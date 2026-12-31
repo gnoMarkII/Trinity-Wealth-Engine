@@ -1,21 +1,3 @@
-import type { ReverseDCFResultDTO } from '../../../api/types'
-
-export interface ReverseDcfProps extends Partial<ReverseDCFResultDTO> {
-  shares_outstanding?: number | null
-  current_stock_price?: number | null
-  terminal_growth_pct?: number | null
-  beta?: number | null
-}
-
-export interface PiotroskiProps {
-  f_score?: number | null
-  status?: string
-  profitability_points?: number
-  leverage_liquidity_points?: number
-  operating_efficiency_points?: number
-  exclusion_reason?: string | null
-}
-
 export interface CapitalQualityProps {
   roic_pct?: number | null
   fcf_margin_pct?: number | null

@@ -1,87 +1,23 @@
 import React from 'react'
+import type {
+  AnalysisEvidenceSnapshotDTO,
+  DeterministicScorecardDTO,
+  InsiderConvictionDTO,
+  PiotroskiBreakdownDTO,
+  ReverseDCFResultDTO,
+  TacticalSetupDTO,
+  ThesisFalsifierDTO,
+} from '../../api/types'
 import { formatPriceStageLabel } from '../../lib/stageLabels'
 
-export interface ThesisFalsifierDTO {
-  falsifier_id: string
-  metric_name: string
-  condition: string
-  threshold_value?: number | null
-  source_basis?: string
-  source_ref?: string | null
-  source_quote?: string | null
-  narrative_explanation: string
-}
-
-export interface PiotroskiBreakdownDTO {
-  f_score?: number | null
-  profitability_points?: number
-  leverage_liquidity_points?: number
-  operating_efficiency_points?: number
-  is_eligible: boolean
-  exclusion_reason?: string | null
-  status: string
-}
-
-export interface ReverseDCFDTO {
-  target_price_12m?: number | null
-  upside_12m_pct?: number | null
-  intrinsic_value_today?: number | null
-  market_implied_growth_pct?: number | null
-  market_implied_margin_pct?: number | null
-  solver_status?: string
-  status: string
-  is_eligible: boolean
-  exclusion_reason?: string | null
-}
-
-export interface TacticalSetupDTO {
-  price_stage?: string
-  current_price?: number
-  atr_14?: number | null
-  key_support_level?: number | null
-  key_resistance_level?: number | null
-  buy_zone_min?: number | null
-  buy_zone_max?: number | null
-  invalidation_stop_loss?: number | null
-  tactical_target_price?: number | null
-  tactical_risk_reward_ratio?: number | null
-  horizon_timeframe?: string
-  status: string
-}
-
-export interface InsiderConvictionDTO {
-  status: string
-  data_status: string
-  open_market_p_count_90d?: number
-  open_market_p_value_usd?: number
-  c_suite_p_count?: number
-  open_market_s_count_90d?: number
-  open_market_s_value_usd?: number
-  insider_buy_range_min?: number | null
-  insider_buy_range_max?: number | null
-}
-
-export interface DeterministicScorecardDTO {
-  core_conviction_score: number
-  execution_readiness_score: number
-  action_stance: 'ACCUMULATE_NOW' | 'ACCUMULATE_ON_DIP' | 'BREAKOUT_BUY' | 'HOLD_WAIT' | 'REDUCE' | 'INSUFFICIENT_DATA'
-  fundamental_quality_score: number | null
-  guidance_expectation_score: number | null
-  valuation_margin_score: number | null
-  coverage_pct: number
-  usable_coverage_pct?: number
-  verified_coverage_pct?: number
-  applicable_pillars_count: number
-}
-
-import { EvidenceProvenanceDrawer, type AnalysisEvidenceSnapshotDTO } from './EvidenceProvenanceDrawer'
+import { EvidenceProvenanceDrawer } from './EvidenceProvenanceDrawer'
 import { formatPiotroskiScore, piotroskiGroupPoints } from './piotroskiFormat'
 import { formatImpliedGrowth } from './impliedGrowth'
 
 interface InstitutionalThesisCardProps {
   scorecard?: DeterministicScorecardDTO | null
   piotroski?: PiotroskiBreakdownDTO | null
-  reverseDcf?: ReverseDCFDTO | null
+  reverseDcf?: ReverseDCFResultDTO | null
   tactical?: TacticalSetupDTO | null
   insider?: InsiderConvictionDTO | null
   falsifiers?: ThesisFalsifierDTO[] | null
@@ -245,14 +181,14 @@ export const InstitutionalThesisCard: React.FC<InstitutionalThesisCardProps> = (
           <div className="text-[11px] font-medium text-slate-500">Piotroski F-Score</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-xl font-bold text-slate-900">
-              {piotroski?.is_eligible ? formatPiotroskiScore(piotroski as unknown as Record<string, unknown>) : 'N/A'}
+              {piotroski?.is_eligible ? formatPiotroskiScore(piotroski) : 'N/A'}
             </span>
             <span className="text-[11px] uppercase text-slate-500 font-medium">
               {piotroski?.status === 'not_applicable' ? 'Exempt' : piotroski?.status}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500 leading-tight">
-            {piotroski?.exclusion_reason || `Prof: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'profitability')}/4 | Lev: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'leverage_liquidity')}/3 | Eff: ${piotroskiGroupPoints(piotroski as unknown as Record<string, unknown>, 'operating_efficiency')}/2`}
+            {piotroski?.exclusion_reason || `Prof: ${piotroskiGroupPoints(piotroski, 'profitability')}/4 | Lev: ${piotroskiGroupPoints(piotroski, 'leverage_liquidity')}/3 | Eff: ${piotroskiGroupPoints(piotroski, 'operating_efficiency')}/2`}
           </p>
         </div>
 

@@ -13,6 +13,7 @@ from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAda
 from tools.market.financials.adapters.sqlite_cache_adapter import SQLiteCacheAdapter
 from tools.market.financials.domain.models import FinancialStatementsDTO
 from tools.market.financials.ports.cache_port import CacheEntry
+from tests.analyses import raw_report
 from tools.market.notebooklm_bundle_builder import EquityExportBundleBuilder
 
 
@@ -22,8 +23,7 @@ def write_json(path, payload):
 
 def test_pending_and_available_reports_at_same_timestamp_are_both_retained_and_uploaded(tmp_path):
     folder = tmp_path / "30_Knowledge_Base/Stocks/ZZTEST/Analysis"
-    pending = {"ticker": "ZZTEST", "analysis_date": "2026-11-16", "narrative_status": "pending",
-               "quant_signals": {"evaluated_at": "2026-11-16T00:00:00Z"}, "narrative_analysis": ""}
+    pending = raw_report("ZZTEST", analysis_date="2026-11-16", narrative_status="pending", narrative_analysis="")
     available = {**pending, "narrative_status": "available", "narrative_analysis": "Complete retained research narrative",
                  "base_case_summary": "Complete thesis summary"}
     write_json(folder / "ZZTEST Equity Analysis 2026-11-16_ffffff.json", pending)

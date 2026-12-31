@@ -13,6 +13,8 @@ import math
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from pydantic import ValidationError
+
 try:
     import yaml  # type: ignore
 except ImportError:  # pragma: no cover
@@ -20,8 +22,11 @@ except ImportError:  # pragma: no cover
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
 from core.equity_analytics.earnings_bridge import eps_beats
+from core.equity_analytics.f_score import f_score_text
 from core.equity_analytics.net_position import net_position
-from schemas.micro_quant_schemas import has_sentiment
+from schemas.analysis_fields import Fields, fields_of, fields_of_detail
+from schemas.micro_quant_schemas import MicroQuantOutput, has_sentiment
+from tools.market.analysis_reader import complete_signals
 from tools.market.notebooklm_history import analysis_fingerprint
 
 
@@ -83,48 +88,50 @@ def _currency_prefix(snapshot: EquityCorpusSnapshot) -> str:
     return "฿" if (snapshot.market or "US").strip().upper() == "TH" else "$"
 
 
-def _format_margin_item(label: str, item: Any) -> Optional[str]:
-    """Render a MarginMetricItem dict or scalar neatly."""
-    if item is None:
+def _margin_line(label: str, item: Fields) -> Optional[str]:
+    if item.get("value_pct") is None:
         return None
-    if isinstance(item, dict):
-        val = item.get("value_pct")
-        if val is None:
-            return None
-        period = item.get("period_end") or ""
-        ptype = item.get("period_type") or ""
-        meta = " ".join(x for x in (ptype, period) if x).strip()
-        meta_str = f" ({meta})" if meta else ""
-        return f"- **{label}:** `{val}%`{meta_str}"
-    return f"- **{label}:** `{item}%`"
+    period = " ".join(part for part in (item.get("period_type"), item.get("period_end")) if part)
+    return f"- **{label}:** `{item['value_pct']}%`" + (f" ({period})" if period else "")
 
 
-def _gaap_margin_label(item: Any) -> str:
+def _gaap_margin_line(quant: Fields) -> Optional[str]:
     """The filed margin covers four quarters or one financial year; the label says which."""
-    is_annual = isinstance(item, dict) and item.get("period_type") == "annual"
-    return "Annual GAAP Operating Margin" if is_annual else "TTM GAAP Operating Margin"
+    item = quant.section("gaap_operating_margin")
+    return _margin_line("Annual GAAP Operating Margin" if item.get("period_type") == "annual" else "TTM GAAP Operating Margin", item)
 
 
-def _gross_margin_trend(years: Any, improved: Any) -> str:
+def _gross_margin_trend(rev_dcf: Fields, piotroski: Fields) -> str:
     """Gross margin of the last two financial years, or the F-Score test where a year is missing."""
-    last_two = [y for y in years or [] if isinstance(y, dict)][-2:]
-    if len(last_two) == 2 and all(_is_finite_num(y.get("gross_margin_pct")) for y in last_two):
-        before, now = (Decimal(str(y["gross_margin_pct"])) for y in last_two)
+    last_two = rev_dcf.get("historical_financials_3y", [])[-2:]
+    if len(last_two) == 2 and all(_is_finite_num(year["gross_margin_pct"]) for year in last_two):
+        before, now = (Decimal(str(year["gross_margin_pct"])) for year in last_two)
         word = "Improved" if now > before else "Declined" if now < before else "Unchanged"
-        was, latest = (y.get("fiscal_year", "") for y in last_two)
+        was, latest = (year["fiscal_year"] for year in last_two)
         return f"{word} ({was} {before}% -> {latest} {now}%)"
+    improved = piotroski.get("delta_gross_margin_improved")
     if improved is None:
         return "N/A"
     return "Improved" if improved else "Not improved"
 
 
-def _debt_and_tax(dcf: dict) -> str:
+def _economic_spread(roic: Any, wacc: Any) -> str:
+    if not (_is_finite_num(roic) and _is_finite_num(wacc)):
+        return "N/A"
+    return str((Decimal(str(roic)) - Decimal(str(wacc))).quantize(Decimal("0.01")))
+
+
+def _debt_and_tax(rev_dcf: Fields, dcf_res: Fields) -> str:
     """The cost of debt before tax and the tax rate that the valuation used; "" when neither is kept."""
-    used = dcf.get("fixed_parameters") or dcf
+    used = rev_dcf.get("fixed_parameters", {})
+    cost = used.get("cost_of_debt_pct")
     parts = [
-        f"{name}: `{used[key]}%`"
-        for name, key in (("Pre-Tax Cost of Debt", "cost_of_debt_pct"), ("Tax Rate", "tax_rate_pct"))
-        if used.get(key) is not None
+        f"{name}: `{value}%`"
+        for name, value in (
+            ("Pre-Tax Cost of Debt", dcf_res.get("cost_of_debt_pct") if cost is None else cost),
+            ("Tax Rate", used.get("tax_rate_pct")),
+        )
+        if value is not None
     ]
     return " | ".join(parts)
 
@@ -1027,11 +1034,11 @@ def format_research_guide(snapshot: EquityCorpusSnapshot) -> str:
         "| :--- | :--- | :--- |",
         f"| **01-latest-analysis.md** | 4-Pillar Scorecard, Forward & Reverse DCF, Tactical Setup, Active Thesis, Position Review | {'Available' if snapshot.latest_analysis else 'Missing'} |",
         f"| **02-analysis-history.md** | Chronological analysis sidecars and rating evolutions | {len(snapshot.historical_analyses)} records |",
-        f"| **03-financials.md** | Financial statements, SEC 10-K/10-Q, Sloan/DuPont Forensics, 3Y Trajectory | {'Available' if snapshot.sec_financials or snapshot.financials or (snapshot.latest_analysis and snapshot.latest_analysis.get('quant_signals')) else 'Unavailable'} |",
-        f"| **04-insider-ownership.md** | Form 4 transactions, SQLite 180D insider intelligence, ownership structure | {'Available' if snapshot.sec_insider_trades or snapshot.insider_db or (snapshot.latest_analysis and snapshot.latest_analysis.get('quant_signals')) else 'Unavailable'} |",
+        f"| **03-financials.md** | Financial statements, SEC 10-K/10-Q, Sloan/DuPont Forensics, 3Y Trajectory | {'Available' if snapshot.sec_financials or snapshot.financials or snapshot.latest_analysis else 'Unavailable'} |",
+        f"| **04-insider-ownership.md** | Form 4 transactions, SQLite 180D insider intelligence, ownership structure | {'Available' if snapshot.sec_insider_trades or snapshot.insider_db or snapshot.latest_analysis else 'Unavailable'} |",
         f"| **05-earnings-calls.md** | Earnings call notes, guidance takeaways, transcripts, runs & 8Q Promise Credibility | {'Available' if (snapshot.earnings_calls or snapshot.promise_scores or snapshot.raw_transcripts or snapshot.earnings_call_runs) else '0 records'} ({len(snapshot.earnings_calls)} notes) |",
         f"| **06-news.md** | Curated news funnel, why-it-matters impact analysis, and YouTube mentions | {len(snapshot.news)} news / {len(snapshot.youtube_mentions)} video |",
-        f"| **07-market-derivatives.md** | Analyst consensus, estimates/catalysts, FINRA shortvol, options & Max Pain | {'Available' if snapshot.options_chain or snapshot.max_pain or snapshot.put_call_ratios or snapshot.consensus or snapshot.analyst_context or snapshot.finra_shortvol or snapshot.estimate_records or snapshot.catalyst_ledger or (snapshot.latest_analysis and snapshot.latest_analysis.get('quant_signals')) else 'Unavailable'} |",
+        f"| **07-market-derivatives.md** | Analyst consensus, estimates/catalysts, FINRA shortvol, options & Max Pain | {'Available' if snapshot.options_chain or snapshot.max_pain or snapshot.put_call_ratios or snapshot.consensus or snapshot.analyst_context or snapshot.finra_shortvol or snapshot.estimate_records or snapshot.catalyst_ledger or snapshot.latest_analysis else 'Unavailable'} |",
         f"| **08-price-and-notes.md** | OHLCV technicals, all retained notes, PIT ledger, DCF history, Thesis history & Roundtable | {'Available' if snapshot.ohlcv_summary or snapshot.portfolio_holding or snapshot.watchlist_item or snapshot.notes or snapshot.analysis_note_content or snapshot.latest_analysis or snapshot.pit_ledger or snapshot.dcf_evaluations or snapshot.thesis_history or snapshot.roundtable_sessions else 'Empty'} |",
         "| **09-structured-appendix.md** | Machine-readable JSON data payload | Loaded |",
         f"- **Guru Roundtable Parity Context:** Portfolio Overview `{'Loaded' if snapshot.portfolio_overview else 'None'}` | Investor Essence/Policy `{'Loaded' if snapshot.investor_essence_context else 'None'}` | Live Macro `{'Loaded' if snapshot.macro_context else 'None'}` | Daily Digest `{'Loaded' if snapshot.daily_digest else 'None'}` | Weekly Digest `{'Loaded' if snapshot.weekly_digest else 'None'}` | Roundtable Sessions `{len(snapshot.roundtable_sessions)}`",
@@ -1050,173 +1057,83 @@ def format_research_guide(snapshot: EquityCorpusSnapshot) -> str:
 def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     """Part 01: Latest Executive Investment Thesis, Scorecard, and Valuation."""
     latest = snapshot.latest_analysis or {}
-    quant = latest.get("quant_signals", {})
+    quant = fields_of_detail(snapshot.latest_analysis)
 
-    # Robust multi-schema compatibility
-    scorecard = quant.get("deterministic_scorecard") or quant.get("scorecard") or {}
-    rev_dcf = quant.get("reverse_dcf_result") or {}
-    dcf_res = quant.get("dcf_result") or {}
-    legacy_dcf = quant.get("dcf_valuation") or {}
-    tactical = quant.get("tactical_setup") or {}
-    kpis = quant.get("sector_kpis") or quant.get("sector_specific_kpis") or {}
-    piotroski = quant.get("piotroski_breakdown") or {}
-    port_context = (
-        snapshot.portfolio_holding
-        or latest.get("portfolio_context")
-        or quant.get("portfolio_context")
-        or {}
-    )
+    scorecard = quant.section("deterministic_scorecard")
+    rev_dcf = quant.section("reverse_dcf_result")
+    dcf_res = quant.section("dcf_result")
+    tactical = quant.section("tactical_setup")
+    piotroski = quant.section("piotroski_breakdown")
+    kpis = quant.get("sector_kpis", {})
+    falsifiers = quant.get("thesis_falsifiers", [])
+    port_context = snapshot.portfolio_holding or latest.get("portfolio_context") or {}
     thesis_delta = latest.get("thesis_delta") or {}
-    falsifiers = quant.get("thesis_falsifiers") or latest.get("thesis_falsifiers") or []
 
     # Scorecard fields
-    action_stance = scorecard.get("action_stance") or "UNKNOWN"
-    stance_reason = scorecard.get("action_stance_reason") or scorecard.get("stance_reason") or "N/A"
-    core_conviction = _present(scorecard.get("core_conviction_score"))
-    biz_conviction = _present(scorecard.get("business_conviction_score"), core_conviction)
-    invest_conviction = _present(scorecard.get("investment_conviction_score"), core_conviction)
-    exec_readiness = _present(scorecard.get("execution_readiness_score"))
-    macro_alignment = scorecard.get("macro_alignment_status") or "unavailable"
+    action_stance = scorecard.get("action_stance", "UNKNOWN")
+    stance_reason = scorecard.get("action_stance_reason") or "N/A"
+    core_conviction = scorecard.get("core_conviction_score", "N/A")
+    biz_conviction = scorecard.get("business_conviction_score", core_conviction)
+    invest_conviction = scorecard.get("investment_conviction_score", "N/A")
+    exec_readiness = scorecard.get("execution_readiness_score", "N/A")
+    macro_alignment = scorecard.get("macro_alignment_status", "unavailable")
     macro_effect = (
         " (Execution Readiness held to at most 6.0)"
-        if "macro_regime_headwind:scorecard" in (scorecard.get("data_quality_flags") or [])
+        if "macro_regime_headwind:scorecard" in scorecard.get("data_quality_flags", [])
         else ""
     )
     macro_note = scorecard.get("macro_alignment_note") or ""
 
     # Pillar scores
-    pillar1_score = _present(_pick(scorecard, "fundamental_quality_score", "fundamental_score"))
-    pillar2_score = _present(_pick(scorecard, "valuation_margin_score", "valuation_score"))
-    pillar3_score = _present(
-        _pick(scorecard, "guidance_expectation_score", "analyst_expectations_score", "expectations_score")
-    )
-    pillar4_score = _present(scorecard.get("setup_readiness_score"))
+    pillar1_score = scorecard.get("fundamental_quality_score", "N/A")
+    pillar2_score = scorecard.get("valuation_margin_score", "N/A")
+    pillar3_score = scorecard.get("guidance_expectation_score", "N/A")
+    pillar4_score = scorecard.get("setup_readiness_score", "N/A")
 
     # Fundamental metrics
-    f_score = _present(_pick(piotroski, "f_score") if _pick(piotroski, "f_score") is not None else quant.get("piotroski_f_score"))
-    roic = _present(quant.get("roic_pct"))
-    wacc = _present(
-        _pick(rev_dcf, "effective_wacc_pct")
-        if _pick(rev_dcf, "effective_wacc_pct") is not None
-        else (
-            _pick(rev_dcf.get("fixed_parameters") or {}, "wacc_pct")
-            if _pick(rev_dcf.get("fixed_parameters") or {}, "wacc_pct") is not None
-            else (
-                _pick(rev_dcf, "raw_wacc_pct")
-                if _pick(rev_dcf, "raw_wacc_pct") is not None
-                else (
-                    _pick(dcf_res, "wacc_pct")
-                    if _pick(dcf_res, "wacc_pct") is not None
-                    else (
-                        _pick(legacy_dcf, "wacc_pct")
-                        if _pick(legacy_dcf, "wacc_pct") is not None
-                        else quant.get("wacc_pct")
-                    )
-                )
-            )
-        )
-    )
-    spread = _present(
-        quant.get("economic_spread_pct")
-        if quant.get("economic_spread_pct") is not None
-        else (
-            round(float(roic) - float(wacc), 2)
-            if isinstance(roic, (int, float)) and isinstance(wacc, (int, float))
-            else None
-        )
-    )
-    gross_margin_trend = _gross_margin_trend(
-        rev_dcf.get("historical_financials_3y"), piotroski.get("delta_gross_margin_improved")
-    )
-
-    # Valuation & Yield metrics
-    adj_value = _present(_pick(quant, "peer_relative_score", "sector_adjusted_value_score", "value_score"))
-    net_yield = _present(_pick(quant, "net_shareholder_yield_pct", "fcf_yield_pct"))
-    buyback_yield = _present(quant.get("net_buyback_yield_pct"))
-    div_yield = _present(quant.get("dividend_yield_pct"))
+    roic = quant.get("roic_pct", "N/A")
+    wacc = rev_dcf.get("effective_wacc_pct", dcf_res.get("wacc_pct", "N/A"))
+    spread = _economic_spread(roic, wacc)
+    gross_margin_trend = _gross_margin_trend(rev_dcf, piotroski)
 
     # Guidance & Revisions
     beats, compared = eps_beats((snapshot.analyst_context or {}).get("earnings_history"))
     beat_freq = f"{beats}/{compared} quarters" if compared else "N/A"
     revision_trend = (
-        f"{_present(quant.get('eps_revision_net_30d'))} net revisions "
-        f"(30D change: {_present(quant.get('eps_estimate_change_30d_pct'))}%)"
+        f"{quant.get('eps_revision_net_30d', 'N/A')} net revisions "
+        f"(30D change: {quant.get('eps_estimate_change_30d_pct', 'N/A')}%)"
     )
 
-    # Tactical setup
-    stage = tactical.get("price_stage") or tactical.get("stage") or "N/A"
-    setup_status = (
-        tactical.get("pullback_entry_status")
-        or tactical.get("breakout_entry_status")
-        or tactical.get("setup")
-        or "N/A"
-    )
-    setup_reason = tactical.get("setup_reason", "")
-    current_price = _present(
-        _pick(quant, "raw_analysis_price")
-        if _pick(quant, "raw_analysis_price") is not None
-        else (_pick(tactical, "current_price") if _pick(tactical, "current_price") is not None else legacy_dcf.get("current_price"))
-    )
+    current_price = quant.get("raw_analysis_price", tactical.get("current_price", "N/A"))
 
-    # Reverse DCF details
-    base_scenario = (dcf_res.get("scenarios") or {}).get("base") or {}
-    target_intrinsic = _present(
-        _pick(rev_dcf, "intrinsic_value_today")
-        if _pick(rev_dcf, "intrinsic_value_today") is not None
-        else (_pick(legacy_dcf, "intrinsic_value") if _pick(legacy_dcf, "intrinsic_value") is not None else base_scenario.get("target_price"))
-    )
     # Only the reverse DCF produces a 12-month target; the generic DCF base case is a value today.
-    target_12m = _present(_pick(rev_dcf, "target_price_12m"))
-    upside_is_12m = _pick(rev_dcf, "upside_12m_pct") is not None
-    upside_pct = _present(
-        _pick(rev_dcf, "upside_12m_pct")
-        if upside_is_12m
-        else (_pick(legacy_dcf, "upside_pct") if _pick(legacy_dcf, "upside_pct") is not None else base_scenario.get("upside_pct"))
-    )
-    implied_growth = _present(
-        _pick(rev_dcf, "market_implied_growth_pct")
-        if _pick(rev_dcf, "market_implied_growth_pct") is not None
-        else legacy_dcf.get("implied_revenue_growth_5y_pct")
-    )
-    implied_margin = _present(
-        _pick(rev_dcf, "market_implied_margin_pct")
-        if _pick(rev_dcf, "market_implied_margin_pct") is not None
-        else legacy_dcf.get("implied_operating_margin_pct")
-    )
-    terminal_growth = _present(
-        _pick(rev_dcf.get("fixed_parameters") or {}, "terminal_growth_pct")
-        if _pick(rev_dcf.get("fixed_parameters") or {}, "terminal_growth_pct") is not None
-        else legacy_dcf.get("terminal_growth_pct")
-    )
-    cons = snapshot.consensus if isinstance(snapshot.consensus, dict) else {}
-    ac = snapshot.analyst_context if isinstance(snapshot.analyst_context, dict) else {}
-    consensus_price = _present(
-        _pick(rev_dcf, "consensus_target_price")
-        if _pick(rev_dcf, "consensus_target_price") is not None
-        else _pick(cons, "target_mean", "target_price")
-        if _pick(cons, "target_mean", "target_price") is not None
-        else ac.get("target_mean")
-    )
-    consensus_low = _pick(rev_dcf, "consensus_target_low") if _pick(rev_dcf, "consensus_target_low") is not None else (_pick(cons, "target_low") if _pick(cons, "target_low") is not None else ac.get("target_low"))
-    consensus_high = _pick(rev_dcf, "consensus_target_high") if _pick(rev_dcf, "consensus_target_high") is not None else (_pick(cons, "target_high") if _pick(cons, "target_high") is not None else ac.get("target_high"))
-    analyst_count = _present(
-        _pick(rev_dcf, "analyst_count")
-        if _pick(rev_dcf, "analyst_count") is not None
-        else (_pick(cons, "num_analysts") if _pick(cons, "num_analysts") is not None else ac.get("num_analysts"))
-    )
+    base_scenario = dcf_res.get("scenarios", {}).get("base") or {}
+    target_intrinsic = _present(rev_dcf.get("intrinsic_value_today", base_scenario.get("target_price")))
+    target_12m = rev_dcf.get("target_price_12m", "N/A")
+    upside_is_12m = rev_dcf.get("upside_12m_pct") is not None
+    upside_pct = _present(rev_dcf.get("upside_12m_pct", base_scenario.get("upside_pct")))
+    implied_growth = rev_dcf.get("market_implied_growth_pct", "N/A")
+    implied_margin = rev_dcf.get("market_implied_margin_pct", "N/A")
+    terminal_growth = rev_dcf.get("terminal_growth_pct", rev_dcf.get("fixed_parameters", {}).get("terminal_growth_pct", "N/A"))
+    cons = snapshot.consensus or {}
+    ac = snapshot.analyst_context or {}
+    consensus_price = _present(rev_dcf.get("consensus_target_price", _pick(cons, "target_mean", default=ac.get("target_mean"))))
+    consensus_low = _present(rev_dcf.get("consensus_target_low", _pick(cons, "target_low", default=ac.get("target_low"))))
+    consensus_high = _present(rev_dcf.get("consensus_target_high", _pick(cons, "target_high", default=ac.get("target_high"))))
+    analyst_count = _present(rev_dcf.get("analyst_count", _pick(cons, "num_analysts", default=ac.get("num_analysts"))))
     sent_ctx = latest.get("sentiment_context") if has_sentiment(latest.get("sentiment_context")) else {}
 
-    guidance_ctx = quant.get("earnings_guidance_context") or {}
-    waterfall = quant.get("composite_score_waterfall") or {}
-    exec_breakdown = scorecard.get("execution_score_breakdown") or {}
+    guidance_ctx = quant.section("earnings_guidance_context")
+    waterfall = quant.get("composite_score_waterfall", {})
+    exec_breakdown = scorecard.get("execution_score_breakdown", {})
     ccy = _currency_prefix(snapshot)
 
     lines = [
         f"# {snapshot.ticker} Latest Equity Investment Thesis & Scorecard",
         "",
-        f"- **Company Name:** {latest.get('company_name') or quant.get('company_name') or snapshot.ticker}",
+        f"- **Company Name:** {latest.get('company_name') or snapshot.ticker}",
         f"- **Analysis Date:** {latest.get('analysis_date', 'N/A')}",
-        f"- **Evaluated At (UTC):** {latest.get('evaluated_at') or quant.get('evaluated_at') or 'N/A'}",
+        f"- **Evaluated At (UTC):** {latest.get('evaluated_at') or 'N/A'}",
         f"- **Generated By:** `{latest.get('generated_by', 'equity_intel')}`",
     ]
     sidecar_age = _compute_sidecar_age_days(latest, snapshot.snapshot_at)
@@ -1241,11 +1158,10 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
 
     # System composite, factor scores, coverage, scale & quality flags
     if quant or scorecard:
-        comp_score = quant.get("composite_score")
         lines.extend([
             "",
             "### System Composite, Coverage & Risk Profile",
-            f"- **System Composite Score:** `{comp_score if comp_score is not None else 'N/A'} / 100`"
+            f"- **System Composite Score:** `{quant.get('composite_score', 'N/A')} / 100`"
             + f" (Value: `{quant.get('value_score', 'N/A')}` | Quality: `{quant.get('quality_score', 'N/A')}` | Growth: `{quant.get('growth_score', 'N/A')}` | Momentum: `{quant.get('momentum_score', 'N/A')}` | Dividend: `{quant.get('dividend_score', 'N/A')}` | Solvency Gate: `{quant.get('solvency_score', 'N/A')}`)",
             f"- **Scorecard Coverage:** `{scorecard.get('coverage_pct', 'N/A')}%` (Verified: `{scorecard.get('verified_coverage_pct', 'N/A')}%`, Applicable Pillars: `{scorecard.get('applicable_pillars_count', 4)}`)",
         ])
@@ -1255,26 +1171,20 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                 f"`Points={waterfall.get('pillar_contributions') or 'N/A'}` | "
                 f"`Dimensions with data={waterfall.get('available_dimensions_count', 'N/A')} of 5`"
             )
-        mkt_snap = quant.get("atomic_market_snapshot") or {}
+        mkt_snap = quant.section("atomic_market_snapshot")
         mkt_cap = mkt_snap.get("market_cap_str") or _fmt_num(mkt_snap.get("market_cap"), prefix=ccy)
         shares = _fmt_num(mkt_snap.get("shares_outstanding"), fmt=",.0f")
         adtv_str = _fmt_num(quant.get("adtv_local_currency"), prefix=ccy)
         lines.append(
             f"- **Scale & Risk Metrics:** Market Cap `{mkt_cap}` | Shares `{shares}` | Beta `{quant.get('beta', 'N/A')}` | Vol `{quant.get('volatility_pct', 'N/A')}%` | MDD `{quant.get('mdd_pct', 'N/A')}%` | ADTV `{adtv_str}` | Amihud 20D `{quant.get('amihud_illiquidity_20d', 'N/A')}`"
         )
-        key_themes = (
-            _pick(latest, "key_themes", "sentiment_themes")
-            or _pick(sent_ctx, "key_themes", "sentiment_themes", "themes")
-        )
-        if key_themes:
-            themes_str = ", ".join(str(t) for t in key_themes) if isinstance(key_themes, list) else str(key_themes)
-            lines.append(f"- **Key Themes:** {themes_str}")
+        if sent_ctx.get("key_themes"):
+            lines.append(f"- **Key Themes:** {', '.join(sent_ctx['key_themes'])}")
         if sent_ctx.get("market_sentiment") and not latest.get("market_sentiment"):
             lines.append(f"- **Market Sentiment:** `{sent_ctx['market_sentiment']}`")
-        sources_sum = latest.get("sources_summary") or sent_ctx.get("sources_summary")
-        if sources_sum:
-            lines.append(f"- **Sentiment / Evidence Sources:** {sources_sum}")
-        all_flags = list(dict.fromkeys([*(scorecard.get("data_quality_flags") or []), *(quant.get("data_quality_flags") or [])]))
+        if sent_ctx.get("sources_summary"):
+            lines.append(f"- **Sentiment / Evidence Sources:** {sent_ctx['sources_summary']}")
+        all_flags = list(dict.fromkeys([*scorecard.get("data_quality_flags", []), *quant.get("data_quality_flags", [])]))
         if all_flags:
             lines.append(f"- **Data Quality Flags:** `{', '.join(str(fl) for fl in all_flags)}`")
         if quant.get("dcf_discrepancy_warning"):
@@ -1284,19 +1194,19 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
         "",
         "### 4-Pillar Score Breakdown",
         f"1. **Fundamental Quality (Pillar 1):** `{pillar1_score} / 100`",
-        f"   - Piotroski F-Score: `{f_score} / 9`",
+        f"   - Piotroski F-Score: `{f_score_text(piotroski)}`",
         f"   - ROIC: `{roic}%` (WACC: `{wacc}%` | Spread: `{spread}%`)",
         f"   - Gross Margin Trend YoY: `{gross_margin_trend}`",
     ])
-    gaap_m = _format_margin_item(_gaap_margin_label(quant.get("gaap_operating_margin")), quant.get("gaap_operating_margin"))
-    non_gaap_m = _format_margin_item("Non-GAAP Operating Margin", quant.get("non_gaap_operating_margin"))
+    gaap_m = _gaap_margin_line(quant)
+    non_gaap_m = _margin_line("Non-GAAP Operating Margin", quant.section("non_gaap_operating_margin"))
     if gaap_m or non_gaap_m:
         if gaap_m:
             lines.append(f"   {gaap_m}")
         if non_gaap_m:
             lines.append(f"   {non_gaap_m}")
-    metric_basis = quant.get("metric_basis")
-    if isinstance(metric_basis, dict) and any(metric_basis.values()):
+    metric_basis = quant.get("metric_basis", {})
+    if any(metric_basis.values()):
         mb_str = ", ".join(f"{k}={v}" for k, v in metric_basis.items() if v)
         lines.append(f"   - **Accounting / Metric Basis:** `{mb_str}`")
     credit_src = rev_dcf if rev_dcf.get("synthetic_credit_rating") else dcf_res
@@ -1311,9 +1221,9 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     pe_part = f" | P/E: `{quant.get('pe_ratio')}x`" if quant.get("pe_ratio") is not None else ""
     lines.extend([
         f"2. **Valuation Attractiveness (Pillar 2):** `{pillar2_score} / 100`",
-        f"   - Sector Adjusted Value Score: `{adj_value} / 100`"
+        f"   - Sector Adjusted Value Score: `{quant.get('peer_relative_score', 'N/A')} / 100`"
         + (f" (Peer Sector: `{quant.get('peer_sector', 'N/A')}`, Peers: `{quant.get('peer_count', 'N/A')}`, P/E vs Peer Median: `{quant.get('pe_vs_peer_avg_pct', 'N/A')}%`{pe_part})" if quant.get("peer_sector") or quant.get("pe_vs_peer_avg_pct") is not None or pe_part else ""),
-        f"   - Net Shareholder Yield: `{net_yield}%` (Buyback: `{buyback_yield}%` | Div: `{div_yield}%` | FCF Yield: `{quant.get('fcf_yield_pct', 'N/A')}%`)",
+        f"   - Net Shareholder Yield: `{quant.get('net_shareholder_yield_pct', 'N/A')}%` (Buyback: `{quant.get('net_buyback_yield_pct', 'N/A')}%` | Div: `{quant.get('dividend_yield_pct', 'N/A')}%` | FCF Yield: `{quant.get('fcf_yield_pct', 'N/A')}%`)",
     ])
     if quant.get("price_percentile_5y") is not None or quant.get("price_zscore_5y") is not None:
         lines.append(
@@ -1323,7 +1233,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     lines.extend([
         f"3. **Guidance & Market Expectations (Pillar 3):** `{pillar3_score} / 100`"
         + (f" (Analyst Expectations: `{_present(scorecard.get('analyst_expectations_score'))}` | Management Guidance: `{_present(scorecard.get('management_guidance_score'))}`)" if scorecard.get("analyst_expectations_score") is not None or scorecard.get("management_guidance_score") is not None else ""),
-        f"   - Earnings Beat Frequency: `{beat_freq}` | Earnings Momentum Score: `{_present(quant.get('earnings_momentum_score'))}`",
+        f"   - Earnings Beat Frequency: `{beat_freq}` | Earnings Momentum Score: `{quant.get('earnings_momentum_score', 'N/A')}`",
         f"   - Guidance Revision Trend: `{revision_trend}`",
     ])
     if guidance_ctx:
@@ -1337,11 +1247,11 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             lines.append(f"     - *Summary:* {guidance_ctx['guidance_summary']}")
         for q_txt in (guidance_ctx.get("key_executive_quotes") or guidance_ctx.get("guidance_quotes") or []):
             lines.append(f"     - *Exec Quote:* \"{q_txt}\"")
-        for claim in (guidance_ctx.get("verified_claims") or []):
-            if isinstance(claim, dict):
-                lines.append(
-                    f"     - *Verified Claim ({claim.get('fiscal_period', 'N/A')}):* `{claim.get('metric_name')}` = `{claim.get('numeric_value') or claim.get('controlled_vocabulary_value')} {claim.get('unit', '')}` — \"{claim.get('quote_text', '')}\""
-                )
+        for claim in guidance_ctx.get("verified_claims", []):
+            stated = claim.get("numeric_value", claim.get("controlled_vocabulary_value", "N/A"))
+            lines.append(
+                f"     - *Verified Claim ({claim['fiscal_period']}):* `{claim['metric_name']}` = `{stated} {claim['unit']}` — \"{claim['quote_text']}\""
+            )
     else:
         vault_guidance, ec_period, ec_date = _extract_latest_vault_guidance(snapshot.earnings_calls)
         if vault_guidance:
@@ -1381,8 +1291,8 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
 
     lines.extend([
         f"4. **Execution & Technical Momentum (Pillar 4):** `{pillar4_score} / 100`",
-        f"   - Market Stage: `{stage}`",
-        f"   - Tactical Setup: `{setup_status}` {f'({setup_reason})' if setup_reason else ''}",
+        f"   - Market Stage: `{tactical.get('price_stage', 'N/A')}`",
+        f"   - Tactical Setup: `{tactical.get('pullback_entry_status', 'N/A')}`",
         f"   - Key Levels: Support `{ccy}{tactical.get('key_support_level', 'N/A')}` | Resistance `{ccy}{tactical.get('key_resistance_level', 'N/A')}` | Invalidation Stop `{ccy}{tactical.get('invalidation_stop_loss', 'N/A')}`",
         f"   - Buy Zone: `{ccy}{tactical.get('buy_zone_min', 'N/A')} - {ccy}{tactical.get('buy_zone_max', 'N/A')}` (R/R: `{tactical.get('tactical_risk_reward_ratio', 'N/A')}`, Current R/R: `{tactical.get('current_rr_ratio', 'N/A')}`, Tactical Target: `{ccy}{tactical.get('tactical_target_price', 'N/A')}`)",
     ])
@@ -1426,9 +1336,9 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             f"- **Valuation Verdict:** `{rev_dcf.get('valuation_verdict', 'unavailable')}` | **Actionable:** `{rev_dcf.get('is_actionable', True)}`"
             + (f" ({rev_dcf.get('actionability_reason')})" if rev_dcf.get("actionability_reason") else ""),
             f"- **Present Value Waterfall:** Sum PV 5Y FCF `{_fmt_num(rev_dcf.get('sum_pv_5y_fcf'), prefix=ccy)}` + Terminal Value PV `{_fmt_num(rev_dcf.get('terminal_value_pv'), prefix=ccy)}` = EV `{_fmt_num(rev_dcf.get('enterprise_value'), prefix=ccy)}` | {net_name.replace('_', ' ').title()} `{_fmt_num(net_size, prefix=ccy)}` -> Equity Value `{_fmt_num(rev_dcf.get('equity_value'), prefix=ccy)}` (Base Rev: `{_fmt_num(rev_dcf.get('base_revenue'), prefix=ccy)}`)",
-            f"- **WACC & Archetype Basis:** Effective WACC `{rev_dcf.get('effective_wacc_pct', wacc)}%` (Raw: `{rev_dcf.get('raw_wacc_pct', wacc)}%` {rev_dcf.get('wacc_adjustment_reason') or ''}) | Archetype: `{rev_dcf.get('company_archetype', 'general')}` | Mid-Cycle Normalized: `{rev_dcf.get('is_mid_cycle_normalized', False)}` (Normalized Margin: `{rev_dcf.get('normalized_mid_cycle_ebit_margin_pct', 'N/A')}%` vs Reported `{rev_dcf.get('reported_ebit_margin_pct', 'N/A')}%`) | Source: `{quant.get('valuation_margin_source_used', 'N/A')}`",
+            f"- **WACC & Archetype Basis:** Effective WACC `{rev_dcf.get('effective_wacc_pct', wacc)}%` (Raw: `{rev_dcf.get('raw_wacc_pct', wacc)}%` {rev_dcf.get('wacc_adjustment_reason') or ''}) | Archetype: `{rev_dcf.get('company_archetype', 'N/A')}` | Mid-Cycle Normalized: `{rev_dcf.get('is_mid_cycle_normalized', False)}` (Normalized Margin: `{rev_dcf.get('normalized_mid_cycle_ebit_margin_pct', 'N/A')}%` vs Reported `{rev_dcf.get('reported_ebit_margin_pct', 'N/A')}%`) | Source: `{quant.get('valuation_margin_source_used') or 'N/A'}`",
         ])
-        debt_and_tax = _debt_and_tax(rev_dcf) or _debt_and_tax(dcf_res)
+        debt_and_tax = _debt_and_tax(rev_dcf, dcf_res)
         if debt_and_tax:
             lines.append(f"  - *Debt & Tax Assumptions:* {debt_and_tax}")
         if rev_dcf.get("archetype_rationale"):
@@ -1440,13 +1350,13 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                 f"12M Target `{_fmt_num(rev_dcf.get('alternative_target_price_12m'), prefix=ccy)}` "
                 f"(Upside: `{rev_dcf.get('alternative_upside_12m_pct', 'N/A')}%`, Implied ROE: `{rev_dcf.get('market_implied_roe_pct', 'N/A')}%`)"
             )
-        audit = rev_dcf.get("valuation_sanity_audit") or {}
+        audit = rev_dcf.section("valuation_sanity_audit")
         if audit:
             lines.append(
                 f"- **Valuation Sanity Audit:** Reliability=`{audit.get('model_reliability_tier', 'N/A')}` (Score: `{audit.get('reliability_score', 'N/A')}`) | "
                 f"TV % of EV=`{audit.get('terminal_value_pct_of_ev', 'N/A')}%` | Terminal Dependent=`{audit.get('is_terminal_dependent', False)}` | Warnings: `{audit.get('sanity_warnings', [])}`"
             )
-        sens = rev_dcf.get("sensitivity_summary") or {}
+        sens = rev_dcf.section("sensitivity_summary")
         if sens:
             lines.append(
                 f"- **Sensitivity Range:** Target `{_fmt_num(sens.get('min_target_price'), prefix=ccy)} - {_fmt_num(sens.get('max_target_price'), prefix=ccy)}` "
@@ -1457,7 +1367,7 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
 
     # Forward DCF Bear / Base / Bull scenarios
     if dcf_res:
-        scenarios = dcf_res.get("scenarios") if isinstance(dcf_res.get("scenarios"), dict) else {}
+        scenarios = dcf_res.get("scenarios", {})
         if scenarios or dcf_res.get("valuation_verdict"):
             lines.extend([
                 "",
@@ -1468,13 +1378,13 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             ])
             for scen_name in ("bear", "base", "bull"):
                 sc = scenarios.get(scen_name)
-                if isinstance(sc, dict):
+                if sc:
                     lines.append(
                         f"  - **{scen_name.title()} Case:** Fair Value Today `{_fmt_num(sc.get('target_price'), prefix=ccy)}` | "
                         f"Upside `{sc.get('upside_pct', 'N/A')}%` | MoS `{sc.get('margin_of_safety_pct', 'N/A')}%` | "
                         f"Exit EV/EBITDA `{_fmt_num(sc.get('implied_exit_ebitda_multiple'), suffix='x')}`"
                     )
-            fwd_audit = dcf_res.get("valuation_sanity_audit") or {}
+            fwd_audit = dcf_res.section("valuation_sanity_audit")
             if fwd_audit:
                 lines.append(
                     f"- **Forward Sanity Audit:** Reliability=`{fwd_audit.get('model_reliability_tier', 'N/A')}` | Warnings: `{fwd_audit.get('sanity_warnings', [])}`"
@@ -1588,10 +1498,10 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             "",
             "## 5. Thesis Evolution Delta",
             f"- **Previous Analysis Date:** `{thesis_delta.get('previous_analysis_date', 'N/A')}`",
-            f"- **Stance Change:** `{thesis_delta.get('previous_action_stance', 'N/A')}` ➔ `{thesis_delta.get('current_action_stance', action_stance)}`",
-            f"- **Price Change Since Previous:** `{thesis_delta.get('price_change_pct', 0)}%`",
-            f"- **Conviction Score Delta:** `{thesis_delta.get('conviction_score_delta', 0)}`",
-            f"- **Target Price Delta:** `{thesis_delta.get('target_price_change_pct', 0)}%`",
+            f"- **Stance Change:** `{_present(thesis_delta.get('previous_action_stance'))}` ➔ `{_present(thesis_delta.get('current_action_stance'), action_stance)}`",
+            f"- **Price Change Since Previous:** `{_present(thesis_delta.get('price_change_pct'))}%`",
+            f"- **Conviction Score Delta:** `{_present(thesis_delta.get('conviction_score_delta'))}`",
+            f"- **Target Price Delta:** `{_present(thesis_delta.get('target_price_change_pct'))}%`",
             f"- **Breached Falsifiers:** {len(thesis_delta.get('breached_falsifiers', []))}",
             "",
         ])
@@ -1603,20 +1513,12 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             "## 6. Thesis Falsifiers, Active Vault Thesis & Watchdog Triggers",
         ])
         for f in falsifiers:
-            if not isinstance(f, dict):
-                continue
-            name = f.get("metric_name") or f.get("falsifier_id", "Falsifier")
-            cond = str(f.get("condition") or "").strip()
-            thr = f.get("threshold_value")
+            cond, thr = f["condition"].strip(), f["threshold_value"]
             if thr is not None and str(thr) not in cond:
-                unit = f" {f['unit']}" if f.get("unit") else ""
-                cond_display = f"{cond} {thr}{unit}".strip() if cond else f"{thr}{unit}"
-            else:
-                cond_display = cond or "N/A"
-            expl = f.get("narrative_explanation") or f.get("explanation", "")
-            lines.append(f"- **{name}:** `{cond_display}`")
-            if expl:
-                lines.append(f"  - *Impact:* {expl}")
+                cond = f"{cond} {thr}".strip()
+            lines.append(f"- **{f['metric_name'] or f['falsifier_id']}:** `{cond or 'N/A'}`")
+            if f["narrative_explanation"]:
+                lines.append(f"  - *Impact:* {f['narrative_explanation']}")
         if isinstance(snapshot.active_thesis, dict) and snapshot.active_thesis:
             lines.extend(_format_active_thesis_lines(snapshot.active_thesis))
         if snapshot.thesis_pending_exceptions:
@@ -1664,6 +1566,14 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     return "\n".join(lines)
 
 
+def _record_figures(item: Dict[str, Any]) -> Fields:
+    """The figures of one kept report; empty when the file does not have the shape of a report."""
+    try:
+        return fields_of(complete_signals(MicroQuantOutput.model_validate(item)))
+    except ValidationError:
+        return fields_of(None)
+
+
 def format_historical_analyses(snapshot: EquityCorpusSnapshot) -> str:
     """Part 02: Historical Analysis Sidecars (deduplicated & valuation-enriched)."""
     records = _dedupe_historical_analyses(snapshot.historical_analyses)
@@ -1680,57 +1590,32 @@ def format_historical_analyses(snapshot: EquityCorpusSnapshot) -> str:
         return "\n".join(lines)
 
     for idx, item in enumerate(records, start=1):
-        quant = item.get("quant_signals") if isinstance(item.get("quant_signals"), dict) else {}
-        sent = item.get("sentiment_context") if isinstance(item.get("sentiment_context"), dict) else {}
-        read_the_news = has_sentiment(sent) or not sent
-        if not read_the_news:
-            sent = {}
-        scorecard = (
-            _pick(quant, "deterministic_scorecard", "scorecard")
-            or _pick(item, "deterministic_scorecard", "scorecard")
-            or {}
-        )
-        piotroski = quant.get("piotroski_breakdown") or item.get("piotroski_breakdown") or {}
-        rev_dcf = quant.get("reverse_dcf_result") or item.get("reverse_dcf_result") or {}
-        dcf_obj = quant.get("dcf_result") or item.get("dcf_result") or {}
-        dcf_scenarios = (dcf_obj.get("scenarios") if isinstance(dcf_obj, dict) else None) or {}
-        fwd_base = dcf_scenarios.get("base") if isinstance(dcf_scenarios, dict) else {}
-        sentiment = _present(
-            (_pick(item, "market_sentiment") if read_the_news else None) or _pick(sent, "market_sentiment", "sentiment")
-        )
-        stance = scorecard.get("action_stance") or (sentiment if sentiment != "N/A" else "N/A")
-        conviction = _present(
-            _pick(scorecard, "core_conviction_score", "business_conviction_score")
-            if _pick(scorecard, "core_conviction_score", "business_conviction_score") is not None
-            else item.get("composite_score")
-        )
-        comp_score = _present(_pick(quant, "composite_score") if _pick(quant, "composite_score") is not None else item.get("composite_score"))
-        px = _pick(quant, "raw_analysis_price") if _pick(quant, "raw_analysis_price") is not None else _pick(item, "raw_analysis_price", "price_at_analysis")
-        intrinsic_today = rev_dcf.get("intrinsic_value_today")
-        target_12m = rev_dcf.get("target_price_12m")
-        mos_entry = rev_dcf.get("mos_entry_price_today")
-        upside_12m = rev_dcf.get("upside_12m_pct")
-        fwd_target = fwd_base.get("target_price") if isinstance(fwd_base, dict) else None
-        fwd_upside = fwd_base.get("upside_pct") if isinstance(fwd_base, dict) else None
-        f_score = _present(_pick(piotroski, "f_score") if _pick(piotroski, "f_score") is not None else _pick(quant, "piotroski_f_score") if _pick(quant, "piotroski_f_score") is not None else item.get("piotroski_f_score"))
-        roic = _present(_pick(quant, "roic_pct") if _pick(quant, "roic_pct") is not None else item.get("roic_pct"))
-        rev_growth = _present(_pick(quant, "revenue_growth_yoy_pct") if _pick(quant, "revenue_growth_yoy_pct") is not None else item.get("revenue_growth_yoy_pct"))
-        eval_at = str(item.get("evaluated_at") or quant.get("evaluated_at") or "N/A")[:16]
-        hist_themes = _pick(item, "key_themes", "sentiment_themes") or _pick(sent, "key_themes", "sentiment_themes")
+        quant = _record_figures(item)
+        sent = item.get("sentiment_context") or {}
+        read_the_news = has_sentiment(sent)
+        scorecard = quant.section("deterministic_scorecard")
+        rev_dcf = quant.section("reverse_dcf_result")
+        fwd_base = quant.section("dcf_result").get("scenarios", {}).get("base") or {}
+        sentiment = (sent.get("market_sentiment") if read_the_news else None) or "N/A"
+        eval_at = str(quant.get("evaluated_at", "N/A"))[:16]
 
         rec_lines = [
             f"## Record {idx}: {item.get('analysis_date', 'N/A')} ({eval_at})",
             f"- **Narrative Status:** `{item.get('narrative_status') or 'unspecified'}`",
-            f"- **Stance:** `{stance}` | **Sentiment:** `{sentiment}` | **Price at Analysis:** `{_fmt_num(px, prefix=ccy)}`",
-            f"- **Conviction:** `{conviction} / 10` | **Composite Score:** `{comp_score} / 100`",
-            f"- **Valuation Targets:** Intrinsic Today `{_fmt_num(intrinsic_today, prefix=ccy)}` | "
-            f"12M Reverse Target `{_fmt_num(target_12m, prefix=ccy)}` (`{_fmt_num(upside_12m, suffix='%')}`) | "
-            f"MoS Entry `{_fmt_num(mos_entry, prefix=ccy)}` | Forward DCF Base `{_fmt_num(fwd_target, prefix=ccy)}` (`{_fmt_num(fwd_upside, suffix='%')}`)",
-            f"- **F-Score:** `{f_score} / 9` | **ROIC:** `{roic}%` | **Revenue Growth YoY:** `{rev_growth}%`",
+            f"- **Stance:** `{scorecard.get('action_stance', 'N/A')}` | **Sentiment:** `{sentiment}` | "
+            f"**Price at Analysis:** `{_fmt_num(quant.get('raw_analysis_price'), prefix=ccy)}`",
+            f"- **Conviction:** `{scorecard.get('core_conviction_score', 'N/A')} / 10` | **Composite Score:** `{quant.get('composite_score', 'N/A')} / 100`",
+            f"- **Valuation Targets:** Intrinsic Today `{_fmt_num(rev_dcf.get('intrinsic_value_today'), prefix=ccy)}` | "
+            f"12M Reverse Target `{_fmt_num(rev_dcf.get('target_price_12m'), prefix=ccy)}` (`{_fmt_num(rev_dcf.get('upside_12m_pct'), suffix='%')}`) | "
+            f"MoS Entry `{_fmt_num(rev_dcf.get('mos_entry_price_today'), prefix=ccy)}` | "
+            f"Forward DCF Base `{_fmt_num(fwd_base.get('target_price'), prefix=ccy)}` (`{_fmt_num(fwd_base.get('upside_pct'), suffix='%')}`)",
+            f"- **F-Score:** `{f_score_text(quant.section('piotroski_breakdown'))}` | **ROIC:** `{quant.get('roic_pct', 'N/A')}%` | "
+            f"**Revenue Growth YoY:** `{quant.get('revenue_growth_yoy_pct', 'N/A')}%`",
         ]
-        if hist_themes:
-            ht_str = ", ".join(str(t) for t in hist_themes) if isinstance(hist_themes, list) else str(hist_themes)
-            rec_lines.append(f"- **Key Themes:** {ht_str}")
+        if not quant:
+            rec_lines.append("- **Figures:** this version is damaged or older than the present shape, so only its text is shown")
+        if read_the_news and sent.get("key_themes"):
+            rec_lines.append(f"- **Key Themes:** {', '.join(str(theme) for theme in sent['key_themes'])}")
         rec_lines.extend([
             f"- **Base Case Summary:** {item.get('base_case_summary', 'N/A')}",
             str(item.get("narrative_analysis") or ""),
@@ -1747,8 +1632,8 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
     """Part 03: Financial Statements & SEC EDGAR Filings."""
     sec_fin = snapshot.sec_financials
     fin = snapshot.financials
-    quant = (snapshot.latest_analysis or {}).get("quant_signals", {})
-    piotroski = quant.get("piotroski_breakdown") or {}
+    quant = fields_of_detail(snapshot.latest_analysis)
+    piotroski = quant.section("piotroski_breakdown")
 
     lines = [
         f"# {snapshot.ticker} Financial Statements & Regulatory Filings",
@@ -1833,7 +1718,7 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
                         lines.append(f"| {k} | {v} |")
                     lines.append("")
 
-    # Fallback to rich quantitative financial statement tables from quant_signals
+    # The figures of our own analysis
     if quant:
         lines.extend([
             "## Quantitative Financial Performance & Capital Health",
@@ -1841,29 +1726,29 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
             "### Operating Performance & Cash Flow Quality",
             "| Metric | Value | Institutional Interpretation |",
             "| :--- | :--- | :--- |",
-            f"| **Revenue Growth (YoY)** | `{_present(quant.get('revenue_growth_yoy_pct'))}%` | Top-line expansion rate |",
-            f"| **Net Income Growth (YoY)** | `{_present(quant.get('net_income_growth_yoy_pct'))}%` | GAAP bottom-line earnings growth |",
-            f"| **ROIC (Return on Invested Capital)** | `{_present(quant.get('roic_pct'))}%` | Capital deployment efficiency |",
-            f"| **Free Cash Flow Margin** | `{_present(quant.get('fcf_margin_pct'))}%` | FCF as % of revenues |",
-            f"| **Free Cash Flow Yield** | `{_present(quant.get('fcf_yield_pct'))}%` | Cash generated per market cap |",
-            f"| **FCF 3-Year CAGR** | `{_present(quant.get('fcf_cagr_3y'))}%` | Multi-year cash generation trajectory |",
-            f"| **OCF to Net Income Ratio** | `{_present(quant.get('ocf_to_net_income'))}` | Earnings quality / accrual check |",
+            f"| **Revenue Growth (YoY)** | `{quant.get('revenue_growth_yoy_pct', 'N/A')}%` | Top-line expansion rate |",
+            f"| **Net Income Growth (YoY)** | `{quant.get('net_income_growth_yoy_pct', 'N/A')}%` | GAAP bottom-line earnings growth |",
+            f"| **ROIC (Return on Invested Capital)** | `{quant.get('roic_pct', 'N/A')}%` | Capital deployment efficiency |",
+            f"| **Free Cash Flow Margin** | `{quant.get('fcf_margin_pct', 'N/A')}%` | FCF as % of revenues |",
+            f"| **Free Cash Flow Yield** | `{quant.get('fcf_yield_pct', 'N/A')}%` | Cash generated per market cap |",
+            f"| **FCF 3-Year CAGR** | `{quant.get('fcf_cagr_3y', 'N/A')}%` | Multi-year cash generation trajectory |",
+            f"| **OCF to Net Income Ratio** | `{quant.get('ocf_to_net_income', 'N/A')}` | Earnings quality / accrual check |",
             "",
             "### Solvency & Balance Sheet Strength",
             "| Solvency Metric | Value | Benchmark / Health |",
             "| :--- | :--- | :--- |",
-            f"| **Net Debt / EBITDA** | `{_present(quant.get('net_debt_ebitda'))}x` | Leverage multiple (< 2.5x healthy) |",
-            f"| **Interest Coverage** | `{_present(quant.get('interest_coverage'))}x` | Operating profit to interest expense |",
-            f"| **Debt to Equity (D/E)** | `{_present(quant.get('de_ratio_pct'))}%` | Capital structure ratio |",
-            f"| **Current Ratio** | `{_present(quant.get('current_ratio'))}x` | Short-term liquidity buffer |",
-            f"| **Debt Quality Score** | `{_present(quant.get('debt_quality_score'))} / 100` | Proprietary debt distress model |",
-            f"| **Solvency Score** | `{_present(quant.get('solvency_score'))} / 100` | Aggregate balance sheet score |",
+            f"| **Net Debt / EBITDA** | `{quant.get('net_debt_ebitda', 'N/A')}x` | Leverage multiple (< 2.5x healthy) |",
+            f"| **Interest Coverage** | `{quant.get('interest_coverage', 'N/A')}x` | Operating profit to interest expense |",
+            f"| **Debt to Equity (D/E)** | `{quant.get('de_ratio_pct', 'N/A')}%` | Capital structure ratio |",
+            f"| **Current Ratio** | `{quant.get('current_ratio', 'N/A')}x` | Short-term liquidity buffer |",
+            f"| **Debt Quality Score** | `{quant.get('debt_quality_score', 'N/A')} / 100` | Proprietary debt distress model |",
+            f"| **Solvency Score** | `{quant.get('solvency_score', 'N/A')} / 100` | Aggregate balance sheet score |",
             "",
         ])
 
         if piotroski:
             lines.extend([
-                f"### Piotroski F-Score Structural Forensic (`{_present(piotroski.get('f_score'))} / 9`)",
+                f"### Piotroski F-Score Structural Forensic (`{f_score_text(piotroski)}`)",
                 "| Audit Dimension | Test Criteria | Result |",
                 "| :--- | :--- | :--- |",
                 f"| **Profitability** | Positive Return on Assets (ROA > 0) | `{_piotroski_status(piotroski.get('roa_positive'))}` |",
@@ -1879,13 +1764,13 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
             ])
 
         # GAAP vs Non-GAAP Operating Margins & Damodaran Synthetic Credit Benchmark
-        gaap_m = _format_margin_item(_gaap_margin_label(quant.get("gaap_operating_margin")), quant.get("gaap_operating_margin"))
-        non_gaap_m = _format_margin_item("Non-GAAP Operating Margin", quant.get("non_gaap_operating_margin"))
-        hist_m = _format_margin_item("Historical GAAP Operating Margin", quant.get("historical_gaap_operating_margin"))
-        prov_m = _format_margin_item("Provider EBIT Margin", quant.get("provider_ebit_margin"))
-        mb_dict = quant.get("metric_basis") if isinstance(quant.get("metric_basis"), dict) else {}
-        rev_dcf_fin = quant.get("reverse_dcf_result") or {}
-        dcf_fin = quant.get("dcf_result") or {}
+        gaap_m = _gaap_margin_line(quant)
+        non_gaap_m = _margin_line("Non-GAAP Operating Margin", quant.section("non_gaap_operating_margin"))
+        hist_m = _margin_line("Historical GAAP Operating Margin", quant.section("historical_gaap_operating_margin"))
+        prov_m = _margin_line("Provider EBIT Margin", quant.section("provider_ebit_margin"))
+        mb_dict = quant.get("metric_basis", {})
+        rev_dcf_fin = quant.section("reverse_dcf_result")
+        dcf_fin = quant.section("dcf_result")
         credit_src = rev_dcf_fin if rev_dcf_fin.get("synthetic_credit_rating") else dcf_fin
         if gaap_m or non_gaap_m or hist_m or prov_m or credit_src.get("synthetic_credit_rating"):
             lines.append("### Margin Reconciliation & Synthetic Credit Profile")
@@ -1899,7 +1784,7 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
                     "- **Metric Basis Metadata:** `" + ", ".join(f"{k}={v}" for k, v in mb_dict.items() if v) + "`"
                 )
             if credit_src.get("synthetic_credit_rating"):
-                debt_and_tax = _debt_and_tax(credit_src)
+                debt_and_tax = _debt_and_tax(rev_dcf_fin, dcf_fin)
                 tax_str = f" | {debt_and_tax}" if debt_and_tax else ""
                 lines.append(
                     f"- **Damodaran Synthetic Credit Rating:** `{credit_src.get('synthetic_credit_rating')}` | "
@@ -1912,35 +1797,29 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
         lines.extend(_format_forensics_lines(quant.get("sloan_accrual"), quant.get("dupont_breakdown")))
 
         # 3-Year Historical Revenue / Margin / R&D / SG&A / ROIC / FCF / CapEx Trajectory
-        hist_3y = (
-            rev_dcf_fin.get("historical_financials_3y")
-            or dcf_fin.get("historical_financials_3y")
-            or quant.get("historical_financials_3y")
-            or []
-        )
-        if isinstance(hist_3y, list) and hist_3y:
+        hist_3y = rev_dcf_fin.get("historical_financials_3y", [])
+        if hist_3y:
             lines.extend([
                 "### 3-Year Historical Financial Trajectory",
                 "| Fiscal Year | Revenue | YoY Growth | Gross Margin | EBIT | EBIT Margin | R&D % | SG&A % | CapEx | CapEx/D&A | FCF | Reinvestment Phase |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
             ])
             ccy = _currency_prefix(snapshot)
             for yr in hist_3y:
-                if isinstance(yr, dict):
-                    lines.append(
-                        f"| `{yr.get('fiscal_year', 'N/A')}` | "
-                        f"`{_fmt_num(yr.get('revenue'), prefix=ccy)}` | "
-                        f"`{_fmt_num(yr.get('revenue_growth_pct'), suffix='%')}` | "
-                        f"`{_fmt_num(yr.get('gross_margin_pct'), suffix='%')}` | "
-                        f"`{_fmt_num(yr.get('ebit'), prefix=ccy)}` | "
-                        f"`{_fmt_num(yr.get('ebit_margin_pct'), suffix='%')}` | "
-                        f"`{_fmt_num(yr.get('rd_pct_of_rev'), suffix='%')}` | "
-                        f"`{_fmt_num(yr.get('sga_pct_of_rev'), suffix='%')}` | "
-                        f"`{_fmt_num(yr.get('capex'), prefix=ccy)}` | "
-                        f"`{_fmt_num(yr.get('capex_to_depreciation_ratio'), suffix='x')}` | "
-                        f"`{_fmt_num(yr.get('fcf'), prefix=ccy)}` | "
-                        f"`{yr.get('reinvestment_lifecycle_phase', 'N/A')}` |"
-                    )
+                lines.append(
+                    f"| `{yr.get('fiscal_year', 'N/A')}` | "
+                    f"`{_fmt_num(yr.get('revenue'), prefix=ccy)}` | "
+                    f"`{_fmt_num(yr.get('revenue_growth_pct'), suffix='%')}` | "
+                    f"`{_fmt_num(yr.get('gross_margin_pct'), suffix='%')}` | "
+                    f"`{_fmt_num(yr.get('ebit'), prefix=ccy)}` | "
+                    f"`{_fmt_num(yr.get('ebit_margin_pct'), suffix='%')}` | "
+                    f"`{_fmt_num(yr.get('rd_pct_of_rev'), suffix='%')}` | "
+                    f"`{_fmt_num(yr.get('sga_pct_of_rev'), suffix='%')}` | "
+                    f"`{_fmt_num(yr.get('capex'), prefix=ccy)}` | "
+                    f"`{_fmt_num(yr.get('capex_to_depreciation_ratio'), suffix='x')}` | "
+                    f"`{_fmt_num(yr.get('fcf'), prefix=ccy)}` | "
+                    f"`{yr.get('reinvestment_lifecycle_phase', 'N/A')}` |"
+                )
             lines.append("")
 
     if not sec_fin and not fin and not quant:
@@ -1949,14 +1828,20 @@ def format_financials(snapshot: EquityCorpusSnapshot) -> str:
     return "\n".join(lines)
 
 
+def _insider_trades(insider: Fields, kind: str) -> str:
+    """No filing that could be read is not the same as no trade."""
+    if insider.get("data_status") not in ("available", "partial"):
+        return "`N/A`"
+    return f"`{insider[f'{kind}_count_90d']}` transactions (Total: `${insider[f'{kind}_value_usd_str']}`)"
+
+
 def format_insider_ownership(snapshot: EquityCorpusSnapshot) -> str:
     """Part 04: Form 4 Insider Trades, SQLite 180D Insider Intelligence & Conviction."""
     sec_insider = snapshot.sec_insider_trades
     insider_db = snapshot.insider_db or snapshot.insider_filings
-    quant = (snapshot.latest_analysis or {}).get("quant_signals", {})
-    insider_conv = quant.get("insider_conviction") or {}
-    smart_money = quant.get("smart_money_flags") or {}
-    ccy = _currency_prefix(snapshot)
+    quant = fields_of_detail(snapshot.latest_analysis)
+    insider_conv = quant.section("insider_conviction")
+    smart_money = quant.section("smart_money_flags")
 
     lines = [
         f"# {snapshot.ticker} Insider Transactions & Management Conviction",
@@ -2086,14 +1971,14 @@ def format_insider_ownership(snapshot: EquityCorpusSnapshot) -> str:
             "### Institutional & Insider Ownership Breakdown",
             f"- **Institutional Ownership:** `{smart_money.get('institutional_ownership_pct', 'N/A')}%`",
             f"- **Insider Ownership:** `{smart_money.get('insider_ownership_pct', 'N/A')}%`",
-            f"- **Short Interest:** `{smart_money.get('short_interest_pct', 'N/A')}%` (Short Squeeze Risk: `{'YES' if smart_money.get('short_squeeze_risk') else 'NO'}`)",
-            f"- **Overall Smart Money Signal:** `{smart_money.get('overall_smart_money_flag') or smart_money.get('insider_signal') or 'neutral'}`",
+            f"- **Short Interest:** `{smart_money.get('short_interest_pct', 'N/A')}%` (Short Squeeze Risk: `{'YES' if smart_money.get('short_squeeze_risk') else 'NO' if smart_money.get('short_interest_pct') is not None else 'N/A'}`)",
+            f"- **Overall Smart Money Signal:** `{smart_money.get('overall_smart_money_flag', 'N/A')}`",
             "",
             "### 90-Day Insider Trading Activity (Quant Audited)",
-            f"- **Open Market Purchases (Code P):** `{insider_conv.get('open_market_p_count_90d', 0)}` transactions (Total: `${insider_conv.get('open_market_p_value_usd_str', '0.00')}`)",
-            f"- **Open Market Sales (Code S):** `{insider_conv.get('open_market_s_count_90d', 0)}` transactions (Total: `${insider_conv.get('open_market_s_value_usd_str', '0.00')}`)",
-            f"- **Rule 10b5-1 Planned Sales:** `{insider_conv.get('rule_10b5_1_s_count_90d', 0)}` transactions (Total: `${insider_conv.get('rule_10b5_1_s_value_usd_str', '0.00')}`)",
-            f"- **Signal Status:** `{insider_conv.get('status', 'neutral_no_signal')}` (Confidence: `{insider_conv.get('signal_confidence', 'moderate')}`)",
+            f"- **Open Market Purchases (Code P):** {_insider_trades(insider_conv, 'open_market_p')}",
+            f"- **Open Market Sales (Code S):** {_insider_trades(insider_conv, 'open_market_s')}",
+            f"- **Rule 10b5-1 Planned Sales:** {_insider_trades(insider_conv, 'rule_10b5_1_s')}",
+            f"- **Signal Status:** `{insider_conv.get('status', 'N/A')}` (Confidence: `{insider_conv.get('signal_confidence', 'N/A')}`)",
             "",
         ])
 
@@ -2326,8 +2211,7 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
     opt = snapshot.options_chain or {}
     mp = snapshot.max_pain or {}
     pcr = snapshot.put_call_ratios or {}
-    quant = (snapshot.latest_analysis or {}).get("quant_signals", {})
-    rev_dcf = quant.get("reverse_dcf_result") or {}
+    rev_dcf = fields_of_detail(snapshot.latest_analysis).section("reverse_dcf_result")
     ccy = _currency_prefix(snapshot)
 
     # 1. Consensus Resolution & Upcoming/Surprise Earnings
@@ -2653,14 +2537,14 @@ def format_price_and_notes(snapshot: EquityCorpusSnapshot) -> str:
     ]
 
     ohlcv = snapshot.ohlcv_summary
-    quant = (snapshot.latest_analysis or {}).get("quant_signals", {})
-    tactical = quant.get("tactical_setup") or {}
+    quant = fields_of_detail(snapshot.latest_analysis)
+    tactical = quant.section("tactical_setup")
     ccy = _currency_prefix(snapshot)
 
     lines.append("## 1. Market Price Telemetry")
     if ohlcv:
         lines.extend([
-            f"- **Analysis Close Price:** `{ccy}{ohlcv.get('analysis_price', ohlcv.get('current_price', 'N/A'))}` (as of `{ohlcv.get('analysis_price_as_of', 'N/A')}`)",
+            f"- **Analysis Close Price:** `{ccy}{_present(ohlcv.get('analysis_price', ohlcv.get('current_price')))}` (as of `{ohlcv.get('analysis_price_as_of', 'N/A')}`)",
             f"- **Price Source:** `{ohlcv.get('price_source', 'N/A')}`",
             f"- **Latest OHLCV Date:** `{ohlcv.get('latest_ohlcv_date', 'N/A')}`",
             f"- **Session Status:** `{ohlcv.get('market_session_status', 'N/A')}`",
@@ -2693,7 +2577,7 @@ def format_price_and_notes(snapshot: EquityCorpusSnapshot) -> str:
             )
         lines.append("")
     if quant:
-        price = quant.get("raw_analysis_price") or tactical.get("current_price", "N/A")
+        price = quant.get("raw_analysis_price", tactical.get("current_price", "N/A"))
         lines.extend([
             f"- **Analysis Price:** `{ccy}{price}`",
             f"- **50-Day Moving Average (SMA 50):** `{ccy}{tactical.get('sma_50', 'N/A')}`",
@@ -2822,18 +2706,17 @@ def format_price_and_notes(snapshot: EquityCorpusSnapshot) -> str:
 
 def format_structured_appendix(snapshot: EquityCorpusSnapshot) -> str:
     """Part 09: Structured Mathematical Appendix (JSON)."""
-    quant = (snapshot.latest_analysis or {}).get("quant_signals", {})
+    quant = fields_of_detail(snapshot.latest_analysis)
     resolved_insider = snapshot.insider_filings if snapshot.insider_filings is not None else snapshot.insider_db
     payload = {
         "ticker": snapshot.ticker,
         "market": snapshot.market,
         "snapshot_at": snapshot.snapshot_at,
         "metadata": snapshot.metadata,
-        "latest_scorecard": quant.get("deterministic_scorecard") or quant.get("scorecard"),
+        "latest_scorecard": quant.get("deterministic_scorecard"),
         "latest_dcf": {
             "reverse_dcf_result": quant.get("reverse_dcf_result"),
             "dcf_result": quant.get("dcf_result"),
-            "dcf_valuation": quant.get("dcf_valuation"),
         },
         "latest_tactical": quant.get("tactical_setup"),
         "valuation_targets": snapshot.valuation_targets,

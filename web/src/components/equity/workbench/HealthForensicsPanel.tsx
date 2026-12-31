@@ -1,10 +1,11 @@
+import type { PiotroskiBreakdownDTO } from '../../../api/types'
 import CapitalAllocationYieldMeter from '../CapitalAllocationYieldMeter'
 import { ContextTooltip } from '../../macro/explainer/ContextTooltip'
 import { formatPiotroskiScore } from '../piotroskiFormat'
-import type { CapitalQualityProps, PiotroskiProps, SectorKpisProps } from './types'
+import type { CapitalQualityProps, SectorKpisProps } from './types'
 
 interface HealthForensicsPanelProps {
-  piotroski?: PiotroskiProps | null
+  piotroski?: PiotroskiBreakdownDTO | null
   qualityMetrics?: CapitalQualityProps | null
   dividendYieldPct?: number | null
   netBuybackYieldPct?: number | null
@@ -43,7 +44,7 @@ export function HealthForensicsPanel({
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-slate-600 font-medium">Piotroski F-Score:</span>
                 <span className="px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800 text-xs font-bold border border-sky-200">
-                  {formatPiotroskiScore(piotroski as unknown as Record<string, unknown>)}
+                  {formatPiotroskiScore(piotroski)}
                 </span>
                 <span className="text-[11px] text-slate-500 font-semibold uppercase">
                   ({piotroski.status || 'AVAILABLE'})

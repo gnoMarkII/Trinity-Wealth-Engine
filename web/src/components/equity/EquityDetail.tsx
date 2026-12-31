@@ -8,7 +8,6 @@ import type {
   NasdaqConsensusResponseDTO,
   OptionsChainResponseDTO,
   OptionsMaxPainResponseDTO,
-  QuantSignalsDTO,
 } from '../../api/types'
 import { CompanyProfileCard } from './CompanyProfileCard'
 import ScoreRing from './ScoreRing'
@@ -313,7 +312,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
     )
   }
 
-  const quant: Partial<QuantSignalsDTO> = data.quant_signals || {}
+  const quant = data.quant_signals
   const resolvedCurrentPrice =
     quant.atomic_market_snapshot?.analysis_price ??
     quant.raw_analysis_price ??
@@ -325,7 +324,7 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
   const tactical = quant.tactical_setup
   const insider = quant.insider_conviction
   const falsifiers = quant.thesis_falsifiers || []
-  const evidenceSnapshot = (quant.evidence_snapshot ?? (data as EquityDetailDTO & { evidence_snapshot?: Record<string, unknown> | null }).evidence_snapshot) as Parameters<typeof EvidenceProvenanceDrawer>[0]['snapshot'] | undefined
+  const evidenceSnapshot = quant.evidence_snapshot
 
   return (
     <div className="animate-page-in space-y-8">
@@ -623,10 +622,10 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
 
             {/* 4-Pillars Investment Committee Scorecard */}
             <InstitutionalThesisCard
-              scorecard={scorecard as React.ComponentProps<typeof InstitutionalThesisCard>['scorecard']}
-              piotroski={quant.piotroski_breakdown as React.ComponentProps<typeof InstitutionalThesisCard>['piotroski']}
-              reverseDcf={reverseDcf as React.ComponentProps<typeof InstitutionalThesisCard>['reverseDcf']}
-              tactical={tactical as React.ComponentProps<typeof InstitutionalThesisCard>['tactical']}
+              scorecard={scorecard}
+              piotroski={quant.piotroski_breakdown}
+              reverseDcf={reverseDcf}
+              tactical={tactical}
               insider={insider}
               falsifiers={falsifiers}
               compactFalsifiersHref="#tier-5-falsifiers"

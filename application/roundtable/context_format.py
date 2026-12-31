@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 
 def _safe_str_dec(val: Any, places: str = "0.01") -> Optional[str]:
@@ -26,27 +26,6 @@ def _first_non_none(*values: Any) -> Any:
                 continue
             return v
     return None
-
-
-def _pick_subdict(qs: Dict[str, Any], detail: Dict[str, Any], key: str) -> Dict[str, Any]:
-    """Return populated dict checking quant_signals first, then top-level detail."""
-    v1 = qs.get(key) if isinstance(qs, dict) else None
-    if isinstance(v1, dict) and v1:
-        return v1
-    v2 = detail.get(key) if isinstance(detail, dict) else None
-    if isinstance(v2, dict) and v2:
-        return v2
-    return {}
-
-
-def _pick_list(qs: Dict[str, Any], detail: Dict[str, Any], key: str) -> List[Any]:
-    v1 = qs.get(key) if isinstance(qs, dict) else None
-    if isinstance(v1, list) and v1:
-        return v1
-    v2 = detail.get(key) if isinstance(detail, dict) else None
-    if isinstance(v2, list) and v2:
-        return v2
-    return []
 
 
 def _fmt_num(val: Any, suffix: str = "", places: str = "0.01") -> str:

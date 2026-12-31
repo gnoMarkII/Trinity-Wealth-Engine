@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 
 interface ScoreRingProps {
-  score: number | null
+  score?: number | null
   size?: number
   textSizeClass?: string
 }
 
 export default function ScoreRing({ score, size = 88, textSizeClass = 'text-2xl' }: ScoreRingProps) {
-  const isNull = score === null
+  const isNull = score == null
   const clamped = isNull ? 0 : Math.max(0, Math.min(100, score))
   const strokeWidth = 8
   const radius = (size - strokeWidth) / 2

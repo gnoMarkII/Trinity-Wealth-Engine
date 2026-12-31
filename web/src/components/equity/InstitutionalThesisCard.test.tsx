@@ -1,9 +1,11 @@
 import { render, screen } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import { InstitutionalThesisCard } from './InstitutionalThesisCard'
+import type { DeterministicScorecardDTO, InsiderConvictionDTO, PiotroskiBreakdownDTO, ReverseDCFResultDTO, TacticalSetupDTO, ThesisFalsifierDTO } from '../../api/types'
+import { parts } from '../../test/parts'
 
 describe('InstitutionalThesisCard', () => {
-  const mockScorecard = {
+  const mockScorecard = parts<DeterministicScorecardDTO>({
     core_conviction_score: 8.2,
     execution_readiness_score: 7.5,
     action_stance: 'ACCUMULATE_NOW' as const,
@@ -12,18 +14,18 @@ describe('InstitutionalThesisCard', () => {
     valuation_margin_score: 80,
     coverage_pct: 100,
     applicable_pillars_count: 4,
-  }
+  })
 
-  const mockPiotroski = {
+  const mockPiotroski = parts<PiotroskiBreakdownDTO>({
     f_score: 8,
-    profitability_points: 4,
-    leverage_liquidity_points: 2,
-    operating_efficiency_points: 2,
+    roa_positive: true, cfo_positive: true, delta_roa_positive: true, accrual_quality: true,
+    delta_leverage_improved: true, delta_liquidity_improved: false, no_share_dilution: true,
+    delta_gross_margin_improved: true, delta_asset_turnover_improved: true,
     is_eligible: true,
     status: 'available',
-  }
+  })
 
-  const mockReverseDcf = {
+  const mockReverseDcf = parts<ReverseDCFResultDTO>({
     target_price_12m: 95.5,
     upside_12m_pct: 19.4,
     intrinsic_value_today: 85.0,
@@ -31,9 +33,9 @@ describe('InstitutionalThesisCard', () => {
     solver_status: 'converged',
     status: 'available',
     is_eligible: true,
-  }
+  })
 
-  const mockTactical = {
+  const mockTactical = parts<TacticalSetupDTO>({
     price_stage: 'STAGE_2_MARKUP',
     current_price: 80.0,
     buy_zone_min: 76.0,
@@ -42,16 +44,16 @@ describe('InstitutionalThesisCard', () => {
     tactical_target_price: 98.0,
     tactical_risk_reward_ratio: 2.25,
     status: 'available',
-  }
+  })
 
-  const mockInsider = {
+  const mockInsider = parts<InsiderConvictionDTO>({
     status: 'bullish_cluster',
     data_status: 'available',
     open_market_p_count_90d: 3,
     c_suite_p_count: 2,
-  }
+  })
 
-  const mockFalsifiers = [
+  const mockFalsifiers = parts<ThesisFalsifierDTO[]>([
     {
       falsifier_id: 'TEST_MARGIN_FLOOR',
       metric_name: 'Operating Margin',
@@ -60,7 +62,7 @@ describe('InstitutionalThesisCard', () => {
       source_ref: 'json-pointer:///fixed_parameters/base_ebit_margin_pct',
       narrative_explanation: 'Operating margin breakdown falsifier',
     },
-  ]
+  ])
 
   it('renders Action Stance and Dual Scores correctly', () => {
     render(
@@ -102,7 +104,7 @@ describe('InstitutionalThesisCard', () => {
   })
 
   it('scores a partial Piotroski out of the criteria that were tested', () => {
-    const partial = {
+    const partial: PiotroskiBreakdownDTO = {
       ...mockPiotroski,
       f_score: 6,
       roa_positive: true, cfo_positive: true, delta_roa_positive: true, accrual_quality: true,
@@ -114,12 +116,12 @@ describe('InstitutionalThesisCard', () => {
   })
 
   it('counts Piotroski sub-scores from the stored criteria when the sums are absent', () => {
-    const stored = {
+    const stored = parts<PiotroskiBreakdownDTO>({
       f_score: 4, is_eligible: true, status: 'available',
       roa_positive: true, cfo_positive: true, delta_roa_positive: false, accrual_quality: false,
       delta_leverage_improved: true, delta_liquidity_improved: false, no_share_dilution: true,
       delta_gross_margin_improved: false, delta_asset_turnover_improved: false,
-    }
+    })
     render(<InstitutionalThesisCard scorecard={mockScorecard} piotroski={stored} />)
     expect(screen.getByText('4 / 9')).toBeInTheDocument()
     expect(screen.getByText('Prof: 2/4 | Lev: 2/3 | Eff: 0/2')).toBeInTheDocument()

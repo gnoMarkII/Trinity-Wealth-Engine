@@ -1,9 +1,11 @@
 import { render, screen } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import TacticalFlowMatrixCard from './TacticalFlowMatrixCard'
+import type { InsiderConvictionDTO, TacticalSetupDTO } from '../../api/types'
+import { parts } from '../../test/parts'
 
 describe('TacticalFlowMatrixCard', () => {
-  const mockTactical = {
+  const mockTactical = parts<TacticalSetupDTO>({
     price_stage: 'STAGE_2_MARKUP',
     atr_14: 3.25,
     key_support_level: 154.46,
@@ -14,18 +16,18 @@ describe('TacticalFlowMatrixCard', () => {
     tactical_target_price: 169.91,
     tactical_risk_reward_ratio: 0.24,
     horizon_timeframe: '1-3M',
-    status: 'AVAILABLE',
-  }
+    status: 'available',
+  })
 
-  const mockInsider = {
+  const mockInsider = parts<InsiderConvictionDTO>({
     status: 'neutral_no_signal',
-    data_status: 'ok',
+    data_status: 'available',
     open_market_p_count_90d: 0,
     open_market_p_value_usd: 0,
     open_market_s_count_90d: 2,
     open_market_s_value_usd: 500000,
     c_suite_p_count: 0,
-  }
+  })
 
   const mockSmartMoney = {
     overall_smart_money_flag: 'neutral' as const,
