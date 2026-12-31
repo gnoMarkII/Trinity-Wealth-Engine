@@ -74,7 +74,8 @@ describe('ArenaCity', () => {
   it('storms after a market event until the user picks another sky, and flies the news', async () => {
     render(<Page weather={{ storm: true, headline: 'ตลาดแกว่งแรง' }} />)
     expect(await screen.findByRole('button', { name: 'พายุ' })).toHaveAttribute('aria-pressed', 'true')
-    expect(city.setMood).toHaveBeenLastCalledWith('storm')
+    // The buttons can be on the page a moment before the city is told
+    await waitFor(() => expect(city.setMood).toHaveBeenLastCalledWith('storm'))
     expect(city.setHeadline).toHaveBeenLastCalledWith('ตลาดแกว่งแรง')
     await userEvent.click(screen.getByRole('button', { name: 'กลางวัน' }))
     expect(city.setMood).toHaveBeenLastCalledWith('day')
