@@ -13,15 +13,6 @@ _embedding_model_lock = threading.Lock()
 _ENABLE_NEWS_EMBEDDINGS = os.getenv("ENABLE_NEWS_EMBEDDINGS", "false").lower() == "true"
 
 
-def register_embedding_similarity_provider(
-    provider: Optional[Callable[[List[str]], List[List[float]]]]
-) -> None:
-    """Register an optional similarity matrix provider from outer adapter layers."""
-    global _embedding_similarity_provider
-    with _embedding_model_lock:
-        _embedding_similarity_provider = provider
-
-
 def _get_embedding_model():
     if not _ENABLE_NEWS_EMBEDDINGS:
         return None

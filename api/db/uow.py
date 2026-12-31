@@ -133,24 +133,6 @@ class DbUnitOfWork:
         return self._earnings_call_workflow
 
     @property
-    def macro_exports(self):
-        """Connection-bound :class:`MacroExportRepositoryPort` adapter."""
-        if getattr(self, "_macro_exports", None) is None:
-            from api.db.adapters import SqliteMacroExportRepositoryAdapter
-
-            self._macro_exports = SqliteMacroExportRepositoryAdapter(conn=self.conn)
-        return self._macro_exports
-
-    @property
-    def equity_exports(self):
-        """Connection-bound :class:`EquityExportRepositoryPort` adapter."""
-        if getattr(self, "_equity_exports", None) is None:
-            from api.db.adapters import SqliteEquityExportRepositoryAdapter
-
-            self._equity_exports = SqliteEquityExportRepositoryAdapter(conn=self.conn)
-        return self._equity_exports
-
-    @property
     def roundtable(self):
         """Connection-bound :class:`RoundtableSessionRepoPort` adapter."""
         if getattr(self, "_roundtable", None) is None:

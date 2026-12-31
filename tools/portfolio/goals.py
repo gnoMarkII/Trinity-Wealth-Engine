@@ -43,10 +43,6 @@ _GOALS_LOCK_PATH = str(GOALS_PATH) + ".lock"
 _goals_lock = FileLock(_GOALS_LOCK_PATH, timeout=_LOCK_TIMEOUT)
 
 
-def _get_goals_filepath() -> Path:
-    return GOALS_PATH
-
-
 def _atomic_write_goals(serialized: str) -> None:
     _atomic_write_to(GOALS_PATH, serialized)
 

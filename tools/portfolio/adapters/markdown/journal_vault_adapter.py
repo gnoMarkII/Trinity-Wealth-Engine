@@ -22,11 +22,6 @@ _JOURNAL_BLOCK_RE = re.compile(
 )
 
 
-def _inject_journal_wikilinks(content: str) -> str:
-    """Backward-compatible wrapper for the portable journal renderer."""
-    return inject_journal_links(content, vault_root=get_vault_path())
-
-
 class JournalVaultAdapter(TradeJournalPort):
     """Obsidian Markdown Vault adapter for Trade Journal."""
 

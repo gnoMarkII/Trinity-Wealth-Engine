@@ -221,12 +221,6 @@ def get_run(conn: sqlite3.Connection, run_id: str) -> Optional[EarningsCallRunDT
     return _row_to_run_dto(row) if row else None
 
 
-def get_run_by_source_key(conn: sqlite3.Connection, source_key: str) -> Optional[EarningsCallRunDTO]:
-    cur = conn.execute("SELECT * FROM earnings_call_runs WHERE source_key = ?", (source_key,))
-    row = cur.fetchone()
-    return _row_to_run_dto(row) if row else None
-
-
 def list_runs_by_ticker(
     conn: sqlite3.Connection,
     ticker: str,

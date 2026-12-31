@@ -262,11 +262,6 @@ def _clip_preserving_marker_status(text: str, max_chars: int) -> Tuple[str, bool
     return clean[: max(0, max_chars - 1)].rstrip() + "…", True
 
 
-def _clip_preserving_marker(text: str, max_chars: int) -> str:
-    clipped_text, _ = _clip_preserving_marker_status(text, max_chars)
-    return clipped_text
-
-
 def _parse_curated_equity_text(
     equity_text: str,
 ) -> Tuple[Optional[str], List[Tuple[str, Dict[str, str]]]]:
@@ -357,18 +352,6 @@ def _render_ticker_sections_with_status(
             allocated.append(s)
     joined_clipped, join_c = _clip_preserving_marker_status("\n\n".join(allocated), char_limit)
     return joined_clipped, bool(any_clipped or join_c)
-
-
-def _render_ticker_sections(
-    ticker_blocks: Sequence[Tuple[str, Dict[str, str]]],
-    section_keys: Sequence[str],
-    *,
-    char_limit: int,
-) -> str:
-    rendered, _ = _render_ticker_sections_with_status(
-        ticker_blocks, section_keys, char_limit=char_limit
-    )
-    return rendered
 
 
 _NUM_VALUE_RE = re.compile(r"^-?\d+(?:,\d{3})*(?:\.\d+)?")
@@ -1457,4 +1440,3 @@ def get_ordered_guru_speakers(packet: FrozenContextPacket) -> List[str]:
         for spec in sorted(resolve_personas_from_packet(packet), key=lambda s: s.debate_order)
         if spec.speaker_id != SpeakerId.HERMES_MODERATOR and spec.enabled
     ]
-

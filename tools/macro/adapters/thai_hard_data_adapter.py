@@ -949,16 +949,6 @@ class ThaiHardDataAdapter:
         self._records[series_id] = rec
         return rec
 
-    def get_hard_data_gaps(self) -> list[str]:
-        gaps = []
-        gdp = self.get_thai_gdp_status()
-        if not gdp.is_verified or gdp.value is None:
-            gaps.append(f"{gdp.indicator_name} ({gdp.source_authority})")
-        cpi = self.get_thai_cpi_status()
-        if not cpi.is_verified or cpi.value is None:
-            gaps.append(f"{cpi.indicator_name} ({cpi.source_authority})")
-        return gaps
-
     def _add_gdp(self, today_str: str, observables: list[MarketObservable]) -> ThaiHardDataRecord:
         # 1. Real GDP
         gdp = self.get_thai_gdp_status()

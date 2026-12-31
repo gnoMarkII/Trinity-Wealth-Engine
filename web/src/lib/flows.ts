@@ -1,5 +1,5 @@
 // Single source of truth ของ flow/scope ทั้งหมดฝั่ง UI — เดิม label/options ซ้ำกันใน
-// KanbanCardModal, EditTemplateModal, AddCardDropdown, KanbanHeader, AgentStatusPanel
+// KanbanCardModal, EditTemplateModal, AddCardDropdown, KanbanHeader
 // เพิ่ม flow ใหม่ในอนาคตแก้ไฟล์นี้ที่เดียว ทุกจุดใช้ fallback เป็นค่า flow ดิบ ไม่มีทาง "หาย"
 
 export interface FlowOption {

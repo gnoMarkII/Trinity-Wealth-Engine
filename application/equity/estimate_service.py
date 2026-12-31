@@ -161,13 +161,6 @@ class EstimateLedgerApplicationService:
         clean_ticker = ticker.strip().upper()
         return [r for r in self._ledger if r.ticker == clean_ticker]
 
-    def record_estimate(self, record: EstimateRecord) -> None:
-        """Appends a new estimate record and persists to durable storage."""
-        if self._ledger_repository is not None:
-            self._ledger_repository.save_estimate_record(record.to_dict())
-        self._ledger.append(record)
-        self._persist_to_storage()
-
     def record_revision(
         self,
         revised_record: EstimateRecord,

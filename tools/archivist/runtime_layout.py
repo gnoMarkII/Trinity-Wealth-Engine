@@ -147,15 +147,3 @@ def runtime_layout(
     identity = vault_id(root)
     runtime = runtime_root_for(root, runtime_base, create=create)
     return VaultRuntimeLayout(vault_root=root, root=runtime, vault_id=identity)
-
-
-def assert_runtime_parity(vault_root: str | Path, *runtime_roots: str | Path) -> Path:
-    """Fail closed if callers point at different runtime roots."""
-
-    expected = runtime_root_for(vault_root)
-    resolved = {Path(value).resolve() for value in runtime_roots if value is not None}
-    if resolved and (resolved != {expected}):
-        raise RuntimeLayoutError(
-            f"runtime root mismatch for Vault {Path(vault_root).resolve()}: expected {expected}, got {sorted(map(str, resolved))}"
-        )
-    return expected

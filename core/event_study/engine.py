@@ -165,28 +165,6 @@ class EventStudyEngine:
         )
 
     @classmethod
-    def _compute_single_event(
-        cls,
-        event_id: str,
-        event_date: str,
-        description: Optional[str],
-        bars: List[DailyPriceBar],
-        bar_dates: List[str],
-        horizons: List[int],
-        max_horizon: int,
-    ) -> Optional[EventInstanceResult]:
-        computed = cls._compute_single_event_with_raw(
-            event_id=event_id,
-            event_date=event_date,
-            description=description,
-            bars=bars,
-            bar_dates=bar_dates,
-            horizons=horizons,
-            max_horizon=max_horizon,
-        )
-        return computed[0] if computed is not None else None
-
-    @classmethod
     def _compute_single_event_with_raw(
         cls,
         event_id: str,

@@ -21,13 +21,6 @@ from tools.portfolio.ports.performance_port import PerformanceRepositoryPort
 from tools.portfolio.ports.journal_port import TradeJournalPort
 from tools.portfolio.ports.price_port import MarketPricePort
 
-def _require_fx(state: PortfolioState) -> float:
-    fx = state.fx_rates.get("USDTHB")
-    if fx is None or fx <= 0:
-        raise ValueError("ไม่พบ fx_rates.USDTHB ที่ valid ใน portfolio")
-    return fx
-
-
 class PortfolioService:
     """Unified Orchestrator Facade implementing Hexagonal Architecture for Portfolio Management."""
 

@@ -9,7 +9,6 @@ vi.mock('../../api/client', () => ({
     getTransactions: vi.fn(),
     updateTransactionNote: vi.fn(),
     editTransaction: vi.fn(),
-    deleteTransaction: vi.fn(),
     voidTransaction: vi.fn(),
     getFxRate: vi.fn(),
     getPvdDocumentUrl: vi.fn(() => '/pvd-document'),

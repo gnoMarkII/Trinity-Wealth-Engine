@@ -136,30 +136,6 @@ def apply_contradiction_findings(findings: list[ContradictionFinding], direction
                 target_dir.conviction_level = "medium"
 
 
-def validate_gold_contradiction(direction: Any) -> list[ContradictionFinding]:
-    findings = check_gold_contradiction(direction)
-    apply_contradiction_findings(findings, direction)
-    return findings
-
-
-def validate_us_equity_contradiction(direction: Any) -> list[ContradictionFinding]:
-    findings = check_us_equity_contradiction(direction)
-    apply_contradiction_findings(findings, direction)
-    return findings
-
-
-def validate_regime_contradiction(direction: Any) -> list[ContradictionFinding]:
-    findings = check_regime_contradiction(direction)
-    apply_contradiction_findings(findings, direction)
-    return findings
-
-
-def validate_barbell_contradiction(direction: Any) -> list[ContradictionFinding]:
-    findings = check_barbell_contradiction(direction)
-    apply_contradiction_findings(findings, direction)
-    return findings
-
-
 def validate_all_contradictions(direction: Any) -> list[ContradictionFinding]:
     """Run all contradiction validation checks and apply decisions."""
     findings: list[ContradictionFinding] = []

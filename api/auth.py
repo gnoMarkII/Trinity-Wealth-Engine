@@ -173,11 +173,6 @@ def require_session(request: Request) -> AuthenticatedPrincipal:
         raise HTTPException(status_code=401, detail="session ไม่ถูกต้อง")
 
 
-def get_authenticated_principal(principal: AuthenticatedPrincipal = Depends(require_session)) -> AuthenticatedPrincipal:
-    """Dependency for routes requiring trusted identity context."""
-    return principal
-
-
 def get_session_id(principal: AuthenticatedPrincipal = Depends(require_session)) -> str:
     """Extract authenticated session ID for session-bound operations."""
     return principal.session_id

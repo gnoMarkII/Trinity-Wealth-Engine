@@ -21,14 +21,6 @@ class ActiveAgentStatusDTO(BaseModel):
     job_id: Optional[str] = None
 
 
-class JobLogEntryDTO(BaseModel):
-    seq: int
-    node_name: Optional[str] = None
-    content: str
-    role: str = "reply"
-    label: Optional[str] = None
-
-
 class SpecialistOutputDTO(BaseModel):
     node_name: str
     label: str
@@ -129,5 +121,3 @@ class NewsFunnelFilteredItemDTO(BaseModel):
     triage_reasoning: Optional[str] = None
     error_msg: Optional[str] = None
     ingested_at: Optional[str] = None
-
-

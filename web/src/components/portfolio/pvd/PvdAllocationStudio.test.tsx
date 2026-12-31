@@ -17,7 +17,6 @@ vi.mock('../../../api/client', () => ({
     exportPvdToNotebookLM: vi.fn(),
     getLatestPvdNotebookLMExport: vi.fn(),
     getPvdNotebookLMExport: vi.fn(),
-    retryPvdNotebookLMExport: vi.fn(),
   },
 }))
 

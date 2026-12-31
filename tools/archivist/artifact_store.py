@@ -235,9 +235,3 @@ class DurableArtifactStore:
             companions=companions,
             manifest=manifest,
         )
-
-    def list_revisions(self, note_id: str) -> list[str]:
-        note_dir = self._revision_dir(note_id, "_list").parent
-        if not note_dir.is_dir():
-            return []
-        return sorted(item.name for item in note_dir.iterdir() if item.is_dir())

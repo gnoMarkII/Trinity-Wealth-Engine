@@ -53,14 +53,6 @@ class RssNewsDiscoveryAdapter(TickerNewsPort):
             logger.debug("RSS feed fetch failed for %s from %s: %s", symbol, url, exc)
             return "", "feed_unavailable"
 
-    def _fetch_rss_text(self, symbol: str) -> Tuple[str, str]:
-        """Fetch primary Google RSS XML text. Returns (xml_text, status_str)."""
-        if self._fixture_path and self._fixture_path.exists():
-            return self._fixture_path.read_text(encoding="utf-8"), "ok"
-
-        url = GOOGLE_NEWS_RSS_URL.format(symbol=symbol)
-        return self._fetch_url(url, symbol)
-
     def _parse_candidates(
         self,
         xml_text: str,

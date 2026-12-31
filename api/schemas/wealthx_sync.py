@@ -77,16 +77,6 @@ class WealthXCommitResponseDTO(BaseModel):
     state: ActualPortfolioStateDTO
 
 
-class WealthXWarningItemDTO(BaseModel):
-    message_id: str = ""
-    attachment_id: str = ""
-    subject: str = ""
-    filename: str = ""
-    received_at: str = ""
-    reason: str
-    can_preview: bool = False
-
-
 class WealthXPdfRequestDTO(BaseModel):
     message_id: str
     attachment_id: str

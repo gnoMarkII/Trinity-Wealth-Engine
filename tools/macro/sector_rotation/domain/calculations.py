@@ -392,11 +392,6 @@ def _returns(
     return _return_metrics(sector, benchmark, grid)[0]
 
 
-def _absolute_returns(series: Mapping[str, float], sessions: Optional[Sequence[str]] = None) -> dict[str, Optional[float]]:
-    grid = list(sessions or sorted(series))
-    return _return_metrics(series, None, grid)[0]
-
-
 def build_snapshot(prices: Mapping[str, Mapping[str, float] | None], *, reasons: Mapping[str, str] | None = None, expected_sessions: Optional[Sequence[str]] = None) -> SectorRotationSnapshot:
     """Build a stable snapshot from adjusted closes; dates must already be cutoff-filtered."""
     clean = normalize_price_inputs(prices)

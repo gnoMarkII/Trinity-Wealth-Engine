@@ -432,30 +432,3 @@ def generate_news_radar_daily() -> str:
     except Exception as e:
         log.error("Error generating news radar: %e", e)
         return f"Error: ไม่สามารถสร้าง News Radar ได้ ({str(e)})"
-
-
-def ingest_news_candidates(candidates: list) -> List[Dict[str, Any]]:
-    """แปลง Terminal V2 NewsCandidate ให้เข้าสู่รูปแบบ Candidate Dictionary ของ News Radar Funnel.
-
-    ใช้สำหรับเชื่อมต่อผลการค้นพบข่าวของ Terminal V2 เข้ากับจุดต่อเดิมของ News Radar โดยคงระบบ
-    Human-in-the-loop และการ dedup เดิมไว้ ไม่สร้างระบบเขียนข่าวหรือ workflow อนุมัติซ้ำ
-    """
-    fetched_urls = _find_fetched_urls(getattr(item, "article_url", "") for item in candidates)
-    normalized = []
-    for item in candidates:
-        headline = getattr(item, "headline", "")
-        url = getattr(item, "article_url", "")
-        pub = getattr(item, "publisher", "RSS Discovery")
-        is_stale = getattr(item, "is_stale", False)
-        normalized.append({
-            "title": headline,
-            "summary": f"{headline} (Publisher: {pub})",
-            "link": url,
-            "source": pub,
-            "sources_count": 1,
-            "age_hours": 0,
-            "freshness_reason": "Terminal V2 Ticker RSS Discovery",
-            "is_stale": is_stale,
-            "is_fetched": url in fetched_urls,
-        })
-    return normalized

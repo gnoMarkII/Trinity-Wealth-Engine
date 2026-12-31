@@ -18898,7 +18898,7 @@
           "holdings": {
             "additionalProperties": {
               "items": {
-                "$ref": "#/components/schemas/ArenaWeightDTO"
+                "$ref": "#/components/schemas/ArenaReplayWeightDTO"
               },
               "type": "array"
             },
@@ -18961,6 +18961,24 @@
           "storm"
         ],
         "title": "ArenaReplayEventDTO"
+      },
+      "ArenaReplayWeightDTO": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "title": "Symbol"
+          },
+          "weight_pct": {
+            "type": "number",
+            "title": "Weight Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "weight_pct"
+        ],
+        "title": "ArenaReplayWeightDTO"
       },
       "ArenaReplyDTO": {
         "properties": {
@@ -19118,6 +19136,97 @@
         ],
         "title": "ArenaRoundDTO"
       },
+      "ArenaRoundPlaceDTO": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "place": {
+            "type": "integer",
+            "title": "Place"
+          },
+          "gain_pct": {
+            "type": "number",
+            "title": "Gain Pct"
+          },
+          "excess_pct": {
+            "type": "number",
+            "title": "Excess Pct"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArenaOriginDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "place",
+          "gain_pct",
+          "excess_pct"
+        ],
+        "title": "ArenaRoundPlaceDTO"
+      },
+      "ArenaRoundResultDTO": {
+        "properties": {
+          "finished": {
+            "type": "boolean",
+            "title": "Finished"
+          },
+          "gain_pct": {
+            "type": "number",
+            "title": "Gain Pct"
+          },
+          "spy_gain_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spy Gain Pct"
+          },
+          "events_pts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events Pts",
+            "description": "Points gained by answering events; null without any"
+          },
+          "debate_pts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debate Pts",
+            "description": "Points gained by the debate; null without one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "finished",
+          "gain_pct"
+        ],
+        "title": "ArenaRoundResultDTO"
+      },
       "ArenaRoundReviewDTO": {
         "properties": {
           "number": {
@@ -19160,7 +19269,7 @@
           },
           "results": {
             "items": {
-              "$ref": "#/components/schemas/schemas__arena_schemas__ArenaRoundResultDTO__2"
+              "$ref": "#/components/schemas/ArenaRoundPlaceDTO"
             },
             "type": "array",
             "title": "Results",
@@ -20857,7 +20966,7 @@
           "result": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/schemas__arena_schemas__ArenaRoundResultDTO__1"
+                "$ref": "#/components/schemas/ArenaRoundResultDTO"
               },
               {
                 "type": "null"
@@ -21043,24 +21152,6 @@
           "lines"
         ],
         "title": "ArenaWeekDTO"
-      },
-      "ArenaWeightDTO": {
-        "properties": {
-          "symbol": {
-            "type": "string",
-            "title": "Symbol"
-          },
-          "weight_pct": {
-            "type": "number",
-            "title": "Weight Pct"
-          }
-        },
-        "type": "object",
-        "required": [
-          "symbol",
-          "weight_pct"
-        ],
-        "title": "ArenaWeightDTO"
       },
       "ArenaWhoDTO": {
         "properties": {
@@ -56161,97 +56252,6 @@
           "return_pct"
         ],
         "title": "YearlyReturnDTO"
-      },
-      "schemas__arena_schemas__ArenaRoundResultDTO__1": {
-        "properties": {
-          "finished": {
-            "type": "boolean",
-            "title": "Finished"
-          },
-          "gain_pct": {
-            "type": "number",
-            "title": "Gain Pct"
-          },
-          "spy_gain_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Spy Gain Pct"
-          },
-          "events_pts": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Events Pts",
-            "description": "Points gained by answering events; null without any"
-          },
-          "debate_pts": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Debate Pts",
-            "description": "Points gained by the debate; null without one"
-          }
-        },
-        "type": "object",
-        "required": [
-          "finished",
-          "gain_pct"
-        ],
-        "title": "ArenaRoundResultDTO"
-      },
-      "schemas__arena_schemas__ArenaRoundResultDTO__2": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "place": {
-            "type": "integer",
-            "title": "Place"
-          },
-          "gain_pct": {
-            "type": "number",
-            "title": "Gain Pct"
-          },
-          "excess_pct": {
-            "type": "number",
-            "title": "Excess Pct"
-          },
-          "origin": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ArenaOriginDTO"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "place",
-          "gain_pct",
-          "excess_pct"
-        ],
-        "title": "ArenaRoundResultDTO"
       }
     }
   }

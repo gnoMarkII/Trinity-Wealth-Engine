@@ -13,15 +13,6 @@ from tools._atomic_io import _atomic_write_to
 
 
 @dataclass
-class SourceUploadState:
-    file_name: str
-    sha256: str
-    source_id: Optional[str] = None
-    status: str = "pending"  # pending, uploading, success, failed
-    error_message: Optional[str] = None
-
-
-@dataclass
 class ResearchExportManifest:
     schema_version: str = "2.0-research-export"
     export_id: str = ""

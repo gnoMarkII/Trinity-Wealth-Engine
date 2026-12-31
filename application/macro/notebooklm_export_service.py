@@ -21,11 +21,12 @@ from application.macro.notebooklm_export_ports import (
     MacroExportRecord,
     MacroExportRepositoryPort,
 )
+from application.notebooklm.export_tracking import ExportTracking
 
 log = logging.getLogger(__name__)
 
 
-class MacroNotebookLMExportService:
+class MacroNotebookLMExportService(ExportTracking[MacroExportRecord]):
     """Coordinates Macro research bundle preparation, deduplication, and export execution."""
 
     def __init__(
@@ -166,29 +167,6 @@ class MacroNotebookLMExportService:
 
         updated = self._update_dispatched_job_id(export_id, stage="dispatched", job_id=job_id)
         return updated or created_record
-
-    def _update_dispatched_job_id(
-        self, export_id: str, *, stage: str, job_id: str
-    ) -> Optional[MacroExportRecord]:
-        """Record dispatched job_id via CAS guard so an already-uploading worker state is never clobbered."""
-        try:
-            return self._repo.update_state(
-                export_id=export_id,
-                state="queued",
-                stage=stage,
-                job_id=job_id,
-                expected_states=("queued", "preparing", "retrying"),
-            )
-        except TypeError:
-            current = self._repo.get_by_id(export_id)
-            if current is not None and current.state not in ("queued", "preparing", "retrying"):
-                return current
-            return self._repo.update_state(
-                export_id=export_id,
-                state="queued",
-                stage=stage,
-                job_id=job_id,
-            )
 
     def get_export(self, export_id: str) -> Optional[MacroExportRecord]:
         """Fetch export record by ID, reconciling with on-disk manifest progress."""
@@ -342,45 +320,3 @@ class MacroNotebookLMExportService:
         import asyncio
 
         asyncio.run(self.execute_worker_job(job_id=job_id, instruction=instruction, on_step=on_step))
-
-    def _reconcile_with_manifest(self, record: MacroExportRecord) -> MacroExportRecord:
-        """Syncs the in-memory/DB record with on-disk manifest via bundle port if available."""
-        if record.state == "queued" and record.stage in ("dispatched", "retrying", "revalidating"):
-            return record
-        if not record.manifest_path:
-            return record
-        read_fn = getattr(self._bundle_builder, "read_manifest", None)
-        if not callable(read_fn):
-            return record
-
-        try:
-            data = read_fn(record.manifest_path)
-            if not isinstance(data, dict):
-                return record
-            m_status = data.get("status")
-            m_nb_id = data.get("notebook_id")
-            m_nb_url = data.get("notebook_url")
-
-            needs_update = False
-            state = record.state
-            if m_status and m_status != record.state and record.state != "failed":
-                state = m_status
-                needs_update = True
-            nb_id = record.notebook_id or m_nb_id
-            nb_url = record.notebook_url or m_nb_url
-            if nb_id != record.notebook_id or nb_url != record.notebook_url:
-                needs_update = True
-
-            if needs_update:
-                updated = self._repo.update_state(
-                    export_id=record.export_id,
-                    state=state,
-                    stage="updated_from_manifest",
-                    notebook_id=nb_id,
-                    notebook_url=nb_url,
-                )
-                if updated:
-                    return updated
-        except Exception:
-            pass
-        return record

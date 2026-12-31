@@ -347,12 +347,3 @@ def derive_canonical_transactions(parsed_filings: List[Dict[str, Any]]) -> Tuple
         "total_canonical_lots": len(canonical_lots),
     }
     return canonical_lots, meta
-
-
-def sync_insider_filings_from_yfinance(record_fn: Any, ticker: str) -> None:
-    """Deprecated compatibility wrapper; production uses SqliteInsiderSyncAdapter."""
-    from tools.market.adapters.insider_provider import YFinanceInsiderHistoryAdapter
-
-    for parsed in YFinanceInsiderHistoryAdapter().fetch(ticker):
-        record_fn(parsed)
-

@@ -135,17 +135,6 @@ class FundPerformanceService:
             return True, float(weight)
         return True, 0.0
 
-    def _compute_holding_status(
-        self, requested_symbol: str, portfolio_id: str
-    ) -> Tuple[Optional[bool], Optional[float]]:
-        """Check whether the requested symbol is actively held in the specified portfolio."""
-        try:
-            state = self._get_cached_portfolio_state(portfolio_id)
-        except Exception as e:
-            log.debug("Could not read portfolio '%s' for holding badge: %s", portfolio_id, e)
-            return None, None
-        return self._compute_holding_status_from_state(requested_symbol, state)
-
     def _domain_to_dto(
         self,
         domain: FundPerformanceDomain,
@@ -700,4 +689,3 @@ class FundPerformanceService:
                 for ov in domain.overlapping_holdings
             ],
         )
-

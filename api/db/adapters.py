@@ -134,10 +134,6 @@ class _SqliteAdapterBase:
         self._db_path = db_path
         self._conn = conn
 
-    @property
-    def is_connection_bound(self) -> bool:
-        return self._conn is not None
-
     @contextmanager
     def _connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         """Yield a connection and commit only when this adapter owns it."""
@@ -401,50 +397,6 @@ class SqliteNotebookLMCardRepositoryAdapter(_SqliteAdapterBase, NotebookLMCardRe
     def move_card(self, card_id: str, column_name: str, job_id: Optional[str] = None) -> None:
         with self._connection(write=True) as conn:
             kanban_repo_dao.move_kanban_card(conn, card_id, column_name, job_id=job_id)
-
-
-class SqliteNotificationOutboxAdapter(_SqliteAdapterBase, NotebookLMNotificationOutboxPort):
-    """Durable notification outbox adapter used by post-production workers."""
-
-    def enqueue(
-        self,
-        *,
-        event_id: str,
-        idempotency_key: str,
-        aggregate_type: str,
-        aggregate_id: str,
-        event_type: str,
-        payload: Dict[str, Any],
-    ) -> Dict[str, Any]:
-        with self._connection(write=True) as conn:
-            return dict(
-                outbox_repo_dao.enqueue_event(
-                    conn,
-                    event_id=event_id,
-                    idempotency_key=idempotency_key,
-                    aggregate_type=aggregate_type,
-                    aggregate_id=aggregate_id,
-                    event_type=event_type,
-                    payload=payload,
-                )
-            )
-
-    def mark_sent(self, idempotency_key: str) -> None:
-        with self._connection(write=True) as conn:
-            outbox_repo_dao.mark_sent(conn, idempotency_key)
-
-    def mark_failed(self, idempotency_key: str, error: str) -> None:
-        with self._connection(write=True) as conn:
-            outbox_repo_dao.mark_failed(conn, idempotency_key, error)
-
-    def get(self, idempotency_key: str) -> Optional[Dict[str, Any]]:
-        with self._connection() as conn:
-            row = outbox_repo_dao.get_event(conn, idempotency_key)
-            return dict(row) if row else None
-
-    def list_pending(self, limit: int = 100) -> List[Dict[str, Any]]:
-        with self._connection() as conn:
-            return [dict(row) for row in outbox_repo_dao.list_pending(conn, limit=limit)]
 
 
 class SqliteAnalystCacheAdapter(_SqliteAdapterBase, AnalystCachePort):
@@ -2083,4 +2035,3 @@ class SqliteNewsFunnelCardAdapter(_SqliteAdapterBase):
                 flow=str(card.get("flow") or (existing["flow"] if existing else "news_funnel")),
                 scope=str(card.get("scope") or (existing["scope"] if existing else "both")),
             )
-

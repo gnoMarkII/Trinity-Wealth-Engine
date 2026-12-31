@@ -19,9 +19,6 @@ from validators.contradiction_rules import ContradictionFinding, apply_contradic
 # Aliases for backward compatibility across valuation guardrails
 _parse_val_to_float = extract_valuation_metric
 _parse_val_to_decimal = extract_valuation_decimal
-_MGMT_CREDIBILITY_MIN_DEC = Decimal("55.0")
-
-
 def _to_dec(val: Any) -> Optional[Decimal]:
     if val is None or isinstance(val, bool):
         return None
@@ -172,30 +169,3 @@ def check_credit_spread_warning(direction: Any, observable_registry: Optional[di
             ))
 
     return findings
-
-
-def validate_valuation_guardrails(direction: Any) -> list[ContradictionFinding]:
-    findings = check_valuation_contradiction(direction)
-    findings.extend(check_credit_spread_warning(direction))
-    apply_contradiction_findings(findings, direction)
-    return findings
-
-
-def check_management_credibility_guardrail(
-    credibility_score: Optional[float | Decimal],
-    bias_classification: Optional[str] = None,
-) -> list[str]:
-    """Check management track record warnings for equity valuation & thesis discounting."""
-    warnings: list[str] = []
-    if bias_classification == "Overpromiser":
-        warnings.append(
-            "MANAGEMENT_OVERPROMISER_RISK: Company management has a documented history of guiding high "
-            "and missing actuals (Overpromiser bias). Forward guidance and growth projections should be discounted."
-        )
-    score_dec = _to_dec(credibility_score)
-    if score_dec is not None and score_dec < _MGMT_CREDIBILITY_MIN_DEC:
-        warnings.append(
-            f"MANAGEMENT_LOW_CREDIBILITY_RISK: Management commitment delivery score is {score_dec:.1f}/100 "
-            "(Grade D/F). Track record reflects elevated miss and quiet-drop rates across past 8 quarters."
-        )
-    return warnings

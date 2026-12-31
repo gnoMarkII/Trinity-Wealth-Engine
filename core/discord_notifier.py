@@ -411,11 +411,6 @@ def get_notebooklm_webhook_url() -> str:
     return os.getenv("DISCORD_NOTEBOOKLM_WEBHOOK_URL", "").strip() or os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 
 
-def is_notebooklm_discord_enabled() -> bool:
-    """ตรวจว่ามีการตั้งค่า Discord Webhook สำหรับ NotebookLM หรือไม่"""
-    return bool(get_notebooklm_webhook_url())
-
-
 from dataclasses import dataclass
 
 @dataclass
@@ -513,5 +508,3 @@ def send_notebooklm_audio_discord(
     else:
         logger.warning("ส่ง NotebookLM Audio ไป Discord ไม่สำเร็จ: %s", clean_title)
         return DiscordAudioDeliveryResult(status="failed", message="HTTP request to Discord webhook failed")
-
-

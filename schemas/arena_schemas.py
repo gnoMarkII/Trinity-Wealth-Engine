@@ -460,7 +460,7 @@ class ArenaOriginDTO(BaseModel):
     other: float = Field(description="Trades during the month, costs and the night before the first open")
 
 
-class ArenaRoundResultDTO(BaseModel):
+class ArenaRoundPlaceDTO(BaseModel):
     id: str
     place: int
     gain_pct: float
@@ -482,7 +482,7 @@ class ArenaRoundReviewDTO(BaseModel):
     champion: Optional[str] = Field(default=None, description="Null when the first place was shared")
     index_gain_pct: float
     beat_index: int
-    results: List[ArenaRoundResultDTO] = Field(description="Best first")
+    results: List[ArenaRoundPlaceDTO] = Field(description="Best first")
     decisions: List[ArenaVerdictDTO]
     medals: List[ArenaMedalDTO]
     favourites: List[ArenaFavouriteDTO]
@@ -517,14 +517,14 @@ class ArenaSeasonReviewDTO(BaseModel):
     screens: ArenaScreensDTO
 
 
-class ArenaWeightDTO(BaseModel):
+class ArenaReplayWeightDTO(BaseModel):
     symbol: str
     weight_pct: float
 
 
 class ArenaReplayBooksDTO(BaseModel):
     fill_on: date
-    holdings: Dict[str, List[ArenaWeightDTO]] = Field(description="By contestant, after the first trades of the round")
+    holdings: Dict[str, List[ArenaReplayWeightDTO]] = Field(description="By contestant, after the first trades of the round")
 
 
 class ArenaReplayEventDTO(BaseModel):

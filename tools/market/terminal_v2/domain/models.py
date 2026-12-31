@@ -27,16 +27,6 @@ class DataStatus(str, Enum):
     UNAVAILABLE = "unavailable"
 
 
-class OptionSide(str, Enum):
-    CALL = "call"
-    PUT = "put"
-
-
-class EtfAssetType(str, Enum):
-    BTC = "BTC"
-    ETH = "ETH"
-
-
 # ============================================================================
 # 1. Thai Market & Equity Flow Models
 # ============================================================================

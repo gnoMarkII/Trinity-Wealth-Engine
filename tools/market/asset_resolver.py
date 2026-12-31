@@ -206,46 +206,6 @@ def verify_asset_metadata(symbol: str) -> Optional[ResolvedAsset]:
     return res
 
 
-def infer_market_hint(event: Any) -> Optional[Literal["TH", "US"]]:
-    """คำนวณ market_hint (TH/US) จากข้อมูล event หรือ dictionary ข่าว"""
-    if not event:
-        return None
-    if isinstance(event, dict):
-        mkt = event.get("market") or event.get("country")
-        tags = event.get("primary_tags") or []
-        themes = event.get("extracted_themes") or []
-        title = event.get("canonical_title") or event.get("title") or ""
-        summary = event.get("comprehensive_summary") or event.get("summary") or ""
-    else:
-        mkt = getattr(event, "market", None) or getattr(event, "country", None)
-        tags = getattr(event, "primary_tags", [])
-        themes = getattr(event, "extracted_themes", [])
-        title = getattr(event, "canonical_title", "") or getattr(event, "title", "")
-        summary = getattr(event, "comprehensive_summary", "") or getattr(event, "summary", "")
-
-    if isinstance(mkt, str):
-        mkt_up = mkt.strip().upper()
-        if mkt_up in ("TH", "THAILAND", "SET"):
-            return "TH"
-        if mkt_up in ("US", "USA", "UNITED STATES"):
-            return "US"
-
-    text_blobs = [str(t).upper() for t in (tags + themes)] + [title.upper(), summary.upper()]
-    full_text = " ".join(text_blobs)
-
-    th_keywords = ["THAILAND", "THAI", "SET INDEX", "BANK OF THAILAND", "BOT", "BAHT", "SET50", "SET100", "BKK"]
-    us_keywords = ["UNITED STATES", "USA", "NASDAQ", "NYSE", "S&P 500", "FEDERAL RESERVE", "FED", "FOMC", "WALL STREET"]
-
-    for kw in th_keywords:
-        if kw in full_text:
-            return "TH"
-    for kw in us_keywords:
-        if kw in full_text:
-            return "US"
-
-    return None
-
-
 def resolve_asset(
     symbol: str,
     market_hint: Optional[Literal["TH", "US"]] = None,
@@ -342,4 +302,3 @@ def resolve_asset(
         confidence="low",
         eligible_for_financial_autopsy=False,
     )
-

@@ -27,7 +27,6 @@ _NUMBER = re.compile(r"(?<![A-Za-z])[-+]?\d[\d,]*(?:\.\d+)?")
 _ACCOUNTING_NUMBER = re.compile(
     r"\(\s*(?P<negative>\d[\d,]*(?:\.\d+)?)\s*\)|(?P<plain>(?<![A-Za-z])[-+]?\d[\d,]*(?:\.\d+)?)"
 )
-_DATE = re.compile(r"(?<!\d)(\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{4}-\d{2}-\d{2})(?!\d)")
 _CODE = re.compile(r"(?<![A-Za-z0-9])(SINSA(?:_[A-Z0-9_]+|[0-9]+))(?![A-Za-z0-9])", re.IGNORECASE)
 
 
@@ -51,16 +50,6 @@ def _number_values(text: str) -> list[Decimal]:
 
 def _normal_member_id(value: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", value.upper())
-
-
-def _parse_date(raw: str) -> date:
-    raw = raw.strip()
-    parsed = parse_thai_or_iso_date(raw)
-    if not parsed:
-        raise ValueError(f"ไม่สามารถแปลงวันที่ใน Statement ได้: {raw}")
-    if parsed.year < 1900 or parsed > date.today():
-        raise ValueError("วันที่ใน Statement อยู่นอกช่วงที่รองรับ")
-    return parsed
 
 
 def _label_value(text: str, labels: tuple[str, ...], *, required: bool = True) -> Optional[Decimal]:

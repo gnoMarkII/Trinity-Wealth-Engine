@@ -74,6 +74,39 @@ def _check_conflict_with_ledger(item: TradeImportItem, ex: Dict[str, str]) -> Tu
     return False, ""
 
 
+def _item_to_preview_dict(it: TradeImportItem) -> Dict[str, Any]:
+    """The item as the screen shows it, for sources whose assets are funds unless they say otherwise."""
+    price_str = f"{it.price:f}"
+    if "." in price_str:
+        price_str = price_str.rstrip("0").rstrip(".")
+    return {
+        "item_id": it.item_id,
+        "trade_date": it.trade_date,
+        "settlement_date": it.settlement_date,
+        "symbol": it.symbol,
+        "action": it.action,
+        "units": f"{it.units:g}",
+        "price": price_str,
+        "gross_amount": f"{it.gross_amount:.2f}",
+        "fees": {
+            "commission": f"{it.fees.commission:.2f}",
+            "vat": f"{it.fees.vat:.2f}",
+            "other_fees": f"{it.fees.other_fees:.2f}",
+            "fee_currency": it.fees.fee_currency,
+        },
+        "net_amount": f"{it.net_amount:.2f}",
+        "currency": it.currency,
+        "exchange_rate": f"{it.exchange_rate:.4f}" if it.exchange_rate else None,
+        "confirmation_no": it.confirmation_no,
+        "order_id": it.order_id,
+        "source": it.source,
+        "fingerprint": it.fingerprint,
+        "line_index": it.line_index,
+        "cash_adjusted": it.cash_adjusted,
+        "asset_type": getattr(it, "asset_type", "Fund"),
+    }
+
+
 @dataclass(frozen=True)
 class NoteSource:
     """Where the notes come from; only the words differ between the two."""

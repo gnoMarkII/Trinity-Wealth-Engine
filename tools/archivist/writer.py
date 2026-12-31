@@ -17,8 +17,6 @@ from schemas.pkm_models import MemoryEntry
 
 log = get_logger(__name__)
 
-_DATE_FRONTMATTER_RE = re.compile(r'^date:\s*["\']?(\d{4}-\d{2}-\d{2})', re.MULTILINE)
-
 from .core import _atomic_write_text, _sanitize_filename, VAULT_PATH, get_note_lock
 from .maintenance_guard import assert_write_allowed
 from .composition import build_knowledge_note_writer
@@ -34,12 +32,6 @@ from .parser import _split_bullets, _parse_h3_subsections, _parse_h2_sections, _
 from .indexer import update_master_index, _index_upsert
 from .portable_links import render_resolved_markdown_link
 from .vault_paths import VaultPaths
-
-_CHANNEL_FRONTMATTER_RE = re.compile(r'^channel:\s*(.+)$', re.MULTILINE)
-
-
-
-
 
 VAULT_PATH = Path(os.getenv("OBSIDIAN_VAULT_PATH", "./memories"))
 INDEX_PATH = VAULT_PATH / ".system" / "master_index.json"
@@ -544,117 +536,6 @@ def _mark_youtube_digest_read(content: str) -> None:
         except Exception as e:
             log.warning(f"Failed to update Weekly_Digest: {e}")
 
-def _create_youtube_canvas(md_path: Path, content: str) -> None:
-    """สร้างไฟล์ .canvas ที่ pair กับ YouTube Insight .md — เรียกอัตโนมัติจาก write_raw_markdown"""
-    m_vid = _VIDEO_ID_FRONTMATTER_RE.search(content)
-    m_url = _SOURCE_URL_FRONTMATTER_RE.search(content)
-    video_id = m_vid.group(1).strip() if m_vid else "unknown"
-    source_url = m_url.group(1).strip() if m_url else f"https://youtu.be/{video_id}"
-    md_rel = str(md_path.relative_to(VAULT_PATH)).replace("\\", "/")
-
-    body = _strip_frontmatter(content)
-    sections = _parse_h2_sections(body)
-
-    nodes: list[dict] = []
-    edges: list[dict] = []
-    _c = [0]
-
-    def nid() -> str:
-        _c[0] += 1
-        return f"n{_c[0]:04d}"
-
-    def edge(from_id: str, to_id: str, f_side: str = "bottom", t_side: str = "top") -> None:
-        edges.append({
-            "id": f"e{len(edges):04d}",
-            "fromNode": from_id, "fromSide": f_side,
-            "toNode": to_id, "toSide": t_side,
-        })
-
-    def txt(node_id: str, text: str, x: int, y: int, w: int, h: int, color: str = "") -> dict:
-        n: dict = {"id": node_id, "type": "text", "text": text, "x": x, "y": y, "width": w, "height": h}
-        if color:
-            n["color"] = color
-        return n
-
-    # ── Row 0: YouTube URL + Summary .md ─────────────────────────────
-    url_id = nid()
-    nodes.append({"id": url_id, "type": "link", "url": source_url,
-                  "x": -700, "y": -220, "width": 560, "height": 315})
-    file_id = nid()
-    nodes.append({"id": file_id, "type": "file", "file": md_rel,
-                  "x": 0, "y": -220, "width": 480, "height": 360})
-    edge(url_id, file_id, "right", "left")
-
-    GAP, W, H = 20, 380, 180
-
-    # ── Row 1 (y=220): ใจความสำคัญ | แนวคิดลงทุน | ตัวเลขสำคัญ ────
-    row1 = [
-        ("ใจความสำคัญ",            -700, 220, "3"),   # yellow
-        ("แนวคิดการลงทุน",           50, 220, "4"),   # green
-        ("ตัวเลขสำคัญทางเศรษฐกิจ",  800, 220, "2"),  # orange
-    ]
-    for sec_name, base_x, row_y, color in row1:
-        text = sections.get(sec_name, "")
-        if not text:
-            continue
-        chunks = _split_bullets(text, max_per_node=4)
-        prev_id = None
-        for ci, chunk in enumerate(chunks):
-            node_id = nid()
-            label = f"**{sec_name}**\n\n" if ci == 0 else ""
-            nodes.append(txt(node_id, label + chunk, base_x + ci * (W + GAP), row_y, W, H, color))
-            if ci == 0:
-                edge(file_id, node_id, "bottom", "top")
-            elif prev_id:
-                edge(prev_id, node_id, "right", "left")
-            prev_id = node_id
-
-    # ── Row 2 (y=470): เศรษฐกิจมหภาค แยกตามประเทศ ──────────────────
-    macro_text = sections.get("เศรษฐกิจมหภาค", "")
-    if macro_text:
-        countries = _parse_h3_subsections(macro_text)
-        MW, MH, mx = 340, 160, -700
-        for country_name, country_text in countries.items():
-            label_name = country_name if country_name != "ทั่วไป" else "เศรษฐกิจมหภาค"
-            chunks = _split_bullets(country_text, max_per_node=3)
-            for ci, chunk in enumerate(chunks):
-                node_id = nid()
-                label = f"**{label_name}**\n\n" if ci == 0 else ""
-                nodes.append(txt(node_id, label + chunk, mx, 470, MW, MH, "5"))  # cyan
-                mx += MW + GAP
-
-    # ── Row 3 (y=700): หุ้นและสินทรัพย์ (per-ticker nodes) ─────────
-    assets_text = sections.get("หุ้นและสินทรัพย์", "")
-    if assets_text:
-        tickers = _extract_asset_tickers(assets_text)
-        TW, TH, tx, ty = 280, 120, -700, 700
-        for ticker, desc in tickers:
-            ticker_file = f"30_Knowledge_Base/Stocks/{ticker}/{ticker}.md"
-            node_id = nid()
-            if (VAULT_PATH / ticker_file).exists():
-                nodes.append({"id": node_id, "type": "file", "file": ticker_file,
-                               "x": tx, "y": ty, "width": TW, "height": TH})
-            else:
-                nodes.append(txt(node_id, f"**{ticker}**\n{desc}", tx, ty, TW, TH, "6"))  # purple
-            tx += TW + GAP
-            if tx > 900:
-                tx, ty = -700, ty + TH + GAP
-
-    # ── Row 4 (y=900): ความเสี่ยง ────────────────────────────────────
-    risk_text = sections.get("ความเสี่ยง", "")
-    if risk_text:
-        chunks = _split_bullets(risk_text, max_per_node=3)
-        RW, RH = 380, 160
-        for ci, chunk in enumerate(chunks):
-            node_id = nid()
-            label = "**⚠️ ความเสี่ยง**\n\n" if ci == 0 else ""
-            nodes.append(txt(node_id, label + chunk, -700 + ci * (RW + GAP), 900, RW, RH, "1"))  # red
-
-    canvas_path = md_path.with_suffix(".canvas")
-    _atomic_write_text(canvas_path, json.dumps({"nodes": nodes, "edges": edges}, ensure_ascii=False, indent=2))
-    log.info("[CANVAS OK] | file: %s | nodes: %d", canvas_path.name, len(nodes))
-
-
 def _ensure_stock_entity_stub(target_dir: Path, ticker: str, vault_root: Path | None = None) -> None:
     """สร้าง Layer-1 Entity hub file ถ้ายังไม่มี
     Hub นี้รับความสัมพันธ์จาก snapshot/news/trade ที่อ้างถึง ticker
@@ -721,25 +602,3 @@ def _ensure_stock_entity_stub(target_dir: Path, ticker: str, vault_root: Path | 
         if stub_path.exists():
             return
         raise
-
-
-
-
-def _maybe_inject_ticker_subfolder(folder_path: str, content: str) -> str:
-    """ถ้า folder_path ลงท้ายด้วย 'Stocks' → แทรกชื่อหุ้นจาก YAML `ticker:` เป็น subfolder
-
-    ตัวอย่าง:
-        '30_Knowledge_Base/Stocks' + ticker=TSLA
-        → '30_Knowledge_Base/Stocks/TSLA'
-    ถ้าไม่มี ticker field ใน frontmatter → ไม่ inject (เขียนลง root Stocks/)
-    ticker ถูก sanitize เผื่ออักขระต้องห้าม (สำหรับหุ้นพิเศษ เช่น BRK.B, PTT.BK)
-    """
-    normalized = folder_path.rstrip("/")
-    if not normalized.endswith("Stocks"):
-        return folder_path
-    m = _TICKER_FRONTMATTER_RE.search(content)
-    if not m:
-        return folder_path
-    ticker = _sanitize_filename(m.group(1).strip().upper())
-    return f"{normalized}/{ticker}" if ticker else folder_path
-

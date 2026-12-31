@@ -23,14 +23,6 @@ class ValidationIssueSchema(BaseModel):
         return self
 
 
-class SourceRefSchema(BaseModel):
-    kind: str  # question | session | user_input | holding | goal | external
-    ref_id: str
-    revision: Optional[int] = None
-    quote: Optional[str] = None
-    as_of: Optional[str] = None
-
-
 class ContentOptionSchema(BaseModel):
     option_id: str
     option_key: str
@@ -373,5 +365,3 @@ class AllocationApplyReceiptResponse(BaseModel):
     canonical_status: str
     projection_status: str
     warnings: List[str] = Field(default_factory=list)
-
-

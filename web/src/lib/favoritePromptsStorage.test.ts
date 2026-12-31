@@ -5,7 +5,6 @@ import {
   addCustomFavoritePrompt,
   updateFavoritePrompt,
   deleteFavoritePrompt,
-  resetDefaultFavoritePrompts,
   resolvePromptWithTicker,
   DEFAULT_FAVORITE_PROMPTS,
   FAVORITES_UPDATED_EVENT,
@@ -118,11 +117,6 @@ describe('favoritePromptsStorage', () => {
     const reloaded = loadFavoritePrompts()
     const thPrompt = reloaded.find((p) => p.id === 'macro-thailand-flow')!
     expect(thPrompt.isPinned).toBe(true)
-
-    // Reset works
-    const reset = resetDefaultFavoritePrompts()
-    const resetThPrompt = reset.find((p) => p.id === 'macro-thailand-flow')!
-    expect(resetThPrompt.isPinned).toBe(false)
   })
 })
 

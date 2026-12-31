@@ -3,13 +3,11 @@
 Coordinates end-to-end synchronization of WealthX trade confirmation notes from Gmail IMAP,
 PDF parsing via isolated worker, conflict checking, staging, and atomic ledger commit.
 """
-from contextlib import contextmanager
 from datetime import datetime
 import io
-import json
 import logging
 import os
-from typing import Any, Dict, Generator, List, Optional, Set, Tuple
+from typing import Any, Dict, Generator, List, Optional, Tuple
 
 import pypdf
 
@@ -24,6 +22,7 @@ from tools.portfolio.ports.trade_ingestion_port import (
 )
 from ._confirmation_sync import (
     NoteSource,
+    _item_to_preview_dict,
     _load_existing_ledger_identities,
     check_note_items,
     emails_to_read,
@@ -37,38 +36,6 @@ log = logging.getLogger(__name__)
 
 
 _SOURCE = NoteSource(name="WEALTHX", label="WealthX ", missing_order_note="Reference No.")
-
-
-def _item_to_preview_dict(it: TradeImportItem) -> Dict[str, Any]:
-    price_str = f"{it.price:f}"
-    if "." in price_str:
-        price_str = price_str.rstrip("0").rstrip(".")
-    return {
-        "item_id": it.item_id,
-        "trade_date": it.trade_date,
-        "settlement_date": it.settlement_date,
-        "symbol": it.symbol,
-        "action": it.action,
-        "units": f"{it.units:g}",
-        "price": price_str,
-        "gross_amount": f"{it.gross_amount:.2f}",
-        "fees": {
-            "commission": f"{it.fees.commission:.2f}",
-            "vat": f"{it.fees.vat:.2f}",
-            "other_fees": f"{it.fees.other_fees:.2f}",
-            "fee_currency": it.fees.fee_currency,
-        },
-        "net_amount": f"{it.net_amount:.2f}",
-        "currency": it.currency,
-        "exchange_rate": f"{it.exchange_rate:.4f}" if it.exchange_rate else None,
-        "confirmation_no": it.confirmation_no,
-        "order_id": it.order_id,
-        "source": it.source,
-        "fingerprint": it.fingerprint,
-        "line_index": it.line_index,
-        "cash_adjusted": it.cash_adjusted,
-        "asset_type": getattr(it, "asset_type", "Fund"),
-    }
 
 
 def _create_warning_info(

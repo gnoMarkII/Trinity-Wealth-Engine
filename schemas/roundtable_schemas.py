@@ -43,11 +43,6 @@ SpeakerIdType = Literal[
 AudioStatusType = Literal["ready", "cached", "fallback_web_speech", "disabled"]
 
 
-class RoundtableEvidenceBullet(BaseModel):
-    tag: Literal["FACT", "MATH", "INFERRED"] = Field(default="FACT")
-    text: str = Field(..., min_length=1)
-
-
 class RoundtableTurnPayload(BaseModel):
     """Structured turn output produced by a Guru or Hermes Moderator."""
 

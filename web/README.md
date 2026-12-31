@@ -53,7 +53,7 @@ npm run preview    # serve dist/ ที่ build ไว้แล้ว
 ใช้ **Vitest + Testing Library (jsdom)** — test อยู่ข้างไฟล์ที่มันทดสอบ (`*.test.ts(x)`), setup กลางอยู่ที่ `src/test/setup.ts`
 
 - **Unit**: ทุกโมดูลใน `lib/` (flows, stance, agentStatus, nodeDisplayNames, terminalSteps, youtube, quickTemplateStorage, macroReferences), `api/client` (mock fetch — 401 handling, error detail, encoding) และ hooks (usePageVisibility)
-- **Component**: LiveTerminal (mock EventSource — SSE done/error/awaiting_approval, แยก network blip), Modal (focus trap/Escape/restore focus), ApprovalPanel, KanbanCard (keyboard + stopPropagation), AgentStatusPanel (poll หยุดตอน tab ซ่อน), MacroIndicatorPanel, MacroReferenceDrawer, MacroContentReferences, WarningPanel, RegimeProbabilityChart, PortfolioStanceBar, RequireAuth, SegmentedControl, ErrorBoundary
+- **Component**: LiveTerminal (mock EventSource — SSE done/error/awaiting_approval, แยก network blip), Modal (focus trap/Escape/restore focus), ApprovalPanel, KanbanCard (keyboard + stopPropagation), MacroIndicatorPanel, MacroReferenceDrawer, MacroContentReferences, WarningPanel, RegimeProbabilityChart, PortfolioStanceBar, RequireAuth, SegmentedControl, ErrorBoundary
 
 Quality gates อื่น: TypeScript strict (`strict` + `noUncheckedIndexedAccess`) และ oxlint พร้อม `jsx-a11y` plugin
 

@@ -20,13 +20,6 @@ class KnowledgeWriteService:
             raise WriteCommandValidationError("submit requires KnowledgeWriteCommand")
         return self._writer.submit(command)
 
-    def submit_dict(self, value: Mapping[str, Any]) -> KnowledgeWriteReceipt:
-        try:
-            command = KnowledgeWriteCommand.from_dict(value)
-        except (TypeError, ValueError) as exc:
-            raise WriteCommandValidationError(str(exc)) from exc
-        return self.submit(command)
-
     def get_receipt(
         self,
         *,

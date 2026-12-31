@@ -5,7 +5,7 @@ Flow: fetch_news → fetch_youtube → gate (interrupt() รอ user เลื�
 เฉพาะรายการที่ approve แล้วบันทึกลง Vault)
 
 เดิม fetch news/youtube + interrupt() รวมอยู่ node เดียว (gate_node) มีปัญหา 2 อย่าง: (1) Command
-update ของ node ไม่มี key "messages" เลย ทำให้ _log_manager_messages (api/jobs.py) ข้ามไปเฉยๆ —
+update ของ node ไม่มี key "messages" เลย ทำให้ _log_manager_messages (agents/job_runner.py) ข้ามไปเฉยๆ —
 ตลอดช่วงที่ fetch RSS จริง (หลายวินาที) ไม่มี log โผล่ให้เห็นเลยสักบรรทัด จอ approve โผล่มาแบบไม่มี
 สัญญาณอะไรมาก่อน (เจอจริงจาก live test); (2) node ที่มี interrupt() ถูกเรียกซ้ำจากต้นทุกครั้งที่
 resume ทำให้ fetch ต้อง idempotent โดยไม่จำเป็น — แยกเป็นคนละ node แก้ทั้งสองข้อ: แต่ละ fetch node
@@ -35,7 +35,7 @@ def fetch_news_node(state: NewsYoutubeState) -> dict:
 
     scope = state.get("scope", "both")
     if scope not in ("news", "both"):
-        # ไม่ใส่ key "messages" ตอนข้าม — _log_manager_messages (api/jobs.py) จะไม่ log
+        # ไม่ใส่ key "messages" ตอนข้าม — _log_manager_messages (agents/job_runner.py) จะไม่ log
         # อะไรเลย ทำให้ terminal ไม่โผล่ step "ดึงข่าว" ให้เห็นสำหรับการ์ดที่ scope ไม่เกี่ยวข้อง
         # (เจอจริงจาก live test: การ์ดดึงคลิป YouTube ล้วนๆ ขึ้น step "ดึงข่าว" มาด้วยแบบงงๆ)
         return {"news_candidates": []}
@@ -135,7 +135,7 @@ def ingest_node(state: NewsYoutubeState) -> dict:
 
     # ส่ง 1 AIMessage ต่อ 1 ลิงก์ (แทนที่จะ join เป็นก้อนเดียวส่งทีตอนจบ) เพื่อให้ terminal
     # เห็น progress real-time ทีละไฟล์ระหว่างที่ fetch/save จริง (เจอจริงจาก live test: เดิม
-    # เงียบสนิทตลอดจนจบ) ต้องคู่กับ api/jobs.py::_log_manager_messages ที่แก้ให้ log ทุกข้อความ
+    # เงียบสนิทตลอดจนจบ) ต้องคู่กับ agents/job_runner.py::_log_manager_messages ที่แก้ให้ log ทุกข้อความ
     # ใน list ไม่ใช่แค่ตัวสุดท้าย — prefix ✓/✗ ให้ scan เจอง่ายว่าอันไหนสำเร็จ/ล้มเหลว
     messages: list[AIMessage] = []
     summary_lines: list[str] = []

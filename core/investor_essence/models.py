@@ -497,21 +497,6 @@ def compute_semantic_hash(payload: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-class GoalPriorityTier(str, Enum):
-    """Priority tier of an investment goal (Needs vs Wants vs Wishes)."""
-    NEEDS = "needs"
-    WANTS = "wants"
-    WISHES = "wishes"
-
-
-class GoalFlexibility(str, Enum):
-    """Flexibility dimensions of a financial goal."""
-    NONE = "none"
-    TIMELINE_FLEXIBLE = "timeline_flexible"
-    AMOUNT_FLEXIBLE = "amount_flexible"
-    FULLY_FLEXIBLE = "fully_flexible"
-
-
 class GoalTensionLevel(str, Enum):
     """Mathematical tension level between goal demands and portfolio capabilities."""
     BALANCED = "BALANCED"
@@ -572,4 +557,3 @@ class GoalTensionReport:
             "detailed_message": self.detailed_message,
             "levers": self.levers.to_dict(),
         }
-

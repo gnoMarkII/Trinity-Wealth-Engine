@@ -19,12 +19,6 @@ from schemas.micro_quant_schemas import DataStatus
 
 log = get_logger(__name__)
 
-_CONSENSUS_CACHE: Dict[str, Tuple[Optional[dict], float]] = {}
-_CONSENSUS_ERROR_CACHE: Dict[str, float] = {}
-_CONSENSUS_SUCCESS_TTL_SECONDS = 6 * 3600
-_CONSENSUS_ERROR_TTL_SECONDS = 60.0
-
-
 def _table_value(table: Any, row: str, column: str) -> Optional[float]:
     """Finite float at (row, column) of a yfinance estimate table, else None."""
     if not isinstance(table, pd.DataFrame) or table.empty:

@@ -17,10 +17,6 @@ from application.notebooklm.domain import parse_source_filename
 
 NOTEBOOKLM_SOURCES_DIR = Path("memories/30_Knowledge_Base/NotebookLM_Sources")
 
-# Historical import path retained for callers that used the private helper.
-_parse_source_filename = parse_source_filename
-
-
 class NotebookLMPreflightError(RuntimeError):
     """Outbound binary/storage preflight failed before dispatch."""
 

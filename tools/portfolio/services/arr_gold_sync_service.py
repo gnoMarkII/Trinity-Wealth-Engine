@@ -22,62 +22,10 @@ from tools.portfolio.ports.trade_ingestion_port import (
     TradeStagingPort,
 )
 from tools.portfolio.ports.arr_gold_port import ArrGoldParserPort
+from ._confirmation_sync import _check_conflict_with_ledger, _load_existing_ledger_identities
 from .batch_trade_import_service import BatchTradeImportService
 
 log = logging.getLogger(__name__)
-
-
-def _load_existing_ledger_identities(
-    portfolio_id: str,
-    repo: Optional[Any] = None,
-    history_store: Optional[SyncHistoryStorePort] = None,
-) -> Dict[Tuple[str, str], Dict[str, str]]:
-    """Load active, non-voided transactions keyed by (Confirmation_No, Order_ID)."""
-    if repo is not None:
-        try:
-            with repo.unit_of_work(portfolio_id) as uow:
-                rows = uow.read_trade_log_locked()
-                return extract_active_ledger_identities(rows)
-        except Exception as e:
-            log.warning("Could not load identities from repository for %s: %s", portfolio_id, e)
-
-    if history_store is not None:
-        try:
-            rows = history_store.read_trade_log_rows(portfolio_id)
-            return extract_active_ledger_identities(rows)
-        except Exception as e:
-            log.warning("Could not load existing trade log identities for %s: %s", portfolio_id, e)
-    return {}
-
-
-def _check_conflict_with_ledger(item: TradeImportItem, ex: Dict[str, str]) -> Tuple[bool, str]:
-    ex_sym = str(ex.get("Symbol") or "").strip().upper()
-    ex_act = str(ex.get("Action") or "").strip().upper()
-    ex_units = str(ex.get("Units") or "").strip()
-    ex_price = str(ex.get("Price") or "").strip()
-    ex_net = str(ex.get("Net_Amount") or "").strip()
-
-    if ex_sym != item.symbol.strip().upper():
-        return True, f"Symbol ขัดแย้งกัน ({ex_sym} vs {item.symbol})"
-    if ex_act != item.action.strip().upper():
-        return True, f"Action ขัดแย้งกัน ({ex_act} vs {item.action})"
-    try:
-        if ex_units and Decimal(ex_units) != item.units:
-            return True, f"Units ขัดแย้งกัน ({ex_units} vs {item.units})"
-    except Exception:
-        if ex_units and ex_units != f"{item.units:g}":
-            return True, f"Units ขัดแย้งกัน ({ex_units} vs {item.units})"
-    try:
-        if ex_price and Decimal(ex_price) != item.price:
-            return True, f"Price ขัดแย้งกัน ({ex_price} vs {item.price})"
-    except Exception:
-        pass
-    try:
-        if ex_net and Decimal(ex_net) != item.net_amount:
-            return True, f"Net Amount ขัดแย้งกัน ({ex_net} vs {item.net_amount})"
-    except Exception:
-        pass
-    return False, ""
 
 
 def _create_warning_info(
@@ -480,4 +428,3 @@ class ArrGoldSyncService:
             ),
         }
         yield f"event: complete\ndata: {json.dumps(complete_payload, ensure_ascii=False)}\n\n"
-

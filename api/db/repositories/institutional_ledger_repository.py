@@ -21,12 +21,6 @@ def _sha(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
-def _row_dict(row: sqlite3.Row | tuple, cursor: sqlite3.Cursor) -> dict[str, Any]:
-    if isinstance(row, sqlite3.Row):
-        return dict(row)
-    return dict(zip((col[0] for col in cursor.description or ()), row))
-
-
 def append_routine_event(
     conn: sqlite3.Connection,
     *,
@@ -389,10 +383,3 @@ def insert_import_receipt(
     if item["payload_sha256"] != payload_sha256 or item["target_record_id"] != target_record_id:
         raise ValueError("legacy import receipt conflicts with an existing payload")
     return item
-
-
-def list_import_receipts(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    conn.row_factory = sqlite3.Row
-    return [dict(row) for row in conn.execute(
-        "SELECT * FROM state_import_receipts ORDER BY imported_at_utc, receipt_id"
-    ).fetchall()]

@@ -1480,20 +1480,12 @@ export interface TransactionListResponseDTO {
   summary: TransactionSummaryDTO
 }
 
-export interface UpdateTransactionNoteRequestDTO {
-  notes: string
-}
-
 export interface EditTransactionPayload {
   timestamp?: string | null
   units?: number | null
   price?: number | null
   fx_rate?: number | null
   notes?: string | null
-  adjust_cash?: boolean
-}
-
-export interface DeleteTransactionPayload {
   adjust_cash?: boolean
 }
 
@@ -1948,11 +1940,6 @@ export interface FinancialStatementsDTO {
   synced_at?: string | null
 }
 
-export interface EarningsCallSummarizeRequest {
-  period: string
-  transcript: string
-}
-
 export interface EarningsCallRunResponse {
   run_id: string
   ticker: string
@@ -2161,75 +2148,6 @@ export interface AuctionDemandSnapshotDTO {
   limitations: string[]
 }
 
-export interface SecFactDTO {
-  concept_tag: string
-  label: string
-  val?: number | null
-  unit: string
-  form: string
-  fy?: number | null
-  fp?: string | null
-  start?: string | null
-  end?: string | null
-  filed?: string | null
-  accn?: string | null
-}
-
-export interface SecCompanyFactsSnapshotDTO {
-  symbol: string
-  cik: string
-  entity_name: string
-  facts: SecFactDTO[]
-  /** Currency of every money figure below, also of those named `_usd`. */
-  reporting_currency?: string
-  revenue_usd?: number | null
-  operating_cash_flow_usd?: number | null
-  capex_usd?: number | null
-  free_cash_flow_usd?: number | null
-  free_cash_flow_margin?: number | null
-  long_term_debt_usd?: number | null
-  debt_to_ocf_ratio?: number | null
-  shares_outstanding?: number | null
-  source: string
-  as_of_date: string
-  fetched_at: number
-  is_stale: boolean
-  stale_reason?: string | null
-  limitations: string[]
-}
-
-export interface SecInsiderTransactionDTO {
-  transaction_date: string
-  reporting_owner: string
-  officer_title?: string | null
-  is_officer: boolean
-  is_director: boolean
-  is_ten_percent_owner: boolean
-  transaction_code: string
-  shares?: number | null
-  price_per_share?: number | null
-  notional_usd?: number | null
-  direct_or_indirect: string
-  accession_number: string
-  is_amendment: boolean
-}
-
-export interface SecInsiderTradeSnapshotDTO {
-  symbol: string
-  cik: string
-  transactions: SecInsiderTransactionDTO[]
-  net_buy_ratio_90d?: number | null
-  p_notional_sum_90d: number
-  s_notional_sum_90d: number
-  eligible_transaction_count: number
-  source: string
-  as_of_date: string
-  fetched_at: number
-  is_stale: boolean
-  stale_reason?: string | null
-  limitations: string[]
-}
-
 export interface NewsCandidateDTO {
   headline: string
   publisher: string
@@ -2250,8 +2168,6 @@ export interface NewsDiscoverySnapshotDTO {
   fetched_at: number
   limitations: string[]
 }
-
-export type OptionContractDTO = components['schemas']['OptionContractSchema']
 
 export type OptionsChainResponseDTO = components['schemas']['OptionsChainResponse']
 
@@ -2393,22 +2309,6 @@ export interface StablecoinItemDTO {
   circulating_usd?: number | null
   market_share_pct?: number | null
   price_usd?: number | null
-}
-
-export interface StablecoinSupplyDTO {
-  total_circulating_usd?: number | null
-  change_7d_pct?: number | null
-  change_30d_pct?: number | null
-  top_stablecoins: StablecoinItemDTO[]
-  as_of_date: string
-  is_partial: boolean
-  completeness_notes: string
-  fetched_at: number
-  source: string
-  unit: string
-  is_stale: boolean
-  stale_reason?: string | null
-  limitations?: string | null
 }
 
 export interface CryptoMacroLiquidityDTO {
@@ -2720,12 +2620,6 @@ export interface AdvanceQuestionRequestDTO {
   prompt_version?: string
 }
 
-export interface ClarificationRequestDTO {
-  unresolved_topic: string
-  expected_revision?: number | null
-  prompt_version?: string
-}
-
 export interface InterviewConfigDTO {
   interview_version: string
   prompt_version: string
@@ -2805,14 +2699,6 @@ export interface ConfirmedEssenceDTO {
   }>
   unresolved_topics: string[]
   confirmed_at_iso: string
-}
-
-export interface SourceRefDTO {
-  kind: 'question' | 'session' | 'user_input' | 'holding' | 'goal' | 'external' | string
-  ref_id: string
-  revision?: number | null
-  quote?: string | null
-  as_of?: string | null
 }
 
 export interface ValidationIssueDTO {
@@ -3285,10 +3171,6 @@ export interface PortfolioAdvisoryResponseDTO {
   cached_narrative?: PortfolioAdvisoryNarrativeDTO | null
   look_through_summary?: PortfolioLookThroughReportDTO | null
   fund_performance_summary?: HeldFundAdvisoryMetricsDTO[]
-}
-
-export interface SynthesizeAdvisoryPlaybookRequest {
-  force_refresh?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -3926,29 +3808,6 @@ export interface MacroVintageWalkItem {
   evidence_label?: string
 }
 
-export interface MacroVintageWalkResponseDTO {
-  cutoff_date: string
-  rows: MacroVintageWalkItem[]
-  total_series_count: number
-  status: string
-}
-
-export interface FactorExposureSnapshotDTO {
-  gross_market_value: number
-  net_market_value: number
-  long_market_value: number
-  short_market_value: number
-  long_exposure_pct: number
-  short_exposure_pct: number
-  net_exposure_pct: number
-  eligible_positions_count: number
-  portfolio_beta?: number | null
-  beta_benchmark?: string | null
-  factor_observations_count?: number | null
-  status: string
-  missing_price_symbols: string[]
-}
-
 export interface CatalystExceptionDTO {
   exception_id: string
   catalyst_id: string
@@ -3981,60 +3840,11 @@ export interface VariantPerceptionSnapshotDTO {
   unit: string
 }
 
-export interface EstimateRecordDTO {
-  estimate_id: string
-  ticker: string
-  period: string
-  metric_name: string
-  estimate_type: string
-  value: string
-  unit: string
-  as_of_utc: string
-  reason_code: string
-  prior_record_id?: string | null
-  owner: string
-  approval_status: string
-  evidence_label: string
-}
-
-export interface TaskRouteRecordDTO {
-  task_id: string
-  task_description: string
-  work_shape: string
-  selected_surface: string
-  authoritative_system: string
-  reconstructable_artifact: string
-  rejection_gate: string
-  reversal_condition: string
-  rationale: string
-  status: string
-  evaluated_at_utc: string
-}
-
-export interface RoutineStatusReportDTO {
-  routine_id: string
-  scheduled_utc: string
-  status: string
-  is_late_run: boolean
-  is_missed_run: boolean
-  delay_minutes: number
-  grace_period_minutes: number
-  freshness_label: string
-}
-
 // ---------------------------------------------------------
 // Trinity Guru Roundtable Studio DTOs
 // ---------------------------------------------------------
 
 export type RoundtableStanceType = 'BUY' | 'OVERWEIGHT' | 'HOLD' | 'UNDERWEIGHT' | 'SELL' | 'REVIEW'
-export type RoundStageType =
-  | 'stage_intro'
-  | 'opening'
-  | 'rebuttal'
-  | 'crossfire'
-  | 'interjection_reply'
-  | 'synthesis'
-  | 'user_interjection'
 export type DebateIntensityType = 'balanced' | 'heated' | 'crossfire'
 export type DebateDepthType = 'concise' | 'deep_youtube'
 export type CoreGuruIdType =

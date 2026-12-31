@@ -289,46 +289,6 @@ def _compact_options_chain(opt: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
-def _compact_financials(fin: Any) -> Any:
-    """Preserve legacy financials dict or summarize FinancialStatementsDTO v6 cleanly for Part 09."""
-    if not isinstance(fin, dict) or not fin:
-        return fin
-    if "quarterly" not in fin and "annual" not in fin:
-        return fin
-    summary: Dict[str, Any] = {
-        k: fin.get(k)
-        for k in (
-            "schema_version",
-            "ticker",
-            "market",
-            "currency",
-            "provider",
-            "provider_symbol",
-            "data_status",
-            "coverage_status",
-            "core_coverage_pct",
-            "expanded_coverage_pct",
-            "synced_at",
-        )
-        if fin.get(k) is not None
-    }
-    for kind in ("annual", "quarterly"):
-        cats = fin.get(kind)
-        if isinstance(cats, list):
-            summary[f"{kind}_statements"] = [
-                {
-                    "statement_type": c.get("statement_type"),
-                    "period_keys": [p.get("period_key") for p in (c.get("periods") or []) if isinstance(p, dict)][:8],
-                }
-                for c in cats
-                if isinstance(c, dict)
-            ]
-    for extra in ("ratios_annual", "ratios_quarterly", "summary_chart_annual", "summary_chart_quarterly"):
-        if fin.get(extra) is not None:
-            summary[extra] = fin[extra]
-    return summary
-
-
 def _format_financials_v6_section(fin: Dict[str, Any], section_num: int) -> List[str]:
     """Render FinancialStatementsDTO v6 cached multi-period tables & ratios cleanly."""
     ccy_code = str(fin.get("currency") or "USD").upper()

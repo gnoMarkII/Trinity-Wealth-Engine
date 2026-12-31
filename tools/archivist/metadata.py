@@ -338,13 +338,6 @@ def validate_note(
                 return None, issues
 
 
-def validate_publish_request(
-    meta: dict[str, Any],
-) -> tuple[Optional[CommonNoteMetadata], list[dict[str, str]]]:
-    """Validate metadata that is about to become a published V2 note."""
-    return validate_note(meta, mode="strict")
-
-
 def validate_capture_note(meta: dict[str, Any]) -> tuple[bool, list[dict[str, str]]]:
     """Validate the intentionally identity-free capture profile."""
     issues: list[dict[str, str]] = []
@@ -374,28 +367,6 @@ def validate_capture_note(meta: dict[str, Any]) -> tuple[bool, list[dict[str, st
                 "code": "forbidden_identity",
                 "field": field,
                 "reason": "Capture notes must remain identity-free until normalization.",
-            })
-    return not issues, issues
-
-
-def validate_template_output(meta: dict[str, Any]) -> tuple[bool, list[dict[str, str]]]:
-    """Ensure a template source has no real or placeholder identity."""
-    issues: list[dict[str, str]] = []
-    for field in ("note_id", "document_key"):
-        value = str(meta.get(field) or "").strip()
-        if value:
-            issues.append({
-                "code": "forbidden_identity",
-                "field": field,
-                "reason": "Templates must not carry an allocated identity.",
-            })
-    placeholder_re = re.compile(r"(?:TODO|TBD|\{\{|\}\}|<[^>]+>)", re.IGNORECASE)
-    for field in ("title", "entity_type"):
-        if placeholder_re.search(str(meta.get(field) or "")):
-            issues.append({
-                "code": "placeholder_identity",
-                "field": field,
-                "reason": "Template identity placeholders must be declared by the template adapter.",
             })
     return not issues, issues
 

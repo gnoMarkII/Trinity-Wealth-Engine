@@ -33,12 +33,6 @@ from core.financial_parsers import extract_financial_decimal, extract_labeled_de
 from core.text_utils import extract_labeled_value
 
 
-def _parse_date_to_iso(date_str: str) -> str:
-    """Convert DD/MM/YYYY (AD or BE) to YYYY-MM-DD."""
-    d = parse_thai_or_iso_date(date_str)
-    return format_iso_date(d) if d else date_str.strip()
-
-
 def parse_scbam_fundclick_html(html_content: str) -> Optional[SCBAMRawOrder]:
     """Parse HTML body of SCBAM Fund Click purchase confirmation email.
     

@@ -96,11 +96,3 @@ class IdentityReservationPort(Protocol):
 @runtime_checkable
 class EntityRegistryPort(Protocol):
     """Port for resolving financial assets/tickers to stable entity_ids."""
-
-    def resolve_stable_entity_id(
-        self,
-        ticker: str,
-        market: Optional[str] = None,
-    ) -> str:
-        """Returns a stable entity_id independent of ticker changes or relistings."""
-        ...

@@ -119,10 +119,6 @@ class FinancialAutopsyFetchResult(BaseModel):
     error_code: Optional[str] = None
     error_message: Optional[str] = None
 
-    @property
-    def availability_block(self) -> bool:
-        return self.status != "success"
-
     @model_validator(mode="after")
     def validate_state(self):
         if self.status == "success" and self.snapshot is None:

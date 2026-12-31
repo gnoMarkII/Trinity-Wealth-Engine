@@ -158,10 +158,6 @@ class SchemaRegistry:
     def profiles(self) -> Mapping[str, RegistryProfile]:
         return dict(self._profiles)
 
-    @property
-    def entity_profiles(self) -> Mapping[str, str]:
-        return dict(self._entity_profiles)
-
     def canonical_entity_type(self, entity_type: Any) -> str:
         current = str(entity_type or "").strip().lower()
         if not current:
@@ -245,13 +241,6 @@ class SchemaRegistry:
                 "reason": f"Use canonical entity_type {canonical_type!r}; alias is read-compatible only.",
             })
         return not issues, issues
-
-    def field_owner(self, field: str) -> Optional[str]:
-        classes = self.ownership_policy.get("classes") or {}
-        for owner, fields in classes.items():
-            if field in fields:
-                return str(owner)
-        return None
 
     def retention_class_for(self, profile_id: str) -> str:
         defaults = self.retention_policy.get("default_by_profile") or {}

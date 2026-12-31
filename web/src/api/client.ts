@@ -29,8 +29,6 @@ import type {
   MorningReviewPacketDTO,
   PMSignoffRequestDTO,
   PMSignoffResponseDTO,
-  MacroVintageWalkResponseDTO,
-  FactorExposureSnapshotDTO,
   ThesisClaimDTO,
   RuleReadingDTO,
   EnterFigureRequestDTO,
@@ -82,8 +80,6 @@ import type {
   StartSessionRequestDTO,
   RecordAnswerRequestDTO,
   AdvanceQuestionRequestDTO,
-  ClarificationRequestDTO,
-  GeneratedQuestionDTO,
   InterviewConfigDTO,
   SummaryResponseDTO,
   ReviewClaimRequestDTO,
@@ -104,16 +100,12 @@ import type {
   PortfolioAdvisoryResponseDTO,
   PortfolioAdvisoryNarrativeDTO,
   FundConstituentsDTO,
-  PortfolioLookThroughReportDTO,
   EventPresetItemDTO,
   EventStudyRequestDTO,
   EventStudyResponseDTO,
   PositionReviewResponseDTO,
   CatalystExceptionDTO,
   VariantPerceptionSnapshotDTO,
-  EstimateRecordDTO,
-  TaskRouteRecordDTO,
-  RoutineStatusReportDTO,
   RoundtableSessionSummaryDTO,
   RoundtableSessionDetailDTO,
   CreateRoundtableSessionRequestDTO,
@@ -423,11 +415,6 @@ export const api = {
 
   getNewsFunnelFiltered: () => request<import('./types').NewsFunnelFilteredItem[]>('/api/macro/news_funnel/filtered'),
 
-  deleteNewsFunnelPending: (eventId: string) =>
-    request<{ ok: boolean; remaining_count: number }>(`/api/macro/news_funnel/pending/${encodeURIComponent(eventId)}`, {
-      method: 'DELETE',
-    }),
-
   listKanbanCards: () => request<KanbanCardDTO[]>('/api/kanban/cards'),
 
   createKanbanCard: (title: string, flow: string = 'manager', prompt?: string, scope: string = 'both') =>
@@ -585,9 +572,6 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getPortfolioLookThrough: (portfolioId: string = 'default') =>
-    cachedGet<PortfolioLookThroughReportDTO>(`/api/portfolio/${encodeURIComponent(portfolioId)}/look-through`, 45_000),
-
   getActualBucketAllocations: (portfolioId: string = 'default') =>
     cachedGet<BucketAllocationResponseDTO>(`/api/portfolio/actual/allocations?portfolio_id=${encodeURIComponent(portfolioId)}`, 45_000),
 
@@ -680,16 +664,6 @@ export const api = {
   /** Reads the prices again in the background; `getYearlyReport` tells when it is done. */
   refreshYearlyReport: (portfolioId: string = 'default') =>
     request<YearlyReportDTO>(`/api/portfolio/actual/yearly/refresh?portfolio_id=${encodeURIComponent(portfolioId)}`, {
-      method: 'POST',
-    }),
-
-  triggerPerformanceSnapshot: (refreshPrices: boolean = false, portfolioId: string = 'default') =>
-    request<PerformanceSnapshotDTO[]>(`/api/portfolio/actual/performance/snapshot?refresh_prices=${refreshPrices}&portfolio_id=${encodeURIComponent(portfolioId)}`, {
-      method: 'POST',
-    }),
-
-  triggerPerformanceSnapshotAll: (refreshPrices: boolean = false) =>
-    request<Record<string, string>>(`/api/portfolio/actual/performance/snapshot-all?refresh_prices=${refreshPrices}`, {
       method: 'POST',
     }),
 
@@ -902,13 +876,6 @@ export const api = {
       method: 'POST',
     }),
 
-  deleteTransaction: (txId: string, _payload?: import('./types').DeleteTransactionPayload, portfolioId: string = 'default') => {
-    // Void strictly replaces delete
-    return request<import('./types').ActualPortfolioStateDTO>(`/api/portfolio/actual/transactions/${encodeURIComponent(txId)}/void?portfolio_id=${encodeURIComponent(portfolioId)}`, {
-      method: 'POST',
-    })
-  },
-
   getDimeEmails: (query?: string, limit?: number) => {
     const params = new URLSearchParams()
     if (query) params.set('query', query)
@@ -1021,9 +988,6 @@ export const api = {
     }
     return (await res.json()) as import('./types').DimeScanResponseDTO
   },
-
-  getStagedDimeTrades: (scanId: string) =>
-    request<import('./types').DimeScanResponseDTO>(`/api/portfolio/dime/staged/${encodeURIComponent(scanId)}`),
 
   commitDimeTrades: (scanId: string, portfolioId: string = 'default', selectedItemIds?: string[]) =>
     request<import('./types').DimeCommitResponseDTO>(`/api/portfolio/dime/commit/${encodeURIComponent(scanId)}`, {
@@ -1167,9 +1131,6 @@ export const api = {
     return (await res.json()) as import('./types').WealthXScanResponseDTO
   },
 
-  getStagedWealthXTrades: (scanId: string) =>
-    request<import('./types').WealthXScanResponseDTO>(`/api/portfolio/wealthx/staged/${encodeURIComponent(scanId)}`),
-
   commitWealthXTrades: (scanId: string, portfolioId: string = 'default', selectedItemIds?: string[]) =>
     request<import('./types').WealthXCommitResponseDTO>(`/api/portfolio/wealthx/commit/${encodeURIComponent(scanId)}`, {
       method: 'POST',
@@ -1289,9 +1250,6 @@ export const api = {
       body: JSON.stringify({ message_id: messageId, portfolio_id: portfolioId }),
     }),
 
-  getStagedScbTrades: (scanId: string) =>
-    request<import('./types').SCBAMScanResponseDTO>(`/api/portfolio/scb/staged/${encodeURIComponent(scanId)}`),
-
   commitScbTrades: (scanId: string, portfolioId: string = 'default', selectedItemIds?: string[]) =>
     request<import('./types').SCBAMCommitResponseDTO>(`/api/portfolio/scb/commit/${encodeURIComponent(scanId)}`, {
       method: 'POST',
@@ -1395,9 +1353,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ message_id: messageId, attachment_id: attachmentId, subject }),
     }),
-
-  getStagedArrGoldTrades: (scanId: string) =>
-    request<import('./types').ArrGoldScanResponseDTO>(`/api/portfolio/arr-gold/staged/${encodeURIComponent(scanId)}`),
 
   commitArrGoldTrades: (scanId: string, portfolioId: string = 'default', selectedItemIds?: string[]) =>
     request<import('./types').ArrGoldCommitResponseDTO>(`/api/portfolio/arr-gold/commit/${encodeURIComponent(scanId)}`, {
@@ -1564,18 +1519,6 @@ export const api = {
       60_000
     ),
 
-  getSecFinancials: (symbol: string) =>
-    cachedGet<import('./types').SecCompanyFactsSnapshotDTO>(
-      `/api/v2/market/equity/sec/financials/${encodeURIComponent(symbol)}`,
-      60_000
-    ),
-
-  getSecInsiderTrades: (symbol: string, limit: number = 20) =>
-    cachedGet<import('./types').SecInsiderTradeSnapshotDTO>(
-      `/api/v2/market/equity/sec/insider-trades/${encodeURIComponent(symbol)}?limit=${limit}`,
-      60_000
-    ),
-
   getEquityNewsDiscovery: (symbol: string, limit: number = 15, signal?: AbortSignal) =>
     cachedGet<import('./types').NewsDiscoverySnapshotDTO>(
       `/api/v2/market/equity/news/${encodeURIComponent(symbol)}?limit=${limit}`,
@@ -1624,12 +1567,6 @@ export const api = {
   getCryptoMacroLiquidity: () =>
     cachedGet<import('./types').CryptoMacroLiquidityDTO>(
       '/api/v2/market/macro/crypto-liquidity',
-      60_000
-    ),
-
-  getStablecoinSupply: () =>
-    cachedGet<import('./types').StablecoinSupplyDTO>(
-      '/api/v2/market/crypto/stablecoins',
       60_000
     ),
 
@@ -1692,14 +1629,6 @@ export const api = {
   getPvdNotebookLMExport: (exportId: string) =>
     request<PvdNotebookLMExportStatusDTO>(`/api/portfolio/pvd/notebooklm/exports/${encodeURIComponent(exportId)}`),
 
-  retryPvdNotebookLMExport: (exportId: string) =>
-    request<PvdNotebookLMExportResponseDTO>(
-      `/api/portfolio/pvd/notebooklm/exports/${encodeURIComponent(exportId)}/retry`,
-      {
-        method: 'POST',
-      },
-    ),
-
   // ---------------------------------------------------------
   // Investor Essence & Investment Axis (Milestones 1-3)
   // ---------------------------------------------------------
@@ -1756,15 +1685,6 @@ export const api = {
   getEssenceSummary: (sessionId: string) =>
     request<SummaryResponseDTO>(`/api/investor/essence/sessions/${encodeURIComponent(sessionId)}/summary`),
 
-  requestClarification: (sessionId: string, payload: ClarificationRequestDTO) =>
-    request<GeneratedQuestionDTO>(
-      `/api/investor/essence/sessions/${encodeURIComponent(sessionId)}/clarification`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      },
-    ),
-
   reviewEssenceClaim: (sessionId: string, claimId: string, payload: ReviewClaimRequestDTO) =>
     request<SummaryResponseDTO>(
       `/api/investor/essence/sessions/${encodeURIComponent(sessionId)}/summary/claims/${encodeURIComponent(claimId)}`,
@@ -1817,9 +1737,6 @@ export const api = {
       `/api/investor/investment-axis/drafts/latest?portfolio_id=${encodeURIComponent(portfolioId)}`,
     ),
 
-  getAxisDraft: (draftId: string) =>
-    request<AxisDraftDTO>(`/api/investor/investment-axis/drafts/${encodeURIComponent(draftId)}`),
-
   updateAxisDraft: (draftId: string, payload: UpdateAxisDraftRequestDTO) =>
     request<AxisDraftDTO>(
       `/api/investor/investment-axis/drafts/${encodeURIComponent(draftId)}`,
@@ -1851,9 +1768,6 @@ export const api = {
     request<BucketPlanDraftDTO | null>(
       `/api/investor/bucket-plans/latest?portfolio_id=${encodeURIComponent(portfolioId)}`,
     ),
-
-  getBucketPlan: (draftId: string) =>
-    request<BucketPlanDraftDTO>(`/api/investor/bucket-plans/${encodeURIComponent(draftId)}`),
 
   updateBucketPlan: (draftId: string, payload: UpdateBucketPlanRequestDTO) =>
     request<BucketPlanDraftDTO>(
@@ -1924,31 +1838,8 @@ export const api = {
       { method: 'POST' }
     ),
 
-  pinSandboxSkill: (skillName: string, pinned: boolean = true) =>
-    request<{ success: boolean; pinned: boolean; message: string }>(
-      `/api/manager/sandbox/skills/${encodeURIComponent(skillName)}/pin`,
-      { method: 'POST', body: JSON.stringify({ pinned }) }
-    ),
-
-  restoreSandboxSkill: (skillName: string) =>
-    request<{ success: boolean; message: string }>(
-      `/api/manager/sandbox/skills/${encodeURIComponent(skillName)}/restore`,
-      { method: 'POST' }
-    ),
-
   getMorningReviewToday: (portfolioId: string = 'default') =>
     request<MorningReviewPacketDTO>(`/api/manager/pm-review/today?portfolio_id=${encodeURIComponent(portfolioId)}`, { cache: 'no-store' }),
-
-  getMacroVintageWalk: (cutoffDate?: string) => {
-    const qs = cutoffDate ? `?cutoff_date=${encodeURIComponent(cutoffDate)}` : ''
-    return request<MacroVintageWalkResponseDTO>(`/api/macro/vintage-walk${qs}`, { cache: 'no-store' })
-  },
-
-  getFactorExposure: (portfolioId: string = 'default') =>
-    request<FactorExposureSnapshotDTO>(`/api/portfolio/factor-exposure?portfolio_id=${encodeURIComponent(portfolioId)}`, { cache: 'no-store' }),
-
-  getCatalystExceptions: () =>
-    request<CatalystExceptionDTO[]>('/api/thesis/catalyst-exceptions', { cache: 'no-store' }),
 
   reviewCatalystException: (exceptionId: string, humanAssessment: string) =>
     request<CatalystExceptionDTO>(`/api/thesis/catalyst-exceptions/${encodeURIComponent(exceptionId)}/review`, {
@@ -1964,30 +1855,12 @@ export const api = {
     return request<VariantPerceptionSnapshotDTO>(`/api/equity/${encodeURIComponent(ticker)}/variant-perception?${params.toString()}`, { cache: 'no-store' })
   },
 
-  getEstimatesLedger: (ticker: string) =>
-    request<EstimateRecordDTO[]>(`/api/equity/${encodeURIComponent(ticker)}/estimates-ledger`, { cache: 'no-store' }),
-
-  routeTaskGovernance: (payload: { task_id: string; task_description: string; work_shape: string; has_authoritative_calculator?: boolean; touches_capital_or_policy?: boolean; contains_mnpi_risk?: boolean }) =>
-    request<TaskRouteRecordDTO>('/api/governance/route-task', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
-
-  getRoutineStatus: (targetDate?: string) => {
-    const qs = targetDate ? `?target_date=${encodeURIComponent(targetDate)}` : ''
-    return request<RoutineStatusReportDTO>(`/api/resilience/routine-status${qs}`, { cache: 'no-store' })
-  },
-
   signOffMorningReview: (req: PMSignoffRequestDTO) =>
     request<PMSignoffResponseDTO>('/api/manager/pm-review/sign-off', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
     }),
-
-  getMorningReviewHistory: (limit: number = 30) =>
-    request<PMSignoffResponseDTO[]>(`/api/manager/pm-review/history?limit=${limit}`, { cache: 'no-store' }),
 
   getActiveThesis: (ticker: string) =>
     request<ThesisClaimDTO | null>(`/api/thesis/${encodeURIComponent(ticker)}`, { cache: 'no-store' }),
@@ -2001,8 +1874,6 @@ export const api = {
       body: JSON.stringify(figure),
     }),
 
-  getThesisAsOf: (ticker: string, asOfUtc: string) =>
-    request<ThesisClaimDTO | null>(`/api/thesis/${encodeURIComponent(ticker)}/as-of?as_of_utc=${encodeURIComponent(asOfUtc)}`, { cache: 'no-store' }),
   getHarnessTelemetry: () =>
     request<HarnessTelemetryDTO>('/api/health/harness-telemetry', { cache: 'no-store' }),
 

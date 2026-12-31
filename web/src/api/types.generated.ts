@@ -7277,7 +7277,7 @@ export interface components {
              * @description By contestant, after the first trades of the round
              */
             holdings: {
-                [key: string]: components["schemas"]["ArenaWeightDTO"][];
+                [key: string]: components["schemas"]["ArenaReplayWeightDTO"][];
             };
         };
         /** ArenaReplayDTO */
@@ -7298,6 +7298,13 @@ export interface components {
             headline: string;
             /** Storm */
             storm: boolean;
+        };
+        /** ArenaReplayWeightDTO */
+        ArenaReplayWeightDTO: {
+            /** Symbol */
+            symbol: string;
+            /** Weight Pct */
+            weight_pct: number;
         };
         /**
          * ArenaReplyDTO
@@ -7377,6 +7384,37 @@ export interface components {
              */
             champion?: string | null;
         };
+        /** ArenaRoundPlaceDTO */
+        ArenaRoundPlaceDTO: {
+            /** Id */
+            id: string;
+            /** Place */
+            place: number;
+            /** Gain Pct */
+            gain_pct: number;
+            /** Excess Pct */
+            excess_pct: number;
+            origin?: components["schemas"]["ArenaOriginDTO"] | null;
+        };
+        /** ArenaRoundResultDTO */
+        ArenaRoundResultDTO: {
+            /** Finished */
+            finished: boolean;
+            /** Gain Pct */
+            gain_pct: number;
+            /** Spy Gain Pct */
+            spy_gain_pct?: number | null;
+            /**
+             * Events Pts
+             * @description Points gained by answering events; null without any
+             */
+            events_pts?: number | null;
+            /**
+             * Debate Pts
+             * @description Points gained by the debate; null without one
+             */
+            debate_pts?: number | null;
+        };
         /** ArenaRoundReviewDTO */
         ArenaRoundReviewDTO: {
             /** Number */
@@ -7406,7 +7444,7 @@ export interface components {
              * Results
              * @description Best first
              */
-            results: components["schemas"]["schemas__arena_schemas__ArenaRoundResultDTO__2"][];
+            results: components["schemas"]["ArenaRoundPlaceDTO"][];
             /** Decisions */
             decisions: components["schemas"]["ArenaVerdictDTO"][];
             /** Medals */
@@ -8094,7 +8132,7 @@ export interface components {
             /** Trades */
             trades: components["schemas"]["ArenaTradeDTO"][];
             /** @description Null before the first session is booked */
-            result?: components["schemas"]["schemas__arena_schemas__ArenaRoundResultDTO__1"] | null;
+            result?: components["schemas"]["ArenaRoundResultDTO"] | null;
             /**
              * Rejected
              * @description Answers that broke a rule and did not count
@@ -8174,13 +8212,6 @@ export interface components {
             last_day: string;
             /** Lines */
             lines: string[];
-        };
-        /** ArenaWeightDTO */
-        ArenaWeightDTO: {
-            /** Symbol */
-            symbol: string;
-            /** Weight Pct */
-            weight_pct: number;
         };
         /** ArenaWhoDTO */
         ArenaWhoDTO: {
@@ -22070,37 +22101,6 @@ export interface components {
              * @description Operating profit on assets less current liabilities, before tax
              */
             return_pct: number;
-        };
-        /** ArenaRoundResultDTO */
-        schemas__arena_schemas__ArenaRoundResultDTO__1: {
-            /** Finished */
-            finished: boolean;
-            /** Gain Pct */
-            gain_pct: number;
-            /** Spy Gain Pct */
-            spy_gain_pct?: number | null;
-            /**
-             * Events Pts
-             * @description Points gained by answering events; null without any
-             */
-            events_pts?: number | null;
-            /**
-             * Debate Pts
-             * @description Points gained by the debate; null without one
-             */
-            debate_pts?: number | null;
-        };
-        /** ArenaRoundResultDTO */
-        schemas__arena_schemas__ArenaRoundResultDTO__2: {
-            /** Id */
-            id: string;
-            /** Place */
-            place: number;
-            /** Gain Pct */
-            gain_pct: number;
-            /** Excess Pct */
-            excess_pct: number;
-            origin?: components["schemas"]["ArenaOriginDTO"] | null;
         };
     };
     responses: never;

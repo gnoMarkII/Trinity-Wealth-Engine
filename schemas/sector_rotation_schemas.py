@@ -114,21 +114,6 @@ class SectorRotationSnapshot(BaseModel):
         return self
 
 
-class SectorRotationEnvelope(BaseModel):
-    """HTTP envelope separates refresh state from immutable snapshot content."""
-
-    capability_status: Literal["enabled", "disabled"] = "enabled"
-    refresh_state: Literal["idle", "running", "failed"] = "idle"
-    retry_after_seconds: Optional[int] = None
-    error_code: Optional[str] = None
-    last_attempt_at: Optional[str] = None
-    expected_session: Optional[str] = None
-    freshness: Literal["fresh", "stale", "unknown"] = "unknown"
-    missing_sessions: int = 0
-    served_at: str
-    snapshot: Optional[SectorRotationSnapshot] = None
-
-
 class SectorFactClaim(BaseModel):
     """LLM-authored interpretation request; facts must be resolved in Python."""
 

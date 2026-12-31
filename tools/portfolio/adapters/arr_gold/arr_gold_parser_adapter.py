@@ -34,10 +34,6 @@ GOLD_SOURCE = "ARR_GOLD"
 GOLD_CURRENCY = "USD"
 
 
-def _clean_str(val: str) -> str:
-    return re.sub(r"\s+", " ", val).strip()
-
-
 def _parse_decimal(val_str: str) -> Decimal:
     if not val_str:
         return Decimal("0.00")

@@ -24,9 +24,6 @@ class KnowledgeQueryService:
     def get_note(self, note_id: str) -> Optional[NoteCatalogEntry]:
         return self._catalog.get_by_id(note_id)
 
-    def get_note_by_path(self, relative_path: str) -> Optional[NoteCatalogEntry]:
-        return self._catalog.get_by_path(relative_path)
-
     def find_notes_for_ticker(self, ticker: str, limit: int = 50) -> list[NoteCatalogEntry]:
         return self._catalog.find_notes(ticker=ticker.upper(), limit=limit)
 

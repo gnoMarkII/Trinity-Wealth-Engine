@@ -373,9 +373,6 @@ _COMPOSITE_WEIGHTS_DEC: Dict[str, Decimal] = {
     "momentum": Decimal("0.15"),
     "dividend": Decimal("0.10"),
 }
-_COMPOSITE_WEIGHTS = {k: float(v) for k, v in _COMPOSITE_WEIGHTS_DEC.items()}
-
-
 def _to_finite_decimal(val: Optional[float], label: str) -> Optional[Decimal]:
     if val is None:
         return None

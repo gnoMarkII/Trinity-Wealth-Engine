@@ -705,13 +705,6 @@ class SqliteNoteCatalogAdapter(NoteCatalogPort):
             last_date = last["date"]
             last_note_id = last["note_id"]
 
-    def get_modified_since(self, timestamp: float) -> list[NoteCatalogEntry]:
-        """Returns notes modified strictly after given timestamp, ordered by mtime ascending."""
-        query = "SELECT * FROM note_catalog WHERE mtime > ? ORDER BY mtime ASC;"
-        with self._get_conn() as conn:
-            cur = conn.execute(query, (timestamp,))
-            return [self._row_to_entry(r) for r in cur.fetchall()]
-
     def upsert_note_from_file(self, file_path: Union[str, Path]) -> Optional[NoteCatalogEntry]:
         """Directly parses and upserts a single note into SQLite catalog."""
         fp = Path(file_path).resolve()
@@ -837,12 +830,6 @@ class SqliteNoteCatalogAdapter(NoteCatalogPort):
         with self._get_conn() as conn:
             cur = conn.execute(query, params)
             return [row["relative_path"] for row in cur.fetchall()]
-
-    def delete_sidecar(self, relative_path: str) -> None:
-        """Removes a sidecar entry by relative path."""
-        rel = relative_path.replace("\\", "/")
-        with self._get_conn() as conn:
-            conn.execute("DELETE FROM sidecar_catalog WHERE relative_path = ?;", (rel,))
 
     def enqueue_outbox(self, relative_path: str, action: str = "upsert", error_detail: str = "") -> None:
         """Append an idempotent catalog operation to the durable outbox."""

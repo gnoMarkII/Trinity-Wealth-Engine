@@ -23,10 +23,6 @@ from tools.portfolio.adapters.markdown.repository_adapter import (
     _read_and_migrate_trade_log_locked,
 )
 
-def _migrate_trades_log_if_needed(portfolio_id: str = "default") -> None:
-    fpath = _get_trades_log_filepath(portfolio_id)
-    if fpath.exists():
-        _read_and_migrate_trade_log_locked(fpath)
 from tools.portfolio.agent_tools import (
     execute_trade,
     record_income,

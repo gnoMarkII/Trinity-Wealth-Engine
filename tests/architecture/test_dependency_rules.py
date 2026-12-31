@@ -403,7 +403,7 @@ def test_job_entrypoint_has_one_workflow_owner():
 
 
 def test_insider_sync_pipeline_has_provider_boundary():
-    """Legacy SEC parsing may remain, but external fetching belongs to its adapter."""
+    """The pipeline only reads what its adapter fetched."""
     pipeline = (PROJECT_ROOT / "tools" / "market" / "sec_form4_pipeline.py").read_text(
         encoding="utf-8-sig"
     )
@@ -412,7 +412,7 @@ def test_insider_sync_pipeline_has_provider_boundary():
     )
     assert "import yfinance" not in pipeline
     assert "import yfinance" in provider
-    assert "YFinanceInsiderHistoryAdapter" in pipeline
+    assert "insider_provider" not in pipeline
 
 
 def test_composition_root_does_not_import_route_facades():

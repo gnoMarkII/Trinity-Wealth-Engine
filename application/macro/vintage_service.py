@@ -127,10 +127,6 @@ class MacroVintageApplicationService:
             else get_default_institutional_vintage_fixture()
         )
 
-    def add_observation(self, obs: MacroVintageObservation) -> None:
-        """Appends a validated macro vintage observation to the memory store."""
-        self._observations.append(obs)
-
     def get_vintage_walk(
         self,
         cutoff_date: Optional[str] = None,
@@ -145,9 +141,3 @@ class MacroVintageApplicationService:
             candidates = [c for c in candidates if c.series_id.upper() in s_set]
 
         return build_macro_vintage_walk(candidates, cutoff_date=target_cutoff)
-
-    def get_series_history(self, series_id: str) -> List[MacroVintageObservation]:
-        """Returns all historical vintage disclosures for a given series ID."""
-        clean_id = series_id.strip().upper()
-        return [o for o in self._observations if o.series_id.upper() == clean_id]
-

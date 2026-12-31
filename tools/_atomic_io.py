@@ -74,23 +74,3 @@ def _atomic_write_bytes(path: Path, data: bytes, max_retries: int = 8, backoff: 
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
-
-
-def _stage_text(path: Path, content: Any) -> Path:
-    """Write text to a temporary file in the same directory and return its Path."""
-    assert_write_allowed(path)
-    if not isinstance(content, str):
-        content = normalize_content(content) if isinstance(content, list) else str(content)
-    parent = path.parent
-    parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".tmp_", suffix=".tmp", dir=str(parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(content)
-            f.flush()
-            os.fsync(f.fileno())
-        return tmp_path
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise

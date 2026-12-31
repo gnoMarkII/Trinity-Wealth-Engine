@@ -54,16 +54,6 @@ from application.investor_essence.ports import (
 )
 
 
-def _decimal_to_str(val: Any) -> Any:
-    if isinstance(val, Decimal):
-        return str(val)
-    if isinstance(val, list):
-        return [_decimal_to_str(x) for x in val]
-    if isinstance(val, dict):
-        return {k: _decimal_to_str(v) for k, v in val.items()}
-    return val
-
-
 def _opt_decimal(val: Any) -> Optional[Decimal]:
     if val is None:
         return None

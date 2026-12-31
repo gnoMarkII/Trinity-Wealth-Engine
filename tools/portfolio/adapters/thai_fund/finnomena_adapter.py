@@ -576,22 +576,6 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                     log.warning("Failed to load legacy NAV history cache: %s", e)
             self._nav_history_disk_loaded = True
 
-    def _save_nav_history_disk_cache(self) -> None:
-        try:
-            from tools.archivist.maintenance_guard import assert_write_allowed
-            assert_write_allowed(self._cache_dir)
-            self._cache_dir.mkdir(parents=True, exist_ok=True)
-            payload = {
-                fid: {
-                    "cached_at": self._nav_history_cached_at.get(fid, time.time()),
-                    "navs": navs,
-                }
-                for fid, navs in self._nav_history_cache.items()
-            }
-            _atomic_write_to(self._nav_history_cache_file, json.dumps(payload, ensure_ascii=False))
-        except Exception as e:
-            log.warning("Failed to save NAV history cache: %s", e)
-
     def _resolve_fund_id_with_fallbacks(self, symbol: str) -> Optional[str]:
         clean_sym = symbol.strip()
         resolved_sym, _ = resolve_pvd_symbol(clean_sym)

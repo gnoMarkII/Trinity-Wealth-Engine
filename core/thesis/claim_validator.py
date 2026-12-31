@@ -30,15 +30,6 @@ class ClaimRecord:
     tolerance_bps: int = 10  # 10 bps default tolerance for rounding differences (0.10%)
     unit: str = ""
 
-    def to_provenance(self) -> EvidenceProvenance:
-        return EvidenceProvenance(
-            tier=self.evidence_tier,
-            source_locator=self.source_locator,
-            accession_number=self.accession_number,
-            url=self.url,
-        )
-
-
 @dataclass(frozen=True)
 class ClaimValidationResult:
     """Outcome of validating a claim against verified primary source facts."""
@@ -286,4 +277,3 @@ def batch_validate_claims(
         if not res.is_valid:
             all_valid = False
     return results, all_valid
-

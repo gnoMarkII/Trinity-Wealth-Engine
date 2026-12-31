@@ -355,38 +355,6 @@ class JobQueue:
             self._queue.put_nowait(job["job_id"])
 
 
-def _log_manager_messages(job_repo, job_id: str, event: dict) -> None:
-    from langchain_core.messages import HumanMessage
-    from core.utils import normalize_content
-
-    for node_name, node_state in event.items():
-        if not isinstance(node_state, dict) or "messages" not in node_state:
-            continue
-        messages = node_state.get("messages")
-        if not messages:
-            continue
-        if not isinstance(messages, list):
-            messages = [messages]
-        # log ทุกข้อความใน list ไม่ใช่แค่ตัวสุดท้าย — เดิมอ่านแค่ messages[-1] ทำให้ node ที่คืน
-        # หลายข้อความในครั้งเดียว (เช่น ingest_node ที่คืน 1 ข้อความต่อ 1 ไฟล์ที่ประมวลผล)
-        # โชว์ใน terminal แค่บรรทัดสุดท้ายบรรทัดเดียว (เจอจริงจาก live test)
-        for last in messages:
-            content = normalize_content(getattr(last, "content", ""))
-            if not content:
-                continue
-            # แยก instruction ที่ Manager ส่งต่อให้ worker (HumanMessage(name=..)) จากคำตอบของ
-            # worker เอง (AIMessage) — ให้ terminal เห็นบทสนทนาจริงระหว่าง agent ไม่ใช่แค่
-            # output สุดท้าย (ใช้ตรวจ prompting ที่ส่งไปด้วย)
-            if isinstance(last, HumanMessage):
-                sender = getattr(last, "name", None) or "manager"
-                role = "instruction"
-                label = f"{sender} → {node_name}"
-            else:
-                role = "reply"
-                label = node_name
-            job_repo.append_job_log(job_id, node_name, content, role=role, label=label)
-
-
 def _append_manager_summary(job_repo, job_id: str, instruction: str, flow: str = "manager") -> None:
     if flow != "manager":
         return

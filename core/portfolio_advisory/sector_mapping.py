@@ -141,14 +141,6 @@ def normalize_to_canonical_sector(name_or_ticker: Optional[str]) -> Optional[str
     return name_or_ticker.strip().title()
 
 
-def map_etf_to_canonical_sector(ticker: Optional[str]) -> Optional[str]:
-    """Maps SPDR Sector ETF ticker (e.g. 'XLK') to canonical sector string ('Technology')."""
-    if not ticker:
-        return None
-    cleaned = ticker.strip().upper()
-    return SPDR_ETF_TO_CANONICAL_SECTOR.get(cleaned)
-
-
 def is_sector_match(sector_a: Optional[str], sector_b: Optional[str]) -> bool:
     """Checks whether two sector identifiers map to the same canonical sector."""
     if not sector_a or not sector_b:

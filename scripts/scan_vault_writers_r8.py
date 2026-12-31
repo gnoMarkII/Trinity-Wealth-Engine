@@ -62,10 +62,6 @@ def _load_allowlist_policy(root: Path) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _norm(path: Path, root: Path) -> str:
-    return path.resolve().relative_to(root.resolve()).as_posix()
-
-
 def _rule_for(
     source: str,
     rules: list[dict[str, Any]],

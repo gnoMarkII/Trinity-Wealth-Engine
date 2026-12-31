@@ -441,14 +441,6 @@ export function deleteFavoritePrompt(id: string): FavoritePromptItem[] {
 }
 
 /**
- * รีเซ็ตกลับเป็นค่าเริ่มต้น 28 คำสั่งมาตรฐาน
- */
-export function resetDefaultFavoritePrompts(): FavoritePromptItem[] {
-  saveFavoritePrompts(DEFAULT_FAVORITE_PROMPTS)
-  return DEFAULT_FAVORITE_PROMPTS
-}
-
-/**
  * แปลงข้อความคำสั่งและ Context Refs โดยแทนที่ [TICKER] ด้วยชื่อหุ้นจริง
  */
 export function resolvePromptWithTicker(

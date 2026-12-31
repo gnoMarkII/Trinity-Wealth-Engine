@@ -81,14 +81,6 @@ class TradeImportItem(BaseModel):
                 raise ValueError("PVD_SNAPSHOT requires PVD metadata")
         return self
 
-    @property
-    def transaction_identity(self) -> Tuple[str, str]:
-        """Unique identity across Dime trades: (confirmation_no, order_id)."""
-        if not self.order_id:
-            raise ValueError(f"รายการ {self.symbol} ขาด order_id ไม่สามารถระบุตัวตนของธุรกรรมได้")
-        return (self.confirmation_no.strip(), self.order_id.strip())
-
-
 def _coerce_iso_string(v):
     """PyYAML implicit-types ISO 8601 strings -> datetime; coerce back to str."""
     if hasattr(v, "isoformat"):
@@ -204,22 +196,9 @@ class Holding(BaseModel):
     dividend_yield: Optional[float] = None
 
     @property
-    def units_decimal(self) -> Decimal:
-        return quantize_decimal(Decimal(str(self.units)), UNITS_QUANTUM)
-
-    @property
     def units_str(self) -> str:
         d = Decimal(str(self.units))
         return f"{d:f}".rstrip("0").rstrip(".") if "." in f"{d:f}" else f"{d:f}"
-
-    @property
-    def avg_cost_thb_decimal(self) -> Optional[Decimal]:
-        return quantize_decimal(Decimal(str(self.avg_cost_thb)), PRICE_QUANTUM) if self.avg_cost_thb is not None else None
-
-    @property
-    def avg_cost_usd_decimal(self) -> Optional[Decimal]:
-        return quantize_decimal(Decimal(str(self.avg_cost_usd)), PRICE_QUANTUM) if self.avg_cost_usd is not None else None
-
 
 class Summary(BaseModel):
     model_config = ConfigDict(extra="allow", validate_assignment=True, validate_default=True)
@@ -404,4 +383,3 @@ from .pvd_plan_models import PvdPlanConfig  # noqa: E402
 
 Holding.model_rebuild()
 PortfolioState.model_rebuild()
-

@@ -170,6 +170,3 @@ class TpsoCpiHttpAdapter:
             )
             resp.raise_for_status()
             return resp.json()
-
-    def fetch_cpi_yoy(self, series_id: str) -> OfficialSeriesSnapshot:
-        return parse_tpso_cpi(self.fetch_payload(), series_id)

@@ -356,17 +356,6 @@ def _calculate_matrix_scores(
     return blended
 
 
-def _format_trend(score: Optional[float]) -> str:
-    if score is None:
-        return "N/A"
-    if score > 0:
-        return f"{(score):.2f} ↗️"
-    elif score < 0:
-        return f"{(score):.2f} ↘️"
-    else:
-        return f"{(score):.2f} ➡️"
-
-
 def _calculate_us_recession_risk(
     us_growth: Optional[float],
     us_monetary: Optional[float],
@@ -389,4 +378,3 @@ def _calculate_recession_probability(matrices: dict, geo_score: float) -> Option
     if us and us.get("growth") is not None and us.get("monetary") is not None:
         return _calculate_us_recession_risk(us["growth"], us["monetary"], geo_score)
     return None
-

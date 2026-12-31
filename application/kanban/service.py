@@ -129,9 +129,6 @@ class KanbanApplicationService:
         row = self._repo.move_kanban_card(card_id, target_column, job_id=job_id)
         return _dict_to_dto(row) if row else None
 
-    def update_display_seq(self, card_id: str, new_seq: int) -> None:
-        self._repo.update_kanban_display_seq(card_id, new_seq)
-
     def toggle_discord(self, card_id: str, enabled: Optional[bool] = None) -> Optional[KanbanCardDTO]:
         row = self._repo.toggle_discord(card_id, enabled=enabled)
         return _dict_to_dto(row) if row else None

@@ -564,10 +564,6 @@ class EditTransactionRequestDTO(BaseModel):
     adjust_cash: bool = True
 
 
-class DeleteTransactionRequestDTO(BaseModel):
-    adjust_cash: bool = True
-
-
 class FXRateResponseDTO(BaseModel):
     date: str
     currency_pair: str = "USDTHB"

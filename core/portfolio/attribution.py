@@ -78,11 +78,6 @@ def _require_finite_dec(val: float | int | str | Decimal, label: str = "value") 
     return d
 
 
-def _safe_dec(val: float | int | str | Decimal, quantum: str = "0.00000001") -> Decimal:
-    d = _require_finite_dec(val)
-    return d.quantize(Decimal(quantum), rounding=ROUND_HALF_UP)
-
-
 def compute_single_period_brinson(
     buckets: list[BucketAttributionInput],
     portfolio_cost_rate: Decimal = Decimal("0"),

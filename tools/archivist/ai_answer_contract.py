@@ -10,10 +10,6 @@ from tools.archivist.metadata import parse_note
 from tools.archivist.schema_registry import load_default_registry
 
 
-class AnswerContractError(RuntimeError):
-    """Raised when an answer cannot be grounded in current vault evidence."""
-
-
 def _content_sha256(path: Path) -> str:
     # The catalog hashes the decoded UTF-8 note content.  Using the same
     # logical-content hash here keeps the contract stable across Windows
@@ -168,27 +164,3 @@ def validate_answer(
             "This vault contains unreviewed or unavailable provenance; do not convert this result into a production decision."
         ],
     }
-
-
-def format_answer(
-    answer: str,
-    evidence: list[dict[str, Any]],
-    *,
-    cited_paths: Iterable[str],
-    production_mode: bool = False,
-    retrieval_namespace: str = "primary",
-) -> str:
-    """Return a stable JSON response envelope suitable for an AI tool call."""
-    import json
-
-    return json.dumps(
-        validate_answer(
-            answer,
-            evidence,
-            cited_paths=cited_paths,
-            production_mode=production_mode,
-            retrieval_namespace=retrieval_namespace,
-        ),
-        ensure_ascii=False,
-        indent=2,
-    )

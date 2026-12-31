@@ -30,10 +30,6 @@ def _validate_snapshot_id(snapshot_id: str) -> str:
     return clean
 
 
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-
-
 class SectorSnapshotStore:
     def __init__(self, root: str | Path | None = None) -> None:
         configured = root or os.getenv("SECTOR_ROTATION_RUNTIME_DIR") or "data/sector_rotation"
@@ -127,4 +123,3 @@ class SectorSnapshotStore:
         except Exception:
             Path(temporary).unlink(missing_ok=True)
             raise
-

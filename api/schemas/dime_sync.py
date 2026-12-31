@@ -77,16 +77,6 @@ class DimeCommitResponseDTO(BaseModel):
     state: ActualPortfolioStateDTO
 
 
-class DimeWarningItemDTO(BaseModel):
-    message_id: str = ""
-    attachment_id: str = ""
-    subject: str = ""
-    filename: str = ""
-    received_at: str = ""
-    reason: str
-    can_preview: bool = False
-
-
 class DimePdfRequestDTO(BaseModel):
     message_id: str
     attachment_id: str
@@ -111,4 +101,3 @@ class DimePdfTextResponseDTO(BaseModel):
     filename: str
     page_count: int
     pages: List[DimePdfTextPageDTO] = []
-

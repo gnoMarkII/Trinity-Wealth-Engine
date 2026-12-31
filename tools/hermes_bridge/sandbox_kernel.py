@@ -27,26 +27,6 @@ from core.sandbox.models import SandboxExecutionResult
 _SAFE_ENV_KEYS = ("SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "COMSPEC", "TEMP", "TMP", "HOME")
 
 
-def _encode_kernel_value(val: Any) -> Any:
-    """Serialize Python values (including Decimal) into JSON-safe envelopes."""
-    if isinstance(val, Decimal):
-        return {"__type__": "decimal", "value": str(val)}
-    if isinstance(val, (str, int, float, bool)) or val is None:
-        return val
-    if isinstance(val, list):
-        encoded = [_encode_kernel_value(item) for item in val[:500]]
-        return encoded
-    if isinstance(val, tuple):
-        return {"__type__": "tuple", "items": [_encode_kernel_value(item) for item in val[:500]]}
-    if isinstance(val, dict):
-        out: dict[str, Any] = {}
-        for k, v in list(val.items())[:500]:
-            if isinstance(k, str):
-                out[k] = _encode_kernel_value(v)
-        return out
-    raise TypeError(f"Unsupported kernel variable type: {type(val).__name__}")
-
-
 def _decode_kernel_variables_source() -> str:
     """Python snippet embedded in the subprocess runner to restore persisted variables."""
     return '''

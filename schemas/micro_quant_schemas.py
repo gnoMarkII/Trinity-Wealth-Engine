@@ -688,66 +688,6 @@ class AnalysisEvidenceSnapshot(BaseModel):
     derived_features: dict[str, Any] = Field(default_factory=dict)
 
 
-class TechnicalOHLCVEvidence(BaseModel):
-    ticker: str
-    market: str = "US"
-    bars: list[dict[str, Any]] = Field(default_factory=list)
-    interval: str = "1d"
-    count: int = 0
-
-
-class MarketSnapshotEvidence(BaseModel):
-    ticker: str
-    market: str = "US"
-    analysis_price: float
-    analysis_price_as_of: str
-    price_source: str = "ohlcv_close"
-    shares_outstanding: Optional[float] = None
-    market_cap: Optional[float] = None
-    retrieved_at: str
-
-
-class MacroValuationEvidence(BaseModel):
-    risk_free_rate_pct: float
-    erp_pct: float
-    crp_pct: float = 0.0
-    observable_refs: list[str] = Field(default_factory=list)
-    source_uri: str = "macro:///registry"
-
-
-class ReverseDCFInputEvidence(BaseModel):
-    base_revenue: float
-    base_ebit_margin_pct: float
-    shares_outstanding: float
-    total_cash: float = 0.0
-    total_debt: float = 0.0
-    beta: float = 1.0
-    raw_wacc_pct: Optional[float] = None
-    effective_wacc_pct: Optional[float] = None
-    risk_free_rate_pct: float = 4.25
-    erp_pct: float = 5.50
-    terminal_growth_pct: float = 2.50
-    reinvestment_rate_pct: float = 10.0
-
-
-class OwnershipEvidence(BaseModel):
-    heldPercentInstitutions: Optional[float] = None
-    heldPercentInsiders: Optional[float] = None
-    shortPercentOfFloat: Optional[float] = None
-    sharesShort: Optional[float] = None
-    shortRatio: Optional[float] = None
-    insider_transactions: Optional[dict[str, Any]] = None
-
-
-class AnalystTargetEvidence(BaseModel):
-    targetMeanPrice: Optional[float] = None
-    targetHighPrice: Optional[float] = None
-    targetLowPrice: Optional[float] = None
-    upside_pct: Optional[float] = None
-    downside_pct: Optional[float] = None
-    numberOfAnalystOpinions: Optional[int] = None
-
-
 class EquitySentimentContext(BaseModel):
     """มิเรอร์ NarrativeContext (schemas/macro_schemas.py) — categorical ไม่ใช่ raw float เพื่อไม่ให้
     ดูเหมือนตัวเลข deterministic ทั้งที่เป็นการประเมินเชิงคุณภาพของ LLM"""
@@ -844,4 +784,3 @@ class MicroQuantOutput(BaseModel):
     evidence_snapshot: Optional[AnalysisEvidenceSnapshot] = None
     thesis_delta: Optional[ThesisDeltaSummary] = None
     portfolio_context: Optional[PortfolioHoldingContext] = None
-

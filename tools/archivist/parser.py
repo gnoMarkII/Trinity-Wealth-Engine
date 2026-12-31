@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 log = get_logger(__name__)
-_ASSET_TICKER_RE = re.compile(r"(?i)\b(?:[A-Z]+-[A-Z]+|[A-Z]{2,5})\b")
 _H2_SECTION_RE = re.compile(r"^##\s+(.*)$", re.MULTILINE)
 _H3_SECTION_RE = re.compile(r"^###\s+(.*)$", re.MULTILINE)
 
@@ -261,5 +260,3 @@ def parse_company_news_items(content: str) -> dict[str, Any]:
         "last_updated": last_updated_str,
         "items": items
     }
-
-

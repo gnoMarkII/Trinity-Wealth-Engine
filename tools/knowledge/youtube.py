@@ -26,12 +26,6 @@ log = get_logger(__name__)
 
 _TRANSCRIPT_CHAR_LIMIT = 20_000
 _ytt_api = YouTubeTranscriptApi()
-_YOUTUBE_SUMMARIES_PATH = (
-    Path(os.getenv("OBSIDIAN_VAULT_PATH", "./memories"))
-    / "30_Knowledge_Base/YouTube_Summaries"
-)
-
-
 class TranscriptUnavailable(Exception):
     """ไม่มี Transcript ในคลิป (ทั้งภาษาเป้าหมายและ fallback) — แยกจาก library exception เพื่อหลีกเลี่ยง constructor signature ของ v1.x"""
 
@@ -201,12 +195,6 @@ def _fetch_youtube_metadata(video_id: str) -> YouTubeVideoMetadata:
         metadata_source="unavailable",
         verification_status="unverified",
     )
-
-
-def _get_channel_name(video_id: str) -> str:
-    """สกัดชื่อช่องจากหน้าวิดีโอ"""
-    meta = _fetch_youtube_metadata(video_id)
-    return meta.channel or "Unknown_Channel"
 
 
 def _get_raw_transcript(video_id: str) -> str:

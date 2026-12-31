@@ -141,9 +141,6 @@ def _require_cash(state: PortfolioState, currency: Literal["THB", "USD"] = "THB"
         state.holdings.append(cash)
     return cash
 
-def _get_portfolios_dir():
-    return PORTFOLIOS_DIR
-
 def _portfolio_exists(portfolio_id: str = "default") -> bool:
     return _get_portfolio_filepath(portfolio_id).exists()
 

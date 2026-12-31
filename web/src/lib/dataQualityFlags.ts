@@ -7,61 +7,6 @@ export interface FormattedFlag {
   category: FlagCategory
 }
 
-export const CATEGORY_CONFIG: Record<
-  FlagCategory,
-  {
-    title: string
-    badgeText: string
-    badgeBg: string
-    badgeTextClass: string
-    borderClass: string
-    iconBgClass: string
-    iconColorClass: string
-    containerBgClass: string
-  }
-> = {
-  critical_fallback: {
-    title: 'ข้อจำกัดข้อมูลและค่าสำรอง (Data Limitations & Fallbacks)',
-    badgeText: 'Critical Fallback',
-    badgeBg: 'bg-rose-100',
-    badgeTextClass: 'text-rose-800',
-    borderClass: 'border-rose-200',
-    iconBgClass: 'bg-rose-100',
-    iconColorClass: 'text-rose-600',
-    containerBgClass: 'bg-rose-50/50',
-  },
-  model_methodology: {
-    title: 'สมมติฐานแบบจำลอง (Model Methodology)',
-    badgeText: 'Methodology',
-    badgeBg: 'bg-sky-100',
-    badgeTextClass: 'text-sky-800',
-    borderClass: 'border-sky-200',
-    iconBgClass: 'bg-sky-100',
-    iconColorClass: 'text-sky-600',
-    containerBgClass: 'bg-sky-50/40',
-  },
-  market_warning: {
-    title: 'สภาวะตลาด (Market Context Warning)',
-    badgeText: 'Market Context',
-    badgeBg: 'bg-amber-100',
-    badgeTextClass: 'text-amber-800',
-    borderClass: 'border-amber-200',
-    iconBgClass: 'bg-amber-100',
-    iconColorClass: 'text-amber-600',
-    containerBgClass: 'bg-amber-50/40',
-  },
-  low_impact_fallback: {
-    title: 'ข้อสังเกตและข้อมูลสำรองผลกระทบต่ำ (Low Impact / Notes)',
-    badgeText: 'Informational',
-    badgeBg: 'bg-slate-100',
-    badgeTextClass: 'text-slate-700',
-    borderClass: 'border-slate-200',
-    iconBgClass: 'bg-slate-100',
-    iconColorClass: 'text-slate-600',
-    containerBgClass: 'bg-slate-50/50',
-  },
-}
-
 const KNOWN_FLAGS: Record<string, { label: string; subtext?: string; category: FlagCategory }> = {
   // dcf_valuation.py
   'hardcoded_us_risk_free:dcf': {

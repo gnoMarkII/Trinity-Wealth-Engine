@@ -60,16 +60,6 @@ def _compute_macro_drift_warning(
     return "[MACRO_ALIGNMENT_DRIFT_WARNING]: " + " | ".join(notes) + " — กรุณาประเมินผลกระทบต่อสมมติฐานในภาวะปัจจุบันใหม่"
 
 
-def _dec_to_clean_str(d: Optional[Decimal], *, places: str = "0.01", strip_trailing: bool = False) -> Optional[str]:
-    if d is None or not d.is_finite():
-        return None
-    q = d.quantize(Decimal(places), rounding=ROUND_HALF_UP)
-    if strip_trailing:
-        s = format(q.normalize(), "f")
-        return s if "." in s else f"{s}.0" if places != "1" else s
-    return str(q)
-
-
 def _fmt_signed_bps(val: Any) -> str:
     d = _parse_dec_value(val)
     if d is None:

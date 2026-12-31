@@ -49,22 +49,12 @@ _TWO_DP = Decimal("0.01")
 _FOUR_DP = Decimal("0.0001")
 _MAX_AI_TILT_PCT = Decimal("5")
 _CROWDED_SECTOR_PCT = Decimal("30")
-_EXTERNAL_CROWDED_SECTOR_PCT = Decimal("28")
-_EXTERNAL_OVERLAP_STOCK_PCT = Decimal("4")
-
 _RISK_PROFILE_BUDGETS: Dict[str, Dict[str, Decimal]] = {
     "conservative": {"equity": Decimal("35"), "fixed": Decimal("55"), "gold": Decimal("10")},
     "balanced": {"equity": Decimal("55"), "fixed": Decimal("35"), "gold": Decimal("10")},
     "growth": {"equity": Decimal("75"), "fixed": Decimal("15"), "gold": Decimal("10")},
     "aggressive": {"equity": Decimal("88"), "fixed": Decimal("4"), "gold": Decimal("8")},
 }
-
-_CORE_EQUITY_CLASSES = frozenset(
-    {
-        PvdAssetClass.EQUITY_GLOBAL,
-        PvdAssetClass.EQUITY_US,
-    }
-)
 
 _REGION_ALIASES: Dict[str, Tuple[str, ...]] = {
     "USA": ("USA", "US", "U.S.", "UNITED STATES", "AMERICA", "US EQUITY"),

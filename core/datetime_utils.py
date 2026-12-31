@@ -167,14 +167,6 @@ def parse_fiscal_quarter(text: Optional[str]) -> Optional[str]:
     return None
 
 
-def parse_quarter_tuple(text: Optional[str]) -> Optional[Tuple[int, int]]:
-    """Extract (year, quarter) tuple from text, e.g. (2024, 1)."""
-    fq = parse_fiscal_quarter(text)
-    if not fq:
-        return None
-    return int(fq[2:6]), int(fq[7])
-
-
 _GENERIC_DATE_RE = re.compile(
     r"(?<!\d)(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}[/-]\d{1,2}[/-]\d{1,2})(?!\d)"
 )

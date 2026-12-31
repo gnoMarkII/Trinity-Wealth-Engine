@@ -1,11 +1,9 @@
 import json
 import pytest
 from datetime import datetime, timezone
-from pathlib import Path
 from fastapi.testclient import TestClient
 
 from api.main import app
-from api.compatibility.equity import _is_agent_generated
 
 client = TestClient(app)
 
@@ -16,31 +14,6 @@ def override_require_session():
     app.dependency_overrides[require_session] = lambda: {"user_id": "mock_user"}
     yield
     app.dependency_overrides = {}
-
-
-def test_is_agent_generated_filtering():
-    # 1. JSON file
-    assert _is_agent_generated(Path("AAPL_Latest_News.json"), "{}") is True
-
-    # 2. Frontmatter entity_type variations
-    fm_company_news = "---\nentity_type: Company_News\n---\nSome content"
-    assert _is_agent_generated(Path("custom_note.md"), fm_company_news) is True
-
-    fm_equity_analysis = "---\nentity_type: equity analysis\n---\nSome content"
-    assert _is_agent_generated(Path("custom_note.md"), fm_equity_analysis) is True
-
-    fm_generated_by = "---\ngenerated_by: news_agent\n---\nSome content"
-    assert _is_agent_generated(Path("custom_note.md"), fm_generated_by) is True
-
-    # 3. Filename patterns with space and underscore
-    assert _is_agent_generated(Path("AAPL Latest News 2026-07-04.md"), "plain content") is True
-    assert _is_agent_generated(Path("AAPL_Latest_News_2026-07-04.md"), "plain content") is True
-    assert _is_agent_generated(Path("AAPL Equity Analysis 2026-07-04.md"), "plain content") is True
-    assert _is_agent_generated(Path("AAPL_Equity_Analysis_2026-07-04.md"), "plain content") is True
-
-    # 4. User note (should NOT be marked as agent-generated)
-    user_note = "---\ntype: personal_thesis\n---\n# My AAPL Thesis\nI like AAPL"
-    assert _is_agent_generated(Path("AAPL Valuation Notes.md"), user_note) is False
 
 
 def test_get_equity_notes_integration(tmp_path, monkeypatch):

@@ -216,13 +216,6 @@ class CatalystApplicationService:
         for c in defaults:
             self._catalysts[c.catalyst_id] = c
 
-    def register_catalyst(self, catalyst: CatalystRecord) -> None:
-        """Appends a new immutable catalyst revision before updating local state."""
-        if self._ledger_repository is not None:
-            self._ledger_repository.save_catalyst_revision(catalyst.to_dict())
-        self._catalysts[catalyst.catalyst_id] = catalyst
-        self._persist_to_storage()
-
     def register_capture(self, capture: SourceCaptureRecord) -> None:
         """Persists and hash-verifies a source artifact before indexing its capture."""
         if self._ledger_repository is not None:
@@ -317,4 +310,3 @@ class CatalystApplicationService:
         self._reviewed_exceptions[exception_id] = reviewed
         self._persist_to_storage()
         return reviewed
-

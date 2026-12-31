@@ -39,11 +39,6 @@ class LookAheadContaminationError(ValueError):
         )
 
 
-class ObservationConfusionError(ValueError):
-    """Raised when observation date is mistakenly used in place of vintage date."""
-    pass
-
-
 class MissingHistoricalCoverageError(ValueError):
     """Raised when no vintage observation exists on or before the cutoff date."""
     pass
@@ -224,4 +219,3 @@ def build_macro_vintage_walk(
         results.append(row)
 
     return results
-
