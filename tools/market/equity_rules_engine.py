@@ -6,6 +6,7 @@
 from typing import Any, Dict, List, Literal, Optional, Tuple
 import json
 import os
+from decimal import Decimal
 from pathlib import Path
 
 from schemas.micro_quant_schemas import (
@@ -18,6 +19,7 @@ from schemas.micro_quant_schemas import (
     TacticalSetup,
     ThesisFalsifier,
 )
+from core.equity_analytics.bank_value import is_far_above_the_price
 from core.equity_analytics.management_credibility import CredibilityAssessment
 from core.equity_analytics.no_value import OTHER_VALUE_NAMES, why_no_value
 from core.equity_analytics.valuation_bands import (
@@ -25,6 +27,7 @@ from core.equity_analytics.valuation_bands import (
     IMPLIED_GROWTH_LOWER_BOUND_PCT,
     IMPLIED_GROWTH_UPPER_BOUND_PCT,
     OVERVALUED_UPSIDE_PCT,
+    VALUES_DISAGREE_MIN_VALUATION_SCORE,
 )
 from core.portfolio_advisory.sector_mapping import (
     normalize_to_canonical_sector,
@@ -131,7 +134,6 @@ def compute_deterministic_scorecard(
     management_credibility: Optional[CredibilityAssessment] = None,
 ) -> Tuple[DeterministicScorecard, List[ThesisFalsifier], List[str]]:
     """คำนวณคะแนน 4 เสาหลักและสร้าง Thesis Falsifiers พร้อม Source References บังคับ"""
-    flags: List[str] = []
     data_quality_flags: List[str] = list(quant_signals.data_quality_flags)
 
     # -------------------------------------------------------------
@@ -310,11 +312,21 @@ def compute_deterministic_scorecard(
         else:
             val_scores.append(20.0)
         if dcf.bank_value_basis and dcf.bank_value_basis.values_disagree:
-            # Cheap only if this year's profit lasts: no reason to buy on its own.
-            val_scores = [min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE) for s in val_scores]
+            # Cheap, or dear, only if this year's profit lasts: no reason to buy or to sell on its own.
+            val_scores = [max(VALUES_DISAGREE_MIN_VALUATION_SCORE, min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE)) for s in val_scores]
             data_quality_flags.append("valuation_capped_values_disagree:scorecard")
+        price = quant_signals.atomic_market_snapshot and quant_signals.atomic_market_snapshot.analysis_price
+        value = dcf.alternative_intrinsic_value
+        if dcf.bank_value_basis and price and value and is_far_above_the_price(Decimal(str(price)), Decimal(str(value))):
+            val_scores = [min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE) for s in val_scores]
+            data_quality_flags.append("valuation_capped_value_far_above_price:scorecard")
     elif quant_signals.value_score is not None and dcf_is_actionable:
         val_scores.append(quant_signals.value_score)
+        withheld = dcf and dcf.bank_value_basis and dcf.alternative_withheld_reason
+        if withheld and quant_signals.value_score > BELOW_DCF_RANGE_MAX_VALUATION_SCORE:
+            # The same unusual profit makes the P/E low.
+            val_scores = [BELOW_DCF_RANGE_MAX_VALUATION_SCORE]
+            data_quality_flags.append("valuation_capped_unusual_return:scorecard")
 
     has_actionable_valuation = len(val_scores) > 0
     valuation_margin_score = round(sum(val_scores) / len(val_scores), 1) if has_actionable_valuation else None
@@ -708,8 +720,6 @@ def compute_deterministic_scorecard(
                 execution_readiness = min(6.0, execution_readiness)
                 if "macro_regime_headwind:scorecard" not in data_quality_flags:
                     data_quality_flags.append("macro_regime_headwind:scorecard")
-                if "macro_regime_headwind:scorecard" not in flags:
-                    flags.append("macro_regime_headwind:scorecard")
         else:
             macro_status = "neutral"
             macro_note = f"สภาวะมหภาคเป็นกลางต่อกลุ่มอุตสาหกรรม ({macro_regime_name or 'Neutral'})"
@@ -804,4 +814,4 @@ def compute_deterministic_scorecard(
             )
         )
 
-    return scorecard, falsifiers, flags
+    return scorecard, falsifiers, data_quality_flags

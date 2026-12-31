@@ -157,12 +157,13 @@ def equity_of_common_holders(
 
 
 def return_on_equity_pct(
-    profit: Optional[Decimal], paid_on_perpetual_bonds: Optional[Decimal], equity_before: Decimal, equity_after: Decimal,
+    profit: Optional[Decimal], paid_to_others: Optional[Decimal], equity_before: Decimal, equity_after: Decimal,
 ) -> Optional[Decimal]:
-    """A year's profit for the common holders in percent of what they owned on average."""
+    """A year's profit for the common holders in percent of what they owned on average. ``paid_to_others``: to those who
+    hold perpetual bonds or preferred stock."""
     if profit is None or equity_before <= 0 or equity_after <= 0:
         return None
-    return (profit - (paid_on_perpetual_bonds or 0)) / ((equity_before + equity_after) / 2) * 100
+    return (profit - (paid_to_others or 0)) / ((equity_before + equity_after) / 2) * 100
 
 
 def checked_book_value(

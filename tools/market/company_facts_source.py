@@ -207,28 +207,37 @@ def read_common_equity(
         dated = [(pd.Timestamp(column).date(), table[column]) for column in table.columns]
         return [(day, lines) for day, lines in dated if (currencies or {}).get(day.isoformat(), currency) == currency]
 
-    coupon = "Otherunder Preferred Stock Dividend"
+    coupon, on_preferred = "Otherunder Preferred Stock Dividend", "Preferred Stock Dividends"
     paid = _latest(income, coupon)
     equity: dict[date, Decimal] = {}
+    without_preferred: set[date] = set()
     for day, sheet in (*columns(balance_sheet), *columns(quarterly_balance_sheet)):
         amount = equity_of_common_holders(
             _number(sheet.get("Common Stock Equity")), _number(sheet.get("Other Equity Interest")), paid,
         )
         if amount is not None:
             equity[day] = amount
+            if _positive(sheet.get("Preferred Stock Equity")):
+                without_preferred.add(day)
     if not equity:
         return CommonEquity()
 
-    def earned(profit: Optional[Decimal], paid_on_bonds: Optional[Decimal], end: date) -> Optional[Decimal]:
+    def earned(
+        profit: Optional[Decimal], on_bonds: Optional[Decimal], dividend: Optional[Decimal], end: date,
+    ) -> Optional[Decimal]:
         year_before = min(equity, key=lambda day: abs((end - day).days - 365))
         if end not in equity or abs((end - year_before).days - 365) > 20:
             return None
-        return return_on_equity_pct(profit, paid_on_bonds, equity[year_before], equity[end])
+        # The preferred stock of BBD is part of that equity, and so is what it earned
+        paid_to_others = (on_bonds or Decimal(0)) + ((dividend or Decimal(0)) if end in without_preferred else Decimal(0))
+        return return_on_equity_pct(profit, paid_to_others, equity[year_before], equity[end])
 
     newest = max(equity)
-    trailing = earned(four_quarters.figures.get("net_income"), paid, four_quarters.end) if four_quarters else None
+    trailing = earned(
+        four_quarters.figures.get("net_income"), paid, _latest(income, on_preferred), four_quarters.end,
+    ) if four_quarters else None
     years = [
-        earned(_number(lines.get("Net Income")), _number(lines.get(coupon)), day)
+        earned(_number(lines.get("Net Income")), _number(lines.get(coupon)), _number(lines.get(on_preferred)), day)
         for day, lines in sorted(columns(income), key=lambda found: found[0], reverse=True)[:3]
     ]
     whole = [year for year in years if year is not None]

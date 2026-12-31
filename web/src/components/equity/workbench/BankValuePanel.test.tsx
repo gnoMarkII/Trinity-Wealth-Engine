@@ -46,6 +46,12 @@ describe('BankValuePanel', () => {
     expect(screen.queryByText(/คนละฝั่งของราคา/)).not.toBeInTheDocument()
   })
 
+  it('leaves out the country when it adds no risk', () => {
+    show({ country_risk_premium_pct: 0 })
+    expect(screen.getByText('พันธบัตรรัฐบาล 10 ปี 4.00% + beta 1.20 × 5.00%')).toBeInTheDocument()
+    expect(screen.queryByText(/ความเสี่ยงประเทศ/)).not.toBeInTheDocument()
+  })
+
   it('keeps the cost of equity of a bank without a value', () => {
     show({ value_low: null, value_high: null, value_on_average_roe: null, values_disagree: false }, null)
     expect(screen.getByText('13.0%')).toBeInTheDocument()

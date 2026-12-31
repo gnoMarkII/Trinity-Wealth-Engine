@@ -192,7 +192,7 @@ def _reverse_value(
         base_revenue_period_type=power.revenue_period_type,
         roe_pct=basis.roe_pct,
         book_value_per_share=to_float(basis.book_value),
-        bank_abroad=basis.bank_abroad,
+        lender=basis.lender,
         dividend_yield_pct=basis.dividend_yield_pct,
         historical_financials=power.history or None,
         cycle_margin_pct=to_float(middle_of_the_cycle),

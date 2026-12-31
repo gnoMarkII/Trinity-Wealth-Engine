@@ -127,10 +127,10 @@ def test_thai_value_bands_are_scaled_to_the_local_market():
 
 def test_thai_alternative_valuation_is_switched_off():
     out = compute_sector_alternative_valuation(
-        sector="Financial Services", current_price=150.0, market="TH", roe_pct=9.5, book_value_per_share=330.0, beta=0.5,
+        sector="Real Estate", current_price=150.0, market="TH", dividend_yield_pct=9.5, beta=0.5,
     )
-    assert out[:5] == (None, None, None, None, None)
-    assert out[5] == ["th_alt_valuation_disabled:dcf"]
+    assert out[:4] == (None, None, None, None)
+    assert out[4] == ["th_alt_valuation_disabled:dcf"]
 
 
 # ---------------------------------------------------------------- generic DCF exit multiple

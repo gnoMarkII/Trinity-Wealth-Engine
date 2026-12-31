@@ -153,8 +153,9 @@ def test_negative_book_value_gives_no_ratio(patched):  # noqa: F811
 def test_warnings_have_thai_words_and_only_a_wrong_count_is_a_problem():
     flags = [f"share_count_{s}:market_data" for s in ("conflict", "partly_confirmed", "unchecked")]
     labels = build_data_quality_flag_labels([*flags, "share_count_conflict:dcf", "share_count_conflict:reverse_dcf",
-                                             "book_value_from_accounts:market_data", "book_value_from_newest_accounts:market_data"])
-    assert len(labels) == 7 and all("หุ้น" in str(label) for label in labels.values())
+                                             "book_value_from_accounts:market_data", "book_value_from_newest_accounts:market_data",
+                                             "lender_roe_from_quote:market_data"])
+    assert len(labels) == 8 and all("หุ้น" in str(label) for label in labels.values())
     assert [categorize_equity_flag(f) for f in flags] == [EquityFlagCategory.ISSUE, EquityFlagCategory.INFO, EquityFlagCategory.DATA_GAP]
 
 
@@ -303,6 +304,55 @@ def test_returns_are_those_of_the_common_holders():
     assert source.read_common_equity(quarters, sheets.iloc[:, :3], income, {}, "GBP", None) == source.CommonEquity(
         found.amount, found.day, None, None,
     )
+
+
+@pytest.mark.parametrize("is_apart, expected", [(True, 9), (False, 10)])
+def test_the_dividend_of_preferred_stock_is_taken_out_where_its_equity_is(is_apart, expected):
+    days = ["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31"]
+    apart = {"Preferred_Stock_Equity": 200} if is_apart else {}
+    sheets = pd.concat([_sheet(day, Common_Stock_Equity=1000, **apart) for day in days], axis=1)
+    income = pd.concat([_sheet(day, Net_Income=100, Preferred_Stock_Dividends=10) for day in days[:3]], axis=1)
+    found = source.read_common_equity(None, sheets, income, {}, "USD", AccountsPeriod(date(2025, 12, 31), {"net_income": D(100)}))
+    assert (found.return_pct, found.average_return_pct) == (expected, expected)
+
+
+def _lender(patched, *, own_return, sector="Financial Services", **changed):  # noqa: F811
+    from tools.market.equity_analysis import inputs
+
+    _with_accounts(patched, count=100, balance_sheet=100, sector=sector, industry="Insurance - Reinsurance",
+                   bookValue=40.0, priceToBook=8.88, returnOnEquity=0.25, **changed)
+    result = inputs.get_financial_autopsy(None)
+    snapshot = result.snapshot.model_copy(update={"common_return_pct": own_return})
+    patched.setattr(inputs, "get_financial_autopsy", lambda *a, **k: result.model_copy(update={"snapshot": snapshot}))
+    return _run()
+
+
+def test_a_lender_is_valued_by_what_its_own_holders_earn(patched):  # noqa: F811
+    """Yahoo's 25 % counts the profit of outside owners."""
+    d = _lender(patched, own_return=12.0)
+    # Cost 4.20 + 1.13 * 4.60 = 9.40 %, growth 2.5 %
+    assert d["reverse_dcf_result"]["alternative_intrinsic_value"] == pytest.approx(40 * (12 - 2.5) / (9.40 - 2.5), abs=0.2)
+    assert "lender_roe_from_quote:market_data" not in d["data_quality_flags"]
+
+
+@pytest.mark.parametrize("currency", ["USD", None])
+def test_a_lender_in_the_us_carries_no_risk_of_a_country(patched, currency):  # noqa: F811
+    d = _lender(patched, own_return=12.0, financialCurrency=currency)
+    basis = d["reverse_dcf_result"]["bank_value_basis"]
+    assert (basis["country_risk_premium_pct"], basis["reported_roe_pct"], basis["used_roe_pct"]) == (0, 12, 12)
+    assert not any("country_risk" in flag for flag in d["data_quality_flags"])
+
+
+def test_without_accounts_a_lender_keeps_the_quoted_return_and_says_so(patched):  # noqa: F811
+    d = _lender(patched, own_return=None)
+    assert d["reverse_dcf_result"]["alternative_intrinsic_value"] == pytest.approx(40 * (25 - 2.5) / (9.40 - 2.5), abs=0.6)
+    assert "lender_roe_from_quote:market_data" in d["data_quality_flags"]
+
+
+def test_other_companies_keep_the_quoted_return(patched):  # noqa: F811
+    as_quoted, with_own = (_lender(patched, own_return=own, sector="Technology") for own in (None, 12.0))
+    assert as_quoted["quality_score"] == with_own["quality_score"]
+    assert not any("lender_roe" in flag for d in (as_quoted, with_own) for flag in d["data_quality_flags"])
 
 
 def _bank_abroad(patched, *, common_equity, currency="GBP", **changed):  # noqa: F811

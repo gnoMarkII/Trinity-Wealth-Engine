@@ -27,6 +27,8 @@ IMPLIED_GROWTH_UPPER_BOUND_PCT = 60.0
 # A price below what even -20 %/yr explains is a distress question the model cannot answer: its
 # valuation score never rises above neutral (no buy strength from it).
 BELOW_DCF_RANGE_MAX_VALUATION_SCORE = 60.0
+# The same question the other way round: dear only by a year of unusually low profit.
+VALUES_DISAGREE_MIN_VALUATION_SCORE = 40.0
 
 SCENARIO_MARGIN_SHOCK_MAX = 0.03     # 3 margin points for margins of 20 % and above
 SCENARIO_MARGIN_SHOCK_MIN = 0.01     # never less than 1 point

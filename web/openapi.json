@@ -22299,7 +22299,7 @@
           "equity_risk_premium_pct"
         ],
         "title": "BankValueBasis",
-        "description": "What the value of a bank outside the US rests on, also where no value is given."
+        "description": "What the value of a bank or another lender rests on, also where no value is given."
       },
       "BatchAssignBucketRequestDTO": {
         "properties": {

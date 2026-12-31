@@ -41,8 +41,8 @@ from core.equity_analytics.valuation_bands import (
     scenario_margin_shock,
     upside_verdict,
 )
-from core.equity_analytics.bank_value import BankAbroad, value_bank_abroad, values_disagree
-from core.equity_analytics.country_risk import THAILAND, is_table_old
+from core.equity_analytics.bank_value import Lender, value_lender, values_disagree
+from core.equity_analytics.country_risk import THAILAND, UNITED_STATES, is_table_old
 from core.equity_analytics.erp_policy import is_erp_observation_stale, us_erp_policy
 from tools.macro.valuation import _find_dgs10_in_observables, VALUATION_RICH_ERP_THRESHOLD
 
@@ -1278,32 +1278,26 @@ def compute_sector_alternative_valuation(
     sector: Optional[str],
     current_price: float,
     market: str = "US",
-    roe_pct: Optional[float] = None,
-    book_value_per_share: Optional[float] = None,
     expected_dividend_per_share: float = 0.0,
     dividend_yield_pct: Optional[float] = None,
     beta: Optional[float] = None,
     macro_registry: Optional[Dict[str, MarketObservable]] = None,
 ) -> Tuple[
-    Optional[Literal["justified_pbv", "ddm_yield_spread"]],
-    Optional[float],
+    Optional[Literal["ddm_yield_spread"]],
     Optional[float],
     Optional[float],
     Optional[float],
     List[str],
 ]:
-    """Computes sector-specific alternative valuation models:
-    - Financial Services / Banks / Insurance: Justified P/BV Model
-    - Real Estate / REITs: Gordon Growth Dividend Discount Model (DDM) & Yield Spread
-    """
+    """Real estate / REITs: Gordon Growth Dividend Discount Model (DDM) & Yield Spread. Lenders have ``_value_of_a_lender``."""
     flags: List[str] = []
     san_sec = (sector or "").strip().lower()
     macro_reg = macro_registry or {}
 
     if market == "TH":
         # Same problem as the Thai FCFF DCF: a ~2 % THB risk-free rate puts Ke within ~4 pts of g,
-        # so justified P/BV and DDM values explode. Valuation falls back to the multiples score.
-        return None, None, None, None, None, ["th_alt_valuation_disabled:dcf"]
+        # so DDM values explode. Valuation falls back to the multiples score.
+        return None, None, None, None, ["th_alt_valuation_disabled:dcf"]
 
     dgs10_val, _ = _find_dgs10_in_observables(list(macro_reg.values()))
     if dgs10_val is not None:
@@ -1323,25 +1317,7 @@ def compute_sector_alternative_valuation(
     ke_dec = ke / 100.0
     g_terminal = min(0.025, rf / 100.0)
 
-    # 1. Banks & Financials: Justified P/BV
-    if any(k in san_sec for k in ("financial", "bank", "insurance")):
-        if (
-            roe_pct is not None
-            and roe_pct > 0
-            and book_value_per_share is not None
-            and book_value_per_share > 0
-            and ke_dec > g_terminal
-        ):
-            roe_dec = roe_pct / 100.0
-            justified_pbv = max(0.20, min(4.0, (roe_dec - g_terminal) / (ke_dec - g_terminal)))
-            intrinsic_val = round(book_value_per_share * justified_pbv, 2)
-            target_price = round(max(0.0, intrinsic_val * (1.0 + ke_dec) - expected_dividend_per_share), 2)
-            upside = round(((target_price - current_price) / current_price * 100.0), 2) if current_price > 0 else None
-            market_implied_roe = round((g_terminal + (current_price / book_value_per_share) * (ke_dec - g_terminal)) * 100.0, 2)
-            return "justified_pbv", intrinsic_val, target_price, upside, market_implied_roe, flags
-
-    # 2. Real Estate / REITs: DDM
-    elif any(k in san_sec for k in ("real estate", "reit", "property")):
+    if any(k in san_sec for k in ("real estate", "reit", "property")):
         d0 = expected_dividend_per_share
         if d0 <= 0 and dividend_yield_pct is not None and dividend_yield_pct > 0 and current_price > 0:
             d0 = current_price * (dividend_yield_pct / 100.0)
@@ -1350,23 +1326,25 @@ def compute_sector_alternative_valuation(
             intrinsic_val = round((d0 * (1.0 + g_terminal)) / (ke_dec - g_terminal), 2)
             target_price = round(max(0.0, intrinsic_val * (1.0 + ke_dec) - d0), 2)
             upside = round(((target_price - current_price) / current_price * 100.0), 2) if current_price > 0 else None
-            return "ddm_yield_spread", intrinsic_val, target_price, upside, None, flags
+            return "ddm_yield_spread", intrinsic_val, target_price, upside, flags
 
-    return None, None, None, None, None, flags
+    return None, None, None, None, flags
 
 
 def _cents(amount: Optional[Decimal]) -> Optional[float]:
     return round(float(amount), 2) if amount is not None else None
 
 
-def _value_of_a_bank_abroad(
-    bank: BankAbroad, price: float, book_value: Optional[float], dividend: float, beta: Optional[float],
+def _value_of_a_lender(
+    bank: Lender, price: float, book_value: Optional[float], dividend: float, beta: Optional[float],
     macro_registry: Dict[str, MarketObservable],
 ) -> Tuple[Dict[str, Any], List[str]]:
     """The fields of the result that say what the bank is worth and why, and the flags."""
-    flags = ["hardcoded_country_risk_premium:dcf"]
-    if is_table_old():
-        flags.append("country_risk_table_old:dcf")
+    flags = []
+    if bank.country is not UNITED_STATES:
+        flags.append("hardcoded_country_risk_premium:dcf")
+        if is_table_old():
+            flags.append("country_risk_table_old:dcf")
     if bank.trades_in_dollars:
         risk_free, _ = _find_dgs10_in_observables(list(macro_registry.values()))
         fallback, missing = 4.25, "hardcoded_us_risk_free:dcf"
@@ -1380,7 +1358,7 @@ def _value_of_a_bank_abroad(
         flags.append("beta_assumed_market:dcf")
     risk_free, premium = Decimal(str(fallback if risk_free is None else risk_free)), Decimal(str(capm_erp_pct(macro_registry)))
     exact_price = Decimal(str(price))
-    value = value_bank_abroad(
+    value = value_lender(
         bank,
         book_value=Decimal(str(book_value)) if book_value is not None else None,
         price=exact_price,
@@ -1569,7 +1547,7 @@ def compute_institutional_reverse_dcf(
     base_revenue_period_type: Optional[Literal["annual", "quarterly", "ttm", "unknown"]] = None,
     roe_pct: Optional[float] = None,
     book_value_per_share: Optional[float] = None,
-    bank_abroad: Optional[BankAbroad] = None,
+    lender: Optional[Lender] = None,
     dividend_yield_pct: Optional[float] = None,
     historical_financials: Optional[List[HistoricalFinancialItem]] = None,
     base_roic_pct: Optional[float] = None,
@@ -1596,9 +1574,9 @@ def compute_institutional_reverse_dcf(
         ), ["missing_operating_margin:dcf"]
 
     # 2. Sector Exclusion
-    if is_dcf_excluded_sector(sector, ticker) and bank_abroad is not None:
-        bank_value, bank_flags = _value_of_a_bank_abroad(
-            bank_abroad, current_price, book_value_per_share, expected_dividend_per_share, beta, macro_registry or {},
+    if is_dcf_excluded_sector(sector, ticker) and lender is not None:
+        bank_value, bank_flags = _value_of_a_lender(
+            lender, current_price, book_value_per_share, expected_dividend_per_share, beta, macro_registry or {},
         )
         return ReverseDCFResult(
             status="not_applicable",
@@ -1613,12 +1591,10 @@ def compute_institutional_reverse_dcf(
             **bank_value,
         ), ["sector_excluded_from_dcf:dcf", *bank_flags]
     if is_dcf_excluded_sector(sector, ticker):
-        alt_model, alt_intrinsic, alt_target, alt_upside, implied_roe, alt_flags = compute_sector_alternative_valuation(
+        alt_model, alt_intrinsic, alt_target, alt_upside, alt_flags = compute_sector_alternative_valuation(
             sector=sector,
             current_price=current_price,
             market=market,
-            roe_pct=roe_pct,
-            book_value_per_share=book_value_per_share,
             expected_dividend_per_share=expected_dividend_per_share,
             dividend_yield_pct=dividend_yield_pct,
             beta=beta,
@@ -1639,7 +1615,6 @@ def compute_institutional_reverse_dcf(
             alternative_intrinsic_value=alt_intrinsic,
             alternative_target_price_12m=alt_target,
             alternative_upside_12m_pct=alt_upside,
-            market_implied_roe_pct=implied_roe,
         ), flags_out
 
     # 3. Basic Guards

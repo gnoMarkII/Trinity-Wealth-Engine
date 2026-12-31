@@ -8658,7 +8658,7 @@ export interface components {
         };
         /**
          * BankValueBasis
-         * @description What the value of a bank outside the US rests on, also where no value is given.
+         * @description What the value of a bank or another lender rests on, also where no value is given.
          */
         BankValueBasis: {
             /** Country */

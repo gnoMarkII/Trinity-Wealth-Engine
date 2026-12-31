@@ -15,7 +15,7 @@ function Row({ label, detail, children }: { label: string; detail?: string; chil
   )
 }
 
-/** How wide the value of a bank outside the US is, and what it rests on. Shown for a bank without a value too. */
+/** How wide the value of a bank, insurer or other lender is, and what it rests on. Shown for one without a value too. */
 export function BankValuePanel({ reverseDcf, currency }: { reverseDcf?: ReverseDCFResultDTO | null; currency: string }) {
   const basis = reverseDcf?.bank_value_basis
   if (basis?.cost_of_equity_pct == null) return null
@@ -25,10 +25,11 @@ export function BankValuePanel({ reverseDcf, currency }: { reverseDcf?: ReverseD
   const reported = basis.reported_roe_pct
   const used = basis.used_roe_pct
   const isAdjusted = reported != null && used != null && pct(reported) !== pct(used)
+  const hasCountryRisk = basis.country_risk_premium_pct !== 0
 
   return (
-    <section aria-label="ที่มาของมูลค่าธนาคาร" className="rounded-xl border border-edge/70 bg-surface/70 p-4 text-sm shadow-sm">
-      <h3 className="font-semibold text-slate-900">ที่มาของมูลค่าธนาคาร</h3>
+    <section aria-label="ที่มาของมูลค่าจากทุนต่อหุ้น" className="rounded-xl border border-edge/70 bg-surface/70 p-4 text-sm shadow-sm">
+      <h3 className="font-semibold text-slate-900">ที่มาของมูลค่าจากทุนต่อหุ้น</h3>
       {basis.values_disagree && (
         <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
           กำไรปีล่าสุดกับกำไรเฉลี่ย 3 ปีให้มูลค่าคนละฝั่งของราคา จึงยังบอกไม่ได้ว่าถูกหรือแพง
@@ -54,11 +55,13 @@ export function BankValuePanel({ reverseDcf, currency }: { reverseDcf?: ReverseD
         <dl className="divide-y divide-edge/40">
           <Row
             label="ต้นทุนเงินทุน"
-            detail={`พันธบัตรรัฐบาล 10 ปี ${pct(basis.risk_free_rate_pct, 2)} + beta ${basis.beta?.toFixed(2)} × ${pct(basis.equity_risk_premium_pct, 2)} + ความเสี่ยงประเทศ`}
+            detail={`พันธบัตรรัฐบาล 10 ปี ${pct(basis.risk_free_rate_pct, 2)} + beta ${basis.beta?.toFixed(2)} × ${pct(basis.equity_risk_premium_pct, 2)}${hasCountryRisk ? ' + ความเสี่ยงประเทศ' : ''}`}
           >
             {pct(basis.cost_of_equity_pct)}
           </Row>
-          <Row label={`ความเสี่ยงประเทศ (${basis.country})`}>{pct(basis.country_risk_premium_pct, 2)}</Row>
+          {hasCountryRisk && (
+            <Row label={`ความเสี่ยงประเทศ (${basis.country})`}>{pct(basis.country_risk_premium_pct, 2)}</Row>
+          )}
           {used != null && reported != null && (
             <Row
               label="กำไรต่อทุน (ROE) ที่ใช้"

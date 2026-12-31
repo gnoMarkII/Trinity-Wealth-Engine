@@ -18,6 +18,7 @@ from application.arena.ports import Report, ResearchUnavailableError
 from core.arena.stock_card import OF_PAST_YEARS, Research, filled, shown
 from core.arena.headlines import worth_reading
 from core.equity_analytics.analysis_view import view_of
+from core.equity_analytics.bank_value_text import VALUES_DISAGREE
 from core.equity_analytics.canary_guard import scan_untrusted_text
 from core.market_calendar import BANGKOK_TZ
 from schemas.micro_quant_schemas import (
@@ -70,11 +71,20 @@ def _change_pct(new: Optional[Decimal], old: Optional[Decimal]) -> Optional[Deci
     return None if new is None or not old else (new / old - 1) * 100
 
 
+def _about_the_value(fair: ReverseDCFResult) -> List[str]:
+    """What the page of a lender says next to its value."""
+    basis = fair.bank_value_basis
+    if fair.alternative_withheld_reason:
+        same_profit = " P/E และคะแนน Value มาจากกำไรก้อนเดียวกัน อย่าใช้เป็นเหตุผลหลัก" if basis else ""
+        return [f"ระบบไม่ประเมินมูลค่าหุ้นนี้: {fair.alternative_withheld_reason}{same_profit}"]
+    return [VALUES_DISAGREE] if basis and basis.values_disagree else []
+
+
 def to_research(signals: QuantSignals) -> Research:
     view = view_of(signals)
     fair, market = signals.reverse_dcf_result or ReverseDCFResult(), signals.atomic_market_snapshot
     insiders, owners = signals.insider_conviction or InsiderConviction(data_status="unavailable"), signals.smart_money_flags or SmartMoneyFlags()
-    is_lender = fair.status == "not_applicable"
+    is_lender, lender = fair.status == "not_applicable", fair.bank_value_basis
     values = {ours: _num(getattr(signals, theirs)) for ours, theirs in PLAIN.items()}
 
     bought, sold = _num(insiders.open_market_p_value_usd, MILLION), _num(insiders.open_market_s_value_usd, MILLION)
@@ -92,7 +102,8 @@ def to_research(signals: QuantSignals) -> Research:
     values.update(
         price_usd=view.price,
         operating_margin_pct=margin,
-        roe_pct=_num((signals.dupont_breakdown or {}).get("roe_pct")),
+        # That of a lender is the one its value rests on
+        roe_pct=_num(lender.reported_roe_pct if lender else (signals.dupont_breakdown or {}).get("roe_pct")),
         fair_value_upside_pct=view.upside_12m_pct,
         growth_in_price_pct=_num(fair.market_implied_growth_pct) if solved else None,
         insider_net_buying_usd_m=bought - sold if has_insiders and bought is not None and sold is not None else None,
@@ -115,7 +126,10 @@ def to_research(signals: QuantSignals) -> Research:
         values=values,
         not_used=NOT_FOR_LENDERS if is_lender else frozenset(),
         topics=_topics(signals, fair, insiders, owners, years),
-        warnings=[f"ข้อมูลมีปัญหา: {f}" for f in view.data_quality_flags if categorize_equity_flag(f) is EquityFlagCategory.ISSUE],
+        warnings=[
+            *(f"ข้อมูลมีปัญหา: {f}" for f in view.data_quality_flags if categorize_equity_flag(f) is EquityFlagCategory.ISSUE),
+            *_about_the_value(fair),
+        ],
         as_of=str(market.analysis_price_as_of or "") if market else "",
         data_ids=sorted((evidence.derived_features.get("company_data") or {}).values()) if evidence else [],
     )
@@ -127,7 +141,7 @@ def _topics(
 ) -> Dict[str, Dict[str, Optional[Decimal]]]:
     model = signals.dcf_result or DCFResult()
     targets = {case: _num(found.target_price) for case, found in model.scenarios.items()}
-    audit = fair.valuation_sanity_audit
+    audit, lender = fair.valuation_sanity_audit, fair.bank_value_basis
     statements: Dict[str, Optional[Decimal]] = {}
     for y in years:
         year = str(y.fiscal_year).rstrip("AE")
@@ -151,7 +165,11 @@ def _topics(
         "valuation": {
             **{f"{case}_target_usd": targets.get(case) for case in ("bear", "base", "bull")},
             "book_value_model_target_usd": _num(fair.alternative_target_price_12m),
-            "cost_of_capital_pct": _num(model.wacc_pct),
+            "book_value_model_today_usd": _num(fair.alternative_intrinsic_value),
+            "book_value_model_today_low_usd": _num(lender.value_low) if lender else None,
+            "book_value_model_today_high_usd": _num(lender.value_high) if lender else None,
+            "book_value_model_on_average_profit_usd": _num(lender.value_on_average_roe) if lender else None,
+            "cost_of_capital_pct": _num(lender.cost_of_equity_pct if lender else model.wacc_pct),
             "far_future_share_pct": _num(audit.terminal_value_pct_of_ev) if audit else None,
             "exit_multiple_target_usd": _num(fair.target_price_exit_multiple_12m),
         },

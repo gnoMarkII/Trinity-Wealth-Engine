@@ -373,7 +373,8 @@
   "cyclical_peak_margin_normalized:dcf",
   "implied_growth_above_upper_bound:dcf",
   "revenue_consensus_unavailable:growth",
-  "roic_operating_capital_reinvestment:dcf"
+  "roic_operating_capital_reinvestment:dcf",
+  "price_above_dcf_range:scorecard"
  ],
  "piotroski_breakdown": {
   "roa_positive": true,

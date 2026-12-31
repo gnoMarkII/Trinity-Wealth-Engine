@@ -1,6 +1,7 @@
 """Unit tests for deterministic scorecard action stance gating and rules engine."""
 import pytest
 from schemas.micro_quant_schemas import (
+    AtomicMarketSnapshot,
     BankValueBasis,
     DCFResult,
     DCFScenario,
@@ -209,12 +210,16 @@ def _stage_two(price=50.0):
     )
 
 
-def _scorecard_with(dcf, **other):
+def _scored(dcf, **other):
     signals = _mock_quant_signals("EXMP").model_copy(update=other)
     guidance = EarningsGuidanceContext(status="available", guidance_status="provided", management_stance="confident")
     return compute_deterministic_scorecard(
         "EXMP", "US", signals, PiotroskiFScoreBreakdown(status="available", f_score=8), dcf, guidance, _stage_two(),
-    )[0]
+    )
+
+
+def _scorecard_with(dcf, **other):
+    return _scored(dcf, **other)[0]
 
 
 @pytest.mark.parametrize("model, name", [("justified_pbv", "Justified P/BV"), ("ddm_yield_spread", "DDM")])
@@ -230,16 +235,45 @@ def test_a_bank_or_property_company_far_above_its_value_is_no_dip_plan(model, na
     assert stance(-15.0).action_stance == stance(10.0).action_stance == "ACCUMULATE_ON_DIP"
 
 
-@pytest.mark.parametrize("disagree, score", [(False, 95.0), (True, 60.0)])
-def test_a_bank_that_is_cheap_only_by_this_years_profit_is_not_scored_as_cheap(disagree, score):
-    card = _scorecard_with(ReverseDCFResult(
-        status="not_applicable", is_eligible=False, alternative_valuation_model="justified_pbv", alternative_upside_12m_pct=40.0,
-        alternative_intrinsic_value=140.0, bank_value_basis=BankValueBasis(
+def _lender(*, upside=None, value=None, disagree=False, withheld=None):
+    return ReverseDCFResult(
+        status="not_applicable", is_eligible=False, alternative_valuation_model="justified_pbv" if value else None,
+        alternative_upside_12m_pct=upside, alternative_intrinsic_value=value, alternative_withheld_reason=withheld,
+        bank_value_basis=BankValueBasis(
             country="สมมติ", country_risk_premium_pct=1.0, risk_free_rate_pct=4.0, equity_risk_premium_pct=5.0, values_disagree=disagree,
         ),
-    ))
+    )
+
+
+@pytest.mark.parametrize("upside, disagree, score", [
+    (40.0, False, 95.0), (40.0, True, 60.0), (5.0, True, 60.0), (-5.0, True, 40.0), (-70.0, True, 40.0), (-70.0, False, 20.0),
+])
+def test_a_bank_that_is_cheap_or_dear_only_by_this_years_profit_gets_no_extreme_score(upside, disagree, score):
+    card = _scorecard_with(_lender(upside=upside, value=140.0, disagree=disagree))
     assert card.valuation_margin_score == score
-    assert ("valuation_capped_values_disagree:scorecard" in card.data_quality_flags) is (score == 60.0)
+    assert ("valuation_capped_values_disagree:scorecard" in card.data_quality_flags) is disagree
+
+
+def test_the_reasons_of_a_score_leave_with_it():
+    """The page and the check of the AI's text read the flags of the analysis, not those of the score."""
+    card, _, reasons = _scored(_lender(upside=40.0, value=140.0, disagree=True), data_quality_flags=["known_before:dcf"])
+    assert reasons == card.data_quality_flags
+    assert {"known_before:dcf", "valuation_capped_values_disagree:scorecard"} <= set(reasons)
+
+
+@pytest.mark.parametrize("value, is_capped", [(199.0, False), (201.0, True)])
+def test_a_bank_worth_more_than_twice_its_price_is_not_scored_as_cheap(value, is_capped):
+    snapshot = AtomicMarketSnapshot(analysis_price=100.0, analysis_price_as_of="2026-12-30", retrieved_at="2026-12-30T21:00:00+00:00")
+    card = _scorecard_with(_lender(upside=110.0, value=value), atomic_market_snapshot=snapshot)
+    assert card.valuation_margin_score == (60.0 if is_capped else 95.0)
+    assert ("valuation_capped_value_far_above_price:scorecard" in card.data_quality_flags) is is_capped
+
+
+@pytest.mark.parametrize("by_price_to_earnings, score", [(92.0, 60.0), (46.0, 46.0)])
+def test_an_unusual_return_does_not_make_a_low_price_to_earnings_a_reason_to_buy(by_price_to_earnings, score):
+    card = _scorecard_with(_lender(withheld="กำไรสูงผิดปกติ"), value_score=by_price_to_earnings)
+    assert card.valuation_margin_score == score
+    assert ("valuation_capped_unusual_return:scorecard" in card.data_quality_flags) is (score < by_price_to_earnings)
 
 
 @pytest.mark.parametrize("dcf, reason", [

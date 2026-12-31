@@ -9,10 +9,13 @@ Covers:
 6. Thesis delta computation from vault & portfolio holding context integration.
 """
 import json
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 
+from core.equity_analytics.bank_value import Lender
+from core.equity_analytics.country_risk import UNITED_STATES
 from schemas.micro_quant_schemas import (
     DeterministicScorecard,
     MarginMetricItem,
@@ -107,21 +110,8 @@ def test_sector_kpis_financials_semis_reits():
 # =====================================================================
 def test_bank_and_reit_alternative_valuation():
     """Verify Justified P/BV for Banks and DDM for REITs, plus DCF integration."""
-    # 1. Bank Justified P/BV
-    alt_model, alt_intrinsic, alt_target, alt_upside, implied_roe, alt_flags = compute_sector_alternative_valuation(
-        sector="Financial Services - Banks",
-        current_price=100.0,
-        market="US",
-        roe_pct=10.5,
-        book_value_per_share=120.0,
-    )
-    assert alt_model == "justified_pbv"
-    assert alt_target is not None and alt_target > 0
-    assert alt_upside is not None
-    assert implied_roe is not None
-
-    # 2. REIT DDM
-    alt_model_reit, alt_intrinsic_reit, alt_target_reit, alt_upside_reit, implied_metric_reit, alt_flags_reit = (
+    # 1. REIT DDM
+    alt_model_reit, _, alt_target_reit, alt_upside_reit, _ = (
         compute_sector_alternative_valuation(
             sector="Real Estate - REIT",
             current_price=10.0,
@@ -133,7 +123,7 @@ def test_bank_and_reit_alternative_valuation():
     assert alt_target_reit is not None and alt_target_reit > 0
     assert alt_upside_reit is not None
 
-    # 3. Integration into compute_institutional_reverse_dcf() for Bank
+    # 2. Integration into compute_institutional_reverse_dcf() for Bank
     rd, flags = compute_institutional_reverse_dcf(
         ticker="USB",
         market="US",
@@ -142,19 +132,21 @@ def test_bank_and_reit_alternative_valuation():
         shares_outstanding=3_300_000_000,
         base_revenue=150_000_000_000,
         base_ebit_margin_pct=40.0,
-        roe_pct=10.5,
         book_value_per_share=120.0,
+        lender=Lender(
+            country=UNITED_STATES, trades_in_dollars=True, return_pct=Decimal("10.5"), average_return_pct=None,
+        ),
     )
     assert rd.status == "not_applicable"
     assert rd.alternative_valuation_model == "justified_pbv"
     assert rd.alternative_target_price_12m is not None
     assert rd.alternative_upside_12m_pct is not None
 
-    # 4. Thai banks/REITs: justified P/BV and DDM are switched off (THB rf ~2 % inflates them).
+    # 3. Thai REITs: DDM is switched off (THB rf ~2 % inflates it).
     th_out = compute_sector_alternative_valuation(
-        sector="Financial Services - Banks", current_price=100.0, market="TH", roe_pct=10.5, book_value_per_share=120.0,
+        sector="Real Estate - REIT", current_price=100.0, market="TH", dividend_yield_pct=8.5,
     )
-    assert th_out[0] is None and "th_alt_valuation_disabled:dcf" in th_out[5]
+    assert th_out[0] is None and "th_alt_valuation_disabled:dcf" in th_out[4]
 
 
 # =====================================================================

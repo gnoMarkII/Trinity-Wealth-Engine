@@ -223,7 +223,7 @@ class AtomicMarketSnapshot(BaseModel):
 
 
 class BankValueBasis(BaseModel):
-    """What the value of a bank outside the US rests on, also where no value is given."""
+    """What the value of a bank or another lender rests on, also where no value is given."""
 
     country: str
     country_risk_premium_pct: float
@@ -289,7 +289,7 @@ class ReverseDCFResult(BaseModel):
     alternative_intrinsic_value: Optional[float] = None
     alternative_target_price_12m: Optional[float] = None
     alternative_upside_12m_pct: Optional[float] = None
-    bank_value_basis: Optional[BankValueBasis] = None  # banks outside the US only
+    bank_value_basis: Optional[BankValueBasis] = None  # lenders only
     alternative_withheld_reason: Optional[str] = None  # why the model gives no value although the figures are there
     market_implied_roe_pct: Optional[float] = None
     valuation_sanity_audit: Optional[ValuationSanityAudit] = None

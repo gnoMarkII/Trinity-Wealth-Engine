@@ -70,6 +70,7 @@ def _flags(
     flags = [
         *basis.flags, *basis.snapshot_flags, basis.share_count_flag,
         basis.book_value_flag if basis.pb is not None else None,
+        basis.roe_flag,
         scores.value_flag if basis.may_judge_price else None, scores.quality_flag, scores.momentum_flag,
         *scores.growth.rates_flags, scores.growth.flag, scores.dividend_flag, scores.solvency_flag, scores.liquidity_flag,
         scores.composite_flag, scores.peer_flag if basis.may_judge_price else None,

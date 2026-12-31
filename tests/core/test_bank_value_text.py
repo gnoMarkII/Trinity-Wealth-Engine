@@ -25,7 +25,12 @@ def test_a_bank_without_a_value_still_shows_what_was_compared():
         "value_low": None, "value_high": None, "value_on_average_roe": None, "values_disagree": False, "used_roe_pct": 14.0,
     })
     lines = bank_value_lines(withheld.model_dump())
-    assert len(lines) == 3 and lines[0].startswith("ต้นทุนเงินทุน 13.0%") and lines[1] == "ROE ของผู้ถือหุ้นสามัญตามงบ 14.0%"
+    assert len(lines) == 3 and lines[0].startswith("ต้นทุนเงินทุน 13.0%") and lines[1] == "ROE ที่ใช้คำนวณ 14.0%"
+
+
+def test_a_country_without_extra_risk_is_not_named():
+    lines = bank_value_lines(BASIS.model_copy(update={"country_risk_premium_pct": 0.0, "cost_of_equity_pct": 10.0}).model_dump(), "$")
+    assert "ต้นทุนเงินทุน 10.0% = พันธบัตรรัฐบาล 10 ปี 4.00% + beta 1.20 × 5.00%" in lines
 
 
 def test_other_companies_have_no_such_lines():

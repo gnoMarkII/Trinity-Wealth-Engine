@@ -122,6 +122,37 @@ def test_bank_values_are_marked_as_not_used():
     assert (found.values["fair_value_upside_pct"], found.values["operating_margin_pct"]) == (D("3.5"), D("15.7"))
 
 
+def _lender(**changed):
+    basis = {
+        "country": "สมมติ", "country_risk_premium_pct": 0, "risk_free_rate_pct": 4, "equity_risk_premium_pct": 5, "cost_of_equity_pct": 9,
+        "reported_roe_pct": 12, "value_low": 90, "value_high": 130, "value_on_average_roe": 70, **changed.pop("basis", {}),
+    }
+    return to_research(signals(**{**SIGNALS, "dupont_breakdown": {"roe_pct": 31}, "reverse_dcf_result": {
+        "status": "not_applicable", "alternative_intrinsic_value": 110, "bank_value_basis": basis, **changed,
+    }}))
+
+
+def test_a_lender_comes_with_the_range_of_its_value_and_the_return_it_rests_on():
+    found = _lender()
+    assert found.values["roe_pct"] == 12
+    assert {k: v for k, v in found.topics["valuation"].items() if v is not None and "target" not in k} == {
+        "book_value_model_today_usd": 110, "book_value_model_today_low_usd": 90, "book_value_model_today_high_usd": 130,
+        "book_value_model_on_average_profit_usd": 70, "cost_of_capital_pct": 9,
+    }
+
+
+@pytest.mark.parametrize("changed, said", [
+    ({}, []),
+    ({"basis": {"values_disagree": True}}, ["คนละฝั่งของราคา"]),
+    ({"alternative_intrinsic_value": None, "alternative_withheld_reason": "กำไรสูงผิดปกติ"}, ["กำไรสูงผิดปกติ", "P/E"]),
+    ({"bank_value_basis": None, "alternative_withheld_reason": "ไม่รู้ประเทศ"}, ["ไม่รู้ประเทศ"]),
+])
+def test_contestants_are_told_what_is_odd_about_the_value_of_a_lender(changed, said):
+    told = [w for w in _lender(**changed).warnings if not w.startswith("ข้อมูลมีปัญหา")]
+    assert len(told) == bool(said) and all(word in told[0] for word in said)
+    assert ("P/E" in "".join(told)) is ("P/E" in said)
+
+
 def test_a_stock_that_fails_is_left_out_and_a_source_that_fails_is_reported():
     answers = {"GOOD": json.dumps(SIGNALS), "BAD": "Error: no data"}
     research = ArenaResearch(dict, dict, dict, signals=answers.__getitem__, profile=PROFILE)

@@ -67,7 +67,9 @@
   "company_data_too_old:dcf",
   "company_data_too_old:reverse_dcf",
   "revenue_consensus_unavailable:growth",
-  "roic_operating_capital_reinvestment:dcf"
+  "roic_operating_capital_reinvestment:dcf",
+  "valuation_not_actionable:scorecard",
+  "non_actionable_dcf:valuation"
  ],
  "piotroski_breakdown": {
   "roa_positive": true,

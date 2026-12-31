@@ -31,6 +31,8 @@ _BY_CURRENCY: Dict[str, CountryRisk] = {
     "THB": THAILAND,
 }
 US_INFLATION_PCT = Decimal("2.88")
+# Not in the table: the premium of a mature market is that of the US, and its inflation is what others are compared with.
+UNITED_STATES = CountryRisk("สหรัฐฯ", Decimal(0), US_INFLATION_PCT)
 
 
 def is_table_old(today: Optional[date] = None) -> bool:

@@ -1,4 +1,4 @@
-"""What a bank outside the US is worth, by its equity and what it earns on it (justified price to book)."""
+"""What a bank, an insurer or another lender is worth, by its equity and what it earns on it (justified price to book)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -12,13 +12,16 @@ PRICE_TO_BOOK_RANGE = (Decimal("0.2"), Decimal(4))
 # Small stocks and those that hardly follow their index measure far too low, and a bank is not safer than the market.
 LEAST_BETA_IN_THAILAND = Decimal(1)
 # The formula takes today's return as lasting for ever. That far above the cost of equity, the answer is that guess.
-MOST_RETURN_ABOVE_COST = Decimal(15)
+# 20 points: at 15 it also stopped lenders whose return had stayed that high for years.
+MOST_RETURN_ABOVE_COST = Decimal(20)
+# Above that many times the price, one of the figures is more likely to be odd than the market to be that wrong.
+MOST_VALUE_TO_PRICE = Decimal(2)
 
 UNKNOWN_COUNTRY = "ยังไม่มีค่าความเสี่ยงและเงินเฟ้อของประเทศที่บริษัททำธุรกิจ"
 
 
 @dataclass(frozen=True)
-class BankAbroad:
+class Lender:
     """Returns are percent a year on the equity of common holders, in the currency of the accounts."""
 
     country: Optional[CountryRisk]
@@ -46,8 +49,8 @@ def in_dollars(return_pct: Decimal, inflation_pct: Decimal) -> Decimal:
     return min(return_pct, ((1 + return_pct / 100) * (1 + US_INFLATION_PCT / 100) / (1 + inflation_pct / 100) - 1) * 100)
 
 
-def value_bank_abroad(
-    bank: BankAbroad, *, book_value: Optional[Decimal], price: Decimal, dividend: Decimal,
+def value_lender(
+    bank: Lender, *, book_value: Optional[Decimal], price: Decimal, dividend: Decimal,
     risk_free_pct: Decimal, premium_pct: Decimal, beta: Decimal,
 ) -> BankValue:
     """``risk_free_pct`` is of the currency in which the share trades, ``premium_pct`` that of a mature market."""
@@ -86,6 +89,10 @@ def value_bank_abroad(
         beta=beta,
         return_used_pct=earned,
     )
+
+
+def is_far_above_the_price(price: Decimal, today: Optional[Decimal]) -> bool:
+    return today is not None and price > 0 and today > price * MOST_VALUE_TO_PRICE
 
 
 def values_disagree(price: Decimal, today: Optional[Decimal], on_average_return: Optional[Decimal]) -> bool:

@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from core.equity_analytics.bank_value import BankAbroad
+from core.equity_analytics.bank_value import Lender
 from core.equity_analytics.company_facts import CompanyFacts, check_share_count, checked_book_value, ev_to_ebitda
-from core.equity_analytics.country_risk import country_risk_of
+from core.equity_analytics.country_risk import UNITED_STATES, country_risk_of
 from core.equity_analytics.sector_policy import (
     LENDER_SECTOR, is_asset_light_financial, is_balance_sheet_sector, lends_like_a_bank,
 )
@@ -59,7 +59,7 @@ class Basis:
     forward_eps: Optional[float]
     book_value: Optional[Decimal]
     book_value_flag: Optional[str]  # where it is from, when that is not the quote
-    bank_abroad: Optional[BankAbroad]  # for a bank that the formula of US banks does not fit
+    lender: Optional[Lender]  # None also for a Thai lender that is not a bank
     pb: Optional[float]
     ev_ebitda: Optional[float]
     dividend_yield: Optional[float]  # a fraction
@@ -100,24 +100,33 @@ class Basis:
 
     @property
     def roe_pct(self) -> Optional[float]:
+        """That of a lender is worked out from its accounts: Yahoo's counts what belongs to outside owners (HG)."""
+        if self.is_lender and self.autopsy and self.autopsy.common_return_pct is not None:
+            return self.autopsy.common_return_pct
         roe = self.info.get("returnOnEquity")
         return roe * 100 if roe is not None else None
+
+    @property
+    def roe_flag(self) -> Optional[str]:
+        if not self.is_lender or self.roe_pct is None or (self.autopsy and self.autopsy.common_return_pct is not None):
+            return None
+        return "lender_roe_from_quote:market_data"
 
     @property
     def dividend_yield_pct(self) -> Optional[float]:
         return self.dividend_yield * 100 if self.dividend_yield is not None else None
 
 
-def _bank_abroad(company: Company, info: Mapping[str, Any]) -> Optional[BankAbroad]:
-    is_foreign = company.currency.currencies_differ
+def _lender(company: Company, info: Mapping[str, Any]) -> Optional[Lender]:
+    is_foreign, is_thai = company.currency.currencies_differ, company.market == "TH"
     # Other Thai lenders, such as those on car titles, have not been tried
-    if not is_foreign and not (company.market == "TH" and "bank" in (info.get("industry") or "").lower()):
+    if is_thai and not is_foreign and "bank" not in (info.get("industry") or "").lower():
         return None
     accounts, quoted = company.autopsy, info.get("returnOnEquity")
     earned = accounts.common_return_pct if accounts else None
-    return BankAbroad(
-        country=country_risk_of(company.currency.basis.financial_currency),
-        trades_in_dollars=is_foreign,
+    return Lender(
+        country=country_risk_of(company.currency.basis.financial_currency) if is_foreign or is_thai else UNITED_STATES,
+        trades_in_dollars=is_foreign or not is_thai,
         return_pct=to_dec(earned if earned is not None else quoted * 100 if quoted is not None else None),
         average_return_pct=to_dec(accounts.common_return_average_pct) if accounts else None,
     )
@@ -183,9 +192,10 @@ def work_out_basis(company: Company, prices: Prices) -> Basis:
         to_dec(latest.stockholders_equity) if (latest and not currency_blocked) else None,
     )
     book_value_flag = "book_value_from_accounts:market_data" if book_value_from_accounts else None
-    bank_abroad = _bank_abroad(company, info) if is_lender else None
+    lender = _lender(company, info) if is_lender else None
+    is_abroad = lender is not None and lender.country is not UNITED_STATES
     if (
-        is_lender and (bank_abroad or facts.book_value_per_share is None)
+        is_lender and (is_abroad or facts.book_value_per_share is None)
         and facts.whole_company_shares and not currency_blocked
     ):
         # A lender is valued by its book value, and the quote has none that can be used when the accounts are in
@@ -212,7 +222,7 @@ def work_out_basis(company: Company, prices: Prices) -> Basis:
         interest_expense=interest_expense, interest_period_ebit=interest_period_ebit,
         pe=to_float(facts.trailing_pe), forward_pe=to_float(facts.forward_pe),
         trailing_eps=to_float(facts.trailing_eps), forward_eps=to_float(facts.forward_eps),
-        book_value=book_value, book_value_flag=book_value_flag, bank_abroad=bank_abroad, pb=pb,
+        book_value=book_value, book_value_flag=book_value_flag, lender=lender, pb=pb,
         ev_ebitda=round(float(ev_ratio), 2) if ev_ratio is not None else None,
         dividend_yield=to_float(facts.dividend_yield_at(to_dec(snapshot.analysis_price))), flags=flags,
     )

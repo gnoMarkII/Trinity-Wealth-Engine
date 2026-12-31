@@ -14,6 +14,8 @@ const NAMES: Record<string, string> = {
   operating_margin_low_3y_pct: 'อัตรากำไรดำเนินงานต่ำสุดใน 3 ปี', operating_margin_spread_3y_pts: 'อัตรากำไรดำเนินงานแกว่งใน 3 ปี',
   gross_margin_change_3y_pts: 'อัตรากำไรขั้นต้นเปลี่ยนใน 3 ปี',
   bear_target_usd: 'ราคาประเมินกรณีแย่', base_target_usd: 'ราคาประเมินกรณีกลาง', bull_target_usd: 'ราคาประเมินกรณีดี',
+  book_value_model_today_usd: 'มูลค่าวันนี้จากทุนต่อหุ้น', book_value_model_today_low_usd: 'มูลค่าต่ำสุดจากทุนต่อหุ้น',
+  book_value_model_today_high_usd: 'มูลค่าสูงสุดจากทุนต่อหุ้น', book_value_model_on_average_profit_usd: 'มูลค่าถ้าใช้กำไรเฉลี่ย 3 ปี',
   book_value_model_target_usd: 'ราคาประเมินจากมูลค่าบัญชี', cost_of_capital_pct: 'ต้นทุนเงินทุน', far_future_share_pct: 'มูลค่าที่มาจากอนาคตไกล',
   exit_multiple_target_usd: 'ราคาประเมินจากตัวคูณ', revenue_usd_m: 'รายได้', free_cash_flow_usd_m: 'กระแสเงินสดอิสระ', capex_usd_m: 'เงินลงทุน',
   analysts: 'จำนวนนักวิเคราะห์', target_low_usd: 'เป้าต่ำสุด', target_mean_usd: 'เป้าเฉลี่ย', target_high_usd: 'เป้าสูงสุด',
