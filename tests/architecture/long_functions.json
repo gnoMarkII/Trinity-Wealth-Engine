@@ -8,8 +8,6 @@
   "application/investor_essence/investment_axis_service.py::confirm_axis": 296,
   "application/manager/pm_review_service.py::build_morning_packet": 648,
   "application/manager/pm_review_service.py::sign_off": 208,
-  "application/portfolio/pvd_allocation_service.py::_build_optimization_context": 337,
-  "application/portfolio/pvd_allocation_service.py::recommend_ai_assisted": 224,
   "application/roundtable/context_assembler.py::assemble": 443,
   "application/roundtable/context_equity.py::_build_curated_equity_brief": 901,
   "application/roundtable/context_macro.py::_extract_macro_structured_country_data": 646,
@@ -18,10 +16,6 @@
   "application/roundtable/context_portfolio.py::_build_portfolio_overview_lines": 330,
   "application/roundtable/service.py::_stream_debate_locked": 450,
   "application/thesis/thesis_synthesis_service.py::synthesize_thesis_for_ticker": 290,
-  "core/opportunity_finder/evaluator.py::evaluate_candidate": 205,
-  "core/portfolio/look_through_calculator.py::calculate": 312,
-  "core/portfolio_advisory/pvd_allocator.py::_score_auto_fund": 202,
-  "core/portfolio_advisory/pvd_allocator.py::optimize_pvd_allocation": 477,
   "core/roundtable/youtube_export.py::build_youtube_production_pack": 259,
   "scripts/apply_live_file_repairs_r3.py::_main": 405,
   "tools/archivist/artifact_writer.py::write_note": 423,
@@ -43,7 +37,6 @@
   "tools/market/notebooklm_bundle_formatter.py::format_market_derivatives": 327,
   "tools/portfolio/adapters/pvd_notebooklm_adapter.py::_format_pvd_total_wealth_and_context": 260,
   "tools/portfolio/adapters/pvd_notebooklm_adapter.py::capture_snapshot": 352,
-  "tools/portfolio/adapters/thai_fund/finnomena_adapter.py::fetch_constituents": 239,
   "tools/roundtable/adapters.py::run_what_if_calculation": 423,
   "tools/roundtable/debate_engine.py::generate_hermes_synthesis": 259
 }

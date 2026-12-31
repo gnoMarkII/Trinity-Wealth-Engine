@@ -358,6 +358,280 @@ def _extract_macro_context(
     return regime, leading, lagging, region_scores, fx_view
 
 
+def _ai_context(
+    portfolio_id: str, opt_input: PvdOptimizationInput, readiness: PvdDataReadinessDTO,
+    quant_baseline_weights: Dict[str, float], theses: Dict[str, Any], news_items: List[Dict[str, Any]],
+    matched_sidecars: Dict[str, AnalysisView],
+) -> Dict[str, Any]:
+    # Build compact, structured context payload for AI Signal Analyst
+    funds_payload = []
+    for f in opt_input.funds:
+        if f.selection_mode == "exclude":
+            continue
+        m = opt_input.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code))
+        top_tk_list = [
+            tk for tk, _ in sorted(m.top_stock_weights_pct.items(), key=lambda x: -x[1])[:5]
+        ]
+        fund_intel = []
+        for tk in top_tk_list:
+            sc = matched_sidecars.get(tk)
+            th = theses.get(tk)
+            if sc or th:
+                fund_intel.append({
+                    "ticker": tk,
+                    "conviction_score": float(sc.core_conviction) if sc and sc.core_conviction is not None else None,
+                    "price_stage": sc.price_stage if sc else None,
+                    "upside_12m_pct": float(sc.upside_12m_pct) if sc and sc.upside_12m_pct is not None else None,
+                    "thesis_summary": th[:2] if isinstance(th, list) else th,
+                })
+        resolved_ter = (
+            f.expense_ratio_pct
+            if f.expense_ratio_pct is not None
+            else KNOWN_PVD_EXPENSE_RATIO_PCT.get(
+                f.fund_code.strip().upper(),
+                DEFAULT_ASSET_CLASS_EXPENSE_RATIO_PCT.get(f.asset_class, Decimal("1.00")),
+            )
+        )
+        funds_payload.append({
+            "fund_code": f.fund_code,
+            "display_name": f.display_name,
+            "proxy_symbol": f.proxy_symbol,
+            "asset_class": f.asset_class,
+            "region": f.region,
+            "fx_hedged": f.fx_hedged,
+            "selection_mode": f.selection_mode,
+            "current_weight_pct": float(m.current_weight_pct),
+            "quant_baseline_weight_pct": quant_baseline_weights.get(f.fund_code, 0.0),
+            "annualized_vol_pct": float(m.annualized_vol_pct),
+            "return_multi_year_pct": float(m.return_multi_year_pct) if m.return_multi_year_pct is not None else None,
+            "return_1y_pct": float(m.return_1y_pct) if m.return_1y_pct is not None else None,
+            "max_drawdown_pct": float(m.max_drawdown_pct) if m.max_drawdown_pct is not None else None,
+            "return_basis": m.return_basis,
+            "dividend_data_quality": m.dividend_data_quality,
+            "expense_ratio_pct": float(resolved_ter),
+            "top_sectors": {k: float(v) for k, v in list(m.sector_weights_pct.items())[:5]},
+            "top_holdings_intel": fund_intel,
+        })
+
+    context_payload = {
+        "portfolio_id": portfolio_id,
+        "scope": opt_input.scope,
+        "strategy": opt_input.strategy,
+        "risk_profile": opt_input.risk_profile,
+        "axis_asset_targets": (
+            {k: float(v) for k, v in opt_input.axis_asset_targets.items()}
+            if opt_input.axis_asset_targets
+            else None
+        ),
+        "macro_regime": opt_input.macro_regime,
+        "macro_fx_view": opt_input.macro_fx_view,
+        "macro_leading_sectors": opt_input.macro_leading_sectors[:6],
+        "macro_lagging_sectors": opt_input.macro_lagging_sectors[:6],
+        "macro_region_scores": {k: float(v) for k, v in opt_input.macro_region_scores.items()},
+        "pvd_total_nav_thb": float(opt_input.pvd_total_nav_thb),
+        "external_nav_thb": float(opt_input.external_nav_thb),
+        "external_asset_class_weights_pct": {
+            k: float(v) for k, v in opt_input.external_asset_class_weights_pct.items()
+        },
+        "external_crowded_sectors": {
+            k: float(v) for k, v in opt_input.external_sector_weights_pct.items() if v >= Decimal("20")
+        },
+        "has_investor_axis": readiness.has_investor_axis,
+        "recent_news": news_items[:6],
+        "funds": funds_payload,
+    }
+    return context_payload
+
+
+def _selectable_funds(pvd_state: Any, plan_cfg: Any) -> List[PvdSelectableFundConfig]:
+    # In-memory auto-seed fallback if user hasn't explicitly configured a menu yet
+    funds_cfg = list(plan_cfg.funds)
+    if not funds_cfg:
+        for h in getattr(pvd_state, "holdings", []) or []:
+            sym = str(getattr(h, "symbol", "")).strip().upper()
+            at = str(getattr(h, "asset_type", "")).strip().upper()
+            if (at == "PVD" or sym.startswith("PVD_")) and getattr(h, "status", "active") == "active":
+                preset = BBLAM_SINSA_PRESET_BY_CODE.get(sym)
+                if preset is not None:
+                    funds_cfg.append(
+                        PvdSelectableFundConfig(
+                            fund_code=preset.fund_code,
+                            display_name=preset.display_name,
+                            proxy_symbol=preset.proxy_symbol,
+                            asset_class=preset.asset_class,
+                            region=preset.region,
+                            fx_hedged=preset.fx_hedged,  # type: ignore[arg-type]
+                            selection_mode="include",
+                            risk_level=preset.risk_level,
+                        )
+                    )
+                else:
+                    display = str(getattr(h, "company_name", "") or sym).strip()
+                    ac, reg, eq_r = infer_asset_class_and_region(f"{sym} {display}")
+                    funds_cfg.append(
+                        PvdSelectableFundConfig(
+                            fund_code=sym,
+                            display_name=display,
+                            proxy_symbol=None,
+                            asset_class=ac,
+                            region=reg,
+                            fx_hedged=infer_fx_hedge_mode(sym, display, None, ac),  # type: ignore[arg-type]
+                            selection_mode="include",
+                            equity_ratio_override=eq_r,
+                        )
+                    )
+    return funds_cfg
+
+
+def _current_values(pvd_state: Any) -> Tuple[Dict[str, Decimal], Decimal]:
+    # Current PVD holdings map
+    holdings = getattr(pvd_state, "holdings", []) or []
+    pvd_vals: Dict[str, Decimal] = {}
+    pvd_total_nav = Decimal("0")
+    for h in holdings:
+        if getattr(h, "status", "active") != "active":
+            continue
+        sym = str(getattr(h, "symbol", "")).strip().upper()
+        val = _to_dec(getattr(h, "market_value_thb", 0))
+        if val > Decimal("0") and (str(getattr(h, "asset_type", "")).upper() == "PVD" or sym.startswith("PVD_")):
+            pvd_vals[sym] = pvd_vals.get(sym, Decimal("0")) + val
+            pvd_total_nav += val
+
+    if pvd_total_nav <= Decimal("0"):
+        pvd_total_nav = _to_dec(getattr(getattr(pvd_state, "summary", None), "total_value_thb", 0))
+    return pvd_vals, pvd_total_nav
+
+
+def _describe_funds(
+    funds_cfg: List[PvdSelectableFundConfig], pvd_vals: Dict[str, Decimal], pvd_total_nav: Decimal,
+    returns_by_symbol: Dict[str, Any], constituents_by_code: Dict[str, Any], nav_metrics_map: Dict[str, Any],
+) -> Tuple[List[PvdFundSpec], Dict[str, PvdFundMetrics], set[str]]:
+    """Settings and measured figures of every fund, and the shares found inside them."""
+    fund_specs: List[PvdFundSpec] = []
+    metrics_by_code: Dict[str, PvdFundMetrics] = {}
+    all_top_tickers: set[str] = set()
+
+    for f in funds_cfg:
+        code = f.fund_code
+        cur_val = pvd_vals.get(code, Decimal("0"))
+        cur_w = ((cur_val / pvd_total_nav) * Decimal("100")).quantize(Decimal("0.01")) if pvd_total_nav > Decimal("0") else Decimal("0")
+
+        const_data = constituents_by_code.get(code)
+        sec_weights: Dict[str, Decimal] = {}
+        stock_weights: Dict[str, Decimal] = {}
+        alloc_pct: Dict[str, Decimal] = {}
+        if const_data:
+            for s in getattr(const_data, "sector_breakdown", []) or []:
+                s_en = str(getattr(s, "sector_name_en", "") or "").strip()
+                if s_en:
+                    sec_weights[s_en] = sec_weights.get(s_en, Decimal("0")) + _to_dec(getattr(s, "percent", 0))
+            for h_item in getattr(const_data, "top_holdings", []) or []:
+                tk = str(getattr(h_item, "ticker", "") or "").strip().upper()
+                if tk:
+                    stock_weights[tk] = stock_weights.get(tk, Decimal("0")) + _to_dec(getattr(h_item, "percent", 0))
+                    all_top_tickers.add(tk)
+            alloc_pct = {
+                str(k): _to_dec(v) for k, v in (getattr(const_data, "asset_allocation", {}) or {}).items()
+            }
+
+        nav_m = nav_metrics_map.get(code)
+        returns, dividend_note = returns_by_symbol[f.proxy_symbol or code] if nav_m else (None, None)
+        if nav_m and nav_m.get("annualized_vol_pct") is not None:
+            ann_vol = nav_m["annualized_vol_pct"]
+            is_est = False
+            mdd = nav_m.get("max_drawdown_pct")
+            r1y = nav_m.get("return_1y_pct")
+            r_multi = nav_m.get("return_multi_year_pct")
+            obs = int(nav_m.get("observations") or 0)
+        else:
+            ann_vol = DEFAULT_ASSET_CLASS_VOL_PCT.get(f.asset_class, Decimal("14.5"))
+            is_est = True
+            mdd = None
+            r1y = None
+            r_multi = None
+            obs = 0
+
+        fund_specs.append(
+            PvdFundSpec(
+                fund_code=code,
+                display_name=f.display_name,
+                proxy_symbol=f.proxy_symbol,
+                asset_class=f.asset_class,
+                region=f.region,
+                fx_hedged=f.fx_hedged,
+                selection_mode=f.selection_mode,
+                locked_weight_pct=f.locked_weight_pct,
+                min_weight_pct=f.min_weight_pct,
+                max_weight_pct=f.max_weight_pct,
+                exclude_reason=f.exclude_reason,
+                expense_ratio_pct=f.expense_ratio_pct,
+                risk_level=f.risk_level,
+                equity_ratio_override=f.equity_ratio_override,
+            )
+        )
+        metrics_by_code[code] = PvdFundMetrics(
+            fund_code=code,
+            current_weight_pct=cur_w,
+            current_value_thb=cur_val,
+            annualized_vol_pct=ann_vol,  # type: ignore[arg-type]
+            is_vol_estimated=is_est,
+            max_drawdown_pct=mdd,
+            return_1y_pct=r1y,
+            return_multi_year_pct=r_multi,
+            sector_weights_pct=sec_weights,
+            top_stock_weights_pct=stock_weights,
+            asset_allocation_pct=alloc_pct,
+            has_look_through=bool(const_data),
+            nav_observations=obs,
+            return_basis=returns.return_basis if returns else None,
+            dividend_data_quality=returns.dividend_data_quality if returns else "UNAVAILABLE",
+            dividend_note=dividend_note,
+        )
+    return fund_specs, metrics_by_code, all_top_tickers
+
+
+def _other_wealth_exposure(
+    scope: str, all_top_tickers: set[str], ext_holdings_all: List[Any],
+    ext_fund_constituents: Dict[str, FundConstituentsDomain], ext_nav_total: Decimal,
+) -> Tuple[Dict[str, Decimal], Dict[str, Decimal], Dict[str, Decimal]]:
+    """What the other portfolios hold by kind of asset, sector and share."""
+    ext_asset_weights: Dict[str, Decimal] = {}
+    ext_sectors: Dict[str, Decimal] = {}
+    ext_stocks: Dict[str, Decimal] = {}
+    if scope == "total_wealth" and ext_holdings_all and ext_nav_total > Decimal("0"):
+        lt_report = LookThroughCalculator.calculate(
+            holdings=ext_holdings_all,
+            fund_constituents_map=ext_fund_constituents,
+            total_nav_thb=ext_nav_total,
+            portfolio_id="__external_wealth__",
+        )
+        eq_ext = Decimal("0")
+        fi_ext = Decimal("0")
+        gd_ext = Decimal("0")
+        for sec_item in lt_report.sector_exposure:
+            # Cooperative shares keep their value like a deposit; the allocator knows them as fixed income
+            sec_name = "Fixed Income" if sec_item.sector_name == COOP_SECTOR else sec_item.sector_name
+            ext_sectors[sec_name] = ext_sectors.get(sec_name, Decimal("0")) + sec_item.weight_pct
+            sec_up = sec_name.strip().upper()
+            if sec_up in ("GOLD", "COMMODITIES"):
+                gd_ext += sec_item.weight_pct
+            elif sec_up in ("FIXED INCOME", "CASH", "CASH / LIQUIDITY", "BOND", "BONDS"):
+                fi_ext += sec_item.weight_pct
+            else:
+                eq_ext += sec_item.weight_pct
+        tot_ext = eq_ext + fi_ext + gd_ext
+        if tot_ext > Decimal("0"):
+            ext_asset_weights = {
+                "equity": ((eq_ext / tot_ext) * Decimal("100")).quantize(Decimal("0.01")),
+                "fixed": ((fi_ext / tot_ext) * Decimal("100")).quantize(Decimal("0.01")),
+                "gold": ((gd_ext / tot_ext) * Decimal("100")).quantize(Decimal("0.01")),
+            }
+        for stk_item in lt_report.holdings_exposure:
+            ext_stocks[stk_item.ticker.upper()] = stk_item.total_weight_pct
+            all_top_tickers.add(stk_item.ticker.upper())
+    return ext_asset_weights, ext_sectors, ext_stocks
+
+
 class PvdAllocationService:
     """Orchestrates Bank PVD Fund Menu management, Quant optimization, and AI-Assisted signal integration."""
 
@@ -579,84 +853,9 @@ class PvdAllocationService:
             log.debug("Failed to fetch constituents for %s: %s", symbol, e)
             return None
 
-    def _build_optimization_context(
-        self,
-        portfolio_id: str,
-        req: Optional[PvdRecommendRequestDTO] = None,
-    ) -> Tuple[
-        PvdOptimizationInput,
-        PvdDataReadinessDTO,
-        List[PvdExternalPortfolioMetaDTO],
-        Dict[str, Any],
-    ]:
-        pvd_state = self._portfolio_reader.get_portfolio_state(portfolio_id=portfolio_id)
-        plan_cfg = self._plan_port.get_plan_config(portfolio_id=portfolio_id)
-
-        # In-memory auto-seed fallback if user hasn't explicitly configured a menu yet
-        funds_cfg = list(plan_cfg.funds)
-        if not funds_cfg:
-            for h in getattr(pvd_state, "holdings", []) or []:
-                sym = str(getattr(h, "symbol", "")).strip().upper()
-                at = str(getattr(h, "asset_type", "")).strip().upper()
-                if (at == "PVD" or sym.startswith("PVD_")) and getattr(h, "status", "active") == "active":
-                    preset = BBLAM_SINSA_PRESET_BY_CODE.get(sym)
-                    if preset is not None:
-                        funds_cfg.append(
-                            PvdSelectableFundConfig(
-                                fund_code=preset.fund_code,
-                                display_name=preset.display_name,
-                                proxy_symbol=preset.proxy_symbol,
-                                asset_class=preset.asset_class,
-                                region=preset.region,
-                                fx_hedged=preset.fx_hedged,  # type: ignore[arg-type]
-                                selection_mode="include",
-                                risk_level=preset.risk_level,
-                            )
-                        )
-                    else:
-                        display = str(getattr(h, "company_name", "") or sym).strip()
-                        ac, reg, eq_r = infer_asset_class_and_region(f"{sym} {display}")
-                        funds_cfg.append(
-                            PvdSelectableFundConfig(
-                                fund_code=sym,
-                                display_name=display,
-                                proxy_symbol=None,
-                                asset_class=ac,
-                                region=reg,
-                                fx_hedged=infer_fx_hedge_mode(sym, display, None, ac),  # type: ignore[arg-type]
-                                selection_mode="include",
-                                equity_ratio_override=eq_r,
-                            )
-                        )
-
-        # Resolve effective options (request overrides > persisted plan constraints)
-        c = plan_cfg.constraints
-        scope = req.scope if (req and req.scope is not None) else c.default_scope
-        strategy = req.strategy if (req and req.strategy is not None) else c.default_strategy
-        risk_profile = req.risk_profile if (req and req.risk_profile is not None) else c.risk_profile
-        step_size = _to_dec(req.step_size_pct, c.step_size_pct) if (req and req.step_size_pct is not None) else c.step_size_pct
-        min_active = _to_dec(req.min_active_weight_pct, c.min_active_weight_pct) if (req and req.min_active_weight_pct is not None) else c.min_active_weight_pct
-        max_active = req.max_active_funds if (req and req.max_active_funds is not None) else c.max_active_funds
-        use_macro = req.use_macro_tilt if (req and req.use_macro_tilt is not None) else c.use_macro_tilt
-        monthly_thb = _to_dec(req.monthly_contribution_thb, c.monthly_contribution_thb) if (req and req.monthly_contribution_thb is not None) else c.monthly_contribution_thb
-        included_ext_ids = req.included_portfolio_ids if (req and req.included_portfolio_ids is not None) else c.included_portfolio_ids
-
-        # Current PVD holdings map
-        holdings = getattr(pvd_state, "holdings", []) or []
-        pvd_vals: Dict[str, Decimal] = {}
-        pvd_total_nav = Decimal("0")
-        for h in holdings:
-            if getattr(h, "status", "active") != "active":
-                continue
-            sym = str(getattr(h, "symbol", "")).strip().upper()
-            val = _to_dec(getattr(h, "market_value_thb", 0))
-            if val > Decimal("0") and (str(getattr(h, "asset_type", "")).upper() == "PVD" or sym.startswith("PVD_")):
-                pvd_vals[sym] = pvd_vals.get(sym, Decimal("0")) + val
-                pvd_total_nav += val
-
-        if pvd_total_nav <= Decimal("0"):
-            pvd_total_nav = _to_dec(getattr(getattr(pvd_state, "summary", None), "total_value_thb", 0))
-
+    def _load_fund_data(
+        self, funds_cfg: List[PvdSelectableFundConfig],
+    ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, List[Tuple[str, Decimal]]], int]:
         # Enrich each selectable fund with Look-Through + NAV History
         lookup_symbols = list(dict.fromkeys(f.proxy_symbol or f.fund_code for f in funds_cfg))
         with ThreadPoolExecutor(max_workers=_FUND_FETCH_WORKERS) as executor:
@@ -676,90 +875,11 @@ class PvdAllocationService:
             returns, _ = returns_by_symbol[lookup_sym]
             if returns is not None:
                 nav_series_map[f.fund_code] = list(returns.series)
+        return returns_by_symbol, constituents_by_code, nav_series_map, lt_count
 
-        nav_metrics_map, pairwise_corr = compute_nav_risk_metrics(nav_series_map)
-
-        fund_specs: List[PvdFundSpec] = []
-        metrics_by_code: Dict[str, PvdFundMetrics] = {}
-        all_top_tickers: set[str] = set()
-
-        for f in funds_cfg:
-            code = f.fund_code
-            cur_val = pvd_vals.get(code, Decimal("0"))
-            cur_w = ((cur_val / pvd_total_nav) * Decimal("100")).quantize(Decimal("0.01")) if pvd_total_nav > Decimal("0") else Decimal("0")
-
-            const_data = constituents_by_code.get(code)
-            sec_weights: Dict[str, Decimal] = {}
-            stock_weights: Dict[str, Decimal] = {}
-            alloc_pct: Dict[str, Decimal] = {}
-            if const_data:
-                for s in getattr(const_data, "sector_breakdown", []) or []:
-                    s_en = str(getattr(s, "sector_name_en", "") or "").strip()
-                    if s_en:
-                        sec_weights[s_en] = sec_weights.get(s_en, Decimal("0")) + _to_dec(getattr(s, "percent", 0))
-                for h_item in getattr(const_data, "top_holdings", []) or []:
-                    tk = str(getattr(h_item, "ticker", "") or "").strip().upper()
-                    if tk:
-                        stock_weights[tk] = stock_weights.get(tk, Decimal("0")) + _to_dec(getattr(h_item, "percent", 0))
-                        all_top_tickers.add(tk)
-                alloc_pct = {
-                    str(k): _to_dec(v) for k, v in (getattr(const_data, "asset_allocation", {}) or {}).items()
-                }
-
-            nav_m = nav_metrics_map.get(code)
-            returns, dividend_note = returns_by_symbol[f.proxy_symbol or code] if nav_m else (None, None)
-            if nav_m and nav_m.get("annualized_vol_pct") is not None:
-                ann_vol = nav_m["annualized_vol_pct"]
-                is_est = False
-                mdd = nav_m.get("max_drawdown_pct")
-                r1y = nav_m.get("return_1y_pct")
-                r_multi = nav_m.get("return_multi_year_pct")
-                obs = int(nav_m.get("observations") or 0)
-            else:
-                ann_vol = DEFAULT_ASSET_CLASS_VOL_PCT.get(f.asset_class, Decimal("14.5"))
-                is_est = True
-                mdd = None
-                r1y = None
-                r_multi = None
-                obs = 0
-
-            fund_specs.append(
-                PvdFundSpec(
-                    fund_code=code,
-                    display_name=f.display_name,
-                    proxy_symbol=f.proxy_symbol,
-                    asset_class=f.asset_class,
-                    region=f.region,
-                    fx_hedged=f.fx_hedged,
-                    selection_mode=f.selection_mode,
-                    locked_weight_pct=f.locked_weight_pct,
-                    min_weight_pct=f.min_weight_pct,
-                    max_weight_pct=f.max_weight_pct,
-                    exclude_reason=f.exclude_reason,
-                    expense_ratio_pct=f.expense_ratio_pct,
-                    risk_level=f.risk_level,
-                    equity_ratio_override=f.equity_ratio_override,
-                )
-            )
-            metrics_by_code[code] = PvdFundMetrics(
-                fund_code=code,
-                current_weight_pct=cur_w,
-                current_value_thb=cur_val,
-                annualized_vol_pct=ann_vol,  # type: ignore[arg-type]
-                is_vol_estimated=is_est,
-                max_drawdown_pct=mdd,
-                return_1y_pct=r1y,
-                return_multi_year_pct=r_multi,
-                sector_weights_pct=sec_weights,
-                top_stock_weights_pct=stock_weights,
-                asset_allocation_pct=alloc_pct,
-                has_look_through=bool(const_data),
-                nav_observations=obs,
-                return_basis=returns.return_basis if returns else None,
-                dividend_data_quality=returns.dividend_data_quality if returns else "UNAVAILABLE",
-                dividend_note=dividend_note,
-            )
-
+    def _other_portfolios(
+        self, portfolio_id: str, scope: str, included_ext_ids: Optional[List[str]],
+    ) -> Tuple[List[PvdExternalPortfolioMetaDTO], List[Any], Dict[str, FundConstituentsDomain], Decimal]:
         # Gather External Portfolios for Total-Wealth Completion
         ext_portfolios_meta: List[PvdExternalPortfolioMetaDTO] = []
         ext_holdings_all: List[Any] = []
@@ -815,41 +935,49 @@ class PvdAllocationService:
                                     pass
             except Exception as e:
                 log.debug("Skipping external portfolio %s: %s", ext_pid, e)
+        return ext_portfolios_meta, ext_holdings_all, ext_fund_constituents, ext_nav_total
 
-        ext_asset_weights: Dict[str, Decimal] = {}
-        ext_sectors: Dict[str, Decimal] = {}
-        ext_stocks: Dict[str, Decimal] = {}
-        if scope == "total_wealth" and ext_holdings_all and ext_nav_total > Decimal("0"):
-            lt_report = LookThroughCalculator.calculate(
-                holdings=ext_holdings_all,
-                fund_constituents_map=ext_fund_constituents,
-                total_nav_thb=ext_nav_total,
-                portfolio_id="__external_wealth__",
-            )
-            eq_ext = Decimal("0")
-            fi_ext = Decimal("0")
-            gd_ext = Decimal("0")
-            for sec_item in lt_report.sector_exposure:
-                # Cooperative shares keep their value like a deposit; the allocator knows them as fixed income
-                sec_name = "Fixed Income" if sec_item.sector_name == COOP_SECTOR else sec_item.sector_name
-                ext_sectors[sec_name] = ext_sectors.get(sec_name, Decimal("0")) + sec_item.weight_pct
-                sec_up = sec_name.strip().upper()
-                if sec_up in ("GOLD", "COMMODITIES"):
-                    gd_ext += sec_item.weight_pct
-                elif sec_up in ("FIXED INCOME", "CASH", "CASH / LIQUIDITY", "BOND", "BONDS"):
-                    fi_ext += sec_item.weight_pct
-                else:
-                    eq_ext += sec_item.weight_pct
-            tot_ext = eq_ext + fi_ext + gd_ext
-            if tot_ext > Decimal("0"):
-                ext_asset_weights = {
-                    "equity": ((eq_ext / tot_ext) * Decimal("100")).quantize(Decimal("0.01")),
-                    "fixed": ((fi_ext / tot_ext) * Decimal("100")).quantize(Decimal("0.01")),
-                    "gold": ((gd_ext / tot_ext) * Decimal("100")).quantize(Decimal("0.01")),
-                }
-            for stk_item in lt_report.holdings_exposure:
-                ext_stocks[stk_item.ticker.upper()] = stk_item.total_weight_pct
-                all_top_tickers.add(stk_item.ticker.upper())
+    def _build_optimization_context(
+        self,
+        portfolio_id: str,
+        req: Optional[PvdRecommendRequestDTO] = None,
+    ) -> Tuple[
+        PvdOptimizationInput,
+        PvdDataReadinessDTO,
+        List[PvdExternalPortfolioMetaDTO],
+        Dict[str, Any],
+    ]:
+        pvd_state = self._portfolio_reader.get_portfolio_state(portfolio_id=portfolio_id)
+        plan_cfg = self._plan_port.get_plan_config(portfolio_id=portfolio_id)
+
+        funds_cfg = _selectable_funds(pvd_state, plan_cfg)
+
+        # Resolve effective options (request overrides > persisted plan constraints)
+        c = plan_cfg.constraints
+        scope = req.scope if (req and req.scope is not None) else c.default_scope
+        strategy = req.strategy if (req and req.strategy is not None) else c.default_strategy
+        risk_profile = req.risk_profile if (req and req.risk_profile is not None) else c.risk_profile
+        step_size = _to_dec(req.step_size_pct, c.step_size_pct) if (req and req.step_size_pct is not None) else c.step_size_pct
+        min_active = _to_dec(req.min_active_weight_pct, c.min_active_weight_pct) if (req and req.min_active_weight_pct is not None) else c.min_active_weight_pct
+        max_active = req.max_active_funds if (req and req.max_active_funds is not None) else c.max_active_funds
+        use_macro = req.use_macro_tilt if (req and req.use_macro_tilt is not None) else c.use_macro_tilt
+        monthly_thb = _to_dec(req.monthly_contribution_thb, c.monthly_contribution_thb) if (req and req.monthly_contribution_thb is not None) else c.monthly_contribution_thb
+        included_ext_ids = req.included_portfolio_ids if (req and req.included_portfolio_ids is not None) else c.included_portfolio_ids
+
+        pvd_vals, pvd_total_nav = _current_values(pvd_state)
+        returns_by_symbol, constituents_by_code, nav_series_map, lt_count = self._load_fund_data(funds_cfg)
+
+        nav_metrics_map, pairwise_corr = compute_nav_risk_metrics(nav_series_map)
+
+        fund_specs, metrics_by_code, all_top_tickers = _describe_funds(
+            funds_cfg, pvd_vals, pvd_total_nav, returns_by_symbol, constituents_by_code, nav_metrics_map,
+        )
+        ext_portfolios_meta, ext_holdings_all, ext_fund_constituents, ext_nav_total = self._other_portfolios(
+            portfolio_id, scope, included_ext_ids,
+        )
+        ext_asset_weights, ext_sectors, ext_stocks = _other_wealth_exposure(
+            scope, all_top_tickers, ext_holdings_all, ext_fund_constituents, ext_nav_total,
+        )
 
         # Macro, Sector Rotation, Investor Axis
         macro_strat = None
@@ -1053,25 +1181,10 @@ class PvdAllocationService:
     # Hybrid AI-Assisted Allocation (AI Signal -> Deterministic Optimizer)
     # ------------------------------------------------------------------
 
-    def recommend_ai_assisted(
-        self,
-        portfolio_id: str = "default",
-        req: Optional[PvdRecommendRequestDTO] = None,
-    ) -> PvdRecommendationResponseDTO:
-        opt_input, readiness, ext_portfolios, raw_meta = self._build_optimization_context(portfolio_id, req)
-        quant_res = optimize_pvd_allocation(opt_input)
-        quant_baseline_weights = {k: float(v) for k, v in quant_res.existing_weights_pct.items()}
-        dividend_warnings: List[str] = raw_meta["dividend_warnings"]
-
-        if not quant_res.is_valid:
-            return self._result_to_response_dto(
-                result=quant_res,
-                mode="quant",
-                readiness=readiness,
-                ext_portfolios=ext_portfolios,
-                extra_warnings=dividend_warnings,
-            )
-
+    def _collect_intel(
+        self, raw_meta: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Dict[str, AnalysisView]]:
+        """What the system knows about the shares inside the funds: analyses, theses and news."""
         # Gather system-wide intelligence for included funds
         sidecars: Dict[str, AnalysisView] = {}
         theses: Dict[str, Any] = {}
@@ -1101,26 +1214,12 @@ class PvdAllocationService:
             )
             if sc is not None:
                 matched_sidecars[tk] = sc
+        return theses, news_items, matched_sidecars
 
-        readiness = readiness.model_copy(
-            update={
-                "equity_sidecars_matched_count": len(matched_sidecars),
-                "theses_matched_count": len(theses),
-            }
-        )
-
-        # Compute AI state hash covering quant input + intel digest
-        ai_hash_payload = {
-            "quant_state_hash": quant_res.state_hash,
-            "matched_sidecars": sorted(matched_sidecars.keys()),
-            "theses": sorted(theses.keys()),
-            "news_titles": [str(n.get("title") or n.get("headline") or "")[:60] for n in news_items[:5]],
-        }
-        ai_state_hash = hashlib.sha256(
-            json.dumps(ai_hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        ).hexdigest()[:16]
-
-        force_refresh = bool(req.force_refresh_ai) if req else False
+    def _saved_ai_signals(
+        self, portfolio_id: str, ai_state_hash: str, force_refresh: bool,
+    ) -> Tuple[Optional[Dict[str, AiFundSignal]], Optional[str]]:
+        """The last answer of the AI, when it was about the same input."""
         cached_signals: Optional[Dict[str, AiFundSignal]] = None
         ai_summary: Optional[str] = None
 
@@ -1142,6 +1241,49 @@ class PvdAllocationService:
                     ai_summary = cached_rec.ai_summary
             except Exception as e:
                 log.debug("Failed to load PVD AI sidecar cache: %s", e)
+        return cached_signals, ai_summary
+
+    def recommend_ai_assisted(
+        self,
+        portfolio_id: str = "default",
+        req: Optional[PvdRecommendRequestDTO] = None,
+    ) -> PvdRecommendationResponseDTO:
+        opt_input, readiness, ext_portfolios, raw_meta = self._build_optimization_context(portfolio_id, req)
+        quant_res = optimize_pvd_allocation(opt_input)
+        quant_baseline_weights = {k: float(v) for k, v in quant_res.existing_weights_pct.items()}
+        dividend_warnings: List[str] = raw_meta["dividend_warnings"]
+
+        if not quant_res.is_valid:
+            return self._result_to_response_dto(
+                result=quant_res,
+                mode="quant",
+                readiness=readiness,
+                ext_portfolios=ext_portfolios,
+                extra_warnings=dividend_warnings,
+            )
+
+        theses, news_items, matched_sidecars = self._collect_intel(raw_meta)
+
+        readiness = readiness.model_copy(
+            update={
+                "equity_sidecars_matched_count": len(matched_sidecars),
+                "theses_matched_count": len(theses),
+            }
+        )
+
+        # Compute AI state hash covering quant input + intel digest
+        ai_hash_payload = {
+            "quant_state_hash": quant_res.state_hash,
+            "matched_sidecars": sorted(matched_sidecars.keys()),
+            "theses": sorted(theses.keys()),
+            "news_titles": [str(n.get("title") or n.get("headline") or "")[:60] for n in news_items[:5]],
+        }
+        ai_state_hash = hashlib.sha256(
+            json.dumps(ai_hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()[:16]
+
+        force_refresh = bool(req.force_refresh_ai) if req else False
+        cached_signals, ai_summary = self._saved_ai_signals(portfolio_id, ai_state_hash, force_refresh)
 
         if cached_signals is None:
             if self._ai_analyst is None:
@@ -1154,83 +1296,9 @@ class PvdAllocationService:
                     extra_warnings=[*dividend_warnings, "ยังไม่ได้เชื่อมต่อ AI Signal Analyst ระบบแสดงผล Quant Baseline"],
                 )
 
-            # Build compact, structured context payload for AI Signal Analyst
-            funds_payload = []
-            for f in opt_input.funds:
-                if f.selection_mode == "exclude":
-                    continue
-                m = opt_input.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code))
-                top_tk_list = [
-                    tk for tk, _ in sorted(m.top_stock_weights_pct.items(), key=lambda x: -x[1])[:5]
-                ]
-                fund_intel = []
-                for tk in top_tk_list:
-                    sc = matched_sidecars.get(tk)
-                    th = theses.get(tk)
-                    if sc or th:
-                        fund_intel.append({
-                            "ticker": tk,
-                            "conviction_score": float(sc.core_conviction) if sc and sc.core_conviction is not None else None,
-                            "price_stage": sc.price_stage if sc else None,
-                            "upside_12m_pct": float(sc.upside_12m_pct) if sc and sc.upside_12m_pct is not None else None,
-                            "thesis_summary": th[:2] if isinstance(th, list) else th,
-                        })
-                resolved_ter = (
-                    f.expense_ratio_pct
-                    if f.expense_ratio_pct is not None
-                    else KNOWN_PVD_EXPENSE_RATIO_PCT.get(
-                        f.fund_code.strip().upper(),
-                        DEFAULT_ASSET_CLASS_EXPENSE_RATIO_PCT.get(f.asset_class, Decimal("1.00")),
-                    )
-                )
-                funds_payload.append({
-                    "fund_code": f.fund_code,
-                    "display_name": f.display_name,
-                    "proxy_symbol": f.proxy_symbol,
-                    "asset_class": f.asset_class,
-                    "region": f.region,
-                    "fx_hedged": f.fx_hedged,
-                    "selection_mode": f.selection_mode,
-                    "current_weight_pct": float(m.current_weight_pct),
-                    "quant_baseline_weight_pct": quant_baseline_weights.get(f.fund_code, 0.0),
-                    "annualized_vol_pct": float(m.annualized_vol_pct),
-                    "return_multi_year_pct": float(m.return_multi_year_pct) if m.return_multi_year_pct is not None else None,
-                    "return_1y_pct": float(m.return_1y_pct) if m.return_1y_pct is not None else None,
-                    "max_drawdown_pct": float(m.max_drawdown_pct) if m.max_drawdown_pct is not None else None,
-                    "return_basis": m.return_basis,
-                    "dividend_data_quality": m.dividend_data_quality,
-                    "expense_ratio_pct": float(resolved_ter),
-                    "top_sectors": {k: float(v) for k, v in list(m.sector_weights_pct.items())[:5]},
-                    "top_holdings_intel": fund_intel,
-                })
-
-            context_payload = {
-                "portfolio_id": portfolio_id,
-                "scope": opt_input.scope,
-                "strategy": opt_input.strategy,
-                "risk_profile": opt_input.risk_profile,
-                "axis_asset_targets": (
-                    {k: float(v) for k, v in opt_input.axis_asset_targets.items()}
-                    if opt_input.axis_asset_targets
-                    else None
-                ),
-                "macro_regime": opt_input.macro_regime,
-                "macro_fx_view": opt_input.macro_fx_view,
-                "macro_leading_sectors": opt_input.macro_leading_sectors[:6],
-                "macro_lagging_sectors": opt_input.macro_lagging_sectors[:6],
-                "macro_region_scores": {k: float(v) for k, v in opt_input.macro_region_scores.items()},
-                "pvd_total_nav_thb": float(opt_input.pvd_total_nav_thb),
-                "external_nav_thb": float(opt_input.external_nav_thb),
-                "external_asset_class_weights_pct": {
-                    k: float(v) for k, v in opt_input.external_asset_class_weights_pct.items()
-                },
-                "external_crowded_sectors": {
-                    k: float(v) for k, v in opt_input.external_sector_weights_pct.items() if v >= Decimal("20")
-                },
-                "has_investor_axis": readiness.has_investor_axis,
-                "recent_news": news_items[:6],
-                "funds": funds_payload,
-            }
+            context_payload = _ai_context(
+                portfolio_id, opt_input, readiness, quant_baseline_weights, theses, news_items, matched_sidecars,
+            )
 
             try:
                 cached_signals, ai_summary = self._ai_analyst.analyze_fund_signals(context_payload)

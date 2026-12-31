@@ -843,16 +843,9 @@ def _dampen_trailing_1y_return(r1y: Decimal) -> Decimal:
     return sign * (cap + (abs(r1y) - cap) * Decimal("0.20"))
 
 
-def _score_auto_fund(
-    spec: PvdFundSpec,
-    metrics: PvdFundMetrics,
-    inp: PvdOptimizationInput,
-) -> Dict[str, object]:
-    """Compute transparent deterministic score & component deltas for an included fund."""
-    bucket = asset_class_bucket(spec.asset_class)
-    vol = max(Decimal("1.5"), metrics.annualized_vol_pct)
-    inv_vol = _ONE / vol
-
+def _macro_score(
+    spec: PvdFundSpec, metrics: PvdFundMetrics, inp: PvdOptimizationInput, bucket: str,
+) -> Tuple[Dict[str, Decimal], Decimal]:
     # 1. Benchmark-Relative & Breadth-Dampened Macro / Sector Alignment
     leading_set = {_canonical_sector(s) for s in inp.macro_leading_sectors}
     lagging_set = {_canonical_sector(s) for s in inp.macro_lagging_sectors}
@@ -883,7 +876,10 @@ def _score_auto_fund(
         if (inp.use_macro_tilt and inp.strategy == "macro_tilted" and bucket in ("equity", "mixed"))
         else _ZERO
     )
+    return fund_sectors, macro_component
 
+
+def _quality_score(metrics: PvdFundMetrics) -> Decimal:
     # 2. Risk-Adjusted Return Quality (Multi-Year CAGR + Dampened 1Y Sharpe Proxy + Tail Drawdown Guard)
     quality_component = _ZERO
     r_multi = metrics.return_multi_year_pct
@@ -904,14 +900,12 @@ def _score_auto_fund(
         if dd_abs > Decimal("15"):
             quality_component -= min(Decimal("0.12"), (dd_abs - Decimal("15")) * Decimal("0.005"))
     quality_component = _clamp_decimal(quality_component, Decimal("-0.28"), Decimal("0.30"))
+    return quality_component
 
-    # 3. Turnover / Incumbency Hysteresis Buffer (avoid churning held funds for tiny edges)
-    incumbency_bonus = (
-        Decimal("0.04")
-        if metrics.current_weight_pct >= max(inp.min_active_weight_pct, Decimal("5"))
-        else _ZERO
-    )
 
+def _overlap_with_other_wealth(
+    metrics: PvdFundMetrics, inp: PvdOptimizationInput, fund_sectors: Dict[str, Decimal],
+) -> Tuple[Decimal, str]:
     # 4. Total-Wealth Overlap Penalty
     overlap_penalty = _ZERO
     overlap_reason = ""
@@ -942,7 +936,10 @@ def _score_auto_fund(
 
         if best_overlap_sec:
             overlap_reason = f"พอร์ตอื่นถือ {best_overlap_sec} อยู่แล้ว ({best_overlap_ext_pct.quantize(_TWO_DP)}%)"
+    return overlap_penalty, overlap_reason
 
+
+def _ai_and_currency_tilt(spec: PvdFundSpec, inp: PvdOptimizationInput) -> Tuple[Decimal, Decimal]:
     # 5. Bounded AI Signal & FX Hedge Alignment
     ai_sig = inp.ai_signals.get(spec.fund_code)
     ai_tilt_clamped = _ZERO
@@ -959,10 +956,13 @@ def _score_auto_fund(
             fx_nudge += Decimal("0.04")
         elif ai_sig.fx_alignment == "unfavorable":
             fx_nudge -= Decimal("0.04")
+    return ai_tilt_clamped, fx_nudge
 
-    # 6. Fee drag (sourced from real fund TER / catalog / asset-class prior)
-    fee_drag = _resolve_expense_ratio_pct(spec) * Decimal("0.10")
 
+def _strategy_score(
+    inp: PvdOptimizationInput, inv_vol: Decimal, macro_component: Decimal, quality_component: Decimal,
+    incumbency_bonus: Decimal, overlap_penalty: Decimal, fee_drag: Decimal,
+) -> Decimal:
     # Composite raw score
     if inp.strategy == "risk_parity":
         score = (
@@ -992,7 +992,12 @@ def _score_auto_fund(
             - overlap_penalty
             - fee_drag
         )
+    return score
 
+
+def _apply_priors(
+    spec: PvdFundSpec, metrics: PvdFundMetrics, inp: PvdOptimizationInput, bucket: str, score: Decimal,
+) -> Decimal:
     # Structural Institutional Priors (Core > Satellite; Fixed Income > Money Market except Stagflation)
     has_core_equity = any(_is_core_equity(f) and f.selection_mode != "exclude" for f in inp.funds)
     has_pure_equity = any(
@@ -1025,6 +1030,39 @@ def _score_auto_fund(
             score *= Decimal("0.85")
         elif spec.asset_class == PvdAssetClass.MIXED and has_pure_equity and has_pure_fixed:
             score *= Decimal("0.75")
+    return score
+
+
+def _score_auto_fund(
+    spec: PvdFundSpec,
+    metrics: PvdFundMetrics,
+    inp: PvdOptimizationInput,
+) -> Dict[str, object]:
+    """Compute transparent deterministic score & component deltas for an included fund."""
+    bucket = asset_class_bucket(spec.asset_class)
+    vol = max(Decimal("1.5"), metrics.annualized_vol_pct)
+    inv_vol = _ONE / vol
+
+    fund_sectors, macro_component = _macro_score(spec, metrics, inp, bucket)
+    quality_component = _quality_score(metrics)
+
+    # 3. Turnover / Incumbency Hysteresis Buffer (avoid churning held funds for tiny edges)
+    incumbency_bonus = (
+        Decimal("0.04")
+        if metrics.current_weight_pct >= max(inp.min_active_weight_pct, Decimal("5"))
+        else _ZERO
+    )
+
+    overlap_penalty, overlap_reason = _overlap_with_other_wealth(metrics, inp, fund_sectors)
+    ai_tilt_clamped, fx_nudge = _ai_and_currency_tilt(spec, inp)
+
+    # 6. Fee drag (sourced from real fund TER / catalog / asset-class prior)
+    fee_drag = _resolve_expense_ratio_pct(spec) * Decimal("0.10")
+
+    score = _strategy_score(
+        inp, inv_vol, macro_component, quality_component, incumbency_bonus, overlap_penalty, fee_drag,
+    )
+    score = _apply_priors(spec, metrics, inp, bucket, score)
 
     # Apply bounded AI conviction tilt multiplicatively (bounded safe)
     ai_score_factor = _ONE + (ai_tilt_clamped * Decimal("0.06")) + fx_nudge
@@ -1447,15 +1485,10 @@ def _finalize_result(
     )
 
 
-def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
-    """Deterministically optimize PVD weights in exact Decimal step_size_pct increments summing to 100%."""
-    state_hash = _compute_input_state_hash(inp)
-    errors: List[str] = []
-    warnings: List[str] = []
-
-    if not inp.funds:
-        errors.append("ยังไม่มีรายการกองทุน PVD ที่เลือกได้ กรุณาเพิ่มหรือ Seed กองทุนก่อน")
-
+def _check_request(
+    inp: PvdOptimizationInput, errors: List[str],
+) -> Tuple[Decimal, List[PvdFundSpec], List[PvdFundSpec], Dict[str, Decimal], Decimal]:
+    """What is wrong with the request goes into `errors`; returns what the user fixed and what is left to divide."""
     step = inp.step_size_pct
     if step <= _ZERO or (_HUNDRED % step) != _ZERO:
         errors.append(f"Step size ({step}%) ต้องหาร 100 ลงตัว (เช่น 1, 5, 10)")
@@ -1497,31 +1530,10 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
     for f in auto_funds:
         if f.min_weight_pct > f.max_weight_pct:
             errors.append(f"กองทุน {f.fund_code} มี Min ({f.min_weight_pct}%) มากกว่า Max ({f.max_weight_pct}%)")
+    return step, locked_funds, auto_funds, locked_weights, remaining_pct
 
-    if errors:
-        zero_weights = {f.fund_code: _ZERO for f in inp.funds}
-        current_weights = {
-            f.fund_code: inp.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code)).current_weight_pct
-            for f in inp.funds
-        }
-        empty_exp = _build_exposure_snapshot(inp=inp, pvd_weights_pct=current_weights)
-        return PvdOptimizationResult(
-            portfolio_id=inp.portfolio_id,
-            state_hash=state_hash,
-            is_valid=False,
-            blocking_errors=errors,
-            warnings=warnings,
-            recommendations=[],
-            existing_weights_pct=zero_weights,
-            monthly_dca_weights_pct=zero_weights,
-            active_share_pct=_ZERO,
-            switch_recommended=False,
-            switch_reason="",
-            before_exposure=empty_exp,
-            after_exposure=empty_exp,
-            ai_signals_applied=bool(inp.ai_signals),
-        )
 
+def _score_funds(inp: PvdOptimizationInput, auto_funds: List[PvdFundSpec]) -> List[dict]:
     # 1. Score all included funds
     scored = []
     for f in auto_funds:
@@ -1533,7 +1545,14 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
             ),
         )
         scored.append(_score_auto_fund(f, metrics, inp))
+    return scored
 
+
+def _divide_by_budget(
+    inp: PvdOptimizationInput, warnings: List[str], auto_funds: List[PvdFundSpec], remaining_pct: Decimal,
+    scored: List[dict],
+) -> Tuple[Dict[str, List[dict]], Dict[str, Decimal], Dict[str, Decimal]]:
+    """First weights: the budget of each kind of asset, then by score inside it."""
     # 2. Allocate remaining_pct across open asset buckets
     budgets = _resolve_top_level_budgets(inp)
     buckets_present: Dict[str, List[dict]] = {
@@ -1578,11 +1597,103 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
         else:
             for x in items:
                 raw_auto_weights[x["spec"].fund_code] = (x["score"] / score_sum) * bucket_target
+    return buckets_present, bucket_targets, raw_auto_weights
 
-    # 3. Enforce max_active_funds while preserving open asset buckets >= min_active_weight_pct,
-    #    Core-First Equity champion selection, Correlation-Aware diversification, True ERC, & Core-Satellite guardrails.
-    specs_by_code = {f.fund_code: f for f in inp.funds}
-    effective_min_active = max(inp.min_active_weight_pct, step)
+
+def _fill_places(
+    inp: PvdOptimizationInput, buckets_present: Dict[str, List[dict]], raw_auto_weights: Dict[str, Decimal],
+    specs_by_code: Dict[str, PvdFundSpec], keep_set: set[str], target_slots: Dict[str, int],
+) -> None:
+    """The best fund of each kind first, then those that move least like the ones already kept."""
+    # Fill each bucket up to its proportional target_slots (Champion first, then correlation-diversified)
+    for b_name in ("equity", "fixed", "gold"):
+        goal_slots = target_slots.get(b_name, 0)
+        bucket_items = buckets_present.get(b_name, [])
+        bucket_kept = [x["spec"].fund_code for x in bucket_items if x["spec"].fund_code in keep_set]
+        if len(bucket_kept) < goal_slots:
+            b_candidates = [
+                x["spec"].fund_code
+                for x in bucket_items
+                if x["spec"].fund_code not in keep_set
+            ]
+            if not bucket_kept and b_candidates:
+                if b_name == "equity":
+                    b_candidates.sort(
+                        key=lambda c: (0 if _is_core_equity(specs_by_code[c]) else 1, -raw_auto_weights[c], c)
+                    )
+                else:
+                    b_candidates.sort(key=lambda c: (-raw_auto_weights[c], c))
+                champ = b_candidates[0]
+                keep_set.add(champ)
+                bucket_kept.append(champ)
+
+            while len(bucket_kept) < goal_slots:
+                rem_cands = [
+                    x["spec"].fund_code
+                    for x in bucket_items
+                    if x["spec"].fund_code not in keep_set
+                ]
+                if not rem_cands:
+                    break
+                if keep_set:
+                    kept_sat_classes = (
+                        {
+                            specs_by_code[k].asset_class
+                            for k in keep_set
+                            if not _is_core_equity(specs_by_code[k])
+                        }
+                        if b_name == "equity"
+                        else set()
+                    )
+                    best_c = min(
+                        rem_cands,
+                        key=lambda c: (
+                            -(
+                                raw_auto_weights[c]
+                                * _clamp_decimal(
+                                    _ONE
+                                    - Decimal("0.25")
+                                    * max(
+                                        _ZERO,
+                                        sum(
+                                            (
+                                                _lookup_pair_correlation(c, k, specs_by_code, inp.pairwise_correlations)
+                                                for k in keep_set
+                                            ),
+                                            _ZERO,
+                                        )
+                                        / Decimal(len(keep_set)),
+                                    ),
+                                    Decimal("0.55"),
+                                    Decimal("1.10"),
+                                )
+                                * (
+                                    Decimal("0.80")
+                                    if (
+                                        b_name == "equity"
+                                        and not _is_core_equity(specs_by_code[c])
+                                        and specs_by_code[c].asset_class in kept_sat_classes
+                                    )
+                                    else _ONE
+                                )
+                            ),
+                            -raw_auto_weights[c],
+                            c,
+                        ),
+                    )
+                else:
+                    best_c = min(rem_cands, key=lambda c: (-raw_auto_weights[c], c))
+                keep_set.add(best_c)
+                bucket_kept.append(best_c)
+
+
+def _limit_fund_count(
+    inp: PvdOptimizationInput, locked_funds: List[PvdFundSpec], auto_funds: List[PvdFundSpec],
+    locked_weights: Dict[str, Decimal], remaining_pct: Decimal, buckets_present: Dict[str, List[dict]],
+    bucket_targets: Dict[str, Decimal], raw_auto_weights: Dict[str, Decimal], specs_by_code: Dict[str, PvdFundSpec],
+    effective_min_active: Decimal,
+) -> Tuple[Dict[str, List[dict]], Dict[str, Decimal]]:
+    """Keep at most `max_active_funds`, the best of each kind first."""
     surviving_buckets: Dict[str, List[dict]] = {b_name: list(items) for b_name, items in buckets_present.items()}
     effective_bucket_targets: Dict[str, Decimal] = dict(bucket_targets)
 
@@ -1602,86 +1713,7 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
                 effective_min_active=effective_min_active,
             )
 
-            # Fill each bucket up to its proportional target_slots (Champion first, then correlation-diversified)
-            for b_name in ("equity", "fixed", "gold"):
-                goal_slots = target_slots.get(b_name, 0)
-                bucket_items = buckets_present.get(b_name, [])
-                bucket_kept = [x["spec"].fund_code for x in bucket_items if x["spec"].fund_code in keep_set]
-                if len(bucket_kept) < goal_slots:
-                    b_candidates = [
-                        x["spec"].fund_code
-                        for x in bucket_items
-                        if x["spec"].fund_code not in keep_set
-                    ]
-                    if not bucket_kept and b_candidates:
-                        if b_name == "equity":
-                            b_candidates.sort(
-                                key=lambda c: (0 if _is_core_equity(specs_by_code[c]) else 1, -raw_auto_weights[c], c)
-                            )
-                        else:
-                            b_candidates.sort(key=lambda c: (-raw_auto_weights[c], c))
-                        champ = b_candidates[0]
-                        keep_set.add(champ)
-                        bucket_kept.append(champ)
-
-                    while len(bucket_kept) < goal_slots:
-                        rem_cands = [
-                            x["spec"].fund_code
-                            for x in bucket_items
-                            if x["spec"].fund_code not in keep_set
-                        ]
-                        if not rem_cands:
-                            break
-                        if keep_set:
-                            kept_sat_classes = (
-                                {
-                                    specs_by_code[k].asset_class
-                                    for k in keep_set
-                                    if not _is_core_equity(specs_by_code[k])
-                                }
-                                if b_name == "equity"
-                                else set()
-                            )
-                            best_c = min(
-                                rem_cands,
-                                key=lambda c: (
-                                    -(
-                                        raw_auto_weights[c]
-                                        * _clamp_decimal(
-                                            _ONE
-                                            - Decimal("0.25")
-                                            * max(
-                                                _ZERO,
-                                                sum(
-                                                    (
-                                                        _lookup_pair_correlation(c, k, specs_by_code, inp.pairwise_correlations)
-                                                        for k in keep_set
-                                                    ),
-                                                    _ZERO,
-                                                )
-                                                / Decimal(len(keep_set)),
-                                            ),
-                                            Decimal("0.55"),
-                                            Decimal("1.10"),
-                                        )
-                                        * (
-                                            Decimal("0.80")
-                                            if (
-                                                b_name == "equity"
-                                                and not _is_core_equity(specs_by_code[c])
-                                                and specs_by_code[c].asset_class in kept_sat_classes
-                                            )
-                                            else _ONE
-                                        )
-                                    ),
-                                    -raw_auto_weights[c],
-                                    c,
-                                ),
-                            )
-                        else:
-                            best_c = min(rem_cands, key=lambda c: (-raw_auto_weights[c], c))
-                        keep_set.add(best_c)
-                        bucket_kept.append(best_c)
+            _fill_places(inp, buckets_present, raw_auto_weights, specs_by_code, keep_set, target_slots)
 
             # Verify max_weight sum of keep_set >= remaining_pct before pruning
             keep_max_sum = sum((f.max_weight_pct for f in auto_funds if f.fund_code in keep_set), _ZERO)
@@ -1703,7 +1735,15 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
                         for b_name, s_items in surviving_buckets.items()
                         if s_items and b_name in bucket_targets
                     }
+    return surviving_buckets, effective_bucket_targets
 
+
+def _weigh_within_buckets(
+    inp: PvdOptimizationInput, raw_auto_weights: Dict[str, Decimal], specs_by_code: Dict[str, PvdFundSpec],
+    effective_min_active: Decimal, surviving_buckets: Dict[str, List[dict]],
+    effective_bucket_targets: Dict[str, Decimal],
+) -> Tuple[set[str], Dict[str, Decimal]]:
+    """Equal risk for shares under risk parity, else by score; then the core and satellite limits."""
     # 3b. Apply True ERC (for risk_parity equity bucket) or score-proportional bucket weights, plus Core-Satellite guardrails
     erc_applied_codes: set[str] = set()
     erc_delta_by_code: Dict[str, Decimal] = {}
@@ -1758,7 +1798,13 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
                 erc_delta_by_code[c] = (raw_auto_weights.get(c, _ZERO) - score_baseline_equity.get(c, _ZERO)).quantize(
                     _TWO_DP
                 )
+    return erc_applied_codes, erc_delta_by_code
 
+
+def _drop_small_weights(
+    step: Decimal, auto_funds: List[PvdFundSpec], remaining_pct: Decimal, raw_auto_weights: Dict[str, Decimal],
+    effective_min_active: Decimal,
+) -> None:
     # 4. Iteratively prune sub-threshold dust weights below min_active_weight_pct
     if effective_min_active > step and remaining_pct >= effective_min_active:
         for _ in range(len(auto_funds)):
@@ -1789,22 +1835,12 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
             else:
                 break
 
-    # 5. Discrete Step Rounding Closure to exact remaining_pct
-    min_bounds = {f.fund_code: f.min_weight_pct for f in auto_funds}
-    max_bounds = {f.fund_code: f.max_weight_pct for f in auto_funds}
-    # For pruned funds (raw == 0), set max_bound=0 unless needed
-    for c, w in raw_auto_weights.items():
-        if w <= _ZERO and min_bounds[c] <= _ZERO:
-            max_bounds[c] = _ZERO
 
-    closed_auto = _close_weights_to_step_target(
-        raw_auto_weights,
-        remaining_pct,
-        step,
-        min_bounds=min_bounds,
-        max_bounds=max_bounds,
-    )
-
+def _explain_weights(
+    inp: PvdOptimizationInput, locked_weights: Dict[str, Decimal], scored: List[dict], effective_min_active: Decimal,
+    erc_applied_codes: set[str], erc_delta_by_code: Dict[str, Decimal], closed_auto: Dict[str, Decimal],
+) -> Tuple[Dict[str, Decimal], Dict[str, PvdWeightAttribution]]:
+    """The final weight of every fund and what it is made of."""
     # Combine locked + auto + excluded = exact 100%
     target_weights: Dict[str, Decimal] = {}
     attributions: Dict[str, PvdWeightAttribution] = {}
@@ -1889,7 +1925,13 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
                     final_weight_pct=w,
                     summary_reason=" · ".join(reason_parts),
                 )
+    return target_weights, attributions
 
+
+def _monthly_weights(
+    inp: PvdOptimizationInput, step: Decimal, target_weights: Dict[str, Decimal],
+) -> Dict[str, Decimal]:
+    """Where new monthly money goes: to funds under their target when no switch is worth it."""
     # 6. Compute Smart Monthly DCA weights
     current_weights = {
         f.fund_code: inp.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code)).current_weight_pct
@@ -1915,6 +1957,82 @@ def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
         dca_weights = _close_weights_to_step_target(raw_dca, _HUNDRED, step)
     else:
         dca_weights = dict(target_weights)
+    return dca_weights
+
+
+def optimize_pvd_allocation(inp: PvdOptimizationInput) -> PvdOptimizationResult:
+    """Deterministically optimize PVD weights in exact Decimal step_size_pct increments summing to 100%."""
+    state_hash = _compute_input_state_hash(inp)
+    errors: List[str] = []
+    warnings: List[str] = []
+
+    if not inp.funds:
+        errors.append("ยังไม่มีรายการกองทุน PVD ที่เลือกได้ กรุณาเพิ่มหรือ Seed กองทุนก่อน")
+
+    step, locked_funds, auto_funds, locked_weights, remaining_pct = _check_request(inp, errors)
+
+    if errors:
+        zero_weights = {f.fund_code: _ZERO for f in inp.funds}
+        current_weights = {
+            f.fund_code: inp.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code)).current_weight_pct
+            for f in inp.funds
+        }
+        empty_exp = _build_exposure_snapshot(inp=inp, pvd_weights_pct=current_weights)
+        return PvdOptimizationResult(
+            portfolio_id=inp.portfolio_id,
+            state_hash=state_hash,
+            is_valid=False,
+            blocking_errors=errors,
+            warnings=warnings,
+            recommendations=[],
+            existing_weights_pct=zero_weights,
+            monthly_dca_weights_pct=zero_weights,
+            active_share_pct=_ZERO,
+            switch_recommended=False,
+            switch_reason="",
+            before_exposure=empty_exp,
+            after_exposure=empty_exp,
+            ai_signals_applied=bool(inp.ai_signals),
+        )
+
+    scored = _score_funds(inp, auto_funds)
+    buckets_present, bucket_targets, raw_auto_weights = _divide_by_budget(
+        inp, warnings, auto_funds, remaining_pct, scored,
+    )
+
+    # 3. Enforce max_active_funds while preserving open asset buckets >= min_active_weight_pct,
+    #    Core-First Equity champion selection, Correlation-Aware diversification, True ERC, & Core-Satellite guardrails.
+    specs_by_code = {f.fund_code: f for f in inp.funds}
+    effective_min_active = max(inp.min_active_weight_pct, step)
+    surviving_buckets, effective_bucket_targets = _limit_fund_count(
+        inp, locked_funds, auto_funds, locked_weights, remaining_pct, buckets_present, bucket_targets,
+        raw_auto_weights, specs_by_code, effective_min_active,
+    )
+    erc_applied_codes, erc_delta_by_code = _weigh_within_buckets(
+        inp, raw_auto_weights, specs_by_code, effective_min_active, surviving_buckets, effective_bucket_targets,
+    )
+    _drop_small_weights(step, auto_funds, remaining_pct, raw_auto_weights, effective_min_active)
+
+    # 5. Discrete Step Rounding Closure to exact remaining_pct
+    min_bounds = {f.fund_code: f.min_weight_pct for f in auto_funds}
+    max_bounds = {f.fund_code: f.max_weight_pct for f in auto_funds}
+    # For pruned funds (raw == 0), set max_bound=0 unless needed
+    for c, w in raw_auto_weights.items():
+        if w <= _ZERO and min_bounds[c] <= _ZERO:
+            max_bounds[c] = _ZERO
+
+    closed_auto = _close_weights_to_step_target(
+        raw_auto_weights,
+        remaining_pct,
+        step,
+        min_bounds=min_bounds,
+        max_bounds=max_bounds,
+    )
+
+    target_weights, attributions = _explain_weights(
+        inp, locked_weights, scored, effective_min_active, erc_applied_codes, erc_delta_by_code, closed_auto,
+    )
+    dca_weights = _monthly_weights(inp, step, target_weights)
 
     return _finalize_result(
         inp=inp,

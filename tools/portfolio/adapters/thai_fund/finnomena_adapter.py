@@ -72,6 +72,155 @@ def _extract_elements(val: Any) -> tuple[Optional[str], list[dict]]:
     return None, []
 
 
+def _read_top_holdings(
+    top_holdings: List[FundHoldingItem], sector_breakdown: List[FundSectorItem], master_fund_name: Optional[str],
+    master_fund_ticker: Optional[str], master_price_symbol: Optional[str], raw_holdings: List[dict],
+    raw_sector: List[dict],
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """A master fund that fills most of the fund is replaced by the shares it holds."""
+    # Parse top holdings with 2-Tier Resolution
+    for item in raw_holdings:
+        h_name = str(item.get("name") or "").strip()
+        try:
+            h_pct = Decimal(str(item.get("percent") or 0))
+        except Exception:
+            h_pct = Decimal("0")
+        h_short = str(item.get("short_code") or "").strip()
+        h_type = str(item.get("asset_type") or "EQUITY").upper()
+
+        # Check if this holding is a master fund
+        m_sub = find_master_fund(h_name) or (find_master_fund(h_short) if h_short else None)
+        if m_sub and h_pct > Decimal("40.0"):
+            master_fund_name = m_sub.master_name
+            master_fund_ticker = m_sub.master_ticker
+            master_price_symbol = m_sub.price_symbol
+            feeder_ratio = h_pct / Decimal("100.0")
+            for m_ticker, m_cname, m_weight in m_sub.top_holdings:
+                effective_pct = (m_weight * feeder_ratio).quantize(Decimal("0.001"))
+                top_holdings.append(
+                    FundHoldingItem(
+                        name=m_cname,
+                        percent=effective_pct,
+                        ticker=m_ticker,
+                        asset_type="EQUITY",
+                    )
+                )
+            if not raw_sector and m_sub.sector_breakdown:
+                for s_en, s_weight in m_sub.sector_breakdown:
+                    eff_sec_pct = (s_weight * feeder_ratio).quantize(Decimal("0.001"))
+                    sec_en, sec_th = normalize_sector_name(s_en)
+                    sector_breakdown.append(
+                        FundSectorItem(
+                            sector_name_th=sec_th,
+                            sector_name_en=sec_en,
+                            percent=eff_sec_pct,
+                        )
+                    )
+        else:
+            resolved_ticker = h_short if h_short and not re.search(r"[\u0E00-\u0E7F]", h_short) else None
+            if not resolved_ticker:
+                resolved_ticker = normalize_set_company_name(h_name)
+            top_holdings.append(
+                FundHoldingItem(
+                    name=h_name,
+                    percent=h_pct,
+                    ticker=resolved_ticker,
+                    asset_type=h_type,
+                )
+            )
+    return master_fund_name, master_fund_ticker, master_price_symbol
+
+
+def _read_sectors(sector_breakdown: List[FundSectorItem], raw_sector: List[dict]) -> None:
+    if not sector_breakdown and raw_sector:
+        raw_sector_names = {
+            str(sec.get("name") or sec.get("sector_name") or "").strip()
+            for sec in raw_sector
+        }
+        # Finnomena's Morningstar Thai feed labels Consumer Defensive/Staples as
+        # "สาธารณูปโภคพื้นฐาน" when "อรรถประโยชน์" (Utilities) is also present.
+        has_morningstar_staples_collision = (
+            "สาธารณูปโภคพื้นฐาน" in raw_sector_names and "อรรถประโยชน์" in raw_sector_names
+        )
+        sector_totals: Dict[str, tuple[str, Decimal]] = {}
+        for sec in raw_sector:
+            sec_raw_name = str(sec.get("name") or sec.get("sector_name") or "").strip()
+            try:
+                sec_pct = Decimal(str(sec.get("percent") or 0))
+            except Exception:
+                sec_pct = Decimal("0")
+            if has_morningstar_staples_collision and sec_raw_name == "สาธารณูปโภคพื้นฐาน":
+                sec_en, sec_th = normalize_sector_name("Consumer Staples")
+            else:
+                sec_en, sec_th = normalize_sector_name(sec_raw_name)
+            if sec_en in sector_totals:
+                prev_th, prev_pct = sector_totals[sec_en]
+                sector_totals[sec_en] = (prev_th, prev_pct + sec_pct)
+            else:
+                sector_totals[sec_en] = (sec_th, sec_pct)
+        for sec_en, (sec_th, sec_pct) in sector_totals.items():
+            sector_breakdown.append(
+                FundSectorItem(
+                    sector_name_th=sec_th,
+                    sector_name_en=sec_en,
+                    percent=sec_pct,
+                )
+            )
+
+
+def _read_allocation(data_payload: dict, asset_allocation: Dict[str, Decimal], alloc_elems: List[dict]) -> None:
+    if alloc_elems:
+        for item in alloc_elems:
+            k = str(item.get("name") or item.get("asset") or "").strip()
+            try:
+                asset_allocation[k] = Decimal(str(item.get("percent") or 0))
+            except Exception:
+                pass
+    elif isinstance(data_payload.get("asset_allocation"), dict):
+        for k, v in data_payload["asset_allocation"].items():
+            if k not in ("data_date", "elements"):
+                try:
+                    asset_allocation[str(k)] = Decimal(str(v))
+                except Exception:
+                    pass
+    elif isinstance(data_payload.get("asset_allocation"), list):
+        for item in data_payload["asset_allocation"]:
+            if isinstance(item, dict):
+                k = str(item.get("name") or item.get("asset") or "").strip()
+                try:
+                    asset_allocation[k] = Decimal(str(item.get("percent") or 0))
+                except Exception:
+                    pass
+
+
+def _use_master_fund(
+    master_entry: Any, top_holdings: List[FundHoldingItem], sector_breakdown: List[FundSectorItem],
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    master_fund_name = master_entry.master_name
+    master_fund_ticker = master_entry.master_ticker
+    master_price_symbol = master_entry.price_symbol
+    for m_ticker, m_cname, m_weight in master_entry.top_holdings:
+        top_holdings.append(
+            FundHoldingItem(
+                name=m_cname,
+                percent=m_weight,
+                ticker=m_ticker,
+                asset_type="EQUITY",
+            )
+        )
+    if not sector_breakdown:
+        for s_en, s_weight in master_entry.sector_breakdown:
+            sec_en, sec_th = normalize_sector_name(s_en)
+            sector_breakdown.append(
+                FundSectorItem(
+                    sector_name_th=sec_th,
+                    sector_name_en=sec_en,
+                    percent=s_weight,
+                )
+            )
+    return master_fund_name, master_fund_ticker, master_price_symbol
+
+
 class FinnomenaFundAdapter(ThaiFundPricePort):
     """Adapter fetching Thai mutual fund catalog and NAV data from Finnomena Public API.
     
@@ -773,6 +922,18 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
         except Exception as e:
             log.warning("Failed to save constituents cache to disk: %s", e)
 
+    def _find_fund_id(self, resolved_sym: str) -> Optional[str]:
+        # Resolve fund_id
+        fund_id = self.get_fund_id(resolved_sym)
+        if not fund_id:
+            # Try stripped variations (e.g. TLNDQINCOME-UH-X -> TLNDQINCOME, SCBS&P500E -> SCBS&P500)
+            candidate_base = re.sub(r"(?:-(?:UH|X|A|D|E|SSF|RMF|P|I|B|\([A-Z0-9]+\)))+$", "", resolved_sym, flags=re.IGNORECASE)
+            candidate_base = re.sub(r"\([A-Z0-9]+\)$", "", candidate_base).strip()
+            fund_id = self.get_fund_id(candidate_base)
+            if not fund_id and resolved_sym.endswith("E"):
+                fund_id = self.get_fund_id(resolved_sym[:-1] + "(E)") or self.get_fund_id(resolved_sym[:-1] + "-E")
+        return fund_id
+
     def fetch_constituents(self, symbol: str) -> Optional[FundConstituentsData]:
         """Fetch constituents breakdown (top holdings, sectors, asset allocation) for a fund."""
         clean_sym = symbol.strip()
@@ -795,15 +956,7 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
                 except Exception as e:
                     log.warning("Failed to parse cached constituents for %s: %s", clean_sym, e)
 
-        # Resolve fund_id
-        fund_id = self.get_fund_id(resolved_sym)
-        if not fund_id:
-            # Try stripped variations (e.g. TLNDQINCOME-UH-X -> TLNDQINCOME, SCBS&P500E -> SCBS&P500)
-            candidate_base = re.sub(r"(?:-(?:UH|X|A|D|E|SSF|RMF|P|I|B|\([A-Z0-9]+\)))+$", "", resolved_sym, flags=re.IGNORECASE)
-            candidate_base = re.sub(r"\([A-Z0-9]+\)$", "", candidate_base).strip()
-            fund_id = self.get_fund_id(candidate_base)
-            if not fund_id and resolved_sym.endswith("E"):
-                fund_id = self.get_fund_id(resolved_sym[:-1] + "(E)") or self.get_fund_id(resolved_sym[:-1] + "-E")
+        fund_id = self._find_fund_id(resolved_sym)
 
         # Fallback: if not found in Finnomena catalog or API, check if master fund catalog matches
         master_entry = find_master_fund(resolved_sym) or find_master_fund(clean_sym)
@@ -847,139 +1000,18 @@ class FinnomenaFundAdapter(ThaiFundPricePort):
 
             as_of_date = str(data_payload.get("as_of_date") or h_date or s_date or a_date or "")[:10]
 
-            # Parse top holdings with 2-Tier Resolution
-            for item in raw_holdings:
-                h_name = str(item.get("name") or "").strip()
-                try:
-                    h_pct = Decimal(str(item.get("percent") or 0))
-                except Exception:
-                    h_pct = Decimal("0")
-                h_short = str(item.get("short_code") or "").strip()
-                h_type = str(item.get("asset_type") or "EQUITY").upper()
-
-                # Check if this holding is a master fund
-                m_sub = find_master_fund(h_name) or (find_master_fund(h_short) if h_short else None)
-                if m_sub and h_pct > Decimal("40.0"):
-                    master_fund_name = m_sub.master_name
-                    master_fund_ticker = m_sub.master_ticker
-                    master_price_symbol = m_sub.price_symbol
-                    feeder_ratio = h_pct / Decimal("100.0")
-                    for m_ticker, m_cname, m_weight in m_sub.top_holdings:
-                        effective_pct = (m_weight * feeder_ratio).quantize(Decimal("0.001"))
-                        top_holdings.append(
-                            FundHoldingItem(
-                                name=m_cname,
-                                percent=effective_pct,
-                                ticker=m_ticker,
-                                asset_type="EQUITY",
-                            )
-                        )
-                    if not raw_sector and m_sub.sector_breakdown:
-                        for s_en, s_weight in m_sub.sector_breakdown:
-                            eff_sec_pct = (s_weight * feeder_ratio).quantize(Decimal("0.001"))
-                            sec_en, sec_th = normalize_sector_name(s_en)
-                            sector_breakdown.append(
-                                FundSectorItem(
-                                    sector_name_th=sec_th,
-                                    sector_name_en=sec_en,
-                                    percent=eff_sec_pct,
-                                )
-                            )
-                else:
-                    resolved_ticker = h_short if h_short and not re.search(r"[\u0E00-\u0E7F]", h_short) else None
-                    if not resolved_ticker:
-                        resolved_ticker = normalize_set_company_name(h_name)
-                    top_holdings.append(
-                        FundHoldingItem(
-                            name=h_name,
-                            percent=h_pct,
-                            ticker=resolved_ticker,
-                            asset_type=h_type,
-                        )
-                    )
-
-            if not sector_breakdown and raw_sector:
-                raw_sector_names = {
-                    str(sec.get("name") or sec.get("sector_name") or "").strip()
-                    for sec in raw_sector
-                }
-                # Finnomena's Morningstar Thai feed labels Consumer Defensive/Staples as
-                # "สาธารณูปโภคพื้นฐาน" when "อรรถประโยชน์" (Utilities) is also present.
-                has_morningstar_staples_collision = (
-                    "สาธารณูปโภคพื้นฐาน" in raw_sector_names and "อรรถประโยชน์" in raw_sector_names
-                )
-                sector_totals: Dict[str, tuple[str, Decimal]] = {}
-                for sec in raw_sector:
-                    sec_raw_name = str(sec.get("name") or sec.get("sector_name") or "").strip()
-                    try:
-                        sec_pct = Decimal(str(sec.get("percent") or 0))
-                    except Exception:
-                        sec_pct = Decimal("0")
-                    if has_morningstar_staples_collision and sec_raw_name == "สาธารณูปโภคพื้นฐาน":
-                        sec_en, sec_th = normalize_sector_name("Consumer Staples")
-                    else:
-                        sec_en, sec_th = normalize_sector_name(sec_raw_name)
-                    if sec_en in sector_totals:
-                        prev_th, prev_pct = sector_totals[sec_en]
-                        sector_totals[sec_en] = (prev_th, prev_pct + sec_pct)
-                    else:
-                        sector_totals[sec_en] = (sec_th, sec_pct)
-                for sec_en, (sec_th, sec_pct) in sector_totals.items():
-                    sector_breakdown.append(
-                        FundSectorItem(
-                            sector_name_th=sec_th,
-                            sector_name_en=sec_en,
-                            percent=sec_pct,
-                        )
-                    )
-
-            if alloc_elems:
-                for item in alloc_elems:
-                    k = str(item.get("name") or item.get("asset") or "").strip()
-                    try:
-                        asset_allocation[k] = Decimal(str(item.get("percent") or 0))
-                    except Exception:
-                        pass
-            elif isinstance(data_payload.get("asset_allocation"), dict):
-                for k, v in data_payload["asset_allocation"].items():
-                    if k not in ("data_date", "elements"):
-                        try:
-                            asset_allocation[str(k)] = Decimal(str(v))
-                        except Exception:
-                            pass
-            elif isinstance(data_payload.get("asset_allocation"), list):
-                for item in data_payload["asset_allocation"]:
-                    if isinstance(item, dict):
-                        k = str(item.get("name") or item.get("asset") or "").strip()
-                        try:
-                            asset_allocation[k] = Decimal(str(item.get("percent") or 0))
-                        except Exception:
-                            pass
+            master_fund_name, master_fund_ticker, master_price_symbol = _read_top_holdings(
+                top_holdings, sector_breakdown, master_fund_name, master_fund_ticker, master_price_symbol,
+                raw_holdings, raw_sector,
+            )
+            _read_sectors(sector_breakdown, raw_sector)
+            _read_allocation(data_payload, asset_allocation, alloc_elems)
 
         # If top_holdings is still empty, and we have master_entry fallback:
         if not top_holdings and master_entry:
-            master_fund_name = master_entry.master_name
-            master_fund_ticker = master_entry.master_ticker
-            master_price_symbol = master_entry.price_symbol
-            for m_ticker, m_cname, m_weight in master_entry.top_holdings:
-                top_holdings.append(
-                    FundHoldingItem(
-                        name=m_cname,
-                        percent=m_weight,
-                        ticker=m_ticker,
-                        asset_type="EQUITY",
-                    )
-                )
-            if not sector_breakdown:
-                for s_en, s_weight in master_entry.sector_breakdown:
-                    sec_en, sec_th = normalize_sector_name(s_en)
-                    sector_breakdown.append(
-                        FundSectorItem(
-                            sector_name_th=sec_th,
-                            sector_name_en=sec_en,
-                            percent=s_weight,
-                        )
-                    )
+            master_fund_name, master_fund_ticker, master_price_symbol = _use_master_fund(
+                master_entry, top_holdings, sector_breakdown,
+            )
 
         is_curated = False
         if not as_of_date:
