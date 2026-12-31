@@ -167,6 +167,7 @@ def normalize_fundamentals(
                 update={
                     "periods": periods,
                     "ttm_period": _scale_period(autopsy.ttm_period, stmt_factor),
+                    "common_equity": _scale(autopsy.common_equity, stmt_factor),
                     "one_off_gain": gain.model_copy(update={
                         "reported": _scale(gain.reported, stmt_factor), "taken_out": _scale(gain.taken_out, stmt_factor),
                     }) if (gain := autopsy.one_off_gain) else None,

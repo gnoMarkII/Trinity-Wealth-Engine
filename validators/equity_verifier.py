@@ -8,7 +8,7 @@ Compares the text an AI wrote about a stock with the figures it was sent:
 2. A DCF value must not be quoted when the system has none (or marks it as weak).
 3. Cash or debt, cheap or expensive, named figures and buy advice must agree with the figures
    (see core/equity_analytics/narrative_check.py).
-4. The language, a one-off gain, a peak or large insider sales left out, and a number of trades written as a number of people.
+4. The language, a one-off gain, a peak, a second value or large insider sales left out, and a number of trades written as a number of people.
 Issues in ``blocking_issues`` are contradictions: a text that still has one after the rewrite is hidden.
 """
 from dataclasses import dataclass, field
@@ -20,6 +20,9 @@ from core.equity_analytics.narrative_check import find_mismatches, find_weak_poi
 from schemas.micro_quant_schemas import EquityNarrativeOutput
 
 logger = logging.getLogger(__name__)
+
+# Of the 176 texts kept in 2026 the whole ones had 1,750 characters or more; the others stopped after the first part, below 1,000
+LEAST_CHARACTERS = 1200
 
 
 @dataclass
@@ -60,6 +63,11 @@ class EquityVerificationResult:
         # 1. Minimum content check
         if not narrative_text or len(narrative_text) < 20:
             issues.append("เนื้อหาการวิเคราะห์ (narrative_analysis) สั้นเกินไปหรือว่างเปล่า กรุณาวิเคราะห์ปัจจัยพื้นฐานให้ครอบคลุม")
+        elif len(narrative_text) < LEAST_CHARACTERS:
+            issues.append(
+                "narrative_analysis ไม่ครบ ต้องมี 4-5 ย่อหน้าและครบทั้ง 5 ส่วน: คุณภาพกิจการ, มูลค่า, การซื้อขายของคนในและจังหวะราคา, "
+                "คุณภาพข้อมูล, ปัจจัยหนุนและเงื่อนไขที่ทำให้สมมติฐานล้มเหลว ให้เขียนส่วนที่ขาดเพิ่ม"
+            )
         if not summary_text or len(summary_text) < 10:
             issues.append("บทสรุปกรณีฐาน (base_case_summary) สั้นเกินไปหรือว่างเปล่า")
 

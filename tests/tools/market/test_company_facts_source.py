@@ -1,10 +1,13 @@
 """Raw Yahoo fields to company facts, and what the stock analysis does with a wrong share count."""
 from datetime import date
+import json
 from decimal import Decimal as D
 
 import pandas as pd
 import pytest
 
+from core.company_data.four_quarters import AccountsPeriod
+from core.equity_analytics.bank_value import UNKNOWN_COUNTRY
 from core.equity_analytics.company_facts import CompanyFacts, Money
 from tests.tools.market.test_equity_quant_currency import _INFO, _run, patched  # noqa: F401
 from tools.market import company_facts_source as source
@@ -149,8 +152,9 @@ def test_negative_book_value_gives_no_ratio(patched):  # noqa: F811
 
 def test_warnings_have_thai_words_and_only_a_wrong_count_is_a_problem():
     flags = [f"share_count_{s}:market_data" for s in ("conflict", "partly_confirmed", "unchecked")]
-    labels = build_data_quality_flag_labels([*flags, "share_count_conflict:dcf", "share_count_conflict:reverse_dcf", "book_value_from_accounts:market_data"])
-    assert len(labels) == 6 and all("หุ้น" in str(label) for label in labels.values())
+    labels = build_data_quality_flag_labels([*flags, "share_count_conflict:dcf", "share_count_conflict:reverse_dcf",
+                                             "book_value_from_accounts:market_data", "book_value_from_newest_accounts:market_data"])
+    assert len(labels) == 7 and all("หุ้น" in str(label) for label in labels.values())
     assert [categorize_equity_flag(f) for f in flags] == [EquityFlagCategory.ISSUE, EquityFlagCategory.INFO, EquityFlagCategory.DATA_GAP]
 
 
@@ -254,3 +258,117 @@ def test_another_quarter_says_nothing_about_leases():
     assert _debt(newest=None) == 50
     assert _debt(year_end=None) is None
     assert source.debt_with_leases(50.0, CompanyFacts(total_debt=D(130), latest_quarter=date(2026, 9, 26)), None) == 50
+
+
+def _sheet(day, **lines):
+    return pd.DataFrame({pd.Timestamp(day): {name.replace("_", " "): value for name, value in lines.items()}}, dtype=float)
+
+
+def test_common_equity_is_of_the_newest_balance_sheet():
+    quarter = _sheet("2026-09-30", Common_Stock_Equity=900, Other_Equity_Interest=100)
+    year = _sheet("2025-12-31", Common_Stock_Equity=800, Other_Equity_Interest=100)
+    coupons = _sheet("2025-12-31", Otherunder_Preferred_Stock_Dividend=7)
+
+
+    def read(*tables):
+        found = source.read_common_equity(*tables, "GBP")
+        return found.amount, found.day
+
+    newest, year_end = date(2026, 9, 30), date(2025, 12, 31)
+    assert read(quarter, year, coupons, {}) == (800, newest)
+    assert read(quarter, year, None, {}) == (900, newest)
+    assert read(None, year, coupons, None) == (700, year_end)
+    # The quarter is in another currency than the accounts that the exchange rate is for
+    assert read(quarter, year, coupons, {"2026-09-30": "USD", "2025-12-31": "GBP"}) == (700, year_end)
+    assert read(_sheet("2026-09-30", Total_Assets=5), None, None, {}) == (None, None)
+
+
+def test_returns_are_those_of_the_common_holders():
+    def table(line, amounts, *, others=None):
+        lines = {line: amounts}
+        if others:
+            lines["Other Equity Interest"] = [200] * len(amounts)
+        frame = pd.DataFrame(lines, dtype=float).T
+        frame.columns = [pd.Timestamp(f"{2025 - i}-12-31") for i in range(len(amounts))]
+        return frame
+
+    sheets = table("Common Stock Equity", [1300, 1200, 1100, 1000], others=True)
+    income = pd.concat([table("Net Income", [120, 110, 100, 90]), table("Otherunder Preferred Stock Dividend", [15, 15, 15, 15])])
+    quarters = pd.concat([_sheet("2026-09-30", Common_Stock_Equity=1400), _sheet("2025-09-30", Common_Stock_Equity=1200)], axis=1)
+    trailing = AccountsPeriod(date(2026, 9, 30), {"net_income": D(145), "operating_cash_flow": None})
+    found = source.read_common_equity(quarters, sheets, income, {}, "GBP", trailing)
+    assert found.return_pct == 10  # 145 - 15 on (1,400 + 1,200) / 2
+    assert found.average_return_pct == pytest.approx((D(105) / 1050 + D(95) / 950 + D(85) / 850) / 3 * 100)
+    # A year whose opening balance is not there has no return, and two years are no average of three
+    assert source.read_common_equity(quarters, sheets.iloc[:, :3], income, {}, "GBP", None) == source.CommonEquity(
+        found.amount, found.day, None, None,
+    )
+
+
+def _bank_abroad(patched, *, common_equity, currency="GBP", **changed):  # noqa: F811
+    """A price in dollars and accounts in another currency at 1.25 dollars; 100 million shares."""
+    from tools.market import fundamentals_currency
+    from tools.market.equity_analysis import inputs
+    from tools.market.fx_quote import FxQuote
+
+    _with_accounts(patched, count=100, balance_sheet=100, sector="Financial Services", industry="Banks - Diversified",
+                   financialCurrency=currency, bookValue=99_999.0, priceToBook=0.0036, returnOnEquity=0.12, **changed)
+    result = inputs.get_financial_autopsy(None)
+    snapshot = result.snapshot.model_copy(update={"statement_currency": currency, "common_equity": common_equity})
+    patched.setattr(inputs, "get_financial_autopsy", lambda *a, **k: result.model_copy(update={"snapshot": snapshot}))
+    patched.setattr(fundamentals_currency, "fetch_fx_close", lambda a, b: FxQuote(a, b, D("1.25"), "2026-12-18", f"{a}{b}=X"))
+
+
+def test_a_bank_with_accounts_in_another_currency_gets_its_book_value_from_them(patched):  # noqa: F811
+    _bank_abroad(patched, common_equity=20_000_000_000)
+    d = _run()
+    assert d["pb_ratio"] == 1.42  # 355.06 over 20,000 million pounds * 1.25 / 100 million
+    assert "book_value_from_newest_accounts:market_data" in d["data_quality_flags"]
+    fair = d["reverse_dcf_result"]
+    # 12 % in pounds are 11.92 % in dollars. Cost: 4.20 + 1.13 * 4.60 + 0.78 = 10.18 %, growth 2.5 %
+    assert fair["alternative_intrinsic_value"] == pytest.approx(250 * (11.92 - 2.5) / (10.18 - 2.5), abs=0.5)
+    assert fair["alternative_upside_12m_pct"] < 0
+    assert (fair["alternative_valuation_model"], fair["alternative_withheld_reason"]) == ("justified_pbv", None)
+
+
+def test_a_bank_of_an_unknown_country_says_so(patched):  # noqa: F811
+    _bank_abroad(patched, common_equity=20_000_000_000, currency="TRY")
+    d = _run()
+    assert d["pb_ratio"] == 1.42
+    fair = d["reverse_dcf_result"]
+    assert (fair["alternative_intrinsic_value"], fair["alternative_withheld_reason"]) == (None, UNKNOWN_COUNTRY)
+
+
+@pytest.mark.parametrize("industry, is_valued", [("Banks - Regional", True), ("Credit Services", False)])
+def test_of_the_thai_lenders_only_banks_are_valued(patched, industry, is_valued):  # noqa: F811
+    from tools.market.equity_analysis import inputs
+    from tools.market.equity_quant_tool import compute_equity_quant_signals
+
+    _with_accounts(patched, count=100, balance_sheet=100, sector="Financial Services", industry=industry, currency="THB",
+                   financialCurrency="THB", bookValue=400.0, priceToBook=0.89, returnOnEquity=0.09)
+    result = inputs.get_financial_autopsy(None)
+    snapshot = result.snapshot.model_copy(update={"statement_currency": "THB", "common_equity": 38_000_000_000})
+    patched.setattr(inputs, "get_financial_autopsy", lambda *a, **k: result.model_copy(update={"snapshot": snapshot}))
+    d = json.loads(compute_equity_quant_signals.invoke({"ticker": "TSM", "market": "TH"}))
+    value = d["reverse_dcf_result"]["alternative_intrinsic_value"]
+    if is_valued:
+        # 9 % on 380 baht. Cost 2.75 + 1.13 * 4.60 + 2.07 = 10.02 %, growth 2.5 %
+        assert value == pytest.approx(380 * (9 - 2.5) / (10.02 - 2.5), abs=1)
+        assert "hardcoded_th_risk_free:dcf" in d["data_quality_flags"]
+    else:
+        assert value is None and "th_alt_valuation_disabled:dcf" in d["data_quality_flags"]
+
+
+@pytest.mark.parametrize("common_equity, changed", [
+    (None, {}),
+    (-5_000_000_000, {}),
+    (20_000_000_000, {"sector": "Technology", "industry": "Semiconductors"}),
+])
+def test_no_book_value_is_made_up(patched, common_equity, changed):  # noqa: F811
+    _bank_abroad(patched, common_equity=common_equity)
+    if changed:
+        info = {**yahoo_source.read_info("TSM"), **changed}
+        patched.setattr(yahoo_source, "read_info", lambda *a, **k: dict(info))
+    d = _run()
+    assert d["pb_ratio"] is None
+    assert not any(flag.startswith("book_value") for flag in d["data_quality_flags"])

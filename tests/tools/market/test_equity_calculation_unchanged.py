@@ -8,6 +8,7 @@ from decimal import Decimal
 import json
 import math
 import os
+import pickle
 from pathlib import Path
 
 import pandas as pd
@@ -238,6 +239,16 @@ def test_errors_are_kept_too():
             ask("fails", fails, ("ONE",), {})
     with pytest.raises(NotRecorded):
         player(answers)("fails", fails, ("TWO",), {})
+
+
+def test_a_recording_from_before_a_field_existed_still_opens():
+    snapshot = FinancialAutopsySnapshot(
+        ticker="AAA", provider_symbol="AAA", market="US", currency="USD", retrieval_timestamp="2026-12-18", periods=[],
+        common_equity=5.0,
+    )
+    del vars(snapshot)["common_equity"]
+    opened = player({"f|[]": pickle.dumps((True, snapshot))})("f", lambda: None, (), {})
+    assert (opened.common_equity, opened.ticker) == (None, "AAA")
 
 
 def test_every_kind_of_difference_is_seen():

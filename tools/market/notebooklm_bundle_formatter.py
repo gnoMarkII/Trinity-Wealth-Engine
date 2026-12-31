@@ -21,6 +21,7 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
+from core.equity_analytics.bank_value_text import bank_value_lines
 from core.equity_analytics.earnings_bridge import eps_beats
 from core.equity_analytics.f_score import f_score_text
 from core.equity_analytics.net_position import net_position
@@ -1350,6 +1351,9 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                 f"12M Target `{_fmt_num(rev_dcf.get('alternative_target_price_12m'), prefix=ccy)}` "
                 f"(Upside: `{rev_dcf.get('alternative_upside_12m_pct', 'N/A')}%`, Implied ROE: `{rev_dcf.get('market_implied_roe_pct', 'N/A')}%`)"
             )
+        elif rev_dcf.get("alternative_withheld_reason"):
+            lines.append(f"- **ทำไมไม่มีมูลค่า:** {rev_dcf['alternative_withheld_reason']}")
+        lines.extend(f"  - {line}" for line in bank_value_lines(rev_dcf.section("bank_value_basis"), ccy))
         audit = rev_dcf.section("valuation_sanity_audit")
         if audit:
             lines.append(

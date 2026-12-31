@@ -16,6 +16,7 @@ DCF = DCFResult(scenarios={"base": DCFScenario(target_price=50.0, upside_pct=5.0
     (ReverseDCFResult(status="not_applicable", alternative_valuation_model="justified_pbv", alternative_intrinsic_value=20.0), None,
      "กลุ่มธุรกิจนี้ไม่ประเมินจากกระแสเงินสด ใช้มูลค่าจากทุนต่อหุ้น (Justified P/BV) แทน"),
     (ReverseDCFResult(status="not_applicable"), None, "กลุ่มธุรกิจนี้ไม่ประเมินจากกระแสเงินสด และข้อมูลไม่พอสำหรับวิธีที่ใช้แทน"),
+    (ReverseDCFResult(status="not_applicable", alternative_withheld_reason="กำไรต่อทุนสูงมาก"), None, "กำไรต่อทุนสูงมาก"),
     (None, None, "ข้อมูลไม่พอสำหรับประเมินมูลค่า"),
 ])
 def test_the_note_names_the_reason_and_the_value_to_read_instead(reverse, dcf, note):

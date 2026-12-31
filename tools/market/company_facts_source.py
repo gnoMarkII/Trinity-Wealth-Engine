@@ -5,14 +5,16 @@ A test keeps those names out of every other file (tests/architecture/test_compan
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Optional
 
 import pandas as pd
 
+from core.company_data.four_quarters import AccountsPeriod
 from core.company_data.models import CompanyAnswer, Part
-from core.equity_analytics.company_facts import CompanyFacts, Money
+from core.equity_analytics.company_facts import CompanyFacts, Money, equity_of_common_holders, return_on_equity_pct
 from tools.market.company_data.bootstrap import get_company_data
 
 FILED_OPERATING_INCOME = "Total Operating Income As Reported"
@@ -182,6 +184,55 @@ def debt_with_leases(year_end_debt: Optional[float], facts: CompanyFacts, quarte
         if in_table and in_table > 0 and abs((pd.Timestamp(column).date() - facts.latest_quarter).days) <= 10:
             return float(Decimal(str(year_end_debt)) * max(Decimal(1), facts.total_debt / in_table))
     return year_end_debt
+
+
+@dataclass(frozen=True)
+class CommonEquity:
+    """What the holders of common stock own by the newest balance sheet, and what was earned on it, in percent a year."""
+
+    amount: Optional[Decimal] = None
+    day: Optional[date] = None
+    return_pct: Optional[Decimal] = None  # the last four quarters
+    average_return_pct: Optional[Decimal] = None  # the last three business years
+
+
+def read_common_equity(
+    quarterly_balance_sheet: Any, balance_sheet: Any, income: Any, currencies: Optional[Mapping[str, str]],
+    currency: Optional[str], four_quarters: Optional[AccountsPeriod] = None,
+) -> CommonEquity:
+    # Another currency in one of the periods would be converted at the wrong rate
+    def columns(table: Any) -> list[tuple[date, Any]]:
+        if table is None or getattr(table, "empty", True):
+            return []
+        dated = [(pd.Timestamp(column).date(), table[column]) for column in table.columns]
+        return [(day, lines) for day, lines in dated if (currencies or {}).get(day.isoformat(), currency) == currency]
+
+    coupon = "Otherunder Preferred Stock Dividend"
+    paid = _latest(income, coupon)
+    equity: dict[date, Decimal] = {}
+    for day, sheet in (*columns(balance_sheet), *columns(quarterly_balance_sheet)):
+        amount = equity_of_common_holders(
+            _number(sheet.get("Common Stock Equity")), _number(sheet.get("Other Equity Interest")), paid,
+        )
+        if amount is not None:
+            equity[day] = amount
+    if not equity:
+        return CommonEquity()
+
+    def earned(profit: Optional[Decimal], paid_on_bonds: Optional[Decimal], end: date) -> Optional[Decimal]:
+        year_before = min(equity, key=lambda day: abs((end - day).days - 365))
+        if end not in equity or abs((end - year_before).days - 365) > 20:
+            return None
+        return return_on_equity_pct(profit, paid_on_bonds, equity[year_before], equity[end])
+
+    newest = max(equity)
+    trailing = earned(four_quarters.figures.get("net_income"), paid, four_quarters.end) if four_quarters else None
+    years = [
+        earned(_number(lines.get("Net Income")), _number(lines.get(coupon)), day)
+        for day, lines in sorted(columns(income), key=lambda found: found[0], reverse=True)[:3]
+    ]
+    whole = [year for year in years if year is not None]
+    return CommonEquity(equity[newest], newest, trailing, sum(whole) / 3 if len(whole) == 3 else None)
 
 
 def _latest(table: Any, name: str) -> Optional[Decimal]:

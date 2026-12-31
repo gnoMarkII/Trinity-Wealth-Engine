@@ -82,10 +82,3 @@ def parse_damodaran_implied_erp(text: Optional[str]) -> Optional[Tuple[Decimal, 
 def is_erp_observation_stale(as_of: date, today: Optional[date] = None) -> bool:
     """Same 60-day limit as the policy constant (a monthly series missing two updates)."""
     return ((today or date.today()) - as_of).days > ERP_POLICY_MAX_AGE_DAYS
-
-
-# Damodaran "Country Default Spreads and Risk Premiums" (last updated 2026-01-05): Thailand, Moody's
-# Baa1, adjusted default spread 1.36 %, country risk premium 2.07 % (total ERP 6.30 % on a 4.23 %
-# mature-market base). Refresh each January with the country table.
-TH_COUNTRY_RISK_PREMIUM_PCT = Decimal("2.07")
-TH_COUNTRY_RISK_PREMIUM_AS_OF = date(2026, 1, 5)

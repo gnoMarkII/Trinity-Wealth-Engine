@@ -3,7 +3,9 @@ from decimal import Decimal as D
 
 import pytest
 
-from core.equity_analytics.company_facts import CompanyFacts, check_share_count, checked_book_value, ev_to_ebitda
+from core.equity_analytics.company_facts import (
+    CompanyFacts, check_share_count, checked_book_value, equity_of_common_holders, ev_to_ebitda,
+)
 
 
 @pytest.mark.parametrize(
@@ -80,3 +82,18 @@ def test_ev_to_ebitda_is_missing_rather_than_negative(value, debt, cash, others_
 )
 def test_book_value_of_another_kind_of_share_is_replaced(quoted, equity, expected):
     assert checked_book_value(*(None if v is None else D(v) for v in (quoted, 100, equity))) == expected
+
+
+@pytest.mark.parametrize(
+    ("equity", "others", "paid", "expected"),
+    [
+        (1000, 200, 14, 800),  # perpetual bonds with a coupon
+        (1000, 200, None, 1000),  # a reserve of the shareholders
+        (1000, 200, 0, 1000),
+        (1000, -20, 14, 1000),
+        (1000, None, 14, 1000),
+        (None, 200, 14, None),
+    ],
+)
+def test_perpetual_bonds_do_not_belong_to_the_shareholders(equity, others, paid, expected):
+    assert equity_of_common_holders(*(None if v is None else D(v) for v in (equity, others, paid))) == expected

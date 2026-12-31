@@ -46,6 +46,7 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "currency_converted:fundamentals": EquityFlagCategory.INFO,
     "share_count_partly_confirmed:market_data": EquityFlagCategory.INFO,
     "book_value_from_accounts:market_data": EquityFlagCategory.INFO,
+    "book_value_from_newest_accounts:market_data": EquityFlagCategory.INFO,
     "kd_clamped:dcf": EquityFlagCategory.INFO,
     "kd_floored_to_marginal:dcf": EquityFlagCategory.INFO,
     "beta_low_correlation:beta": EquityFlagCategory.INFO,
@@ -84,6 +85,8 @@ EQUITY_FLAG_CATEGORIES: Dict[str, EquityFlagCategory] = {
     "management_credibility_penalty:scorecard": EquityFlagCategory.INFO,
     "management_credibility_low_confidence:scorecard": EquityFlagCategory.INFO,
     "valuation_capped_price_below_dcf_range:scorecard": EquityFlagCategory.ASSUMPTION,
+    "valuation_capped_values_disagree:scorecard": EquityFlagCategory.ASSUMPTION,
+    "country_risk_table_old:dcf": EquityFlagCategory.ASSUMPTION,
     "non_actionable_dcf:valuation": EquityFlagCategory.INFO,
     "macro_regime_headwind:scorecard": EquityFlagCategory.INFO,
 

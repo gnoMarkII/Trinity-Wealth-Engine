@@ -8656,6 +8656,43 @@ export interface components {
              */
             is_complete: boolean;
         };
+        /**
+         * BankValueBasis
+         * @description What the value of a bank outside the US rests on, also where no value is given.
+         */
+        BankValueBasis: {
+            /** Country */
+            country: string;
+            /** Country Risk Premium Pct */
+            country_risk_premium_pct: number;
+            /** Risk Free Rate Pct */
+            risk_free_rate_pct: number;
+            /** Equity Risk Premium Pct */
+            equity_risk_premium_pct: number;
+            /** Beta */
+            beta?: number | null;
+            /** Cost Of Equity Pct */
+            cost_of_equity_pct?: number | null;
+            /** Book Value Per Share */
+            book_value_per_share?: number | null;
+            /** Reported Roe Pct */
+            reported_roe_pct?: number | null;
+            /** Used Roe Pct */
+            used_roe_pct?: number | null;
+            /** Average Roe Pct */
+            average_roe_pct?: number | null;
+            /** Value Low */
+            value_low?: number | null;
+            /** Value High */
+            value_high?: number | null;
+            /** Value On Average Roe */
+            value_on_average_roe?: number | null;
+            /**
+             * Values Disagree
+             * @default false
+             */
+            values_disagree: boolean;
+        };
         /** BatchAssignBucketRequestDTO */
         BatchAssignBucketRequestDTO: {
             /**
@@ -18353,6 +18390,9 @@ export interface components {
             alternative_target_price_12m?: number | null;
             /** Alternative Upside 12M Pct */
             alternative_upside_12m_pct?: number | null;
+            bank_value_basis?: components["schemas"]["BankValueBasis"] | null;
+            /** Alternative Withheld Reason */
+            alternative_withheld_reason?: string | null;
             /** Market Implied Roe Pct */
             market_implied_roe_pct?: number | null;
             valuation_sanity_audit?: components["schemas"]["ValuationSanityAudit"] | null;

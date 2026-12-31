@@ -771,6 +771,10 @@ def _sample_nested_sidecars():
                 "market_implied_growth_pct": 18.0,
                 "alternative_valuation_model": "justified_pbv",
                 "alternative_target_price_12m": 140.0,
+                "bank_value_basis": {
+                    "country": "สมมติ", "country_risk_premium_pct": 3.0, "risk_free_rate_pct": 4.0, "equity_risk_premium_pct": 5.0,
+                    "beta": 1.2, "cost_of_equity_pct": 13.0, "value_low": 118.0, "value_high": 149.0,
+                },
             },
             "piotroski_breakdown": {"f_score": 5},
             "tactical_setup": {"price_stage": "STAGE_4_MARKDOWN"},
@@ -828,6 +832,8 @@ def test_nested_quant_signals_strict_3state_leak_guard_and_reduce_verifier():
     assert "non_actionable_dcf:valuation" in pkt_orcl.data_quality_flags
     orcl_facts = " | ".join(pkt_orcl.verified_numeric_facts)
     assert "alternative_valuation_model=justified_pbv" in orcl_facts
+    assert "ช่วงมูลค่าเมื่อต้นทุนเงินทุนต่างไป ±1 จุด: $118.00 – $149.00" in pkt_orcl.equity_report_text
+    assert "ความเสี่ยงประเทศ (สมมติ) 3.00%" in pkt_orcl.equity_report_text
     assert "piotroski_f_score=5" in orcl_facts
 
     # Verifier blocks BUY / all-in on REDUCE action stance

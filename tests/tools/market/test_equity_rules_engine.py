@@ -1,6 +1,7 @@
 """Unit tests for deterministic scorecard action stance gating and rules engine."""
 import pytest
 from schemas.micro_quant_schemas import (
+    BankValueBasis,
     DCFResult,
     DCFScenario,
     DeterministicScorecard,
@@ -227,6 +228,18 @@ def test_a_bank_or_property_company_far_above_its_value_is_no_dip_plan(model, na
     assert (dear.action_stance, dear.stance_mode) == ("HOLD_WAIT", "wait")
     assert name in dear.action_stance_reason and "-70.0%" in dear.action_stance_reason and "Reverse DCF" not in dear.action_stance_reason
     assert stance(-15.0).action_stance == stance(10.0).action_stance == "ACCUMULATE_ON_DIP"
+
+
+@pytest.mark.parametrize("disagree, score", [(False, 95.0), (True, 60.0)])
+def test_a_bank_that_is_cheap_only_by_this_years_profit_is_not_scored_as_cheap(disagree, score):
+    card = _scorecard_with(ReverseDCFResult(
+        status="not_applicable", is_eligible=False, alternative_valuation_model="justified_pbv", alternative_upside_12m_pct=40.0,
+        alternative_intrinsic_value=140.0, bank_value_basis=BankValueBasis(
+            country="สมมติ", country_risk_premium_pct=1.0, risk_free_rate_pct=4.0, equity_risk_premium_pct=5.0, values_disagree=disagree,
+        ),
+    ))
+    assert card.valuation_margin_score == score
+    assert ("valuation_capped_values_disagree:scorecard" in card.data_quality_flags) is (score == 60.0)
 
 
 @pytest.mark.parametrize("dcf, reason", [

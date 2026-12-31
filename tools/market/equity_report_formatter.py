@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.datetime_utils import thai_day
+from core.equity_analytics.bank_value_text import bank_value_lines
 from schemas.micro_quant_schemas import MicroQuantOutput, has_sentiment
 from .core import _fmt_large
 from .equity_flag_registry import EquityFlagCategory, categorize_equity_flag
@@ -44,6 +45,14 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "คะแนน valuation ถูกจำกัดไว้ที่ระดับกลาง",
         "ราคาต่ำกว่าที่ DCF อธิบายได้ ความถูกที่เห็นอาจเป็นกับดักมูลค่า จึงไม่ให้คะแนน valuation หนุนการซื้อ",
     ),
+    "valuation_capped_values_disagree:scorecard": (
+        "คะแนน valuation ถูกจำกัดไว้ที่ระดับกลาง",
+        "มูลค่าจากกำไรปีล่าสุดกับกำไรเฉลี่ย 3 ปีอยู่คนละฝั่งของราคา จึงไม่ให้คะแนน valuation หนุนการซื้อ",
+    ),
+    "country_risk_table_old:dcf": (
+        "ตารางความเสี่ยงประเทศเก่าเกิน 13 เดือน",
+        "Damodaran ออกตารางใหม่ทุกเดือนมกราคม ต้นทุนเงินทุนของธนาคารนอกสหรัฐฯ อาจไม่ตรงกับปัจจุบัน",
+    ),
     "erp_observable_stale:dcf": (
         "ค่า ERP รายเดือนของ Damodaran เก่าเกิน 60 วัน",
         "ระบบยังไม่ได้ค่าเดือนใหม่ (หน้าเว็บอาจเปลี่ยนรูปแบบหรือดึงไม่ได้) ต้นทุนส่วนทุนจึงอาจไม่สะท้อนตลาดปัจจุบัน",
@@ -65,7 +74,7 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "ยืนยัน volume ของ breakout ด้วยวันทำการล่าสุดที่ปิดแล้ว เพราะ volume ระหว่างวันยังไม่ครบ",
     ),
     "th_alt_valuation_disabled:dcf": (
-        "ปิด P/BV และ DDM สำหรับหุ้นไทยชั่วคราว",
+        "ปิด P/BV และ DDM สำหรับหุ้นไทยที่ไม่ใช่ธนาคาร",
         "ต้นทุนส่วนทุนที่ได้จาก rf ไทยราว 2% ต่ำจนมูลค่าตาม P/BV และ DDM สูงเกินจริง จึงใช้ value score แทน",
     ),
     "beta_assumed_market:dcf": (
@@ -218,6 +227,10 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "มูลค่าทางบัญชีต่อหุ้นคำนวณจากงบ",
         "ตัวเลขของ Yahoo เป็นของหุ้นคนละประเภท จึงใช้ส่วนผู้ถือหุ้นในงบปีล่าสุดหารด้วยจำนวนหุ้นทั้งบริษัท",
     ),
+    "book_value_from_newest_accounts:market_data": (
+        "มูลค่าทางบัญชีต่อหุ้นคำนวณจากงบ",
+        "ไม่มีตัวเลขจาก Yahoo ที่ใช้กับราคาหุ้นได้ จึงใช้ส่วนของผู้ถือหุ้นสามัญในงบล่าสุดหารด้วยจำนวนหุ้นทั้งบริษัท",
+    ),
     "share_count_conflict:dcf": (
         "งด DCF เพราะจำนวนหุ้นไม่น่าเชื่อถือ",
         "มูลค่าต่อหุ้นจะผิดตามจำนวนหุ้น",
@@ -279,8 +292,8 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "ไม่พบข้อมูลพันธบัตรรัฐบาลไทย 10 ปีล่าสุด จึงใช้อัตราดอกเบี้ยสำรอง",
     ),
     "hardcoded_country_risk_premium:dcf": (
-        "ใช้ Country Risk Premium อ้างอิง (1.75%)",
-        "ใช้อัตราความเสี่ยงประเทศสำรองตามตาราง Damodaran",
+        "ใช้ Country Risk Premium จากตาราง",
+        "ใช้ค่าความเสี่ยงประเทศจากตารางของ Damodaran ซึ่งปรับปีละครั้ง",
     ),
     "hardcoded_us_risk_free:dcf": (
         "ใช้อัตราดอกเบี้ย Risk-Free อ้างอิง (4.25%)",
@@ -866,7 +879,7 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         if sa and getattr(sa, "sanity_warnings", None):
             lines.append(f"- ⚠️ **Valuation Sanity Notes:** {'; '.join(sa.sanity_warnings)}")
         lines.append("")
-        if getattr(rd, "alternative_valuation_model", None):
+        if rd.alternative_valuation_model:
             lines.extend([
                 f"#### 🏛️ Sector Alternative Valuation (`{rd.alternative_valuation_model}`)\n",
                 f"- **Alternative Intrinsic Value Today:** {cur}{_fmt(getattr(rd, 'alternative_intrinsic_value', None))}",
@@ -874,6 +887,11 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             ])
             if getattr(rd, "market_implied_roe_pct", None) is not None:
                 lines.append(f"- **Market Implied ROE:** {_fmt(rd.market_implied_roe_pct)}%")
+        elif rd.alternative_withheld_reason:
+            lines.append(f"#### 🏛️ ทำไมไม่มีมูลค่า\n\n- {rd.alternative_withheld_reason}")
+        if rd.alternative_valuation_model or rd.alternative_withheld_reason:
+            basis = rd.bank_value_basis.model_dump() if rd.bank_value_basis else None
+            lines.extend(f"- {line}" for line in bank_value_lines(basis, cur))
             lines.append("")
     elif q.dcf_result:
         d = q.dcf_result

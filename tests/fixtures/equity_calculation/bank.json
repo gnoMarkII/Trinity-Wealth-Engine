@@ -130,6 +130,8 @@
   "alternative_intrinsic_value": 13.92,
   "alternative_target_price_12m": 15.32,
   "alternative_upside_12m_pct": -70.16,
+  "bank_value_basis": null,
+  "alternative_withheld_reason": null,
   "market_implied_roe_pct": 70.76,
   "valuation_sanity_audit": null,
   "sensitivity_matrix": null,

@@ -897,6 +897,10 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
                     "alternative_valuation_model": "justified_pbv",
                     "alternative_intrinsic_value": 132.0,
                     "alternative_target_price_12m": 145.0,
+                    "bank_value_basis": {
+                        "country": "สมมติ", "country_risk_premium_pct": 3.0, "risk_free_rate_pct": 4.0, "equity_risk_premium_pct": 5.0,
+                        "beta": 1.2, "cost_of_equity_pct": 13.0, "value_low": 118.0, "value_high": 149.0,
+                    },
                     "historical_financials_3y": [
                         {
                             "fiscal_year": "FY2025A",
@@ -1037,6 +1041,8 @@ def test_equity_canonical_paths_thesis_exceptions_position_review_financials_and
     assert "Vault Earnings Call Guidance (FY2027Q2, date=2026-10-01)" in part01
     assert "Blackwell demand far exceeds supply" in part01
     assert "Intrinsic Exit Multiple: `$148.00`" in part01
+    assert "ช่วงมูลค่าเมื่อต้นทุนเงินทุนต่างไป ±1 จุด: $118.00 – $149.00" in part01
+    assert "+ ความเสี่ยงประเทศ (สมมติ) 3.00%" in part01
     assert "Pre-Tax Cost of Debt: `4.47%` | Tax Rate: `15.0%`" in part01
     assert "Intrinsic `$132.00`" in part01
     assert "datacenter_growth:** `< 20.0`" in part01

@@ -222,6 +222,25 @@ class AtomicMarketSnapshot(BaseModel):
     retrieved_at: str
 
 
+class BankValueBasis(BaseModel):
+    """What the value of a bank outside the US rests on, also where no value is given."""
+
+    country: str
+    country_risk_premium_pct: float
+    risk_free_rate_pct: float
+    equity_risk_premium_pct: float  # of a mature market
+    beta: Optional[float] = None
+    cost_of_equity_pct: Optional[float] = None
+    book_value_per_share: Optional[float] = None
+    reported_roe_pct: Optional[float] = None  # in the currency of the accounts
+    used_roe_pct: Optional[float] = None  # without the part that only makes up for higher inflation than in the US
+    average_roe_pct: Optional[float] = None  # as reported, over the last three business years
+    value_low: Optional[float] = None  # at a cost of equity one point higher
+    value_high: Optional[float] = None  # at a cost of equity one point lower
+    value_on_average_roe: Optional[float] = None
+    values_disagree: bool = False  # cheap by this year's profit and dear by the average one, or the other way round
+
+
 class ReverseDCFResult(BaseModel):
     historical_financials_3y: list[HistoricalFinancialItem] = Field(default_factory=list)
     explicit_forecast_5y: list[ExplicitFCFProjection] = Field(default_factory=list)
@@ -270,6 +289,8 @@ class ReverseDCFResult(BaseModel):
     alternative_intrinsic_value: Optional[float] = None
     alternative_target_price_12m: Optional[float] = None
     alternative_upside_12m_pct: Optional[float] = None
+    bank_value_basis: Optional[BankValueBasis] = None  # banks outside the US only
+    alternative_withheld_reason: Optional[str] = None  # why the model gives no value although the figures are there
     market_implied_roe_pct: Optional[float] = None
     valuation_sanity_audit: Optional[ValuationSanityAudit] = None
     sensitivity_matrix: Optional[SensitivityMatrix] = None

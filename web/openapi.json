@@ -22168,6 +22168,139 @@
         ],
         "title": "AxisDraftResponse"
       },
+      "BankValueBasis": {
+        "properties": {
+          "country": {
+            "type": "string",
+            "title": "Country"
+          },
+          "country_risk_premium_pct": {
+            "type": "number",
+            "title": "Country Risk Premium Pct"
+          },
+          "risk_free_rate_pct": {
+            "type": "number",
+            "title": "Risk Free Rate Pct"
+          },
+          "equity_risk_premium_pct": {
+            "type": "number",
+            "title": "Equity Risk Premium Pct"
+          },
+          "beta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beta"
+          },
+          "cost_of_equity_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Of Equity Pct"
+          },
+          "book_value_per_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Value Per Share"
+          },
+          "reported_roe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Roe Pct"
+          },
+          "used_roe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Roe Pct"
+          },
+          "average_roe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Roe Pct"
+          },
+          "value_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Low"
+          },
+          "value_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value High"
+          },
+          "value_on_average_roe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value On Average Roe"
+          },
+          "values_disagree": {
+            "type": "boolean",
+            "title": "Values Disagree",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "country",
+          "country_risk_premium_pct",
+          "risk_free_rate_pct",
+          "equity_risk_premium_pct"
+        ],
+        "title": "BankValueBasis",
+        "description": "What the value of a bank outside the US rests on, also where no value is given."
+      },
       "BatchAssignBucketRequestDTO": {
         "properties": {
           "symbols": {
@@ -45967,6 +46100,27 @@
               }
             ],
             "title": "Alternative Upside 12M Pct"
+          },
+          "bank_value_basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankValueBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "alternative_withheld_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alternative Withheld Reason"
           },
           "market_implied_roe_pct": {
             "anyOf": [

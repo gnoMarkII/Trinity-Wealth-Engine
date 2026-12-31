@@ -144,6 +144,27 @@ def ev_to_ebitda(
     return value / ebitda if value > 0 else None
 
 
+def equity_of_common_holders(
+    equity: Optional[Decimal], other_instruments: Optional[Decimal], paid_on_them: Optional[Decimal],
+) -> Optional[Decimal]:
+    """A bank's perpetual bonds (AT1) count as equity in its accounts, but belong to those who hold the bonds.
+
+    The same line of the accounts can hold reserves of the shareholders, on which nothing is paid: those stay in.
+    """
+    if equity is None or not other_instruments or other_instruments <= 0 or not paid_on_them:
+        return equity
+    return equity - other_instruments
+
+
+def return_on_equity_pct(
+    profit: Optional[Decimal], paid_on_perpetual_bonds: Optional[Decimal], equity_before: Decimal, equity_after: Decimal,
+) -> Optional[Decimal]:
+    """A year's profit for the common holders in percent of what they owned on average."""
+    if profit is None or equity_before <= 0 or equity_after <= 0:
+        return None
+    return (profit - (paid_on_perpetual_bonds or 0)) / ((equity_before + equity_after) / 2) * 100
+
+
 def checked_book_value(
     quoted: Optional[Decimal],
     whole_company_shares: Optional[Decimal],

@@ -16,6 +16,7 @@ import type {
   SensitivityMatrixDTO,
 } from '../../api/types'
 import { formatImpliedGrowth } from './impliedGrowth'
+import { BankValuePanel } from './workbench/BankValuePanel'
 import { DualMethodPanel } from './workbench/DualMethodPanel'
 import { EvBridgePanel } from './workbench/EvBridgePanel'
 import { FcfScheduleTable } from './workbench/FcfScheduleTable'
@@ -405,6 +406,7 @@ export default function ValuationWorkbenchCard({
           <strong className="font-semibold text-slate-900">ทำไมไม่มีเป้าหมายราคา:</strong> {noValueNote}
         </p>
       )}
+      {!isSwitchedOff && <BankValuePanel reverseDcf={reverseDcf} currency={currency} />}
 
       {/* Beginner Illustrative Value Scale (100-Baht Model) */}
       {reverseDcf?.current_stock_price != null && (reverseDcf.intrinsic_value_today != null || targetPrice != null) && (

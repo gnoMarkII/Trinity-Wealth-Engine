@@ -309,6 +309,10 @@ def compute_deterministic_scorecard(
             val_scores.append(40.0)
         else:
             val_scores.append(20.0)
+        if dcf.bank_value_basis and dcf.bank_value_basis.values_disagree:
+            # Cheap only if this year's profit lasts: no reason to buy on its own.
+            val_scores = [min(s, BELOW_DCF_RANGE_MAX_VALUATION_SCORE) for s in val_scores]
+            data_quality_flags.append("valuation_capped_values_disagree:scorecard")
     elif quant_signals.value_score is not None and dcf_is_actionable:
         val_scores.append(quant_signals.value_score)
 

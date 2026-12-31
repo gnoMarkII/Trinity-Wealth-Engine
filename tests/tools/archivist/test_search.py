@@ -113,3 +113,24 @@ def test_search_graph_context(test_vault):
 
     res4 = search_graph_context.func("not_found")
     assert "ไม่พบไฟล์สำหรับ entity" in res4
+
+
+@patch("tools.archivist.search.get_embeddings")
+def test_searches_at_the_same_time_open_the_index_once(_embeddings, tmp_path, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import tools.archivist.search as search_module
+
+    opened = []
+
+    def slow_to_open(**settings):
+        opened.append(settings["persist_directory"])
+        time.sleep(0.05)
+        return object()
+
+    monkeypatch.setattr(search_module, "_vs_cache", {})
+    with patch("langchain_chroma.Chroma", side_effect=slow_to_open), ThreadPoolExecutor(3) as pool:
+        found = list(pool.map(lambda _: search_module._open_index("notes", tmp_path, "first"), range(3)))
+        assert len(opened) == 1 and len(set(map(id, found))) == 1
+        assert search_module._open_index("notes", tmp_path, "second") is not found[0]  # rebuilt since

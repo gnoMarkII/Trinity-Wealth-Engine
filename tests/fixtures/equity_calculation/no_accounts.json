@@ -951,6 +951,8 @@
   "alternative_intrinsic_value": null,
   "alternative_target_price_12m": null,
   "alternative_upside_12m_pct": null,
+  "bank_value_basis": null,
+  "alternative_withheld_reason": null,
   "market_implied_roe_pct": null,
   "valuation_sanity_audit": {
    "terminal_value_pct_of_ev": 63.5,

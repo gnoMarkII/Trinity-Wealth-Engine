@@ -16,6 +16,7 @@ from langsmith import traceable
 from core.logger import get_logger
 from schemas.macro_schemas import MarketObservable
 from schemas.micro_quant_schemas import (
+    BankValueBasis,
     DCFResult,
     DCFScenario,
     ExplicitFCFProjection,
@@ -40,7 +41,9 @@ from core.equity_analytics.valuation_bands import (
     scenario_margin_shock,
     upside_verdict,
 )
-from core.equity_analytics.erp_policy import TH_COUNTRY_RISK_PREMIUM_PCT, is_erp_observation_stale, us_erp_policy
+from core.equity_analytics.bank_value import BankAbroad, value_bank_abroad, values_disagree
+from core.equity_analytics.country_risk import THAILAND, is_table_old
+from core.equity_analytics.erp_policy import is_erp_observation_stale, us_erp_policy
 from tools.macro.valuation import _find_dgs10_in_observables, VALUATION_RICH_ERP_THRESHOLD
 
 log = get_logger(__name__)
@@ -647,10 +650,10 @@ def compute_dcf_valuation(
                 crp = float(th_crp_obs.value)
                 observable_refs.append(th_crp_obs.observable_id)
             except ValueError:
-                crp = float(TH_COUNTRY_RISK_PREMIUM_PCT)
+                crp = float(THAILAND.risk_premium_pct)
                 flags.append("hardcoded_country_risk_premium:dcf")
         else:
-            crp = float(TH_COUNTRY_RISK_PREMIUM_PCT)  # Damodaran Jan 2026 country table (Baa1)
+            crp = float(THAILAND.risk_premium_pct)
             flags.append("hardcoded_country_risk_premium:dcf")
 
         us_erp, erp_id = _extract_obs_erp(macro_registry)
@@ -1352,6 +1355,68 @@ def compute_sector_alternative_valuation(
     return None, None, None, None, None, flags
 
 
+def _cents(amount: Optional[Decimal]) -> Optional[float]:
+    return round(float(amount), 2) if amount is not None else None
+
+
+def _value_of_a_bank_abroad(
+    bank: BankAbroad, price: float, book_value: Optional[float], dividend: float, beta: Optional[float],
+    macro_registry: Dict[str, MarketObservable],
+) -> Tuple[Dict[str, Any], List[str]]:
+    """The fields of the result that say what the bank is worth and why, and the flags."""
+    flags = ["hardcoded_country_risk_premium:dcf"]
+    if is_table_old():
+        flags.append("country_risk_table_old:dcf")
+    if bank.trades_in_dollars:
+        risk_free, _ = _find_dgs10_in_observables(list(macro_registry.values()))
+        fallback, missing = 4.25, "hardcoded_us_risk_free:dcf"
+    else:
+        observed = _th_risk_free_observable(macro_registry)
+        risk_free = float(observed.value) if observed is not None and getattr(observed, "is_valid", True) else None
+        fallback, missing = 2.75, "hardcoded_th_risk_free:dcf"
+    if risk_free is None:
+        flags.append(missing)
+    if beta is None:
+        flags.append("beta_assumed_market:dcf")
+    risk_free, premium = Decimal(str(fallback if risk_free is None else risk_free)), Decimal(str(capm_erp_pct(macro_registry)))
+    exact_price = Decimal(str(price))
+    value = value_bank_abroad(
+        bank,
+        book_value=Decimal(str(book_value)) if book_value is not None else None,
+        price=exact_price,
+        dividend=Decimal(str(dividend)),
+        risk_free_pct=risk_free,
+        premium_pct=premium,
+        beta=blume_adjusted_beta(beta) if beta is not None else Decimal(1),
+    )
+    upside = (value.target_12m - exact_price) / exact_price * 100 if value.target_12m is not None and price > 0 else None
+    basis = BankValueBasis(
+        country=bank.country.country,
+        country_risk_premium_pct=float(bank.country.risk_premium_pct),
+        risk_free_rate_pct=float(risk_free),
+        equity_risk_premium_pct=float(premium),
+        beta=_cents(value.beta),
+        cost_of_equity_pct=_cents(value.cost_pct),
+        book_value_per_share=_cents(Decimal(str(book_value))) if book_value is not None else None,
+        reported_roe_pct=_cents(bank.return_pct),
+        used_roe_pct=_cents(value.return_used_pct),
+        average_roe_pct=_cents(bank.average_return_pct),
+        value_low=_cents(value.lowest),
+        value_high=_cents(value.highest),
+        value_on_average_roe=_cents(value.today_on_average_return),
+        values_disagree=values_disagree(exact_price, value.today, value.today_on_average_return),
+    ) if bank.country else None
+    return {
+        "alternative_valuation_model": "justified_pbv" if value.today is not None else None,
+        "alternative_intrinsic_value": _cents(value.today),
+        "alternative_target_price_12m": _cents(value.target_12m),
+        "alternative_upside_12m_pct": _cents(upside),
+        "alternative_withheld_reason": value.withheld_because,
+        "market_implied_roe_pct": _cents(value.return_in_price_pct),
+        "bank_value_basis": basis,
+    }, flags if value.today is not None else []
+
+
 def classify_company_archetype_and_normalization(
     sector: Optional[str],
     base_ebit_margin_pct: Optional[float],
@@ -1504,6 +1569,7 @@ def compute_institutional_reverse_dcf(
     base_revenue_period_type: Optional[Literal["annual", "quarterly", "ttm", "unknown"]] = None,
     roe_pct: Optional[float] = None,
     book_value_per_share: Optional[float] = None,
+    bank_abroad: Optional[BankAbroad] = None,
     dividend_yield_pct: Optional[float] = None,
     historical_financials: Optional[List[HistoricalFinancialItem]] = None,
     base_roic_pct: Optional[float] = None,
@@ -1530,6 +1596,22 @@ def compute_institutional_reverse_dcf(
         ), ["missing_operating_margin:dcf"]
 
     # 2. Sector Exclusion
+    if is_dcf_excluded_sector(sector, ticker) and bank_abroad is not None:
+        bank_value, bank_flags = _value_of_a_bank_abroad(
+            bank_abroad, current_price, book_value_per_share, expected_dividend_per_share, beta, macro_registry or {},
+        )
+        return ReverseDCFResult(
+            status="not_applicable",
+            valuation_verdict="unavailable",
+            is_eligible=False,
+            exclusion_reason=f"Sector '{sector}' is excluded from generic FCF DCF (financial/REIT structure)",
+            solver_status="not_applicable",
+            reported_ebit_margin_pct=base_ebit_margin_pct,
+            ebit_margin_fiscal_period=ebit_margin_fiscal_period,
+            ebit_margin_period_type=ebit_margin_period_type,
+            ebit_margin_source_tier=ebit_margin_source_tier,
+            **bank_value,
+        ), ["sector_excluded_from_dcf:dcf", *bank_flags]
     if is_dcf_excluded_sector(sector, ticker):
         alt_model, alt_intrinsic, alt_target, alt_upside, implied_roe, alt_flags = compute_sector_alternative_valuation(
             sector=sector,
@@ -1592,7 +1674,7 @@ def compute_institutional_reverse_dcf(
         if th_crp_obs and getattr(th_crp_obs, "is_valid", True):
             crp = float(th_crp_obs.value)
         else:
-            crp = float(TH_COUNTRY_RISK_PREMIUM_PCT)
+            crp = float(THAILAND.risk_premium_pct)
             flags.append("hardcoded_country_risk_premium:dcf")
         us_erp, erp_id = _extract_obs_erp(macro_reg)
         erp = us_erp + crp

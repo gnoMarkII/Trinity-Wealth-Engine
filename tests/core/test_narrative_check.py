@@ -179,3 +179,44 @@ def test_an_average_over_the_years_is_worked_out_again():
 ])
 def test_texts_without_weak_points(text, figures):
     assert find_weak_points(text, figures) == []
+
+
+@pytest.mark.parametrize("text, wrong", [
+    ("แนะนำให้เข้าซื้อโดยมีวินัยการตัดขาดทุน", True),
+    ("นักลงทุนควรเข้าสะสมที่ระดับนี้", True),
+    ("ยังไม่แนะนำให้เข้าซื้อในขณะนี้", False),
+    ("แนะนำให้เข้าซื้อเมื่อราคาย่อลงมาถึงแนวรับ", False),
+    ("ราคายังสูงกว่าจุดที่ควรเข้าซื้อ", False),
+    ("แนะนำให้สะสมในกรอบราคาใกล้แนวรับ", False),
+    ("แนะนำให้ถือหรือรอ แม้ราคาอยู่ในโซนเข้าซื้อ", False),
+    ("นักวิเคราะห์ส่วนใหญ่แนะนำซื้อ", False),
+])
+def test_advice_to_buy_against_a_stance_that_waits(text, wrong):
+    assert bool(find_mismatches(text, FIGURES)) is wrong
+    assert find_mismatches(text, {"deterministic_scorecard": {"action_stance": "ACCUMULATE_NOW"}}) == []
+
+
+@pytest.mark.parametrize("text, wrong", [
+    ("ปัจจุบันบริษัทมีส่วนเผื่อความปลอดภัย (Margin of Safety) ที่ 15%", True),
+    ("จุดซื้อที่มีส่วนเผื่อความปลอดภัย 15%", False),
+    ("หุ้นยังไม่มีส่วนเผื่อความปลอดภัย 15%", False),
+])
+def test_a_margin_of_safety_needs_a_value(text, wrong):
+    assert bool(find_mismatches(text, {"reverse_dcf_result": {"alternative_withheld_reason": "กำไรสูงมาก"}})) is wrong
+    assert find_mismatches(text, {"reverse_dcf_result": {"alternative_intrinsic_value": 20.0}}) == []
+    assert find_mismatches(text, {"reverse_dcf_result": {"current_margin_of_safety_pct": 15.0}}) == []
+
+
+def test_a_bank_with_two_values_has_to_name_both():
+    basis = {"values_disagree": True, "value_on_average_roe": 17.5}
+    figures = {"reverse_dcf_result": {"alternative_intrinsic_value": 24.0, "bank_value_basis": basis}}
+    assert "17.50" in find_weak_points("มูลค่า 24.00 ดอลลาร์ สูงกว่าราคา", figures)[0]
+    assert find_weak_points("มูลค่า 24.00 ดอลลาร์ แต่กำไรเฉลี่ยให้ 17.50 ดอลลาร์", figures) == []
+    basis["values_disagree"] = False
+    assert find_weak_points("มูลค่า 24.00 ดอลลาร์ สูงกว่าราคา", figures) == []
+
+
+@pytest.mark.parametrize("text", ["ไม่มีภาระหนี้ที่น่ากังวล", "ภาระหนี้อยู่ในระดับที่จัดการได้ดี"])
+def test_debt_that_is_not_known_is_not_called_fine(text):
+    assert "ไม่มีข้อมูลคุณภาพหนี้" in find_weak_points(text, {"data_quality_flags": ["missing_debt_quality_data:debt_quality"]})[0]
+    assert find_weak_points(text, {"data_quality_flags": []}) == []

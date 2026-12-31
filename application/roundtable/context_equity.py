@@ -21,6 +21,7 @@ from application.roundtable.context_format import (
 from application.roundtable.context_macro import (
     _compute_macro_drift_warning,
 )
+from core.equity_analytics.bank_value_text import bank_value_lines
 from core.equity_analytics.earnings_bridge import eps_beats
 from core.equity_analytics.f_score import f_score_text
 from core.equity_analytics.net_position import net_position
@@ -1154,6 +1155,9 @@ def _build_curated_equity_brief(
                 f"- Alternative Valuation ({rdcf.get('alternative_valuation_model')}): Intrinsic={_fmt_num(rdcf.get('alternative_intrinsic_value'))} | "
                 f"Target 12M={_fmt_num(rdcf.get('alternative_target_price_12m'))} (Upside {_fmt_num(rdcf.get('alternative_upside_12m_pct'), '%')}, Market Implied ROE={_fmt_num(rdcf.get('market_implied_roe_pct'), '%')})"
             )
+        elif rdcf.get("alternative_withheld_reason"):
+            val_lines.append(f"- ทำไมไม่มีมูลค่า: {rdcf['alternative_withheld_reason']}")
+        val_lines.extend(f"  * {line}" for line in bank_value_lines(rdcf.section("bank_value_basis"), money_prefix))
         if rdcf.get("consensus_target_price") is not None:
             cons_ud = (
                 f" | Target Upside={_fmt_num(qs.get('upside_pct'), '%')}, Downside={_fmt_num(qs.get('downside_pct'), '%')}"

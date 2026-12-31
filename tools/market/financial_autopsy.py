@@ -27,6 +27,7 @@ from tools.market.company_facts_source import (
     FILED_OPERATING_INCOME,
     OPERATING_INCOME_BEFORE_SPECIAL,
     debt_with_leases,
+    read_common_equity,
     read_company_facts,
     with_operating_income_as_filed,
     with_total_revenue,
@@ -128,6 +129,10 @@ class FinancialAutopsySnapshot(BaseModel):
     data_ids: Dict[str, str] = {}  # the kept answers that this was made from; those of the SEC say so
     filed_on: Optional[str] = None  # the day of the report, where the last four quarters are from the SEC
     one_off_gain: Optional[OneOffGainItem] = None  # in the currency of the accounts
+    common_equity: Optional[float] = None  # by the newest balance sheet, without perpetual bonds that count as equity
+    common_equity_day: Optional[str] = None
+    common_return_pct: Optional[float] = None  # of the last four quarters on that equity
+    common_return_average_pct: Optional[float] = None  # of the last three business years
     old_parts: Dict[str, str] = {}  # those of an earlier day, because nothing newer could be fetched, with that day
     may_judge_price: bool = True  # False when they are too old to say whether the stock is cheap
     periods: List[FinancialAutopsyPeriod]
@@ -637,6 +642,7 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         if gain is not None and all(a.part is not Part.FILED for a in answers):
             answers = [*answers, gain[1]]
 
+    common = read_common_equity(q_balance_sheet, balance_sheet, financials, currencies, statement_currency, four_quarters)
     snapshot = FinancialAutopsySnapshot(
         ticker=resolved_asset.raw_symbol,
         provider_symbol=prov_sym,
@@ -650,6 +656,10 @@ def get_financial_autopsy(resolved_asset: ResolvedAsset) -> FinancialAutopsyFetc
         data_ids={a.part.value: f"{a.source}:{a.id}" if a.part is Part.FILED else a.id for a in answers},
         filed_on=four_quarters.filed_on if isinstance(four_quarters, FiledPeriod) else None,
         one_off_gain=_as_item(gain[0]) if gain is not None else None,
+        common_equity=float(common.amount) if common.amount is not None else None,
+        common_equity_day=common.day.isoformat() if common.day else None,
+        common_return_pct=float(common.return_pct) if common.return_pct is not None else None,
+        common_return_average_pct=float(common.average_return_pct) if common.average_return_pct is not None else None,
         old_parts={answer.part.value: answer.day for answer in answers if answer.is_old},
         may_judge_price=all(answer.may_judge_price(datetime.now(timezone.utc)) for answer in answers),
         periods=periods,

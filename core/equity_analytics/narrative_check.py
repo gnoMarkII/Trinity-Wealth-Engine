@@ -80,6 +80,14 @@ _CHEAP = re.compile(r"undervalued|ต่ำกว่ามูลค่า(?:ท�
 _DEAR = re.compile(r"overvalued|สูงกว่ามูลค่า(?:ที่แท้จริง|ที่เหมาะสม|พื้นฐาน)", re.I)
 _BUY_HARD = re.compile(r"แนะนำซื้ออย่างยิ่ง|strong buy|เข้าสะสมเต็มที่|all-in|ซื้อเต็มพอร์ต", re.I)
 
+_BUY = re.compile(r"(?<!ที่)แนะนำ(?:ให้)?(?:นักลงทุน)?(?:ทยอย)?(?:เข้า)?(?:ซื้อ|สะสม)|(?<!ที่)ควร(?:ทยอย)?เข้า(?:ซื้อ|สะสม)|recommend(?:ed)?\s+(?:to\s+)?buy", re.I)
+_ONLY_LATER = re.compile(r"เมื่อ|หาก|ถ้า|กรณี|หลังจาก|ต่อเมื่อ|ในโซน|ในกรอบ|ในช่วงราคา|ที่โซน|บริเวณ|ที่ราคา|\bif\b|\bwhen\b|\bonce\b", re.I)
+_HAS_SAFETY = re.compile(r"มีส่วนเผื่อความปลอดภัย[^\d\n]{0,40}\d[\d.]*\s*%")
+_ONLY_A_RULE = re.compile(r"จุด|โซน|เกณฑ์|ระดับราคา")
+_FINE_DEBT = re.compile(
+    r"ไม่มี(?:ภาระ)?หนี้[^.\n]{0,12}น่ากังวล|(?:ภาระ)?หนี้(?:สิน)?[^.\n]{0,20}(?:ไม่น่ากังวล|จัดการได้|อยู่ในระดับต่ำ)", re.I
+)
+
 _DENIED = re.compile(r"ไม่|มิ|หาก|ถ้า|กรณี|จนกว่า|รอ|เดิม|ก่อนหน้า|ครั้งก่อน|เปลี่ยนจาก|พลิกจาก|\bnot\b|\bif\b", re.I)
 _SOMEONE_ELSE = re.compile(r"นักวิเคราะห์|consensus|analyst|ตลาดมอง|คู่แข่ง|อุตสาหกรรม", re.I)
 _OTHER_MODEL = re.compile(
@@ -108,6 +116,7 @@ _LARGE_SALES = Decimal(10_000_000)  # outside plans made in advance, in 90 days
 
 _NO_DCF_FLAGS = ("negative_fcf_dcf_unavailable:dcf", "beta_unavailable_dcf_unavailable:dcf")
 _WEAK_DCF_FLAG = "non_actionable_dcf:valuation"
+_NO_DEBT_FLAG = "missing_debt_quality_data:debt_quality"
 _WAITING_STANCES = ("HOLD_WAIT", "REDUCE", "INSUFFICIENT_DATA")
 _NO_BUY_HINTS = ("WAIT_DO_NOT_ENTER", "TRIM_OVERWEIGHT")
 
@@ -148,6 +157,7 @@ def find_mismatches(text: str, figures: Mapping[str, Any], sources: str = "") ->
         *_upside_sign(text, figures),
         *_unknown_amounts(text, figures, sources),
         *_buy_against_stance(text, figures),
+        *_safety_without_value(text, figures),
         *_no_insider_trades(text, figures),
     ]
     return list(dict.fromkeys(found))
@@ -179,6 +189,14 @@ def find_weak_points(text: str, figures: Mapping[str, Any]) -> list[str]:
         _SALES.search(_near(text, match, 80, 80)) for match in _INSIDERS.finditer(text)
     ):
         found.append(f"ไม่ได้พูดถึงคนในบริษัทที่ขายหุ้นนอกแผนล่วงหน้า {count} รายการ รวม {_amount(value)}ดอลลาร์ใน 90 วัน ให้เพิ่มเข้าไป")
+    basis = _section(_section(figures, "reverse_dcf_result"), "bank_value_basis")
+    on_average = _decimal(basis.get("value_on_average_roe"))
+    if basis.get("values_disagree") and on_average is not None and f"{on_average:,.2f}" not in text:
+        found.append(
+            f"ไม่ได้บอกว่าถ้าใช้กำไรเฉลี่ย 3 ปี มูลค่าคือ {on_average:,.2f} ซึ่งอยู่คนละฝั่งของราคา จึงยังสรุปไม่ได้ว่าถูกหรือแพง ให้เพิ่มเข้าไป"
+        )
+    if _NO_DEBT_FLAG in (figures.get("data_quality_flags") or ()) and next(_claims(_FINE_DEBT, text), None):
+        found.append("ข้อความบอกว่าหนี้ไม่น่ากังวล แต่ระบบไม่มีข้อมูลคุณภาพหนี้ของหุ้นนี้ ให้บอกว่าไม่มีข้อมูลแทน")
     counts = {n for n in _values(insiders, (
         "open_market_p_count_90d", "open_market_s_count_90d", "rule_10b5_1_s_count_90d", "unflagged_s_count_90d",
     )) if n > 1}
@@ -387,8 +405,21 @@ def _buy_against_stance(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
     stance = _section(figures, "deterministic_scorecard").get("action_stance")
     hint = _section(figures, "portfolio_context").get("position_action_hint")
     held_back = stance if stance in _WAITING_STANCES else hint if hint in _NO_BUY_HINTS else None
-    if held_back and next(_claims(_BUY_HARD, text, (_DENIED, 20, 0), (_SOMEONE_ELSE, 60, 30)), None):
+    if not held_back:
+        return
+    if next(_claims(_BUY_HARD, text, (_DENIED, 20, 0), (_SOMEONE_ELSE, 60, 30)), None):
         yield f"ข้อความชวนซื้อเต็มที่ แต่ท่าทีของระบบคือ {held_back}"
+    elif next(_claims(_BUY, text, (_DENIED, 20, 0), (_SOMEONE_ELSE, 60, 30), (_ONLY_LATER, 0, 40)), None):
+        yield f"ข้อความแนะนำให้ซื้อ แต่ท่าทีของระบบคือ {held_back} ให้เขียนคำแนะนำให้ตรงกัน"
+
+
+def _safety_without_value(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    """The 15 % that the system asks for is a rule, not what a share without a value of its own offers."""
+    reverse = _section(figures, "reverse_dcf_result")
+    if not reverse or any(reverse.get(key) is not None for key in ("current_margin_of_safety_pct", "alternative_intrinsic_value")):
+        return
+    if next(_claims(_HAS_SAFETY, text, (_DENIED, 20, 0), (_ONLY_A_RULE, 20, 0)), None):
+        yield "ข้อความเขียนว่ามีส่วนเผื่อความปลอดภัย แต่ระบบไม่มีมูลค่าของหุ้นนี้ให้เทียบ"
 
 
 def _no_insider_trades(text: str, figures: Mapping[str, Any]) -> Iterator[str]:

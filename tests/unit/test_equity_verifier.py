@@ -23,9 +23,12 @@ def _model(*answers):
     return model
 
 
-def _text(sentence):
+THE_REST = " ส่วนที่เหลือของบทวิเคราะห์" * 50
+
+
+def _text(sentence, rest=THE_REST):
     return EquityNarrativeOutput(
-        narrative_analysis=f"บริษัทสมมติมีรายได้เติบโตดี {sentence}", base_case_summary="ถือรอดูงบไตรมาสถัดไป"
+        narrative_analysis=f"บริษัทสมมติมีรายได้เติบโตดี {sentence}{rest}", base_case_summary="ถือรอดูงบไตรมาสถัดไป"
     )
 
 
@@ -68,7 +71,7 @@ def test_equity_verifier_detects_action_stance_contradiction():
 
 def test_equity_verifier_passes_valid_narrative():
     narrative = EquityNarrativeOutput(
-        narrative_analysis="Apple Inc. มีกระแสเงินสดที่แข็งแกร่งอย่างต่อเนื่องจากกลุ่ม Services แม้ Valuation อยู่ในระดับพรีเมียม",
+        narrative_analysis="Apple Inc. มีกระแสเงินสดที่แข็งแกร่งอย่างต่อเนื่องจากกลุ่ม Services แม้ Valuation อยู่ในระดับพรีเมียม" + THE_REST,
         base_case_summary="ราคาเหมาะสมอยู่ที่ $220 ประเมินด้วย Multiple P/E",
     )
     quant_data = _sent(
@@ -82,7 +85,7 @@ def test_equity_verifier_passes_valid_narrative():
 
 def test_invoke_equity_with_verifier_records_clean_telemetry():
     narrative = EquityNarrativeOutput(
-        narrative_analysis="Microsoft Corporation มีการเติบโตอย่างแข็งแกร่งของ Azure Cloud และ AI Copilot",
+        narrative_analysis="Microsoft Corporation มีการเติบโตอย่างแข็งแกร่งของ Azure Cloud และ AI Copilot" + THE_REST,
         base_case_summary="ราคาเหมาะสมอยู่ที่ $450 ประเมินด้วย Multiple EV/EBITDA",
     )
     mock_model = MagicMock()
@@ -135,6 +138,14 @@ def test_a_second_text_that_is_still_wrong_is_not_handed_out():
         invoke_equity_synthesizer(model, json.dumps(_sent(**INDEBTED)), "{}")
     assert model.with_structured_output.return_value.invoke.call_count == 2
     assert "หนี้สุทธิ 69.42 พันล้าน" in caught.value.reasons[0]
+
+
+def test_a_text_that_stops_after_the_first_part_is_written_again_but_never_hidden():
+    short, whole = _text(RIGHT, rest=""), _text(RIGHT)
+    assert invoke_equity_synthesizer(_model(short, whole), json.dumps(_sent(**INDEBTED)), "{}") is whole
+    model = _model(short, short)
+    assert invoke_equity_synthesizer(model, json.dumps(_sent(**INDEBTED)), "{}") is short
+    assert "ครบทั้ง 5 ส่วน" in model.with_structured_output.return_value.invoke.call_args_list[1].args[0][-1]["content"]
 
 
 def test_an_amount_from_the_news_is_known_to_the_checker():

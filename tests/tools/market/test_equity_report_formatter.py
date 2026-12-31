@@ -1,6 +1,8 @@
 """Unit tests สำหรับ tools/market/equity_report_formatter.py"""
 from schemas.micro_quant_schemas import (
+    BankValueBasis,
     QuantSignals,
+    ReverseDCFResult,
     EquitySentimentContext,
     MicroQuantOutput,
     build_unavailable_sentiment_context,
@@ -260,3 +262,27 @@ def test_a_one_off_gain_is_explained_and_the_sec_is_named():
     assert "หักกำไรครั้งเดียว 350 ล้าน" in report and "กำไรพิเศษ 500 ล้าน" in report
     assert "กำไรครั้งเดียวราว 120 ล้านที่ยังไม่ได้หัก" in report
     assert "Yahoo Finance และงบที่บริษัทยื่นต่อ SEC" in report
+
+
+def _bank_report(**value) -> str:
+    basis = BankValueBasis(
+        country="สมมติ", country_risk_premium_pct=3.0, risk_free_rate_pct=4.0, equity_risk_premium_pct=5.0, beta=1.2,
+        cost_of_equity_pct=13.0, **value.pop("basis", {}),
+    )
+    fair = ReverseDCFResult(status="not_applicable", is_eligible=False, bank_value_basis=basis, **value)
+    signals = _make_output().quant_signals.model_copy(update={"reverse_dcf_result": fair})
+    return format_equity_analysis_report(_make_output(quant_signals=signals))
+
+
+def test_the_value_of_a_bank_comes_with_its_range_and_what_it_rests_on():
+    report = _bank_report(
+        alternative_valuation_model="justified_pbv", alternative_intrinsic_value=11.0, basis={"value_low": 10.0, "value_high": 12.05},
+    )
+    assert "- ช่วงมูลค่าเมื่อต้นทุนเงินทุนต่างไป ±1 จุด: $10.00 – $12.05" in report
+    assert "+ ความเสี่ยงประเทศ (สมมติ) 3.00%" in report
+
+
+def test_a_bank_without_a_value_gives_the_reason_and_the_cost_of_equity():
+    report = _bank_report(alternative_withheld_reason="กำไรต่อทุนสูงมาก")
+    assert "ทำไมไม่มีมูลค่า\n\n- กำไรต่อทุนสูงมาก\n- ต้นทุนเงินทุน 13.0%" in report
+    assert "ช่วงมูลค่า" not in report and "Sector Alternative Valuation" not in report

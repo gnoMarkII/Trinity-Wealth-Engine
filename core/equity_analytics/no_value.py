@@ -14,6 +14,8 @@ def why_no_value(reverse: Optional[Any]) -> str:
     """The reason of a reverse DCF that gave no usable value."""
     if reverse and reverse.actionability_reason:
         return reverse.actionability_reason
+    if reverse and reverse.alternative_withheld_reason:
+        return reverse.alternative_withheld_reason
     if reverse and reverse.status == "not_applicable":
         return "กลุ่มธุรกิจนี้ไม่ประเมินจากกระแสเงินสด และข้อมูลไม่พอสำหรับวิธีที่ใช้แทน"
     return _REASONS.get((reverse and reverse.exclusion_reason) or "", "ข้อมูลไม่พอสำหรับประเมินมูลค่า")

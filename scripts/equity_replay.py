@@ -20,6 +20,8 @@ import sys
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 import zlib
 
+from pydantic import BaseModel
+
 OUTSIDE: Tuple[str, ...] = (
     "tools.market.asset_resolver:resolve_asset",
     "tools.market.financial_autopsy:get_financial_autopsy",
@@ -112,6 +114,16 @@ def _unpack(kept: bytes) -> Any:
     fine, answer = pickle.loads(kept)
     if not fine:
         raise RuntimeError(answer)
+    return _with_new_fields(answer)
+
+
+def _with_new_fields(answer: Any) -> Any:
+    """A model that was kept before one of its fields existed gets the value the field has when nothing is known."""
+    if isinstance(answer, BaseModel):
+        for name, about in type(answer).model_fields.items():
+            if name not in vars(answer):
+                vars(answer)[name] = about.get_default(call_default_factory=True)
+            _with_new_fields(vars(answer)[name])
     return answer
 
 

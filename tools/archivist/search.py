@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import time
 import tempfile
+import threading
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -36,6 +37,7 @@ except Exception:
     CHROMA_PATH = runtime_layout(VAULT_PATH, create=True).vector_root
 _CHROMA_MTIME_FILE = CHROMA_PATH / "legacy_index_state.json"
 _INDEX_STALE_AFTER = timedelta(days=3)
+_vs_lock = threading.Lock()
 _vs_cache: dict = {}  # {"cache_key": str, "vs": Chroma}
 
 
@@ -288,6 +290,28 @@ def _stale_index_notice() -> str:
     return f"หมายเหตุ: ดัชนีค้นหาอัปเดตล่าสุด {updated:%Y-%m-%d} โน้ตที่เพิ่มหลังจากนั้นไม่อยู่ในผลลัพธ์\n\n"
 
 
+def _open_index(collection_name: str, folder: Path, generation_id: str):
+    """The search index, opened once. Chroma fails when two threads open the same folder at the same time."""
+    with _vs_lock:
+        vault_root = str(VAULT_PATH.resolve())
+        # Older callers/tests seed `_vs_cache` without a vault_root marker. Keep
+        # that explicit object as a warm cache; newly created caches are tagged so a
+        # process switching vault roots cannot reuse the wrong collection.
+        kept = _vs_cache.get("vs")
+        if (
+            kept is not None
+            and _vs_cache.get("vault_root") in (None, vault_root)
+            and _vs_cache.get("generation_id", generation_id) == generation_id
+        ):
+            return kept
+        # Imported on use: chromadb and the splitters add seconds to backend startup.
+        from langchain_chroma import Chroma
+
+        opened = Chroma(collection_name=collection_name, persist_directory=str(folder), embedding_function=get_embeddings())
+        _vs_cache.update(vs=opened, vault_root=vault_root, generation_id=generation_id)
+        return opened
+
+
 def _current_vector_results(keyword: str, catalog) -> list:
     """Read current vector chunks and join them to the immutable catalog."""
     from tools.archivist.vector_generation import (
@@ -307,27 +331,7 @@ def _current_vector_results(keyword: str, catalog) -> list:
     )
     query_runtime = get_query_vector_runtime(VAULT_PATH, CHROMA_PATH, active_manifest)
     active_generation_id = str(active_manifest.get("generation_id") or "") if active_manifest else ""
-    cache_root = _vs_cache.get("vault_root")
-    if cache_root is not None and cache_root != str(VAULT_PATH.resolve()):
-        vectorstore = None
-    else:
-        vectorstore = _vs_cache.get("vs")
-    if vectorstore is not None and _vs_cache.get("generation_id", active_generation_id) != active_generation_id:
-        vectorstore = None
-    if vectorstore is None:
-        # Imported on use: chromadb and the splitters add seconds to backend startup.
-        from langchain_chroma import Chroma
-
-        vectorstore = Chroma(
-            collection_name=collection_name,
-            persist_directory=str(query_runtime),
-            embedding_function=get_embeddings(),
-        )
-        _vs_cache["vs"] = vectorstore
-        _vs_cache["vault_root"] = str(VAULT_PATH.resolve())
-        _vs_cache["generation_id"] = active_generation_id
-
-    results = vectorstore.similarity_search(split_recency(keyword)[0], k=5)
+    results = _open_index(collection_name, query_runtime, active_generation_id).similarity_search(split_recency(keyword)[0], k=5)
     filtered = []
     for doc in results:
         metadata = getattr(doc, "metadata", {}) or {}
@@ -398,31 +402,11 @@ def _search_registered_v2(keyword: str) -> str:
 
     query_runtime = get_query_vector_runtime(VAULT_PATH, CHROMA_PATH, active_manifest)
     active_generation_id = str(active_manifest.get("generation_id") or "") if active_manifest else ""
-    cache_root = _vs_cache.get("vault_root")
-    # Older callers/tests seed `_vs_cache` without a vault_root marker. Keep
-    # that explicit object as a warm cache; newly created caches are tagged so a
-    # process switching vault roots cannot reuse the wrong collection.
-    if cache_root is not None and cache_root != str(VAULT_PATH.resolve()):
-        vectorstore = None
-    else:
-        vectorstore = _vs_cache.get("vs")
-    if vectorstore is not None and _vs_cache.get("generation_id", active_generation_id) != active_generation_id:
-        vectorstore = None
-    if vectorstore is None:
-        try:
-            from langchain_chroma import Chroma
-
-            vectorstore = Chroma(
-                collection_name=collection_name,
-                persist_directory=str(query_runtime),
-                embedding_function=get_embeddings(),
-            )
-        except Exception as exc:
-            log.error("V2 vectorstore unavailable at %s: %s", CHROMA_PATH, exc)
-            return f"เกิดข้อผิดพลาดในการเปิด vectorstore: {exc}"
-        _vs_cache["vs"] = vectorstore
-        _vs_cache["vault_root"] = str(VAULT_PATH.resolve())
-        _vs_cache["generation_id"] = active_generation_id
+    try:
+        vectorstore = _open_index(collection_name, query_runtime, active_generation_id)
+    except Exception as exc:
+        log.error("V2 vectorstore unavailable at %s: %s", CHROMA_PATH, exc)
+        return f"เกิดข้อผิดพลาดในการเปิด vectorstore: {exc}"
 
     try:
         results = vectorstore.similarity_search(split_recency(keyword)[0], k=5)
