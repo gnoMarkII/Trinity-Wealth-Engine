@@ -6,6 +6,7 @@
 """
 from dataclasses import replace
 from decimal import Decimal
+from types import SimpleNamespace
 import pytest
 
 from core.investor_essence.models import (
@@ -359,3 +360,64 @@ def test_confirming_an_axis_takes_horizon_and_target_from_the_user_and_leaves_th
         "withdrawal_amount", "experience_description",
     ):
         assert getattr(saved, never_said) is None, never_said
+
+
+class _Goals(_GoalsOnly):
+    def snapshot(self, portfolio_id):
+        return SimpleNamespace(
+            checkpoint_sequence=1, checkpoint_state_hash="h", nav_thb=Decimal("500000"), cash_thb=Decimal("40000"),
+        )
+
+
+NEVER_IN_A_GOAL = (
+    "emergency_reserves_amount", "emergency_reserves_months", "reserves_outside_portfolio", "obligations_monthly",
+    "obligations_description", "withdrawal_frequency", "withdrawal_amount", "experience_description",
+)
+
+
+def _context_service(*goals):
+    uow_factory = FakeInvestorRuntimeUowFactory()
+    return FinancialContextService(
+        uow_factory=uow_factory, clock=FakeClock(), id_gen=FakeIdGenerator(), portfolio_port=_Goals(list(goals)),
+    )
+
+
+def test_goals_give_target_and_horizon_and_nothing_about_the_users_life():
+    service = _context_service(
+        {"goal_type": "nav_target", "name": "Retire", "target_amount_thb": "900000", "deadline_days_left": 3650},
+        {"goal_type": "cash_target", "name": "เงินสำรองฉุกเฉิน", "target_amount_thb": "120000"},
+    )
+    view = service.sync_from_goals("port-test")
+
+    assert (view.target_use_amount, view.target_use_timeline, view.horizon_years) == ("900000", "Retire", "10")
+    assert [name for name in NEVER_IN_A_GOAL if getattr(view, name) is not None] == []
+    assert view.unknown_fields == ["emergency_reserves", "obligations", "withdrawal_plan"]
+    assert view.is_ready_for_numeric_policy is False
+    blocking = {i["code"] for i in view.readiness_issues if i["severity"] == "blocking"}
+    assert blocking == {"UNKNOWN_RESERVES", "UNKNOWN_OBLIGATIONS"}
+
+
+@pytest.mark.parametrize("deadline", [None, "someday"])
+def test_a_goal_without_a_readable_deadline_leaves_the_horizon_open(deadline):
+    view = _context_service({"goal_type": "nav_target", "target_amount_thb": "900000", "deadline": deadline}).sync_from_goals("port-test")
+    assert view.horizon_years is None and "horizon_years" in view.unknown_fields
+
+
+def test_reading_the_goals_again_keeps_what_the_user_typed_in():
+    service = _context_service({"goal_type": "nav_target", "target_amount_thb": "900000", "deadline_days_left": 3650})
+    service.update_financial_context("port-test", {
+        "horizon_years": "5", "target_use_amount": "100", "emergency_reserves_amount": "0", "obligations_monthly": "2500",
+        "monthly_investable_contribution": "3000", "experience_description": "3 years of funds", "unknown_fields": [],
+    })
+    view = service.sync_from_goals("port-test")
+
+    assert (view.target_use_amount, view.horizon_years) == ("900000", "10")
+    assert (view.emergency_reserves_amount, view.obligations_monthly, view.monthly_investable_contribution) == ("0", "2500", "3000")
+    assert view.experience_description == "3 years of funds"
+    assert view.unknown_fields == [] and view.is_ready_for_numeric_policy is True
+
+
+def test_a_portfolio_without_goals_stays_unknown():
+    view = _context_service().sync_from_goals("port-test")
+    assert view.unknown_fields == ["horizon_years", "emergency_reserves", "obligations", "withdrawal_plan"]
+    assert view.target_use_amount is None

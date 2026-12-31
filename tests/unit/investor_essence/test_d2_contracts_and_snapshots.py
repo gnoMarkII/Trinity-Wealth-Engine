@@ -4,6 +4,7 @@
 - Elimination of latest-draft recovery forgery
 - Downstream lineage reading confirmed snapshots only
 """
+from dataclasses import fields
 from decimal import Decimal
 import json
 import sqlite3
@@ -14,6 +15,7 @@ from core.investor_essence.models import (
     AllocationPlanRow,
     ArtifactRef,
     ConfirmedSnapshotRecord,
+    FinancialContextSnapshot,
     FinancialFact,
     GoalFundingLink,
     HoldingPlanningSnapshot,
@@ -299,3 +301,19 @@ def test_downstream_axis_draft_reads_confirmed_essence_claims():
         assert axis_rec.snapshot_id == conf_view.confirmation_id
         assert len(axis_rec.content_hash) > 0
 
+
+def test_every_figure_of_the_financial_context_is_saved_and_read_back():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    init_schema(conn)
+    repo = SqlitePlanningRepository(conn)
+    figures = {
+        f.name: Decimal(i + 1)
+        for i, f in enumerate(fields(FinancialContextSnapshot))
+        if "Decimal" in str(f.type)
+    }
+    assert "monthly_investable_contribution" in figures
+    repo.save_context_snapshot(FinancialContextSnapshot(snapshot_id="ctx-1", portfolio_id="p1", as_of="2027-01-01", **figures))
+
+    saved = repo.get_context_snapshot("p1")
+    assert {name: getattr(saved, name) for name in figures} == figures

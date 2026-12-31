@@ -7,6 +7,9 @@ import type {
 } from '../../../api/types'
 import { formatTHB } from '../../../utils/formatters'
 
+const FORM_UNKNOWNS = ['horizon_years', 'emergency_reserves', 'obligations', 'withdrawal_plan']
+const isBlank = (val: string) => !val.trim()
+
 interface FinancialContextFormProps {
   financialContext: FinancialContextDTO | null
   portfolioId: string
@@ -48,13 +51,13 @@ export default function FinancialContextForm({
     financialContext?.target_use_timeline || matchedGoal?.name || '',
   )
   const [emergencyReservesAmount, setEmergencyReservesAmount] = useState(
-    financialContext?.emergency_reserves_amount || '0',
+    financialContext?.emergency_reserves_amount || '',
   )
   const [emergencyReservesMonths, setEmergencyReservesMonths] = useState(
-    financialContext?.emergency_reserves_months || '0',
+    financialContext?.emergency_reserves_months || '',
   )
   const [obligationsMonthly, setObligationsMonthly] = useState(
-    financialContext?.obligations_monthly || '0',
+    financialContext?.obligations_monthly || '',
   )
   const [obligationsDescription, setObligationsDescription] = useState(
     financialContext?.obligations_description || '',
@@ -77,12 +80,9 @@ export default function FinancialContextForm({
   const [reservesOutsidePortfolio, setReservesOutsidePortfolio] = useState(
     financialContext?.reserves_outside_portfolio || '',
   )
-  const [unknownFields, setUnknownFields] = useState<string[]>(
-    financialContext?.unknown_fields || [],
-  )
 
   // UI state for Option 1: Collapsible drawer for fine-tuning
-  const [isEditing, setIsEditing] = useState(false)
+  const [drawerChoice, setIsEditing] = useState<boolean | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [savedSuccess, setSavedSuccess] = useState(false)
 
@@ -99,9 +99,9 @@ export default function FinancialContextForm({
           (matchedGoal?.target_amount_thb ? String(matchedGoal.target_amount_thb) : '')
       )
       setTargetUseTimeline(financialContext.target_use_timeline || matchedGoal?.name || '')
-      setEmergencyReservesAmount(financialContext.emergency_reserves_amount || '0')
-      setEmergencyReservesMonths(financialContext.emergency_reserves_months || '0')
-      setObligationsMonthly(financialContext.obligations_monthly || '0')
+      setEmergencyReservesAmount(financialContext.emergency_reserves_amount || '')
+      setEmergencyReservesMonths(financialContext.emergency_reserves_months || '')
+      setObligationsMonthly(financialContext.obligations_monthly || '')
       setObligationsDescription(financialContext.obligations_description || '')
       setWithdrawalFrequency(financialContext.withdrawal_frequency || '')
       setWithdrawalAmount(financialContext.withdrawal_amount || '')
@@ -109,22 +109,29 @@ export default function FinancialContextForm({
       setMonthlyInvestableContribution(financialContext.monthly_investable_contribution || '')
       setEssentialMonthlyExpense(financialContext.essential_monthly_expense || '')
       setReservesOutsidePortfolio(financialContext.reserves_outside_portfolio || '')
-      setUnknownFields(financialContext.unknown_fields || [])
     }
   }, [financialContext, matchedGoal])
 
   const handleSave = async () => {
     const cleanHorizon = (horizonYears || '').replace(/[^0-9.]/g, '') || (matchedGoal?.deadline_days_left ? String(Math.max(1, Math.round(matchedGoal.deadline_days_left / 365.25))) : '')
-    const filteredUnknown = (unknownFields || []).filter(
-      (f) => f !== 'horizon_years' && f !== 'emergency_reserves' && f !== 'obligations',
-    )
-    await onSave({
+    // A field left blank is unknown; only a typed 0 means "none".
+    const blank: Record<string, boolean> = {
+      horizon_years: isBlank(cleanHorizon),
+      emergency_reserves: [emergencyReservesAmount, emergencyReservesMonths, reservesOutsidePortfolio].every(isBlank),
+      obligations: isBlank(obligationsMonthly),
+      withdrawal_plan: isBlank(withdrawalFrequency) && isBlank(withdrawalAmount),
+    }
+    const unknownFields = [
+      ...(financialContext?.unknown_fields || []).filter((f) => !FORM_UNKNOWNS.includes(f)),
+      ...FORM_UNKNOWNS.filter((f) => blank[f]),
+    ]
+    const saved = await onSave({
       horizon_years: cleanHorizon,
       target_use_amount: targetUseAmount || (matchedGoal?.target_amount_thb ? String(matchedGoal.target_amount_thb) : null),
       target_use_timeline: targetUseTimeline || matchedGoal?.name || null,
-      emergency_reserves_amount: emergencyReservesAmount || '0',
-      emergency_reserves_months: emergencyReservesMonths || '0',
-      obligations_monthly: obligationsMonthly || '0',
+      emergency_reserves_amount: emergencyReservesAmount || null,
+      emergency_reserves_months: emergencyReservesMonths || null,
+      obligations_monthly: obligationsMonthly || null,
       obligations_description: obligationsDescription || null,
       withdrawal_frequency: withdrawalFrequency || null,
       withdrawal_amount: withdrawalAmount || null,
@@ -132,10 +139,11 @@ export default function FinancialContextForm({
       monthly_investable_contribution: monthlyInvestableContribution || null,
       essential_monthly_expense: essentialMonthlyExpense || null,
       reserves_outside_portfolio: reservesOutsidePortfolio || null,
-      unknown_fields: filteredUnknown,
+      unknown_fields: unknownFields,
     })
     setSavedSuccess(true)
     setTimeout(() => setSavedSuccess(false), 2500)
+    return saved
   }
 
   const handleSyncGoals = async () => {
@@ -152,7 +160,11 @@ export default function FinancialContextForm({
 
   const handleProceed = async () => {
     try {
-      await handleSave()
+      const saved = await handleSave()
+      if (saved?.is_ready_for_numeric_policy === false) {
+        setIsEditing(true)
+        return
+      }
       await onProceedToDraft()
     } catch {
       // Keep inputs if error occurs
@@ -171,7 +183,25 @@ export default function FinancialContextForm({
   const displayGoalName = targetUseTimeline || matchedGoal?.name || 'ยังไม่มีการผูกเป้าหมายเฉพาะพอร์ตนี้'
 
   const readinessIssues = financialContext?.readiness_issues ?? []
-  const isReady = financialContext?.is_ready_for_numeric_policy ?? true
+  const isReady = financialContext?.is_ready_for_numeric_policy ?? false
+  const isEditing = drawerChoice ?? !isReady
+
+  const reservesText = !isBlank(emergencyReservesAmount)
+    ? formatAmountDisplay(emergencyReservesAmount)
+    : !isBlank(emergencyReservesMonths)
+    ? `${emergencyReservesMonths} เดือน`
+    : reservesOutsidePortfolio
+    ? 'สำรองนอกพอร์ต'
+    : 'ยังไม่ระบุ'
+  const reservesNote = Number(emergencyReservesMonths)
+    ? `ครอบคลุม ~${emergencyReservesMonths} เดือนของค่าใช้จ่าย`
+    : reservesOutsidePortfolio
+    ? `นอกพอร์ต ${formatAmountDisplay(reservesOutsidePortfolio)}`
+    : isBlank(emergencyReservesAmount)
+    ? 'รอระบุเงินสำรอง'
+    : Number(emergencyReservesAmount.replace(/,/g, ''))
+    ? 'ยังไม่ระบุจำนวนเดือน'
+    : 'ไม่มีเงินสำรองในพอร์ตนี้'
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -192,8 +222,8 @@ export default function FinancialContextForm({
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                สังเคราะห์จากเป้าหมายพอร์ต (Goals) และเงินสดคงเหลือเพื่อคำนวณ MDD
-                และสัดส่วนที่ปลอดภัยต่อชีวิตจริง
+                เป้าหมายและกรอบเวลาดึงจาก Goals ส่วนเงินสำรอง ภาระ และการถอนเงินต้องระบุเอง
+                เพื่อคำนวณ MDD และสัดส่วนที่ปลอดภัยต่อชีวิตจริง
               </p>
             </div>
           </div>
@@ -222,11 +252,10 @@ export default function FinancialContextForm({
               </span>
               <div>
                 <span className="text-xs font-bold text-emerald-900">
-                  สังเคราะห์บริบทครบถ้วน พร้อมสำหรับการสร้างแกนหลัก (Investment Axis)
+                  ข้อมูลที่จำเป็นครบแล้ว พร้อมสำหรับการสร้างแกนหลัก (Investment Axis)
                 </span>
                 <p className="text-[11px] text-emerald-700 mt-0.5">
-                  ระบบจัดเตรียมตัวเลขเป้าหมาย กรอบเวลา และเงินสำรองให้แล้ว
-                  สามารถคลิกเพื่อร่างแกนหลักได้ทันที
+                  ตรวจตัวเลขด้านล่างว่าตรงกับความจริง แล้วคลิกเพื่อร่างแกนหลักได้ทันที
                 </p>
               </div>
             </div>
@@ -247,6 +276,7 @@ export default function FinancialContextForm({
                   {(issue.severity || issue.level) === 'blocking' ? 'จำเป็น' : 'แนะนำ'})
                 </li>
               ))}
+              {!financialContext && <li>ยังโหลดบริบททางการเงินของพอร์ตนี้ไม่ได้</li>}
             </ul>
           </div>
         )}
@@ -308,16 +338,10 @@ export default function FinancialContextForm({
               </span>
             </div>
             <div className="text-lg font-black text-slate-900 tracking-tight">
-              {emergencyReservesAmount && emergencyReservesAmount !== '0'
-                ? formatAmountDisplay(emergencyReservesAmount)
-                : reservesOutsidePortfolio
-                ? 'สำรองนอกพอร์ต'
-                : '0.00 ฿'}
+              {reservesText}
             </div>
-            <p className="text-[11px] text-slate-500 truncate" title={reservesOutsidePortfolio || (emergencyReservesMonths && emergencyReservesMonths !== '0' ? `ครอบคลุม ~${emergencyReservesMonths} เดือนของค่าใช้จ่าย` : 'ไม่มีเงินสำรองในพอร์ตนี้')}>
-              {reservesOutsidePortfolio || (emergencyReservesMonths && emergencyReservesMonths !== '0'
-                ? `ครอบคลุม ~${emergencyReservesMonths} เดือนของค่าใช้จ่าย`
-                : 'ไม่มีเงินสำรองในพอร์ตนี้')}
+            <p className="text-[11px] text-slate-500 truncate" title={reservesNote}>
+              {reservesNote}
             </p>
           </div>
 
@@ -332,12 +356,12 @@ export default function FinancialContextForm({
               </span>
             </div>
             <div className="text-sm font-bold text-slate-900 truncate">
-              {withdrawalFrequency || 'ไม่มีการถอน'}
+              {withdrawalFrequency || 'ยังไม่ระบุแผนถอนเงิน'}
             </div>
             <p className="text-[11px] text-slate-500">
               {monthlyInvestableContribution
                 ? `DCA ${formatAmountDisplay(monthlyInvestableContribution)}/ด.`
-                : 'สะสมความมั่งคั่งต่อเนื่อง'}
+                : 'ยังไม่ระบุยอดลงทุนต่อเดือน'}
             </p>
           </div>
         </div>
@@ -353,14 +377,14 @@ export default function FinancialContextForm({
             {loading ? (
               <span>{statusText || 'กำลังประมวลผล...'}</span>
             ) : (
-              <span>🚀 ข้อมูลครบถ้วน — ร่างแกนหลักครบ 8 หัวข้อทันที</span>
+              <span>{isReady ? '🚀 ข้อมูลครบถ้วน — ร่างแกนหลักครบ 8 หัวข้อทันที' : 'บันทึกแล้วร่างแกนหลักครบ 8 หัวข้อ'}</span>
             )}
           </button>
 
           {/* Toggle fine-tuning accordion */}
           <button
             type="button"
-            onClick={() => setIsEditing((prev) => !prev)}
+            onClick={() => setIsEditing(!isEditing)}
             className="text-xs font-semibold text-slate-500 hover:text-sky-600 transition-colors cursor-pointer py-1 flex items-center gap-1"
           >
             <span>{isEditing ? '▲ ปิดแผงปรับแต่งตัวเลข' : '✏️ ปรับแต่งตัวเลขเฉพาะจุด (หากต้องการแก้ไขเพิ่มเติม) ▼'}</span>
@@ -382,7 +406,7 @@ export default function FinancialContextForm({
                 ⚙️ ปรับแต่งตัวเลขบริบททางการเงินเฉพาะพอร์ตนี้
               </h3>
               <span className="text-[11px] text-slate-500">
-                แก้ไขเฉพาะฟิลด์ที่ต้องการ แล้วกดบันทึก
+                ถ้าไม่มีให้ใส่ 0 ช่องที่เว้นว่างถือว่ายังไม่ระบุ
               </span>
             </div>
 
@@ -478,6 +502,83 @@ export default function FinancialContextForm({
                     placeholder="เช่น 10,000 หรือ เว้นว่างถ้าไม่แน่นอน"
                     className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400"
                   />
+                </div>
+              </div>
+
+              {/* Group 3: Obligations, withdrawals and experience */}
+              <div className="sm:col-span-2 space-y-3.5 bg-white p-4 rounded-xl border border-sky-100 shadow-sm">
+                <h4 className="text-xs font-bold text-slate-800">📌 3. ภาระ การถอนเงิน และประสบการณ์</h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="fc-obligations" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      ภาระผูกพันต่อเดือน เช่น ผ่อนบ้าน ผ่อนรถ (บาท):
+                    </label>
+                    <input
+                      id="fc-obligations"
+                      type="text"
+                      value={obligationsMonthly}
+                      onChange={(e) => setObligationsMonthly(e.target.value)}
+                      placeholder="ถ้าไม่มีใส่ 0"
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="fc-obligations-note" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      รายละเอียดภาระ (ไม่บังคับ):
+                    </label>
+                    <AutoResizeTextarea
+                      id="fc-obligations-note"
+                      minRows={1}
+                      value={obligationsDescription}
+                      onChange={(e) => setObligationsDescription(e.target.value)}
+                      placeholder="เช่น ผ่อนบ้านถึงปี 2035"
+                      className="rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="fc-withdrawal" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      แผนถอนเงินจากพอร์ตนี้ (ไม่บังคับ):
+                    </label>
+                    <AutoResizeTextarea
+                      id="fc-withdrawal"
+                      minRows={1}
+                      value={withdrawalFrequency}
+                      onChange={(e) => setWithdrawalFrequency(e.target.value)}
+                      placeholder="เช่น ไม่ถอน / ถอนปีละครั้ง"
+                      className="rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="fc-withdrawal-amount" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      ยอดที่ถอนต่อครั้ง (บาท ไม่บังคับ):
+                    </label>
+                    <input
+                      id="fc-withdrawal-amount"
+                      type="text"
+                      value={withdrawalAmount}
+                      onChange={(e) => setWithdrawalAmount(e.target.value)}
+                      placeholder="ถ้าไม่ถอนใส่ 0"
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="fc-experience" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      ประสบการณ์ลงทุน (ไม่บังคับ):
+                    </label>
+                    <AutoResizeTextarea
+                      id="fc-experience"
+                      minRows={1}
+                      value={experienceDescription}
+                      onChange={(e) => setExperienceDescription(e.target.value)}
+                      placeholder="เช่น หุ้นไทย 3 ปี"
+                      className="rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

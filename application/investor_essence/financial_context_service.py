@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.investor_essence.financial_context import parse_numeric_fact, update_readiness
 from core.investor_essence.models import FinancialContextSnapshot
@@ -17,6 +18,8 @@ from application.investor_essence.ports import (
 )
 
 logger = logging.getLogger(__name__)
+
+ALL_UNKNOWN = ("horizon_years", "emergency_reserves", "obligations", "withdrawal_plan")
 
 
 def _to_view(s: FinancialContextSnapshot) -> FinancialContextView:
@@ -83,10 +86,13 @@ class FinancialContextService:
         self._portfolio_port = portfolio_port
 
     def _derive_context_from_goals(self, portfolio_id: str) -> Dict[str, Any]:
+        """Target, its purpose and the horizon, as far as the user's own goals state them.
+
+        Goals say nothing about reserves, obligations, withdrawals or experience, so none is given.
+        """
         derived: Dict[str, Any] = {}
         goals: List[Dict[str, Any]] = []
         chk_refs: Dict[str, Any] = {}
-        cash_balance: Optional[Decimal] = None
 
         if self._portfolio_port:
             try:
@@ -97,7 +103,6 @@ class FinancialContextService:
                     "nav_thb": str(p_snap.nav_thb),
                     "cash_thb": str(p_snap.cash_thb),
                 }
-                cash_balance = p_snap.cash_thb
             except Exception as ex:
                 logger.warning("Failed to fetch initial portfolio snapshot for %s: %s", portfolio_id, ex)
 
@@ -139,7 +144,7 @@ class FinancialContextService:
             if timeline_desc:
                 derived["target_use_timeline"] = timeline_desc
 
-            # Calculate horizon_years from deadline
+            # The horizon is the goal's deadline; without one nobody has said it.
             deadline_str = main_goal.get("deadline")
             deadline_days = main_goal.get("deadline_days_left")
             if deadline_days is not None and not isinstance(deadline_days, bool) and Decimal(str(deadline_days)) > Decimal("0"):
@@ -149,51 +154,11 @@ class FinancialContextService:
                 derived["horizon_years"] = max(Decimal("1"), years_d)
             elif deadline_str:
                 try:
-                    deadline_year = int(deadline_str.split("-")[0])
+                    deadline_year = int(str(deadline_str).split("-")[0])
                     now_year = int(self._clock.now_utc().split("-")[0])
-                    years = max(1, deadline_year - now_year)
-                    derived["horizon_years"] = Decimal(str(years))
-                except Exception:
-                    derived["horizon_years"] = Decimal("10")
-            else:
-                derived["horizon_years"] = Decimal("10")
-            # 2. Emergency reserves
-            cash_goal = next(
-                (g for g in goals if g.get("goal_type") == "cash_target" or "สำรอง" in (g.get("name") or "") or "ฉุกเฉิน" in (g.get("name") or "")),
-                None,
-            )
-            if cash_goal and cash_goal.get("target_amount_thb") is not None:
-                amt_d = _goal_dec(cash_goal["target_amount_thb"])
-                if amt_d > Decimal("0"):
-                    derived["emergency_reserves_amount"] = _normalize_amount_dec(amt_d)
-                    derived["emergency_reserves_months"] = Decimal("6")
-                elif cash_balance is not None and cash_balance > 0:
-                    derived["emergency_reserves_amount"] = cash_balance
-                    derived["emergency_reserves_months"] = Decimal("3")
-                else:
-                    derived["emergency_reserves_amount"] = Decimal("0")
-                    derived["emergency_reserves_months"] = Decimal("0")
-                    derived["reserves_outside_portfolio"] = "จัดสรรเงินสำรองฉุกเฉินแยกไว้ภายนอกหรือพอร์ตอื่น"
-            elif cash_balance is not None and cash_balance > 0:
-                derived["emergency_reserves_amount"] = cash_balance
-                derived["emergency_reserves_months"] = Decimal("3")
-            else:
-                derived["emergency_reserves_amount"] = Decimal("0")
-                derived["emergency_reserves_months"] = Decimal("0")
-                derived["reserves_outside_portfolio"] = "จัดสรรเงินสำรองฉุกเฉินแยกไว้ภายนอกหรือพอร์ตอื่น"
-
-            # 3. Withdrawal plan & obligations defaults
-            derived["withdrawal_frequency"] = "ไม่มีการถอน (เน้นสะสมมูลค่าระยะยาว)"
-            derived["withdrawal_amount"] = Decimal("0")
-            derived["obligations_monthly"] = Decimal("0")
-            derived["obligations_description"] = "ไม่มีภาระผูกพันกระทบพอร์ตนี้"
-
-            # 4. Experience description
-            derived["experience_description"] = "หุ้น กองทุนรวม ทองคำ"
-            derived["unknown_fields"] = []
-        else:
-            # No goals found for this portfolio: keep fields unknown
-            derived["unknown_fields"] = ["horizon_years", "emergency_reserves", "obligations", "withdrawal_plan"]
+                    derived["horizon_years"] = Decimal(max(1, deadline_year - now_year))
+                except ValueError:
+                    logger.warning("Goal deadline of %s cannot be read: %s", portfolio_id, deadline_str)
 
         derived["chk_refs"] = chk_refs
         return derived
@@ -222,7 +187,7 @@ class FinancialContextService:
             raw_snap = FinancialContextSnapshot(
                 snapshot_id=f"ctx_{portfolio_id}_{self._id_gen.new_id()}",
                 portfolio_id=portfolio_id,
-                unknown_fields=["horizon_years", "emergency_reserves", "obligations", "withdrawal_plan"],
+                unknown_fields=list(ALL_UNKNOWN),
                 as_of=now_iso,
                 source="default_initial",
                 portfolio_checkpoint_refs=chk_refs,
@@ -237,27 +202,24 @@ class FinancialContextService:
             derived = self._derive_context_from_goals(portfolio_id)
             now_iso = self._clock.now_utc()
             existing = uow.planning.get_context_snapshot(portfolio_id)
-            snapshot_id = existing.snapshot_id if existing else f"ctx_{portfolio_id}_{self._id_gen.new_id()}"
-            snap = FinancialContextSnapshot(
-                snapshot_id=snapshot_id,
+            base = existing or FinancialContextSnapshot(
+                snapshot_id=f"ctx_{portfolio_id}_{self._id_gen.new_id()}",
                 portfolio_id=portfolio_id,
-                horizon_years=derived.get("horizon_years"),
-                target_use_amount=derived.get("target_use_amount"),
-                target_use_timeline=derived.get("target_use_timeline"),
-                emergency_reserves_amount=derived.get("emergency_reserves_amount"),
-                emergency_reserves_months=derived.get("emergency_reserves_months"),
-                obligations_monthly=derived.get("obligations_monthly"),
-                obligations_description=derived.get("obligations_description"),
-                withdrawal_frequency=derived.get("withdrawal_frequency"),
-                withdrawal_amount=derived.get("withdrawal_amount"),
-                experience_description=derived.get("experience_description"),
-                reserves_outside_portfolio=derived.get("reserves_outside_portfolio"),
-                monthly_investable_contribution=derived.get("monthly_investable_contribution"),
-                essential_monthly_expense=derived.get("essential_monthly_expense"),
-                unknown_fields=derived.get("unknown_fields", []),
+                unknown_fields=list(ALL_UNKNOWN),
+            )
+            chk_refs = derived.pop("chk_refs")
+            horizon = derived.get("horizon_years", base.horizon_years)
+            unknown = [name for name in base.unknown_fields if name != "horizon_years"]
+            if horizon is None:
+                unknown.insert(0, "horizon_years")
+            # What the user typed in stays; a goal only replaces what a goal states.
+            snap = replace(
+                base,
+                **derived,
+                unknown_fields=unknown,
                 as_of=now_iso,
                 source="auto_synced_from_goals",
-                portfolio_checkpoint_refs=derived.get("chk_refs", {}),
+                portfolio_checkpoint_refs=chk_refs,
             )
             evaluated = update_readiness(snap)
             uow.planning.save_context_snapshot(evaluated)
