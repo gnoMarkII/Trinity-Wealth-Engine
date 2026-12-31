@@ -28,12 +28,12 @@ from application.portfolio.pvd_notebooklm_export_ports import (
     PvdExportRepositoryPort,
 )
 from core.portfolio_advisory.pvd_allocator import optimize_pvd_allocation
-from core.portfolio_advisory.pvd_models import AiFundSignal, PvdFundMetrics
+from core.portfolio_advisory.pvd_models import AiFundSignal, PvdFundMetrics, PvdOptimizationInput
 from core.portfolio_advisory.pvd_presets import (
     DEFAULT_ASSET_CLASS_EXPENSE_RATIO_PCT,
     KNOWN_PVD_EXPENSE_RATIO_PCT,
 )
-from schemas.pvd_allocation_schemas import PvdRecommendRequestDTO
+from schemas.pvd_allocation_schemas import PvdDataReadinessDTO, PvdRecommendationResponseDTO, PvdRecommendRequestDTO
 from tools._atomic_io import _atomic_write_to
 from tools.content.notebooklm.source_bundle import (
     EXPORT_FORMAT_VERSION,
@@ -61,6 +61,202 @@ def _strip_html_fragments(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _describe_funds(raw_meta: Dict[str, Any], opt_input: PvdOptimizationInput) -> List[Dict[str, Any]]:
+    """Detailed per-fund metrics & Look-Through."""
+    constituents_by_code = raw_meta.get("constituents_by_code") or {}
+    fund_metrics_rows: List[Dict[str, Any]] = []
+    for f in opt_input.funds:
+        m = opt_input.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code))
+        ter = (
+            f.expense_ratio_pct
+            if f.expense_ratio_pct is not None
+            else KNOWN_PVD_EXPENSE_RATIO_PCT.get(
+                f.fund_code.strip().upper(),
+                DEFAULT_ASSET_CLASS_EXPENSE_RATIO_PCT.get(f.asset_class, Decimal("1.00")),
+            )
+        )
+        const_data = constituents_by_code.get(f.fund_code)
+        raw_holdings = getattr(const_data, "top_holdings", None) or [] if const_data is not None else []
+        full_holdings = [
+            {
+                "name": str(getattr(h, "name", "") or "").strip(),
+                "ticker": (str(getattr(h, "ticker", "") or "").strip().upper() or None),
+                "percent": float(getattr(h, "percent", 0) or 0),
+                "asset_type": str(getattr(h, "asset_type", "EQUITY") or "EQUITY"),
+            }
+            for h in raw_holdings
+            if str(getattr(h, "name", "") or "").strip()
+        ]
+        full_holdings.sort(key=lambda x: -x["percent"])
+        fund_metrics_rows.append({
+            "fund_code": f.fund_code,
+            "display_name": f.display_name,
+            "proxy_symbol": f.proxy_symbol,
+            "asset_class": f.asset_class,
+            "region": f.region,
+            "fx_hedged": f.fx_hedged,
+            "selection_mode": f.selection_mode,
+            "locked_weight_pct": float(f.locked_weight_pct) if f.locked_weight_pct is not None else None,
+            "min_weight_pct": float(f.min_weight_pct),
+            "max_weight_pct": float(f.max_weight_pct),
+            "exclude_reason": f.exclude_reason,
+            "risk_level": f.risk_level,
+            "expense_ratio_pct": float(ter),
+            "current_weight_pct": float(m.current_weight_pct),
+            "current_value_thb": float(m.current_value_thb),
+            "annualized_vol_pct": float(m.annualized_vol_pct),
+            "is_vol_estimated": m.is_vol_estimated,
+            "return_multi_year_pct": float(m.return_multi_year_pct) if m.return_multi_year_pct is not None else None,
+            "return_1y_pct": float(m.return_1y_pct) if m.return_1y_pct is not None else None,
+            "max_drawdown_pct": float(m.max_drawdown_pct) if m.max_drawdown_pct is not None else None,
+            "has_look_through": m.has_look_through,
+            "nav_observations": m.nav_observations,
+            "return_basis": m.return_basis,
+            "dividend_data_quality": m.dividend_data_quality,
+            "dividend_note": m.dividend_note,
+            "master_fund_name": getattr(const_data, "master_fund_name", None) if const_data is not None else None,
+            "master_fund_ticker": getattr(const_data, "master_fund_ticker", None) if const_data is not None else None,
+            "look_through_as_of": getattr(const_data, "as_of_date", None) if const_data is not None else None,
+            "top_sectors": {k: float(v) for k, v in sorted(m.sector_weights_pct.items(), key=lambda x: -x[1])[:15]},
+            "top_stocks": {k: float(v) for k, v in sorted(m.top_stock_weights_pct.items(), key=lambda x: -x[1])[:15]},
+            "top_holdings": full_holdings[:15],
+        })
+    return fund_metrics_rows
+
+
+def _risk_analytics(
+    opt_input: PvdOptimizationInput, quant_dict: Dict[str, Any], active_ai_dict: Optional[Dict[str, Any]],
+) -> Tuple[Dict[str, Any], Dict[str, float]]:
+    """Euler Risk Contributions & Pairwise Correlations."""
+    quant_trc = {
+        r["fund_code"]: float(r["risk_contribution_pct"])
+        for r in (quant_dict.get("recommendations") or [])
+        if r.get("risk_contribution_pct") is not None
+    }
+    ai_trc = (
+        {
+            r["fund_code"]: float(r["risk_contribution_pct"])
+            for r in (active_ai_dict.get("recommendations") or [])
+            if r.get("risk_contribution_pct") is not None
+        }
+        if active_ai_dict
+        else {}
+    )
+    pairwise_corr_dict: Dict[str, float] = {}
+    for (a, b), corr_val in sorted((opt_input.pairwise_correlations or {}).items()):
+        pairwise_corr_dict[f"{a} | {b}"] = float(corr_val)
+
+    risk_analytics = {
+        "quant_risk_contributions_pct": quant_trc,
+        "ai_risk_contributions_pct": ai_trc,
+        "pairwise_correlations": pairwise_corr_dict,
+    }
+    return risk_analytics, pairwise_corr_dict
+
+
+def _mark_saved_answer(
+    quant_dto: PvdRecommendationResponseDTO, active_ai_dict: Optional[Dict[str, Any]], cached_sidecar: Any,
+    matched_sidecars_summary: Dict[str, Dict[str, Any]], matched_theses: Dict[str, Any],
+    recent_news: List[Dict[str, Any]],
+) -> None:
+    """Say whether the saved AI answer still fits the plan of today."""
+    if active_ai_dict is not None and cached_sidecar is not None:
+        ai_hash_payload = {
+            "quant_state_hash": quant_dto.state_hash,
+            "matched_sidecars": sorted(matched_sidecars_summary.keys()),
+            "theses": sorted(matched_theses.keys()),
+            "news_titles": [
+                str(n.get("title") or n.get("headline") or "")[:60]
+                for n in recent_news[:5]
+            ],
+        }
+        expected_ai_state_hash = hashlib.sha256(
+            json.dumps(ai_hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()[:16]
+        active_ai_dict["cache_matches_current_plan"] = (
+            cached_sidecar.state_hash == expected_ai_state_hash
+        )
+
+
+def _macro_context(raw_meta: Dict[str, Any], opt_input: PvdOptimizationInput) -> Dict[str, Any]:
+    raw_macro = raw_meta.get("macro_strategy")
+    ms_dict: Dict[str, Any] = (
+        raw_macro
+        if isinstance(raw_macro, dict)
+        else (raw_macro.model_dump() if hasattr(raw_macro, "model_dump") else {})
+    )
+    raw_reg_assess = ms_dict.get("regional_assessments") or ms_dict.get("regional_evaluations") or {}
+    macro_regional_states: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_reg_assess, dict):
+        for reg_name, rdata in raw_reg_assess.items():
+            if not isinstance(rdata, dict):
+                continue
+            econ_state = rdata.get("economic_state")
+            gs = rdata.get("growth_score")
+            if (econ_state and str(econ_state).strip().lower() != "unknown") or gs is not None:
+                macro_regional_states[str(reg_name)] = {
+                    "economic_state": econ_state,
+                    "growth_score": float(gs) if gs is not None else None,
+                    "inflation_score": float(rdata["inflation_score"]) if rdata.get("inflation_score") is not None else None,
+                    "monetary_score": float(rdata["monetary_score"]) if rdata.get("monetary_score") is not None else None,
+                }
+
+    raw_th = ms_dict.get("thailand_market_stance")
+    th_stance_compact: Optional[Dict[str, Any]] = None
+    if isinstance(raw_th, dict) and raw_th:
+        th_stance_compact = {
+            "rationale": raw_th.get("rationale"),
+            "policy_spread_bps": raw_th.get("policy_spread_bps"),
+            "yield_curve_spread_10y_2y_bps": raw_th.get("yield_curve_spread_10y_2y_bps"),
+            "investor_flow": raw_th.get("investor_flow"),
+            "market_breadth": raw_th.get("market_breadth"),
+            "valuation": raw_th.get("valuation"),
+            "physical_gold": raw_th.get("physical_gold"),
+        }
+
+    macro_risk_scenarios: List[Dict[str, Any]] = []
+    for sc in (ms_dict.get("risk_scenarios") or [])[:6]:
+        if isinstance(sc, dict):
+            macro_risk_scenarios.append({
+                "tail_risk": sc.get("tail_risk"),
+                "probability": sc.get("probability"),
+                "impact": sc.get("impact"),
+                "trigger_to_activate": sc.get("trigger_to_activate"),
+                "mitigation_strategy": sc.get("mitigation_strategy"),
+                "hedge_purpose": sc.get("hedge_purpose"),
+                "early_warning_indicators": list(sc.get("early_warning_indicators") or []),
+            })
+
+    macro_context = {
+        "macro_regime": opt_input.macro_regime,
+        "macro_fx_view": opt_input.macro_fx_view,
+        "macro_evaluated_at": ms_dict.get("evaluated_at"),
+        "macro_conviction_level": ms_dict.get("conviction_level"),
+        "macro_conviction_rationale": ms_dict.get("conviction_rationale"),
+        "macro_regime_probabilities": dict(ms_dict.get("regime_probabilities") or {}),
+        "macro_focus_themes": [str(x) for x in (ms_dict.get("focus_themes") or []) if str(x).strip()],
+        "macro_regional_states": macro_regional_states,
+        "thailand_market_stance": th_stance_compact,
+        "macro_risk_scenarios": macro_risk_scenarios,
+        "macro_leading_sectors": list(opt_input.macro_leading_sectors),
+        "macro_lagging_sectors": list(opt_input.macro_lagging_sectors),
+        "macro_region_scores": {k: float(v) for k, v in opt_input.macro_region_scores.items()},
+        "external_nav_thb": float(opt_input.external_nav_thb),
+        "pvd_total_nav_thb": float(opt_input.pvd_total_nav_thb),
+        "monthly_contribution_thb": float(opt_input.monthly_contribution_thb),
+        "external_asset_class_weights_pct": {
+            k: float(v) for k, v in opt_input.external_asset_class_weights_pct.items()
+        },
+        "external_sector_weights_pct": {
+            k: float(v) for k, v in sorted(opt_input.external_sector_weights_pct.items(), key=lambda x: -x[1])[:12]
+        },
+        "external_stock_weights_pct": {
+            k: float(v) for k, v in sorted(opt_input.external_stock_weights_pct.items(), key=lambda x: -x[1])[:15]
+        },
+    }
+    return macro_context
+
+
 class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
     """Captures current PVD menu, Quant/AI recommendations, 6-mode matrix, and macro/axis context."""
 
@@ -74,22 +270,11 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
         self._sidecar_port = sidecar_port
         self._intel_reader = intel_reader
 
-    def capture_snapshot(self, portfolio_id: str = "default") -> PvdCorpusSnapshot:
-        pid = (portfolio_id or "default").strip() or "default"
-        now_iso = _utc_now_iso()
-        warnings: List[str] = []
-
-        menu_dto = self._svc.get_menu(portfolio_id=pid)
-        menu_dict = menu_dto.model_dump()
-
-        opt_input, readiness_dto, ext_portfolios, raw_meta = self._svc._build_optimization_context(
-            portfolio_id=pid,
-            req=None,
-        )
-        quant_dto = self._svc.recommend_quant(portfolio_id=pid)
-        quant_dict = quant_dto.model_dump()
-
-        # Deterministically replay cached AI signals without risking an unexpected LLM network call
+    def _saved_ai_answer(
+        self, pid: str, warnings: List[str], readiness_dto: PvdDataReadinessDTO, ext_portfolios: Any,
+        opt_input: PvdOptimizationInput, quant_dict: Dict[str, Any],
+    ) -> Tuple[Optional[Dict[str, Any]], Any]:
+        """Deterministically replay cached AI signals without risking an unexpected LLM network call."""
         active_ai_dict: Optional[Dict[str, Any]] = None
         cached_sidecar = self._sidecar_port.load_latest_ai_cache(portfolio_id=pid) if self._sidecar_port else None
         if cached_sidecar is not None and cached_sidecar.signals:
@@ -121,8 +306,10 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
                 active_ai_dict["cached_generated_at"] = cached_sidecar.generated_at
         else:
             warnings.append("ยังไม่มีผลวิเคราะห์ AI-Assisted ที่บันทึกไว้ (ส่งออกเฉพาะ Quant Baseline และตาราง 6 โหมด)")
+        return active_ai_dict, cached_sidecar
 
-        # Full 6-mode deterministic matrix (Standalone vs Total-Wealth x Macro / Strategic / Risk-Parity)
+    def _strategy_matrix(self, pid: str) -> List[Dict[str, Any]]:
+        """Full 6-mode deterministic matrix (Standalone vs Total-Wealth x Macro / Strategic / Risk-Parity)."""
         strategy_matrix: List[Dict[str, Any]] = []
         for scope in ("standalone", "total_wealth"):
             for strategy in ("macro_tilted", "strategic_core", "risk_parity"):
@@ -152,105 +339,12 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
                     "effective_funds_count": ae.effective_funds_count,
                     "picks": active_picks,
                 })
+        return strategy_matrix
 
-        # Detailed per-fund metrics & Look-Through
-        constituents_by_code = raw_meta.get("constituents_by_code") or {}
-        fund_metrics_rows: List[Dict[str, Any]] = []
-        for f in opt_input.funds:
-            m = opt_input.metrics_by_code.get(f.fund_code, PvdFundMetrics(f.fund_code))
-            ter = (
-                f.expense_ratio_pct
-                if f.expense_ratio_pct is not None
-                else KNOWN_PVD_EXPENSE_RATIO_PCT.get(
-                    f.fund_code.strip().upper(),
-                    DEFAULT_ASSET_CLASS_EXPENSE_RATIO_PCT.get(f.asset_class, Decimal("1.00")),
-                )
-            )
-            const_data = constituents_by_code.get(f.fund_code)
-            raw_holdings = getattr(const_data, "top_holdings", None) or [] if const_data is not None else []
-            full_holdings = [
-                {
-                    "name": str(getattr(h, "name", "") or "").strip(),
-                    "ticker": (str(getattr(h, "ticker", "") or "").strip().upper() or None),
-                    "percent": float(getattr(h, "percent", 0) or 0),
-                    "asset_type": str(getattr(h, "asset_type", "EQUITY") or "EQUITY"),
-                }
-                for h in raw_holdings
-                if str(getattr(h, "name", "") or "").strip()
-            ]
-            full_holdings.sort(key=lambda x: -x["percent"])
-            fund_metrics_rows.append({
-                "fund_code": f.fund_code,
-                "display_name": f.display_name,
-                "proxy_symbol": f.proxy_symbol,
-                "asset_class": f.asset_class,
-                "region": f.region,
-                "fx_hedged": f.fx_hedged,
-                "selection_mode": f.selection_mode,
-                "locked_weight_pct": float(f.locked_weight_pct) if f.locked_weight_pct is not None else None,
-                "min_weight_pct": float(f.min_weight_pct),
-                "max_weight_pct": float(f.max_weight_pct),
-                "exclude_reason": f.exclude_reason,
-                "risk_level": f.risk_level,
-                "expense_ratio_pct": float(ter),
-                "current_weight_pct": float(m.current_weight_pct),
-                "current_value_thb": float(m.current_value_thb),
-                "annualized_vol_pct": float(m.annualized_vol_pct),
-                "is_vol_estimated": m.is_vol_estimated,
-                "return_multi_year_pct": float(m.return_multi_year_pct) if m.return_multi_year_pct is not None else None,
-                "return_1y_pct": float(m.return_1y_pct) if m.return_1y_pct is not None else None,
-                "max_drawdown_pct": float(m.max_drawdown_pct) if m.max_drawdown_pct is not None else None,
-                "has_look_through": m.has_look_through,
-                "nav_observations": m.nav_observations,
-                "return_basis": m.return_basis,
-                "dividend_data_quality": m.dividend_data_quality,
-                "dividend_note": m.dividend_note,
-                "master_fund_name": getattr(const_data, "master_fund_name", None) if const_data is not None else None,
-                "master_fund_ticker": getattr(const_data, "master_fund_ticker", None) if const_data is not None else None,
-                "look_through_as_of": getattr(const_data, "as_of_date", None) if const_data is not None else None,
-                "top_sectors": {k: float(v) for k, v in sorted(m.sector_weights_pct.items(), key=lambda x: -x[1])[:15]},
-                "top_stocks": {k: float(v) for k, v in sorted(m.top_stock_weights_pct.items(), key=lambda x: -x[1])[:15]},
-                "top_holdings": full_holdings[:15],
-            })
-
-        axis_targets_dict = (
-            {k: float(v) for k, v in opt_input.axis_asset_targets.items()}
-            if opt_input.axis_asset_targets
-            else None
-        )
-        raw_axis_snap = raw_meta.get("axis_snap")
-        axis_snapshot_dict: Optional[Dict[str, Any]] = None
-        if isinstance(raw_axis_snap, dict):
-            axis_snapshot_dict = raw_axis_snap
-        elif hasattr(raw_axis_snap, "model_dump"):
-            axis_snapshot_dict = raw_axis_snap.model_dump()
-
-        # Euler Risk Contributions & Pairwise Correlations
-        quant_trc = {
-            r["fund_code"]: float(r["risk_contribution_pct"])
-            for r in (quant_dict.get("recommendations") or [])
-            if r.get("risk_contribution_pct") is not None
-        }
-        ai_trc = (
-            {
-                r["fund_code"]: float(r["risk_contribution_pct"])
-                for r in (active_ai_dict.get("recommendations") or [])
-                if r.get("risk_contribution_pct") is not None
-            }
-            if active_ai_dict
-            else {}
-        )
-        pairwise_corr_dict: Dict[str, float] = {}
-        for (a, b), corr_val in sorted((opt_input.pairwise_correlations or {}).items()):
-            pairwise_corr_dict[f"{a} | {b}"] = float(corr_val)
-
-        risk_analytics = {
-            "quant_risk_contributions_pct": quant_trc,
-            "ai_risk_contributions_pct": ai_trc,
-            "pairwise_correlations": pairwise_corr_dict,
-        }
-
-        # Bottom-Up Research Intel (Matched Equity Sidecars, Active Theses & Recent News)
+    def _read_research_intel(
+        self, raw_meta: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]], Dict[str, Any], List[Dict[str, Any]]]:
+        """Bottom-Up Research Intel (Matched Equity Sidecars, Active Theses & Recent News)."""
         top_tickers: List[str] = list(raw_meta.get("all_top_tickers") or [])
         matched_sidecars_summary: Dict[str, Dict[str, Any]] = {}
         matched_theses: Dict[str, Any] = {}
@@ -287,99 +381,55 @@ class PvdCorpusReaderAdapter(PvdCorpusReaderPort):
             "matched_theses": matched_theses,
             "recent_news": recent_news,
         }
+        return research_intel, matched_sidecars_summary, matched_theses, recent_news
 
-        if active_ai_dict is not None and cached_sidecar is not None:
-            ai_hash_payload = {
-                "quant_state_hash": quant_dto.state_hash,
-                "matched_sidecars": sorted(matched_sidecars_summary.keys()),
-                "theses": sorted(matched_theses.keys()),
-                "news_titles": [
-                    str(n.get("title") or n.get("headline") or "")[:60]
-                    for n in recent_news[:5]
-                ],
-            }
-            expected_ai_state_hash = hashlib.sha256(
-                json.dumps(ai_hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-            ).hexdigest()[:16]
-            active_ai_dict["cache_matches_current_plan"] = (
-                cached_sidecar.state_hash == expected_ai_state_hash
-            )
+    def capture_snapshot(self, portfolio_id: str = "default") -> PvdCorpusSnapshot:
+        pid = (portfolio_id or "default").strip() or "default"
+        now_iso = _utc_now_iso()
+        warnings: List[str] = []
 
-        raw_macro = raw_meta.get("macro_strategy")
-        ms_dict: Dict[str, Any] = (
-            raw_macro
-            if isinstance(raw_macro, dict)
-            else (raw_macro.model_dump() if hasattr(raw_macro, "model_dump") else {})
+        menu_dto = self._svc.get_menu(portfolio_id=pid)
+        menu_dict = menu_dto.model_dump()
+
+        opt_input, readiness_dto, ext_portfolios, raw_meta = self._svc._build_optimization_context(
+            portfolio_id=pid,
+            req=None,
         )
-        raw_reg_assess = ms_dict.get("regional_assessments") or ms_dict.get("regional_evaluations") or {}
-        macro_regional_states: Dict[str, Dict[str, Any]] = {}
-        if isinstance(raw_reg_assess, dict):
-            for reg_name, rdata in raw_reg_assess.items():
-                if not isinstance(rdata, dict):
-                    continue
-                econ_state = rdata.get("economic_state")
-                gs = rdata.get("growth_score")
-                if (econ_state and str(econ_state).strip().lower() != "unknown") or gs is not None:
-                    macro_regional_states[str(reg_name)] = {
-                        "economic_state": econ_state,
-                        "growth_score": float(gs) if gs is not None else None,
-                        "inflation_score": float(rdata["inflation_score"]) if rdata.get("inflation_score") is not None else None,
-                        "monetary_score": float(rdata["monetary_score"]) if rdata.get("monetary_score") is not None else None,
-                    }
+        quant_dto = self._svc.recommend_quant(portfolio_id=pid)
+        quant_dict = quant_dto.model_dump()
 
-        raw_th = ms_dict.get("thailand_market_stance")
-        th_stance_compact: Optional[Dict[str, Any]] = None
-        if isinstance(raw_th, dict) and raw_th:
-            th_stance_compact = {
-                "rationale": raw_th.get("rationale"),
-                "policy_spread_bps": raw_th.get("policy_spread_bps"),
-                "yield_curve_spread_10y_2y_bps": raw_th.get("yield_curve_spread_10y_2y_bps"),
-                "investor_flow": raw_th.get("investor_flow"),
-                "market_breadth": raw_th.get("market_breadth"),
-                "valuation": raw_th.get("valuation"),
-                "physical_gold": raw_th.get("physical_gold"),
-            }
+        # Deterministically replay cached AI signals without risking an unexpected LLM network call
+        active_ai_dict, cached_sidecar = self._saved_ai_answer(
+            pid, warnings, readiness_dto, ext_portfolios, opt_input, quant_dict,
+        )
 
-        macro_risk_scenarios: List[Dict[str, Any]] = []
-        for sc in (ms_dict.get("risk_scenarios") or [])[:6]:
-            if isinstance(sc, dict):
-                macro_risk_scenarios.append({
-                    "tail_risk": sc.get("tail_risk"),
-                    "probability": sc.get("probability"),
-                    "impact": sc.get("impact"),
-                    "trigger_to_activate": sc.get("trigger_to_activate"),
-                    "mitigation_strategy": sc.get("mitigation_strategy"),
-                    "hedge_purpose": sc.get("hedge_purpose"),
-                    "early_warning_indicators": list(sc.get("early_warning_indicators") or []),
-                })
+        # Full 6-mode deterministic matrix (Standalone vs Total-Wealth x Macro / Strategic / Risk-Parity)
+        strategy_matrix = self._strategy_matrix(pid)
 
-        macro_context = {
-            "macro_regime": opt_input.macro_regime,
-            "macro_fx_view": opt_input.macro_fx_view,
-            "macro_evaluated_at": ms_dict.get("evaluated_at"),
-            "macro_conviction_level": ms_dict.get("conviction_level"),
-            "macro_conviction_rationale": ms_dict.get("conviction_rationale"),
-            "macro_regime_probabilities": dict(ms_dict.get("regime_probabilities") or {}),
-            "macro_focus_themes": [str(x) for x in (ms_dict.get("focus_themes") or []) if str(x).strip()],
-            "macro_regional_states": macro_regional_states,
-            "thailand_market_stance": th_stance_compact,
-            "macro_risk_scenarios": macro_risk_scenarios,
-            "macro_leading_sectors": list(opt_input.macro_leading_sectors),
-            "macro_lagging_sectors": list(opt_input.macro_lagging_sectors),
-            "macro_region_scores": {k: float(v) for k, v in opt_input.macro_region_scores.items()},
-            "external_nav_thb": float(opt_input.external_nav_thb),
-            "pvd_total_nav_thb": float(opt_input.pvd_total_nav_thb),
-            "monthly_contribution_thb": float(opt_input.monthly_contribution_thb),
-            "external_asset_class_weights_pct": {
-                k: float(v) for k, v in opt_input.external_asset_class_weights_pct.items()
-            },
-            "external_sector_weights_pct": {
-                k: float(v) for k, v in sorted(opt_input.external_sector_weights_pct.items(), key=lambda x: -x[1])[:12]
-            },
-            "external_stock_weights_pct": {
-                k: float(v) for k, v in sorted(opt_input.external_stock_weights_pct.items(), key=lambda x: -x[1])[:15]
-            },
-        }
+        # Detailed per-fund metrics & Look-Through
+        fund_metrics_rows = _describe_funds(raw_meta, opt_input)
+
+        axis_targets_dict = (
+            {k: float(v) for k, v in opt_input.axis_asset_targets.items()}
+            if opt_input.axis_asset_targets
+            else None
+        )
+        raw_axis_snap = raw_meta.get("axis_snap")
+        axis_snapshot_dict: Optional[Dict[str, Any]] = None
+        if isinstance(raw_axis_snap, dict):
+            axis_snapshot_dict = raw_axis_snap
+        elif hasattr(raw_axis_snap, "model_dump"):
+            axis_snapshot_dict = raw_axis_snap.model_dump()
+
+        # Euler Risk Contributions & Pairwise Correlations
+        risk_analytics, pairwise_corr_dict = _risk_analytics(opt_input, quant_dict, active_ai_dict)
+
+        # Bottom-Up Research Intel (Matched Equity Sidecars, Active Theses & Recent News)
+        research_intel, matched_sidecars_summary, matched_theses, recent_news = self._read_research_intel(raw_meta)
+        _mark_saved_answer(
+            quant_dto, active_ai_dict, cached_sidecar, matched_sidecars_summary, matched_theses, recent_news,
+        )
+        macro_context = _macro_context(raw_meta, opt_input)
 
         readiness_dict = readiness_dto.model_dump()
         ext_list = [p.model_dump() for p in ext_portfolios]
@@ -687,26 +737,7 @@ def _format_pvd_fund_menu_and_metrics(snapshot: PvdCorpusSnapshot) -> str:
     return "\n".join(lines)
 
 
-def _format_pvd_total_wealth_and_context(snapshot: PvdCorpusSnapshot) -> str:
-    mc = snapshot.macro_context
-    q = snapshot.active_quant
-    q_ae = q.get("after_exposure") or {}
-    q_be = q.get("before_exposure") or {}
-    ax = snapshot.axis_snapshot or {}
-
-    lines = [
-        "# บริบท Investor Axis, ความมั่งคั่งรวม (Total-Wealth) และ Macro Regime",
-        "",
-        "## 1. เป้าหมายแกนหลักและวินัยการลงทุน (Investor Axis)",
-    ]
-    if snapshot.axis_targets:
-        lines.append(
-            f"- **สัดส่วนเป้าหมาย:** Equity `{snapshot.axis_targets.get('equity', 0)}%` · "
-            f"Fixed Income `{snapshot.axis_targets.get('fixed', 0)}%` · Gold `{snapshot.axis_targets.get('gold', 0)}%`"
-        )
-    else:
-        lines.append("- ยังไม่มี Investor Axis ที่ยืนยันแล้ว ระบบใช้ Risk Profile ที่กำหนดในแผน")
-
+def _add_investment_axis(ax: Dict[str, Any], lines: List[str]) -> None:
     if ax:
         lines.extend(["", "### แกนหลักการลงทุน (Investor Axis — 8 หัวข้อยืนยัน)"])
         if ax.get("basic_policy"):
@@ -783,16 +814,8 @@ def _format_pvd_total_wealth_and_context(snapshot: PvdCorpusSnapshot) -> str:
             for item in principles:
                 lines.append(f"  - หลักการ: {item}")
 
-    lines.extend([
-        "",
-        "## 2. มหภาคและทิศทางค่าเงิน (Macro Context)",
-        f"- **Macro Regime ปัจจุบัน:** `{mc.get('macro_regime') or 'N/A'}`",
-        f"- **มุมมองค่าเงิน (FX View):** `{mc.get('macro_fx_view') or 'Neutral / Unspecified'}`",
-        f"- **Leading Sectors:** {', '.join(mc.get('macro_leading_sectors') or []) or '-'}",
-        f"- **Lagging Sectors:** {', '.join(mc.get('macro_lagging_sectors') or []) or '-'}",
-        f"- **Macro Region Scores:** `{json.dumps(mc.get('macro_region_scores') or {}, ensure_ascii=False)}`",
-    ])
 
+def _add_economy_view(mc: Dict[str, Any], lines: List[str]) -> None:
     if mc.get("macro_evaluated_at"):
         lines.append(f"- **ประเมินรายงาน Macro เมื่อ:** `{mc['macro_evaluated_at']}`")
 
@@ -874,6 +897,79 @@ def _format_pvd_total_wealth_and_context(snapshot: PvdCorpusSnapshot) -> str:
                 + (f" *(Early Warning: {ew})*" if ew else "")
             )
 
+
+def _add_research_intel(snapshot: PvdCorpusSnapshot, lines: List[str]) -> None:
+    intel = snapshot.research_intel or {}
+    m_sc = intel.get("matched_sidecars") or {}
+    m_th = intel.get("matched_theses") or {}
+    r_news = intel.get("recent_news") or []
+    lines.extend([
+        "",
+        "## 5. หลักฐานวิจัยที่ AI ใช้อ้างอิง (Equity Sidecars, Active Theses & Recent News)",
+    ])
+    if m_sc:
+        lines.extend(["### Equity Sidecars (หุ้น Top Holdings ของกองทุน)", "| Ticker | Conviction | Price Stage | Upside 12M | Verdict |", "|---|---:|---|---:|---|"])
+        for tk, sc in sorted(m_sc.items()):
+            lines.append(
+                f"| `{tk}` | {sc.get('core_conviction_score') or '-'} | {sc.get('price_stage') or '-'} | "
+                f"{sc.get('upside_12m_pct') or '-'}% | {sc.get('verdict') or '-'} |"
+            )
+    else:
+        lines.append("- ยังไม่มี Equity Sidecar ที่แมตช์กับหุ้น Top Holdings")
+
+    if m_th:
+        lines.extend(["", "### Active Theses (ข้อสมมติฐานการลงทุนรายตัว)"])
+        for tk, claims in sorted(m_th.items()):
+            for cl in (claims if isinstance(claims, list) else [claims]):
+                lines.append(f"- **`{tk}`:** {cl}")
+    else:
+        lines.append("- ยังไม่มี Active Thesis ที่แมตช์กับหุ้นในกองทุน")
+
+    if r_news:
+        lines.extend(["", "### ข่าวกรองตลาดล่าสุด (Recent News Digest / Funnel)"])
+        for item in r_news:
+            dt = item.get("date") or ""
+            title = _strip_html_fragments(str(item.get("title") or "")) or "-"
+            summ = _strip_html_fragments(str(item.get("summary") or ""))
+            lines.append(f"- `[{dt}]` **{title}**" + (f" — {summ}" if summ else ""))
+    else:
+        lines.append("- ยังไม่มีข่าวล่าสุดในระบบ")
+
+
+def _format_pvd_total_wealth_and_context(snapshot: PvdCorpusSnapshot) -> str:
+    mc = snapshot.macro_context
+    q = snapshot.active_quant
+    q_ae = q.get("after_exposure") or {}
+    q_be = q.get("before_exposure") or {}
+    ax = snapshot.axis_snapshot or {}
+
+    lines = [
+        "# บริบท Investor Axis, ความมั่งคั่งรวม (Total-Wealth) และ Macro Regime",
+        "",
+        "## 1. เป้าหมายแกนหลักและวินัยการลงทุน (Investor Axis)",
+    ]
+    if snapshot.axis_targets:
+        lines.append(
+            f"- **สัดส่วนเป้าหมาย:** Equity `{snapshot.axis_targets.get('equity', 0)}%` · "
+            f"Fixed Income `{snapshot.axis_targets.get('fixed', 0)}%` · Gold `{snapshot.axis_targets.get('gold', 0)}%`"
+        )
+    else:
+        lines.append("- ยังไม่มี Investor Axis ที่ยืนยันแล้ว ระบบใช้ Risk Profile ที่กำหนดในแผน")
+
+    _add_investment_axis(ax, lines)
+
+    lines.extend([
+        "",
+        "## 2. มหภาคและทิศทางค่าเงิน (Macro Context)",
+        f"- **Macro Regime ปัจจุบัน:** `{mc.get('macro_regime') or 'N/A'}`",
+        f"- **มุมมองค่าเงิน (FX View):** `{mc.get('macro_fx_view') or 'Neutral / Unspecified'}`",
+        f"- **Leading Sectors:** {', '.join(mc.get('macro_leading_sectors') or []) or '-'}",
+        f"- **Lagging Sectors:** {', '.join(mc.get('macro_lagging_sectors') or []) or '-'}",
+        f"- **Macro Region Scores:** `{json.dumps(mc.get('macro_region_scores') or {}, ensure_ascii=False)}`",
+    ])
+
+    _add_economy_view(mc, lines)
+
     lines.extend([
         "",
         "## 3. พอร์ตลงทุนภายนอกและความมั่งคั่งรวม (Total-Wealth Ring-Fencing)",
@@ -910,41 +1006,7 @@ def _format_pvd_total_wealth_and_context(snapshot: PvdCorpusSnapshot) -> str:
         f"- **Sector Weights (ก่อนปรับ):** `{json.dumps(q_be.get('sector_weights_pct') or {}, ensure_ascii=False)}`",
     ])
 
-    intel = snapshot.research_intel or {}
-    m_sc = intel.get("matched_sidecars") or {}
-    m_th = intel.get("matched_theses") or {}
-    r_news = intel.get("recent_news") or []
-    lines.extend([
-        "",
-        "## 5. หลักฐานวิจัยที่ AI ใช้อ้างอิง (Equity Sidecars, Active Theses & Recent News)",
-    ])
-    if m_sc:
-        lines.extend(["### Equity Sidecars (หุ้น Top Holdings ของกองทุน)", "| Ticker | Conviction | Price Stage | Upside 12M | Verdict |", "|---|---:|---|---:|---|"])
-        for tk, sc in sorted(m_sc.items()):
-            lines.append(
-                f"| `{tk}` | {sc.get('core_conviction_score') or '-'} | {sc.get('price_stage') or '-'} | "
-                f"{sc.get('upside_12m_pct') or '-'}% | {sc.get('verdict') or '-'} |"
-            )
-    else:
-        lines.append("- ยังไม่มี Equity Sidecar ที่แมตช์กับหุ้น Top Holdings")
-
-    if m_th:
-        lines.extend(["", "### Active Theses (ข้อสมมติฐานการลงทุนรายตัว)"])
-        for tk, claims in sorted(m_th.items()):
-            for cl in (claims if isinstance(claims, list) else [claims]):
-                lines.append(f"- **`{tk}`:** {cl}")
-    else:
-        lines.append("- ยังไม่มี Active Thesis ที่แมตช์กับหุ้นในกองทุน")
-
-    if r_news:
-        lines.extend(["", "### ข่าวกรองตลาดล่าสุด (Recent News Digest / Funnel)"])
-        for item in r_news:
-            dt = item.get("date") or ""
-            title = _strip_html_fragments(str(item.get("title") or "")) or "-"
-            summ = _strip_html_fragments(str(item.get("summary") or ""))
-            lines.append(f"- `[{dt}]` **{title}**" + (f" — {summ}" if summ else ""))
-    else:
-        lines.append("- ยังไม่มีข่าวล่าสุดในระบบ")
+    _add_research_intel(snapshot, lines)
 
     return "\n".join(lines)
 

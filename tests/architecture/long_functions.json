@@ -13,11 +13,6 @@
   "tools/archivist/artifact_writer.py::write_note": 423,
   "tools/archivist/concepts_cleanup_executor.py::apply_cleanup": 224,
   "tools/archivist/vault_audit.py::scan_vault": 279,
-  "tools/macro/notebooklm_bundle_formatter.py::format_current_macro_report": 518,
-  "tools/macro/notebooklm_bundle_formatter.py::format_global_and_catalog_notes": 338,
-  "tools/macro/notebooklm_bundle_formatter.py::format_news_and_references": 202,
-  "tools/macro/notebooklm_bundle_formatter.py::format_thailand_market_observables": 270,
-  "tools/macro/notebooklm_bundle_formatter.py::format_us_market_observables": 488,
   "tools/market/adapters/equity_corpus_adapter.py::capture_snapshot": 765,
   "tools/market/equity_report_formatter.py::format_equity_analysis_report": 442,
   "tools/market/evidence_manifest_builder.py::replay_analysis_from_manifest": 224,
@@ -25,7 +20,5 @@
   "tools/market/notebooklm_bundle_builder.py::build_bundle": 253,
   "tools/market/notebooklm_bundle_formatter.py::_format_roundtable_parity_sections": 378,
   "tools/market/notebooklm_bundle_formatter.py::format_latest_analysis": 513,
-  "tools/market/notebooklm_bundle_formatter.py::format_market_derivatives": 327,
-  "tools/portfolio/adapters/pvd_notebooklm_adapter.py::_format_pvd_total_wealth_and_context": 260,
-  "tools/portfolio/adapters/pvd_notebooklm_adapter.py::capture_snapshot": 352
+  "tools/market/notebooklm_bundle_formatter.py::format_market_derivatives": 327
 }
