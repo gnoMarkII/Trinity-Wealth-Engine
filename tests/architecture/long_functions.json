@@ -22,7 +22,6 @@
   "core/opportunity_finder/evaluator.py::evaluate_candidate": 205,
   "core/portfolio/dividend_accrual.py::compute_accrued_dividend_receivable": 235,
   "core/portfolio/look_through_calculator.py::calculate": 312,
-  "core/portfolio_advisory/engine.py::evaluate_portfolio_advisory": 1098,
   "core/portfolio_advisory/pvd_allocator.py::_score_auto_fund": 202,
   "core/portfolio_advisory/pvd_allocator.py::optimize_pvd_allocation": 477,
   "core/roundtable/youtube_export.py::build_youtube_production_pack": 259,
